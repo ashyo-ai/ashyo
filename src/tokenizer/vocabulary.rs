@@ -2,6 +2,7 @@
 use std::fs;
 use std::path::Path;
 
+use serde::Deserialize;
 use serde_json::Value;
 use tokenizers::{Model, ModelWrapper, Tokenizer};
 
@@ -26,6 +27,20 @@ pub struct Vocabulary {
     tokenizer: Tokenizer,
     added_tokens: Vec<AddedToken>,
     template_overhead_ids: Vec<u32>,
+}
+
+/// The added tokens a vocabulary file declares, read for their ids alone, since the crate
+/// renumbers them.
+#[derive(Deserialize)]
+struct DeclaredAddedTokens {
+    #[serde(default)]
+    added_tokens: Vec<DeclaredAddedToken>,
+}
+
+#[derive(Deserialize)]
+struct DeclaredAddedToken {
+    id: u32,
+    content: String,
 }
 
 fn reject(name: &str, reason: impl Into<String>) -> Error {
@@ -100,16 +115,32 @@ fn template_overhead_ids(name: &str, post_processors: &[Value]) -> Result<Vec<u3
 }
 
 impl Vocabulary {
-    /// Load the vocabulary `name` from `file`. A missing file, one the crate cannot read, BPE
-    /// dropout, declared truncation or padding, an unknown token missing from the vocabulary, or a
-    /// template [`Vocabulary::template_overhead_ids`] cannot read rejects it.
+    /// Load the vocabulary `name` from `file`. A missing file, one the crate cannot read, an added
+    /// token whose declared id differs from the id the crate assigns it, BPE dropout, declared
+    /// truncation or padding, an unknown token missing from the vocabulary, or a template
+    /// [`Vocabulary::template_overhead_ids`] cannot read rejects it.
     pub(super) fn load(name: &str, file: Option<&Path>) -> Result<Vocabulary> {
         let file = file.ok_or_else(|| reject(name, "No vocabulary file found."))?;
         let unreadable = |error: &dyn std::fmt::Display| {
             reject(name, format!("Unreadable vocabulary file: {error}"))
         };
         let bytes = fs::read(file).map_err(|error| unreadable(&error))?;
-        let tokenizer = Tokenizer::from_bytes(bytes).map_err(|error| unreadable(&error))?;
+        let tokenizer = Tokenizer::from_bytes(&bytes).map_err(|error| unreadable(&error))?;
+        let declared: DeclaredAddedTokens =
+            serde_json::from_slice(&bytes).map_err(|error| unreadable(&error))?;
+        for token in declared.added_tokens {
+            if let Some(assigned) = tokenizer.token_to_id(&token.content)
+                && assigned != token.id
+            {
+                return Err(reject(
+                    name,
+                    format!(
+                        "Added token {:?} declares id {} but loads as id {}.",
+                        token.content, token.id, assigned
+                    ),
+                ));
+            }
+        }
         if let ModelWrapper::BPE(model) = tokenizer.get_model()
             && model.dropout.is_some()
         {

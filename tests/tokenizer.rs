@@ -391,6 +391,37 @@ fn a_single_template_over_sequence_b_is_rejected() {
     );
 }
 
+#[test]
+fn an_added_token_the_crate_renumbers_is_rejected() {
+    let (dir, vocabularies) = vocabularies("added-token-gap", &["added-token-gap"]);
+    let expected = "Added token \"<|start|>\" declares id 10 but loads as id 6.";
+    assert_eq!(reason(&vocabularies, "added-token-gap"), expected);
+    fs::copy(fixture_path("byte-level"), dir.join("added-token-gap.json")).unwrap();
+    assert_eq!(reason(&vocabularies, "added-token-gap"), expected);
+}
+
+#[test]
+fn every_contiguous_fixture_loads() {
+    let fixtures = [
+        "added-normalized",
+        "added-normalized-identity",
+        "byte-fallback",
+        "byte-level",
+        "digits",
+        "fuse-unk",
+        "merge-loop",
+        "merge-pairs",
+        "split-literal",
+        "split-merged",
+        "template-post",
+        "unk-no-fuse",
+    ];
+    let (_, vocabularies) = vocabularies("contiguous", &fixtures);
+    for name in fixtures {
+        assert!(vocabularies.get(name).is_ok(), "{name}");
+    }
+}
+
 // The cache.
 
 #[test]
@@ -532,6 +563,25 @@ const SHIPPED: &[&str] = &[
     "qwen1.5",
     "qwen3.5",
 ];
+
+#[test]
+fn every_shipped_vocabulary_loads() {
+    let (_, vocabularies) = vocabularies("shipped", &[]);
+    let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, SHIPPED);
+    for name in names {
+        assert!(vocabularies.get(&name).is_ok(), "{name}");
+    }
+}
 
 /// The texts each shipped vocabulary's golden encodes, one line each, before the added-token
 /// case.
