@@ -124,16 +124,8 @@ fn s(text: &str) -> String {
 node! {
     /// HTTP timeouts, in seconds, for backend requests.
     pub struct Backend {
-        scalar id: String = s("6ae448ba-9e21-4734-9bc6-04ceac8b522e") => v::valid_uuid;
         scalar connect_timeout: i64 = 30 => v::positive_integer;
         scalar read_timeout: i64 = 300 => v::positive_integer;
-    }
-}
-
-node! {
-    /// Context-assembly settings.
-    pub struct Context {
-        scalar id: String = s("cbbaa9af-50c0-4864-9d50-e0b3859c0ecc") => v::valid_uuid;
     }
 }
 
@@ -179,7 +171,6 @@ node! {
 node! {
     /// Samplers applied under every preset.
     pub struct SamplerGlobals {
-        scalar id: String = s("e61f6d77-46ed-44e1-901b-067c06400c74") => v::valid_uuid;
         scalar banned_tokens: Vec<String> = Vec::new();
     }
 }
@@ -264,37 +255,18 @@ node! {
     }
 }
 
-node! {
-    /// The text-completions sampler defaults.
-    pub struct TextCompletionsDefaults {
-        scalar id: String = s("289e3bf5-5671-4b29-a162-b9a1bd1fe47b") => v::valid_uuid;
-        flatten samplers: TextCompletionsSamplers;
-    }
-}
-
-node! {
-    /// The chat-completions sampler defaults.
-    pub struct ChatCompletionsDefaults {
-        scalar id: String = s("a916662a-fa66-4774-96c4-20cb9f57b201") => v::valid_uuid;
-        flatten samplers: ChatCompletionsSamplers;
-    }
-}
-
 node_default!(
     Backend,
-    Context,
     SamplerGlobals,
     TextCompletionsSamplers,
     ChatCompletionsSamplers,
-    TextCompletionsDefaults,
-    ChatCompletionsDefaults,
 );
 
 /// The sampler defaults per protocol. Code-owned: never in the config file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SamplerDefaults {
-    pub text_completions: TextCompletionsDefaults,
-    pub chat_completions: ChatCompletionsDefaults,
+    pub text_completions: TextCompletionsSamplers,
+    pub chat_completions: ChatCompletionsSamplers,
 }
 
 node! {

@@ -17,7 +17,6 @@ use super::{Config, Error, Result, VERSION, builtin};
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
     "backend",
-    "context",
     "connection_presets",
     "sampler_globals",
     "sampler_presets",
@@ -200,9 +199,6 @@ impl Config {
         };
         let mut ids = Unique::default();
         let backend: Backend = singleton(root, "backend")?;
-        ids.add(&backend.id, Some("config.backend.id".to_owned()));
-        let context: Context = singleton(root, "context")?;
-        ids.add(&context.id, Some("config.context.id".to_owned()));
         let providers = builtin::providers();
         for provider in &providers {
             ids.add(&provider.id, None);
@@ -215,13 +211,6 @@ impl Config {
             check_connection_preset(&providers),
         )?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
-        ids.add(
-            &sampler_globals.id,
-            Some("config.sampler_globals.id".to_owned()),
-        );
-        let sampler_defaults = SamplerDefaults::default();
-        ids.add(&sampler_defaults.text_completions.id, None);
-        ids.add(&sampler_defaults.chat_completions.id, None);
         let sampler_presets = sampler_presets(root, &mut ids)?;
         let context_templates = items(
             root.get("context_templates"),
@@ -262,11 +251,10 @@ impl Config {
         Ok(Config {
             version,
             backend,
-            context,
             providers,
             connection_presets,
             sampler_globals,
-            sampler_defaults,
+            sampler_defaults: SamplerDefaults::default(),
             sampler_presets,
             context_templates,
             instruct_templates,

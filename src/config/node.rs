@@ -2,20 +2,10 @@
 //! loaded from a JSON object against a base (a built-in's values or the schema defaults) and
 //! saved sparsely against the same base.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Map, Value};
 
 use super::error::{Error, Result};
 use super::value::Scalar;
-
-/// What a loaded object carried from the file beyond its typed values.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Meta {
-    /// Keys present in the file with a default, so customized even when equal to it. A
-    /// customization is only discarded by removing its key here.
-    pub customized: BTreeSet<String>,
-}
 
 pub(crate) type Allow<'a> = &'a dyn Fn(&str) -> bool;
 
@@ -94,10 +84,14 @@ pub(crate) fn load_vec<T: Node>(value: &Value, path: &str) -> Result<Vec<T>> {
         .collect()
 }
 
-pub(crate) fn save_node<T: Node>(node: &T, base: Option<&T>, allow: Allow<'_>) -> Value {
+pub(crate) fn save_node<T: Node>(
+    node: &T,
+    base: Option<&T>,
+    allow: Allow<'_>,
+) -> Map<String, Value> {
     let mut out = Map::new();
     node.save_fields(base, &mut out, allow);
-    Value::Object(out)
+    out
 }
 
 /// A vector element with identity and a name.
@@ -144,10 +138,10 @@ pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
 /// - `scalar name: Type [= default] [=> validator];`: no default means a required key.
 /// - `optstr name: Option<String> = default;`: blank strings load as `None`.
 /// - `flatten name: Node;`: the node's fields are inlined into this object.
-/// - `vec name: Vec<Node> = default;`: always written whole, elements against schema defaults.
+/// - `vec name: Vec<Node> = default;`: elements load and save against the schema defaults.
 ///
-/// Scalars without a default and `id` always emit; other scalars emit when customized or when
-/// they differ from the base.
+/// Save writes a field only when it differs from the base's value, or from the schema default
+/// without a base. Without a base a field with no default is always written, and `id` always is.
 macro_rules! node {
     (
         $(#[$attr:meta])*
@@ -162,8 +156,6 @@ macro_rules! node {
         #[derive(Debug, Clone, PartialEq)]
         pub struct $name {
             $($(#[$field_attr])* pub $field: $type,)*
-            /// Customizations carried from the file.
-            pub meta: $crate::config::Meta,
         }
 
         impl $crate::config::node::Node for $name {
@@ -176,14 +168,12 @@ macro_rules! node {
                 base: Option<&Self>,
                 path: &str,
             ) -> $crate::config::Result<Self> {
-                #[allow(unused_mut)]
-                let mut meta = $crate::config::Meta::default();
                 $(
                     let $field: $type = $crate::config::node::node!(
-                        @load $kind $field $type, [$($default)?], [$($valid)?], object, base, path, meta
+                        @load $kind $field $type, [$($default)?], [$($valid)?], object, base, path
                     );
                 )*
-                Ok(Self { $($field,)* meta })
+                Ok(Self { $($field,)* })
             }
 
             fn save_fields(
@@ -192,7 +182,6 @@ macro_rules! node {
                 out: &mut serde_json::Map<String, serde_json::Value>,
                 allow: $crate::config::node::Allow<'_>,
             ) {
-                let _ = base;
                 $(
                     $crate::config::node::node!(
                         @save $kind $field $type, [$($default)?], self, base, out, allow
@@ -216,23 +205,23 @@ macro_rules! node {
         |value: &$type| $valid(value)
     };
 
-    (@load scalar $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident, $meta:ident) => {
+    (@load scalar $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident) => {
         $crate::config::node::node!(
-            @scalar $field $type, $default, $valid, |value| value, $object, $base, $path, $meta
+            @scalar $field $type, $default, $valid, |value| value, $object, $base, $path
         )
     };
-    (@load optstr $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident, $meta:ident) => {
+    (@load optstr $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident) => {
         $crate::config::node::node!(
             @scalar $field $type, $default, $valid, $crate::config::value::normalize_optional_string,
-            $object, $base, $path, $meta
+            $object, $base, $path
         )
     };
-    (@load flatten $field:ident $type:ty, [], [], $object:ident, $base:ident, $path:ident, $meta:ident) => {
+    (@load flatten $field:ident $type:ty, [], [], $object:ident, $base:ident, $path:ident) => {
         <$type as $crate::config::node::Node>::load_fields(
             $object, $base.map(|base| &base.$field), $path
         )?
     };
-    (@load vec $field:ident $type:ty, [$default:expr], [], $object:ident, $base:ident, $path:ident, $meta:ident) => {
+    (@load vec $field:ident $type:ty, [$default:expr], [], $object:ident, $base:ident, $path:ident) => {
         match $object.get(stringify!($field)) {
             Some(value) => $crate::config::node::load_vec(
                 value, &$crate::config::node::field_path($path, stringify!($field))
@@ -244,25 +233,18 @@ macro_rules! node {
         }
     };
 
-    (@scalar $field:ident $type:ty, [$default:expr], $valid:tt, $post:expr, $object:ident, $base:ident, $path:ident, $meta:ident) => {
+    (@scalar $field:ident $type:ty, [$default:expr], $valid:tt, $post:expr, $object:ident, $base:ident, $path:ident) => {
         match $object.get(stringify!($field)) {
-            Some(value) => {
-                let key = stringify!($field);
-                let value: $type = $crate::config::node::decode(
-                    value, $path, key, $post, $crate::config::node::node!(@valid $type, $valid)
-                )?;
-                if key != "id" {
-                    $meta.customized.insert(key.to_owned());
-                }
-                value
-            }
+            Some(value) => $crate::config::node::decode(
+                value, $path, stringify!($field), $post, $crate::config::node::node!(@valid $type, $valid)
+            )?,
             None => match $base {
                 Some(base) => base.$field.clone(),
                 None => $default,
             },
         }
     };
-    (@scalar $field:ident $type:ty, [], $valid:tt, $post:expr, $object:ident, $base:ident, $path:ident, $meta:ident) => {
+    (@scalar $field:ident $type:ty, [], $valid:tt, $post:expr, $object:ident, $base:ident, $path:ident) => {
         match $object.get(stringify!($field)) {
             Some(value) => $crate::config::node::decode(
                 value, $path, stringify!($field), $post, $crate::config::node::node!(@valid $type, $valid)
@@ -283,40 +265,52 @@ macro_rules! node {
             &$self.$field, $base.map(|base| &base.$field), $out, $allow
         )
     };
-    (@save vec $field:ident $type:ty, $default:tt, $self:ident, $base:ident, $out:ident, $allow:ident) => {
-        if $allow(stringify!($field)) {
+    (@save vec $field:ident $type:ty, [$default:expr], $self:ident, $base:ident, $out:ident, $allow:ident) => {
+        let key = stringify!($field);
+        let default: $type;
+        let reference = match $base {
+            Some(base) => &base.$field,
+            None => {
+                default = $default;
+                &default
+            }
+        };
+        if $allow(key) && $self.$field != *reference {
             let elements = $self
                 .$field
                 .iter()
                 .map(|element| {
-                    $crate::config::node::save_node(element, None, &$crate::config::node::allow_all)
+                    let object = $crate::config::node::save_node(
+                        element, None, &$crate::config::node::allow_all
+                    );
+                    serde_json::Value::Object(object)
                 })
                 .collect();
-            $out.insert(stringify!($field).to_owned(), serde_json::Value::Array(elements));
+            $out.insert(key.to_owned(), serde_json::Value::Array(elements));
         }
     };
     (@save $kind:ident $field:ident $type:ty, [], $self:ident, $base:ident, $out:ident, $allow:ident) => {
-        if $allow(stringify!($field)) {
-            $out.insert(
-                stringify!($field).to_owned(),
-                $crate::config::value::Scalar::encode(&$self.$field),
-            );
+        let key = stringify!($field);
+        let write = match $base {
+            Some(base) => key == "id" || $self.$field != base.$field,
+            None => true,
+        };
+        if $allow(key) && write {
+            $out.insert(key.to_owned(), $crate::config::value::Scalar::encode(&$self.$field));
         }
     };
     (@save $kind:ident $field:ident $type:ty, [$default:expr], $self:ident, $base:ident, $out:ident, $allow:ident) => {
         let key = stringify!($field);
-        if $allow(key) {
-            let default: $type;
-            let reference = match $base {
-                Some(base) => &base.$field,
-                None => {
-                    default = $default;
-                    &default
-                }
-            };
-            if key == "id" || $self.meta.customized.contains(key) || $self.$field != *reference {
-                $out.insert(key.to_owned(), $crate::config::value::Scalar::encode(&$self.$field));
+        let default: $type;
+        let reference = match $base {
+            Some(base) => &base.$field,
+            None => {
+                default = $default;
+                &default
             }
+        };
+        if $allow(key) && $self.$field != *reference {
+            $out.insert(key.to_owned(), $crate::config::value::Scalar::encode(&$self.$field));
         }
     };
 }

@@ -9,84 +9,105 @@ use super::node::{Item, allow_all, save_node};
 use super::schema::*;
 use super::{Config, Error, Result, builtin};
 
-/// Each item against the built-in sharing its id, or else the schema defaults.
-fn items<T: Item>(items: &[T], builtins: &[T]) -> Value {
-    Value::Array(
-        items
-            .iter()
-            .map(|item| {
-                let base = builtins.iter().find(|builtin| builtin.id() == item.id());
-                save_node(item, base, &allow_all)
-            })
-            .collect(),
-    )
+/// Each item against the built-in sharing its id, or else the schema defaults. A built-in with
+/// nothing but its id to write is omitted.
+fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let base = builtins.iter().find(|builtin| builtin.id() == item.id());
+            let object = save_node(item, base, &allow_all);
+            (base.is_none() || object.len() > 1).then_some(Value::Object(object))
+        })
+        .collect()
 }
 
-fn connection_presets(presets: &[ConnectionPreset], providers: &[Provider]) -> Value {
-    Value::Array(
-        presets
-            .iter()
-            .map(|preset| {
-                let provider = providers
-                    .iter()
-                    .find(|provider| provider.id == preset.provider);
-                save_node(preset, None, &|key| {
-                    ConnectionPreset::persists(key, provider)
-                })
-            })
-            .collect(),
-    )
+fn connection_presets(presets: &[ConnectionPreset], providers: &[Provider]) -> Vec<Value> {
+    presets
+        .iter()
+        .map(|preset| {
+            let provider = providers
+                .iter()
+                .find(|provider| provider.id == preset.provider);
+            Value::Object(save_node(preset, None, &|key| {
+                ConnectionPreset::persists(key, provider)
+            }))
+        })
+        .collect()
+}
+
+/// Insert `key` unless there is nothing to write under it.
+fn insert_object(out: &mut Map<String, Value>, key: &str, object: Map<String, Value>) {
+    if !object.is_empty() {
+        out.insert(key.to_owned(), Value::Object(object));
+    }
+}
+
+/// Insert `key` unless the vector is empty.
+fn insert_array(out: &mut Map<String, Value>, key: &str, array: Vec<Value>) {
+    if !array.is_empty() {
+        out.insert(key.to_owned(), Value::Array(array));
+    }
 }
 
 impl Config {
-    /// The sparse form of the config file.
+    /// The sparse form of the config file: `version`, then only what differs from the defaults.
     pub fn to_value(&self) -> Value {
+        let mut out = Map::new();
+        out.insert("version".to_owned(), Value::from(self.version));
+        insert_object(
+            &mut out,
+            "backend",
+            save_node(&self.backend, None, &allow_all),
+        );
+        insert_array(
+            &mut out,
+            "connection_presets",
+            connection_presets(&self.connection_presets, &builtin::providers()),
+        );
+        insert_object(
+            &mut out,
+            "sampler_globals",
+            save_node(&self.sampler_globals, None, &allow_all),
+        );
         let mut presets = Map::new();
-        presets.insert(
-            "text_completions".to_owned(),
+        insert_array(
+            &mut presets,
+            "text_completions",
             items(&self.sampler_presets.text_completions, &[]),
         );
-        presets.insert(
-            "chat_completions".to_owned(),
+        insert_array(
+            &mut presets,
+            "chat_completions",
             items(&self.sampler_presets.chat_completions, &[]),
         );
-        let fields = [
-            ("version", Value::from(self.version)),
-            ("backend", save_node(&self.backend, None, &allow_all)),
-            ("context", save_node(&self.context, None, &allow_all)),
-            (
-                "connection_presets",
-                connection_presets(&self.connection_presets, &builtin::providers()),
-            ),
-            (
-                "sampler_globals",
-                save_node(&self.sampler_globals, None, &allow_all),
-            ),
-            ("sampler_presets", Value::Object(presets)),
-            (
-                "context_templates",
-                items(&self.context_templates, &builtin::context_templates()),
-            ),
-            (
-                "instruct_templates",
-                items(&self.instruct_templates, &builtin::instruct_templates()),
-            ),
-            (
-                "system_prompts",
-                items(&self.system_prompts, &builtin::system_prompts()),
-            ),
-            ("personas", items(&self.personas, &builtin::personas())),
-            (
-                "characters",
-                items(&self.characters, &builtin::characters()),
-            ),
-        ];
-        Value::Object(
-            fields
-                .into_iter()
-                .map(|(key, value)| (key.to_owned(), value))
-                .collect(),
-        )
+        insert_object(&mut out, "sampler_presets", presets);
+        insert_array(
+            &mut out,
+            "context_templates",
+            items(&self.context_templates, &builtin::context_templates()),
+        );
+        insert_array(
+            &mut out,
+            "instruct_templates",
+            items(&self.instruct_templates, &builtin::instruct_templates()),
+        );
+        insert_array(
+            &mut out,
+            "system_prompts",
+            items(&self.system_prompts, &builtin::system_prompts()),
+        );
+        insert_array(
+            &mut out,
+            "personas",
+            items(&self.personas, &builtin::personas()),
+        );
+        insert_array(
+            &mut out,
+            "characters",
+            items(&self.characters, &builtin::characters()),
+        );
+        Value::Object(out)
     }
 
     /// The sparse form as file text, with two-space indentation.

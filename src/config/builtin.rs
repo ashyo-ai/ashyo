@@ -1,6 +1,5 @@
 //! Shipped built-in instances.
 
-use super::Meta;
 use super::schema::*;
 
 pub const DEFAULT_CONTEXT_TEMPLATE_ID: &str = "70a14366-5a33-45ca-af13-66b19cfd19fc";
@@ -63,7 +62,6 @@ fn row(section: ContextSection) -> ContextRow {
         section,
         prefix: String::new(),
         enabled: true,
-        meta: Meta::default(),
     }
 }
 
@@ -90,7 +88,6 @@ pub fn context_templates() -> Vec<ContextTemplate> {
             row(Scenario),
             row(LoreLate),
         ],
-        meta: Meta::default(),
     }]
 }
 
@@ -118,7 +115,6 @@ fn instruct(id: &str, name: &str) -> InstructTemplate {
         reasoning_suffix: String::new(),
         reasoning_separator: String::new(),
         generation_emits_empty_reasoning: false,
-        meta: Meta::default(),
     }
 }
 
@@ -311,7 +307,6 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
         id: s(DEFAULT_SYSTEM_PROMPT_ID),
         name: s("Default"),
         content: String::new(),
-        meta: Meta::default(),
     }]
 }
 
@@ -321,7 +316,6 @@ pub fn personas() -> Vec<Persona> {
         id: s(DEFAULT_PERSONA_ID),
         name: s("User"),
         description: s("A curious human."),
-        meta: Meta::default(),
     }]
 }
 
@@ -337,6 +331,5 @@ pub fn characters() -> Vec<Character> {
         scenario: String::new(),
         example_messages: Vec::new(),
         greetings: Vec::new(),
-        meta: Meta::default(),
     }]
 }

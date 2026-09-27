@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::config::{
-    Config, ConnectionPreset, Error, InstructTemplate, Meta, Protocol, StopSequence, builtin,
+    Config, ConnectionPreset, Error, InstructTemplate, Protocol, StopSequence, builtin,
 };
 use serde_json::{Value, json};
 
@@ -32,15 +32,6 @@ fn error_path(value: Value) -> (Error, String) {
     (error, path)
 }
 
-fn find<'a>(array: &'a Value, id: &str) -> &'a Value {
-    array
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|element| element["id"] == id)
-        .unwrap()
-}
-
 fn keys(value: &Value) -> Vec<&str> {
     value
         .as_object()
@@ -48,52 +39,6 @@ fn keys(value: &Value) -> Vec<&str> {
         .keys()
         .map(String::as_str)
         .collect()
-}
-
-fn minimal() -> Value {
-    let named = |items: Vec<(String, String)>| -> Value {
-        items
-            .into_iter()
-            .map(|(id, name)| json!({"id": id, "name": name}))
-            .collect()
-    };
-    let mut instruct: Vec<(String, String)> = builtin::instruct_templates()
-        .into_iter()
-        .map(|t| (t.id, t.name))
-        .collect();
-    instruct.sort_by_key(|(_, name)| name.to_lowercase());
-    json!({
-        "version": 0,
-        "backend": {"id": "6ae448ba-9e21-4734-9bc6-04ceac8b522e"},
-        "context": {"id": "cbbaa9af-50c0-4864-9d50-e0b3859c0ecc"},
-        "connection_presets": [],
-        "sampler_globals": {"id": "e61f6d77-46ed-44e1-901b-067c06400c74"},
-        "sampler_presets": {"text_completions": [], "chat_completions": []},
-        "context_templates": [{
-            "id": builtin::DEFAULT_CONTEXT_TEMPLATE_ID,
-            "name": "Default",
-            "rows": [
-                {"section": "system_prompt"},
-                {"section": "lore_early"},
-                {"section": "persona"},
-                {"section": "character"},
-                {"section": "scenario"},
-                {"section": "lore_late"}
-            ]
-        }],
-        "instruct_templates": named(instruct),
-        "system_prompts": [{"id": builtin::DEFAULT_SYSTEM_PROMPT_ID, "name": "Default"}],
-        "personas": [{
-            "id": builtin::DEFAULT_PERSONA_ID,
-            "name": "User",
-            "description": "A curious human."
-        }],
-        "characters": [{
-            "id": builtin::DEFAULT_CHARACTER_ID,
-            "name": "Assistant",
-            "description": "The assistant gives helpful, detailed, and polite answers to the human's questions."
-        }]
-    })
 }
 
 fn kobold_preset(extra: Value) -> Value {
@@ -132,11 +77,10 @@ fn load_never_rewrites_the_file() {
 }
 
 #[test]
-fn defaults_save_as_the_minimal_document_and_load_back_equal() {
+fn defaults_save_as_the_version_alone_and_load_back_equal() {
     let config = Config::default();
-    assert_eq!(config.to_value(), minimal());
-    assert_eq!(keys(&config.to_value()), keys(&minimal()));
-    assert_eq!(load(minimal()).unwrap(), config);
+    assert_eq!(config.to_value(), json!({"version": 0}));
+    assert_eq!(load(json!({"version": 0})).unwrap(), config);
     assert_eq!(load(json!({})).unwrap(), config);
 }
 
@@ -148,17 +92,16 @@ fn save_writes_pretty_sparse_json_atomically() {
     config.backend.connect_timeout = 10;
     config.save(&path).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.starts_with("{\n  \"version\": 0,\n  \"backend\": {\n    \"id\""));
-    assert!(text.ends_with("\n}"));
-    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     assert_eq!(
-        Config::load(&path).unwrap(),
-        load(config.to_value()).unwrap()
+        text,
+        "{\n  \"version\": 0,\n  \"backend\": {\n    \"connect_timeout\": 10\n  }\n}"
     );
+    assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(Config::load(&path).unwrap(), config);
 }
 
 #[test]
-fn customized_scalar_round_trips_alone() {
+fn a_customized_built_in_is_its_id_plus_changed_fields() {
     let mut config = Config::default();
     config.backend.read_timeout = 60;
     let chatml = config
@@ -167,49 +110,98 @@ fn customized_scalar_round_trips_alone() {
         .find(|t| t.id == CHATML)
         .unwrap();
     chatml.user_prefix = "<|user|>".to_owned();
+    chatml.name = "ChatML (mine)".to_owned();
     let saved = config.to_value();
     assert_eq!(
-        saved["backend"],
-        json!({"id": "6ae448ba-9e21-4734-9bc6-04ceac8b522e", "read_timeout": 60})
-    );
-    assert_eq!(
-        find(&saved["instruct_templates"], CHATML),
-        &json!({"id": CHATML, "name": "ChatML", "user_prefix": "<|user|>"})
+        saved,
+        json!({
+            "version": 0,
+            "backend": {"read_timeout": 60},
+            "instruct_templates": [
+                {"id": CHATML, "name": "ChatML (mine)", "user_prefix": "<|user|>"}
+            ]
+        })
     );
     let loaded = load(saved.clone()).unwrap();
-    assert_eq!(loaded.backend.read_timeout, 60);
+    assert_eq!(loaded, config);
     assert_eq!(loaded.to_value(), saved);
 }
 
 #[test]
-fn customization_equal_to_default_survives() {
-    let file = json!({
+fn a_value_set_back_to_its_default_disappears() {
+    let mut config = load(json!({
+        "backend": {"connect_timeout": 10},
+        "instruct_templates": [{"id": CHATML, "stop_sequence": "</s>"}]
+    }))
+    .unwrap();
+    config.backend.connect_timeout = 30;
+    let chatml = config
+        .instruct_templates
+        .iter_mut()
+        .find(|t| t.id == CHATML)
+        .unwrap();
+    chatml.stop_sequence = Some(StopSequence::Text("<|im_end|>".to_owned()));
+    assert_eq!(config.to_value(), json!({"version": 0}));
+    let equal_to_default = json!({
         "backend": {"connect_timeout": 30},
-        "instruct_templates": [{"id": CHATML, "name": "ChatML", "stop_sequence": "<|im_end|>"}],
+        "instruct_templates": [{"id": CHATML, "name": "ChatML"}],
         "sampler_presets": {"text_completions": [
             {"id": USER_ID, "name": "tc", "temperature": 1, "top_p": 0.95}
         ]}
     });
-    let config = load(file).unwrap();
-    assert!(config.backend.meta.customized.contains("connect_timeout"));
-    let saved = config.to_value();
-    assert_eq!(saved["backend"]["connect_timeout"], 30);
     assert_eq!(
-        find(&saved["instruct_templates"], CHATML)["stop_sequence"],
-        "<|im_end|>"
+        round_trip(equal_to_default),
+        json!({
+            "version": 0,
+            "sampler_presets": {"text_completions": [{"id": USER_ID, "name": "tc"}]}
+        })
     );
-    assert_eq!(
-        saved["sampler_presets"]["text_completions"][0],
-        json!({"id": USER_ID, "name": "tc", "temperature": 1, "top_p": 0.95})
-    );
-    assert_eq!(round_trip(saved.clone()), saved);
 }
 
 #[test]
-fn removing_a_customization_resumes_tracking_the_default() {
-    let mut config = load(json!({"backend": {"connect_timeout": 30}})).unwrap();
-    config.backend.meta.customized.remove("connect_timeout");
-    assert_eq!(keys(&config.to_value()["backend"]), ["id"]);
+fn empty_vectors_singletons_and_untouched_built_ins_are_omitted() {
+    let mut config = Config::default();
+    config
+        .sampler_presets
+        .chat_completions
+        .push(ashyo::config::ChatCompletionsPreset {
+            id: USER_ID.to_owned(),
+            name: "cc".to_owned(),
+            samplers: Default::default(),
+        });
+    config.sampler_globals.banned_tokens = vec!["x".to_owned()];
+    let saved = config.to_value();
+    assert_eq!(
+        saved,
+        json!({
+            "version": 0,
+            "sampler_globals": {"banned_tokens": ["x"]},
+            "sampler_presets": {"chat_completions": [{"id": USER_ID, "name": "cc"}]}
+        })
+    );
+}
+
+#[test]
+fn rows_are_written_whole_when_they_differ() {
+    let mut config = Config::default();
+    config.context_templates[0].rows[2].prefix = "{{user}}:\n".to_owned();
+    config.context_templates[0].rows[5].enabled = false;
+    assert_eq!(
+        config.to_value()["context_templates"],
+        json!([{
+            "id": builtin::DEFAULT_CONTEXT_TEMPLATE_ID,
+            "rows": [
+                {"section": "system_prompt"},
+                {"section": "lore_early"},
+                {"section": "persona", "prefix": "{{user}}:\n"},
+                {"section": "character"},
+                {"section": "scenario"},
+                {"section": "lore_late", "enabled": false}
+            ]
+        }])
+    );
+    let loaded = load(config.to_value()).unwrap();
+    assert_eq!(loaded, config);
 }
 
 #[test]
@@ -249,7 +241,7 @@ fn built_in_in_file_fills_absent_keys_from_its_shipped_values() {
 }
 
 #[test]
-fn user_items_sparsify_against_schema_defaults_and_built_ins_against_shipped_values() {
+fn a_user_item_is_its_required_keys_plus_changed_fields() {
     let mut config = Config::default();
     let shipped = config
         .instruct_templates
@@ -260,18 +252,22 @@ fn user_items_sparsify_against_schema_defaults_and_built_ins_against_shipped_val
     let copy = InstructTemplate {
         id: USER_ID.to_owned(),
         name: "My ChatML".to_owned(),
-        meta: Meta::default(),
         ..shipped
     };
     config.instruct_templates.push(copy);
+    config.personas.push(ashyo::config::Persona {
+        id: USER_ID_2.to_owned(),
+        name: "Ada".to_owned(),
+        description: String::new(),
+    });
     let saved = config.to_value();
     assert_eq!(
-        keys(find(&saved["instruct_templates"], CHATML)),
-        ["id", "name"]
+        saved["personas"],
+        json!([{"id": USER_ID_2, "name": "Ada", "description": ""}])
     );
     assert_eq!(
-        find(&saved["instruct_templates"], USER_ID),
-        &json!({
+        saved["instruct_templates"],
+        json!([{
             "id": USER_ID,
             "name": "My ChatML",
             "stop_sequence": "<|im_end|>",
@@ -284,7 +280,7 @@ fn user_items_sparsify_against_schema_defaults_and_built_ins_against_shipped_val
             "system_suffix": "<|im_end|>\n",
             "story_string_prefix": "<|im_start|>system",
             "story_string_suffix": "<|im_end|>\n"
-        })
+        }])
     );
     let loaded = load(saved).unwrap();
     let copy = loaded
@@ -323,14 +319,7 @@ fn named_vectors_sort_case_insensitively_at_load() {
 fn code_owned_nodes_are_never_written() {
     let config = Config::default();
     assert_eq!(config.providers, builtin::providers());
-    assert_eq!(
-        config
-            .sampler_defaults
-            .text_completions
-            .samplers
-            .temperature,
-        1.0
-    );
+    assert_eq!(config.sampler_defaults.text_completions.temperature, 1.0);
     let saved = config.to_value();
     assert!(saved.get("providers").is_none());
     assert!(saved.get("sampler_defaults").is_none());
@@ -409,7 +398,6 @@ fn connection_presets_persist_only_their_provider_fields() {
             "provider": KOBOLDCPP,
             "protocol": "text_completions",
             "port": 5001,
-            "api_key": null,
             "context_size": 8192
         })
     );
@@ -453,8 +441,8 @@ fn invalid_values_name_their_path() {
         ),
         (json!({"backend": "fast"}), "config.backend"),
         (
-            json!({"context": {"id": "not-a-uuid"}}),
-            "config.context.id",
+            json!({"sampler_globals": {"banned_tokens": [1]}}),
+            "config.sampler_globals.banned_tokens",
         ),
         (
             json!({"connection_presets": [kobold_preset(json!({"port": 70000}))]}),

@@ -1,10 +1,9 @@
 //! The config file: its typed model, shipped defaults and built-ins, loading, and sparse saving.
 //!
-//! In memory a [`Config`] is always fully populated. The file holds only customizations: a
-//! scalar is written when it differs from its default or was present in the file when loaded,
-//! and absent scalars take the current default at load. Keys without a default and `id` keys
-//! always emit, and vectors are always written whole, each element sparsified against its
-//! built-in (matched by `id`) or else the schema defaults. Load never rewrites the file.
+//! In memory a [`Config`] is always fully populated; absent values take their default at load,
+//! and missing built-ins are seeded. The file holds only what differs from the defaults: a
+//! built-in item against its shipped values (matched by `id`), anything else against the schema
+//! defaults. Load never rewrites the file.
 
 pub mod builtin;
 mod error;
@@ -18,7 +17,6 @@ use std::env;
 use std::path::PathBuf;
 
 pub use error::{Error, Result};
-pub use node::Meta;
 pub use schema::*;
 
 /// The only valid config version until a release is published.
@@ -30,7 +28,6 @@ pub const VERSION: i64 = 0;
 pub struct Config {
     pub version: i64,
     pub backend: Backend,
-    pub context: Context,
     pub providers: Vec<Provider>,
     pub connection_presets: Vec<ConnectionPreset>,
     pub sampler_globals: SamplerGlobals,
@@ -49,7 +46,6 @@ impl Default for Config {
         let mut config = Config {
             version: VERSION,
             backend: Backend::default(),
-            context: Context::default(),
             providers: builtin::providers(),
             connection_presets: Vec::new(),
             sampler_globals: SamplerGlobals::default(),
