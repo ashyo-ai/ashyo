@@ -5,6 +5,7 @@ edition = "2024"
 
 [dependencies]
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
+ring = { version = "0.17.14", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }

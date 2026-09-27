@@ -1,4 +1,5 @@
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::chat::{Chat, Result};
@@ -21,7 +22,8 @@ const EXAMPLE_MESSAGE_PRIORITY: i32 = -100;
 const CHAT_MESSAGE_PRIORITY: i32 = 0;
 
 /// What collected a candidate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Collector {
     SystemPrompt,
     Persona,

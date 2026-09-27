@@ -1496,6 +1496,37 @@ fn renaming_a_preset_keeps_every_chat_selecting_it() {
 }
 
 #[test]
+fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
+    let (paths, runtime) = runtime("temporary");
+    let id = runtime.create_temporary_chat(None);
+    let patch = SettingsPatch {
+        global_banned_tokens: Some(vec!["ban".to_owned()]),
+        persona: Some("Ada".to_owned()),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
+    assert_eq!(
+        open(&runtime, &id).state.participants.persona.preset,
+        "Ada"
+    );
+    runtime
+       .rename_preset(Kind::Persona, "Ada", "Augusta")
+        .unwrap();
+    assert_eq!(
+        open(&runtime, &id).state.participants.persona.preset,
+        "Augusta"
+    );
+    runtime.delete_preset(Kind::Persona, "Augusta").unwrap();
+    assert_eq!(
+        open(&runtime, &id).state.participants.persona.preset,
+        builtin::DEFAULT_PERSONA
+    );
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(!runtime.catalog().contains_key(&id));
+}
+
+#[test]
 fn deleting_a_preset_normalizes_the_open_chats() {
     let (paths, runtime) = runtime("delete");
     let id = runtime.create_chat(None);

@@ -54,6 +54,10 @@ pub enum Error {
     /// The prompt's count, `used`, exceeds the `limit` of the context budget even with every
     /// droppable item evicted.
     PromptOverBudget { used: i64, limit: i64 },
+    /// A context record was written with no data.
+    EmptyContextRecord { message_id: String },
+    /// Context item log lines were appended with an empty one among them.
+    EmptyContextItemLogLine { lines: Vec<String> },
 }
 
 impl From<config::Error> for Error {
@@ -83,7 +87,9 @@ impl Error {
             | Error::NoOverrides { .. }
             | Error::NoSelection { .. }
             | Error::UnknownContextSize
-            | Error::PromptOverBudget { .. } => None,
+            | Error::PromptOverBudget { .. }
+            | Error::EmptyContextRecord { .. }
+            | Error::EmptyContextItemLogLine { .. } => None,
         }
     }
 }
@@ -117,6 +123,16 @@ impl fmt::Display for Error {
                 "The prompt does not fit the context budget: {used} tokens against the {limit} \
                  that fit. The system prompt and the last user message are never evicted, so \
                  raise the context size, lower the generation reserve, or shorten them."
+            ),
+            Error::EmptyContextRecord { message_id } => {
+                write!(
+                    f,
+                    "Context record data for message {message_id:?} is empty."
+                )
+            }
+            Error::EmptyContextItemLogLine { lines } => write!(
+                f,
+                "Context item log lines must all be non-empty strings; got {lines:?}."
             ),
         }
     }

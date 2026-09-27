@@ -30,6 +30,7 @@ name = "ashyo"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "ring",
  "serde",
  "serde_json",
  "tokenizers",

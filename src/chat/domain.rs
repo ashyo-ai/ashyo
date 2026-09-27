@@ -14,6 +14,7 @@ use super::{
     Selection, State, TemplateSelection, Timestamp, Turn,
 };
 use crate::config::{Config, builtin};
+use crate::context::ItemIndex;
 use crate::prompt::apply_context_formatting;
 
 /// An open chat.
@@ -27,6 +28,9 @@ pub struct Chat {
     /// The config selections and their overrides.
     pub state: State,
     pub turns: Vec<Turn>,
+    /// The index of the context store's item log, cached while the chat is open; absent until
+    /// cached and after a sweep compacts the log.
+    pub context_item_index: Option<ItemIndex>,
 }
 
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
@@ -96,6 +100,7 @@ impl Chat {
                 },
             },
             turns: Vec::new(),
+            context_item_index: None,
         }
     }
 

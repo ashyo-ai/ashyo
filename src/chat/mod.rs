@@ -5,7 +5,9 @@
 //! A bundle lives at `<chats dir>/<chat id>/` and holds `meta.json` (the catalog summary,
 //! compact on one line), `state.json` (the chat's config selections, pretty-printed), and
 //! `messages.jsonl` (one compact line per turn). A directory without `meta.json` is not a chat.
-//! Every field is always written, nulls included. References to config items are by name.
+//! Every field is always written, nulls included. References to config items are by name. The
+//! bundle's `context/` directory is the context store, which [`crate::context::Store`] reads and
+//! writes.
 
 mod container;
 mod domain;
@@ -29,6 +31,7 @@ pub(crate) use load::rewrite_state;
 pub use read::{parse_messages, parse_meta, parse_state};
 pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
+pub(crate) use write::write_file;
 pub use write::{messages_to_string, meta_to_string, state_to_string};
 
 /// A whole chat bundle.

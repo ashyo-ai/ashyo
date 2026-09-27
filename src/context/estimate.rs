@@ -2,6 +2,8 @@
 use std::iter::Sum;
 use std::ops::{Add, Sub};
 
+use serde::Serialize;
+
 /// The confidence of an approximated estimate.
 pub const ESTIMATED_CONFIDENCE: f64 = 0.5;
 
@@ -18,7 +20,8 @@ pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 const WEIGHT_DENOMINATOR: i64 = 84;
 
 /// How an estimate was reached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Method {
     /// Not yet estimated.
     #[default]

@@ -9,11 +9,14 @@ pub use format::{apply_context_formatting, expand_participant_names};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
 
+use serde::Serialize;
+
 use crate::chat;
 use crate::context::{Collector, Estimate, Provenance};
 
 /// The role a prompt item speaks with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     System,
     User,
@@ -30,7 +33,8 @@ impl From<chat::Role> for Role {
 }
 
 /// What a prompt candidate holds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum CandidateKind {
     SystemPrompt,
     Persona,

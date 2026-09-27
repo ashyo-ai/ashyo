@@ -136,7 +136,7 @@ pub fn messages_to_string(turns: &[Turn]) -> String {
 
 /// Write `text` to `path` through a temporary file beside it with the extension `tmp`, renamed
 /// into place.
-pub(super) fn write_file(path: &Path, text: &str) -> Result<()> {
+pub(crate) fn write_file(path: &Path, text: &str) -> Result<()> {
     let temp = path.with_extension("tmp");
     let result = fs::write(&temp, text).and_then(|()| fs::rename(&temp, path));
     if result.is_err() {

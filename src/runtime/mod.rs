@@ -1,6 +1,9 @@
 //! The runtime: the state a session holds, prepared once, and the main loop that runs its tasks
 //! until stopped.
 //!
+//! Besides the registered chats, at most one temporary chat is open: a chat that is never saved
+//! and records nothing, discarded when closed.
+//!
 //! [`Runtime::run`] blocks; to run it in the background, share the runtime with an [`Arc`] and
 //! call it from a spawned thread, then call [`Runtime::stop`] from any other.
 
@@ -15,12 +18,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
 use crate::chat::{self, Chat, SettingsPatch, Turn};
 use crate::config::{self, Config, Kind};
+use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 
 pub use catalog::{Catalog, CatalogEntry};
@@ -63,7 +67,28 @@ struct Shared {
     catalog: Catalog,
     /// The chats open in memory, keyed by id.
     registered_chats: HashMap<String, Chat>,
+    /// The open temporary chat, if any.
+    temporary_chat: Option<Chat>,
     endpoints: transport::Endpoints,
+    /// When the context-gc task last swept.
+    context_gc_last_run: Option<Instant>,
+}
+
+impl Shared {
+    /// The open chat with `id`: the temporary chat, else a registered one.
+    fn open_chat(&mut self, id: &str) -> Option<&mut Chat> {
+        match &mut self.temporary_chat {
+            Some(chat) if chat.id == id => Some(chat),
+            _ => self.registered_chats.get_mut(id),
+        }
+    }
+
+    /// Whether the chat with `id` is the temporary chat.
+    fn is_temporary(&self, id: &str) -> bool {
+        self.temporary_chat
+            .as_ref()
+            .is_some_and(|chat| chat.id == id)
+    }
 }
 
 /// The runtime's lock, shared with the endpoint supervisors.
@@ -140,7 +165,9 @@ impl Runtime {
                     config,
                     catalog,
                     registered_chats: HashMap::new(),
+                    temporary_chat: None,
                     endpoints: transport::Endpoints::default(),
+                    context_gc_last_run: None,
                 }),
                 endpoint_changed: Condvar::new(),
             }),
@@ -186,12 +213,42 @@ impl Runtime {
         self.lock().catalog.clone()
     }
 
-    /// Create an unsaved chat named `name`, register it as open, and return its fresh id.
+    /// The context store of the chat with `id`.
+    fn store(&self, id: &str) -> Store {
+        Store::new(&self.paths.chats_dir.join(id))
+    }
+
+    /// Create an unsaved chat named `name`, its item index empty, register it as open, and
+    /// return its fresh id.
     pub fn create_chat(&self, name: Option<String>) -> String {
-        let chat = Chat::new(name);
+        let chat = Chat {
+            context_item_index: Some(Default::default()),
+            ..Chat::new(name)
+        };
         let id = chat.id.clone();
         self.lock().registered_chats.insert(id.clone(), chat);
         id
+    }
+
+    /// Create a temporary chat named `name`, open in place of any other, and return its fresh
+    /// id. It is never saved, and no record is written for it.
+    pub fn create_temporary_chat(&self, name: Option<String>) -> String {
+        let chat = Chat::new(name);
+        let id = chat.id.clone();
+        self.lock().temporary_chat = Some(chat);
+        id
+    }
+
+    /// Discard the temporary chat if its id is `id`. Fails when no temporary chat is open.
+    pub fn discard_temporary_chat(&self, id: &str) -> Result<()> {
+        let mut shared = self.lock();
+        if shared.temporary_chat.is_none() {
+            return Err(Error::ChatNotFound);
+        }
+        if shared.is_temporary(id) {
+            shared.temporary_chat = None;
+        }
+        Ok(())
     }
 
     /// A copy of the open chat with `id`, opening it first if it is not open: its bundle is
@@ -199,7 +256,7 @@ impl Runtime {
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        if let Some(chat) = shared.registered_chats.get(id) {
+        if let Some(chat) = shared.open_chat(id) {
             return Ok(chat.clone());
         }
         let chats_dir = &self.paths.chats_dir;
@@ -212,12 +269,16 @@ impl Runtime {
         Ok(chat)
     }
 
-    /// Save the open chat with `id` and unregister it. A chat that is not open is left alone.
+    /// Save the open chat with `id`, sweep its context store, and unregister it; the temporary
+    /// chat is discarded instead. A chat that is not open is left alone.
     pub fn close_chat(&self, id: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        if let Some(chat) = shared.registered_chats.get_mut(id) {
+        if shared.is_temporary(id) {
+            shared.temporary_chat = None;
+        } else if let Some(chat) = shared.registered_chats.get_mut(id) {
             catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)?;
+            context::sweep_chat_context_store(&self.store(id), chat, CONTEXT_SWEEP_GRACE)?;
             shared.registered_chats.remove(id);
         }
         Ok(())
@@ -235,17 +296,36 @@ impl Runtime {
         fs::remove_dir_all(&dir).map_err(|source| Error::Io { path: dir, source })
     }
 
-    /// Run `f` on the open chat with `id`, leaving it for the snapshot task to save.
+    /// Run `f` on the open chat with `id`, leaving it for the snapshot task to save unless it is
+    /// the temporary chat.
     pub fn with_chat<R>(&self, id: &str, f: impl FnOnce(&mut Chat) -> R) -> Result<R> {
         let mut shared = self.lock();
-        let chat = shared
-            .registered_chats
-            .get_mut(id)
-            .ok_or(Error::ChatNotLoaded)?;
+        let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         Ok(f(chat))
     }
 
-    /// Run `change` on the open chat with `id`, then save it if `save` accepts the result.
+    /// Write the record of the message with `message_id`, generated in the open chat with
+    /// `chat_id` from `snapshot`, to the chat's context store; nothing for the temporary chat.
+    pub fn persist_context_record(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        snapshot: &Snapshot,
+    ) -> Result<()> {
+        let mut shared = self.lock();
+        if shared.is_temporary(chat_id) {
+            return Ok(());
+        }
+        let chat = shared
+            .registered_chats
+            .get_mut(chat_id)
+            .ok_or(Error::ChatNotLoaded)?;
+        context::persist_context_record(&self.store(chat_id), chat, message_id, snapshot)?;
+        Ok(())
+    }
+
+    /// Run `change` on the open chat with `id`, then save it if `save` accepts the result and it
+    /// is not the temporary chat.
     fn change_chat<R>(
         &self,
         id: &str,
@@ -254,12 +334,14 @@ impl Runtime {
     ) -> Result<R> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        let chat = shared
-            .registered_chats
-            .get_mut(id)
-            .ok_or(Error::ChatNotLoaded)?;
+        let temporary = shared.is_temporary(id);
+        let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         let result = change(chat)?;
-        if save(&result) {
+        if save(&result) && !temporary {
+            let chat = shared
+                .registered_chats
+                .get_mut(id)
+                .expect("the chat is registered");
             catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)?;
         }
         Ok(result)
@@ -289,12 +371,9 @@ impl Runtime {
     /// to save.
     pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<()> {
         let mut shared = self.lock();
-        let shared = &mut *shared;
-        let chat = shared
-            .registered_chats
-            .get_mut(chat_id)
-            .ok_or(Error::ChatNotLoaded)?;
-        Ok(chat.edit_message(&shared.config, message_id, content)?)
+        let config = shared.config.clone();
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        Ok(chat.edit_message(&config, message_id, content)?)
     }
 
     /// [`Chat::delete_message`] on the open chat with `chat_id`, then save it.
@@ -308,8 +387,8 @@ impl Runtime {
     }
 
     /// Run `change` on a copy of the open chat with `chat_id` and of the config; if it
-    /// succeeds, save the config if it changed, keep both copies, and save the chat. A failed
-    /// change leaves both as they were.
+    /// succeeds, save the config if it changed, keep both copies, and save the chat unless it is
+    /// the temporary chat. A failed change leaves both as they were.
     fn change_settings<R>(
         &self,
         chat_id: &str,
@@ -317,19 +396,27 @@ impl Runtime {
     ) -> Result<R> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        let open = shared
-            .registered_chats
-            .get_mut(chat_id)
-            .ok_or(Error::ChatNotLoaded)?;
-        let mut chat = open.clone();
+        let temporary = shared.is_temporary(chat_id);
+        let mut chat = shared
+            .open_chat(chat_id)
+            .ok_or(Error::ChatNotLoaded)?
+            .clone();
         let mut config = shared.config.clone();
         let result = change(&mut chat, &mut config)?;
         if config != shared.config {
             config.save(&self.paths.config_file)?;
             shared.config = config;
         }
-        *open = chat;
-        catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, open)?;
+        if temporary {
+            shared.temporary_chat = Some(chat);
+        } else {
+            let open = shared
+                .registered_chats
+                .get_mut(chat_id)
+                .expect("the chat is open");
+            *open = chat;
+            catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, open)?;
+        }
         Ok(result)
     }
 
@@ -360,8 +447,8 @@ impl Runtime {
     }
 
     /// Delete the item of `kind` named `name`, save the config, and normalize every open chat
-    /// against it, normalizing the `state.json` of a saved one that changed as well. A closed chat is
-    /// normalized when it is next opened.
+    /// against it, normalizing the `state.json` of a saved one that changed as well; the
+    /// temporary chat only in memory. A closed chat is normalized when it is next opened.
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
@@ -370,6 +457,9 @@ impl Runtime {
         config.save(&self.paths.config_file)?;
         shared.config = config;
         let config = &shared.config;
+        if let Some(chat) = &mut shared.temporary_chat {
+            chat.state.normalize(config);
+        }
         for chat in shared.registered_chats.values_mut() {
             if chat.state.normalize(config) && chat.time_saved.is_some() {
                 chat::rewrite_state(&self.paths.chats_dir.join(&chat.id), |state| {
@@ -422,8 +512,8 @@ impl Runtime {
     }
 
     /// Point every chat's selection of the item of `kind` named `name` at `new_name`: an open
-    /// chat's in memory, rewriting its `state.json` if it has been saved, and a closed chat's in
-    /// its `state.json`.
+    /// chat's in memory, rewriting its `state.json` if it has been saved, the temporary chat's
+    /// only in memory, and a closed chat's in its `state.json`.
     fn rename_selections(
         &self,
         shared: &mut Shared,
@@ -432,6 +522,9 @@ impl Runtime {
         new_name: &str,
     ) -> Result<()> {
         let chats_dir = &self.paths.chats_dir;
+        if let Some(chat) = &mut shared.temporary_chat {
+            chat.state.rename_selection(kind, name, new_name);
+        }
         for chat in shared.registered_chats.values_mut() {
             if chat.state.rename_selection(kind, name, new_name) && chat.time_saved.is_some() {
                 chat::rewrite_state(&chats_dir.join(&chat.id), |state| {

@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{
     self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection,
-    Participants, Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection,
-    Timestamp, Turn,
+    Participants, Prompt, Role, SamplerSelection, Samplers, Selection, SettingsPatch, State,
+    TemplateSelection, Timestamp, Turn,
 };
-use ashyo::config::Config;
+use ashyo::config::{Config, ProviderKey};
+use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
+use ashyo::prompt::Inputs;
 use ashyo::runtime::{Error, Paths, Runtime};
 use serde_json::Map;
 
@@ -452,5 +454,198 @@ fn editing_a_message_formats_it_with_the_configs_context_template_without_saving
     assert!(matches!(
         runtime.edit_message("zz", "a1", "x"),
         Err(Error::ChatNotLoaded)
+    ));
+}
+
+// The context store and the temporary chat.
+
+/// A record a crash left for a message no chat holds.
+const STALE_RECORD_ID: &str = "00000000-0000-4000-8000-0000000000cc";
+
+const STALE_RECORD: &str = r#"{"kind":"context_record","version":0,"items":[]}"#;
+
+/// Point the open chat with `id` at koboldcpp, so a generation can freeze its inputs.
+fn connect(runtime: &Runtime, id: &str) {
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(id, &patch).unwrap();
+}
+
+fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
+    runtime
+        .with_chat(id, |chat| {
+            let message = HumanMessage::new(chat, content.to_owned());
+            chat.register_turn(Turn::new(Message::Human(message)));
+        })
+        .unwrap();
+}
+
+/// Generate a reply holding `content` in a new turn of the open chat with `id`, and record it;
+/// the reply's id.
+fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
+    let config = runtime.config();
+    let chat = runtime.open_chat(id).unwrap();
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    let snapshot =
+        Snapshot::new(&chat, &config, inputs, None, RequestType::Completion, None).unwrap();
+    let message_id = runtime
+        .with_chat(id, |chat| {
+            let mut message = ModelMessage::new(chat);
+            message.content = content.to_owned();
+            let message_id = message.id.clone();
+            chat.register_turn(Turn::new(Message::Model(message)));
+            message_id
+        })
+        .unwrap();
+    runtime
+        .persist_context_record(id, &message_id, &snapshot)
+        .unwrap();
+    message_id
+}
+
+fn record_ids(store: &Store) -> Vec<String> {
+    let mut ids = store.list_record_ids().unwrap();
+    ids.sort();
+    ids
+}
+
+fn sorted(mut ids: Vec<String>) -> Vec<String> {
+    ids.sort();
+    ids
+}
+
+#[test]
+fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
+    let paths = scratch("context-lifecycle");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_chat(None);
+    assert_eq!(
+        runtime.open_chat(&id).unwrap().context_item_index,
+        Some(ItemIndex::default())
+    );
+    connect(&runtime, &id);
+    add_user_turn(&runtime, &id, "Begin.");
+    let first = record_reply(&runtime, &id, "Very well.");
+    add_user_turn(&runtime, &id, "Continue.");
+    let second = record_reply(&runtime, &id, "As you wish.");
+    let expected = sorted(vec![first, second]);
+    let store = Store::new(&paths.chats_dir.join(&id));
+    let cached = runtime.open_chat(&id).unwrap().context_item_index.unwrap();
+    assert_eq!(cached, index_context_item_log(&store).unwrap());
+    assert!(cached.next_seq > 1);
+
+    store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert!(matches!(
+        runtime.with_chat(&id, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    assert_eq!(record_ids(&store), expected);
+
+    store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
+    let reopened = runtime.open_chat(&id).unwrap();
+    assert_eq!(record_ids(&store), expected);
+    assert_eq!(
+        reopened.context_item_index,
+        Some(index_context_item_log(&store).unwrap())
+    );
+}
+
+#[test]
+fn the_context_gc_task_sweeps_the_records_of_open_chats() {
+    let paths = scratch("context-gc");
+    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let id = runtime.create_chat(None);
+    connect(&runtime, &id);
+    add_user_turn(&runtime, &id, "Begin.");
+    let reply = record_reply(&runtime, &id, "Very well.");
+    let store = Store::new(&paths.chats_dir.join(&id));
+    store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
+    let looping = thread::spawn({
+        let runtime = Arc::clone(&runtime);
+        move || runtime.run()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while store.read_record(STALE_RECORD_ID).unwrap().is_some() {
+        assert!(Instant::now() < deadline, "the context-gc task never ran");
+        thread::sleep(Duration::from_millis(10));
+    }
+    runtime.stop();
+    looping.join().unwrap();
+    assert_eq!(record_ids(&store), [reply]);
+}
+
+#[test]
+fn a_temporary_chat_is_never_saved_and_records_nothing() {
+    let paths = scratch("temporary");
+    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let id = runtime.create_temporary_chat(Some("Scratch".to_owned()));
+    assert_eq!(
+        runtime.open_chat(&id).unwrap().name.as_deref(),
+        Some("Scratch")
+    );
+    connect(&runtime, &id);
+    add_user_turn(&runtime, &id, "Hello.");
+    let reply = record_reply(&runtime, &id, "Nothing persists.");
+    runtime.rename_chat(&id, "Other").unwrap();
+    runtime
+        .move_turn(&id, &runtime.open_chat(&id).unwrap().turns[0].id, 1)
+        .unwrap();
+    runtime.edit_message(&id, &reply, "Still nothing.").unwrap();
+    assert!(runtime.delete_message(&id, &reply).unwrap());
+    assert_eq!(
+        runtime.open_chat(&id).unwrap().name.as_deref(),
+        Some("Other")
+    );
+
+    let registered = runtime.create_chat(None);
+    runtime.with_chat(&registered, Chat::mark_modified).unwrap();
+    let looping = thread::spawn({
+        let runtime = Arc::clone(&runtime);
+        move || runtime.run()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !runtime.catalog().contains_key(&registered) {
+        assert!(Instant::now() < deadline, "the snapshot task never ran");
+        thread::sleep(Duration::from_millis(10));
+    }
+    runtime.stop();
+    looping.join().unwrap();
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(!runtime.catalog().contains_key(&id));
+    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
+
+    runtime.close_chat(&id).unwrap();
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(matches!(
+        runtime.with_chat(&id, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    assert!(matches!(runtime.open_chat(&id), Err(Error::ChatNotFound)));
+}
+
+#[test]
+fn discarding_the_temporary_chat_needs_one_open() {
+    let runtime = Runtime::prepare(scratch("discard-temporary")).unwrap();
+    let error = runtime.discard_temporary_chat("nothing").unwrap_err();
+    assert!(matches!(error, Error::ChatNotFound));
+    let replaced = runtime.create_temporary_chat(None);
+    let current = runtime.create_temporary_chat(None);
+    assert!(matches!(
+        runtime.with_chat(&replaced, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    runtime.discard_temporary_chat(&replaced).unwrap();
+    assert!(runtime.with_chat(&current, |_| ()).is_ok());
+    runtime.discard_temporary_chat(&current).unwrap();
+    assert!(matches!(
+        runtime.with_chat(&current, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    assert!(matches!(
+        runtime.discard_temporary_chat(&current),
+        Err(Error::ChatNotFound)
     ));
 }

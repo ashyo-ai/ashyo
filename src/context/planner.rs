@@ -23,7 +23,7 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
     let pinned = find_last_chat_message(candidates, Role::User);
     let continued = match snapshot.request_type {
         RequestType::CompletionContinue => find_last_chat_message(candidates, Role::Assistant),
-        RequestType::Completion => None,
+        RequestType::Completion | RequestType::CompletionSwipe => None,
     };
     let mut droppable: Vec<usize> = (0..candidates.len())
         .filter(|&index| {

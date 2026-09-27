@@ -7,6 +7,7 @@ use std::path::Path;
 use super::write::write_file;
 use super::{Bundle, Chat, Error, Meta, Result, Role, State, Turn, parse_state, state_to_string};
 use crate::config::{Config, builtin};
+use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
 
 /// Whether `items` holds one named `name`.
 fn exists<T>(items: &[T], name: &str, item_name: impl Fn(&T) -> &str) -> bool {
@@ -140,6 +141,7 @@ impl Chat {
             time_saved: meta.time_saved,
             state,
             turns,
+            context_item_index: None,
         }
     }
 
@@ -166,12 +168,16 @@ impl Chat {
     }
 
     /// Read the chat in `dir` and normalize it against `config`, rewriting `state.json` if that
-    /// changed anything.
+    /// changed anything; then delete the records of messages it no longer holds from its context
+    /// store and cache the index of the store's item log.
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
         if chat.state.normalize(config) {
             write_file(&dir.join("state.json"), &state_to_string(&chat.state))?;
         }
+        let store = Store::new(dir);
+        sweep_chat_context_records(&store, &chat)?;
+        chat.context_item_index = Some(index_context_item_log(&store)?);
         Ok(chat)
     }
 }
