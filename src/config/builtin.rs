@@ -20,6 +20,7 @@ fn endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
     ProviderEndpoint {
         intent,
         path: s(path),
+        meta: Meta::default(),
     }
 }
 
@@ -41,6 +42,7 @@ pub fn providers() -> Vec<Provider> {
                 endpoint(Abort, "api/extra/abort"),
                 endpoint(MaxContext, "api/extra/true_max_context_length"),
             ],
+            meta: Meta::default(),
         },
         Provider {
             id: s("41ccc35f-bbad-4961-9e31-a063ea42800d"),
@@ -54,6 +56,7 @@ pub fn providers() -> Vec<Provider> {
                 endpoint(ModelList, "api/v1/models"),
                 endpoint(ModelProviderList, "api/v1/providers"),
             ],
+            meta: Meta::default(),
         },
     ]
 }

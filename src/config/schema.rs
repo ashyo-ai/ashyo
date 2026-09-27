@@ -1,3 +1,4 @@
+//! The typed config model.
 
 use std::collections::BTreeMap;
 
@@ -108,6 +109,9 @@ pub enum StopSequence {
 
 serde_scalar!(
     Protocol,
+    EndpointIntent,
+    ProviderKey,
+    ProviderCategory,
     IncludeNames,
     ContextSection,
     PromptPostProcessing,
@@ -136,23 +140,25 @@ node! {
     }
 }
 
-/// One endpoint of a provider.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ProviderEndpoint {
-    pub intent: EndpointIntent,
-    pub path: String,
+node! {
+    /// One endpoint of a provider.
+    pub struct ProviderEndpoint {
+        scalar intent: EndpointIntent;
+        scalar path: String;
+    }
 }
 
-/// A shipped provider. Code-only: never written, ignored in the file.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Provider {
-    pub id: String,
-    pub key: ProviderKey,
-    pub category: ProviderCategory,
-    pub address: String,
-    pub port: Option<i64>,
-    pub ssl: bool,
-    pub endpoints: Vec<ProviderEndpoint>,
+node! {
+    /// A provider. Never written.
+    pub struct Provider {
+        scalar id: String => v::valid_uuid;
+        scalar key: ProviderKey;
+        scalar category: ProviderCategory;
+        scalar address: String;
+        scalar port: Option<i64> = None => v::port_or_null;
+        scalar ssl: bool = false;
+        vec endpoints: Vec<ProviderEndpoint> = Vec::new();
+    }
 }
 
 node! {
@@ -264,7 +270,7 @@ node! {
 }
 
 node! {
-    /// The text-completions sampler defaults. Code-only.
+    /// The text-completions sampler defaults.
     pub struct TextCompletionsDefaults {
         scalar id: String = s("289e3bf5-5671-4b29-a162-b9a1bd1fe47b") => v::valid_uuid;
         flatten samplers: TextCompletionsSamplers;
@@ -272,7 +278,7 @@ node! {
 }
 
 node! {
-    /// The chat-completions sampler defaults. Code-only.
+    /// The chat-completions sampler defaults.
     pub struct ChatCompletionsDefaults {
         scalar id: String = s("a916662a-fa66-4774-96c4-20cb9f57b201") => v::valid_uuid;
         flatten samplers: ChatCompletionsSamplers;
@@ -289,7 +295,7 @@ node_default!(
     ChatCompletionsDefaults,
 );
 
-/// The sampler defaults per protocol. Code-only: never written, ignored in the file.
+/// The sampler defaults per protocol. Never written.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SamplerDefaults {
     pub text_completions: TextCompletionsDefaults,
@@ -388,7 +394,7 @@ node! {
 
 node! {
     /// The user's persona.
-    pub struct Persona [drop "avatar"] {
+    pub struct Persona {
         scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar description: String;
@@ -397,7 +403,7 @@ node! {
 
 node! {
     /// A character card.
-    pub struct Character [drop "avatar"] {
+    pub struct Character {
         scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar description: String;

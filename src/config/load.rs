@@ -12,14 +12,14 @@ use super::schema::*;
 use super::value::{valid_uuid, version_valid};
 use super::{Config, Error, Meta, Result, VERSION, builtin};
 
-const IGNORED_KEYS: &[&str] = &["providers", "sampler_defaults", "server", "ui"];
-
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
     "backend",
     "context",
+    "providers",
     "connection_presets",
     "sampler_globals",
+    "sampler_defaults",
     "sampler_presets",
     "context_templates",
     "instruct_templates",
@@ -60,22 +60,30 @@ fn duplicate_name(name: String, path: String) -> Error {
     Error::DuplicateName { name, path }
 }
 
-fn unknown_keys(
-    object: &Map<String, Value>,
-    known: &[&str],
-    ignored: &[&str],
-) -> Map<String, Value> {
+fn unknown_keys(object: &Map<String, Value>, known: &[&str]) -> Map<String, Value> {
     object
         .iter()
-        .filter(|(key, _)| !known.contains(&key.as_str()) && !ignored.contains(&key.as_str()))
+        .filter(|(key, _)| !known.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
 }
 
-fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<T> {
-    match root.get(key) {
-        Some(value) => load_node(value, None, &format!("config.{key}")),
+fn singleton<T: Node + Default>(object: &Map<String, Value>, path: &str, key: &str) -> Result<T> {
+    match object.get(key) {
+        Some(value) => load_node(value, None, &field_path(path, key)),
         None => Ok(T::default()),
+    }
+}
+
+/// An object field that is not itself a node: absent means empty.
+fn object<'a>(
+    root: &'a Map<String, Value>,
+    key: &str,
+    empty: &'a Map<String, Value>,
+) -> Result<&'a Map<String, Value>> {
+    match root.get(key) {
+        Some(value) => as_object(value, &field_path("config", key)),
+        None => Ok(empty),
     }
 }
 
@@ -99,7 +107,9 @@ fn items<T: Item>(
             let base = builtins.iter().find(|builtin| Some(builtin.id()) == id);
             let item: T = load_node(element, base, &path)?;
             ids.add(item.id(), Some(field_path(&path, "id")));
-            names.add(item.name(), Some(field_path(&path, "name")));
+            if let Some(name) = item.name() {
+                names.add(name, Some(field_path(&path, "name")));
+            }
             items.push(item);
         }
     }
@@ -110,7 +120,9 @@ fn items<T: Item>(
             .any(|item| item.id() == builtin.id())
         {
             ids.add(builtin.id(), None);
-            names.add(builtin.name(), None);
+            if let Some(name) = builtin.name() {
+                names.add(name, None);
+            }
             items.push(builtin);
         }
     }
@@ -159,13 +171,30 @@ fn check_connection_preset(
     }
 }
 
+fn sampler_defaults(root: &Map<String, Value>, ids: &mut Unique) -> Result<SamplerDefaults> {
+    const PATH: &str = "config.sampler_defaults";
+    let empty = Map::new();
+    let object = object(root, "sampler_defaults", &empty)?;
+    let text_completions: TextCompletionsDefaults = singleton(object, PATH, "text_completions")?;
+    ids.add(
+        &text_completions.id,
+        Some(format!("{PATH}.text_completions.id")),
+    );
+    let chat_completions: ChatCompletionsDefaults = singleton(object, PATH, "chat_completions")?;
+    ids.add(
+        &chat_completions.id,
+        Some(format!("{PATH}.chat_completions.id")),
+    );
+    Ok(SamplerDefaults {
+        text_completions,
+        chat_completions,
+    })
+}
+
 fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<SamplerPresets> {
     const PATH: &str = "config.sampler_presets";
     let empty = Map::new();
-    let object = match root.get("sampler_presets") {
-        Some(value) => as_object(value, PATH)?,
-        None => &empty,
-    };
+    let object = object(root, "sampler_presets", &empty)?;
     let text_completions = items(
         object.get("text_completions"),
         &field_path(PATH, "text_completions"),
@@ -184,7 +213,7 @@ fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<Sample
         text_completions,
         chat_completions,
         meta: Meta {
-            unknown: unknown_keys(object, SAMPLER_PRESET_KEYS, &[]),
+            unknown: unknown_keys(object, SAMPLER_PRESET_KEYS),
             ..Meta::default()
         },
     })
@@ -218,14 +247,17 @@ impl Config {
             None => VERSION,
         };
         let mut ids = Unique::default();
-        let backend: Backend = singleton(root, "backend")?;
+        let backend: Backend = singleton(root, "config", "backend")?;
         ids.add(&backend.id, Some("config.backend.id".to_owned()));
-        let context: Context = singleton(root, "context")?;
+        let context: Context = singleton(root, "config", "context")?;
         ids.add(&context.id, Some("config.context.id".to_owned()));
-        let providers = builtin::providers();
-        for provider in &providers {
-            ids.add(&provider.id, None);
-        }
+        let providers = items(
+            root.get("providers"),
+            "config.providers",
+            builtin::providers(),
+            &mut ids,
+            no_check,
+        )?;
         let connection_presets = items(
             root.get("connection_presets"),
             "config.connection_presets",
@@ -233,14 +265,12 @@ impl Config {
             &mut ids,
             check_connection_preset(&providers),
         )?;
-        let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
+        let sampler_globals: SamplerGlobals = singleton(root, "config", "sampler_globals")?;
         ids.add(
             &sampler_globals.id,
             Some("config.sampler_globals.id".to_owned()),
         );
-        let sampler_defaults = SamplerDefaults::default();
-        ids.add(&sampler_defaults.text_completions.id, None);
-        ids.add(&sampler_defaults.chat_completions.id, None);
+        let sampler_defaults = sampler_defaults(root, &mut ids)?;
         let sampler_presets = sampler_presets(root, &mut ids)?;
         let context_templates = items(
             root.get("context_templates"),
@@ -293,7 +323,7 @@ impl Config {
             personas,
             characters,
             meta: Meta {
-                unknown: unknown_keys(root, TOP_LEVEL_KEYS, IGNORED_KEYS),
+                unknown: unknown_keys(root, TOP_LEVEL_KEYS),
                 ..Meta::default()
             },
         })

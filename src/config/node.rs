@@ -25,8 +25,6 @@ pub(crate) trait Node: Sized {
     /// Whether `key` is a schema field of this node, including inlined fields.
     fn is_known(key: &str) -> bool;
 
-    fn is_dropped(key: &str) -> bool;
-
     /// Load the schema fields from `object`. An absent field takes `base`'s value, or the schema
     /// default when there is no base; an absent field without a default is an error.
     fn load_fields(object: &Map<String, Value>, base: Option<&Self>, path: &str) -> Result<Self>;
@@ -78,7 +76,7 @@ pub(crate) fn load_node<T: Node>(value: &Value, base: Option<&T>, path: &str) ->
     let mut node = T::load_fields(object, base, path)?;
     node.meta_mut().unknown = object
         .iter()
-        .filter(|(key, _)| !T::is_known(key) && !T::is_dropped(key))
+        .filter(|(key, _)| !T::is_known(key))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     Ok(node)
@@ -104,10 +102,10 @@ pub(crate) fn save_node<T: Node>(node: &T, base: Option<&T>, allow: Allow<'_>) -
     Value::Object(out)
 }
 
-/// A vector element with identity and a name.
+/// A vector element with identity, and a name if its schema has one.
 pub(crate) trait Item: Node + Clone {
     fn id(&self) -> &str;
-    fn name(&self) -> &str;
+    fn name(&self) -> Option<&str>;
 }
 
 macro_rules! item {
@@ -118,8 +116,8 @@ macro_rules! item {
                     &self.id
                 }
 
-                fn name(&self) -> &str {
-                    &self.name
+                fn name(&self) -> Option<&str> {
+                    Some(&self.name)
                 }
             }
         )*
@@ -137,9 +135,20 @@ item!(
     super::schema::Character,
 );
 
-/// Sort case-insensitively by name, keeping the relative order of equal names.
+impl Item for super::schema::Provider {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn name(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// Sort case-insensitively by name, keeping the relative order of equal names. Items without a
+/// name keep their order.
 pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
-    items.sort_by_cached_key(|item| item.name().to_lowercase());
+    items.sort_by_cached_key(|item| item.name().map(str::to_lowercase));
 }
 
 /// Defines a config node struct and its [`Node`] impl.
@@ -155,7 +164,7 @@ pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
 macro_rules! node {
     (
         $(#[$attr:meta])*
-        pub struct $name:ident $([drop $($drop:literal),*])? {
+        pub struct $name:ident {
             $(
                 $(#[$field_attr:meta])*
                 $kind:ident $field:ident : $type:ty $(= $default:expr)? $(=> $valid:expr)?;
@@ -173,11 +182,6 @@ macro_rules! node {
         impl $crate::config::node::Node for $name {
             fn is_known(key: &str) -> bool {
                 false $(|| $crate::config::node::node!(@known $kind $field $type, key))*
-            }
-
-            fn is_dropped(key: &str) -> bool {
-                let _ = key;
-                false $($(|| key == $drop)*)?
             }
 
             fn load_fields(

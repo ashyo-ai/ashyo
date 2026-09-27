@@ -1,10 +1,7 @@
 //! Saving: the sparse form, written atomically.
 
-use std::ffi::OsString;
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
 use std::path::Path;
-use std::process;
 
 use serde_json::{Map, Value};
 
@@ -101,38 +98,23 @@ impl Config {
         Value::Object(out)
     }
 
-    /// The sparse form as file text: two-space indentation and a final newline.
+    /// The sparse form as file text, with two-space indentation.
     pub fn to_json_string(&self) -> String {
-        let mut text =
-            serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes");
-        text.push('\n');
-        text
+        serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes")
     }
 
     /// Write the sparse form to `path`, creating its directory, through a temporary file beside
-    /// it renamed into place.
+    /// it with the extension `tmp`, renamed into place.
     pub fn save(&self, path: &Path) -> Result<()> {
         let error = |source| Error::Io {
             path: path.to_owned(),
             source,
         };
-        let file_name = path
-            .file_name()
-            .ok_or_else(|| error(io::Error::new(io::ErrorKind::InvalidInput, "no file name")))?;
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             fs::create_dir_all(dir).map_err(error)?;
         }
-        let mut temp_name = OsString::from(".");
-        temp_name.push(file_name);
-        temp_name.push(format!(".{}.tmp", process::id()));
-        let temp = path.with_file_name(temp_name);
-        let text = self.to_json_string();
-        let result = File::create(&temp)
-            .and_then(|mut file| {
-                file.write_all(text.as_bytes())?;
-                file.sync_all()
-            })
-            .and_then(|()| fs::rename(&temp, path));
+        let temp = path.with_extension("tmp");
+        let result = fs::write(&temp, self.to_json_string()).and_then(|()| fs::rename(&temp, path));
         if result.is_err() {
             let _ = fs::remove_file(&temp);
         }
