@@ -483,16 +483,16 @@ fn unknown_keys_are_rejected_with_their_path() {
     );
 
     let (error, path) = messages_error(|values| {
-        alternate(values, 1).insert("participant_name".to_owned(), json!("Assistant"));
+        alternate(values, 1).insert("extra".to_owned(), json!("Assistant"));
     });
     assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(path, "messages[1].alternates[0].participant_name");
+    assert_eq!(path, "messages[1].alternates[0].extra");
 
     let (error, path) = messages_error(|values| {
-        values[0]["index"] = json!(0);
+        values[0]["extra"] = json!(0);
     });
     assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(path, "messages[0].index");
+    assert_eq!(path, "messages[0].extra");
 }
 
 #[test]
