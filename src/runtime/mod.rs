@@ -330,6 +330,16 @@ impl Runtime {
         Ok(())
     }
 
+    /// [`Config::import_character_card`], then save the config. Returns the new character's name.
+    pub fn import_character_card(&self, body: &[u8]) -> Result<String> {
+        let mut shared = self.lock();
+        let mut config = shared.config.clone();
+        let name = config.import_character_card(body)?;
+        config.save(&self.paths.config_file)?;
+        shared.config = config;
+        Ok(name)
+    }
+
     /// Save an item of `kind` and the config. With no `name`, add an item named `new_name`: the
     /// kind's default with each field in `values` set. Otherwise rename the item named `name` to
     /// `new_name`, as [`Runtime::rename_preset`] does, which a built-in item refuses unless the

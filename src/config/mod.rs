@@ -1,4 +1,5 @@
-//! The config file: its typed model, shipped defaults and built-ins, loading, and sparse saving.
+//! The config file: its typed model, shipped defaults and built-ins, loading, sparse saving, and
+//! character card import.
 //!
 //! In memory a [`Config`] is always fully populated; absent values take their default at load,
 //! and missing built-ins are seeded. The file holds only what differs from the defaults: a
@@ -6,6 +7,7 @@
 //! defaults. Load never rewrites the file.
 
 pub mod builtin;
+mod card;
 mod error;
 mod helpers;
 mod item;

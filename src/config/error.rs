@@ -34,6 +34,16 @@ pub enum Error {
     DeleteDefault { kind: Kind },
     /// A built-in item cannot be renamed, as every load seeds a built-in missing by name.
     RenameBuiltin { kind: Kind, name: String },
+    /// A PNG given as a character card has no text chunk carrying one.
+    PngWithoutCard,
+    /// The card a PNG carries is not base64-encoded UTF-8.
+    PngCardUndecodable,
+    /// A character card that is neither a PNG nor UTF-8 text.
+    NotCardData,
+    /// A character card that is not a JSON object.
+    CardNotObject,
+    /// A character card whose name is blank once trimmed.
+    CardWithoutName,
 }
 
 impl Error {
@@ -52,7 +62,12 @@ impl Error {
             | Error::NameTaken { .. }
             | Error::NotOverridable { .. }
             | Error::DeleteDefault { .. }
-            | Error::RenameBuiltin { .. } => None,
+            | Error::RenameBuiltin { .. }
+            | Error::PngWithoutCard
+            | Error::PngCardUndecodable
+            | Error::NotCardData
+            | Error::CardNotObject
+            | Error::CardWithoutName => None,
         }
     }
 }
@@ -77,6 +92,15 @@ impl fmt::Display for Error {
             Error::RenameBuiltin { kind, name } => {
                 write!(f, "Cannot rename the built-in {kind} {name:?}.")
             }
+            Error::PngWithoutCard => write!(f, "The PNG has no embedded character card."),
+            Error::PngCardUndecodable => {
+                write!(f, "The PNG character card data could not be decoded.")
+            }
+            Error::NotCardData => {
+                write!(f, "Not a character card: expected JSON or a PNG card.")
+            }
+            Error::CardNotObject => write!(f, "Not a character card: expected a JSON object."),
+            Error::CardWithoutName => write!(f, "The character card has no name."),
         }
     }
 }
