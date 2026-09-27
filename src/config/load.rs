@@ -1,6 +1,5 @@
 //! Loading: parse, fill defaults, seed missing built-ins, validate.
 
-use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -11,7 +10,7 @@ use super::node::{
     Item, Node, as_array, as_object, check_keys, decode, field_path, load_node, sort_by_name,
 };
 use super::schema::*;
-use super::value::{valid_uuid, version_valid};
+use super::value::version_valid;
 use super::{Config, Error, Result, VERSION, builtin};
 
 const TOP_LEVEL_KEYS: &[&str] = &[
@@ -29,36 +28,6 @@ const TOP_LEVEL_KEYS: &[&str] = &[
 
 const SAMPLER_PRESET_KEYS: &[&str] = &["text_completions", "chat_completions"];
 
-/// Values that must be unique, each with the file path it came from, or `None` for values from
-/// code. A collision is reported at the later file path, or at the file path if one side is code.
-#[derive(Default)]
-struct Unique(Vec<(String, Option<String>)>);
-
-impl Unique {
-    fn add(&mut self, value: &str, path: Option<String>) {
-        self.0.push((value.to_owned(), path));
-    }
-
-    fn check(&self, error: impl Fn(String, String) -> Error) -> Result<()> {
-        let mut seen: HashMap<&str, Option<&str>> = HashMap::new();
-        for (value, path) in &self.0 {
-            if let Some(previous) = seen.insert(value, path.as_deref()) {
-                let path = path.as_deref().or(previous).unwrap_or("config");
-                return Err(error(value.clone(), path.to_owned()));
-            }
-        }
-        Ok(())
-    }
-}
-
-fn duplicate_id(id: String, path: String) -> Error {
-    Error::DuplicateId { id, path }
-}
-
-fn duplicate_name(name: String, path: String) -> Error {
-    Error::DuplicateName { name, path }
-}
-
 fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<T> {
     match root.get(key) {
         Some(value) => load_node(value, None, &format!("config.{key}")),
@@ -66,27 +35,29 @@ fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<
     }
 }
 
-/// Load a vector of items: each file element against its built-in when its id matches one, then
-/// the built-ins missing from the file, then a sort by name.
+/// Load a vector of items: each file element against the built-in sharing its name, then the
+/// built-ins missing from the file, then a sort by name.
 fn items<T: Item>(
     value: Option<&Value>,
     path: &str,
     builtins: Vec<T>,
-    ids: &mut Unique,
     check: impl Fn(&Map<String, Value>, &str) -> Result<()>,
 ) -> Result<Vec<T>> {
     let mut items: Vec<T> = Vec::new();
-    let mut names = Unique::default();
     if let Some(value) = value {
         for (index, element) in as_array(value, path)?.iter().enumerate() {
             let path = format!("{path}[{index}]");
             let object = as_object(element, &path)?;
             check(object, &path)?;
-            let id = object.get("id").and_then(Value::as_str);
-            let base = builtins.iter().find(|builtin| Some(builtin.id()) == id);
+            let name = object.get("name").and_then(Value::as_str);
+            let base = builtins.iter().find(|builtin| Some(builtin.name()) == name);
             let item: T = load_node(element, base, &path)?;
-            ids.add(item.id(), Some(field_path(&path, "id")));
-            names.add(item.name(), Some(field_path(&path, "name")));
+            if items.iter().any(|other| other.name() == item.name()) {
+                return Err(Error::DuplicateName {
+                    name: item.name().to_owned(),
+                    path: field_path(&path, "name"),
+                });
+            }
             items.push(item);
         }
     }
@@ -94,14 +65,11 @@ fn items<T: Item>(
     for builtin in builtins {
         if !items[..file_count]
             .iter()
-            .any(|item| item.id() == builtin.id())
+            .any(|item| item.name() == builtin.name())
         {
-            ids.add(builtin.id(), None);
-            names.add(builtin.name(), None);
             items.push(builtin);
         }
     }
-    names.check(duplicate_name)?;
     sort_by_name(&mut items);
     Ok(items)
 }
@@ -110,38 +78,22 @@ fn no_check(_: &Map<String, Value>, _: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_connection_preset(
-    providers: &[Provider],
-) -> impl Fn(&Map<String, Value>, &str) -> Result<()> {
-    move |object, path| {
-        for key in ["id", "name", "provider", "protocol"] {
-            if !object.contains_key(key) {
-                return Err(Error::MissingKey {
-                    path: field_path(path, key),
-                });
-            }
+fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
+    for key in ["name", "provider", "protocol"] {
+        if !object.contains_key(key) {
+            return Err(Error::MissingKey {
+                path: field_path(path, key),
+            });
         }
-        let id: String = decode(
-            &object["provider"],
-            path,
-            "provider",
-            |id| id,
-            |id: &String| valid_uuid(id),
-        )?;
-        let provider = providers
-            .iter()
-            .find(|provider| provider.id == id)
-            .ok_or_else(|| Error::UnknownProvider {
-                id: id.clone(),
-                path: field_path(path, "provider"),
-            })?;
-        check_keys(object, path, |key| {
-            ConnectionPreset::persists(key, Some(provider))
-        })
     }
+    let key: ProviderKey = decode(&object["provider"], path, "provider", |key| key, |_| true)?;
+    let provider = builtin::provider(key);
+    check_keys(object, path, |key| {
+        ConnectionPreset::persists(key, &provider)
+    })
 }
 
-fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<SamplerPresets> {
+fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
     const PATH: &str = "config.sampler_presets";
     let empty = Map::new();
     let object = match root.get("sampler_presets") {
@@ -153,14 +105,12 @@ fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<Sample
         object.get("text_completions"),
         &field_path(PATH, "text_completions"),
         Vec::new(),
-        ids,
         no_check,
     )?;
     let chat_completions = items(
         object.get("chat_completions"),
         &field_path(PATH, "chat_completions"),
         Vec::new(),
-        ids,
         no_check,
     )?;
     Ok(SamplerPresets {
@@ -197,57 +147,46 @@ impl Config {
             Some(value) => decode(value, "config", "version", |version| version, version_valid)?,
             None => VERSION,
         };
-        let mut ids = Unique::default();
         let backend: Backend = singleton(root, "backend")?;
         let providers = builtin::providers();
-        for provider in &providers {
-            ids.add(&provider.id, None);
-        }
         let connection_presets = items(
             root.get("connection_presets"),
             "config.connection_presets",
             Vec::new(),
-            &mut ids,
-            check_connection_preset(&providers),
+            check_connection_preset,
         )?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
-        let sampler_presets = sampler_presets(root, &mut ids)?;
+        let sampler_presets = sampler_presets(root)?;
         let context_templates = items(
             root.get("context_templates"),
             "config.context_templates",
             builtin::context_templates(),
-            &mut ids,
             no_check,
         )?;
         let instruct_templates = items(
             root.get("instruct_templates"),
             "config.instruct_templates",
             builtin::instruct_templates(),
-            &mut ids,
             no_check,
         )?;
         let system_prompts = items(
             root.get("system_prompts"),
             "config.system_prompts",
             builtin::system_prompts(),
-            &mut ids,
             no_check,
         )?;
         let personas = items(
             root.get("personas"),
             "config.personas",
             builtin::personas(),
-            &mut ids,
             no_check,
         )?;
         let characters = items(
             root.get("characters"),
             "config.characters",
             builtin::characters(),
-            &mut ids,
             no_check,
         )?;
-        ids.check(duplicate_id)?;
         Ok(Config {
             version,
             backend,

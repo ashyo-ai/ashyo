@@ -2,7 +2,7 @@
 //!
 //! In memory a [`Config`] is always fully populated; absent values take their default at load,
 //! and missing built-ins are seeded. The file holds only what differs from the defaults: a
-//! built-in item against its shipped values (matched by `id`), anything else against the schema
+//! built-in item against its shipped values (matched by `name`), anything else against the schema
 //! defaults. Load never rewrites the file.
 
 pub mod builtin;

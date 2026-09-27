@@ -2,15 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::config::{
-    Config, ConnectionPreset, Error, InstructTemplate, Protocol, StopSequence, builtin,
+    ChatCompletionsPreset, Config, ConnectionPreset, Error, InstructTemplate, Persona, Protocol,
+    ProviderKey, StopSequence, builtin,
 };
 use serde_json::{Value, json};
-
-const KOBOLDCPP: &str = "201647b9-06eb-4ed2-818d-158551c4a8d1";
-const OPENROUTER: &str = "41ccc35f-bbad-4961-9e31-a063ea42800d";
-const CHATML: &str = "43d87983-bdd8-4d77-9649-037e424c92a4";
-const USER_ID: &str = "0b0b3d6e-1c1f-4c55-9a64-3f5f3c3f0a01";
-const USER_ID_2: &str = "0b0b3d6e-1c1f-4c55-9a64-3f5f3c3f0a02";
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -43,9 +38,8 @@ fn keys(value: &Value) -> Vec<&str> {
 
 fn kobold_preset(extra: Value) -> Value {
     let mut preset = json!({
-        "id": USER_ID,
         "name": "Local",
-        "provider": KOBOLDCPP,
+        "provider": "koboldcpp",
         "protocol": "text_completions"
     });
     preset
@@ -53,6 +47,14 @@ fn kobold_preset(extra: Value) -> Value {
         .unwrap()
         .extend(extra.as_object().unwrap().clone());
     preset
+}
+
+fn chatml(config: &mut Config) -> &mut InstructTemplate {
+    config
+        .instruct_templates
+        .iter_mut()
+        .find(|t| t.name == "ChatML")
+        .unwrap()
 }
 
 #[test]
@@ -101,25 +103,17 @@ fn save_writes_pretty_sparse_json_atomically() {
 }
 
 #[test]
-fn a_customized_built_in_is_its_id_plus_changed_fields() {
+fn a_customized_built_in_is_its_name_plus_changed_fields() {
     let mut config = Config::default();
     config.backend.read_timeout = 60;
-    let chatml = config
-        .instruct_templates
-        .iter_mut()
-        .find(|t| t.id == CHATML)
-        .unwrap();
-    chatml.user_prefix = "<|user|>".to_owned();
-    chatml.name = "ChatML (mine)".to_owned();
+    chatml(&mut config).user_prefix = "<|user|>".to_owned();
     let saved = config.to_value();
     assert_eq!(
         saved,
         json!({
             "version": 0,
             "backend": {"read_timeout": 60},
-            "instruct_templates": [
-                {"id": CHATML, "name": "ChatML (mine)", "user_prefix": "<|user|>"}
-            ]
+            "instruct_templates": [{"name": "ChatML", "user_prefix": "<|user|>"}]
         })
     );
     let loaded = load(saved.clone()).unwrap();
@@ -131,29 +125,24 @@ fn a_customized_built_in_is_its_id_plus_changed_fields() {
 fn a_value_set_back_to_its_default_disappears() {
     let mut config = load(json!({
         "backend": {"connect_timeout": 10},
-        "instruct_templates": [{"id": CHATML, "stop_sequence": "</s>"}]
+        "instruct_templates": [{"name": "ChatML", "stop_sequence": "</s>"}]
     }))
     .unwrap();
     config.backend.connect_timeout = 30;
-    let chatml = config
-        .instruct_templates
-        .iter_mut()
-        .find(|t| t.id == CHATML)
-        .unwrap();
-    chatml.stop_sequence = Some(StopSequence::Text("<|im_end|>".to_owned()));
+    chatml(&mut config).stop_sequence = Some(StopSequence::Text("<|im_end|>".to_owned()));
     assert_eq!(config.to_value(), json!({"version": 0}));
     let equal_to_default = json!({
         "backend": {"connect_timeout": 30},
-        "instruct_templates": [{"id": CHATML, "name": "ChatML"}],
+        "instruct_templates": [{"name": "ChatML", "stop_sequence": "<|im_end|>"}],
         "sampler_presets": {"text_completions": [
-            {"id": USER_ID, "name": "tc", "temperature": 1, "top_p": 0.95}
+            {"name": "tc", "temperature": 1, "top_p": 0.95}
         ]}
     });
     assert_eq!(
         round_trip(equal_to_default),
         json!({
             "version": 0,
-            "sampler_presets": {"text_completions": [{"id": USER_ID, "name": "tc"}]}
+            "sampler_presets": {"text_completions": [{"name": "tc"}]}
         })
     );
 }
@@ -164,19 +153,17 @@ fn empty_vectors_singletons_and_untouched_built_ins_are_omitted() {
     config
         .sampler_presets
         .chat_completions
-        .push(ashyo::config::ChatCompletionsPreset {
-            id: USER_ID.to_owned(),
+        .push(ChatCompletionsPreset {
             name: "cc".to_owned(),
             samplers: Default::default(),
         });
     config.sampler_globals.banned_tokens = vec!["x".to_owned()];
-    let saved = config.to_value();
     assert_eq!(
-        saved,
+        config.to_value(),
         json!({
             "version": 0,
             "sampler_globals": {"banned_tokens": ["x"]},
-            "sampler_presets": {"chat_completions": [{"id": USER_ID, "name": "cc"}]}
+            "sampler_presets": {"chat_completions": [{"name": "cc"}]}
         })
     );
 }
@@ -189,7 +176,7 @@ fn rows_are_written_whole_when_they_differ() {
     assert_eq!(
         config.to_value()["context_templates"],
         json!([{
-            "id": builtin::DEFAULT_CONTEXT_TEMPLATE_ID,
+            "name": "Default",
             "rows": [
                 {"section": "system_prompt"},
                 {"section": "lore_early"},
@@ -200,25 +187,19 @@ fn rows_are_written_whole_when_they_differ() {
             ]
         }])
     );
-    let loaded = load(config.to_value()).unwrap();
-    assert_eq!(loaded, config);
+    assert_eq!(load(config.to_value()).unwrap(), config);
 }
 
 #[test]
 fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
     let config = load(json!({
         "backend": {"read_timeout": 5},
-        "personas": [{"id": USER_ID, "name": "Ada", "description": "Me."}]
+        "personas": [{"name": "Ada", "description": "Me."}]
     }))
     .unwrap();
     assert_eq!(config.backend.connect_timeout, 30);
     assert_eq!(config.personas.len(), 2);
-    assert!(
-        config
-            .personas
-            .iter()
-            .any(|p| p.id == builtin::DEFAULT_PERSONA_ID)
-    );
+    assert!(config.personas.iter().any(|p| p.name == "User"));
     assert_eq!(
         config.instruct_templates.len(),
         builtin::instruct_templates().len()
@@ -227,48 +208,36 @@ fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
 
 #[test]
 fn built_in_in_file_fills_absent_keys_from_its_shipped_values() {
-    let config = load(json!({"instruct_templates": [{"id": CHATML}]})).unwrap();
-    let chatml = config
-        .instruct_templates
-        .iter()
-        .find(|t| t.id == CHATML)
-        .unwrap();
+    let mut config = load(json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
     let shipped = builtin::instruct_templates()
         .into_iter()
-        .find(|t| t.id == CHATML)
+        .find(|t| t.name == "ChatML")
         .unwrap();
-    assert_eq!(chatml, &shipped);
+    assert_eq!(chatml(&mut config), &shipped);
+    let config = load(json!({"personas": [{"name": "User"}]})).unwrap();
+    assert_eq!(config.personas, builtin::personas());
 }
 
 #[test]
 fn a_user_item_is_its_required_keys_plus_changed_fields() {
     let mut config = Config::default();
-    let shipped = config
-        .instruct_templates
-        .iter()
-        .find(|t| t.id == CHATML)
-        .unwrap()
-        .clone();
     let copy = InstructTemplate {
-        id: USER_ID.to_owned(),
         name: "My ChatML".to_owned(),
-        ..shipped
+        ..chatml(&mut config).clone()
     };
     config.instruct_templates.push(copy);
-    config.personas.push(ashyo::config::Persona {
-        id: USER_ID_2.to_owned(),
+    config.personas.push(Persona {
         name: "Ada".to_owned(),
         description: String::new(),
     });
     let saved = config.to_value();
     assert_eq!(
         saved["personas"],
-        json!([{"id": USER_ID_2, "name": "Ada", "description": ""}])
+        json!([{"name": "Ada", "description": ""}])
     );
     assert_eq!(
         saved["instruct_templates"],
         json!([{
-            "id": USER_ID,
             "name": "My ChatML",
             "stop_sequence": "<|im_end|>",
             "wrap_sequences_with_newlines": true,
@@ -286,7 +255,7 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
     let copy = loaded
         .instruct_templates
         .iter()
-        .find(|t| t.id == USER_ID)
+        .find(|t| t.name == "My ChatML")
         .unwrap();
     assert_eq!(
         copy.stop_sequence,
@@ -296,11 +265,11 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
 
 #[test]
 fn named_vectors_sort_case_insensitively_at_load() {
-    let persona = |id: &str, name: &str| json!({"id": id, "name": name, "description": ""});
+    let persona = |name: &str| json!({"name": name, "description": ""});
     let config = load(json!({"personas": [
-        persona(USER_ID, "bob"),
-        persona(USER_ID_2, "Alice"),
-        persona("0b0b3d6e-1c1f-4c55-9a64-3f5f3c3f0a03", "carol"),
+        persona("bob"),
+        persona("Alice"),
+        persona("carol"),
     ]}))
     .unwrap();
     let names: Vec<&str> = config.personas.iter().map(|p| p.name.as_str()).collect();
@@ -328,7 +297,6 @@ fn code_owned_nodes_are_never_written() {
 #[test]
 fn unknown_keys_are_errors_at_every_level() {
     let row_template = json!({
-        "id": USER_ID,
         "name": "t",
         "rows": [{"section": "persona", "color": "red"}]
     });
@@ -336,16 +304,16 @@ fn unknown_keys_are_errors_at_every_level() {
         (json!({"future": 1}), "config.future"),
         (json!({"backend": {"retries": 3}}), "config.backend.retries"),
         (
-            json!({"personas": [{"id": USER_ID, "name": "Ada", "description": "", "mood": "happy"}]}),
+            json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}),
             "config.personas[0].mood",
         ),
         (
-            json!({"instruct_templates": [{"id": CHATML, "extra": ""}]}),
-            "config.instruct_templates[0].extra",
+            json!({"instruct_templates": [{"name": "ChatML", "id": ""}]}),
+            "config.instruct_templates[0].id",
         ),
         (
             json!({"sampler_presets": {"text_completions": [
-                {"id": USER_ID, "name": "tc", "temperature": 1, "top_z": 0}
+                {"name": "tc", "temperature": 1, "top_z": 0}
             ]}}),
             "config.sampler_presets.text_completions[0].top_z",
         ),
@@ -374,9 +342,8 @@ fn connection_presets_persist_only_their_provider_fields() {
     let mut config = load(json!({"connection_presets": [
         kobold_preset(json!({"port": 5001, "api_key": "  "})),
         {
-            "id": USER_ID_2,
             "name": "Router",
-            "provider": OPENROUTER,
+            "provider": "openrouter",
             "protocol": "chat_completions",
             "model": "some/model",
             "allow_fallback_providers": false
@@ -384,18 +351,18 @@ fn connection_presets_persist_only_their_provider_fields() {
     ]}))
     .unwrap();
     let local = &config.connection_presets[0];
+    assert_eq!(local.provider, ProviderKey::Koboldcpp);
     assert_eq!(local.protocol, Protocol::TextCompletions);
     assert_eq!(local.api_key, None);
     assert_eq!(local.model, None);
-    config.connection_presets[0].model = Some("ignored".to_owned());
+    config.connection_presets[0].model = Some("not persisted".to_owned());
     config.connection_presets[0].context_size = Some(8192);
     let saved = config.to_value();
     assert_eq!(
         saved["connection_presets"][0],
         json!({
-            "id": USER_ID,
             "name": "Local",
-            "provider": KOBOLDCPP,
+            "provider": "koboldcpp",
             "protocol": "text_completions",
             "port": 5001,
             "context_size": 8192
@@ -404,7 +371,6 @@ fn connection_presets_persist_only_their_provider_fields() {
     assert_eq!(
         keys(&saved["connection_presets"][1]),
         [
-            "id",
             "name",
             "provider",
             "protocol",
@@ -417,7 +383,7 @@ fn connection_presets_persist_only_their_provider_fields() {
 #[test]
 fn numbers_keep_their_types() {
     let config = load(json!({"sampler_presets": {"text_completions": [
-        {"id": USER_ID, "name": "tc", "temperature": 1, "dry_multiplier": 2.0}
+        {"name": "tc", "temperature": 1, "dry_multiplier": 2.0}
     ]}}))
     .unwrap();
     let samplers = &config.sampler_presets.text_completions[0].samplers;
@@ -453,16 +419,24 @@ fn invalid_values_name_their_path() {
             "config.connection_presets[0].protocol",
         ),
         (
+            json!({"connection_presets": [kobold_preset(json!({"provider": "ollama"}))]}),
+            "config.connection_presets[0].provider",
+        ),
+        (
             json!({"sampler_presets": {"chat_completions": [
-                {"id": USER_ID, "name": "cc", "logit_bias": {"42": 101}}
+                {"name": "cc", "logit_bias": {"42": 101}}
             ]}}),
             "config.sampler_presets.chat_completions[0].logit_bias",
         ),
         (
             json!({"context_templates": [
-                {"id": USER_ID, "name": "t", "rows": [{"section": "persona", "enabled": "yes"}]}
+                {"name": "t", "rows": [{"section": "persona", "enabled": "yes"}]}
             ]}),
             "config.context_templates[0].rows[0].enabled",
+        ),
+        (
+            json!({"personas": [{"name": 7}]}),
+            "config.personas[0].name",
         ),
         (json!({"personas": {}}), "config.personas"),
     ];
@@ -488,19 +462,19 @@ fn version_other_than_zero_is_invalid() {
 fn missing_required_keys_are_errors() {
     let cases = [
         (
-            json!({"personas": [{"id": USER_ID, "name": "Ada"}]}),
+            json!({"personas": [{"name": "Ada"}]}),
             "config.personas[0].description",
         ),
         (
-            json!({"system_prompts": [{"name": "Mine"}]}),
-            "config.system_prompts[0].id",
+            json!({"system_prompts": [{"content": "Hi."}]}),
+            "config.system_prompts[0].name",
         ),
         (
-            json!({"context_templates": [{"id": USER_ID, "name": "t", "rows": [{"prefix": ""}]}]}),
+            json!({"context_templates": [{"name": "t", "rows": [{"prefix": ""}]}]}),
             "config.context_templates[0].rows[0].section",
         ),
         (
-            json!({"connection_presets": [{"id": USER_ID, "name": "x", "provider": KOBOLDCPP}]}),
+            json!({"connection_presets": [{"name": "x", "provider": "koboldcpp"}]}),
             "config.connection_presets[0].protocol",
         ),
     ];
@@ -512,39 +486,22 @@ fn missing_required_keys_are_errors() {
 }
 
 #[test]
-fn duplicate_ids_are_errors() {
-    let persona = |name: &str| json!({"id": USER_ID, "name": name, "description": ""});
-    let (error, path) = error_path(json!({
-        "personas": [persona("A")],
-        "characters": [persona("B")]
-    }));
-    assert!(matches!(error, Error::DuplicateId { .. }), "{error}");
-    assert_eq!(path, "config.characters[0].id");
-    let (error, path) = error_path(json!({
-        "system_prompts": [{"id": KOBOLDCPP, "name": "Provider id"}]
-    }));
-    assert!(matches!(error, Error::DuplicateId { .. }), "{error}");
-    assert_eq!(path, "config.system_prompts[0].id");
-    let (_, path) = error_path(json!({
-        "system_prompts": [{"id": builtin::DEFAULT_PERSONA_ID, "name": "Persona id"}]
-    }));
-    assert_eq!(path, "config.system_prompts[0].id");
-}
-
-#[test]
 fn duplicate_names_within_a_vector_are_errors() {
     let (error, path) = error_path(json!({"system_prompts": [
-        {"id": USER_ID, "name": "Mine"},
-        {"id": USER_ID_2, "name": "Mine"}
+        {"name": "Mine"},
+        {"name": "Mine", "content": "Other."}
     ]}));
     assert!(matches!(error, Error::DuplicateName { .. }), "{error}");
     assert_eq!(path, "config.system_prompts[1].name");
-    let (error, path) = error_path(json!({"system_prompts": [{"id": USER_ID, "name": "Default"}]}));
+    let (error, path) = error_path(json!({"instruct_templates": [
+        {"name": "ChatML"},
+        {"name": "ChatML", "user_prefix": "x"}
+    ]}));
     assert!(matches!(error, Error::DuplicateName { .. }), "{error}");
-    assert_eq!(path, "config.system_prompts[0].name");
+    assert_eq!(path, "config.instruct_templates[1].name");
     let ok = json!({
-        "system_prompts": [{"id": USER_ID, "name": "Same"}],
-        "personas": [{"id": USER_ID_2, "name": "Same", "description": ""}]
+        "system_prompts": [{"name": "Same"}],
+        "personas": [{"name": "Same", "description": ""}]
     });
     assert!(load(ok).is_ok());
 }
@@ -562,9 +519,8 @@ fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
         ),
         (
             json!({
-                "id": USER_ID,
                 "name": "Router",
-                "provider": OPENROUTER,
+                "provider": "openrouter",
                 "protocol": "chat_completions",
                 "address": "localhost"
             }),
@@ -576,10 +532,6 @@ fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
         assert!(matches!(error, Error::UnknownKey { .. }), "{error}");
         assert_eq!(path, expected);
     }
-    let unknown_provider = kobold_preset(json!({"provider": USER_ID_2}));
-    let (error, path) = error_path(json!({"connection_presets": [unknown_provider]}));
-    assert!(matches!(error, Error::UnknownProvider { .. }), "{error}");
-    assert_eq!(path, "config.connection_presets[0].provider");
 }
 
 #[test]
@@ -591,16 +543,22 @@ fn parse_errors_and_non_object_roots_are_reported() {
 #[test]
 fn programmatic_presets_are_written_with_their_required_keys() {
     let mut config = Config::default();
-    let preset = load(json!({"connection_presets": [kobold_preset(json!({}))]}))
-        .unwrap()
-        .connection_presets
-        .remove(0);
     config.connection_presets.push(ConnectionPreset {
         name: "New".to_owned(),
-        ..preset
+        provider: ProviderKey::Koboldcpp,
+        protocol: Protocol::TextCompletions,
+        address: None,
+        port: None,
+        api_key: None,
+        model: None,
+        context_size: None,
+        context_size_auto_update: false,
+        model_providers: Vec::new(),
+        model_quantizations: Vec::new(),
+        allow_fallback_providers: true,
     });
     assert_eq!(
-        config.to_value()["connection_presets"][0],
-        json!({"id": USER_ID, "name": "New", "provider": KOBOLDCPP, "protocol": "text_completions"})
+        config.to_value()["connection_presets"],
+        json!([{"name": "New", "provider": "koboldcpp", "protocol": "text_completions"}])
     );
 }

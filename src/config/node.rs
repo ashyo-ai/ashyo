@@ -94,9 +94,8 @@ pub(crate) fn save_node<T: Node>(
     out
 }
 
-/// A vector element with identity and a name.
+/// A vector element, identified by its name.
 pub(crate) trait Item: Node + Clone {
-    fn id(&self) -> &str;
     fn name(&self) -> &str;
 }
 
@@ -104,10 +103,6 @@ macro_rules! item {
     ($($type:ty),* $(,)?) => {
         $(
             impl Item for $type {
-                fn id(&self) -> &str {
-                    &self.id
-                }
-
                 fn name(&self) -> &str {
                     &self.name
                 }
@@ -141,7 +136,7 @@ pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
 /// - `vec name: Vec<Node> = default;`: elements load and save against the schema defaults.
 ///
 /// Save writes a field only when it differs from the base's value, or from the schema default
-/// without a base. Without a base a field with no default is always written, and `id` always is.
+/// without a base. Without a base a field with no default is always written, and `name` always is.
 macro_rules! node {
     (
         $(#[$attr:meta])*
@@ -292,7 +287,7 @@ macro_rules! node {
     (@save $kind:ident $field:ident $type:ty, [], $self:ident, $base:ident, $out:ident, $allow:ident) => {
         let key = stringify!($field);
         let write = match $base {
-            Some(base) => key == "id" || $self.$field != base.$field,
+            Some(base) => key == "name" || $self.$field != base.$field,
             None => true,
         };
         if $allow(key) && write {

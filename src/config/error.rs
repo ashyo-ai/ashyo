@@ -16,14 +16,10 @@ pub enum Error {
     InvalidValue { path: String },
     /// A key without a default is absent.
     MissingKey { path: String },
-    /// An `id` already used elsewhere in the config.
-    DuplicateId { id: String, path: String },
     /// A `name` already used within the same vector.
     DuplicateName { name: String, path: String },
     /// A connection-preset key outside its provider's field set.
     UnknownKey { path: String },
-    /// A connection preset names a provider id that is not shipped.
-    UnknownProvider { id: String, path: String },
 }
 
 impl Error {
@@ -32,10 +28,8 @@ impl Error {
         match self {
             Error::InvalidValue { path }
             | Error::MissingKey { path }
-            | Error::DuplicateId { path, .. }
             | Error::DuplicateName { path, .. }
-            | Error::UnknownKey { path }
-            | Error::UnknownProvider { path, .. } => Some(path),
+            | Error::UnknownKey { path } => Some(path),
             Error::Io { .. } | Error::Parse(_) | Error::NoConfigDir => None,
         }
     }
@@ -49,14 +43,10 @@ impl fmt::Display for Error {
             Error::NoConfigDir => write!(f, "neither XDG_CONFIG_HOME nor HOME is set"),
             Error::InvalidValue { path } => write!(f, "invalid value for config field at {path}"),
             Error::MissingKey { path } => write!(f, "missing required config key at {path}"),
-            Error::DuplicateId { id, path } => write!(f, "duplicate config id {id:?} at {path}"),
             Error::DuplicateName { name, path } => {
                 write!(f, "duplicate config name {name:?} at {path}")
             }
             Error::UnknownKey { path } => write!(f, "unknown config key at {path}"),
-            Error::UnknownProvider { id, path } => {
-                write!(f, "unknown provider id {id:?} at {path}")
-            }
         }
     }
 }

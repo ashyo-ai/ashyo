@@ -9,28 +9,28 @@ use super::node::{Item, allow_all, save_node};
 use super::schema::*;
 use super::{Config, Error, Result, builtin};
 
-/// Each item against the built-in sharing its id, or else the schema defaults. A built-in with
-/// nothing but its id to write is omitted.
+/// Each item against the built-in sharing its name, or else the schema defaults. A built-in with
+/// nothing but its name to write is omitted.
 fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
     items
         .iter()
         .filter_map(|item| {
-            let base = builtins.iter().find(|builtin| builtin.id() == item.id());
+            let base = builtins
+                .iter()
+                .find(|builtin| builtin.name() == item.name());
             let object = save_node(item, base, &allow_all);
             (base.is_none() || object.len() > 1).then_some(Value::Object(object))
         })
         .collect()
 }
 
-fn connection_presets(presets: &[ConnectionPreset], providers: &[Provider]) -> Vec<Value> {
+fn connection_presets(presets: &[ConnectionPreset]) -> Vec<Value> {
     presets
         .iter()
         .map(|preset| {
-            let provider = providers
-                .iter()
-                .find(|provider| provider.id == preset.provider);
+            let provider = builtin::provider(preset.provider);
             Value::Object(save_node(preset, None, &|key| {
-                ConnectionPreset::persists(key, provider)
+                ConnectionPreset::persists(key, &provider)
             }))
         })
         .collect()
@@ -63,7 +63,7 @@ impl Config {
         insert_array(
             &mut out,
             "connection_presets",
-            connection_presets(&self.connection_presets, &builtin::providers()),
+            connection_presets(&self.connection_presets),
         );
         insert_object(
             &mut out,

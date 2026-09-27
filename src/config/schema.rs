@@ -109,6 +109,7 @@ pub enum StopSequence {
 
 serde_scalar!(
     Protocol,
+    ProviderKey,
     IncludeNames,
     ContextSection,
     PromptPostProcessing,
@@ -139,7 +140,6 @@ pub struct ProviderEndpoint {
 /// A shipped provider. Code-owned: never in the config file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
-    pub id: String,
     pub key: ProviderKey,
     pub category: ProviderCategory,
     pub address: String,
@@ -152,9 +152,8 @@ node! {
     /// A saved connection to a provider. Only the universal fields and those of the provider's
     /// category and provider-specific field set are read from or written to the file.
     pub struct ConnectionPreset {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
-        scalar provider: String => v::valid_uuid;
+        scalar provider: ProviderKey;
         scalar protocol: Protocol;
         scalar address: Option<String> = None;
         scalar port: Option<i64> = None => v::port_or_null;
@@ -272,7 +271,6 @@ pub struct SamplerDefaults {
 node! {
     /// A named set of text-completions samplers. In JSON the samplers sit beside `id` and `name`.
     pub struct TextCompletionsPreset {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         flatten samplers: TextCompletionsSamplers;
     }
@@ -281,7 +279,6 @@ node! {
 node! {
     /// A named set of chat-completions samplers. In JSON the samplers sit beside `id` and `name`.
     pub struct ChatCompletionsPreset {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         flatten samplers: ChatCompletionsSamplers;
     }
@@ -306,7 +303,6 @@ node! {
 node! {
     /// How the story string and chat history are assembled.
     pub struct ContextTemplate {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar example_separator: String = String::new();
         scalar chat_start: String = String::new();
@@ -324,7 +320,6 @@ node! {
 node! {
     /// The turn formatting of a text-completions model.
     pub struct InstructTemplate {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar stop_sequence: Option<StopSequence> = Some(StopSequence::Text(String::new()));
         scalar sequences_as_stop_strings: bool = true;
@@ -351,7 +346,6 @@ node! {
 node! {
     /// A system prompt.
     pub struct SystemPrompt {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar content: String = String::new();
     }
@@ -360,7 +354,6 @@ node! {
 node! {
     /// The user's persona.
     pub struct Persona {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar description: String;
     }
@@ -369,7 +362,6 @@ node! {
 node! {
     /// A character card.
     pub struct Character {
-        scalar id: String => v::valid_uuid;
         scalar name: String;
         scalar description: String;
         scalar personality: String = String::new();
@@ -416,13 +408,10 @@ impl ConnectionPreset {
                 .any(|fields| fields.contains(&key))
     }
 
-    /// Whether `key` is read from and written to the file for a preset of `provider`. With an
-    /// unknown provider only the universal fields persist.
-    pub fn persists(key: &str, provider: Option<&Provider>) -> bool {
+    /// Whether `key` is read from and written to the file for a preset of `provider`.
+    pub fn persists(key: &str, provider: &Provider) -> bool {
         Self::is_universal_field(key)
-            || provider.is_some_and(|provider| {
-                provider.category.connection_fields().contains(&key)
-                    || provider.key.connection_fields().contains(&key)
-            })
+            || provider.category.connection_fields().contains(&key)
+            || provider.key.connection_fields().contains(&key)
     }
 }

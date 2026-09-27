@@ -136,15 +136,6 @@ pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String>
     })
 }
 
-/// The canonical 8-4-4-4-12 hexadecimal form.
-pub(crate) fn valid_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.char_indices().all(|(index, char)| match index {
-            8 | 13 | 18 | 23 => char == '-',
-            _ => char.is_ascii_hexdigit(),
-        })
-}
-
 pub(crate) fn version_valid(value: &i64) -> bool {
     *value == super::VERSION
 }
