@@ -2,7 +2,7 @@
 use std::sync::Arc;
 
 use crate::prompt::{Candidate, Inputs};
-use crate::tokenizer::{Vocabularies, Vocabulary, select_tokenizer_vocabulary};
+use crate::tokenizer::{ModelSlugs, Vocabularies, Vocabulary, select_tokenizer_vocabulary};
 
 use super::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier,
@@ -22,6 +22,8 @@ pub enum Overhead {
     GenerationPrefix,
     /// The chat-completions envelope of each message.
     MessageEnvelope,
+    /// The fixed overhead of a chat-completions request, beyond its messages.
+    RequestOverhead,
 }
 
 /// What a provider counts itself: the first rung of each ladder, which a provider fills where
@@ -155,16 +157,19 @@ fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<Str
 }
 
 /// Prices a prompt down the ladder: `provider`'s counts, then the shipped vocabulary the
-/// provider's model selects from `vocabularies`, then the byte-class heuristic.
+/// provider's model selects from `vocabularies`, an alias resolved through `slugs`, then the
+/// byte-class heuristic.
 pub struct Estimator<'a> {
     pub provider: &'a dyn ProviderCounts,
     pub vocabularies: &'a Vocabularies,
+    pub slugs: &'a ModelSlugs,
 }
 
 impl Estimator<'_> {
     /// The vocabulary the inputs' provider and model select, if one is and it loads.
     fn vocabulary(&self, inputs: &Inputs) -> Option<Arc<Vocabulary>> {
-        let name = select_tokenizer_vocabulary(inputs.provider, inputs.model.as_deref()?)?;
+        let model = inputs.model.as_deref()?;
+        let name = select_tokenizer_vocabulary(inputs.provider, model, self.slugs)?;
         self.vocabularies.get(name).ok()
     }
 

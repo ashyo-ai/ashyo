@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 pub use error::{Error, Result};
 pub use registry::Vocabularies;
 pub use selection::{
-    canonicalize_model_name, find_canonical_vocabulary, select_tokenizer_vocabulary,
+    ModelSlugs, canonicalize_model_name, find_canonical_vocabulary, select_tokenizer_vocabulary,
 };
 pub use vocabulary::{AddedToken, Vocabulary};
 

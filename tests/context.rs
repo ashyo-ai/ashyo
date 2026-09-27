@@ -11,7 +11,9 @@ use ashyo::context::{
     measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
-use ashyo::tokenizer::{Vocabularies, select_tokenizer_vocabulary, shipped_tokenizers_dir};
+use ashyo::tokenizer::{
+    ModelSlugs, Vocabularies, select_tokenizer_vocabulary, shipped_tokenizers_dir,
+};
 use serde_json::{Map, Value, json};
 
 const SYSTEM_PROMPT: &str =
@@ -671,6 +673,7 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     let mut snapshot = snapshot(chat, config, request_type);
     estimator.estimate_prompt_snapshot(&mut snapshot);
@@ -731,6 +734,7 @@ fn continuing_drops_the_generation_prefix() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     let overhead: Vec<Overhead> = estimator
         .estimate_overhead(&snapshot)
@@ -873,6 +877,7 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let candidates = &snapshot.plan.candidates;
@@ -893,6 +898,7 @@ fn a_row_item_no_row_renders_costs_nothing() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let system = &snapshot.plan.candidates[0];
@@ -913,6 +919,7 @@ fn the_provider_count_is_the_first_rung() {
     let estimator = Estimator {
         provider: &provider,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     assert!(
@@ -936,10 +943,14 @@ fn a_shipped_vocabulary_counts_chat_completions_items() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let vocabulary = vocabularies
-        .get(select_tokenizer_vocabulary(ProviderKey::Openrouter, LLAMA).unwrap())
+        .get(
+            select_tokenizer_vocabulary(ProviderKey::Openrouter, LLAMA, &ModelSlugs::default())
+                .unwrap(),
+        )
         .unwrap();
     let count = |text: &str| vocabulary.count(text).unwrap() as i64;
     let estimates: Vec<Estimate> = snapshot
@@ -972,6 +983,7 @@ fn a_model_without_a_vocabulary_falls_back_to_byte_classes() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let weight = |text| estimate_token_weight(measure_token_weight(text));
@@ -997,6 +1009,7 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
@@ -1026,6 +1039,7 @@ fn the_provider_count_measures_the_prompt() {
     let estimator = Estimator {
         provider: &provider,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.measure_prompt_snapshot(&mut snapshot);
     assert_eq!(
@@ -1047,6 +1061,7 @@ fn without_a_provider_count_the_tree_totals_the_estimate() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator.measure_prompt_snapshot(&mut snapshot);
@@ -1100,6 +1115,7 @@ fn a_measured_count_is_reconciled_by_a_remainder() {
     let estimator = Estimator {
         provider: &provider,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator.measure_prompt_snapshot(&mut snapshot);
@@ -1165,6 +1181,7 @@ fn the_overview_totals_each_category_and_counts_injections() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
@@ -1279,6 +1296,7 @@ fn tokenized_snapshot() -> Snapshot {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     snapshot
@@ -1372,6 +1390,7 @@ fn the_provider_prices_the_overhead_first() {
     let estimator = Estimator {
         provider: &provider,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     let overhead = estimator.build_prompt_estimate(&snapshot).overhead;
     assert_eq!(overhead[0].1.method, Method::FixedOverhead);
@@ -1383,6 +1402,7 @@ fn the_provider_prices_the_overhead_first() {
     let estimator = Estimator {
         provider: &provider,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     let estimate = estimator.build_prompt_estimate(&snapshot);
     assert_eq!(
@@ -1570,6 +1590,7 @@ fn an_impossible_window_is_reported_as_negative() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     let snapshot =
         plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, false).unwrap();
@@ -1595,6 +1616,7 @@ fn a_measured_count_is_what_the_prompt_uses() {
     let estimator = Estimator {
         provider: &counts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     let estimate = estimator.build_prompt_estimate(&unbudgeted);
     assert_eq!(build_prompt_budget(&unbudgeted, &estimate), None);
@@ -1695,6 +1717,7 @@ fn plan_snapshot(
     let estimator = Estimator {
         provider,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator.plan_prompt_snapshot(&mut snapshot, overflow_retry)?;
@@ -1819,6 +1842,7 @@ fn estimate_total(chat: &Chat, config: &Config) -> i64 {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.build_prompt_estimate(&snapshot).total
 }

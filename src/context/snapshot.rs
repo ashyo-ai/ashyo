@@ -91,9 +91,26 @@ impl Snapshot {
         skipped_turn: Option<&str>,
     ) -> Result<Snapshot> {
         let candidates = collect_context_candidates(chat, config, &inputs, skipped_turn)?;
-        Ok(Snapshot {
+        Ok(Snapshot::from_plan(
+            Plan::new(candidates),
+            inputs,
+            budget,
+            request_type,
+            skipped_turn,
+        ))
+    }
+
+    /// A snapshot of `plan` under the frozen `inputs` and `budget`, created now.
+    pub fn from_plan(
+        plan: Plan,
+        inputs: Inputs,
+        budget: Option<Budget>,
+        request_type: RequestType,
+        skipped_turn: Option<&str>,
+    ) -> Snapshot {
+        Snapshot {
             id: Uuid::new_v4().to_string(),
-            plan: Plan::new(candidates),
+            plan,
             inputs,
             budget,
             measured_count: None,
@@ -105,6 +122,6 @@ impl Snapshot {
             request_type,
             skipped_turn_id: skipped_turn.map(str::to_owned),
             time_created: Timestamp::now(),
-        })
+        }
     }
 }

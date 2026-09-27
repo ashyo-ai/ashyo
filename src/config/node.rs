@@ -29,6 +29,11 @@ pub(crate) trait Node: Sized {
     /// Decode `value` for the field `key`, validated as a load validates it, and return it in its
     /// JSON form; `None` when `key` is not a field.
     fn decode_field(key: &str, value: &Value, path: &str) -> Option<Result<Value>>;
+
+    /// `value`, the JSON form of the scalar field `key`, in the form a request writes, where a
+    /// real keeps its fractional part; `None` when `key` is not a scalar field or `value` is not
+    /// its type.
+    fn exact_field(key: &str, value: &Value) -> Option<Value>;
 }
 
 pub(crate) fn field_path(path: &str, key: &str) -> String {
@@ -246,6 +251,24 @@ macro_rules! node {
                 )*
                 None
             }
+
+            fn exact_field(key: &str, value: &serde_json::Value) -> Option<serde_json::Value> {
+                $($crate::config::node::node!(@exact $kind $field $type, key, value);)*
+                None
+            }
+        }
+    };
+
+    (@exact flatten $field:ident $type:ty, $key:ident, $value:ident) => {
+        if <$type as $crate::config::node::Node>::is_known($key) {
+            return <$type as $crate::config::node::Node>::exact_field($key, $value);
+        }
+    };
+    (@exact vec $field:ident $type:ty, $key:ident, $value:ident) => {};
+    (@exact $kind:ident $field:ident $type:ty, $key:ident, $value:ident) => {
+        if $key == stringify!($field) {
+            return <$type as $crate::config::value::Scalar>::decode($value)
+                .map(|value| $crate::config::value::Scalar::encode_exact(&value));
         }
     };
 

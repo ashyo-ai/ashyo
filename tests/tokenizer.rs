@@ -5,8 +5,9 @@ use std::sync::Arc;
 use ashyo::config::ProviderKey::{Koboldcpp, Openrouter};
 use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
-    AddedToken, Error, Vocabularies, canonicalize_model_name, find_canonical_vocabulary,
-    resolve_tokenizer_file, select_tokenizer_vocabulary, shipped_tokenizers_dir,
+    AddedToken, Error, ModelSlugs, Vocabularies, canonicalize_model_name,
+    find_canonical_vocabulary, resolve_tokenizer_file, select_tokenizer_vocabulary,
+    shipped_tokenizers_dir,
 };
 use serde_json::{Value, json};
 
@@ -126,7 +127,7 @@ fn every_canonical_vocabulary_is_shipped() {
 
 #[test]
 fn openrouter_exceptions_canonicalize_inspected_models() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model);
+    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
     assert_eq!(canonical("thedrummer/rocinante-12b"), Some("mistral-nemo"));
     assert_eq!(canonical("microsoft/wizardlm-2-8x22b"), Some("mixtral"));
     assert_eq!(
@@ -136,14 +137,18 @@ fn openrouter_exceptions_canonicalize_inspected_models() {
     assert_eq!(canonical("gryphe/mythomax-l2-13b"), Some("llama-2"));
     assert_eq!(canonical("mancer/weaver"), Some("llama-2"));
     assert_eq!(
-        select_tokenizer_vocabulary(Openrouter, "thedrummer/rocinante-12b"),
+        select_tokenizer_vocabulary(
+            Openrouter,
+            "thedrummer/rocinante-12b",
+            &ModelSlugs::default()
+        ),
         Some("mistral-tekken")
     );
 }
 
 #[test]
 fn openrouter_fragments_parse_publisher_generations() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model);
+    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
     assert_eq!(
         canonical("meta-llama/llama-3.1-8b-instruct"),
         Some("llama-3")
@@ -165,14 +170,18 @@ fn openrouter_fragments_parse_publisher_generations() {
 #[test]
 fn openrouter_model_ids_are_lowercased() {
     assert_eq!(
-        canonicalize_model_name(Openrouter, "Meta-Llama/Llama-3.1-8B-Instruct"),
+        canonicalize_model_name(
+            Openrouter,
+            "Meta-Llama/Llama-3.1-8B-Instruct",
+            &ModelSlugs::default()
+        ),
         Some("llama-3")
     );
 }
 
 #[test]
 fn the_longest_openrouter_fragment_wins() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model);
+    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
     assert_eq!(canonical("openai/gpt-4o-mini"), Some("gpt-4o"));
     assert_eq!(canonical("openai/gpt-4.1-nano"), Some("gpt-4.1"));
     assert_eq!(canonical("openai/gpt-4-turbo"), Some("gpt-4"));
@@ -187,7 +196,7 @@ fn the_longest_openrouter_fragment_wins() {
 
 #[test]
 fn unmapped_models_canonicalize_to_nothing() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model);
+    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
     assert_eq!(canonical("openrouter/auto"), None);
     assert_eq!(canonical("openrouter/free"), None);
     assert_eq!(canonical("anthropic/claude-sonnet-5"), None);
@@ -197,7 +206,11 @@ fn unmapped_models_canonicalize_to_nothing() {
     assert_eq!(canonical(""), None);
     assert_eq!(canonical(":free"), None);
     assert_eq!(
-        select_tokenizer_vocabulary(Koboldcpp, "meta-llama/llama-3.1-8b-instruct"),
+        select_tokenizer_vocabulary(
+            Koboldcpp,
+            "meta-llama/llama-3.1-8b-instruct",
+            &ModelSlugs::default()
+        ),
         None
     );
 }

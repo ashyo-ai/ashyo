@@ -18,6 +18,7 @@ pub use budget::{
     fetch_chat_connection_context_size, freeze_context_budget, update_chat_connection_context_size,
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
+pub(crate) use candidate::collect_system_prompt_candidate;
 pub use candidate::{Collector, Provenance, collect_context_candidates};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, ESTIMATED_CONFIDENCE, Estimate, MEASURED_CONFIDENCE, Method,

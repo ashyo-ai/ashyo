@@ -65,6 +65,9 @@ pub struct Inputs {
     /// The active samplers the provider takes, in schema order, each under the name the provider
     /// takes it with its value.
     pub samplers: Vec<(String, Value)>,
+    /// The provider routing the request asks for, each entry as it is sent; only OpenRouter
+    /// routes.
+    pub routing: Vec<(String, Value)>,
     /// The instruct template's name, for text completions only.
     pub instruct_template: Option<String>,
     /// The instruct template's values, for text completions only.
@@ -140,6 +143,7 @@ impl Inputs {
             model: model.as_str().map(str::to_owned),
             protocol,
             samplers: samplers(chat, config, provider, protocol)?,
+            routing: crate::provider::assemble_routing(provider, chat, config)?,
             instruct_template: instruct.map(|template| template.name.clone()),
             instruct: instruct.map(Into::into),
             rows: context.rows.clone(),

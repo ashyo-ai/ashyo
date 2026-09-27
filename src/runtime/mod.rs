@@ -9,6 +9,7 @@
 
 mod catalog;
 mod error;
+mod provider;
 mod tasks;
 mod transport;
 
@@ -29,6 +30,7 @@ use crate::tokenizer::{self, Vocabularies, Vocabulary};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
+pub use provider::Adapter;
 pub use transport::{Claim, Gate, Response};
 
 /// How long the main loop sleeps after each pass over the tasks.
@@ -72,6 +74,7 @@ struct Shared {
     endpoints: transport::Endpoints,
     /// When the context-gc task last swept.
     context_gc_last_run: Option<Instant>,
+    providers: provider::ProviderState,
 }
 
 impl Shared {
@@ -168,6 +171,7 @@ impl Runtime {
                     temporary_chat: None,
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
+                    providers: provider::ProviderState::default(),
                 }),
                 endpoint_changed: Condvar::new(),
             }),
@@ -252,21 +256,26 @@ impl Runtime {
     }
 
     /// A copy of the open chat with `id`, opening it first if it is not open: its bundle is
-    /// loaded and normalized against the config, re-cataloged, and registered.
+    /// loaded and normalized against the config, re-cataloged, and registered, then what its
+    /// connection reports is refreshed, as [`Runtime::refresh_chat_connection_metadata`] does.
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
-        let mut shared = self.lock();
-        let shared = &mut *shared;
-        if let Some(chat) = shared.open_chat(id) {
-            return Ok(chat.clone());
+        {
+            let mut shared = self.lock();
+            let shared = &mut *shared;
+            if let Some(chat) = shared.open_chat(id) {
+                return Ok(chat.clone());
+            }
+            let chats_dir = &self.paths.chats_dir;
+            let chat = match Chat::load(&chats_dir.join(id), &shared.config) {
+                Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
+                result => result?,
+            };
+            catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
+            shared.registered_chats.insert(id.to_owned(), chat);
         }
-        let chats_dir = &self.paths.chats_dir;
-        let chat = match Chat::load(&chats_dir.join(id), &shared.config) {
-            Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
-            result => result?,
-        };
-        catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
-        shared.registered_chats.insert(id.to_owned(), chat.clone());
-        Ok(chat)
+        self.refresh_chat_connection_metadata(id)?;
+        let mut shared = self.lock();
+        shared.open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
     /// Save the open chat with `id`, sweep its context store, and unregister it; the temporary

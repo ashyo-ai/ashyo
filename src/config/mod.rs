@@ -21,7 +21,7 @@ use std::env;
 use std::path::PathBuf;
 
 pub use error::{Error, Result};
-pub use helpers::sampler_active;
+pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
 pub use schema::*;
 

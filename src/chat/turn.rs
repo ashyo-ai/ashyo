@@ -116,6 +116,25 @@ impl Message {
         }
     }
 
+    /// The cached token count of the content, and the hash of the content it counted.
+    pub fn content_tokens(&self) -> (Option<u64>, Option<&str>) {
+        match self {
+            Message::Human(message) => (message.content_tokens, message.content_hash.as_deref()),
+            Message::Model(message) => (message.content_tokens, message.content_hash.as_deref()),
+        }
+    }
+
+    /// Cache `tokens` as the token count of the content hashing to `hash`, without marking the
+    /// message modified.
+    pub fn stamp_content_tokens(&mut self, tokens: u64, hash: String) {
+        let (content_tokens, content_hash) = match self {
+            Message::Human(message) => (&mut message.content_tokens, &mut message.content_hash),
+            Message::Model(message) => (&mut message.content_tokens, &mut message.content_hash),
+        };
+        *content_tokens = Some(tokens);
+        *content_hash = Some(hash);
+    }
+
     /// Seconds spent generating the message: 0 for a human message.
     pub fn duration(&self) -> f64 {
         match self {

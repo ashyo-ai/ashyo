@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::Config;
-use super::node::fields;
+use super::node::{Node, fields};
 use super::schema::*;
 
 impl Provider {
@@ -71,6 +71,28 @@ impl Config {
         };
         fields.into_iter().map(|(key, _)| key).collect()
     }
+}
+
+impl ProviderCategory {
+    /// Whether a connection to a provider of this category needs an API key: a subscription's
+    /// does, a self-hosted one's does not.
+    pub fn auth_required(self) -> bool {
+        match self {
+            ProviderCategory::SelfHosted => false,
+            ProviderCategory::Subscription => true,
+        }
+    }
+}
+
+/// `value`, the JSON form of the sampler `key` of `protocol`, as a request writes it: a real
+/// keeps its fractional part, so that a whole temperature is `1.0` rather than `1`. A value that
+/// is not the sampler's type is left as it is.
+pub fn request_sampler_value(protocol: Protocol, key: &str, value: &Value) -> Value {
+    let exact = match protocol {
+        Protocol::TextCompletions => TextCompletionsSamplers::exact_field(key, value),
+        Protocol::ChatCompletions => ChatCompletionsSamplers::exact_field(key, value),
+    };
+    exact.unwrap_or_else(|| value.clone())
 }
 
 /// Whether a sampler with `key` holding `value` is sent: not when `banned_tokens` or `stop` is an
@@ -166,6 +188,14 @@ const OPENROUTER_SAMPLERS: &[(&str, &str)] = &[
 ];
 
 impl ProviderKey {
+    /// The provider's name as its errors show it.
+    pub fn label(self) -> &'static str {
+        match self {
+            ProviderKey::Koboldcpp => "KoboldCPP",
+            ProviderKey::Openrouter => "OpenRouter",
+        }
+    }
+
     /// The samplers of the protocol the provider speaks that it takes, each as its sampler key
     /// and the name the provider takes it under.
     pub fn supported_samplers(self) -> &'static [(&'static str, &'static str)] {

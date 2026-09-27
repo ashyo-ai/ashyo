@@ -78,6 +78,9 @@ pub struct Candidate {
     pub content: String,
     /// The order the planner drops droppable candidates in, lowest first.
     pub priority: i32,
+    /// The message a chat message was collected from, as it was then; its cached token count is
+    /// what a backend counting the prompt's items reuses.
+    pub source_message: Option<chat::Message>,
     /// What it costs in tokens, once estimated.
     pub estimate: Estimate,
     /// What collected it.
@@ -85,8 +88,8 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// A candidate of `kind` speaking with `role`, without source, participant, or parent, not
-    /// yet estimated.
+    /// A candidate of `kind` speaking with `role`, without source, source message, participant,
+    /// or parent, not yet estimated.
     pub fn new(
         kind: CandidateKind,
         role: Role,
@@ -102,6 +105,7 @@ impl Candidate {
             parent_id: None,
             content,
             priority,
+            source_message: None,
             estimate: Estimate::default(),
             provenance: Provenance { collector },
         }

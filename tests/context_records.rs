@@ -11,7 +11,7 @@ use ashyo::context::{
     sweep_chat_context_store,
 };
 use ashyo::prompt::Inputs;
-use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
+use ashyo::tokenizer::{ModelSlugs, Vocabularies, shipped_tokenizers_dir};
 use serde_json::{Map, Value, json};
 
 const UNICODE_CONTENT: &str = "A naïve café — with an émoji 😀.\nSecond line.";
@@ -91,6 +91,7 @@ fn freeze(
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator
@@ -618,6 +619,7 @@ fn record_writes_the_budget_and_evictions() {
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
     };
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator

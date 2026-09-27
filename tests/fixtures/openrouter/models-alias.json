@@ -1,0 +1,10 @@
+{
+  "data": [
+    {
+      "id": "mistralai/mistral-large",
+      "name": "Mistral Large",
+      "canonical_slug": "mistralai/mistral-large-2411",
+      "context_length": 128000
+    }
+  ]
+}

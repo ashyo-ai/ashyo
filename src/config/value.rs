@@ -9,6 +9,11 @@ pub(crate) trait Scalar: Clone + PartialEq {
     /// Decode `value`, or `None` if it has the wrong JSON type.
     fn decode(value: &Value) -> Option<Self>;
     fn encode(&self) -> Value;
+
+    /// The JSON form a request writes: a real keeps its fractional part.
+    fn encode_exact(&self) -> Value {
+        self.encode()
+    }
 }
 
 impl Scalar for bool {
@@ -45,6 +50,10 @@ impl Scalar for f64 {
             Value::from(*self)
         }
     }
+
+    fn encode_exact(&self) -> Value {
+        Value::from(*self)
+    }
 }
 
 impl Scalar for String {
@@ -78,6 +87,10 @@ impl<T: Scalar> Scalar for Option<T> {
     fn encode(&self) -> Value {
         self.as_ref().map_or(Value::Null, T::encode)
     }
+
+    fn encode_exact(&self) -> Value {
+        self.as_ref().map_or(Value::Null, T::encode_exact)
+    }
 }
 
 impl<T: Scalar> Scalar for Vec<T> {
@@ -87,6 +100,10 @@ impl<T: Scalar> Scalar for Vec<T> {
 
     fn encode(&self) -> Value {
         Value::Array(self.iter().map(T::encode).collect())
+    }
+
+    fn encode_exact(&self) -> Value {
+        Value::Array(self.iter().map(T::encode_exact).collect())
     }
 }
 
@@ -103,6 +120,14 @@ impl<T: Scalar> Scalar for BTreeMap<String, T> {
         Value::Object(
             self.iter()
                 .map(|(key, value)| (key.clone(), value.encode()))
+                .collect(),
+        )
+    }
+
+    fn encode_exact(&self) -> Value {
+        Value::Object(
+            self.iter()
+                .map(|(key, value)| (key.clone(), value.encode_exact()))
                 .collect(),
         )
     }

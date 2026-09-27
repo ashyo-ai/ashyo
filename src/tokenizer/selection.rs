@@ -1,4 +1,6 @@
 
+use std::collections::HashMap;
+
 use crate::config::ProviderKey;
 
 /// Each canonical model name and the shipped vocabulary that tokenizes it. Closed: a name absent
@@ -142,24 +144,55 @@ const OPENROUTER_MODEL_FRAGMENTS: &[(&str, &str)] = &[
     ("voxtral", "voxtral"),
 ];
 
+/// The canonical slug OpenRouter's model list gives each model id, recorded as the list is
+/// fetched, so that an alias resolves to the model it names.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelSlugs {
+    slugs: HashMap<String, String>,
+}
+
+impl ModelSlugs {
+    /// Record `slug` as the canonical slug of the model `id`, replacing the one before.
+    pub fn record(&mut self, id: &str, slug: &str) {
+        self.slugs.insert(id.to_owned(), slug.to_owned());
+    }
+
+    /// The canonical slug recorded for `model`, unless it is `model` itself.
+    pub fn resolve(&self, model: &str) -> Option<&str> {
+        self.slugs
+            .get(model)
+            .map(String::as_str)
+            .filter(|slug| *slug != model)
+    }
+}
+
 /// The shipped vocabulary for the canonical model name `name`, if the table has one.
 pub fn find_canonical_vocabulary(name: &str) -> Option<&'static str> {
     lookup(CANONICAL_VOCABULARIES, name)
 }
 
-/// The canonical model name of `model` as `provider` names it, if it has one. Only OpenRouter
-/// canonicalizes; a koboldcpp model has no canonical name.
-pub fn canonicalize_model_name(provider: ProviderKey, model: &str) -> Option<&'static str> {
+/// The canonical model name of `model` as `provider` names it, if it has one, an alias
+/// resolved through `slugs`. Only OpenRouter canonicalizes; a koboldcpp model has no canonical
+/// name.
+pub fn canonicalize_model_name(
+    provider: ProviderKey,
+    model: &str,
+    slugs: &ModelSlugs,
+) -> Option<&'static str> {
     match provider {
         ProviderKey::Koboldcpp => None,
-        ProviderKey::Openrouter => canonicalize_openrouter_model_name(model),
+        ProviderKey::Openrouter => canonicalize_openrouter_model_name(model, slugs),
     }
 }
 
-/// The shipped vocabulary that tokenizes `model` as `provider` names it: its canonical model
-/// name's, if it has one.
-pub fn select_tokenizer_vocabulary(provider: ProviderKey, model: &str) -> Option<&'static str> {
-    canonicalize_model_name(provider, model).and_then(find_canonical_vocabulary)
+/// The shipped vocabulary that tokenizes `model` as `provider` names it, an alias resolved
+/// through `slugs`: its canonical model name's, if it has one.
+pub fn select_tokenizer_vocabulary(
+    provider: ProviderKey,
+    model: &str,
+    slugs: &ModelSlugs,
+) -> Option<&'static str> {
+    canonicalize_model_name(provider, model, slugs).and_then(find_canonical_vocabulary)
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
@@ -169,12 +202,19 @@ fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
         .map(|&(_, value)| value)
 }
 
-/// Lowercased and stripped of its `:variant` suffix, an OpenRouter model id is canonicalized by
-/// its exception, else by the longest fragment it contains, the earliest listed among equals. An
-/// empty id, or an alias (`~`-prefixed), has no canonical name.
-fn canonicalize_openrouter_model_name(model: &str) -> Option<&'static str> {
+/// `model` without its `:variant` suffix.
+fn strip_openrouter_model_variant(model: &str) -> &str {
+    model.split(':').next().unwrap_or_default()
+}
+
+/// Lowercased and stripped of its `:variant` suffix, an OpenRouter model id is replaced by the
+/// canonical slug `slugs` records for it, stripped of its variant too, then canonicalized by its
+/// exception, else by the longest fragment it contains, the earliest listed among equals. An
+/// empty id, or an alias (`~`-prefixed) the slugs do not resolve, has no canonical name.
+fn canonicalize_openrouter_model_name(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
     let model = model.to_lowercase();
-    let model = model.split(':').next().unwrap_or_default();
+    let model = strip_openrouter_model_variant(&model);
+    let model = strip_openrouter_model_variant(slugs.resolve(model).unwrap_or(model));
     if model.is_empty() || model.starts_with('~') {
         return None;
     }

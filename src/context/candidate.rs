@@ -32,6 +32,8 @@ pub enum Collector {
     CharacterExampleMessages,
     Scenario,
     Transcript,
+    /// The connection test's message.
+    ConnectionTest,
 }
 
 /// Where a candidate came from.
@@ -247,6 +249,7 @@ fn collect_chat_message_candidates(
         if let Some(message) = turn.active() {
             candidates.push(Candidate {
                 source_id: Some(message.id().to_owned()),
+                source_message: Some(message.clone()),
                 participant: Some(message.participant().to_owned()),
                 parent_id: Some(turn.id.clone()),
                 ..Candidate::new(
@@ -261,6 +264,26 @@ fn collect_chat_message_candidates(
     }
 }
 
+/// Collect the system prompt, read through the chat's overrides and formatted as its context
+/// template sets, as a candidate sourced from the chat, unless that leaves it empty.
+pub(crate) fn collect_system_prompt_candidate(
+    candidates: &mut Vec<Candidate>,
+    chat: &Chat,
+    config: &Config,
+) -> Result<()> {
+    let system_prompt = text_setting(chat, config, Kind::SystemPrompt, "content")?;
+    collect_system_candidate(
+        candidates,
+        chat.context_template(config)?,
+        CandidateKind::SystemPrompt,
+        SYSTEM_PROMPT_PRIORITY,
+        Collector::SystemPrompt,
+        &chat.id,
+        &system_prompt,
+    );
+    Ok(())
+}
+
 /// The prompt candidates of `chat` under the frozen `inputs`, in prompt order: the system
 /// prompt, sourced from the chat; what the rows render, sourced from the persona or character;
 /// then the transcript, each sourced from its message, leaving out `skipped_turn`. The system
@@ -273,16 +296,7 @@ pub fn collect_context_candidates(
     skipped_turn: Option<&str>,
 ) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
-    let system_prompt = text_setting(chat, config, Kind::SystemPrompt, "content")?;
-    collect_system_candidate(
-        &mut candidates,
-        chat.context_template(config)?,
-        CandidateKind::SystemPrompt,
-        SYSTEM_PROMPT_PRIORITY,
-        Collector::SystemPrompt,
-        &chat.id,
-        &system_prompt,
-    );
+    collect_system_prompt_candidate(&mut candidates, chat, config)?;
     collect_context_row_candidates(&mut candidates, chat, config, inputs)?;
     collect_chat_message_candidates(&mut candidates, chat, skipped_turn);
     Ok(candidates)

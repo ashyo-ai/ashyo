@@ -346,6 +346,11 @@ impl InstructValues {
         out
     }
 
+    /// The text around the candidate's content as a closed message: its prefix, and its suffix.
+    pub fn render_message_parts(&self, inputs: &Inputs, item: &Candidate) -> (String, String) {
+        self.message_parts(inputs, item.into(), false)
+    }
+
     /// The candidate as a closed message: its prefix, content, and suffix.
     pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
         let mut out = String::new();

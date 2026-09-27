@@ -157,6 +157,7 @@ fn encode_serialization_inputs(inputs: &Inputs) -> String {
         .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
         .collect();
     let samplers: serde_json::Map<String, Value> = inputs.samplers.iter().cloned().collect();
+    let routing: serde_json::Map<String, Value> = inputs.routing.iter().cloned().collect();
     json!({
         "kind": "serialization_inputs",
         "version": CONTEXT_RECORD_VERSION,
@@ -172,6 +173,7 @@ fn encode_serialization_inputs(inputs: &Inputs) -> String {
         "prompt_post_processing": inputs.prompt_post_processing,
         "context_rows": rows,
         "samplers": samplers,
+        "routing": routing,
         "instruct_values": inputs.instruct.as_ref().map_or_else(|| json!({}), |values| json!(values)),
     })
     .to_string()
