@@ -269,7 +269,7 @@ pub struct SamplerDefaults {
 }
 
 node! {
-    /// A named set of text-completions samplers. In JSON the samplers sit beside `id` and `name`.
+    /// A named set of text-completions samplers. In JSON the samplers sit beside `name`.
     pub struct TextCompletionsPreset {
         scalar name: String;
         flatten samplers: TextCompletionsSamplers;
@@ -277,7 +277,7 @@ node! {
 }
 
 node! {
-    /// A named set of chat-completions samplers. In JSON the samplers sit beside `id` and `name`.
+    /// A named set of chat-completions samplers. In JSON the samplers sit beside `name`.
     pub struct ChatCompletionsPreset {
         scalar name: String;
         flatten samplers: ChatCompletionsSamplers;
