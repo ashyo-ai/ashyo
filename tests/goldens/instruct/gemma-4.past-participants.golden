@@ -1,0 +1,14 @@
+<|turn>system
+You are a concise, imaginative storyteller.
+Keep replies under three sentences.<turn|>
+<|turn>user
+Wanderer: The road forks ahead.<turn|>
+<|turn>model
+Nyx: Take the left path, past the old mill.<turn|>
+<|turn>user
+And after the mill?<turn|>
+<|turn>model
+A stone bridge, then the village.<turn|>
+<|turn>model
+<|channel>thought
+<channel|>

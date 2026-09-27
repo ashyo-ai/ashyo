@@ -13,7 +13,8 @@ use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
     Selection, State, TemplateSelection, Timestamp, Turn,
 };
-use crate::config::builtin;
+use crate::config::{Config, builtin};
+use crate::prompt::apply_context_formatting;
 
 /// An open chat.
 #[derive(Debug, Clone, PartialEq)]
@@ -261,6 +262,13 @@ impl Chat {
         turn.mark_modified();
         self.mark_modified();
         Ok(result)
+    }
+
+    /// Replace the content of the message with `id` with `content` formatted as the chat's
+    /// context template sets, then mark it, its turn, and the chat modified.
+    pub fn edit_message(&mut self, config: &Config, id: &str, content: &str) -> Result<()> {
+        let content = apply_context_formatting(self.context_template(config)?, content, false);
+        self.change_message(id, |message| message.edit(content))
     }
 
     /// Delete the message with `id`. Deleting a turn's only alternate unregisters the turn.

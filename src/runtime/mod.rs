@@ -235,6 +235,18 @@ impl Runtime {
         self.change_chat(chat_id, |chat| chat.move_turn(turn_id, index), |_| true)
     }
 
+    /// [`Chat::edit_message`] on the open chat with `chat_id`, leaving it for the snapshot task
+    /// to save.
+    pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<()> {
+        let mut shared = self.lock();
+        let shared = &mut *shared;
+        let chat = shared
+            .registered_chats
+            .get_mut(chat_id)
+            .ok_or(Error::ChatNotLoaded)?;
+        Ok(chat.edit_message(&shared.config, message_id, content)?)
+    }
+
     /// [`Chat::delete_message`] on the open chat with `chat_id`, then save it.
     pub fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<bool> {
         self.change_chat(chat_id, |chat| chat.delete_message(message_id), |_| true)

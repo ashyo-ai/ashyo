@@ -2,4 +2,5 @@
 
 pub mod chat;
 pub mod config;
+pub mod prompt;
 pub mod runtime;

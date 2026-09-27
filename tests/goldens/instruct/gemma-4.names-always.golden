@@ -1,0 +1,15 @@
+<|turn>system
+You are a concise, imaginative storyteller.
+Keep replies under three sentences.<turn|>
+<|turn>user
+User: Hello there. How are you today?<turn|>
+<|turn>model
+Assistant: I'm doing well, thank you! How can I help?<turn|>
+<|turn>user
+User: Tell me a story about a naïve café — with an émoji 😀.<turn|>
+<|turn>model
+Assistant: Once upon a time, a café opened at dawn.
+Its first customer was the sunrise itself.<turn|>
+<|turn>model
+<|channel>thought
+<channel|>Assistant: 

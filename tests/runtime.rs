@@ -425,3 +425,29 @@ fn operations_that_save_write_the_chat() {
     assert!(matches!(error, Error::ChatNotLoaded));
     assert_eq!(error.to_string(), "Chat not loaded.");
 }
+
+#[test]
+fn editing_a_message_formats_it_with_the_configs_context_template_without_saving() {
+    let paths = scratch("edit-message");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_chat(None);
+    runtime
+        .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
+        .unwrap();
+    runtime.edit_message(&id, "a1", "  Hello.\n").unwrap();
+    let content = runtime
+        .with_chat(&id, |chat| {
+            chat.find_message("a1").unwrap().content().to_owned()
+        })
+        .unwrap();
+    assert_eq!(content, "Hello.");
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(matches!(
+        runtime.edit_message(&id, "zz", "x"),
+        Err(Error::Chat(chat::Error::MessageNotFound))
+    ));
+    assert!(matches!(
+        runtime.edit_message("zz", "a1", "x"),
+        Err(Error::ChatNotLoaded)
+    ));
+}

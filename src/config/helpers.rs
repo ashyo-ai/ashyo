@@ -85,3 +85,93 @@ pub fn sampler_active(key: &str, value: &Value) -> bool {
         _ => true,
     }
 }
+
+/// The text-completions samplers koboldcpp takes, each as its sampler key and the name koboldcpp
+/// takes it under.
+const KOBOLDCPP_SAMPLERS: &[(&str, &str)] = &[
+    ("adaptive_decay", "adaptive_decay"),
+    ("adaptive_target", "adaptive_target"),
+    ("add_bos_token", "add_bos_token"),
+    ("ban_eos_token", "ban_eos_token"),
+    ("banned_tokens", "banned_tokens"),
+    ("do_sample", "do_sample"),
+    ("dry_allowed_length", "dry_allowed_length"),
+    ("dry_base", "dry_base"),
+    ("dry_multiplier", "dry_multiplier"),
+    ("dry_penalty_last_n", "dry_penalty_last_n"),
+    ("dry_sequence_breakers", "dry_sequence_breakers"),
+    ("dynamic_temperature", "dynatemp"),
+    ("dynamic_temperature_exponent", "dynatemp_exponent"),
+    ("dynamic_temperature_max", "temp_max"),
+    ("dynamic_temperature_min", "temp_min"),
+    ("epsilon_cutoff", "epsilon_cutoff"),
+    ("eta_cutoff", "eta_cutoff"),
+    ("frequency_penalty", "frequency_penalty"),
+    ("grammar_string", "grammar"),
+    ("grammar_retain_state", "grammar_retain_state"),
+    ("ignore_eos_token", "ignore_eos_token"),
+    ("logit_bias", "logit_biases"),
+    ("max_tokens", "max_length"),
+    ("min_keep", "min_keep"),
+    ("min_p", "min_p"),
+    ("mirostat_mode", "mirostat"),
+    ("mirostat_eta", "mirostat_eta"),
+    ("mirostat_tau", "mirostat_tau"),
+    ("num_beams", "num_beams"),
+    ("presence_penalty", "presence_penalty"),
+    ("render_special", "render_special"),
+    ("repetition_penalty", "rep_pen"),
+    ("repetition_penalty_decay", "rep_pen_decay"),
+    ("repetition_penalty_range", "rep_pen_range"),
+    ("repetition_penalty_size", "rep_pen_size"),
+    ("repetition_penalty_slope", "rep_pen_slope"),
+    ("sampler_order", "sampler_order"),
+    ("seed", "sampler_seed"),
+    ("skip_special_tokens", "skip_special_tokens"),
+    ("skew", "skew"),
+    ("smoothing_curve", "smoothing_curve"),
+    ("smoothing_factor", "smoothing_factor"),
+    (
+        "spaces_between_special_tokens",
+        "spaces_between_special_tokens",
+    ),
+    ("stop", "stop_sequence"),
+    ("temperature", "temperature"),
+    ("tfs", "tfs"),
+    ("top_a", "top_a"),
+    ("top_k", "top_k"),
+    ("top_n_sigma", "nsigma"),
+    ("top_p", "top_p"),
+    ("trim_stop", "trim_stop"),
+    ("typical_p", "typical"),
+    ("xtc_probability", "xtc_probability"),
+    ("xtc_threshold", "xtc_threshold"),
+];
+
+/// The chat-completions samplers OpenRouter takes, each under its own sampler key.
+const OPENROUTER_SAMPLERS: &[(&str, &str)] = &[
+    ("frequency_penalty", "frequency_penalty"),
+    ("logit_bias", "logit_bias"),
+    ("max_tokens", "max_tokens"),
+    ("min_p", "min_p"),
+    ("presence_penalty", "presence_penalty"),
+    ("repetition_penalty", "repetition_penalty"),
+    ("seed", "seed"),
+    ("stop", "stop"),
+    ("temperature", "temperature"),
+    ("top_a", "top_a"),
+    ("top_k", "top_k"),
+    ("top_p", "top_p"),
+    ("verbosity", "verbosity"),
+];
+
+impl ProviderKey {
+    /// The samplers of the protocol the provider speaks that it takes, each as its sampler key
+    /// and the name the provider takes it under.
+    pub fn supported_samplers(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            ProviderKey::Koboldcpp => KOBOLDCPP_SAMPLERS,
+            ProviderKey::Openrouter => OPENROUTER_SAMPLERS,
+        }
+    }
+}

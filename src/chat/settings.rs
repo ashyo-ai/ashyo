@@ -5,8 +5,8 @@ use super::{Chat, Error, Overrides, Result, State};
 use crate::config::node::Item;
 use crate::config::value::Scalar;
 use crate::config::{
-    Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol, Provider,
-    ProviderEndpoint, ProviderKey, StopSequence,
+    Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol,
+    Provider, ProviderEndpoint, ProviderKey, StopSequence,
 };
 
 /// A field of a chat's selected item.
@@ -561,6 +561,36 @@ impl Chat {
             .transpose()
     }
 
+    /// The item of `kind` in `items` the chat selects, or the kind's shipped default.
+    fn current<'a, T: Item>(&self, items: &'a [T], kind: Kind) -> Result<&'a T> {
+        current(
+            items,
+            kind,
+            self.state.selection(kind),
+            kind.default_name().unwrap_or_default(),
+        )
+    }
+
+    /// The context template the chat selects, or the shipped default.
+    pub fn context_template<'a>(&self, config: &'a Config) -> Result<&'a ContextTemplate> {
+        self.current(&config.context_templates, Kind::ContextTemplate)
+    }
+
+    /// The instruct template the chat selects, or the shipped default.
+    pub fn instruct_template<'a>(&self, config: &'a Config) -> Result<&'a InstructTemplate> {
+        self.current(&config.instruct_templates, Kind::InstructTemplate)
+    }
+
+    /// The persona the chat selects, or the shipped default.
+    pub fn persona<'a>(&self, config: &'a Config) -> Result<&'a Persona> {
+        self.current(&config.personas, Kind::Persona)
+    }
+
+    /// The character the chat selects, or the shipped default.
+    pub fn character<'a>(&self, config: &'a Config) -> Result<&'a Character> {
+        self.current(&config.characters, Kind::Character)
+    }
+
     /// The text-completions stop sequences: the `stop` sampler's strings; the instruct
     /// template's stop sequence and, when it uses its sequences as stop strings, each line of its
     /// user, assistant, turn-end assistant, and system prefixes; then, as the context template
@@ -571,12 +601,7 @@ impl Chat {
         let mut strings = Vec::new();
         let stop = state.value(config, Kind::TextCompletions, "stop")?;
         collect_stop_value(&mut strings, &stop);
-        let instruct: &InstructTemplate = current(
-            &config.instruct_templates,
-            Kind::InstructTemplate,
-            state.selection(Kind::InstructTemplate),
-            crate::config::builtin::DEFAULT_INSTRUCT_TEMPLATE,
-        )?;
+        let instruct = self.instruct_template(config)?;
         match &instruct.stop_sequence {
             Some(StopSequence::Text(text)) => collect_stop(&mut strings, text),
             Some(StopSequence::List(items)) => {
@@ -597,19 +622,9 @@ impl Chat {
                 collect_stop(&mut strings, line);
             }
         }
-        let context: &ContextTemplate = current(
-            &config.context_templates,
-            Kind::ContextTemplate,
-            state.selection(Kind::ContextTemplate),
-            crate::config::builtin::DEFAULT_CONTEXT_TEMPLATE,
-        )?;
+        let context = self.context_template(config)?;
         if context.names_as_stop_strings {
-            let persona: &Persona = current(
-                &config.personas,
-                Kind::Persona,
-                state.selection(Kind::Persona),
-                crate::config::builtin::DEFAULT_PERSONA,
-            )?;
+            let persona = self.persona(config)?;
             collect_stop(&mut strings, &format!("\n{}:", persona.name));
         }
         if context.separators_as_stop_strings {
