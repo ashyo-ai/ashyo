@@ -19,6 +19,16 @@ pub(crate) trait Node: Sized {
 
     /// Write the fields of the sparse form into `out`, skipping keys `allow` rejects.
     fn save_fields(&self, base: Option<&Self>, out: &mut Map<String, Value>, allow: Allow<'_>);
+
+    /// Write every field into `out`, each in its JSON form; a vector's elements are written whole.
+    fn write_fields(&self, out: &mut Map<String, Value>);
+
+    /// Write every field's schema default into `out`, null for a field without one.
+    fn write_default_fields(out: &mut Map<String, Value>);
+
+    /// Decode `value` for the field `key`, validated as a load validates it, and return it in its
+    /// JSON form; `None` when `key` is not a field.
+    fn decode_field(key: &str, value: &Value, path: &str) -> Option<Result<Value>>;
 }
 
 pub(crate) fn field_path(path: &str, key: &str) -> String {
@@ -94,9 +104,35 @@ pub(crate) fn save_node<T: Node>(
     out
 }
 
+/// Every field of `node`, each in its JSON form.
+pub(crate) fn fields<T: Node>(node: &T) -> Map<String, Value> {
+    let mut out = Map::new();
+    node.write_fields(&mut out);
+    out
+}
+
+/// Every field's schema default, null for a field without one.
+pub(crate) fn default_fields<T: Node>() -> Map<String, Value> {
+    let mut out = Map::new();
+    T::write_default_fields(&mut out);
+    out
+}
+
+/// The JSON form of a vector of nodes, each element written whole.
+pub(crate) fn vec_value<T: Node>(nodes: &[T]) -> Value {
+    Value::Array(
+        nodes
+            .iter()
+            .map(|node| Value::Object(fields(node)))
+            .collect(),
+    )
+}
+
 /// A vector element, identified by its name.
 pub(crate) trait Item: Node + Clone {
     fn name(&self) -> &str;
+
+    fn set_name(&mut self, name: String);
 }
 
 macro_rules! item {
@@ -105,6 +141,10 @@ macro_rules! item {
             impl Item for $type {
                 fn name(&self) -> &str {
                     &self.name
+                }
+
+                fn set_name(&mut self, name: String) {
+                    self.name = name;
                 }
             }
         )*
@@ -137,6 +177,8 @@ pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
 ///
 /// Save writes a field only when it differs from the base's value, or from the schema default
 /// without a base. Without a base a field with no default is always written, and `name` always is.
+/// Every field can also be read, defaulted, and decoded singly in its JSON form, as the chat
+/// settings read and override it.
 macro_rules! node {
     (
         $(#[$attr:meta])*
@@ -183,6 +225,101 @@ macro_rules! node {
                     );
                 )*
             }
+
+            fn write_fields(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
+                $($crate::config::node::node!(@fields $kind $field $type, self, out);)*
+            }
+
+            fn write_default_fields(out: &mut serde_json::Map<String, serde_json::Value>) {
+                $($crate::config::node::node!(@defaults $kind $field $type, [$($default)?], out);)*
+            }
+
+            fn decode_field(
+                key: &str,
+                value: &serde_json::Value,
+                path: &str,
+            ) -> Option<$crate::config::Result<serde_json::Value>> {
+                $(
+                    $crate::config::node::node!(
+                        @decode $kind $field $type, [$($valid)?], key, value, path
+                    );
+                )*
+                None
+            }
+        }
+    };
+
+    (@fields flatten $field:ident $type:ty, $self:ident, $out:ident) => {
+        $crate::config::node::Node::write_fields(&$self.$field, $out)
+    };
+    (@fields vec $field:ident $type:ty, $self:ident, $out:ident) => {
+        $out.insert(
+            stringify!($field).to_owned(),
+            $crate::config::node::vec_value(&$self.$field),
+        )
+    };
+    (@fields $kind:ident $field:ident $type:ty, $self:ident, $out:ident) => {
+        $out.insert(
+            stringify!($field).to_owned(),
+            $crate::config::value::Scalar::encode(&$self.$field),
+        )
+    };
+
+    (@defaults flatten $field:ident $type:ty, [], $out:ident) => {
+        <$type as $crate::config::node::Node>::write_default_fields($out)
+    };
+    (@defaults vec $field:ident $type:ty, [$default:expr], $out:ident) => {
+        let default: $type = $default;
+        $out.insert(
+            stringify!($field).to_owned(),
+            $crate::config::node::vec_value(&default),
+        )
+    };
+    (@defaults $kind:ident $field:ident $type:ty, [$default:expr], $out:ident) => {
+        let default: $type = $default;
+        $out.insert(
+            stringify!($field).to_owned(),
+            $crate::config::value::Scalar::encode(&default),
+        )
+    };
+    (@defaults $kind:ident $field:ident $type:ty, [], $out:ident) => {
+        $out.insert(stringify!($field).to_owned(), serde_json::Value::Null)
+    };
+
+    (@decode flatten $field:ident $type:ty, [], $key:ident, $value:ident, $path:ident) => {
+        if <$type as $crate::config::node::Node>::is_known($key) {
+            return <$type as $crate::config::node::Node>::decode_field($key, $value, $path);
+        }
+    };
+    (@decode vec $field:ident $type:ty, [], $key:ident, $value:ident, $path:ident) => {
+        if $key == stringify!($field) {
+            let path = $crate::config::node::field_path($path, $key);
+            return Some(
+                $crate::config::node::load_vec($value, &path)
+                    .map(|nodes: $type| $crate::config::node::vec_value(&nodes)),
+            );
+        }
+    };
+    (@decode optstr $field:ident $type:ty, $valid:tt, $key:ident, $value:ident, $path:ident) => {
+        if $key == stringify!($field) {
+            return Some(
+                $crate::config::node::decode::<$type>(
+                    $value, $path, $key, $crate::config::value::normalize_optional_string,
+                    $crate::config::node::node!(@valid $type, $valid),
+                )
+                .map(|value| $crate::config::value::Scalar::encode(&value)),
+            );
+        }
+    };
+    (@decode scalar $field:ident $type:ty, $valid:tt, $key:ident, $value:ident, $path:ident) => {
+        if $key == stringify!($field) {
+            return Some(
+                $crate::config::node::decode::<$type>(
+                    $value, $path, $key, |value| value,
+                    $crate::config::node::node!(@valid $type, $valid),
+                )
+                .map(|value| $crate::config::value::Scalar::encode(&value)),
+            );
         }
     };
 

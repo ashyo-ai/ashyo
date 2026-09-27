@@ -7,6 +7,8 @@
 
 pub mod builtin;
 mod error;
+mod helpers;
+mod item;
 mod load;
 pub(crate) mod node;
 mod save;
@@ -17,6 +19,8 @@ use std::env;
 use std::path::PathBuf;
 
 pub use error::{Error, Result};
+pub use helpers::sampler_active;
+pub use item::Kind;
 pub use schema::*;
 
 /// The only valid config version until a release is published.

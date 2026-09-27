@@ -123,7 +123,7 @@ fn prepare_creates_the_directories_and_loads_defaults() {
     assert!(paths.chats_dir.parent().unwrap().is_dir());
     assert!(paths.chats_dir.is_dir());
     assert!(!paths.config_file.exists());
-    assert_eq!(runtime.config(), &Config::default());
+    assert_eq!(runtime.config(), Config::default());
     assert!(runtime.catalog().is_empty());
 }
 

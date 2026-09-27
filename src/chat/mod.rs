@@ -1,5 +1,6 @@
-//! Chats: the [`Chat`] domain object with its turns and messages, and the bundle, a directory
-//! holding one chat in three files, with their typed model and reading and writing them.
+//! Chats: the [`Chat`] domain object with its turns and messages and its settings read and changed
+//! through its selections and overrides, and the bundle, a directory holding one chat in three
+//! files, with their typed model and reading and writing them.
 //!
 //! A bundle lives at `<chats dir>/<chat id>/` and holds `meta.json` (the catalog summary,
 //! compact on one line), `state.json` (the chat's config selections, pretty-printed), and
@@ -11,6 +12,7 @@ mod domain;
 mod error;
 mod load;
 mod read;
+mod settings;
 mod timestamp;
 mod turn;
 mod write;
@@ -23,7 +25,9 @@ use serde_json::{Map, Value};
 
 pub use domain::Chat;
 pub use error::{Error, Result};
+pub(crate) use load::rewrite_state;
 pub use read::{parse_messages, parse_meta, parse_state};
+pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
 pub use write::{messages_to_string, meta_to_string, state_to_string};
 
@@ -60,8 +64,9 @@ pub struct Meta {
     pub characters: Vec<String>,
 }
 
-/// Values overriding a selected item's fields for one chat, keyed by config field name. This
-/// layer does not interpret them.
+/// Values overriding a selected item's fields for one chat, keyed by config field name. Reading
+/// and writing a bundle does not interpret them; the chat's settings decode and validate each
+/// value set.
 pub type Overrides = Map<String, Value>;
 
 /// `state.json`: the chat's config selections and their overrides.

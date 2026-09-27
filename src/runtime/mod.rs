@@ -18,8 +18,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use crate::chat::{self, Chat, Turn};
-use crate::config::{self, Config};
+use serde_json::{Map, Value};
+
+use crate::chat::{self, Chat, SettingsPatch, Turn};
+use crate::config::{self, Config, Kind};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
@@ -48,6 +50,7 @@ impl Paths {
 
 /// The parts of the runtime its lock guards.
 struct Shared {
+    config: Config,
     catalog: Catalog,
     /// The chats open in memory, keyed by id.
     registered_chats: HashMap<String, Chat>,
@@ -57,7 +60,6 @@ struct Shared {
 pub struct Runtime {
     paths: Paths,
     running: AtomicBool,
-    config: Config,
     shared: Mutex<Shared>,
 }
 
@@ -99,8 +101,8 @@ impl Runtime {
         Ok(Runtime {
             paths,
             running: AtomicBool::new(true),
-            config,
             shared: Mutex::new(Shared {
+                config,
                 catalog,
                 registered_chats: HashMap::new(),
             }),
@@ -124,9 +126,9 @@ impl Runtime {
         self.running.swap(false, Ordering::SeqCst)
     }
 
-    /// The loaded config.
-    pub fn config(&self) -> &Config {
-        &self.config
+    /// A copy of the config.
+    pub fn config(&self) -> Config {
+        self.lock().config.clone()
     }
 
     /// A copy of the chat catalog.
@@ -151,7 +153,7 @@ impl Runtime {
             return Ok(chat.clone());
         }
         let chats_dir = &self.paths.chats_dir;
-        let chat = match Chat::load(&chats_dir.join(id), &self.config) {
+        let chat = match Chat::load(&chats_dir.join(id), &shared.config) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
@@ -241,6 +243,138 @@ impl Runtime {
     /// [`Chat::rename`] on the open chat with `chat_id`, then save it.
     pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<()> {
         self.change_chat(chat_id, |chat| chat.rename(name), |_| true)
+    }
+
+    /// Run `change` on a copy of the open chat with `chat_id` and of the config; if it
+    /// succeeds, save the config if it changed, keep both copies, and save the chat. A failed
+    /// change leaves both as they were.
+    fn change_settings<R>(
+        &self,
+        chat_id: &str,
+        change: impl FnOnce(&mut Chat, &mut Config) -> chat::Result<R>,
+    ) -> Result<R> {
+        let mut shared = self.lock();
+        let shared = &mut *shared;
+        let open = shared
+            .registered_chats
+            .get_mut(chat_id)
+            .ok_or(Error::ChatNotLoaded)?;
+        let mut chat = open.clone();
+        let mut config = shared.config.clone();
+        let result = change(&mut chat, &mut config)?;
+        if config != shared.config {
+            config.save(&self.paths.config_file)?;
+            shared.config = config;
+        }
+        *open = chat;
+        catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, open)?;
+        Ok(result)
+    }
+
+    /// [`Chat::update_settings`] on the open chat with `chat_id`, then save it, and the config if
+    /// the patch replaced its global banned tokens.
+    pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<()> {
+        self.change_settings(chat_id, |chat, config| chat.update_settings(config, patch))
+    }
+
+    /// [`Chat::save_preset`] on the open chat with `chat_id`, then save the config and the chat.
+    pub fn save_preset(&self, chat_id: &str, kind: Kind) -> Result<()> {
+        self.change_settings(chat_id, |chat, config| chat.save_preset(config, kind))
+    }
+
+    /// [`Chat::save_preset_as`] on the open chat with `chat_id`, then save the config and the
+    /// chat. Returns the new item's name.
+    pub fn save_preset_as(&self, chat_id: &str, kind: Kind, name: &str) -> Result<String> {
+        self.change_settings(chat_id, |chat, config| {
+            chat.save_preset_as(config, kind, name)
+        })
+    }
+
+    /// Rename the item of `kind` named `name` to `new_name` and save the config. Every chat
+    /// selecting it keeps it selected under its new name: an open chat in memory, and a saved
+    /// one in its `state.json`. A built-in item cannot be renamed. Returns the new name, trimmed.
+    pub fn rename_preset(&self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
+        self.save_library_object(kind, Some(name), new_name, &Map::new())
+    }
+
+    /// Delete the item of `kind` named `name`, save the config, and normalize every open chat
+    /// against it, normalizing the `state.json` of a saved one that changed as well. A closed chat is
+    /// normalized when it is next opened.
+    pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
+        let mut shared = self.lock();
+        let shared = &mut *shared;
+        let mut config = shared.config.clone();
+        config.delete_item(kind, name)?;
+        config.save(&self.paths.config_file)?;
+        shared.config = config;
+        let config = &shared.config;
+        for chat in shared.registered_chats.values_mut() {
+            if chat.state.normalize(config) && chat.time_saved.is_some() {
+                chat::rewrite_state(&self.paths.chats_dir.join(&chat.id), |state| {
+                    state.normalize(config)
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Save an item of `kind` and the config. With no `name`, add an item named `new_name`: the
+    /// kind's default with each field in `values` set. Otherwise rename the item named `name` to
+    /// `new_name`, as [`Runtime::rename_preset`] does, which a built-in item refuses unless the
+    /// name is unchanged, and set each field in `values` on it.
+    /// Returns the item's name, trimmed.
+    pub fn save_library_object(
+        &self,
+        kind: Kind,
+        name: Option<&str>,
+        new_name: &str,
+        values: &Map<String, Value>,
+    ) -> Result<String> {
+        let mut shared = self.lock();
+        let shared = &mut *shared;
+        let mut config = shared.config.clone();
+        let saved = match name {
+            None => config.create_item(kind, None, new_name, values)?,
+            Some(name) => {
+                let saved = config.rename_item(kind, name, new_name)?;
+                config.update_item(kind, &saved, values)?;
+                saved
+            }
+        };
+        config.save(&self.paths.config_file)?;
+        shared.config = config;
+        if let Some(name) = name {
+            self.rename_selections(shared, kind, name, &saved)?;
+        }
+        Ok(saved)
+    }
+
+    /// Point every chat's selection of the item of `kind` named `name` at `new_name`: an open
+    /// chat's in memory, rewriting its `state.json` if it has been saved, and a closed chat's in
+    /// its `state.json`.
+    fn rename_selections(
+        &self,
+        shared: &mut Shared,
+        kind: Kind,
+        name: &str,
+        new_name: &str,
+    ) -> Result<()> {
+        let chats_dir = &self.paths.chats_dir;
+        for chat in shared.registered_chats.values_mut() {
+            if chat.state.rename_selection(kind, name, new_name) && chat.time_saved.is_some() {
+                chat::rewrite_state(&chats_dir.join(&chat.id), |state| {
+                    state.rename_selection(kind, name, new_name)
+                })?;
+            }
+        }
+        for id in shared.catalog.keys() {
+            if !shared.registered_chats.contains_key(id) {
+                chat::rewrite_state(&chats_dir.join(id), |state| {
+                    state.rename_selection(kind, name, new_name)
+                })?;
+            }
+        }
+        Ok(())
     }
 
     /// The lock over the shared parts. A task that panicked while holding it left nothing half

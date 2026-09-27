@@ -1,0 +1,1520 @@
+use std::fs;
+use std::path::PathBuf;
+
+use ashyo::chat::{self, Chat, Setting, SettingsPatch, parse_state, state_to_string};
+use ashyo::config::{
+    self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, ProviderKey,
+    StopSequence, builtin, sampler_active,
+};
+use ashyo::runtime::{self, Paths, Runtime};
+use serde_json::{Map, Value, json};
+
+fn config_value() -> Value {
+    json!({
+        "connection_presets": [
+            {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002},
+            {"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
+             "model": "m/one", "api_key": "key"}
+        ],
+        "sampler_presets": {
+            "chat_completions": [{"name": "Creative", "temperature": 1.5}],
+            "text_completions": [
+                {"name": "Precise", "temperature": 0.5, "top_k": 40},
+                {"name": "Loose", "temperature": 1.8}
+            ]
+        },
+        "system_prompts": [{"name": "Neutral", "content": "Be brief."}],
+        "context_templates": [{"name": "Story", "chat_start": "---"}],
+        "instruct_templates": [{"name": "Plain", "user_prefix": "U: "}],
+        "personas": [{"name": "Ada", "description": "Me."}],
+        "characters": [{"name": "Aria", "description": "Her."}]
+    })
+}
+
+fn config() -> Config {
+    Config::from_value(&config_value()).unwrap()
+}
+
+fn map(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+fn name(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+fn setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Setting {
+    chat.setting(config, kind, key).unwrap()
+}
+
+fn config_error(error: chat::Error) -> config::Error {
+    match error {
+        chat::Error::Config(error) => error,
+        other => panic!("not a config error: {other:?}"),
+    }
+}
+
+fn error_path(error: chat::Error) -> String {
+    error.path().expect("an error with a path").to_owned()
+}
+
+/// A chat on `config` whose connection is the `Local` preset.
+fn local_chat(config: &mut Config) -> Chat {
+    let mut chat = Chat::new(None);
+    let patch = SettingsPatch {
+        connection_preset: Some(name("Local")),
+        ..Default::default()
+    };
+    chat.update_settings(config, &patch).unwrap();
+    chat
+}
+
+fn update(chat: &mut Chat, config: &mut Config, patch: SettingsPatch) -> chat::Result<()> {
+    chat.update_settings(config, &patch)
+}
+
+// Reading through overrides.
+
+#[test]
+fn every_kind_resolves_its_selection_by_name_and_reads_through_overrides() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    let state = &mut chat.state;
+    state.connection.preset = name("Local");
+    state.samplers.chat_completions.preset = name("Creative");
+    state.samplers.text_completions.preset = name("Precise");
+    state.prompt.system_prompt.preset = name("Neutral");
+    state.prompt.context_template.preset = name("Story");
+    state.prompt.instruct_template.preset = name("Plain");
+    state.participants.persona.preset = "Ada".to_owned();
+    state.participants.character.preset = "Aria".to_owned();
+    let cases = [
+        (Kind::Connection, "port", json!(5002), json!(6000)),
+        (Kind::ChatCompletions, "temperature", json!(1.5), json!(0.7)),
+        (Kind::TextCompletions, "top_k", json!(40), json!(10)),
+        (
+            Kind::SystemPrompt,
+            "content",
+            json!("Be brief."),
+            json!("Be terse."),
+        ),
+        (Kind::Persona, "description", json!("Me."), json!("Tired.")),
+        (
+            Kind::Character,
+            "description",
+            json!("Her."),
+            json!("Kind."),
+        ),
+    ];
+    for (kind, key, base, value) in cases {
+        let read = setting(&chat, &config, kind, key);
+        assert_eq!(read.value, base, "{kind}");
+        assert_eq!(read.base, base, "{kind}");
+        chat.set_setting(&config, kind, key, &value).unwrap();
+        let read = setting(&chat, &config, kind, key);
+        assert_eq!(read.value, value, "{kind}");
+        assert_eq!(read.base, base, "{kind}");
+        let mut expected = Map::new();
+        expected.insert(key.to_owned(), value);
+        assert_eq!(chat.state.overrides(kind), Some(&expected), "{kind}");
+    }
+    for (kind, key, base) in [
+        (Kind::ContextTemplate, "chat_start", json!("---")),
+        (Kind::InstructTemplate, "user_prefix", json!("U: ")),
+    ] {
+        let read = setting(&chat, &config, kind, key);
+        assert_eq!((read.value, read.base), (base.clone(), base), "{kind}");
+    }
+}
+
+#[test]
+fn without_a_selection_a_kind_reads_its_default() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "allow_fallback_providers").base,
+        json!(true)
+    );
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "provider").base,
+        Value::Null
+    );
+    assert_eq!(
+        setting(&chat, &config, Kind::TextCompletions, "temperature").base,
+        json!(1)
+    );
+    assert_eq!(
+        setting(&chat, &config, Kind::ChatCompletions, "top_p").base,
+        json!(1)
+    );
+    chat.state.prompt.system_prompt.preset = None;
+    chat.state.prompt.context_template.preset = name("Gone");
+    assert_eq!(
+        setting(&chat, &config, Kind::SystemPrompt, "content").base,
+        json!("")
+    );
+    assert_eq!(
+        setting(&chat, &config, Kind::ContextTemplate, "chat_start").base,
+        json!("")
+    );
+}
+
+#[test]
+fn a_null_connection_field_takes_the_providers_value() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    chat.state.connection.preset = name("Local");
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "address").base,
+        json!("127.0.0.1")
+    );
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "api_key").base,
+        Value::Null
+    );
+    chat.state.connection.preset = name("Router");
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "address").base,
+        json!("openrouter.ai")
+    );
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "port").base,
+        Value::Null
+    );
+    chat.state.connection.preset = None;
+    chat.state.connection.overrides = map(json!({"provider": "koboldcpp"}));
+    assert_eq!(
+        setting(&chat, &config, Kind::Connection, "port").base,
+        json!(5001)
+    );
+}
+
+#[test]
+fn reading_an_unknown_field_names_its_path() {
+    let config = config();
+    let chat = Chat::new(None);
+    let error = chat.setting(&config, Kind::Persona, "nope").unwrap_err();
+    assert_eq!(
+        error_path(error),
+        "state.participants.persona.overrides.nope"
+    );
+}
+
+// Setting and resetting.
+
+#[test]
+fn an_override_is_stored_only_while_it_differs_from_the_base() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    chat.state.samplers.text_completions.preset = name("Precise");
+    let kind = Kind::TextCompletions;
+    chat.set_setting(&config, kind, "temperature", &json!(0.5))
+        .unwrap();
+    assert!(chat.state.samplers.text_completions.overrides.is_empty());
+    chat.set_setting(&config, kind, "temperature", &json!(0.9))
+        .unwrap();
+    assert_eq!(
+        chat.state.samplers.text_completions.overrides,
+        map(json!({"temperature": 0.9}))
+    );
+    chat.set_setting(&config, kind, "temperature", &json!(0.5))
+        .unwrap();
+    assert!(chat.state.samplers.text_completions.overrides.is_empty());
+
+    chat.state.samplers.text_completions.preset = None;
+    let decoded = chat
+        .set_setting(&config, kind, "temperature", &json!(1.0))
+        .unwrap();
+    assert_eq!(decoded, json!(1));
+    assert!(chat.state.samplers.text_completions.overrides.is_empty());
+    chat.set_setting(&config, Kind::Connection, "api_key", &json!("  "))
+        .unwrap();
+    assert!(chat.state.connection.overrides.is_empty());
+}
+
+#[test]
+fn setting_rejects_invalid_values_unknown_fields_names_and_templates() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    let kind = Kind::TextCompletions;
+    let error = chat
+        .set_setting(&config, kind, "temperature", &json!(3))
+        .unwrap_err();
+    assert_eq!(
+        error_path(error),
+        "state.samplers.text_completions.overrides.temperature"
+    );
+    let error = chat
+        .set_setting(&config, kind, "nope", &json!(1))
+        .unwrap_err();
+    assert_eq!(
+        error_path(error),
+        "state.samplers.text_completions.overrides.nope"
+    );
+    let error = chat
+        .set_setting(&config, Kind::Persona, "name", &json!("Me"))
+        .unwrap_err();
+    assert!(matches!(
+        config_error(error),
+        config::Error::NotOverridable { .. }
+    ));
+    let error = chat
+        .set_setting(&config, Kind::Connection, "provider", &json!("nobody"))
+        .unwrap_err();
+    assert_eq!(error_path(error), "state.connection.overrides.provider");
+    for kind in [Kind::ContextTemplate, Kind::InstructTemplate] {
+        let error = chat
+            .set_setting(&config, kind, "chat_start", &json!("x"))
+            .unwrap_err();
+        assert!(matches!(error, chat::Error::NoOverrides { kind: k } if k == kind));
+    }
+    assert!(chat.state.samplers.text_completions.overrides.is_empty());
+}
+
+#[test]
+fn resetting_removes_one_override() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    chat.state.participants.character.overrides =
+        map(json!({"description": "Kind.", "scenario": "Tea."}));
+    chat.reset_setting(&config, Kind::Character, "scenario")
+        .unwrap();
+    assert_eq!(
+        chat.state.participants.character.overrides,
+        map(json!({"description": "Kind."}))
+    );
+    let error = chat
+        .reset_setting(&config, Kind::Character, "nope")
+        .unwrap_err();
+    assert_eq!(
+        error_path(error),
+        "state.participants.character.overrides.nope"
+    );
+    assert!(matches!(
+        config_error(
+            chat.reset_setting(&config, Kind::Character, "name")
+                .unwrap_err()
+        ),
+        config::Error::NotOverridable { .. }
+    ));
+}
+
+#[test]
+fn overrides_round_trip_through_state_json_sparsely() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    chat.state.samplers.text_completions.preset = name("Precise");
+    chat.set_setting(&config, Kind::TextCompletions, "top_p", &json!(0.5))
+        .unwrap();
+    chat.set_setting(&config, Kind::TextCompletions, "top_k", &json!(40))
+        .unwrap();
+    let text = state_to_string(&chat.state);
+    let parsed = parse_state(&text).unwrap();
+    assert_eq!(parsed, chat.state);
+    let value: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        value["samplers"]["text_completions"]["overrides"],
+        json!({"top_p": 0.5})
+    );
+}
+
+// Selections.
+
+#[test]
+fn selecting_a_connection_preset_clears_its_overrides() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    chat.state.connection.overrides = map(json!({"port": 7000}));
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_preset: Some(name("Local")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.connection.preset, name("Local"));
+    assert!(chat.state.connection.overrides.is_empty());
+    assert_eq!(chat.provider(&config), Some(ProviderKey::Koboldcpp));
+    assert_eq!(chat.protocol(&config), Some(Protocol::TextCompletions));
+    assert!(chat.time_modified.is_some());
+
+    let error = update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_preset: Some(name("Nope")),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        config_error(error),
+        config::Error::UnknownItem {
+            kind: Kind::Connection,
+            ..
+        }
+    ));
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_preset: Some(None),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.connection.preset, None);
+    assert_eq!(chat.provider(&config), None);
+    assert_eq!(chat.protocol(&config), None);
+}
+
+#[test]
+fn choosing_a_provider_overrides_it_and_derives_the_protocol() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    chat.state.connection.overrides = map(json!({"port": 7000}));
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_provider: Some(Some(ProviderKey::Openrouter)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.connection.preset, name("Local"));
+    assert_eq!(
+        chat.state.connection.overrides,
+        map(json!({"provider": "openrouter", "protocol": "chat_completions"}))
+    );
+    assert_eq!(chat.protocol(&config), Some(Protocol::ChatCompletions));
+
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_provider: Some(None),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.connection.preset, None);
+    assert!(chat.state.connection.overrides.is_empty());
+
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        chat.state.connection.overrides,
+        map(json!({"provider": "koboldcpp", "protocol": "text_completions"}))
+    );
+}
+
+#[test]
+fn a_protocol_the_provider_does_not_speak_becomes_its_first() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_protocol: Some(Protocol::ChatCompletions),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(chat.state.connection.overrides.is_empty());
+    assert_eq!(chat.protocol(&config), Some(Protocol::TextCompletions));
+}
+
+#[test]
+fn connection_resets_and_overrides_apply_to_the_connection() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_overrides: map(json!({"port": 7000, "api_key": "secret"})),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        chat.state.connection.overrides,
+        map(json!({"port": 7000, "api_key": "secret"}))
+    );
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_resets: vec!["port".to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        chat.state.connection.overrides,
+        map(json!({"api_key": "secret"}))
+    );
+    let error = update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            connection_overrides: map(json!({"port": "high"})),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error_path(error), "state.connection.overrides.port");
+}
+
+#[test]
+fn sampler_changes_need_a_provider_but_hidden_groups_are_skipped_without_one() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    let error = update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            sampler_preset: Some(name("Precise")),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(error, chat::Error::NoProvider));
+    let before = chat.state.clone();
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state, before);
+}
+
+#[test]
+fn selecting_a_sampler_preset_keeps_overrides_unless_discarded_on_a_change() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    let overrides = map(json!({"top_p": 0.5}));
+    chat.state.samplers.text_completions.overrides = overrides.clone();
+    let select = |preset: Option<&str>, discard| SettingsPatch {
+        sampler_preset: preset.map(name),
+        discard_sampler_overrides: discard,
+        ..Default::default()
+    };
+    update(&mut chat, &mut config, select(Some("Precise"), false)).unwrap();
+    assert_eq!(chat.state.samplers.text_completions.preset, name("Precise"));
+    assert_eq!(chat.state.samplers.text_completions.overrides, overrides);
+    update(&mut chat, &mut config, select(Some("Precise"), true)).unwrap();
+    assert_eq!(chat.state.samplers.text_completions.overrides, overrides);
+    update(&mut chat, &mut config, select(Some("Loose"), true)).unwrap();
+    assert_eq!(chat.state.samplers.text_completions.preset, name("Loose"));
+    assert!(chat.state.samplers.text_completions.overrides.is_empty());
+    chat.state.samplers.text_completions.overrides = overrides.clone();
+    update(&mut chat, &mut config, select(None, true)).unwrap();
+    assert!(chat.state.samplers.text_completions.overrides.is_empty());
+    assert!(chat.state.samplers.chat_completions.preset.is_none());
+    let error = update(&mut chat, &mut config, select(Some("Creative"), false)).unwrap_err();
+    assert!(matches!(
+        config_error(error),
+        config::Error::UnknownItem {
+            kind: Kind::TextCompletions,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn sampler_resets_defaults_overrides_and_hidden_groups() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    chat.state.samplers.text_completions.preset = name("Precise");
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            use_sampler_defaults: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        chat.state.samplers.text_completions.overrides,
+        map(json!({"temperature": 1, "top_k": 0}))
+    );
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            sampler_resets: vec!["top_k".to_owned()],
+            sampler_overrides: map(json!({"stop": ["END"]})),
+            sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let samplers = &chat.state.samplers.text_completions;
+    assert_eq!(
+        samplers.overrides,
+        map(json!({"temperature": 1, "stop": ["END"]}))
+    );
+    assert_eq!(samplers.hidden_groups, ["penalties"]);
+    for patch in [
+        SettingsPatch {
+            sampler_resets: vec!["name".to_owned()],
+            ..Default::default()
+        },
+        SettingsPatch {
+            sampler_overrides: map(json!({"name": "x"})),
+            ..Default::default()
+        },
+    ] {
+        let error = update(&mut chat, &mut config, patch).unwrap_err();
+        assert_eq!(
+            error_path(error),
+            "state.samplers.text_completions.overrides.name"
+        );
+    }
+    let error = update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            sampler_hidden_groups: Some(vec!["a".to_owned(), String::new()]),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(
+        error_path(error),
+        "state.samplers.text_completions.hidden_groups[1]"
+    );
+}
+
+#[test]
+fn the_system_prompt_keeps_its_override_across_selections() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    let content = |chat: &Chat| {
+        chat.state
+            .prompt
+            .system_prompt
+            .overrides
+            .get("content")
+            .cloned()
+    };
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            system_prompt: Some(name("Be terse.")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            system_prompt_preset: Some(name("Neutral")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.prompt.system_prompt.preset, name("Neutral"));
+    assert_eq!(content(&chat), Some(json!("Be terse.")));
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            discard_system_prompt_override: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(content(&chat), None);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            system_prompt: Some(name("Be brief.")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(content(&chat), None);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            system_prompt: Some(name("Be kind.")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            system_prompt: Some(None),
+            system_prompt_preset: Some(None),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(content(&chat), None);
+    assert_eq!(chat.state.prompt.system_prompt.preset, None);
+    assert_eq!(
+        setting(&chat, &config, Kind::SystemPrompt, "content").base,
+        json!("")
+    );
+}
+
+#[test]
+fn templates_select_by_name_or_fall_back_to_the_default() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            context_template: Some(name("Story")),
+            instruct_template: Some(name("Plain")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.prompt.context_template.preset, name("Story"));
+    assert_eq!(chat.state.prompt.instruct_template.preset, name("Plain"));
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            context_template: Some(None),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.prompt.context_template.preset, None);
+    assert_eq!(
+        setting(&chat, &config, Kind::ContextTemplate, "chat_start").base,
+        json!("")
+    );
+    let error = update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            instruct_template: Some(name("Nope")),
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        config_error(error),
+        config::Error::UnknownItem {
+            kind: Kind::InstructTemplate,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn selecting_another_participant_clears_its_overrides() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    let tired = map(json!({"description": "Tired."}));
+    chat.state.participants.persona.overrides = tired.clone();
+    let select = |persona: &str| SettingsPatch {
+        persona: Some(persona.to_owned()),
+        ..Default::default()
+    };
+    update(&mut chat, &mut config, select(builtin::DEFAULT_PERSONA)).unwrap();
+    assert_eq!(chat.state.participants.persona.overrides, tired);
+    update(&mut chat, &mut config, select("Ada")).unwrap();
+    assert_eq!(chat.state.participants.persona.preset, "Ada");
+    assert!(chat.state.participants.persona.overrides.is_empty());
+    let error = update(&mut chat, &mut config, select("Nobody")).unwrap_err();
+    assert!(matches!(
+        config_error(error),
+        config::Error::UnknownItem {
+            kind: Kind::Persona,
+            ..
+        }
+    ));
+
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            character: Some("Aria".to_owned()),
+            character_overrides: map(json!({"scenario": "Tea.", "description": "Her."})),
+            persona_overrides: map(json!({"description": "Tired."})),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(chat.state.participants.character.preset, "Aria");
+    assert_eq!(
+        chat.state.participants.character.overrides,
+        map(json!({"scenario": "Tea."}))
+    );
+    assert_eq!(chat.state.participants.persona.overrides, tired);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            persona_resets: vec!["description".to_owned()],
+            character_resets: vec!["scenario".to_owned()],
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(chat.state.participants.persona.overrides.is_empty());
+    assert!(chat.state.participants.character.overrides.is_empty());
+}
+
+// Config helpers.
+
+#[test]
+fn providers_expose_their_endpoints_protocols_and_connection_fields() {
+    let config = Config::default();
+    let kobold = config.provider(ProviderKey::Koboldcpp);
+    let router = config.provider(ProviderKey::Openrouter);
+    assert_eq!(kobold.protocols(), [Protocol::TextCompletions]);
+    assert_eq!(router.protocols(), [Protocol::ChatCompletions]);
+    assert_eq!(
+        kobold.protocol(Some(Protocol::ChatCompletions)),
+        Some(Protocol::TextCompletions)
+    );
+    assert_eq!(kobold.protocol(None), Some(Protocol::TextCompletions));
+    assert_eq!(
+        router.protocol(Some(Protocol::ChatCompletions)),
+        Some(Protocol::ChatCompletions)
+    );
+    assert_eq!(
+        kobold.endpoint(EndpointIntent::TokenCount).unwrap().path,
+        "api/extra/tokencount"
+    );
+    assert!(kobold.endpoint(EndpointIntent::ModelList).is_none());
+    assert_eq!(kobold.connection_fields(), ["address", "port", "api_key"]);
+    assert_eq!(
+        router.connection_fields(),
+        [
+            "api_key",
+            "model",
+            "model_providers",
+            "model_quantizations",
+            "allow_fallback_providers"
+        ]
+    );
+}
+
+#[test]
+fn sampler_keys_are_the_protocols_schema_fields_in_order() {
+    let config = Config::default();
+    assert_eq!(
+        config.sampler_keys(Protocol::ChatCompletions),
+        [
+            "frequency_penalty",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "presence_penalty",
+            "reasoning_effort",
+            "repetition_penalty",
+            "seed",
+            "stop",
+            "temperature",
+            "top_a",
+            "top_k",
+            "top_p",
+            "verbosity"
+        ]
+    );
+    let text = config.sampler_keys(Protocol::TextCompletions);
+    assert_eq!(text.first().map(String::as_str), Some("adaptive_decay"));
+    assert_eq!(text.last().map(String::as_str), Some("xtc_threshold"));
+    assert_eq!(text.len(), 54);
+}
+
+#[test]
+fn inactive_samplers_are_the_empty_and_negative_ones() {
+    let cases = [
+        ("banned_tokens", json!([]), false),
+        ("banned_tokens", json!(["x"]), true),
+        ("stop", json!([]), false),
+        ("stop", json!(["\n"]), true),
+        ("grammar_string", json!(""), false),
+        ("grammar_string", json!(" "), true),
+        ("logit_bias", json!({}), false),
+        ("logit_bias", json!({"1": 5}), true),
+        ("logit_bias", Value::Null, true),
+        ("logit_bias", json!([]), true),
+        ("seed", json!(-1), false),
+        ("seed", json!(0), true),
+        ("temperature", json!(0), true),
+        ("verbosity", Value::Null, true),
+    ];
+    for (key, value, active) in cases {
+        assert_eq!(sampler_active(key, &value), active, "{key} {value}");
+    }
+}
+
+#[test]
+fn the_patch_replaces_the_global_banned_tokens() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    update(
+        &mut chat,
+        &mut config,
+        SettingsPatch {
+            global_banned_tokens: Some(vec!["ban".to_owned()]),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(config.sampler_globals.banned_tokens, ["ban"]);
+}
+
+// Connection URLs and derivation at load.
+
+#[test]
+fn endpoint_urls_use_the_connections_fields_the_provider_shares() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    let url = |chat: &Chat, intent| chat.endpoint_url(&config, intent).unwrap();
+    assert_eq!(
+        url(&chat, EndpointIntent::TextCompletions).as_deref(),
+        Some("http://127.0.0.1:5002/api/extra/generate/stream")
+    );
+    assert_eq!(url(&chat, EndpointIntent::ModelList), None);
+    chat.state.connection.overrides = map(json!({"address": "10.0.0.2", "port": null}));
+    assert_eq!(
+        url(&chat, EndpointIntent::Abort).as_deref(),
+        Some("http://10.0.0.2/api/extra/abort")
+    );
+    chat.state.connection.preset = name("Router");
+    chat.state.connection.overrides = map(json!({"address": "elsewhere", "port": 99}));
+    assert_eq!(
+        url(&chat, EndpointIntent::ChatCompletions).as_deref(),
+        Some("https://openrouter.ai/api/v1/chat/completions")
+    );
+    chat.state.connection.preset = None;
+    chat.state.connection.overrides.clear();
+    assert!(matches!(
+        chat.endpoint_url(&config, EndpointIntent::ChatCompletions),
+        Err(chat::Error::NoProvider)
+    ));
+}
+
+fn scratch(name: &str) -> PathBuf {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("settings")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
+    let mut value = config_value();
+    value["connection_presets"][0]["protocol"] = json!("chat_completions");
+    let config = Config::from_value(&value).unwrap();
+
+    let dir = scratch("derive");
+    let mut chat = Chat::new(None);
+    chat.state.connection.preset = name("Local");
+    chat.to_bundle().write(&dir).unwrap();
+    let loaded = Chat::load(&dir, &config).unwrap();
+    let expected = map(json!({"protocol": "text_completions"}));
+    assert_eq!(loaded.state.connection.overrides, expected);
+    let state = parse_state(&fs::read_to_string(dir.join("state.json")).unwrap()).unwrap();
+    assert_eq!(state.connection.overrides, expected);
+
+    let dir = scratch("bogus");
+    chat.state.connection.overrides = map(json!({"provider": "nobody", "port": 7000}));
+    chat.to_bundle().write(&dir).unwrap();
+    let loaded = Chat::load(&dir, &config).unwrap();
+    assert_eq!(loaded.state.connection.preset, None);
+    assert!(loaded.state.connection.overrides.is_empty());
+}
+
+// Stop sequences.
+
+#[test]
+fn stop_sequences_gather_the_sampler_instruct_and_context_stops() {
+    let mut config = Config::default();
+    let mut chat = Chat::new(None);
+    chat.state.samplers.text_completions.overrides = map(json!({"stop": ["END", "END", " "]}));
+    assert_eq!(
+        chat.text_completions_stop_sequences(&config).unwrap(),
+        ["END", "User:", "Assistant:", "System:", "\nUser:"]
+    );
+
+    chat.state.samplers.text_completions.overrides.clear();
+    chat.state.prompt.instruct_template.preset = name("ChatML");
+    assert_eq!(
+        chat.text_completions_stop_sequences(&config).unwrap(),
+        [
+            "<|im_end|>",
+            "<|im_start|>user",
+            "<|im_start|>assistant",
+            "<|im_start|>system",
+            "\nUser:"
+        ]
+    );
+
+    let context = &mut config.context_templates[0];
+    context.names_as_stop_strings = false;
+    context.separators_as_stop_strings = true;
+    context.chat_start = "---".to_owned();
+    context.example_separator = "***".to_owned();
+    let instruct = config
+        .instruct_templates
+        .iter_mut()
+        .find(|template| template.name == "ChatML")
+        .unwrap();
+    instruct.sequences_as_stop_strings = false;
+    instruct.stop_sequence = Some(StopSequence::List(vec![
+        "A".to_owned(),
+        "B".to_owned(),
+        "A".to_owned(),
+    ]));
+    assert_eq!(
+        chat.text_completions_stop_sequences(&config).unwrap(),
+        ["A", "B", "\n---", "\n***"]
+    );
+    config
+        .instruct_templates
+        .iter_mut()
+        .find(|template| template.name == "ChatML")
+        .unwrap()
+        .stop_sequence = None;
+    config.context_templates[0].separators_as_stop_strings = false;
+    assert!(
+        chat.text_completions_stop_sequences(&config)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+// Config items.
+
+#[test]
+fn config_items_are_created_renamed_updated_and_deleted_by_name() {
+    let mut config = config();
+    let kind = Kind::TextCompletions;
+    let name = config
+        .create_item(kind, None, " Fresh ", &map(json!({"top_k": 5})))
+        .unwrap();
+    assert_eq!(name, "Fresh");
+    let names: Vec<&str> = config
+        .sampler_presets
+        .text_completions
+        .iter()
+        .map(|preset| preset.name.as_str())
+        .collect();
+    assert_eq!(names, ["Fresh", "Loose", "Precise"]);
+    let fresh = &config.sampler_presets.text_completions[0];
+    assert_eq!(fresh.samplers.top_k, 5);
+    assert_eq!(fresh.samplers.temperature, 1.0);
+
+    let copy = config
+        .create_item(kind, Some("Precise"), "Copy", &Map::new())
+        .unwrap();
+    let copied = config.current_fields(kind, Some(&copy)).unwrap();
+    assert_eq!(copied["temperature"], json!(0.5));
+
+    assert_eq!(config.rename_item(kind, "Fresh", "Zed").unwrap(), "Zed");
+    assert_eq!(
+        config.sampler_presets.text_completions.last().unwrap().name,
+        "Zed"
+    );
+    assert_eq!(config.rename_item(kind, "Zed", "Zed ").unwrap(), "Zed");
+    config
+        .update_item(kind, "Zed", &map(json!({"top_p": 0.25})))
+        .unwrap();
+    assert_eq!(
+        config.current_fields(kind, Some("Zed")).unwrap()["top_p"],
+        json!(0.25)
+    );
+    config.delete_item(kind, "Zed").unwrap();
+    assert!(!config.item_exists(kind, "Zed"));
+}
+
+#[test]
+fn config_item_changes_validate_names_values_and_defaults() {
+    let mut config = config();
+    let values = Map::new();
+    assert!(matches!(
+        config.create_item(Kind::Persona, None, "  ", &values),
+        Err(config::Error::NameRequired)
+    ));
+    assert!(matches!(
+        config.create_item(Kind::Persona, None, "Ada", &values),
+        Err(config::Error::NameTaken { .. })
+    ));
+    assert!(matches!(
+        config.rename_item(Kind::Persona, "Ada", "User"),
+        Err(config::Error::NameTaken { .. })
+    ));
+    assert!(matches!(
+        config.rename_item(Kind::Persona, "Nobody", "X"),
+        Err(config::Error::UnknownItem { .. })
+    ));
+    assert!(matches!(
+        config.update_item(Kind::Persona, "Ada", &map(json!({"name": "X"}))),
+        Err(config::Error::NotOverridable { .. })
+    ));
+    let error = config
+       .update_item(Kind::Persona, "Ada", &map(json!({"nope": 1})))
+        .unwrap_err();
+    assert_eq!(error.path(), Some("config.personas[0].nope"));
+    let error = config
+        .create_item(Kind::Connection, None, "Bare", &values)
+        .unwrap_err();
+    assert_eq!(error.path(), Some("config.connection_presets[2].provider"));
+    assert!(matches!(
+        config.delete_item(Kind::Persona, builtin::DEFAULT_PERSONA),
+        Err(config::Error::DeleteDefault {
+            kind: Kind::Persona
+        })
+    ));
+    assert!(matches!(
+        config.delete_item(Kind::Connection, "Nobody"),
+        Err(config::Error::UnknownItem { .. })
+    ));
+    assert_eq!(config, self::config());
+}
+
+// The runtime.
+
+fn runtime(name: &str) -> (Paths, Runtime) {
+    let root = scratch(name);
+    let paths = Paths {
+        config_file: root.join("config").join("ashyo.json"),
+        chats_dir: root.join("chats"),
+    };
+    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
+    fs::write(&paths.config_file, config_value().to_string()).unwrap();
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    (paths, runtime)
+}
+
+fn saved_config(paths: &Paths) -> Config {
+    Config::load(&paths.config_file).unwrap()
+}
+
+fn saved_state(paths: &Paths, id: &str) -> chat::State {
+    parse_state(&fs::read_to_string(paths.chats_dir.join(id).join("state.json")).unwrap()).unwrap()
+}
+
+fn open(runtime: &Runtime, id: &str) -> Chat {
+    runtime.with_chat(id, |chat| chat.clone()).unwrap()
+}
+
+fn chat_error(error: runtime::Error) -> chat::Error {
+    match error {
+        runtime::Error::Chat(error) => error,
+        other => panic!("not a chat error: {other:?}"),
+    }
+}
+
+#[test]
+fn a_settings_patch_saves_the_chat_and_the_config_it_changed() {
+    let (paths, runtime) = runtime("patch");
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        global_banned_tokens: Some(vec!["ban".to_owned()]),
+        persona: Some("Ada".to_owned()),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
+    assert_eq!(runtime.config(), saved_config(&paths));
+    assert_eq!(saved_state(&paths, &id).participants.persona.preset, "Ada");
+    assert_eq!(runtime.catalog()[&id].meta.persona, "Ada");
+}
+
+#[test]
+fn a_failing_settings_patch_changes_nothing() {
+    let (paths, runtime) = runtime("patch-fails");
+    let id = runtime.create_chat(None);
+    let before = open(&runtime, &id);
+    let patch = SettingsPatch {
+        global_banned_tokens: Some(vec!["ban".to_owned()]),
+        persona: Some("Ada".to_owned()),
+        character: Some("Nobody".to_owned()),
+        ..Default::default()
+    };
+    assert!(runtime.update_chat_settings(&id, &patch).is_err());
+    assert_eq!(open(&runtime, &id), before);
+    assert_eq!(runtime.config(), config());
+    assert_eq!(saved_config(&paths), config());
+    assert!(!paths.chats_dir.join(&id).exists());
+}
+
+#[test]
+fn saving_a_preset_writes_the_overrides_into_it() {
+    let (paths, runtime) = runtime("save-preset");
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        system_prompt_preset: Some(name("Neutral")),
+        system_prompt: Some(name("Be terse.")),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    runtime.save_preset(&id, Kind::SystemPrompt).unwrap();
+    let saved = saved_config(&paths);
+    let neutral = saved
+        .system_prompts
+        .iter()
+        .find(|prompt| prompt.name == "Neutral")
+        .unwrap();
+    assert_eq!(neutral.content, "Be terse.");
+    assert_eq!(runtime.config(), saved);
+    assert!(
+        open(&runtime, &id)
+            .state
+            .prompt
+            .system_prompt
+            .overrides
+            .is_empty()
+    );
+    assert!(
+        saved_state(&paths, &id)
+            .prompt
+            .system_prompt
+            .overrides
+            .is_empty()
+    );
+
+    let error = runtime.save_preset(&id, Kind::Connection).unwrap_err();
+    assert!(matches!(chat_error(error), chat::Error::NoProvider));
+    let patch = SettingsPatch {
+        connection_preset: Some(name("Local")),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let error = runtime.save_preset(&id, Kind::TextCompletions).unwrap_err();
+    assert!(matches!(
+        chat_error(error),
+        chat::Error::NoSelection {
+            kind: Kind::TextCompletions
+        }
+    ));
+    let error = runtime.save_preset(&id, Kind::ContextTemplate).unwrap_err();
+    assert!(matches!(
+        chat_error(error),
+        chat::Error::NoOverrides {
+            kind: Kind::ContextTemplate
+        }
+    ));
+}
+
+#[test]
+fn saving_a_preset_as_a_new_item_selects_it() {
+    let (paths, runtime) = runtime("save-as");
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        connection_overrides: map(json!({"port": 6000})),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let name = runtime
+        .save_preset_as(&id, Kind::Connection, "  Mine  ")
+        .unwrap();
+    assert_eq!(name, "Mine");
+    let saved = saved_config(&paths);
+    let mine = saved
+        .connection_presets
+        .iter()
+        .find(|preset| preset.name == "Mine")
+        .unwrap();
+    assert_eq!(mine.provider, ProviderKey::Koboldcpp);
+    assert_eq!(mine.protocol, Protocol::TextCompletions);
+    assert_eq!(mine.port, Some(6000));
+    let chat = open(&runtime, &id);
+    assert_eq!(chat.state.connection.preset, self::name("Mine"));
+    assert!(chat.state.connection.overrides.is_empty());
+
+    for (name, expected) in [
+        ("Local", "Name already exists."),
+        (" ", "Name is required."),
+    ] {
+        let error = runtime
+            .save_preset_as(&id, Kind::Connection, name)
+            .unwrap_err();
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[test]
+fn renaming_a_preset_keeps_every_chat_selecting_it() {
+    let (paths, runtime) = runtime("rename");
+    let closed = {
+        let mut chat = Chat::new(None);
+        chat.state.participants.persona.preset = "Ada".to_owned();
+        chat.to_bundle()
+            .write(&paths.chats_dir.join(&chat.id))
+            .unwrap();
+        chat.id
+    };
+    drop(runtime);
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        persona: Some("Ada".to_owned()),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+
+    let name = runtime
+       .rename_preset(Kind::Persona, "Ada", " Augusta ")
+        .unwrap();
+    assert_eq!(name, "Augusta");
+    assert!(saved_config(&paths).item_exists(Kind::Persona, "Augusta"));
+    assert!(!runtime.config().item_exists(Kind::Persona, "Ada"));
+    assert_eq!(
+        open(&runtime, &id).state.participants.persona.preset,
+        "Augusta"
+    );
+    assert_eq!(
+        saved_state(&paths, &id).participants.persona.preset,
+        "Augusta"
+    );
+    assert_eq!(
+        saved_state(&paths, &closed).participants.persona.preset,
+        "Augusta"
+    );
+    assert_eq!(
+        runtime
+            .open_chat(&closed)
+            .unwrap()
+            .state
+            .participants
+            .persona
+            .preset,
+        "Augusta"
+    );
+}
+
+#[test]
+fn deleting_a_preset_normalizes_the_open_chats() {
+    let (paths, runtime) = runtime("delete");
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        persona: Some("Ada".to_owned()),
+        persona_overrides: map(json!({"description": "Tired."})),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    runtime.delete_preset(Kind::Persona, "Ada").unwrap();
+    assert!(!saved_config(&paths).item_exists(Kind::Persona, "Ada"));
+    let persona = open(&runtime, &id).state.participants.persona;
+    assert_eq!(persona.preset, builtin::DEFAULT_PERSONA);
+    assert!(persona.overrides.is_empty());
+    assert_eq!(saved_state(&paths, &id).participants.persona, persona);
+
+    let error = runtime
+        .delete_preset(Kind::Persona, builtin::DEFAULT_PERSONA)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        runtime::Error::Config(config::Error::DeleteDefault { .. })
+    ));
+}
+
+#[test]
+fn library_objects_are_created_or_renamed_and_updated() {
+    let (paths, runtime) = runtime("library");
+    let name = runtime
+        .save_library_object(
+            Kind::Character,
+            None,
+            "Nyx",
+            &map(json!({"description": "Cat.", "scenario": "Roof."})),
+        )
+        .unwrap();
+    assert_eq!(name, "Nyx");
+    let name = runtime
+        .save_library_object(
+            Kind::Character,
+            Some("Nyx"),
+            "Nyx 2",
+            &map(json!({"personality": "Sly."})),
+        )
+        .unwrap();
+    assert_eq!(name, "Nyx 2");
+    let saved = saved_config(&paths);
+    let nyx = saved
+        .characters
+        .iter()
+        .find(|character| character.name == "Nyx 2")
+        .unwrap();
+    assert_eq!(
+        (
+            nyx.description.as_str(),
+            nyx.scenario.as_str(),
+            nyx.personality.as_str()
+        ),
+        ("Cat.", "Roof.", "Sly.")
+    );
+
+    runtime
+        .save_library_object(
+            Kind::ContextTemplate,
+            Some("Story"),
+            "Story",
+            &map(json!({"rows": [{"section": "persona"}]})),
+        )
+        .unwrap();
+    let story = saved_config(&paths)
+        .context_templates
+        .into_iter()
+        .find(|template| template.name == "Story")
+        .unwrap();
+    assert_eq!(
+        story.rows,
+        [ContextRow {
+            section: ContextSection::Persona,
+            prefix: String::new(),
+            enabled: true,
+        }]
+    );
+
+    runtime
+        .save_library_object(
+            Kind::Connection,
+            None,
+            "Routing",
+            &map(json!({
+                "provider": "openrouter",
+                "protocol": "chat_completions",
+                "model_providers": ["chutes"],
+                "allow_fallback_providers": false
+            })),
+        )
+        .unwrap();
+    let routing = saved_config(&paths)
+        .connection_presets
+        .into_iter()
+        .find(|preset| preset.name == "Routing")
+        .unwrap();
+    assert_eq!(routing.model_providers, ["chutes"]);
+    assert!(!routing.allow_fallback_providers);
+
+    let before = saved_config(&paths);
+    let error = runtime
+        .save_library_object(Kind::Character, None, "Bad", &map(json!({"nope": 1})))
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        runtime::Error::Config(config::Error::UnknownKey { .. })
+    ));
+    assert_eq!(saved_config(&paths), before);
+    assert_eq!(runtime.config(), before);
+}
+
+#[test]
+fn a_built_in_item_keeps_its_name_but_not_its_other_fields() {
+    let mut config = config();
+    let before = config.clone();
+    for (kind, name) in [
+        (Kind::Persona, builtin::DEFAULT_PERSONA),
+        (Kind::Character, builtin::DEFAULT_CHARACTER),
+        (Kind::SystemPrompt, builtin::DEFAULT_SYSTEM_PROMPT),
+        (Kind::ContextTemplate, builtin::DEFAULT_CONTEXT_TEMPLATE),
+        (Kind::InstructTemplate, "ChatML"),
+    ] {
+        assert!(
+            matches!(
+                config.rename_item(kind, name, "Renamed"),
+                Err(config::Error::RenameBuiltin { kind: k, .. }) if k == kind
+            ),
+            "{kind}"
+        );
+        assert_eq!(
+            config
+                .rename_item(kind, name, &format!(" {name} "))
+                .unwrap(),
+            name
+        );
+    }
+    assert_eq!(config, before);
+    config
+        .update_item(Kind::Persona, "User", &map(json!({"description": "Me."})))
+        .unwrap();
+    assert_eq!(
+        config.current_fields(Kind::Persona, Some("User")).unwrap()["description"],
+        json!("Me.")
+    );
+    config
+        .create_item(Kind::Persona, Some("User"), "Copy", &Map::new())
+        .unwrap();
+    assert!(config.item_exists(Kind::Persona, "Copy"));
+}
+
+#[test]
+fn renaming_a_built_in_through_the_runtime_fails_and_changes_nothing() {
+    let (paths, runtime) = runtime("rename-built-in");
+    let before = saved_config(&paths);
+    let error = runtime
+        .rename_preset(Kind::Persona, builtin::DEFAULT_PERSONA, "Me")
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        runtime::Error::Config(config::Error::RenameBuiltin {
+            kind: Kind::Persona,
+            ..
+        })
+    ));
+    let error = runtime
+        .save_library_object(
+            Kind::InstructTemplate,
+            Some("ChatML"),
+            "Mine",
+            &map(json!({"user_prefix": "U: "})),
+        )
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        runtime::Error::Config(config::Error::RenameBuiltin { .. })
+    ));
+    assert_eq!(runtime.config(), before);
+    assert_eq!(saved_config(&paths), before);
+    drop(runtime);
+    let reloaded = Runtime::prepare(paths.clone()).unwrap().config();
+    assert_eq!(reloaded, before);
+    assert!(!reloaded.item_exists(Kind::Persona, "Me"));
+    assert!(!reloaded.item_exists(Kind::InstructTemplate, "Mine"));
+
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    runtime
+        .save_library_object(
+            Kind::InstructTemplate,
+            Some("ChatML"),
+            "ChatML",
+            &map(json!({"user_prefix": "U: "})),
+        )
+        .unwrap();
+    let chatml = saved_config(&paths)
+        .instruct_templates
+        .into_iter()
+        .find(|template| template.name == "ChatML")
+        .unwrap();
+    assert_eq!(chatml.user_prefix, "U: ");
+}

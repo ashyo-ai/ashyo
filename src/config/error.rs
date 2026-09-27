@@ -4,6 +4,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use super::Kind;
+
 #[derive(Debug)]
 pub enum Error {
     /// The config file could not be read, written, or renamed into place.
@@ -20,6 +22,18 @@ pub enum Error {
     DuplicateName { name: String, path: String },
     /// A key the schema does not know, or a connection-preset key outside its provider's field set.
     UnknownKey { path: String },
+    /// No item of the kind has the name.
+    UnknownItem { kind: Kind, name: String },
+    /// An item was given a name that is blank once trimmed.
+    NameRequired,
+    /// An item was given a name another item of its kind already has.
+    NameTaken { name: String },
+    /// A field that is set only by naming an item, never as a value.
+    NotOverridable { key: String },
+    /// The shipped default item of a kind cannot be deleted.
+    DeleteDefault { kind: Kind },
+    /// A built-in item cannot be renamed, as every load seeds a built-in missing by name.
+    RenameBuiltin { kind: Kind, name: String },
 }
 
 impl Error {
@@ -30,7 +44,15 @@ impl Error {
             | Error::MissingKey { path }
             | Error::DuplicateName { path, .. }
             | Error::UnknownKey { path } => Some(path),
-            Error::Io { .. } | Error::Parse(_) | Error::NoConfigDir => None,
+            Error::Io { .. }
+            | Error::Parse(_)
+            | Error::NoConfigDir
+            | Error::UnknownItem { .. }
+            | Error::NameRequired
+            | Error::NameTaken { .. }
+            | Error::NotOverridable { .. }
+            | Error::DeleteDefault { .. }
+            | Error::RenameBuiltin { .. } => None,
         }
     }
 }
@@ -47,6 +69,14 @@ impl fmt::Display for Error {
                 write!(f, "duplicate config name {name:?} at {path}")
             }
             Error::UnknownKey { path } => write!(f, "unknown config key at {path}"),
+            Error::UnknownItem { kind, name } => write!(f, "No {kind} is named {name:?}."),
+            Error::NameRequired => write!(f, "Name is required."),
+            Error::NameTaken { .. } => write!(f, "Name already exists."),
+            Error::NotOverridable { key } => write!(f, "Cannot override config key {key:?}."),
+            Error::DeleteDefault { kind } => write!(f, "Cannot delete the default {kind}."),
+            Error::RenameBuiltin { kind, name } => {
+                write!(f, "Cannot rename the built-in {kind} {name:?}.")
+            }
         }
     }
 }

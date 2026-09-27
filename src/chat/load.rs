@@ -1,10 +1,11 @@
 //! Converting between a [`Chat`] and its bundle, and loading a chat with normalization against
 //! the config.
 
+use std::fs;
 use std::path::Path;
 
 use super::write::write_file;
-use super::{Bundle, Chat, Meta, Result, Role, State, Turn, state_to_string};
+use super::{Bundle, Chat, Error, Meta, Result, Role, State, Turn, parse_state, state_to_string};
 use crate::config::{Config, builtin};
 
 /// Whether `items` holds one named `name`.
@@ -17,82 +18,82 @@ fn missing<T>(preset: Option<&str>, items: &[T], item_name: impl Fn(&T) -> &str)
     preset.is_some_and(|name| !exists(items, name, item_name))
 }
 
-/// Point every selection of `state` naming a config item that no longer exists elsewhere: a
-/// connection preset to none; a sampler preset to none, clearing its overrides; a system prompt,
-/// persona, or character to the shipped default, clearing its overrides; a context or instruct
-/// template to the shipped default. Returns whether anything changed.
-fn normalize_state(state: &mut State, config: &Config) -> bool {
-    let mut changed = false;
-    let connection = &mut state.connection;
-    if missing(
-        connection.preset.as_deref(),
-        &config.connection_presets,
-        |item| &item.name,
-    ) {
-        connection.preset = None;
-        changed = true;
+impl State {
+    /// Point every selection naming a config item that no longer exists elsewhere: a connection
+    /// preset to none; a sampler preset to none, clearing its overrides; a system prompt,
+    /// persona, or character to the shipped default, clearing its overrides; a context or
+    /// instruct template to the shipped default. Then refresh the connection, overriding its
+    /// protocol with one its provider speaks; a provider value naming no provider clears the
+    /// connection's overrides and preset. Returns whether anything changed.
+    pub(crate) fn normalize(&mut self, config: &Config) -> bool {
+        let before = self.clone();
+        let connection = &mut self.connection;
+        if missing(
+            connection.preset.as_deref(),
+            &config.connection_presets,
+            |item| &item.name,
+        ) {
+            connection.preset = None;
+        }
+        if self.refresh_connection(config).is_err() {
+            self.connection.overrides.clear();
+            self.connection.preset = None;
+        }
+        let samplers = &mut self.samplers;
+        if missing(
+            samplers.chat_completions.preset.as_deref(),
+            &config.sampler_presets.chat_completions,
+            |item| &item.name,
+        ) {
+            samplers.chat_completions.preset = None;
+            samplers.chat_completions.overrides.clear();
+        }
+        if missing(
+            samplers.text_completions.preset.as_deref(),
+            &config.sampler_presets.text_completions,
+            |item| &item.name,
+        ) {
+            samplers.text_completions.preset = None;
+            samplers.text_completions.overrides.clear();
+        }
+        let prompt = &mut self.prompt;
+        if missing(
+            prompt.system_prompt.preset.as_deref(),
+            &config.system_prompts,
+            |item| &item.name,
+        ) {
+            prompt.system_prompt.preset = Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
+            prompt.system_prompt.overrides.clear();
+        }
+        if missing(
+            prompt.context_template.preset.as_deref(),
+            &config.context_templates,
+            |item| &item.name,
+        ) {
+            prompt.context_template.preset = Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
+        }
+        if missing(
+            prompt.instruct_template.preset.as_deref(),
+            &config.instruct_templates,
+            |item| &item.name,
+        ) {
+            prompt.instruct_template.preset = Some(builtin::DEFAULT_INSTRUCT_TEMPLATE.to_owned());
+        }
+        let participants = &mut self.participants;
+        if !exists(&config.personas, &participants.persona.preset, |item| {
+            &item.name
+        }) {
+            participants.persona.preset = builtin::DEFAULT_PERSONA.to_owned();
+            participants.persona.overrides.clear();
+        }
+        if !exists(&config.characters, &participants.character.preset, |item| {
+            &item.name
+        }) {
+            participants.character.preset = builtin::DEFAULT_CHARACTER.to_owned();
+            participants.character.overrides.clear();
+        }
+        *self != before
     }
-    let samplers = &mut state.samplers;
-    if missing(
-        samplers.chat_completions.preset.as_deref(),
-        &config.sampler_presets.chat_completions,
-        |item| &item.name,
-    ) {
-        samplers.chat_completions.preset = None;
-        samplers.chat_completions.overrides.clear();
-        changed = true;
-    }
-    if missing(
-        samplers.text_completions.preset.as_deref(),
-        &config.sampler_presets.text_completions,
-        |item| &item.name,
-    ) {
-        samplers.text_completions.preset = None;
-        samplers.text_completions.overrides.clear();
-        changed = true;
-    }
-    let prompt = &mut state.prompt;
-    if missing(
-        prompt.system_prompt.preset.as_deref(),
-        &config.system_prompts,
-        |item| &item.name,
-    ) {
-        prompt.system_prompt.preset = Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
-        prompt.system_prompt.overrides.clear();
-        changed = true;
-    }
-    if missing(
-        prompt.context_template.preset.as_deref(),
-        &config.context_templates,
-        |item| &item.name,
-    ) {
-        prompt.context_template.preset = Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
-        changed = true;
-    }
-    if missing(
-        prompt.instruct_template.preset.as_deref(),
-        &config.instruct_templates,
-        |item| &item.name,
-    ) {
-        prompt.instruct_template.preset = Some(builtin::DEFAULT_INSTRUCT_TEMPLATE.to_owned());
-        changed = true;
-    }
-    let participants = &mut state.participants;
-    if !exists(&config.personas, &participants.persona.preset, |item| {
-        &item.name
-    }) {
-        participants.persona.preset = builtin::DEFAULT_PERSONA.to_owned();
-        participants.persona.overrides.clear();
-        changed = true;
-    }
-    if !exists(&config.characters, &participants.character.preset, |item| {
-        &item.name
-    }) {
-        participants.character.preset = builtin::DEFAULT_CHARACTER.to_owned();
-        participants.character.overrides.clear();
-        changed = true;
-    }
-    changed
 }
 
 /// The distinct participant names of the messages with `role` across every alternate of
@@ -164,13 +165,27 @@ impl Chat {
         }
     }
 
-    /// Read the chat in `dir` and normalize it against `config`: selections of config items
-    /// that no longer exist are reset, and `state.json` is rewritten if any was.
+    /// Read the chat in `dir` and normalize it against `config`, rewriting `state.json` if that
+    /// changed anything.
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
-        if normalize_state(&mut chat.state, config) {
+        if chat.state.normalize(config) {
             write_file(&dir.join("state.json"), &state_to_string(&chat.state))?;
         }
         Ok(chat)
     }
+}
+
+/// Rewrite the `state.json` of the chat in `dir` if `change` reports changing its state.
+pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<()> {
+    let path = dir.join("state.json");
+    let text = fs::read_to_string(&path).map_err(|source| Error::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let mut state = parse_state(&text)?;
+    if change(&mut state) {
+        write_file(&path, &state_to_string(&state))?;
+    }
+    Ok(())
 }

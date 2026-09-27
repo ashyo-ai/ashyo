@@ -410,8 +410,6 @@ impl ConnectionPreset {
 
     /// Whether `key` is read from and written to the file for a preset of `provider`.
     pub fn persists(key: &str, provider: &Provider) -> bool {
-        Self::is_universal_field(key)
-            || provider.category.connection_fields().contains(&key)
-            || provider.key.connection_fields().contains(&key)
+        Self::is_universal_field(key) || provider.connection_fields().contains(&key)
     }
 }

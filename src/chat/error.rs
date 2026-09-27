@@ -4,6 +4,8 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use crate::config::{self, Kind};
+
 /// An error raised while reading or writing a chat bundle, or by a chat operation.
 ///
 /// Every validation variant carries the offending field path rooted at its file, such as
@@ -39,6 +41,20 @@ pub enum Error {
     InvalidTurnIndex,
     /// A chat was renamed to a name that is blank once its whitespace is collapsed.
     NameRequired,
+    /// A settings change failed against the config.
+    Config(config::Error),
+    /// The operation needs the chat's connection to have a provider.
+    NoProvider,
+    /// The kind's selection keeps no overrides.
+    NoOverrides { kind: Kind },
+    /// The operation needs an item of the kind to be selected.
+    NoSelection { kind: Kind },
+}
+
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        Error::Config(error)
+    }
 }
 
 impl Error {
@@ -48,6 +64,7 @@ impl Error {
             Error::InvalidValue { path }
             | Error::MissingKey { path }
             | Error::UnknownKey { path } => Some(path),
+            Error::Config(error) => error.path(),
             Error::Io { .. }
             | Error::NotAChat { .. }
             | Error::MissingFile { .. }
@@ -56,7 +73,10 @@ impl Error {
             | Error::TurnNotFound
             | Error::MessageNotFound
             | Error::InvalidTurnIndex
-            | Error::NameRequired => None,
+            | Error::NameRequired
+            | Error::NoProvider
+            | Error::NoOverrides { .. }
+            | Error::NoSelection { .. } => None,
         }
     }
 }
@@ -76,6 +96,10 @@ impl fmt::Display for Error {
             Error::MessageNotFound => write!(f, "Message not found."),
             Error::InvalidTurnIndex => write!(f, "Invalid turn index."),
             Error::NameRequired => write!(f, "Chat name is required."),
+            Error::Config(error) => error.fmt(f),
+            Error::NoProvider => write!(f, "Choose a connection provider first."),
+            Error::NoOverrides { kind } => write!(f, "A chat keeps no {kind} overrides."),
+            Error::NoSelection { kind } => write!(f, "No {kind} is selected."),
         }
     }
 }
@@ -85,6 +109,7 @@ impl std::error::Error for Error {
         match self {
             Error::Io { source, .. } => Some(source),
             Error::Parse { source, .. } => Some(source),
+            Error::Config(error) => Some(error),
             _ => None,
         }
     }
