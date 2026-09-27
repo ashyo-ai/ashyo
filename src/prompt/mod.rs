@@ -4,7 +4,7 @@ mod inputs;
 mod messages;
 mod text;
 
-pub use format::apply_context_formatting;
+pub use format::{apply_context_formatting, expand_participant_names};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
 

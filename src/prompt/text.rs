@@ -2,7 +2,7 @@
 //! the instruct template's story-string sequences, then the messages in the instruct template's
 //! turn sequences, then the generation prefix.
 
-use super::format::trim_whitespace;
+use super::format::{expand_participant_names, trim_whitespace};
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::config::{ContextSection, IncludeNames};
 
@@ -40,8 +40,7 @@ impl Inputs {
     /// `text` with `{{user}}` replaced by the persona's name, then `{{char}}` by the
     /// character's.
     fn expand_row_text(&self, text: &str) -> String {
-        text.replace("{{user}}", &self.persona)
-            .replace("{{char}}", &self.character)
+        expand_participant_names(text, &self.persona, &self.character)
     }
 
     /// What the rows render from `items`: for each enabled row whose section no earlier enabled

@@ -20,10 +20,16 @@ impl HumanMessage {
     /// A `user` message holding `content`, with a fresh random (version 4) uuid, created now,
     /// stamped with `chat`'s selected persona.
     pub fn new(chat: &Chat, content: String) -> HumanMessage {
+        HumanMessage::with_participant(Role::User, participant(chat, Role::User), content)
+    }
+
+    /// A message with `role` holding `content`, with a fresh random (version 4) uuid, created
+    /// now, stamped with `participant`: a character's greeting speaks as the character.
+    pub fn with_participant(role: Role, participant: String, content: String) -> HumanMessage {
         HumanMessage {
             id: Uuid::new_v4().to_string(),
-            role: Role::User,
-            participant: participant(chat, Role::User),
+            role,
+            participant,
             time_created: Timestamp::now(),
             time_modified: None,
             content,

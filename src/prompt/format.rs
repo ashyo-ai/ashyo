@@ -1,4 +1,4 @@
-//! The context template's content formatting.
+//! The context template's content formatting and the persona and character name tokens.
 
 use crate::config::ContextTemplate;
 
@@ -63,4 +63,10 @@ pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: 
     } else {
         text
     }
+}
+
+/// `text` with `{{user}}` replaced by `persona`, then `{{char}}` by `character`.
+pub fn expand_participant_names(text: &str, persona: &str, character: &str) -> String {
+    text.replace("{{user}}", persona)
+        .replace("{{char}}", character)
 }

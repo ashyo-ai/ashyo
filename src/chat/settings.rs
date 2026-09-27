@@ -1,13 +1,14 @@
 
 use serde_json::{Map, Value};
 
-use super::{Chat, Error, Overrides, Result, State};
+use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, Turn};
 use crate::config::node::Item;
 use crate::config::value::Scalar;
 use crate::config::{
     Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol,
     Provider, ProviderEndpoint, ProviderKey, StopSequence,
 };
+use crate::prompt::{apply_context_formatting, expand_participant_names};
 
 /// A field of a chat's selected item.
 #[derive(Debug, Clone, PartialEq)]
@@ -59,7 +60,8 @@ pub struct SettingsPatch {
     pub instruct_template: Option<Option<String>>,
     /// Select a persona, clearing its overrides if it differs from the selected one.
     pub persona: Option<String>,
-    /// Select a character, clearing its overrides if it differs from the selected one.
+    /// Select a character, clearing its overrides if it differs from the selected one, and seed a
+    /// chat without turns with its greetings.
     pub character: Option<String>,
     /// Persona fields whose overrides to remove.
     pub persona_resets: Vec<String>,
@@ -115,13 +117,16 @@ fn current<'a, T: Item>(
         })
 }
 
+/// Whether `text` is empty once spaces, tabs, line feeds, carriage returns, and form feeds are
+/// trimmed from both ends.
+fn is_blank(text: &str) -> bool {
+    text.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
+        .is_empty()
+}
+
 /// Add `value` to `strings` if it is not blank and not already there.
 fn collect_stop(strings: &mut Vec<String>, value: &str) {
-    if !value
-        .trim_matches([' ', '\t', '\n', '\r', '\x0c'])
-        .is_empty()
-        && !strings.iter().any(|known| known == value)
-    {
+    if !is_blank(value) && !strings.iter().any(|known| known == value) {
         strings.push(value.to_owned());
     }
 }
@@ -474,13 +479,8 @@ impl State {
         Ok(())
     }
 
-    fn update_participants(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
-        if let Some(name) = &patch.persona {
-            self.select_participant(config, Kind::Persona, name)?;
-        }
-        if let Some(name) = &patch.character {
-            self.select_participant(config, Kind::Character, name)?;
-        }
+    /// Remove, then set, the persona and character overrides `patch` names.
+    fn update_participant_values(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         self.reset_values(config, Kind::Persona, &patch.persona_resets)?;
         self.reset_values(config, Kind::Character, &patch.character_resets)?;
         self.set_values(config, Kind::Persona, &patch.persona_overrides)?;
@@ -653,8 +653,52 @@ impl Chat {
         if let Some(name) = &patch.instruct_template {
             state.select_existing(config, Kind::InstructTemplate, name.clone())?;
         }
-        state.update_participants(config, patch)?;
+        if let Some(name) = &patch.persona {
+            state.select_participant(config, Kind::Persona, name)?;
+        }
+        if let Some(name) = &patch.character {
+            state.select_participant(config, Kind::Character, name)?;
+            self.insert_selected_character_greetings(config)?;
+        }
+        self.state.update_participant_values(config, patch)?;
         self.mark_modified();
+        Ok(())
+    }
+
+    /// Seed a chat without turns with the selected character's non-blank greetings: one turn
+    /// holding each, in order, as an alternate, the first active. Each is a human message with
+    /// the `assistant` role stamped with the character's name, its content with `{{user}}`
+    /// replaced by the persona's name, then `{{char}}` by the character's, then formatted as the
+    /// context template sets. The items' own values are read, not the chat's overrides.
+    fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
+        if self.item_count() != 0 {
+            return Ok(());
+        }
+        let character = self.character(config)?;
+        let persona = &self.persona(config)?.name;
+        let template = self.context_template(config)?;
+        let mut messages = character
+            .greetings
+            .iter()
+            .filter(|greeting| !is_blank(greeting))
+            .map(|greeting| {
+                let text = expand_participant_names(greeting, persona, &character.name);
+                let content = apply_context_formatting(template, &text, false);
+                Message::Human(HumanMessage::with_participant(
+                    Role::Assistant,
+                    character.name.clone(),
+                    content,
+                ))
+            });
+        let Some(first) = messages.next() else {
+            return Ok(());
+        };
+        let mut turn = Turn::new(first);
+        for message in messages {
+            turn.append_item(message);
+        }
+        turn.active_message = Some(0);
+        self.register_turn(turn);
         Ok(())
     }
 

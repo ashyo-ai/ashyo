@@ -344,6 +344,20 @@ fn constructors_stamp_the_selected_persona_and_character() {
 }
 
 #[test]
+fn a_human_message_can_speak_as_a_given_participant_and_role() {
+    let mut chat = Chat::new(None);
+    chat.state.participants.persona.preset = "Ada".to_owned();
+    let greeting =
+        HumanMessage::with_participant(Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
+    assert!(uuid_shape(&greeting.id), "{} is not a v4 uuid", greeting.id);
+    assert_eq!(greeting.role, Role::Assistant);
+    assert_eq!(greeting.participant, "Nyx");
+    assert_eq!(greeting.content, "Hi.");
+    assert_eq!(greeting.time_modified, None);
+    assert_eq!(HumanMessage::new(&chat, String::new()).participant, "Ada");
+}
+
+#[test]
 fn a_new_turn_holds_its_message_active() {
     let chat = Chat::new(None);
     let message = Message::Human(HumanMessage::new(&chat, "Hello.".to_owned()));

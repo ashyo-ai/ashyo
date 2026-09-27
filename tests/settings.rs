@@ -785,6 +785,155 @@ fn selecting_another_participant_clears_its_overrides() {
     assert!(chat.state.participants.character.overrides.is_empty());
 }
 
+// Greetings.
+
+/// `config` with the character `Nyx`, whose greetings include a blank one and the persona and
+/// character tokens.
+fn add_nyx(config: &mut Config) {
+    let values = map(json!({
+        "description": "Cat.",
+        "greetings": [
+            "  You made it after all.  ",
+            " \n ",
+            "Back again?",
+            "{{char}} waits for {{user}} by the gate."
+        ]
+    }));
+    config
+        .create_item(Kind::Character, None, "Nyx", &values)
+        .unwrap();
+}
+
+fn select_nyx() -> SettingsPatch {
+    SettingsPatch {
+        character: Some("Nyx".to_owned()),
+        ..Default::default()
+    }
+}
+
+fn contents(turn: &chat::Turn) -> Vec<&str> {
+    turn.alternates.iter().map(chat::Message::content).collect()
+}
+
+#[test]
+fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
+    let mut config = config();
+    add_nyx(&mut config);
+    let mut chat = Chat::new(None);
+    let patch = SettingsPatch {
+        persona: Some("Ada".to_owned()),
+        character_overrides: map(json!({"greetings": ["Overridden."]})),
+        ..select_nyx()
+    };
+    update(&mut chat, &mut config, patch).unwrap();
+    assert_eq!(chat.item_count(), 1);
+    let turn = chat.tail_turn().unwrap();
+    assert!(turn.enabled);
+    assert_eq!(turn.active_message, Some(0));
+    assert_eq!(
+        contents(turn),
+        [
+            "You made it after all.",
+            "Back again?",
+            "Nyx waits for by the gate."
+        ]
+    );
+    for message in &turn.alternates {
+        let chat::Message::Human(message) = message else {
+            panic!("a greeting is not a human message: {message:?}");
+        };
+        assert_eq!(message.role, chat::Role::Assistant);
+        assert_eq!(message.participant, "Nyx");
+    }
+    let greeting = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    assert_eq!(
+        (greeting.role, greeting.participant.as_str()),
+        (chat::Role::User, "Ada")
+    );
+}
+
+#[test]
+fn greetings_are_formatted_as_the_context_template_sets() {
+    let mut config = config();
+    add_nyx(&mut config);
+    config
+        .update_item(
+            Kind::ContextTemplate,
+            "Story",
+            &map(json!({"normalize_whitespace": true, "trim_spaces": false})),
+        )
+        .unwrap();
+    let values = map(json!({"greetings": ["Hi.\n\n\n\nBye.  ", "  Hm.  "]}));
+    config.update_item(Kind::Character, "Nyx", &values).unwrap();
+    let mut chat = Chat::new(None);
+    let patch = SettingsPatch {
+        context_template: Some(name("Story")),
+        ..select_nyx()
+    };
+    update(&mut chat, &mut config, patch).unwrap();
+    assert_eq!(contents(chat.tail_turn().unwrap()), ["Hi.\n\nBye.", "Hm."]);
+
+    let mut chat = Chat::new(None);
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    assert_eq!(
+        contents(chat.tail_turn().unwrap()),
+        ["Hi.\n\n\n\nBye.", "Hm."]
+    );
+}
+
+#[test]
+fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
+    let mut config = config();
+    add_nyx(&mut config);
+
+    let mut chat = Chat::new(None);
+    let hello = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    assert_eq!(chat.item_count(), 1);
+    assert_eq!(contents(chat.tail_turn().unwrap()), ["Hello."]);
+
+    let mut chat = Chat::new(None);
+    let patch = SettingsPatch {
+        character: Some("Aria".to_owned()),
+        ..Default::default()
+    };
+    update(&mut chat, &mut config, patch).unwrap();
+    assert_eq!(chat.item_count(), 0);
+
+    let mut chat = Chat::new(None);
+    chat.state.participants.character.preset = "Nyx".to_owned();
+    let patch = SettingsPatch {
+        persona: Some("Ada".to_owned()),
+        character_overrides: map(json!({"scenario": "Roof."})),
+        ..Default::default()
+    };
+    update(&mut chat, &mut config, patch).unwrap();
+    assert_eq!(chat.item_count(), 0);
+
+    let values = map(json!({"greetings": ["", "  \t "]}));
+    config.update_item(Kind::Character, "Nyx", &values).unwrap();
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    assert_eq!(chat.item_count(), 0);
+}
+
+#[test]
+fn reselecting_the_character_seeds_a_chat_emptied_again() {
+    let mut config = config();
+    add_nyx(&mut config);
+    let mut chat = Chat::new(None);
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let first = chat.tail_turn().unwrap().id.clone();
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    assert_eq!(chat.item_count(), 1);
+    chat.unregister_turn(&first).unwrap();
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    assert_eq!(chat.item_count(), 1);
+    let turn = chat.tail_turn().unwrap();
+    assert_ne!(turn.id, first);
+    assert_eq!(turn.item_count(), 3);
+}
+
 // Config helpers.
 
 #[test]
@@ -1164,6 +1313,38 @@ fn a_failing_settings_patch_changes_nothing() {
     assert_eq!(runtime.config(), config());
     assert_eq!(saved_config(&paths), config());
     assert!(!paths.chats_dir.join(&id).exists());
+}
+
+#[test]
+fn a_character_selection_saves_its_greetings_to_the_transcript() {
+    let (paths, runtime) = runtime("greetings");
+    runtime
+        .save_library_object(
+            Kind::Character,
+            None,
+            "Nyx",
+            &map(json!({"description": "Cat.", "greetings": ["Hi, {{user}}.", "Back?"]})),
+        )
+        .unwrap();
+    let id = runtime.create_chat(None);
+    runtime.update_chat_settings(&id, &select_nyx()).unwrap();
+    let text = fs::read_to_string(paths.chats_dir.join(&id).join("messages.jsonl")).unwrap();
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1);
+    let turn: Value = serde_json::from_str(lines[0]).unwrap();
+    assert_eq!(turn["active_message"], json!(0));
+    let alternates = turn["alternates"].as_array().unwrap();
+    assert_eq!(alternates.len(), 2);
+    for (message, content) in alternates.iter().zip(["Hi, User.", "Back?"]) {
+        assert_eq!(message["role"], json!("assistant"));
+        assert_eq!(message["participant"], json!("Nyx"));
+        assert_eq!(message["generated"], json!(false));
+        assert_eq!(message["content"], json!(content));
+    }
+    let bundle = chat::Bundle::read(&paths.chats_dir.join(&id)).unwrap();
+    assert_eq!(bundle.turns, open(&runtime, &id).turns);
+    assert_eq!(bundle.meta.characters, ["Nyx"]);
+    assert!(bundle.meta.personas.is_empty());
 }
 
 #[test]
