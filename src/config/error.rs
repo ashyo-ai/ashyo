@@ -18,7 +18,7 @@ pub enum Error {
     MissingKey { path: String },
     /// A `name` already used within the same vector.
     DuplicateName { name: String, path: String },
-    /// A connection-preset key outside its provider's field set.
+    /// A key the schema does not know, or a connection-preset key outside its provider's field set.
     UnknownKey { path: String },
 }
 
