@@ -23,6 +23,13 @@ pub struct Request {
     pub(crate) stop: AtomicBool,
 }
 
+/// A request is equal only to itself: each is one send, shared with whoever may cancel it.
+impl PartialEq for Request {
+    fn eq(&self, other: &Request) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
 impl Request {
     /// A request posting `prompt` to `url` with `api_key`, bounded by `backend`'s connect and read
     /// timeouts. A JSON error body reads as the message `parse_error` finds in it.

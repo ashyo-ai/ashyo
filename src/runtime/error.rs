@@ -30,6 +30,10 @@ pub enum Error {
     ModelPickerUnavailable(ProviderKey),
     /// The provider lists no providers it routes to.
     ModelProvidersUnavailable(ProviderKey),
+    /// Stopping was asked of a chat no generation is streaming into.
+    NotStreaming,
+    /// Closing was asked of a chat a generation is streaming into.
+    ClosingWhileStreaming,
 }
 
 impl From<config::Error> for Error {
@@ -70,6 +74,10 @@ impl fmt::Display for Error {
                 "Model providers are not available for provider {:?}.",
                 provider.label()
             ),
+            Error::NotStreaming => write!(f, "Chat is not streaming."),
+            Error::ClosingWhileStreaming => {
+                write!(f, "Cannot close chat while streaming is in progress.")
+            }
         }
     }
 }
@@ -85,7 +93,9 @@ impl std::error::Error for Error {
             | Error::ChatNotLoaded
             | Error::ApiKeyRequired
             | Error::ModelPickerUnavailable(_)
-            | Error::ModelProvidersUnavailable(_) => None,
+            | Error::ModelProvidersUnavailable(_)
+            | Error::NotStreaming
+            | Error::ClosingWhileStreaming => None,
         }
     }
 }

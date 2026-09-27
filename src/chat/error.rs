@@ -58,6 +58,16 @@ pub enum Error {
     EmptyContextRecord { message_id: String },
     /// Context item log lines were appended with an empty one among them.
     EmptyContextItemLogLine { lines: Vec<String> },
+    /// A generation is streaming into the chat.
+    StreamingInProgress,
+    /// Continuing a message needs a connection speaking text completions.
+    ContinueNeedsTextCompletions,
+    /// Only the tail turn's message can be continued.
+    ContinueNotNewest,
+    /// Only a model message can be continued.
+    ContinueNotModel,
+    /// The message to continue holds only whitespace.
+    NothingToContinue,
 }
 
 impl From<config::Error> for Error {
@@ -89,7 +99,12 @@ impl Error {
             | Error::UnknownContextSize
             | Error::PromptOverBudget { .. }
             | Error::EmptyContextRecord { .. }
-            | Error::EmptyContextItemLogLine { .. } => None,
+            | Error::EmptyContextItemLogLine { .. }
+            | Error::StreamingInProgress
+            | Error::ContinueNeedsTextCompletions
+            | Error::ContinueNotNewest
+            | Error::ContinueNotModel
+            | Error::NothingToContinue => None,
         }
     }
 }
@@ -134,6 +149,14 @@ impl fmt::Display for Error {
                 f,
                 "Context item log lines must all be non-empty strings; got {lines:?}."
             ),
+            Error::StreamingInProgress => write!(f, "Streaming in progress."),
+            Error::ContinueNeedsTextCompletions => write!(
+                f,
+                "Continuing a message requires a text-completions connection."
+            ),
+            Error::ContinueNotNewest => write!(f, "Only the newest message can be continued."),
+            Error::ContinueNotModel => write!(f, "Only a model message can be continued."),
+            Error::NothingToContinue => write!(f, "There is nothing to continue."),
         }
     }
 }

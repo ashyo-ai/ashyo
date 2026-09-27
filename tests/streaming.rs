@@ -1,0 +1,1351 @@
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, SettingsPatch, Turn};
+use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::context::{Method, ProviderCounts, RequestType, Store};
+use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
+use serde_json::{Map, Value, json};
+
+const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
+
+const KOBOLDCPP_ERROR_BODY: &str =
+    r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
+
+fn map(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+fn root(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("streaming")
+        .join(name)
+}
+
+/// A prepared runtime under a fresh scratch root.
+fn runtime(name: &str) -> Runtime {
+    let root = root(name);
+    let _ = fs::remove_dir_all(&root);
+    Runtime::prepare(Paths {
+        config_file: root.join("config").join("ashyo.json"),
+        chats_dir: root.join("data").join("chats"),
+        tokenizers_dir: root.join("data").join("tokenizers"),
+        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
+    })
+    .unwrap()
+}
+
+/// The record of the message with `message_id` in the chat with `chat_id` of the runtime
+/// named `name`.
+fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
+    let store = Store::new(&root(name).join("data").join("chats").join(chat_id));
+    store.read_record(message_id).unwrap()
+}
+
+// A loopback backend.
+
+/// What the backend answers a request with.
+enum Answer {
+    /// A status and a whole body.
+    Body(u16, String),
+    /// An event stream: each chunk written after its delay, then the connection held open for
+    /// the hold.
+    Events(Vec<(Duration, String)>, Duration),
+}
+
+/// An event stream of `chunks` written at once, closed after them.
+fn events(chunks: Vec<String>) -> Answer {
+    let chunks = chunks.into_iter().map(|chunk| (Duration::ZERO, chunk));
+    Answer::Events(chunks.collect(), Duration::ZERO)
+}
+
+/// Read one request's path and body; None if the connection closed first, as a probe's does.
+fn read_request(stream: &TcpStream) -> Option<(String, String)> {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 {
+            return None;
+        }
+        head.push_str(&line);
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let length = head
+        .lines()
+        .find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            name.eq_ignore_ascii_case("content-length")
+                .then(|| value.trim().parse::<usize>().ok())?
+        })
+        .unwrap_or(0);
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).ok()?;
+    let path = head.split(' ').nth(1)?.to_owned();
+    Some((path, String::from_utf8(body).unwrap()))
+}
+
+fn answer(stream: &mut TcpStream, answer: Answer) {
+    match answer {
+        Answer::Body(status, body) => {
+            let head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(body.as_bytes());
+        }
+        Answer::Events(chunks, hold) => {
+            let head =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(head.as_bytes());
+            for (delay, chunk) in chunks {
+                thread::sleep(delay);
+                let _ = stream.write_all(chunk.as_bytes());
+                let _ = stream.flush();
+            }
+            thread::sleep(hold);
+        }
+    }
+}
+
+type Handler = dyn Fn(&str, &str) -> Answer + Send + Sync;
+
+/// Listen on a loopback port, answering each request as `handler` does for its path and body,
+/// and hand each request to the test.
+fn serve(
+    handler: impl Fn(&str, &str) -> Answer + Send + Sync + 'static,
+) -> (u16, Receiver<(String, String)>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, requests) = mpsc::channel();
+    let handler: Arc<Handler> = Arc::new(handler);
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let sender = sender.clone();
+            let handler = Arc::clone(&handler);
+            thread::spawn(move || {
+                if let Some((path, body)) = read_request(&stream) {
+                    let reply = handler(&path, &body);
+                    let _ = sender.send((path, body));
+                    answer(&mut stream, reply);
+                }
+            });
+        }
+    });
+    (port, requests)
+}
+
+/// The paths of every request received so far.
+fn paths(requests: &Receiver<(String, String)>) -> Vec<String> {
+    requests.try_iter().map(|(path, _)| path).collect()
+}
+
+/// Koboldcpp's event stream of `tokens`.
+fn koboldcpp_stream(tokens: &[&str]) -> Vec<String> {
+    let mut chunks: Vec<String> = tokens
+        .iter()
+        .map(|token| format!("data: {}\n\n", json!({"token": token})))
+        .collect();
+    chunks.push("data: {}\n\n".to_owned());
+    chunks
+}
+
+/// A koboldcpp backend serving `stub-model`, counting one token per character plus one for any
+/// text, and generating what `generate` answers.
+fn koboldcpp(
+    generate: impl Fn() -> Answer + Send + Sync + 'static,
+) -> (u16, Receiver<(String, String)>) {
+    serve(move |path, body| match path {
+        "/api/v1/model" => Answer::Body(200, r#"{"result":"koboldcpp/stub-model"}"#.to_owned()),
+        "/api/extra/tokencount" => {
+            let body: Value = serde_json::from_str(body).unwrap();
+            let count = body["prompt"].as_str().unwrap().chars().count() + 1;
+            Answer::Body(200, json!({"value": count}).to_string())
+        }
+        "/api/extra/abort" => Answer::Body(200, r#"{"success":true}"#.to_owned()),
+        "/api/extra/true_max_context_length" => Answer::Body(200, r#"{"value":13312}"#.to_owned()),
+        _ => generate(),
+    })
+}
+
+/// A koboldcpp backend streaming `tokens`.
+fn koboldcpp_tokens(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
+    koboldcpp(move || events(koboldcpp_stream(tokens)))
+}
+
+/// OpenRouter's event stream of one choice holding `content`, with the usage, provider, and
+/// model reported when given.
+fn openrouter_stream(content: &str, usage: Option<Value>, provider: Option<&str>) -> Vec<String> {
+    openrouter_served(content, usage, provider, None)
+}
+
+fn openrouter_served(
+    content: &str,
+    usage: Option<Value>,
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Vec<String> {
+    let mut event = map(json!({
+        "choices": [{"delta": {"content": content}, "finish_reason": "stop"}],
+    }));
+    if let Some(usage) = usage {
+        event.insert("usage".to_owned(), usage);
+    }
+    if let Some(provider) = provider {
+        event.insert("provider".to_owned(), json!(provider));
+    }
+    if let Some(model) = model {
+        event.insert("model".to_owned(), json!(model));
+    }
+    vec![
+        format!("data: {}\n\n", Value::Object(event)),
+        "data: [DONE]\n\n".to_owned(),
+    ]
+}
+
+/// An OpenRouter backend answering each completion with what `generate` answers for the
+/// call's number, counted from 1.
+fn openrouter(
+    generate: impl Fn(usize) -> Answer + Send + Sync + 'static,
+) -> (u16, Receiver<(String, String)>, Arc<AtomicUsize>) {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let providers = fixture("providers.json");
+    let (port, requests) = serve(move |path, _| match path {
+        "/api/v1/providers" => Answer::Body(200, providers.clone()),
+        _ => generate(counted.fetch_add(1, Ordering::SeqCst) + 1),
+    });
+    (port, requests, calls)
+}
+
+fn fixture(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/openrouter")
+        .join(name);
+    fs::read_to_string(path).unwrap()
+}
+
+// Staging.
+
+fn stage_instruct(runtime: &Runtime, values: Value) {
+    let mut instruct = map(json!({
+        "stop_sequence": "",
+        "sequences_as_stop_strings": true,
+        "wrap_sequences_with_newlines": false,
+        "include_names": "never",
+        "system_uses_user_format": false,
+        "user_prefix": "User:\n",
+        "user_suffix": "\n\n",
+        "user_filler_message": "",
+        "assistant_prefix": "Assistant:\n",
+        "assistant_suffix": "\n\n",
+        "turn_end_assistant_prefix": "",
+        "system_prefix": "System:\n",
+        "system_suffix": "\n\n",
+        "story_string_prefix": "",
+        "story_string_suffix": "\n\n",
+    }));
+    instruct.extend(map(values));
+    let name = "Raw role labels";
+    runtime
+        .save_library_object(Kind::InstructTemplate, Some(name), name, &instruct)
+        .unwrap();
+}
+
+/// The default context template with `values` set on it.
+fn stage_context(runtime: &Runtime, values: Value) {
+    runtime
+        .save_library_object(
+            Kind::ContextTemplate,
+            Some("Default"),
+            "Default",
+            &map(values),
+        )
+        .unwrap();
+}
+
+fn stage(runtime: &Runtime) {
+    stage_instruct(runtime, json!({}));
+    let values = json!({
+        "rows": [{"section": "system_prompt"}],
+        "trim_spaces": false,
+        "names_as_stop_strings": false,
+    });
+    stage_context(runtime, values);
+}
+
+/// An open chat on `provider` with the system prompt "Be brief.", its connection overridden by
+/// `connection`.
+fn open_chat(runtime: &Runtime, provider: ProviderKey, connection: Value) -> String {
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(provider)),
+        system_prompt: Some(Some("Be brief.".to_owned())),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    set_connection(runtime, &id, connection);
+    id
+}
+
+fn set_connection(runtime: &Runtime, id: &str, values: Value) {
+    let patch = SettingsPatch {
+        connection_overrides: map(values),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(id, &patch).unwrap();
+}
+
+/// An open koboldcpp chat with a context size of 8192, reaching its backend on the loopback
+/// `port`.
+fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
+    let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
+    open_chat(runtime, ProviderKey::Koboldcpp, connection)
+}
+
+/// An open OpenRouter chat on `model` with a context size of 8192, its connection further
+/// overridden by `connection`.
+fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String {
+    let mut values = map(json!({"model": model, "api_key": "stub-key", "context_size": 8192}));
+    values.extend(map(connection));
+    open_chat(runtime, ProviderKey::Openrouter, Value::Object(values))
+}
+
+/// The config of `runtime` with OpenRouter reached over plain HTTP on the loopback `port`.
+fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
+    let mut config = runtime.config();
+    let provider = config
+        .providers
+        .iter_mut()
+        .find(|provider| provider.key == ProviderKey::Openrouter)
+        .unwrap();
+    provider.address = "127.0.0.1".to_owned();
+    provider.port = Some(port.into());
+    provider.ssl = false;
+    config
+}
+
+fn add_turn(runtime: &Runtime, id: &str, message: impl FnOnce(&Chat) -> Message) -> String {
+    runtime
+        .with_chat(id, |chat| {
+            let message = message(chat);
+            let message_id = message.id().to_owned();
+            chat.register_turn(Turn::new(message));
+            message_id
+        })
+        .unwrap()
+}
+
+fn add_user_turn(runtime: &Runtime, id: &str, content: &str) -> String {
+    add_turn(runtime, id, |chat| {
+        Message::Human(HumanMessage::new(chat, content.to_owned()))
+    })
+}
+
+fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> String {
+    add_turn(runtime, id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = content.to_owned();
+        Message::Model(message)
+    })
+}
+
+fn populate_standard_transcript(runtime: &Runtime, id: &str) {
+    add_user_turn(runtime, id, "Hello there. How are you today?");
+    add_model_turn(
+        runtime,
+        id,
+        "I'm doing well, thank you! How can I help?  \n",
+    );
+    add_user_turn(
+        runtime,
+        id,
+        "Tell me a story about a naïve café — with an émoji 😀.",
+    );
+    add_model_turn(
+        runtime,
+        id,
+        "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.",
+    );
+}
+
+// Driving generations.
+
+fn chat(runtime: &Runtime, id: &str) -> Chat {
+    runtime.with_chat(id, |chat| chat.clone()).unwrap()
+}
+
+fn tail_turn(runtime: &Runtime, id: &str) -> Turn {
+    chat(runtime, id).turns.last().unwrap().clone()
+}
+
+/// The active message of the tail turn, a model message.
+fn tail_model_message(runtime: &Runtime, id: &str) -> ModelMessage {
+    match tail_turn(runtime, id).active() {
+        Some(Message::Model(message)) => message.clone(),
+        message => panic!("not a model message: {message:?}"),
+    }
+}
+
+/// Run `generation` through the runtime, returning every event it sent.
+fn run(runtime: &Runtime, generation: Generation) -> Vec<StreamEvent> {
+    let events = runtime.stream_events();
+    runtime.stream(generation);
+    events.try_iter().collect()
+}
+
+/// Send `content` in the open chat `id` and run the reply, returning every event.
+fn send(runtime: &Runtime, id: &str, content: &str) -> Vec<StreamEvent> {
+    run(runtime, runtime.prepare_chat_send(id, content).unwrap())
+}
+
+/// Send "Hello there." in the open OpenRouter chat `id`, reaching the backend on the loopback
+/// `port`, and run the reply, returning every event.
+fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
+    let config = loopback_openrouter_config(runtime, port);
+    let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
+    let events = runtime.stream_events();
+    Adapter::new(runtime, &chat(runtime, id), &config)
+        .unwrap()
+        .stream(generation);
+    events.try_iter().collect()
+}
+
+/// The message of the generation's failure, which must be its only terminal event.
+fn failure(events: &[StreamEvent]) -> String {
+    match events {
+        [.., StreamEvent::Failed { error, .. }] => error.to_string(),
+        events => panic!("no failure: {events:?}"),
+    }
+}
+
+/// Each delta's content and reasoning.
+fn deltas(events: &[StreamEvent]) -> Vec<(&str, &str)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            StreamEvent::Delta {
+                content, reasoning, ..
+            } => Some((content.as_str(), reasoning.as_str())),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The terminal event, which must be the last.
+fn outcome(events: &[StreamEvent]) -> &StreamEvent {
+    let last = events.last().expect("a terminal event");
+    assert!(!matches!(last, StreamEvent::Delta { .. }), "{events:?}");
+    last
+}
+
+fn assert_idle(runtime: &Runtime, id: &str) {
+    let chat = chat(runtime, id);
+    assert!(!chat.streaming);
+    assert!(chat.active_request.is_none());
+}
+
+// Sending.
+
+#[test]
+fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
+    let name = "send";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, requests) = koboldcpp_tokens(&["Hello", " there."]);
+    let id = koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hi.");
+    assert_eq!(deltas(&events), [("Hello", ""), (" there.", "")]);
+    let chat = chat(&runtime, &id);
+    let turn = chat.turns.last().unwrap();
+    match outcome(&events) {
+        StreamEvent::Finished { chat_id, turn_id } => {
+            assert_eq!((chat_id, turn_id), (&id, &turn.id));
+        }
+        event => panic!("{event:?}"),
+    }
+    assert!(events.iter().all(|event| match event {
+        StreamEvent::Delta {
+            chat_id, turn_id, ..
+        } => (chat_id, turn_id) == (&id, &turn.id),
+        _ => true,
+    }));
+    assert_eq!(chat.item_count(), 2);
+    let Message::Human(sent) = &chat.turns[0].alternates[0] else {
+        panic!("the sent message is a human message");
+    };
+    assert_eq!(sent.content, "Hi.");
+    assert_eq!(sent.content_tokens, Some(3));
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.content, "Hello there.");
+    assert_eq!(message.role, Role::Assistant);
+    assert_eq!(
+        message.participant,
+        chat.state.participants.character.preset
+    );
+    assert_eq!(message.provider.as_deref(), Some("KoboldCPP"));
+    assert_eq!(message.model.as_deref(), Some("stub-model"));
+    assert_eq!(message.completion_tokens, 13);
+    assert_eq!(message.content_tokens, Some(12));
+    assert!(message.content_hash.is_some());
+    assert_eq!(
+        (message.reasoning_tokens, message.reasoning_hash),
+        (0, None)
+    );
+    assert!(message.reply_received_time.is_some());
+    assert!(message.content_duration >= 0.0);
+    assert_eq!(message.finish_reason, None);
+    assert_idle(&runtime, &id);
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["request_type"], "completion");
+    assert_eq!(record["turn_id"], json!(turn.id));
+    let streamed = paths(&requests);
+    assert!(streamed.contains(&"/api/extra/generate/stream".to_owned()));
+    assert!(!streamed.contains(&"/api/extra/true_max_context_length".to_owned()));
+}
+
+#[test]
+fn a_send_formats_the_sent_content_and_the_reply() {
+    let runtime = runtime("send-formatting");
+    stage(&runtime);
+    let values = json!({
+        "normalize_whitespace": true,
+        "trim_spaces": true,
+        "trim_incomplete_sentences": true,
+    });
+    stage_context(&runtime, values);
+    let (port, _requests) = koboldcpp_tokens(&["All done. And th", "en"]);
+    let id = koboldcpp_chat(&runtime, port);
+    send(&runtime, &id, "  first\n\n\n\nsecond  ");
+    let chat = chat(&runtime, &id);
+    assert_eq!(chat.turns[0].alternates[0].content(), "first\n\nsecond");
+    assert_eq!(tail_model_message(&runtime, &id).content, "All done.");
+}
+
+#[test]
+fn a_send_with_nothing_to_send_replies_to_the_transcript() {
+    let runtime = runtime("send-empty");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Go on."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    let events = send(&runtime, &id, "");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    let chat = chat(&runtime, &id);
+    assert_eq!(chat.item_count(), 2);
+    assert_eq!(chat.turns[1].alternates[0].content(), "Go on.");
+}
+
+#[test]
+fn a_send_needs_a_provider() {
+    let runtime = runtime("send-no-provider");
+    let id = runtime.create_chat(None);
+    let error = runtime.prepare_chat_send(&id, "Hi.").unwrap_err();
+    assert_eq!(error.to_string(), "Choose a connection provider first.");
+    assert_eq!(chat(&runtime, &id).item_count(), 0);
+}
+
+#[test]
+fn an_empty_reply_is_discarded() {
+    let runtime = runtime("discard");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp(|| events(vec!["data: [DONE]\n\n".to_owned()]));
+    let id = koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hello there.");
+    assert!(deltas(&events).is_empty());
+    assert!(matches!(outcome(&events), StreamEvent::Discarded { chat_id, .. } if *chat_id == id));
+    assert_eq!(chat(&runtime, &id).item_count(), 1);
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_temporary_chat_records_nothing() {
+    let name = "temporary";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Hi."]);
+    let id = runtime.create_temporary_chat(None);
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    set_connection(
+        &runtime,
+        &id,
+        json!({"address": "127.0.0.1", "port": port, "context_size": 8192}),
+    );
+    let events = send(&runtime, &id, "Hello there.");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(read_record(name, &id, &message.id), None);
+}
+
+// Reasoning.
+
+#[test]
+fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
+    let runtime = runtime("reasoning");
+    stage(&runtime);
+    stage_instruct(
+        &runtime,
+        json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}),
+    );
+    let chunks = koboldcpp_stream(&["<thi", "nk>Plan", " it.</th", "ink>Answer."]);
+    let delay = Duration::from_millis(150);
+    let (port, _requests) = koboldcpp(move || {
+        let chunks = chunks.iter().map(|chunk| (delay, chunk.clone()));
+        Answer::Events(chunks.collect(), Duration::ZERO)
+    });
+    let id = koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hello there.");
+    assert_eq!(
+        deltas(&events),
+        [("", "Plan"), ("", " it."), ("Answer.", "")]
+    );
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.content, "Answer.");
+    assert_eq!(message.reasoning, "Plan it.");
+    assert_eq!(message.reasoning_tokens, 9);
+    assert!(message.reasoning_hash.is_some());
+    assert!(message.reasoning_duration >= 0.1, "{message:?}");
+    assert!(message.content_duration >= 0.1, "{message:?}");
+    let reasoning = events.iter().find_map(|event| match event {
+        StreamEvent::Delta {
+            reasoning_duration,
+            reply_received_time,
+            ..
+        } => Some((*reasoning_duration, *reply_received_time)),
+        _ => None,
+    });
+    assert_eq!(reasoning, Some((0.0, message.reply_received_time)));
+}
+
+#[test]
+fn a_held_back_delimiter_start_is_flushed_when_the_stream_ends() {
+    let runtime = runtime("reasoning-flush");
+    stage(&runtime);
+    stage_instruct(
+        &runtime,
+        json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}),
+    );
+    let (port, _requests) = koboldcpp_tokens(&["Hi <th"]);
+    let id = koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hello there.");
+    assert_eq!(deltas(&events), [("Hi ", ""), ("<th", "")]);
+    assert_eq!(tail_model_message(&runtime, &id).content, "Hi <th");
+}
+
+#[test]
+fn reasoning_is_not_split_without_both_delimiters() {
+    let runtime = runtime("reasoning-off");
+    stage(&runtime);
+    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>"}));
+    let (port, _requests) = koboldcpp_tokens(&["<think>Plan."]);
+    let id = koboldcpp_chat(&runtime, port);
+    send(&runtime, &id, "Hello there.");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(
+        (message.content.as_str(), message.reasoning.as_str()),
+        ("<think>Plan.", "")
+    );
+}
+
+// Swiping.
+
+#[test]
+fn a_swipe_generates_another_alternate_of_the_tail_turn() {
+    let name = "swipe";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, requests) = koboldcpp_tokens(&["Another take."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    add_model_turn(&runtime, &id, "First take.");
+    let turn = tail_turn(&runtime, &id);
+    let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
+    let events = run(&runtime, generation);
+    assert!(
+        matches!(outcome(&events), StreamEvent::Finished { turn_id, .. } if *turn_id == turn.id)
+    );
+    let swiped = tail_turn(&runtime, &id);
+    assert_eq!(swiped.id, turn.id);
+    assert_eq!(swiped.item_count(), 2);
+    assert_eq!(swiped.active_message, Some(1));
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.content, "Another take.");
+    assert_eq!(message.role, Role::Assistant);
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["request_type"], "completion_swipe");
+    assert_eq!(record["skipped_turn_id"], json!(turn.id));
+    let (_, prompt) = requests
+        .try_iter()
+        .find(|(path, _)| path == "/api/extra/generate/stream")
+        .unwrap();
+    assert!(!prompt.contains("First take."));
+}
+
+#[test]
+fn a_swipe_keeps_the_role_of_the_message_it_replaces() {
+    let runtime = runtime("swipe-role");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Rephrased."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    let turn = tail_turn(&runtime, &id);
+    run(&runtime, runtime.prepare_chat_swipe(&id, &turn.id).unwrap());
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.role, Role::User);
+    let chat = chat(&runtime, &id);
+    assert_eq!(message.participant, chat.state.participants.persona.preset);
+}
+
+#[test]
+fn a_swipe_no_longer_of_the_tail_turn_finishes_at_once() {
+    let runtime = runtime("swipe-not-tail");
+    stage(&runtime);
+    let (port, requests) = koboldcpp_tokens(&["Unused."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    add_model_turn(&runtime, &id, "First take.");
+    let turn = tail_turn(&runtime, &id);
+    let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
+    add_user_turn(&runtime, &id, "Never mind.");
+    let events = run(&runtime, generation);
+    assert!(matches!(&events[..], [StreamEvent::Finished { turn_id, .. }] if *turn_id == turn.id));
+    let chat = chat(&runtime, &id);
+    assert_eq!(chat.find_turn(&turn.id).unwrap().item_count(), 1);
+    assert!(paths(&requests).is_empty());
+}
+
+#[test]
+fn a_swipe_needs_a_turn_and_an_active_message() {
+    let runtime = runtime("swipe-missing");
+    let id = koboldcpp_chat(&runtime, 5001);
+    let error = runtime.prepare_chat_swipe(&id, "absent").unwrap_err();
+    assert_eq!(error.to_string(), "Turn not found.");
+}
+
+// Continuing.
+
+#[test]
+fn a_continue_appends_to_the_target_message_in_place() {
+    let name = "continue";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
+    let id = koboldcpp_chat(&runtime, port);
+    populate_standard_transcript(&runtime, &id);
+    let turn = tail_turn(&runtime, &id);
+    let before = tail_model_message(&runtime, &id);
+    let turn_count = chat(&runtime, &id).item_count();
+    let generation = runtime.prepare_chat_continue(&id, &turn.id).unwrap();
+    let events = run(&runtime, generation);
+    assert!(
+        matches!(outcome(&events), StreamEvent::Finished { turn_id, .. } if *turn_id == turn.id)
+    );
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(
+        message.content,
+        "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself. \
+         The dawn lingered."
+    );
+    assert_eq!(message.id, before.id);
+    assert!(message.time_modified.is_some());
+    assert_eq!(chat(&runtime, &id).item_count(), turn_count);
+    assert_eq!(tail_turn(&runtime, &id).item_count(), 1);
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["request_type"], "completion_continue");
+}
+
+#[test]
+fn a_continue_trims_the_message_and_grows_its_usage_and_durations() {
+    let runtime = runtime("continue-bases");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&[" More."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    let message_id = add_turn(&runtime, &id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = "  Some.  \n".to_owned();
+        message.content_duration = 5.0;
+        message.completion_tokens = 7;
+        Message::Model(message)
+    });
+    let turn = tail_turn(&runtime, &id);
+    let generation = runtime.prepare_chat_continue(&id, &turn.id).unwrap();
+    let events = run(&runtime, generation);
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.id, message_id);
+    assert_eq!(message.content, "Some. More.");
+    assert!(message.content_duration >= 5.0);
+    assert_eq!(
+        message.completion_tokens,
+        "Some. More.".chars().count() as u64 + 1
+    );
+    match &events[0] {
+        StreamEvent::Delta {
+            content_duration, ..
+        } => assert!(*content_duration >= 5.0),
+        event => panic!("{event:?}"),
+    }
+}
+
+fn continue_failure(runtime: &Runtime, id: &str) -> String {
+    let turn = tail_turn(runtime, id);
+    runtime
+        .prepare_chat_continue(id, &turn.id)
+        .unwrap_err()
+        .to_string()
+}
+
+#[test]
+fn a_continue_refuses_a_chat_completions_connection() {
+    let runtime = runtime("continue-chat-completions");
+    stage(&runtime);
+    let id = openrouter_chat(&runtime, LLAMA, json!({}));
+    populate_standard_transcript(&runtime, &id);
+    assert_eq!(
+        continue_failure(&runtime, &id),
+        "Continuing a message requires a text-completions connection."
+    );
+}
+
+#[test]
+fn a_continue_refuses_a_turn_before_the_tail() {
+    let runtime = runtime("continue-not-tail");
+    stage(&runtime);
+    let id = koboldcpp_chat(&runtime, 5001);
+    populate_standard_transcript(&runtime, &id);
+    let turn = chat(&runtime, &id).turns[1].id.clone();
+    let error = runtime.prepare_chat_continue(&id, &turn).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Only the newest message can be continued."
+    );
+}
+
+#[test]
+fn a_continue_refuses_a_user_message() {
+    let runtime = runtime("continue-user");
+    stage(&runtime);
+    let id = koboldcpp_chat(&runtime, 5001);
+    populate_standard_transcript(&runtime, &id);
+    add_user_turn(&runtime, &id, "One more question.");
+    assert_eq!(
+        continue_failure(&runtime, &id),
+        "Only a model message can be continued."
+    );
+}
+
+#[test]
+fn a_continue_refuses_an_empty_message() {
+    let runtime = runtime("continue-empty");
+    stage(&runtime);
+    let id = koboldcpp_chat(&runtime, 5001);
+    populate_standard_transcript(&runtime, &id);
+    add_model_turn(&runtime, &id, "   ");
+    assert_eq!(
+        continue_failure(&runtime, &id),
+        "There is nothing to continue."
+    );
+}
+
+// Stopping, and the streaming flag.
+
+/// Run `generation` on a thread of its own, returning the events and the thread.
+fn spawn(
+    runtime: &Arc<Runtime>,
+    generation: Generation,
+) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
+    let events = runtime.stream_events();
+    let streaming = Arc::clone(runtime);
+    let worker = thread::spawn(move || streaming.stream(generation));
+    (events, worker)
+}
+
+/// A koboldcpp backend streaming `tokens`, then holding the stream open for five seconds.
+fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
+    koboldcpp(move || {
+        let chunks = tokens.iter().map(|token| {
+            (
+                Duration::ZERO,
+                format!("data: {}\n\n", json!({"token": token})),
+            )
+        });
+        Answer::Events(chunks.collect(), Duration::from_secs(5))
+    })
+}
+
+const WAIT: Duration = Duration::from_secs(5);
+
+#[test]
+fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
+    let name = "stop";
+    let runtime = Arc::new(runtime(name));
+    stage(&runtime);
+    let (port, requests) = koboldcpp_holding(&["Partial reply."]);
+    let id = koboldcpp_chat(&runtime, port);
+    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
+    let (events, worker) = spawn(&runtime, generation);
+    let first = events.recv_timeout(WAIT).unwrap();
+    assert!(matches!(first, StreamEvent::Delta { .. }));
+    let streaming = chat(&runtime, &id);
+    assert!(streaming.streaming);
+    assert!(streaming.active_request.is_some());
+    assert_eq!(streaming.item_count(), 1);
+    runtime.stop_streaming(&id).unwrap();
+    worker.join().unwrap();
+    let rest: Vec<StreamEvent> = events.try_iter().collect();
+    match &rest[..] {
+        [StreamEvent::Stopped { chat_id, turn_id }] => {
+            assert_eq!(chat_id, &id);
+            assert_eq!(turn_id, &tail_turn(&runtime, &id).id);
+        }
+        events => panic!("{events:?}"),
+    }
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.content, "Partial reply.");
+    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
+    assert!(read_record(name, &id, &message.id).is_some());
+    assert_idle(&runtime, &id);
+    assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
+    let error = runtime.stop_streaming(&id).unwrap_err();
+    assert_eq!(error.to_string(), "Chat is not streaming.");
+}
+
+#[test]
+fn stopping_before_any_text_discards_the_reply() {
+    let runtime = Arc::new(runtime("stop-empty"));
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_holding(&[]);
+    let id = koboldcpp_chat(&runtime, port);
+    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
+    let (events, worker) = spawn(&runtime, generation);
+    while !chat(&runtime, &id).streaming {
+        thread::sleep(Duration::from_millis(10));
+    }
+    runtime.stop_streaming(&id).unwrap();
+    worker.join().unwrap();
+    let events: Vec<StreamEvent> = events.try_iter().collect();
+    assert!(matches!(&events[..], [StreamEvent::Discarded { .. }]));
+    assert_eq!(chat(&runtime, &id).item_count(), 1);
+}
+
+#[test]
+fn a_streaming_chat_refuses_another_generation_and_closing() {
+    let runtime = Arc::new(runtime("streaming-refusals"));
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_holding(&["Partial."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    add_model_turn(&runtime, &id, "Hi.");
+    let turn = tail_turn(&runtime, &id);
+    let generation = runtime.prepare_chat_send(&id, "Go on.").unwrap();
+    let (events, worker) = spawn(&runtime, generation);
+    events.recv_timeout(WAIT).unwrap();
+    let refused = [
+        runtime.prepare_chat_send(&id, "Again.").unwrap_err(),
+        runtime.prepare_chat_swipe(&id, &turn.id).unwrap_err(),
+        runtime.prepare_chat_continue(&id, &turn.id).unwrap_err(),
+    ];
+    for error in refused {
+        assert_eq!(error.to_string(), "Streaming in progress.");
+    }
+    let error = runtime.close_chat(&id).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Cannot close chat while streaming is in progress."
+    );
+    runtime.stop_streaming(&id).unwrap();
+    worker.join().unwrap();
+    runtime.close_chat(&id).unwrap();
+}
+
+#[test]
+fn deleting_a_streaming_chat_stops_it_first() {
+    let runtime = Arc::new(runtime("streaming-delete"));
+    stage(&runtime);
+    let (port, requests) = koboldcpp_holding(&["Partial."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    runtime.close_chat(&id).unwrap();
+    runtime.open_chat(&id).unwrap();
+    let generation = runtime.prepare_chat_send(&id, "").unwrap();
+    let (events, worker) = spawn(&runtime, generation);
+    events.recv_timeout(WAIT).unwrap();
+    runtime.delete_chat(&id).unwrap();
+    worker.join().unwrap();
+    assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
+    assert!(matches!(
+        runtime.with_chat(&id, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    let events: Vec<StreamEvent> = events.try_iter().collect();
+    match &events[..] {
+        [StreamEvent::Failed { error, .. }] => assert_eq!(error.to_string(), "Chat not loaded."),
+        [StreamEvent::Stopped { .. }] => {}
+        events => panic!("{events:?}"),
+    }
+}
+
+#[test]
+fn discarding_a_streaming_temporary_chat_stops_it_first() {
+    let runtime = Arc::new(runtime("streaming-discard"));
+    stage(&runtime);
+    let (port, requests) = koboldcpp_holding(&["Partial."]);
+    let id = runtime.create_temporary_chat(None);
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    set_connection(
+        &runtime,
+        &id,
+        json!({"address": "127.0.0.1", "port": port, "context_size": 8192}),
+    );
+    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
+    let (events, worker) = spawn(&runtime, generation);
+    events.recv_timeout(WAIT).unwrap();
+    runtime.discard_temporary_chat(&id).unwrap();
+    worker.join().unwrap();
+    assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
+}
+
+// Failures.
+
+#[test]
+fn a_koboldcpp_refusal_fails_the_generation_with_its_message_unretried() {
+    let runtime = runtime("failure-koboldcpp");
+    stage(&runtime);
+    let calls = Arc::new(Mutex::new(0));
+    let counted = Arc::clone(&calls);
+    let (port, _requests) = koboldcpp(move || {
+        *counted.lock().unwrap() += 1;
+        Answer::Body(400, KOBOLDCPP_ERROR_BODY.to_owned())
+    });
+    let id = koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hello there.");
+    assert_eq!(failure(&events), "Model failed to load.");
+    assert_eq!(*calls.lock().unwrap(), 1);
+    assert_eq!(chat(&runtime, &id).item_count(), 1);
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_send_fills_a_missing_context_size() {
+    let name = "retrieval-send";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["OK."]);
+    let id = open_chat(
+        &runtime,
+        ProviderKey::Koboldcpp,
+        json!({"address": "127.0.0.1", "port": port}),
+    );
+    let events = send(&runtime, &id, "Hello there.");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    let size = chat(&runtime, &id)
+        .setting(&runtime.config(), Kind::Connection, "context_size")
+        .unwrap();
+    assert_eq!(size.value, json!(13312));
+    let message = tail_model_message(&runtime, &id);
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["budget"]["context_size"], 13312);
+}
+
+#[test]
+fn a_send_without_a_window_fails() {
+    let runtime = runtime("retrieval-refuses");
+    stage(&runtime);
+    let (port, _requests) = serve(|path, _| match path {
+        "/api/extra/true_max_context_length" => Answer::Body(200, "not json at all".to_owned()),
+        _ => Answer::Body(404, String::new()),
+    });
+    let id = open_chat(
+        &runtime,
+        ProviderKey::Koboldcpp,
+        json!({"address": "127.0.0.1", "port": port}),
+    );
+    let events = send(&runtime, &id, "Hello there.");
+    assert!(failure(&events).contains("context window"));
+    let size = chat(&runtime, &id)
+        .setting(&runtime.config(), Kind::Connection, "context_size")
+        .unwrap();
+    assert_eq!(size.value, Value::Null);
+    assert_idle(&runtime, &id);
+}
+
+// OpenRouter.
+
+#[test]
+fn an_openrouter_refusal_fails_with_its_message() {
+    let runtime = runtime("failure-openrouter");
+    stage(&runtime);
+    let error = fixture("error.json");
+    let (port, _requests, _calls) = openrouter(move |_| Answer::Body(404, error.clone()));
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(
+        failure(&events),
+        "No endpoints found matching your data policy."
+    );
+    assert_idle(&runtime, &id);
+    let (port, _requests, _calls) =
+        openrouter(|_| Answer::Body(502, "upstream exploded".to_owned()));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(failure(&events), "upstream exploded");
+}
+
+/// OpenRouter's refusal of an overflowing prompt with `message` and `status`.
+fn rejection(message: &str, status: u16) -> Answer {
+    Answer::Body(status, json!({"error": {"message": message}}).to_string())
+}
+
+#[test]
+fn an_overflow_is_retried_once_and_recorded() {
+    let name = "overflow-retry";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests, calls) = openrouter(|call| match call {
+        1 => rejection("Maximum context length exceeded.", 400),
+        _ => events(openrouter_stream("Recovered.", None, None)),
+    });
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.content, "Recovered.");
+    assert_eq!(message.provider.as_deref(), Some("OpenRouter"));
+    assert_eq!(message.model.as_deref(), Some("test/model-1"));
+    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_second_overflow_surfaces() {
+    let runtime = runtime("overflow-twice");
+    stage(&runtime);
+    let (port, _requests, calls) = openrouter(|_| rejection("Still over the window.", 400));
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(failure(&events), "Still over the window.");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn only_a_recoverable_overflow_is_retried() {
+    let runtime = runtime("overflow-unrecoverable");
+    stage(&runtime);
+    let (port, _requests, calls) = openrouter(|_| rejection("Router overflow.", 400));
+    let id = openrouter_chat(&runtime, "openrouter/auto", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(failure(&events), "Router overflow.");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    let (port, _requests, calls) = openrouter(|_| rejection("No provider available.", 503));
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(failure(&events), "No provider available.");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn openrouter_usage_is_stored_with_the_record() {
+    let name = "usage";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests, _calls) = openrouter(|_| {
+        let usage = json!({"prompt_tokens": 112});
+        events(openrouter_served(
+            "OK.",
+            Some(usage),
+            Some("DeepInfra"),
+            Some("test/model-1b"),
+        ))
+    });
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    send_openrouter(&runtime, &id, port);
+    let message = tail_model_message(&runtime, &id);
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["backend_count"], 112);
+    assert_eq!(record["served_model"], "test/model-1b");
+    assert_eq!(record["served_provider"], "DeepInfra");
+    let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
+    send_openrouter(&runtime, &id, port);
+    let message = tail_model_message(&runtime, &id);
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["backend_count"], Value::Null);
+}
+
+#[test]
+fn openrouter_reasoning_is_not_counted_twice() {
+    let runtime = runtime("usage-reasoning");
+    stage(&runtime);
+    let (port, _requests, _calls) = openrouter(|_| {
+        let usage = json!({
+            "completion_tokens": 142,
+            "completion_tokens_details": {"reasoning_tokens": 30},
+        });
+        events(openrouter_stream("OK.", Some(usage), None))
+    });
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    send_openrouter(&runtime, &id, port);
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(
+        (message.completion_tokens, message.reasoning_tokens),
+        (112, 30)
+    );
+}
+
+#[test]
+fn a_send_learns_the_names_of_the_providers_it_routes_to() {
+    let runtime = runtime("provider-names");
+    stage(&runtime);
+    let (port, requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
+    let id = openrouter_chat(
+        &runtime,
+        "test/model-1",
+        json!({"model_providers": ["alpha"]}),
+    );
+    send_openrouter(&runtime, &id, port);
+    send_openrouter(&runtime, &id, port);
+    assert_eq!(
+        paths(&requests),
+        [
+            "/api/v1/providers",
+            "/api/v1/chat/completions",
+            "/api/v1/chat/completions"
+        ]
+    );
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let (port, requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
+    send_openrouter(&runtime, &id, port);
+    assert_eq!(paths(&requests), ["/api/v1/chat/completions"]);
+}
+
+/// The sum of the item estimates and the number of selected items of the prompt the next
+/// reply in the chat `id` sends under `config`.
+fn prompt_items(runtime: &Runtime, id: &str, config: &Config) -> (i64, i64) {
+    let adapter = Adapter::new(runtime, &chat(runtime, id), config).unwrap();
+    let snapshot = adapter
+        .freeze_prompt_snapshot(RequestType::Completion, None, false)
+        .unwrap();
+    let items = snapshot
+        .plan
+        .selected_items()
+        .iter()
+        .map(|item| item.estimate.value.unwrap())
+        .sum();
+    (items, snapshot.plan.selected.len() as i64)
+}
+
+/// Stream a reply in the chat `id` whose usage reports its prompt as the items plus `fixed`
+/// and `envelope` per item, served by `provider` as `model`.
+fn generate_with_overhead(
+    runtime: &Runtime,
+    id: &str,
+    (fixed, envelope): (i64, i64),
+    provider: &'static str,
+    model: Option<&'static str>,
+) {
+    let placeholder = loopback_openrouter_config(runtime, 1);
+    add_user_turn(runtime, id, "Hello there.");
+    let (items, messages) = prompt_items(runtime, id, &placeholder);
+    let prompt_tokens = items + fixed + envelope * messages;
+    let (port, _requests, _calls) = openrouter(move |_| {
+        let usage = json!({"prompt_tokens": prompt_tokens});
+        events(openrouter_served(
+            "A reply.",
+            Some(usage),
+            Some(provider),
+            model,
+        ))
+    });
+    let config = loopback_openrouter_config(runtime, port);
+    let generation = runtime.prepare_chat_send(id, "").unwrap();
+    Adapter::new(runtime, &chat(runtime, id), &config)
+        .unwrap()
+        .stream(generation);
+}
+
+#[test]
+fn two_generations_calibrate_the_envelope() {
+    let runtime = runtime("calibration");
+    stage(&runtime);
+    let id = openrouter_chat(&runtime, LLAMA, json!({}));
+    generate_with_overhead(&runtime, &id, (10, 5), "Alpha", None);
+    generate_with_overhead(&runtime, &id, (10, 5), "Alpha", None);
+    add_user_turn(&runtime, &id, "And then?");
+    let config = loopback_openrouter_config(&runtime, 1);
+    let adapter = Adapter::new(&runtime, &chat(&runtime, &id), &config).unwrap();
+    let snapshot = adapter
+        .freeze_prompt_snapshot(RequestType::Completion, None, false)
+        .unwrap();
+    let messages = snapshot.plan.selected.len() as i64;
+    assert_eq!(messages, 6);
+    let overhead: Vec<(Option<i64>, Method)> = adapter
+        .estimate_overhead(&snapshot)
+        .unwrap()
+        .iter()
+        .map(|(_, estimate)| (estimate.value, estimate.method))
+        .collect();
+    assert_eq!(
+        overhead,
+        [
+            (Some(5 * messages), Method::Calibrated),
+            (Some(10), Method::Calibrated)
+        ]
+    );
+}
+
+#[test]
+fn a_rerouted_or_unreported_generation_calibrates_nothing() {
+    let runtime = runtime("calibration-skips");
+    stage(&runtime);
+    let id = openrouter_chat(&runtime, LLAMA, json!({}));
+    generate_with_overhead(
+        &runtime,
+        &id,
+        (10, 5),
+        "Alpha",
+        Some("other/fallback-model"),
+    );
+    generate_with_overhead(
+        &runtime,
+        &id,
+        (20, 5),
+        "Alpha",
+        Some("other/fallback-model"),
+    );
+    let config = loopback_openrouter_config(&runtime, 1);
+    let adapter = Adapter::new(&runtime, &chat(&runtime, &id), &config).unwrap();
+    let snapshot = adapter
+        .freeze_prompt_snapshot(RequestType::Completion, None, false)
+        .unwrap();
+    assert!(adapter.estimate_overhead(&snapshot).is_none());
+    let (port, _requests, _calls) =
+        openrouter(|_| events(openrouter_stream("No usage.", None, Some("Alpha"))));
+    send_openrouter(&runtime, &id, port);
+    send_openrouter(&runtime, &id, port);
+    let adapter = Adapter::new(&runtime, &chat(&runtime, &id), &config).unwrap();
+    let snapshot = adapter
+        .freeze_prompt_snapshot(RequestType::Completion, None, false)
+        .unwrap();
+    assert!(adapter.estimate_overhead(&snapshot).is_none());
+}

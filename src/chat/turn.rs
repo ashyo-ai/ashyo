@@ -48,10 +48,17 @@ impl ModelMessage {
     /// An empty `assistant` message with a fresh random (version 4) uuid, created now, stamped
     /// with `chat`'s selected character.
     pub fn new(chat: &Chat) -> ModelMessage {
+        ModelMessage::with_role(chat, Role::Assistant)
+    }
+
+    /// An empty message with `role` and a fresh random (version 4) uuid, created now, stamped
+    /// with the name `chat` stamps on a message with `role`: a swipe generates its alternate with
+    /// the role of the message it replaces.
+    pub fn with_role(chat: &Chat, role: Role) -> ModelMessage {
         ModelMessage {
             id: Uuid::new_v4().to_string(),
-            role: Role::Assistant,
-            participant: participant(chat, Role::Assistant),
+            role,
+            participant: participant(chat, role),
             time_created: Timestamp::now(),
             time_modified: None,
             content: String::new(),

@@ -6,6 +6,8 @@
 //! unsaved; the runtime's `unregister_turn`, `unregister_turns`, `delete_message`, `move_turn`,
 //! and `rename_chat` run them and save it afterwards.
 
+use std::sync::Arc;
+
 use uuid::Uuid;
 
 use super::container;
@@ -13,9 +15,10 @@ use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
     Selection, State, TemplateSelection, Timestamp, Turn,
 };
-use crate::config::{Config, builtin};
+use crate::config::{Config, Protocol, builtin};
 use crate::context::ItemIndex;
-use crate::prompt::apply_context_formatting;
+use crate::prompt::{apply_context_formatting, trim_whitespace};
+use crate::transport::Request;
 
 /// An open chat.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +34,10 @@ pub struct Chat {
     /// The index of the context store's item log, cached while the chat is open; absent until
     /// cached and after a sweep compacts the log.
     pub context_item_index: Option<ItemIndex>,
+    /// Whether a generation is streaming into the chat.
+    pub streaming: bool,
+    /// The request of the generation streaming into the chat, which stopping it cancels.
+    pub active_request: Option<Arc<Request>>,
 }
 
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
@@ -101,7 +108,36 @@ impl Chat {
             },
             turns: Vec::new(),
             context_item_index: None,
+            streaming: false,
+            active_request: None,
         }
+    }
+
+    /// Refuse while a generation is streaming into the chat.
+    pub fn check_streamable(&self) -> Result<()> {
+        if self.streaming {
+            return Err(Error::StreamingInProgress);
+        }
+        Ok(())
+    }
+
+    /// Refuse to continue `message` of `turn` unless the connection speaks text completions,
+    /// `turn` is the tail turn, and `message` is a model message with content besides
+    /// whitespace.
+    pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
+        if self.protocol(config) != Some(Protocol::TextCompletions) {
+            return Err(Error::ContinueNeedsTextCompletions);
+        }
+        if self.tail_turn().is_none_or(|tail| tail.id != turn.id) {
+            return Err(Error::ContinueNotNewest);
+        }
+        if !matches!(message, Message::Model(_)) {
+            return Err(Error::ContinueNotModel);
+        }
+        if trim_whitespace(message.content()).is_empty() {
+            return Err(Error::NothingToContinue);
+        }
+        Ok(())
     }
 
     /// The number of turns.

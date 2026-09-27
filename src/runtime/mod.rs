@@ -5,11 +5,15 @@
 //! and records nothing, discarded when closed.
 //!
 //! [`Runtime::run`] blocks; to run it in the background, share the runtime with an [`Arc`] and
-//! call it from a spawned thread, then call [`Runtime::stop`] from any other.
+//! call it from a spawned thread, then call [`Runtime::stop`] from any other. A generation
+//! streams on whichever thread calls [`Runtime::stream`], its events reaching the receiver
+//! [`Runtime::stream_events`] hands out.
 
 mod catalog;
 mod error;
+mod generation;
 mod provider;
+mod streaming;
 mod tasks;
 mod transport;
 
@@ -17,6 +21,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -31,6 +36,7 @@ use crate::tokenizer::{self, Vocabularies, Vocabulary};
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
 pub use provider::Adapter;
+pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
 
 /// How long the main loop sleeps after each pass over the tasks.
@@ -75,6 +81,8 @@ struct Shared {
     /// When the context-gc task last swept.
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
+    /// Where stream events go, once a receiver was handed out.
+    stream_events: Option<Sender<StreamEvent>>,
 }
 
 impl Shared {
@@ -91,6 +99,13 @@ impl Shared {
         self.temporary_chat
             .as_ref()
             .is_some_and(|chat| chat.id == id)
+    }
+
+    /// Send `event` to the receiver handed out, if it is still listening.
+    fn publish(&self, event: StreamEvent) {
+        if let Some(events) = &self.stream_events {
+            let _ = events.send(event);
+        }
     }
 }
 
@@ -172,6 +187,7 @@ impl Runtime {
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
+                    stream_events: None,
                 }),
                 endpoint_changed: Condvar::new(),
             }),
@@ -243,8 +259,14 @@ impl Runtime {
         id
     }
 
-    /// Discard the temporary chat if its id is `id`. Fails when no temporary chat is open.
+    /// Discard the temporary chat if its id is `id`, stopping any generation streaming into it
+    /// first. Fails when no temporary chat is open.
     pub fn discard_temporary_chat(&self, id: &str) -> Result<()> {
+        let streaming = (self.lock().temporary_chat.as_ref())
+            .is_some_and(|chat| chat.id == id && chat.streaming);
+        if streaming {
+            self.stop_streaming(id)?;
+        }
         let mut shared = self.lock();
         if shared.temporary_chat.is_none() {
             return Err(Error::ChatNotFound);
@@ -279,10 +301,14 @@ impl Runtime {
     }
 
     /// Save the open chat with `id`, sweep its context store, and unregister it; the temporary
-    /// chat is discarded instead. A chat that is not open is left alone.
+    /// chat is discarded instead. A chat that is not open is left alone; one a generation is
+    /// streaming into refuses.
     pub fn close_chat(&self, id: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
+        if shared.open_chat(id).is_some_and(|chat| chat.streaming) {
+            return Err(Error::ClosingWhileStreaming);
+        }
         if shared.is_temporary(id) {
             shared.temporary_chat = None;
         } else if let Some(chat) = shared.registered_chats.get_mut(id) {
@@ -293,11 +319,16 @@ impl Runtime {
         Ok(())
     }
 
-    /// Unregister the chat with `id`, drop its catalog entry, and delete its bundle directory.
+    /// Unregister the chat with `id`, drop its catalog entry, and delete its bundle directory,
+    /// stopping any generation streaming into it first.
     pub fn delete_chat(&self, id: &str) -> Result<()> {
         let dir = self.paths.chats_dir.join(id);
         if !dir.is_dir() {
             return Err(Error::ChatNotFound);
+        }
+        let streaming = (self.lock().registered_chats.get(id)).is_some_and(|chat| chat.streaming);
+        if streaming {
+            self.stop_streaming(id)?;
         }
         let mut shared = self.lock();
         shared.registered_chats.remove(id);
@@ -321,7 +352,17 @@ impl Runtime {
         message_id: &str,
         snapshot: &Snapshot,
     ) -> Result<()> {
-        let mut shared = self.lock();
+        self.persist_record(&mut self.lock(), chat_id, message_id, snapshot)
+    }
+
+    /// [`Runtime::persist_context_record`] under the lock already held.
+    fn persist_record(
+        &self,
+        shared: &mut Shared,
+        chat_id: &str,
+        message_id: &str,
+        snapshot: &Snapshot,
+    ) -> Result<()> {
         if shared.is_temporary(chat_id) {
             return Ok(());
         }

@@ -142,6 +142,8 @@ impl Chat {
             state,
             turns,
             context_item_index: None,
+            streaming: false,
+            active_request: None,
         }
     }
 

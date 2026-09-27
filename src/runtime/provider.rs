@@ -53,7 +53,7 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
 }
 
 /// A count as a message keeps it, none below zero.
-fn stored_count(count: i64) -> u64 {
+pub(super) fn stored_count(count: i64) -> u64 {
     u64::try_from(count).unwrap_or(0)
 }
 
@@ -61,10 +61,10 @@ fn stored_count(count: i64) -> u64 {
 /// reaching the provider's backend through the runtime. It is the [`ProviderCounts`] of the
 /// chat's generations.
 pub struct Adapter<'a> {
-    runtime: &'a Runtime,
-    chat: Chat,
-    config: Config,
-    provider: ProviderKey,
+    pub(super) runtime: &'a Runtime,
+    pub(super) chat: Chat,
+    pub(super) config: Config,
+    pub(super) provider: ProviderKey,
     /// The content token counts this adapter stamped, by message id, each with the hash of the
     /// content it counted.
     stamps: RefCell<HashMap<String, (i64, String)>>,
@@ -328,7 +328,7 @@ impl<'a> Adapter<'a> {
     }
 
     /// The providers the connection's provider routes to, if it lists them.
-    fn fetch_model_provider_list(&self) -> Result<Option<Vec<ModelProvider>>> {
+    pub(super) fn fetch_model_provider_list(&self) -> Result<Option<Vec<ModelProvider>>> {
         let Some(url) = self.url(EndpointIntent::ModelProviderList)? else {
             return Ok(None);
         };
@@ -573,7 +573,13 @@ impl Runtime {
 
     /// Cache `tokens` as the count of the content hashing to `hash` of the message with
     /// `message_id` in the open chat with `chat_id`, if its content still hashes so.
-    fn stamp_content_tokens(&self, chat_id: &str, message_id: &str, tokens: u64, hash: String) {
+    pub(super) fn stamp_content_tokens(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        tokens: u64,
+        hash: String,
+    ) {
         let mut shared = self.lock();
         let Some(chat) = shared.open_chat(chat_id) else {
             return;
@@ -590,7 +596,7 @@ impl Runtime {
         }
     }
 
-    fn record_model_provider_names(&self, providers: &[ModelProvider]) {
+    pub(super) fn record_model_provider_names(&self, providers: &[ModelProvider]) {
         let mut shared = self.lock();
         let names = &mut shared.providers.model_provider_names;
         for provider in providers {
@@ -598,7 +604,7 @@ impl Runtime {
         }
     }
 
-    fn model_provider_names_missing(&self) -> bool {
+    pub(super) fn model_provider_names_missing(&self) -> bool {
         self.lock().providers.model_provider_names.is_empty()
     }
 

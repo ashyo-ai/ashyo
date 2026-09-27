@@ -188,7 +188,7 @@ const OPENROUTER_SAMPLERS: &[(&str, &str)] = &[
 ];
 
 impl ProviderKey {
-    /// The provider's name as its errors show it.
+    /// The provider's name as its errors and the messages it generates show it.
     pub fn label(self) -> &'static str {
         match self {
             ProviderKey::Koboldcpp => "KoboldCPP",
