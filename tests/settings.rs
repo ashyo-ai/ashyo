@@ -1255,6 +1255,8 @@ fn runtime(name: &str) -> (Paths, Runtime) {
     let paths = Paths {
         config_file: root.join("config").join("ashyo.json"),
         chats_dir: root.join("chats"),
+        tokenizers_dir: root.join("tokenizers"),
+        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     };
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(&paths.config_file, config_value().to_string()).unwrap();

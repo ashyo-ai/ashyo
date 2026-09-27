@@ -3,8 +3,6 @@
 //!
 //! [`Runtime::run`] blocks; to run it in the background, share the runtime with an [`Arc`] and
 //! call it from a spawned thread, then call [`Runtime::stop`] from any other.
-//!
-//! [`Arc`]: std::sync::Arc
 
 mod catalog;
 mod error;
@@ -14,7 +12,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -22,6 +20,7 @@ use serde_json::{Map, Value};
 
 use crate::chat::{self, Chat, SettingsPatch, Turn};
 use crate::config::{self, Config, Kind};
+use crate::tokenizer::{self, Vocabularies, Vocabulary};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
@@ -36,14 +35,22 @@ pub struct Paths {
     pub config_file: PathBuf,
     /// The chats directory; its parent is the data directory.
     pub chats_dir: PathBuf,
+    /// The tokenizers directory, whose vocabularies override the shipped ones of the same name.
+    pub tokenizers_dir: PathBuf,
+    /// The shipped vocabularies.
+    pub shipped_tokenizers_dir: PathBuf,
 }
 
 impl Paths {
-    /// The XDG locations: [`config::default_path`] and [`chat::default_chats_dir`].
+    /// The XDG locations: [`config::default_path`], [`chat::default_chats_dir`], and
+    /// `tokenizers` beside it in the data directory; and [`tokenizer::shipped_tokenizers_dir`].
     pub fn from_env() -> Result<Paths> {
+        let chats_dir = chat::default_chats_dir()?;
         Ok(Paths {
             config_file: config::default_path()?,
-            chats_dir: chat::default_chats_dir()?,
+            tokenizers_dir: chats_dir.with_file_name("tokenizers"),
+            chats_dir,
+            shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
         })
     }
 }
@@ -61,6 +68,7 @@ pub struct Runtime {
     paths: Paths,
     running: AtomicBool,
     shared: Mutex<Shared>,
+    vocabularies: Vocabularies,
 }
 
 fn create_dir(dir: &Path) -> Result<()> {
@@ -89,15 +97,21 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    /// Create the config, data, and chats directories, load the config, and catalog every chat.
-    /// The returned runtime is running, though no loop runs until [`Runtime::run`] is called.
+    /// Create the config, data, chats, and tokenizers directories, load the config, and catalog
+    /// every chat. The returned runtime is running, though no loop runs until [`Runtime::run`] is
+    /// called.
     pub fn prepare(paths: Paths) -> Result<Runtime> {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
         create_dir(&paths.chats_dir)?;
+        create_dir(&paths.tokenizers_dir)?;
         let config = Config::load(&paths.config_file)?;
         let mut catalog = Catalog::new();
         catalog::catalog_chats(&paths.chats_dir, &mut catalog)?;
+        let vocabularies = Vocabularies::new(
+            paths.tokenizers_dir.clone(),
+            paths.shipped_tokenizers_dir.clone(),
+        );
         Ok(Runtime {
             paths,
             running: AtomicBool::new(true),
@@ -106,6 +120,7 @@ impl Runtime {
                 catalog,
                 registered_chats: HashMap::new(),
             }),
+            vocabularies,
         })
     }
 
@@ -129,6 +144,12 @@ impl Runtime {
     /// A copy of the config.
     pub fn config(&self) -> Config {
         self.lock().config.clone()
+    }
+
+    /// The vocabulary `name`, from the tokenizers directory, else the shipped set; loaded on
+    /// first request, and cached, a rejection included.
+    pub fn vocabulary(&self, name: &str) -> tokenizer::Result<Arc<Vocabulary>> {
+        self.vocabularies.get(name)
     }
 
     /// A copy of the chat catalog.

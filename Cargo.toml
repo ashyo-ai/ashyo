@@ -7,4 +7,5 @@ edition = "2024"
 jiff = { version = "0.2.35", default-features = false, features = ["std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
+tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
 uuid = { version = "1.26.1", default-features = false, features = ["v4", "std"] }

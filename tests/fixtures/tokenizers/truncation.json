@@ -1,0 +1,32 @@
+{
+  "version": "1.0",
+  "truncation": {
+    "direction": "Right",
+    "max_length": 512,
+    "strategy": "LongestFirst",
+    "stride": 0
+  },
+  "padding": null,
+  "added_tokens": [],
+  "normalizer": null,
+  "pre_tokenizer": {
+    "type": "ByteLevel",
+    "add_prefix_space": false,
+    "trim_offsets": true
+  },
+  "post_processor": null,
+  "decoder": {
+    "type": "ByteLevel", "add_prefix_space": true, "trim_offsets": true, "use_regex": true
+  },
+  "model": {
+    "type": "BPE",
+    "vocab": {
+      "a": 0,
+      "b": 1,
+      "ab": 2
+    },
+    "merges": [
+      "a b"
+    ]
+  }
+}
