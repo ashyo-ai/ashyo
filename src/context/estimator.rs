@@ -25,8 +25,14 @@ pub enum Overhead {
 }
 
 /// What a provider counts itself: the first rung of each ladder, which a provider fills where
-/// its backend can count. Each count defaults to none.
+/// its backend can count, and the context size its backend reports. Each count defaults to
+/// none.
 pub trait ProviderCounts {
+    /// The tokens the context window of the connection's model holds.
+    fn max_context_size(&self) -> Option<i64> {
+        None
+    }
+
     /// The tokens of the candidate at `index` in `items` as the prompt renders it.
     fn count_item(&self, _inputs: &Inputs, _items: &[Candidate], _index: usize) -> Option<i64> {
         None

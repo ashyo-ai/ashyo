@@ -49,6 +49,11 @@ pub enum Error {
     NoOverrides { kind: Kind },
     /// The operation needs an item of the kind to be selected.
     NoSelection { kind: Kind },
+    /// The connection has no context size and the provider could not report one.
+    UnknownContextSize,
+    /// The prompt's count, `used`, exceeds the `limit` of the context budget even with every
+    /// droppable item evicted.
+    PromptOverBudget { used: i64, limit: i64 },
 }
 
 impl From<config::Error> for Error {
@@ -76,7 +81,9 @@ impl Error {
             | Error::NameRequired
             | Error::NoProvider
             | Error::NoOverrides { .. }
-            | Error::NoSelection { .. } => None,
+            | Error::NoSelection { .. }
+            | Error::UnknownContextSize
+            | Error::PromptOverBudget { .. } => None,
         }
     }
 }
@@ -100,6 +107,17 @@ impl fmt::Display for Error {
             Error::NoProvider => write!(f, "Choose a connection provider first."),
             Error::NoOverrides { kind } => write!(f, "A chat keeps no {kind} overrides."),
             Error::NoSelection { kind } => write!(f, "No {kind} is selected."),
+            Error::UnknownContextSize => write!(
+                f,
+                "The provider's context window is unknown and could not be retrieved. \
+                 Test the connection or set a context size."
+            ),
+            Error::PromptOverBudget { used, limit } => write!(
+                f,
+                "The prompt does not fit the context budget: {used} tokens against the {limit} \
+                 that fit. The system prompt and the last user message are never evicted, so \
+                 raise the context size, lower the generation reserve, or shorten them."
+            ),
         }
     }
 }

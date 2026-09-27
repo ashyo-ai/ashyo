@@ -3,7 +3,7 @@ use crate::chat::{Chat, Result};
 use crate::config::Config;
 use crate::prompt::{Candidate, Inputs};
 
-use super::{Estimate, collect_context_candidates};
+use super::{Budget, Estimate, EvictionRun, collect_context_candidates};
 
 /// What a generation asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -14,22 +14,25 @@ pub enum RequestType {
     CompletionContinue,
 }
 
-/// A generation's candidates and which of them the prompt holds.
+/// A generation's candidates partitioned into those the prompt holds and those it evicted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     /// Every candidate, in prompt order.
     pub candidates: Vec<Candidate>,
     /// The indices into `candidates` of those the prompt holds, in prompt order.
     pub selected: Vec<usize>,
+    /// The runs of candidates the planner evicted, each recorded once.
+    pub rejected: Vec<EvictionRun>,
 }
 
 impl Plan {
-    /// A plan selecting every one of `candidates`.
+    /// A plan selecting every one of `candidates`, rejecting none.
     pub fn new(candidates: Vec<Candidate>) -> Plan {
         let selected = (0..candidates.len()).collect();
         Plan {
             candidates,
             selected,
+            rejected: Vec::new(),
         }
     }
 
@@ -42,11 +45,13 @@ impl Plan {
     }
 }
 
-/// What one generation's prompt is built and estimated from.
+/// What one generation's prompt is built, estimated, and planned from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     pub plan: Plan,
     pub inputs: Inputs,
+    /// The budget the plan keeps the prompt within, when the connection has a context size.
+    pub budget: Option<Budget>,
     /// The whole prompt's count, when a provider or a vocabulary could count it.
     pub measured_count: Option<Estimate>,
     /// The prompt tokens the backend reported using.
@@ -55,16 +60,19 @@ pub struct Snapshot {
     pub served_model: Option<String>,
     /// The provider the backend reported serving from, when it names one.
     pub served_provider: Option<String>,
+    /// How many times the planner counted the prompt.
+    pub preflight_passes: usize,
     pub request_type: RequestType,
 }
 
 impl Snapshot {
-    /// A snapshot of `chat` under the frozen `inputs`, its candidates collected leaving out
-    /// `skipped_turn`, and all of them selected.
+    /// A snapshot of `chat` under the frozen `inputs` and `budget`, its candidates collected
+    /// leaving out `skipped_turn`, and all of them selected.
     pub fn new(
         chat: &Chat,
         config: &Config,
         inputs: Inputs,
+        budget: Option<Budget>,
         request_type: RequestType,
         skipped_turn: Option<&str>,
     ) -> Result<Snapshot> {
@@ -72,10 +80,12 @@ impl Snapshot {
         Ok(Snapshot {
             plan: Plan::new(candidates),
             inputs,
+            budget,
             measured_count: None,
             backend_count: None,
             served_model: None,
             served_provider: None,
+            preflight_passes: 0,
             request_type,
         })
     }

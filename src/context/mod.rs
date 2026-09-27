@@ -1,11 +1,19 @@
 
+mod budget;
 mod calibration;
 mod candidate;
 mod estimate;
 mod estimator;
+mod eviction;
 mod kind;
+mod planner;
 mod snapshot;
 
+pub use budget::{
+    Budget, COLD_START_ESTIMATOR_MARGIN, ParityDeltas, ParityKey, PromptBudget,
+    build_prompt_budget, effective_context_size, ensure_chat_context_size, estimator_margin,
+    fetch_chat_connection_context_size, freeze_context_budget, update_chat_connection_context_size,
+};
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
 pub use candidate::{Collector, Provenance, collect_context_candidates};
 pub use estimate::{
@@ -19,7 +27,9 @@ pub use estimator::{
     ProviderCounts, TreeNode, TreeNodeKind, build_prompt_overview, build_prompt_tree,
     measure_context_row_item_weight,
 };
+pub use eviction::{EvictionRun, EvictionStrategy};
 pub use kind::{
     Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups,
 };
+pub use planner::MAX_PREFLIGHT_PASSES;
 pub use snapshot::{Plan, RequestType, Snapshot};

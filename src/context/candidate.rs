@@ -44,25 +44,23 @@ fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<S
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
-/// Collect `content`, formatted as `template` sets, as a `system` candidate unless that leaves
-/// it empty.
+/// Collect `content`, formatted as `template` sets, as a `system` candidate collected from
+/// `source_id` unless that leaves it empty.
 fn collect_system_candidate(
     candidates: &mut Vec<Candidate>,
     template: &ContextTemplate,
     kind: CandidateKind,
     priority: i32,
     collector: Collector,
+    source_id: &str,
     content: &str,
 ) {
     let content = apply_context_formatting(template, content, false);
     if !content.is_empty() {
-        candidates.push(Candidate::new(
-            kind,
-            Role::System,
-            content,
-            priority,
-            collector,
-        ));
+        candidates.push(Candidate {
+            source_id: Some(source_id.to_owned()),
+            ..Candidate::new(kind, Role::System, content, priority, collector)
+        });
     }
 }
 
@@ -128,6 +126,7 @@ fn collect_example_message_candidates(
             false,
         );
         let example = |role, content, participant: Option<&str>| Candidate {
+            source_id: Some(character.to_owned()),
             participant: participant.map(str::to_owned),
             parent_id: Some(format!("example-block-{index}")),
             ..Candidate::new(
@@ -173,12 +172,17 @@ fn collect_context_row_candidates(
         seen.push(row.section);
         let mut collect = |kind, collector, participant, key| -> Result<()> {
             let content = text_setting(chat, config, participant, key)?;
+            let source_id = match participant {
+                Kind::Persona => &inputs.persona,
+                _ => &inputs.character,
+            };
             collect_system_candidate(
                 candidates,
                 template,
                 kind,
                 CONTEXT_ROW_PRIORITY,
                 collector,
+                source_id,
                 &content,
             );
             Ok(())
@@ -240,6 +244,7 @@ fn collect_chat_message_candidates(
         }
         if let Some(message) = turn.active() {
             candidates.push(Candidate {
+                source_id: Some(message.id().to_owned()),
                 participant: Some(message.participant().to_owned()),
                 parent_id: Some(turn.id.clone()),
                 ..Candidate::new(
@@ -255,7 +260,8 @@ fn collect_chat_message_candidates(
 }
 
 /// The prompt candidates of `chat` under the frozen `inputs`, in prompt order: the system
-/// prompt; what the rows render; then the transcript, leaving out `skipped_turn`. The system
+/// prompt, sourced from the chat; what the rows render, sourced from the persona or character;
+/// then the transcript, each sourced from its message, leaving out `skipped_turn`. The system
 /// prompt and what the rows render are read through the chat's overrides, formatted as its
 /// context template sets, and left out when that leaves them empty.
 pub fn collect_context_candidates(
@@ -272,6 +278,7 @@ pub fn collect_context_candidates(
         CandidateKind::SystemPrompt,
         SYSTEM_PROMPT_PRIORITY,
         Collector::SystemPrompt,
+        &chat.id,
         &system_prompt,
     );
     collect_context_row_candidates(&mut candidates, chat, config, inputs)?;

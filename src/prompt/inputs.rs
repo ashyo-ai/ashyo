@@ -64,6 +64,8 @@ pub struct Inputs {
     /// The active samplers the provider takes, in schema order, each under the name the provider
     /// takes it with its value.
     pub samplers: Vec<(String, Value)>,
+    /// The instruct template's name, for text completions only.
+    pub instruct_template: Option<String>,
     /// The instruct template's values, for text completions only.
     pub instruct: Option<InstructValues>,
     /// The context template's rows.
@@ -126,17 +128,19 @@ impl Inputs {
         let protocol = chat.protocol(config).ok_or(Error::NoProvider)?;
         let text = protocol == Protocol::TextCompletions;
         let context = chat.context_template(config)?;
+        let instruct = if text {
+            Some(chat.instruct_template(config)?)
+        } else {
+            None
+        };
         let model = chat.setting(config, Kind::Connection, "model")?.value;
         Ok(Inputs {
             provider,
             model: model.as_str().map(str::to_owned),
             protocol,
             samplers: samplers(chat, config, provider, protocol)?,
-            instruct: if text {
-                Some(chat.instruct_template(config)?.into())
-            } else {
-                None
-            },
+            instruct_template: instruct.map(|template| template.name.clone()),
+            instruct: instruct.map(Into::into),
             rows: context.rows.clone(),
             example_separator: context.example_separator.clone(),
             chat_start: context.chat_start.clone(),

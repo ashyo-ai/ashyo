@@ -61,6 +61,10 @@ impl CandidateKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
     pub kind: CandidateKind,
+    /// The id of what it was collected from: the chat for the system prompt, the persona or
+    /// character's name for what the rows render and example messages, the message for a chat
+    /// message. An eviction run names its first and last.
+    pub source_id: Option<String>,
     pub role: Role,
     /// The persona or character name of who speaks it, if any: the name a speaker prefix shows,
     /// and the identity a past participant differs from the selected persona or character by.
@@ -77,8 +81,8 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    /// A candidate of `kind` speaking with `role`, without participant or parent, not yet
-    /// estimated.
+    /// A candidate of `kind` speaking with `role`, without source, participant, or parent, not
+    /// yet estimated.
     pub fn new(
         kind: CandidateKind,
         role: Role,
@@ -88,6 +92,7 @@ impl Candidate {
     ) -> Candidate {
         Candidate {
             kind,
+            source_id: None,
             role,
             participant: None,
             parent_id: None,

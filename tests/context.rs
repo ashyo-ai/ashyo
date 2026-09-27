@@ -1,11 +1,14 @@
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
-use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 use ashyo::context::{
-    Calibration, Category, Collector, ESTIMATED_CONFIDENCE, Estimate, Estimator, Eviction,
-    MEASURED_CONFIDENCE, Method, Origin, Overhead, OverviewKey, ProviderCounts, Ratio, RequestType,
-    Snapshot, TOKENIZED_CONFIDENCE, Tier, TreeNodeKind, build_prompt_overview, build_prompt_tree,
-    collect_context_candidates, collect_context_item_groups, estimate_token_weight,
-    measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
+    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE,
+    Estimate, Estimator, Eviction, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead,
+    OverviewKey, ParityDeltas, ParityKey, ProviderCounts, Ratio, RequestType, Snapshot,
+    TOKENIZED_CONFIDENCE, Tier, TreeNodeKind, build_prompt_budget, build_prompt_overview,
+    build_prompt_tree, collect_context_candidates, collect_context_item_groups,
+    effective_context_size, ensure_chat_context_size, estimate_token_weight, estimator_margin,
+    fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
+    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::tokenizer::{Vocabularies, select_tokenizer_vocabulary, shipped_tokenizers_dir};
@@ -108,7 +111,7 @@ fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 
 fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    Snapshot::new(chat, config, inputs, request_type, None).unwrap()
+    Snapshot::new(chat, config, inputs, None, request_type, None).unwrap()
 }
 
 fn vocabularies() -> Vocabularies {
@@ -1393,4 +1396,717 @@ fn the_provider_prices_the_overhead_first() {
     assert_eq!(estimate.confidence, TOKENIZED_CONFIDENCE);
     let tree = build_prompt_tree(&snapshot, &estimate);
     assert_eq!(tree.tier, Tier::Counted);
+}
+
+// Candidate sources.
+
+#[test]
+fn each_candidate_names_its_source() {
+    let mut config = config(json!([{"section": "persona"}, {"section": "character"}]));
+    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, SYSTEM_PROMPT);
+    set_character(
+        &mut chat,
+        &config,
+        "example_messages",
+        json!(["{{user}}: Hi.\n{{char}}: Hello."]),
+    );
+    add_user_turn(&mut chat, "Hello there.");
+    let message = chat.turns[0].active().unwrap().id().to_owned();
+    let sources: Vec<(CandidateKind, Option<String>)> = candidates(&chat, &config)
+        .into_iter()
+        .map(|item| (item.kind, item.source_id))
+        .collect();
+    let named = |kind, source: &str| (kind, Some(source.to_owned()));
+    assert_eq!(
+        sources,
+        [
+            named(CandidateKind::SystemPrompt, &chat.id),
+            named(CandidateKind::Persona, "User"),
+            named(CandidateKind::CharacterDescription, "Assistant"),
+            named(CandidateKind::CharacterExampleMessages, "Assistant"),
+            named(CandidateKind::CharacterExampleMessages, "Assistant"),
+            named(CandidateKind::ChatMessage, &message),
+        ]
+    );
+}
+
+// Context budget.
+
+fn set_context_size(chat: &mut Chat, config: &Config, size: i64) {
+    chat.set_setting(config, Kind::Connection, "context_size", &json!(size))
+        .unwrap();
+}
+
+fn set_max_tokens(chat: &mut Chat, config: &Config, kind: Kind, tokens: i64) {
+    chat.set_setting(config, kind, "max_tokens", &json!(tokens))
+        .unwrap();
+}
+
+fn capture_budget(chat: &Chat, config: &Config, parity: &ParityDeltas) -> Option<Budget> {
+    let inputs = Inputs::freeze(chat, config).unwrap();
+    freeze_context_budget(chat, config, &inputs, parity).unwrap()
+}
+
+fn measure_budget(budget: Option<Budget>) -> Option<(i64, i64, i64, i64)> {
+    budget.map(|budget| {
+        (
+            budget.context_size,
+            budget.generation_reserve,
+            budget.margin,
+            budget.effective,
+        )
+    })
+}
+
+/// A koboldcpp chat with one user turn.
+fn greeting_chat(config: &mut Config) -> Chat {
+    let mut chat = chat(config, ProviderKey::Koboldcpp, SYSTEM_PROMPT);
+    add_user_turn(&mut chat, "Hello there.");
+    chat
+}
+
+#[test]
+fn the_margin_is_zero_on_the_exact_path() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    let parity = ParityDeltas::default();
+    assert_eq!(capture_budget(&chat, &config, &parity), None);
+    set_context_size(&mut chat, &config, 4096);
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &parity)),
+        Some((4096, 1024, 0, 3072))
+    );
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &parity)),
+        Some((4096, 256, 0, 3840))
+    );
+}
+
+#[test]
+fn the_margin_is_the_cold_start_value_on_the_estimate_path() {
+    let mut config = baseline_config();
+    let mut chat = openrouter_chat(&mut config, "test/model-1");
+    add_user_turn(&mut chat, "What is the tallest mountain?");
+    set_context_size(&mut chat, &config, 32768);
+    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 2048);
+    assert_eq!(
+        estimator_margin(ProviderKey::Openrouter, Protocol::ChatCompletions),
+        COLD_START_ESTIMATOR_MARGIN
+    );
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())),
+        Some((32768, 2048, 500, 32768 - 2048 - 500))
+    );
+}
+
+#[test]
+fn a_recorded_parity_delta_becomes_the_margin() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    set_context_size(&mut chat, &config, 4096);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    assert_eq!(
+        ParityKey::of(&inputs),
+        ParityKey {
+            provider: ProviderKey::Koboldcpp,
+            protocol: Protocol::TextCompletions,
+            model: None,
+            instruct_template: Some("Raw role labels".to_owned()),
+        }
+    );
+    let mut parity = ParityDeltas::default();
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &parity)),
+        Some((4096, 256, 0, 3840))
+    );
+    parity.record(&inputs, 2);
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &parity)),
+        Some((4096, 256, 2, 3838))
+    );
+}
+
+#[test]
+fn an_over_count_clamps_the_margin_to_zero() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    set_context_size(&mut chat, &config, 4096);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    let mut parity = ParityDeltas::default();
+    parity.record(&Inputs::freeze(&chat, &config).unwrap(), -3);
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &parity)),
+        Some((4096, 256, 0, 3840))
+    );
+}
+
+#[test]
+fn reconciling_parity_learns_the_backend_count_beyond_the_measured_one() {
+    let mut config = baseline_config();
+    let chat = greeting_chat(&mut config);
+    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+    let mut parity = ParityDeltas::default();
+    snapshot.backend_count = Some(107);
+    parity.reconcile_prompt_parity(&snapshot);
+    assert_eq!(parity.delta(&snapshot.inputs), None);
+    snapshot.measured_count = Some(Estimate::measured(100, Method::TokenCount));
+    parity.reconcile_prompt_parity(&snapshot);
+    assert_eq!(parity.delta(&snapshot.inputs), Some(7));
+}
+
+#[test]
+fn an_impossible_window_is_reported_as_negative() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    set_context_size(&mut chat, &config, 100);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    assert_eq!(
+        measure_budget(capture_budget(&chat, &config, &ParityDeltas::default())),
+        Some((100, 256, 0, -156))
+    );
+    let vocabularies = vocabularies();
+    let estimator = Estimator {
+        provider: &NoCounts,
+        vocabularies: &vocabularies,
+    };
+    let snapshot =
+        plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, false).unwrap();
+    let estimate = estimator.build_prompt_estimate(&snapshot);
+    let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
+    assert!(budget.over);
+    assert_eq!(budget.budget.effective, -156);
+    assert!(budget.remaining < 0);
+    assert_eq!(budget.used, build_prompt_tree(&snapshot, &estimate).total);
+}
+
+#[test]
+fn a_measured_count_is_what_the_prompt_uses() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    let counts = StubCounts {
+        item: None,
+        prompt: Some((1234, Method::TokenCount)),
+    };
+    let unbudgeted =
+        plan_snapshot(&chat, &config, &counts, RequestType::Completion, false).unwrap();
+    let vocabularies = vocabularies();
+    let estimator = Estimator {
+        provider: &counts,
+        vocabularies: &vocabularies,
+    };
+    let estimate = estimator.build_prompt_estimate(&unbudgeted);
+    assert_eq!(build_prompt_budget(&unbudgeted, &estimate), None);
+    set_context_size(&mut chat, &config, 4096);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 256);
+    let snapshot = plan_snapshot(&chat, &config, &counts, RequestType::Completion, false).unwrap();
+    let budget = build_prompt_budget(&snapshot, &estimate).unwrap();
+    assert_eq!(
+        (budget.used, budget.remaining, budget.over),
+        (1234, 2606, false)
+    );
+}
+
+#[test]
+fn the_connection_exposes_the_context_size_alone() {
+    let config = Config::default();
+    for (key, exposed) in [
+        (ProviderKey::Koboldcpp, ["address"]),
+        (ProviderKey::Openrouter, ["model"]),
+    ] {
+        let provider = config.provider(key);
+        let persists = |field| ConnectionPreset::persists(field, provider);
+        assert!(persists("context_size"));
+        assert!(!persists("context_buffer"));
+        assert!(persists(exposed[0]));
+    }
+    let persists = |field, key| ConnectionPreset::persists(field, config.provider(key));
+    assert!(!persists("model", ProviderKey::Koboldcpp));
+    assert!(!persists("address", ProviderKey::Openrouter));
+}
+
+/// A provider whose backend reports `size` as the model's context window.
+struct ReportedSize(Option<i64>);
+
+impl ProviderCounts for ReportedSize {
+    fn max_context_size(&self) -> Option<i64> {
+        self.0
+    }
+}
+
+#[test]
+fn a_missing_context_size_is_fetched_from_the_provider() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    let size = |chat: &Chat| effective_context_size(chat, &config).unwrap();
+    let error = ensure_chat_context_size(&mut chat, &config, &ReportedSize(None)).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "The provider's context window is unknown and could not be retrieved. Test the \
+         connection or set a context size."
+    );
+    assert!(ensure_chat_context_size(&mut chat, &config, &ReportedSize(Some(0))).is_err());
+    assert_eq!(size(&chat), None);
+    ensure_chat_context_size(&mut chat, &config, &ReportedSize(Some(8192))).unwrap();
+    assert_eq!(size(&chat), Some(8192));
+    ensure_chat_context_size(&mut chat, &config, &ReportedSize(Some(4096))).unwrap();
+    assert_eq!(size(&chat), Some(8192));
+}
+
+#[test]
+fn a_set_context_size_is_refetched_only_when_it_auto_updates() {
+    let mut config = baseline_config();
+    let mut chat = greeting_chat(&mut config);
+    set_context_size(&mut chat, &config, 2048);
+    let reported = ReportedSize(Some(8192));
+    assert_eq!(
+        fetch_chat_connection_context_size(&chat, &config, &reported),
+        None
+    );
+    update_chat_connection_context_size(&mut chat, &config, &reported).unwrap();
+    assert_eq!(effective_context_size(&chat, &config).unwrap(), Some(2048));
+    chat.set_setting(
+        &config,
+        Kind::Connection,
+        "context_size_auto_update",
+        &json!(true),
+    )
+    .unwrap();
+    update_chat_connection_context_size(&mut chat, &config, &reported).unwrap();
+    assert_eq!(effective_context_size(&chat, &config).unwrap(), Some(8192));
+}
+
+// Planning.
+
+/// A snapshot of `chat` frozen and planned as a generation plans it: its inputs and budget, its
+/// candidates estimated, then planned with `provider` counting.
+fn plan_snapshot(
+    chat: &Chat,
+    config: &Config,
+    provider: &dyn ProviderCounts,
+    request_type: RequestType,
+    overflow_retry: bool,
+) -> ashyo::chat::Result<Snapshot> {
+    let inputs = Inputs::freeze(chat, config)?;
+    let budget = freeze_context_budget(chat, config, &inputs, &ParityDeltas::default())?;
+    let mut snapshot = Snapshot::new(chat, config, inputs, budget, request_type, None)?;
+    let vocabularies = vocabularies();
+    let estimator = Estimator {
+        provider,
+        vocabularies: &vocabularies,
+    };
+    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimator.plan_prompt_snapshot(&mut snapshot, overflow_retry)?;
+    Ok(snapshot)
+}
+
+fn plan(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
+    plan_snapshot(chat, config, provider, RequestType::Completion, false).unwrap()
+}
+
+fn plan_failure_message(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> String {
+    match plan_snapshot(chat, config, provider, RequestType::Completion, false) {
+        Ok(_) => "<no error>".to_owned(),
+        Err(error) => error.to_string(),
+    }
+}
+
+/// A backend counting the prompt as `count` tokens.
+fn prompt_count(count: i64) -> StubCounts {
+    StubCounts {
+        item: None,
+        prompt: Some((count, Method::TokenCount)),
+    }
+}
+
+/// A vocabulary counting the prompt as `count` tokens.
+fn tokenizer_count(count: i64) -> StubCounts {
+    StubCounts {
+        item: None,
+        prompt: Some((count, Method::Tokenizer)),
+    }
+}
+
+/// A backend counting a token per so many characters of the rendered text-completions prompt,
+/// rounded up.
+struct DenseCounts(i64);
+
+impl ProviderCounts for DenseCounts {
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
+        let continuing = snapshot.request_type == RequestType::CompletionContinue;
+        let prompt = snapshot
+            .inputs
+            .render_text_completions_prompt(&snapshot.plan.selected_items(), continuing)?;
+        let characters = prompt.chars().count() as i64;
+        Some((-(-characters).div_euclid(self.0), Method::TokenCount))
+    }
+}
+
+fn populate_long_transcript(chat: &mut Chat, pairs: usize) {
+    for index in 1..=pairs {
+        add_user_turn(
+            chat,
+            &format!("Question {index} about the road past the old mill."),
+        );
+        add_model_turn(
+            chat,
+            &format!("Answer {index}: it climbs toward the quiet village."),
+        );
+    }
+    add_user_turn(chat, "And what lies beyond the village?");
+}
+
+const LAST_QUESTION: &str = "And what lies beyond the village?";
+
+/// A koboldcpp chat of six question and answer pairs and a last question, with `context_size`
+/// and a reserve of 1024 tokens.
+fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
+    let mut chat = chat(config, ProviderKey::Koboldcpp, SYSTEM_PROMPT);
+    populate_long_transcript(&mut chat, 6);
+    if let Some(size) = context_size {
+        set_context_size(&mut chat, config, size);
+    }
+    set_max_tokens(&mut chat, config, Kind::TextCompletions, 1024);
+    chat
+}
+
+/// An OpenRouter chat on a model without a vocabulary, of six question and answer pairs and a
+/// last question.
+fn long_openrouter_chat(config: &mut Config) -> Chat {
+    let mut chat = chat(config, ProviderKey::Openrouter, SYSTEM_PROMPT);
+    chat.set_setting(config, Kind::Connection, "model", &json!("test/model-1"))
+        .unwrap();
+    populate_long_transcript(&mut chat, 6);
+    chat
+}
+
+fn selected_contents(snapshot: &Snapshot) -> Vec<String> {
+    snapshot
+        .plan
+        .selected_items()
+        .into_iter()
+        .map(|item| item.content)
+        .collect()
+}
+
+fn selected_kinds(snapshot: &Snapshot) -> Vec<CandidateKind> {
+    snapshot
+        .plan
+        .selected_items()
+        .into_iter()
+        .map(|item| item.kind)
+        .collect()
+}
+
+fn rejection_strategies(snapshot: &Snapshot) -> Vec<EvictionStrategy> {
+    snapshot
+        .plan
+        .rejected
+        .iter()
+        .map(|run| run.strategy)
+        .collect()
+}
+
+fn snapshot_count(snapshot: &Snapshot) -> Option<i64> {
+    snapshot.measured_count.and_then(|count| count.value)
+}
+
+/// The estimated total of `chat`'s whole prompt.
+fn estimate_total(chat: &Chat, config: &Config) -> i64 {
+    let snapshot = plan(chat, config, &NoCounts);
+    let vocabularies = vocabularies();
+    let estimator = Estimator {
+        provider: &NoCounts,
+        vocabularies: &vocabularies,
+    };
+    estimator.build_prompt_estimate(&snapshot).total
+}
+
+/// Whether each selected candidate a row renders is estimated as the rows render it among the
+/// selected ones.
+fn row_item_estimates_current(snapshot: &Snapshot) -> bool {
+    let selected = snapshot.plan.selected_items();
+    (0..selected.len())
+        .filter(|&index| selected[index].kind.is_context_row())
+        .all(|index| {
+            let weight = measure_context_row_item_weight(&snapshot.inputs, &selected, index);
+            selected[index].estimate.value == estimate_token_weight(weight).value
+        })
+}
+
+#[test]
+fn an_absent_budget_plans_nothing() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, None);
+    let snapshot = plan(&chat, &config, &prompt_count(1234));
+    assert_eq!(snapshot.budget, None);
+    assert_eq!(selected_kinds(&snapshot).len(), 14);
+    assert!(snapshot.plan.rejected.is_empty());
+    assert_eq!(snapshot_count(&snapshot), Some(1234));
+    assert_eq!(snapshot.preflight_passes, 0);
+}
+
+#[test]
+fn eviction_drops_the_oldest_first() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1200));
+    let contents = selected_contents(&plan(&chat, &config, &NoCounts));
+    assert!(contents.len() < 14);
+    assert_eq!(contents.first().unwrap(), SYSTEM_PROMPT);
+    assert_eq!(contents.last().unwrap(), LAST_QUESTION);
+    assert!(!contents.contains(&"Question 1 about the road past the old mill.".to_owned()));
+}
+
+#[test]
+fn eviction_pins_the_system_prompt_and_the_last_user_message() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1030));
+    let snapshot = plan(&chat, &config, &NoCounts);
+    assert_eq!(
+        selected_kinds(&snapshot),
+        [CandidateKind::SystemPrompt, CandidateKind::ChatMessage]
+    );
+    assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION]);
+}
+
+#[test]
+fn eviction_pins_the_continued_message() {
+    let mut config = baseline_config();
+    let mut chat = long_chat(&mut config, Some(1030));
+    add_model_turn(&mut chat, "The road runs on beyond the village.");
+    let snapshot = plan_snapshot(
+        &chat,
+        &config,
+        &NoCounts,
+        RequestType::CompletionContinue,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        selected_kinds(&snapshot),
+        [
+            CandidateKind::SystemPrompt,
+            CandidateKind::ChatMessage,
+            CandidateKind::ChatMessage
+        ]
+    );
+    assert_eq!(
+        selected_contents(&snapshot),
+        [
+            SYSTEM_PROMPT,
+            LAST_QUESTION,
+            "The road runs on beyond the village."
+        ]
+    );
+}
+
+#[test]
+fn the_rejected_record_one_contiguous_range() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1030));
+    let first = chat.turns[0].active().unwrap().id().to_owned();
+    let last = chat.turns[11].active().unwrap().id().to_owned();
+    let snapshot = plan(&chat, &config, &NoCounts);
+    let [run] = snapshot.plan.rejected.as_slice() else {
+        panic!("one run expected: {:?}", snapshot.plan.rejected);
+    };
+    assert_eq!(run.first_source_id, Some(first));
+    assert_eq!(run.last_source_id, Some(last));
+    assert_eq!(run.count, 12);
+    assert!(run.estimate_sum > 0);
+    assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
+}
+
+#[test]
+fn the_rejected_split_a_run_around_the_pinned_message() {
+    let mut config = baseline_config();
+    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, SYSTEM_PROMPT);
+    populate_standard_transcript(&mut chat);
+    set_context_size(&mut chat, &config, 1030);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let snapshot = plan(&chat, &config, &NoCounts);
+    let counts: Vec<usize> = snapshot.plan.rejected.iter().map(|run| run.count).collect();
+    assert_eq!(counts, [2, 1]);
+    assert_eq!(
+        selected_contents(&snapshot),
+        [
+            SYSTEM_PROMPT,
+            "Tell me a story about a naïve café — with an émoji 😀."
+        ]
+    );
+}
+
+#[test]
+fn planning_terminates_on_the_measured_count() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1200));
+    let snapshot = plan(&chat, &config, &DenseCounts(3));
+    assert!(snapshot_count(&snapshot).unwrap() <= snapshot.budget.unwrap().effective);
+    assert!(snapshot.preflight_passes >= 2);
+    assert!(!snapshot.plan.rejected.is_empty());
+}
+
+#[test]
+fn a_denser_count_evicts_more_than_the_estimate() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1200));
+    let seeded = plan(&chat, &config, &NoCounts);
+    let verified = plan(&chat, &config, &DenseCounts(3));
+    assert!(selected_contents(&verified).len() < selected_contents(&seeded).len());
+}
+
+#[test]
+fn passes_are_zero_on_the_estimate_path() {
+    let mut config = baseline_config();
+    let mut chat = long_openrouter_chat(&mut config);
+    set_context_size(&mut chat, &config, 32768);
+    let snapshot = plan(&chat, &config, &NoCounts);
+    assert_eq!(snapshot.preflight_passes, 0);
+    assert_eq!(snapshot_count(&snapshot), None);
+    assert!(snapshot.plan.rejected.is_empty());
+}
+
+#[test]
+fn passes_are_zero_when_the_count_fails() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1200));
+    let snapshot = plan(&chat, &config, &NoCounts);
+    assert_eq!(snapshot.preflight_passes, 0);
+    assert_eq!(snapshot_count(&snapshot), None);
+    assert!(!snapshot.plan.rejected.is_empty());
+}
+
+#[test]
+fn the_floor_refuses_when_the_pinned_set_cannot_fit() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1100));
+    let message = plan_failure_message(&chat, &config, &prompt_count(900));
+    assert_eq!(
+        message,
+        "The prompt does not fit the context budget: 900 tokens against the 76 that fit. The \
+         system prompt and the last user message are never evicted, so raise the context size, \
+         lower the generation reserve, or shorten them."
+    );
+}
+
+#[test]
+fn a_tokenizer_count_does_not_refuse_inside_the_margin() {
+    let mut config = baseline_config();
+    let mut chat = long_openrouter_chat(&mut config);
+    set_context_size(&mut chat, &config, 1100);
+    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
+    assert_eq!(
+        plan_failure_message(&chat, &config, &tokenizer_count(500)),
+        "<no error>"
+    );
+}
+
+#[test]
+fn a_tokenizer_count_refuses_past_the_window() {
+    let mut config = baseline_config();
+    let mut chat = long_openrouter_chat(&mut config);
+    set_context_size(&mut chat, &config, 1100);
+    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
+    let message = plan_failure_message(&chat, &config, &tokenizer_count(600));
+    assert!(message.contains("does not fit the context budget"));
+    assert!(message.contains("600 tokens against the 588 that fit"));
+}
+
+#[test]
+fn the_floor_does_not_refuse_on_the_estimate_path() {
+    let mut config = baseline_config();
+    let chat = long_chat(&mut config, Some(1100));
+    assert_eq!(
+        plan_failure_message(&chat, &config, &NoCounts),
+        "<no error>"
+    );
+}
+
+#[test]
+fn an_overflow_retry_evicts_one_margin_deeper() {
+    let mut config = baseline_config();
+    let mut chat = long_openrouter_chat(&mut config);
+    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
+    let total = estimate_total(&chat, &config);
+    set_context_size(&mut chat, &config, total + 1024 + 500 + 250);
+    let normal = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, false).unwrap();
+    let retry = plan_snapshot(&chat, &config, &NoCounts, RequestType::Completion, true).unwrap();
+    assert!(normal.plan.rejected.is_empty());
+    assert!(!retry.plan.rejected.is_empty());
+}
+
+/// A koboldcpp chat whose rows render the system prompt and the character, with the character's
+/// example `block`, four question and answer pairs, and a last question, its context size
+/// `short` tokens short of the whole prompt and a reserve of 1024 tokens.
+fn example_chat(config: &mut Config, block: &str, short: i64) -> Chat {
+    let mut chat = chat(config, ProviderKey::Koboldcpp, SYSTEM_PROMPT);
+    set_character(&mut chat, config, "example_messages", json!([block]));
+    populate_long_transcript(&mut chat, 4);
+    set_max_tokens(&mut chat, config, Kind::TextCompletions, 1024);
+    let total = estimate_total(&chat, config);
+    set_context_size(&mut chat, config, total + 1024 - short);
+    chat
+}
+
+fn character_config() -> Config {
+    config(json!([{"section": "system_prompt"}, {"section": "character"}]))
+}
+
+#[test]
+fn example_messages_drop_before_messages() {
+    let mut config = character_config();
+    let chat = example_chat(
+        &mut config,
+        "User: Any rooms left?\nAssistant: One, upstairs, with a window over the pass. It \
+         creaks in the wind, but the stove is good and the blankets are thick. Take it before \
+         the caravan arrives and the common room fills with wet coats and louder voices.",
+        20,
+    );
+    let snapshot = plan(&chat, &config, &NoCounts);
+    let kinds = selected_kinds(&snapshot);
+    assert!(!kinds.contains(&CandidateKind::CharacterExampleMessages));
+    assert!(kinds.contains(&CandidateKind::CharacterDescription));
+    let messages = kinds
+        .iter()
+        .filter(|&&kind| kind == CandidateKind::ChatMessage)
+        .count();
+    assert_eq!(messages, 9);
+    assert_eq!(
+        rejection_strategies(&snapshot),
+        [EvictionStrategy::Priority]
+    );
+    let [run] = snapshot.plan.rejected.as_slice() else {
+        panic!("one run expected: {:?}", snapshot.plan.rejected);
+    };
+    assert_eq!(run.count, 2);
+    assert_eq!(run.first_source_id.as_deref(), Some("Assistant"));
+    assert!(row_item_estimates_current(&snapshot));
+}
+
+#[test]
+fn messages_follow_once_examples_are_gone() {
+    let mut config = character_config();
+    let chat = example_chat(
+        &mut config,
+        "User: Hello?  Assistant: Come in out of the rain.",
+        100,
+    );
+    let snapshot = plan(&chat, &config, &NoCounts);
+    let kinds = selected_kinds(&snapshot);
+    assert!(!kinds.contains(&CandidateKind::CharacterExampleMessages));
+    let messages = kinds
+        .iter()
+        .filter(|&&kind| kind == CandidateKind::ChatMessage)
+        .count();
+    assert!(messages < 9);
+    assert!(
+        !selected_contents(&snapshot)
+            .contains(&"Question 1 about the road past the old mill.".to_owned())
+    );
+    assert_eq!(
+        rejection_strategies(&snapshot),
+        [EvictionStrategy::Priority, EvictionStrategy::OldestFirst]
+    );
+    assert!(row_item_estimates_current(&snapshot));
 }
