@@ -320,8 +320,6 @@ node! {
 pub struct SamplerPresets {
     pub text_completions: Vec<TextCompletionsPreset>,
     pub chat_completions: Vec<ChatCompletionsPreset>,
-    /// Unknown keys carried from the file; `customized` is unused, as every field is a vector.
-    pub meta: super::Meta,
 }
 
 node! {

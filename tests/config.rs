@@ -337,35 +337,47 @@ fn code_owned_nodes_are_never_written() {
 }
 
 #[test]
-fn unknown_keys_round_trip() {
-    let file = json!({
-        "future": {"a": 1},
-        "backend": {"id": "6ae448ba-9e21-4734-9bc6-04ceac8b522e", "retries": 3},
-        "sampler_presets": {"text_completions": [], "chat_completions": [], "other": []},
-        "context_templates": [{
-            "id": builtin::DEFAULT_CONTEXT_TEMPLATE_ID,
-            "name": "Default",
-            "rows": [{"section": "persona", "color": "red"}],
-            "mode": "x"
-        }],
-        "personas": [{"id": USER_ID_2, "name": "Ada", "description": "", "mood": "happy"}],
-        "connection_presets": [kobold_preset(json!({"legacy": true}))]
+fn unknown_keys_are_errors_at_every_level() {
+    let row_template = json!({
+        "id": USER_ID,
+        "name": "t",
+        "rows": [{"section": "persona", "color": "red"}]
     });
-    let saved = round_trip(file);
-    assert_eq!(saved["future"], json!({"a": 1}));
-    assert_eq!(saved["backend"]["retries"], 3);
-    assert_eq!(saved["sampler_presets"]["other"], json!([]));
-    let template = &saved["context_templates"][0];
-    assert_eq!(template["mode"], "x");
-    assert_eq!(
-        template["rows"],
-        json!([{"section": "persona", "color": "red"}])
-    );
-    assert_eq!(find(&saved["personas"], USER_ID_2)["mood"], "happy");
-    assert_eq!(saved["connection_presets"][0]["legacy"], true);
-    assert_eq!(keys(&saved)[..11], keys(&minimal())[..]);
-    assert_eq!(keys(&saved)[11], "future");
-    assert_eq!(round_trip(saved.clone()), saved);
+    let cases = [
+        (json!({"future": 1}), "config.future"),
+        (json!({"backend": {"retries": 3}}), "config.backend.retries"),
+        (
+            json!({"personas": [{"id": USER_ID, "name": "Ada", "description": "", "mood": "happy"}]}),
+            "config.personas[0].mood",
+        ),
+        (
+            json!({"instruct_templates": [{"id": CHATML, "extra": ""}]}),
+            "config.instruct_templates[0].extra",
+        ),
+        (
+            json!({"sampler_presets": {"text_completions": [
+                {"id": USER_ID, "name": "tc", "temperature": 1, "top_z": 0}
+            ]}}),
+            "config.sampler_presets.text_completions[0].top_z",
+        ),
+        (
+            json!({"context_templates": [row_template]}),
+            "config.context_templates[0].rows[0].color",
+        ),
+        (
+            json!({"sampler_presets": {"other": []}}),
+            "config.sampler_presets.other",
+        ),
+        (
+            json!({"connection_presets": [kobold_preset(json!({"legacy": true}))]}),
+            "config.connection_presets[0].legacy",
+        ),
+    ];
+    for (file, expected) in cases {
+        let (error, path) = error_path(file);
+        assert!(matches!(error, Error::UnknownKey { .. }), "{error}");
+        assert_eq!(path, expected);
+    }
 }
 
 #[test]

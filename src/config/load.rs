@@ -7,10 +7,12 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
-use super::node::{Item, Node, as_array, as_object, decode, field_path, load_node, sort_by_name};
+use super::node::{
+    Item, Node, as_array, as_object, check_keys, decode, field_path, load_node, sort_by_name,
+};
 use super::schema::*;
 use super::value::{valid_uuid, version_valid};
-use super::{Config, Error, Meta, Result, VERSION, builtin};
+use super::{Config, Error, Result, VERSION, builtin};
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
@@ -56,14 +58,6 @@ fn duplicate_id(id: String, path: String) -> Error {
 
 fn duplicate_name(name: String, path: String) -> Error {
     Error::DuplicateName { name, path }
-}
-
-fn unknown_keys(object: &Map<String, Value>, known: &[&str]) -> Map<String, Value> {
-    object
-        .iter()
-        .filter(|(key, _)| !known.contains(&key.as_str()))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect()
 }
 
 fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<T> {
@@ -142,14 +136,9 @@ fn check_connection_preset(
                 id: id.clone(),
                 path: field_path(path, "provider"),
             })?;
-        for key in object.keys() {
-            if ConnectionPreset::is_known(key) && !ConnectionPreset::persists(key, Some(provider)) {
-                return Err(Error::UnknownKey {
-                    path: field_path(path, key),
-                });
-            }
-        }
-        Ok(())
+        check_keys(object, path, |key| {
+            ConnectionPreset::persists(key, Some(provider))
+        })
     }
 }
 
@@ -160,6 +149,7 @@ fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<Sample
         Some(value) => as_object(value, PATH)?,
         None => &empty,
     };
+    check_keys(object, PATH, |key| SAMPLER_PRESET_KEYS.contains(&key))?;
     let text_completions = items(
         object.get("text_completions"),
         &field_path(PATH, "text_completions"),
@@ -177,10 +167,6 @@ fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<Sample
     Ok(SamplerPresets {
         text_completions,
         chat_completions,
-        meta: Meta {
-            unknown: unknown_keys(object, SAMPLER_PRESET_KEYS),
-            ..Meta::default()
-        },
     })
 }
 
@@ -207,6 +193,7 @@ impl Config {
     /// Load a config from a parsed config file.
     pub fn from_value(value: &Value) -> Result<Config> {
         let root = as_object(value, "config")?;
+        check_keys(root, "config", |key| TOP_LEVEL_KEYS.contains(&key))?;
         let version = match root.get("version") {
             Some(value) => decode(value, "config", "version", |version| version, version_valid)?,
             None => VERSION,
@@ -286,10 +273,6 @@ impl Config {
             system_prompts,
             personas,
             characters,
-            meta: Meta {
-                unknown: unknown_keys(root, TOP_LEVEL_KEYS),
-                ..Meta::default()
-            },
         })
     }
 }

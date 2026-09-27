@@ -41,8 +41,6 @@ pub struct Config {
     pub system_prompts: Vec<SystemPrompt>,
     pub personas: Vec<Persona>,
     pub characters: Vec<Character>,
-    /// Unknown top-level keys carried from the file; `customized` is unused.
-    pub meta: Meta,
 }
 
 impl Default for Config {
@@ -62,7 +60,6 @@ impl Default for Config {
             system_prompts: builtin::system_prompts(),
             personas: builtin::personas(),
             characters: builtin::characters(),
-            meta: Meta::default(),
         };
         node::sort_by_name(&mut config.context_templates);
         node::sort_by_name(&mut config.instruct_templates);

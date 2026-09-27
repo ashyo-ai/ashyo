@@ -38,14 +38,6 @@ fn connection_presets(presets: &[ConnectionPreset], providers: &[Provider]) -> V
     )
 }
 
-fn append_unknown(out: &mut Map<String, Value>, unknown: &Map<String, Value>) {
-    for (key, value) in unknown {
-        if !out.contains_key(key) {
-            out.insert(key.clone(), value.clone());
-        }
-    }
-}
-
 impl Config {
     /// The sparse form of the config file.
     pub fn to_value(&self) -> Value {
@@ -58,7 +50,6 @@ impl Config {
             "chat_completions".to_owned(),
             items(&self.sampler_presets.chat_completions, &[]),
         );
-        append_unknown(&mut presets, &self.sampler_presets.meta.unknown);
         let fields = [
             ("version", Value::from(self.version)),
             ("backend", save_node(&self.backend, None, &allow_all)),
@@ -90,12 +81,12 @@ impl Config {
                 items(&self.characters, &builtin::characters()),
             ),
         ];
-        let mut out: Map<String, Value> = fields
-            .into_iter()
-            .map(|(key, value)| (key.to_owned(), value))
-            .collect();
-        append_unknown(&mut out, &self.meta.unknown);
-        Value::Object(out)
+        Value::Object(
+            fields
+                .into_iter()
+                .map(|(key, value)| (key.to_owned(), value))
+                .collect(),
+        )
     }
 
     /// The sparse form as file text, with two-space indentation.

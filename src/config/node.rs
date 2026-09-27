@@ -15,8 +15,6 @@ pub struct Meta {
     /// Keys present in the file with a default, so customized even when equal to it. A
     /// customization is only discarded by removing its key here.
     pub customized: BTreeSet<String>,
-    /// Keys the schema does not know, written back unchanged after the known keys.
-    pub unknown: Map<String, Value>,
 }
 
 pub(crate) type Allow<'a> = &'a dyn Fn(&str) -> bool;
@@ -31,10 +29,6 @@ pub(crate) trait Node: Sized {
 
     /// Write the fields of the sparse form into `out`, skipping keys `allow` rejects.
     fn save_fields(&self, base: Option<&Self>, out: &mut Map<String, Value>, allow: Allow<'_>);
-
-    fn meta(&self) -> &Meta;
-
-    fn meta_mut(&mut self) -> &mut Meta;
 }
 
 pub(crate) fn field_path(path: &str, key: &str) -> String {
@@ -70,16 +64,25 @@ pub(crate) fn as_array<'a>(value: &'a Value, path: &str) -> Result<&'a Vec<Value
     value.as_array().ok_or_else(|| invalid(path))
 }
 
-/// Load a node, keeping the keys its schema does not know.
+/// Reject the first key of `object` that `known` does not accept.
+pub(crate) fn check_keys(
+    object: &Map<String, Value>,
+    path: &str,
+    known: impl Fn(&str) -> bool,
+) -> Result<()> {
+    match object.keys().find(|key| !known(key)) {
+        Some(key) => Err(Error::UnknownKey {
+            path: field_path(path, key),
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Load a node; a key its schema does not know is an error.
 pub(crate) fn load_node<T: Node>(value: &Value, base: Option<&T>, path: &str) -> Result<T> {
     let object = as_object(value, path)?;
-    let mut node = T::load_fields(object, base, path)?;
-    node.meta_mut().unknown = object
-        .iter()
-        .filter(|(key, _)| !T::is_known(key))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    Ok(node)
+    check_keys(object, path, T::is_known)?;
+    T::load_fields(object, base, path)
 }
 
 /// A vector of elements without identity, each loaded against the schema defaults.
@@ -94,11 +97,6 @@ pub(crate) fn load_vec<T: Node>(value: &Value, path: &str) -> Result<Vec<T>> {
 pub(crate) fn save_node<T: Node>(node: &T, base: Option<&T>, allow: Allow<'_>) -> Value {
     let mut out = Map::new();
     node.save_fields(base, &mut out, allow);
-    for (key, value) in &node.meta().unknown {
-        if !out.contains_key(key) {
-            out.insert(key.clone(), value.clone());
-        }
-    }
     Value::Object(out)
 }
 
@@ -164,7 +162,7 @@ macro_rules! node {
         #[derive(Debug, Clone, PartialEq)]
         pub struct $name {
             $($(#[$field_attr])* pub $field: $type,)*
-            /// Customizations and unknown keys carried from the file.
+            /// Customizations carried from the file.
             pub meta: $crate::config::Meta,
         }
 
@@ -200,14 +198,6 @@ macro_rules! node {
                         @save $kind $field $type, [$($default)?], self, base, out, allow
                     );
                 )*
-            }
-
-            fn meta(&self) -> &$crate::config::Meta {
-                &self.meta
-            }
-
-            fn meta_mut(&mut self) -> &mut $crate::config::Meta {
-                &mut self.meta
             }
         }
     };
