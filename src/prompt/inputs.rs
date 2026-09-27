@@ -56,6 +56,10 @@ impl From<&InstructTemplate> for InstructValues {
 /// that nothing changing afterwards alters it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inputs {
+    /// The connection's provider.
+    pub provider: ProviderKey,
+    /// The connection's model, if it names one.
+    pub model: Option<String>,
     pub protocol: Protocol,
     /// The active samplers the provider takes, in schema order, each under the name the provider
     /// takes it with its value.
@@ -122,7 +126,10 @@ impl Inputs {
         let protocol = chat.protocol(config).ok_or(Error::NoProvider)?;
         let text = protocol == Protocol::TextCompletions;
         let context = chat.context_template(config)?;
+        let model = chat.setting(config, Kind::Connection, "model")?.value;
         Ok(Inputs {
+            provider,
+            model: model.as_str().map(str::to_owned),
             protocol,
             samplers: samplers(chat, config, provider, protocol)?,
             instruct: if text {

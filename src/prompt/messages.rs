@@ -2,6 +2,7 @@
 //! their row prefixes, consecutive system messages squashed as the context template sets, then
 //! post-processed as it sets.
 
+use super::text::RowUnit;
 use super::{Candidate, CandidateKind, Inputs, Role};
 use crate::config::PromptPostProcessing;
 
@@ -72,7 +73,22 @@ fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessa
     messages
 }
 
+/// The content of the candidate at `index` as a chat-completions message: a candidate a row
+/// renders as the row renders it, with its row prefix; any other its content.
+fn chat_completions_content(units: &[RowUnit], index: usize, item: &Candidate) -> String {
+    match units.iter().find(|unit| unit.index == index) {
+        Some(unit) if item.kind.is_context_row() => format!("{}{}", unit.prefix, unit.content),
+        _ => item.content.clone(),
+    }
+}
+
 impl Inputs {
+    /// The content of the candidate at `index` in `items` as a chat-completions message, before
+    /// squashing and post-processing.
+    pub fn render_chat_completions_item(&self, items: &[Candidate], index: usize) -> String {
+        chat_completions_content(&self.row_units(items), index, &items[index])
+    }
+
     /// `messages` post-processed as the frozen context template sets.
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         match self.prompt_post_processing {
@@ -101,12 +117,7 @@ impl Inputs {
         let mut messages: Vec<ChatMessage> = Vec::new();
         let mut previous_squashable = false;
         for (index, item) in selected.iter().enumerate() {
-            let content = match units.iter().find(|unit| unit.index == index) {
-                Some(unit) if item.kind.is_context_row() => {
-                    format!("{}{}", unit.prefix, unit.content)
-                }
-                _ => item.content.clone(),
-            };
+            let content = chat_completions_content(&units, index, item);
             let squash = self.squash_system_messages
                 && item.role == Role::System
                 && item.kind != CandidateKind::CharacterExampleMessages;

@@ -11,7 +11,8 @@ const SENTENCE_ENDS: [char; 4] = ['.', '!', '?', '…'];
 /// The characters that may close a sentence after its end.
 const SENTENCE_CLOSERS: [char; 8] = ['"', '\'', '’', '”', '*', ')', ']', '»'];
 
-pub(super) fn trim_whitespace(text: &str) -> &str {
+/// `text` without spaces, tabs, line feeds, carriage returns, or form feeds at either end.
+pub(crate) fn trim_whitespace(text: &str) -> &str {
     text.trim_matches(WHITESPACE)
 }
 
