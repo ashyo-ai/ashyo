@@ -16,10 +16,8 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
     "backend",
     "context",
-    "providers",
     "connection_presets",
     "sampler_globals",
-    "sampler_defaults",
     "sampler_presets",
     "context_templates",
     "instruct_templates",
@@ -68,22 +66,10 @@ fn unknown_keys(object: &Map<String, Value>, known: &[&str]) -> Map<String, Valu
         .collect()
 }
 
-fn singleton<T: Node + Default>(object: &Map<String, Value>, path: &str, key: &str) -> Result<T> {
-    match object.get(key) {
-        Some(value) => load_node(value, None, &field_path(path, key)),
-        None => Ok(T::default()),
-    }
-}
-
-/// An object field that is not itself a node: absent means empty.
-fn object<'a>(
-    root: &'a Map<String, Value>,
-    key: &str,
-    empty: &'a Map<String, Value>,
-) -> Result<&'a Map<String, Value>> {
+fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<T> {
     match root.get(key) {
-        Some(value) => as_object(value, &field_path("config", key)),
-        None => Ok(empty),
+        Some(value) => load_node(value, None, &format!("config.{key}")),
+        None => Ok(T::default()),
     }
 }
 
@@ -107,9 +93,7 @@ fn items<T: Item>(
             let base = builtins.iter().find(|builtin| Some(builtin.id()) == id);
             let item: T = load_node(element, base, &path)?;
             ids.add(item.id(), Some(field_path(&path, "id")));
-            if let Some(name) = item.name() {
-                names.add(name, Some(field_path(&path, "name")));
-            }
+            names.add(item.name(), Some(field_path(&path, "name")));
             items.push(item);
         }
     }
@@ -120,9 +104,7 @@ fn items<T: Item>(
             .any(|item| item.id() == builtin.id())
         {
             ids.add(builtin.id(), None);
-            if let Some(name) = builtin.name() {
-                names.add(name, None);
-            }
+            names.add(builtin.name(), None);
             items.push(builtin);
         }
     }
@@ -171,30 +153,13 @@ fn check_connection_preset(
     }
 }
 
-fn sampler_defaults(root: &Map<String, Value>, ids: &mut Unique) -> Result<SamplerDefaults> {
-    const PATH: &str = "config.sampler_defaults";
-    let empty = Map::new();
-    let object = object(root, "sampler_defaults", &empty)?;
-    let text_completions: TextCompletionsDefaults = singleton(object, PATH, "text_completions")?;
-    ids.add(
-        &text_completions.id,
-        Some(format!("{PATH}.text_completions.id")),
-    );
-    let chat_completions: ChatCompletionsDefaults = singleton(object, PATH, "chat_completions")?;
-    ids.add(
-        &chat_completions.id,
-        Some(format!("{PATH}.chat_completions.id")),
-    );
-    Ok(SamplerDefaults {
-        text_completions,
-        chat_completions,
-    })
-}
-
 fn sampler_presets(root: &Map<String, Value>, ids: &mut Unique) -> Result<SamplerPresets> {
     const PATH: &str = "config.sampler_presets";
     let empty = Map::new();
-    let object = object(root, "sampler_presets", &empty)?;
+    let object = match root.get("sampler_presets") {
+        Some(value) => as_object(value, PATH)?,
+        None => &empty,
+    };
     let text_completions = items(
         object.get("text_completions"),
         &field_path(PATH, "text_completions"),
@@ -247,17 +212,14 @@ impl Config {
             None => VERSION,
         };
         let mut ids = Unique::default();
-        let backend: Backend = singleton(root, "config", "backend")?;
+        let backend: Backend = singleton(root, "backend")?;
         ids.add(&backend.id, Some("config.backend.id".to_owned()));
-        let context: Context = singleton(root, "config", "context")?;
+        let context: Context = singleton(root, "context")?;
         ids.add(&context.id, Some("config.context.id".to_owned()));
-        let providers = items(
-            root.get("providers"),
-            "config.providers",
-            builtin::providers(),
-            &mut ids,
-            no_check,
-        )?;
+        let providers = builtin::providers();
+        for provider in &providers {
+            ids.add(&provider.id, None);
+        }
         let connection_presets = items(
             root.get("connection_presets"),
             "config.connection_presets",
@@ -265,12 +227,14 @@ impl Config {
             &mut ids,
             check_connection_preset(&providers),
         )?;
-        let sampler_globals: SamplerGlobals = singleton(root, "config", "sampler_globals")?;
+        let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
         ids.add(
             &sampler_globals.id,
             Some("config.sampler_globals.id".to_owned()),
         );
-        let sampler_defaults = sampler_defaults(root, &mut ids)?;
+        let sampler_defaults = SamplerDefaults::default();
+        ids.add(&sampler_defaults.text_completions.id, None);
+        ids.add(&sampler_defaults.chat_completions.id, None);
         let sampler_presets = sampler_presets(root, &mut ids)?;
         let context_templates = items(
             root.get("context_templates"),

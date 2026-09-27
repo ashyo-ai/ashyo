@@ -320,57 +320,20 @@ fn named_vectors_sort_case_insensitively_at_load() {
 }
 
 #[test]
-fn non_persistent_nodes_load_from_the_file_and_are_never_written() {
-    let config = load(json!({
-        "providers": [
-            {"id": KOBOLDCPP, "port": 5002},
-            {
-                "id": USER_ID,
-                "key": "koboldcpp",
-                "category": "self_hosted",
-                "address": "10.0.0.2",
-                "endpoints": [{"intent": "text_completions", "path": "generate"}]
-            }
-        ],
-        "sampler_defaults": {"text_completions": {"temperature": 0.5}},
-        "connection_presets": [kobold_preset(json!({"id": USER_ID_2, "provider": USER_ID}))]
-    }))
-    .unwrap();
-    let ids: Vec<&str> = config.providers.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, [KOBOLDCPP, USER_ID, OPENROUTER]);
-    let kobold = &config.providers[0];
-    assert_eq!(kobold.port, Some(5002));
-    assert_eq!(kobold.endpoints, builtin::providers()[0].endpoints);
-    assert_eq!(config.providers[1].endpoints[0].path, "generate");
+fn code_owned_nodes_are_never_written() {
+    let config = Config::default();
+    assert_eq!(config.providers, builtin::providers());
     assert_eq!(
         config
             .sampler_defaults
             .text_completions
             .samplers
             .temperature,
-        0.5
-    );
-    assert_eq!(
-        config.sampler_defaults.text_completions.samplers.top_p,
-        0.95
+        1.0
     );
     let saved = config.to_value();
     assert!(saved.get("providers").is_none());
     assert!(saved.get("sampler_defaults").is_none());
-    assert_eq!(saved["connection_presets"][0]["provider"], USER_ID);
-    assert_eq!(keys(&Config::default().to_value()), keys(&minimal()));
-
-    let (error, path) = error_path(json!({"providers": [{"id": KOBOLDCPP, "port": 0}]}));
-    assert!(matches!(error, Error::InvalidValue { .. }), "{error}");
-    assert_eq!(path, "config.providers[0].port");
-    let (error, path) = error_path(json!({"providers": [{"id": USER_ID, "key": "koboldcpp"}]}));
-    assert!(matches!(error, Error::MissingKey { .. }), "{error}");
-    assert_eq!(path, "config.providers[0].category");
-    let (error, path) = error_path(json!({
-        "sampler_defaults": {"chat_completions": {"id": builtin::DEFAULT_PERSONA_ID}}
-    }));
-    assert!(matches!(error, Error::DuplicateId { .. }), "{error}");
-    assert_eq!(path, "config.sampler_defaults.chat_completions.id");
 }
 
 #[test]

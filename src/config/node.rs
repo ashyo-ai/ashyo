@@ -102,10 +102,10 @@ pub(crate) fn save_node<T: Node>(node: &T, base: Option<&T>, allow: Allow<'_>) -
     Value::Object(out)
 }
 
-/// A vector element with identity, and a name if its schema has one.
+/// A vector element with identity and a name.
 pub(crate) trait Item: Node + Clone {
     fn id(&self) -> &str;
-    fn name(&self) -> Option<&str>;
+    fn name(&self) -> &str;
 }
 
 macro_rules! item {
@@ -116,8 +116,8 @@ macro_rules! item {
                     &self.id
                 }
 
-                fn name(&self) -> Option<&str> {
-                    Some(&self.name)
+                fn name(&self) -> &str {
+                    &self.name
                 }
             }
         )*
@@ -135,20 +135,9 @@ item!(
     super::schema::Character,
 );
 
-impl Item for super::schema::Provider {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn name(&self) -> Option<&str> {
-        None
-    }
-}
-
-/// Sort case-insensitively by name, keeping the relative order of equal names. Items without a
-/// name keep their order.
+/// Sort case-insensitively by name, keeping the relative order of equal names.
 pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
-    items.sort_by_cached_key(|item| item.name().map(str::to_lowercase));
+    items.sort_by_cached_key(|item| item.name().to_lowercase());
 }
 
 /// Defines a config node struct and its [`Node`] impl.

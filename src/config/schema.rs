@@ -109,9 +109,6 @@ pub enum StopSequence {
 
 serde_scalar!(
     Protocol,
-    EndpointIntent,
-    ProviderKey,
-    ProviderCategory,
     IncludeNames,
     ContextSection,
     PromptPostProcessing,
@@ -140,25 +137,23 @@ node! {
     }
 }
 
-node! {
-    /// One endpoint of a provider.
-    pub struct ProviderEndpoint {
-        scalar intent: EndpointIntent;
-        scalar path: String;
-    }
+/// One endpoint of a provider.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderEndpoint {
+    pub intent: EndpointIntent,
+    pub path: String,
 }
 
-node! {
-    /// A provider. Never written.
-    pub struct Provider {
-        scalar id: String => v::valid_uuid;
-        scalar key: ProviderKey;
-        scalar category: ProviderCategory;
-        scalar address: String;
-        scalar port: Option<i64> = None => v::port_or_null;
-        scalar ssl: bool = false;
-        vec endpoints: Vec<ProviderEndpoint> = Vec::new();
-    }
+/// A shipped provider. Code-owned: never in the config file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Provider {
+    pub id: String,
+    pub key: ProviderKey,
+    pub category: ProviderCategory,
+    pub address: String,
+    pub port: Option<i64>,
+    pub ssl: bool,
+    pub endpoints: Vec<ProviderEndpoint>,
 }
 
 node! {
@@ -295,7 +290,7 @@ node_default!(
     ChatCompletionsDefaults,
 );
 
-/// The sampler defaults per protocol. Never written.
+/// The sampler defaults per protocol. Code-owned: never in the config file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SamplerDefaults {
     pub text_completions: TextCompletionsDefaults,

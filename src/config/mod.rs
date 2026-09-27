@@ -24,7 +24,8 @@ pub use schema::*;
 /// The only valid config version until a release is published.
 pub const VERSION: i64 = 0;
 
-/// The whole config. `providers` and `sampler_defaults` are never written.
+/// The whole config. `providers` and `sampler_defaults` are code-owned: populated from
+/// [`builtin`] and never in the config file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub version: i64,
