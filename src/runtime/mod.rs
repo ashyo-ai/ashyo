@@ -7,12 +7,13 @@
 mod catalog;
 mod error;
 mod tasks;
+mod transport;
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -24,6 +25,7 @@ use crate::tokenizer::{self, Vocabularies, Vocabulary};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
+pub use transport::{Claim, Gate, Response};
 
 /// How long the main loop sleeps after each pass over the tasks.
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
@@ -61,13 +63,31 @@ struct Shared {
     catalog: Catalog,
     /// The chats open in memory, keyed by id.
     registered_chats: HashMap<String, Chat>,
+    endpoints: transport::Endpoints,
+}
+
+/// The runtime's lock, shared with the endpoint supervisors.
+struct State {
+    shared: Mutex<Shared>,
+    /// Signaled whenever an endpoint changes, waking the gates waiting on it.
+    endpoint_changed: Condvar,
+}
+
+impl State {
+    /// The lock over the shared parts. A task that panicked while holding it left nothing half
+    /// done that a later holder must avoid, so poisoning is ignored.
+    fn lock(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// A prepared runtime.
 pub struct Runtime {
     paths: Paths,
     running: AtomicBool,
-    shared: Mutex<Shared>,
+    state: Arc<State>,
+    /// The HTTP client every transport call goes through.
+    agent: ureq::Agent,
     vocabularies: Vocabularies,
 }
 
@@ -97,9 +117,9 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    /// Create the config, data, chats, and tokenizers directories, load the config, and catalog
-    /// every chat. The returned runtime is running, though no loop runs until [`Runtime::run`] is
-    /// called.
+    /// Create the config, data, chats, and tokenizers directories, load the config, catalog every
+    /// chat, and prepare the transport with no endpoints. The returned runtime is running, though
+    /// no loop runs until [`Runtime::run`] is called.
     pub fn prepare(paths: Paths) -> Result<Runtime> {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
@@ -115,11 +135,16 @@ impl Runtime {
         Ok(Runtime {
             paths,
             running: AtomicBool::new(true),
-            shared: Mutex::new(Shared {
-                config,
-                catalog,
-                registered_chats: HashMap::new(),
+            state: Arc::new(State {
+                shared: Mutex::new(Shared {
+                    config,
+                    catalog,
+                    registered_chats: HashMap::new(),
+                    endpoints: transport::Endpoints::default(),
+                }),
+                endpoint_changed: Condvar::new(),
             }),
+            agent: crate::transport::agent(),
             vocabularies,
         })
     }
@@ -136,8 +161,12 @@ impl Runtime {
         }
     }
 
-    /// Stop the loop, which exits at its next check. Returns whether the runtime was running.
+    /// Stop the loop, which exits at its next check, and tear the transport down: every endpoint
+    /// is retired, its supervisor ending after any probe it is running. Returns whether the
+    /// runtime was running.
     pub fn stop(&self) -> bool {
+        self.lock().endpoints.clear();
+        self.state.endpoint_changed.notify_all();
         self.running.swap(false, Ordering::SeqCst)
     }
 
@@ -420,9 +449,13 @@ impl Runtime {
         Ok(())
     }
 
-    /// The lock over the shared parts. A task that panicked while holding it left nothing half
-    /// done that a later holder must avoid, so poisoning is ignored.
+    /// The lock over the shared parts; see [`State::lock`].
     fn lock(&self) -> MutexGuard<'_, Shared> {
-        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+        self.state.lock()
+    }
+
+    /// The state, for a thread that must not keep the runtime alive.
+    fn weak_state(&self) -> Weak<State> {
+        Arc::downgrade(&self.state)
     }
 }
