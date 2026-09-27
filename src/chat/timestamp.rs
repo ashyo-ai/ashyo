@@ -8,6 +8,11 @@ use serde::{Serialize, Serializer};
 pub struct Timestamp(pub jiff::Timestamp);
 
 impl Timestamp {
+    /// The current instant.
+    pub fn now() -> Timestamp {
+        Timestamp(jiff::Timestamp::now())
+    }
+
     /// Parse the written form. Any other spelling, even of a valid RFC 3339 instant, is rejected
     /// so that every timestamp read writes back byte for byte.
     pub(crate) fn parse(text: &str) -> Option<Timestamp> {

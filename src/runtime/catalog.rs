@@ -103,7 +103,7 @@ pub(super) fn save_chat(
     catalog: &mut Catalog,
     bundle: &mut Bundle,
 ) -> Result<()> {
-    bundle.meta.time_saved = Some(Timestamp(jiff::Timestamp::now()));
+    bundle.meta.time_saved = Some(Timestamp::now());
     bundle.write(&chats_dir.join(&bundle.meta.id))?;
     catalog_chat(chats_dir, catalog, &bundle.meta.id)
 }

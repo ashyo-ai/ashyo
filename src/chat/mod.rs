@@ -1,14 +1,17 @@
-//! The chat bundle: a directory holding one chat in three files, their typed model, and reading
-//! and writing them.
+//! Chats: the [`Chat`] domain object with its turns and messages, and the bundle, a directory
+//! holding one chat in three files, with their typed model and reading and writing them.
 //!
 //! A bundle lives at `<chats dir>/<chat id>/` and holds `meta.json` (the catalog summary,
 //! compact on one line), `state.json` (the chat's config selections, pretty-printed), and
 //! `messages.jsonl` (one compact line per turn). A directory without `meta.json` is not a chat.
 //! Every field is always written, nulls included. References to config items are by name.
 
+mod container;
+mod domain;
 mod error;
 mod read;
 mod timestamp;
+mod turn;
 mod write;
 
 use std::env;
@@ -17,6 +20,7 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+pub use domain::Chat;
 pub use error::{Error, Result};
 pub use read::{parse_messages, parse_meta, parse_state};
 pub use timestamp::Timestamp;

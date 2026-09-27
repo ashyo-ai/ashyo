@@ -2,6 +2,17 @@
 
 use super::schema::*;
 
+/// The name of the shipped context template a chat selects by default.
+pub const DEFAULT_CONTEXT_TEMPLATE: &str = "Default";
+/// The name of the shipped instruct template a chat selects by default.
+pub const DEFAULT_INSTRUCT_TEMPLATE: &str = "Raw role labels";
+/// The name of the shipped system prompt a chat selects by default.
+pub const DEFAULT_SYSTEM_PROMPT: &str = "Default";
+/// The name of the shipped persona a chat selects by default.
+pub const DEFAULT_PERSONA: &str = "User";
+/// The name of the shipped character a chat selects by default.
+pub const DEFAULT_CHARACTER: &str = "Assistant";
+
 const FILLER: &str =
     "Let's get started. Please respond based on the information and instructions provided above.";
 
@@ -69,7 +80,7 @@ fn row(section: ContextSection) -> ContextRow {
 pub fn context_templates() -> Vec<ContextTemplate> {
     use ContextSection::*;
     vec![ContextTemplate {
-        name: s("Default"),
+        name: s(DEFAULT_CONTEXT_TEMPLATE),
         example_separator: String::new(),
         chat_start: String::new(),
         separators_as_stop_strings: false,
@@ -131,7 +142,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             assistant_suffix: s("\n\n"),
             system_prefix: s("System:\n"),
             system_suffix: s("\n\n"),
-            ..instruct("Raw role labels")
+            ..instruct(DEFAULT_INSTRUCT_TEMPLATE)
         },
         InstructTemplate {
             wrap_sequences_with_newlines: true,
@@ -302,7 +313,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
 /// The shipped system prompts, in schema order.
 pub fn system_prompts() -> Vec<SystemPrompt> {
     vec![SystemPrompt {
-        name: s("Default"),
+        name: s(DEFAULT_SYSTEM_PROMPT),
         content: String::new(),
     }]
 }
@@ -310,7 +321,7 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
 /// The shipped personas, in schema order.
 pub fn personas() -> Vec<Persona> {
     vec![Persona {
-        name: s("User"),
+        name: s(DEFAULT_PERSONA),
         description: s("A curious human."),
     }]
 }
@@ -318,7 +329,7 @@ pub fn personas() -> Vec<Persona> {
 /// The shipped characters, in schema order.
 pub fn characters() -> Vec<Character> {
     vec![Character {
-        name: s("Assistant"),
+        name: s(DEFAULT_CHARACTER),
         description: s(
             "The assistant gives helpful, detailed, and polite answers to the human's questions.",
         ),

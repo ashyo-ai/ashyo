@@ -1,10 +1,10 @@
-//! Chat bundle read and write errors.
+//! Chat bundle read and write errors, and the errors of the chat operations.
 
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
-/// An error raised while reading or writing a chat bundle.
+/// An error raised while reading or writing a chat bundle, or by a chat operation.
 ///
 /// Every validation variant carries the offending field path rooted at its file, such as
 /// `meta.name`, `state.samplers.chat_completions.preset`, or `messages[2].alternates[0].content`,
@@ -31,6 +31,16 @@ pub enum Error {
     MissingKey { path: String },
     /// A key the file's shape does not have at that position.
     UnknownKey { path: String },
+    /// No turn of the chat has the id.
+    TurnNotFound,
+    /// No message of the chat has the id.
+    MessageNotFound,
+    /// A turn was moved to an index outside the chat's turns.
+    InvalidTurnIndex,
+    /// A chat was renamed to a name that is blank once its whitespace is collapsed.
+    NameRequired,
+    /// Reasoning was edited on a message that is not generated.
+    NotGenerated,
 }
 
 impl Error {
@@ -44,7 +54,12 @@ impl Error {
             | Error::NotAChat { .. }
             | Error::MissingFile { .. }
             | Error::NoDataDir
-            | Error::Parse { .. } => None,
+            | Error::Parse { .. }
+            | Error::TurnNotFound
+            | Error::MessageNotFound
+            | Error::InvalidTurnIndex
+            | Error::NameRequired
+            | Error::NotGenerated => None,
         }
     }
 }
@@ -60,6 +75,11 @@ impl fmt::Display for Error {
             Error::InvalidValue { path } => write!(f, "invalid value for chat field at {path}"),
             Error::MissingKey { path } => write!(f, "missing required chat key at {path}"),
             Error::UnknownKey { path } => write!(f, "unknown chat key at {path}"),
+            Error::TurnNotFound => write!(f, "Turn not found."),
+            Error::MessageNotFound => write!(f, "Message not found."),
+            Error::InvalidTurnIndex => write!(f, "Invalid turn index."),
+            Error::NameRequired => write!(f, "Chat name is required."),
+            Error::NotGenerated => write!(f, "Message is not generated."),
         }
     }
 }
