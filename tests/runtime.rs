@@ -24,7 +24,6 @@ fn scratch(name: &str) -> Paths {
     Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
-        tokenizers_dir: root.join("data").join("ashyo").join("tokenizers"),
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     }
 }
@@ -126,7 +125,6 @@ fn prepare_creates_the_directories_and_loads_defaults() {
     assert!(paths.config_file.parent().unwrap().is_dir());
     assert!(paths.chats_dir.parent().unwrap().is_dir());
     assert!(paths.chats_dir.is_dir());
-    assert!(paths.tokenizers_dir.is_dir());
     assert!(!paths.config_file.exists());
     assert_eq!(runtime.config(), Config::default());
     assert!(runtime.catalog().is_empty());

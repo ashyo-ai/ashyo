@@ -51,21 +51,17 @@ pub struct Paths {
     pub config_file: PathBuf,
     /// The chats directory; its parent is the data directory.
     pub chats_dir: PathBuf,
-    /// The tokenizers directory, whose vocabularies override the shipped ones of the same name.
-    pub tokenizers_dir: PathBuf,
     /// The shipped vocabularies.
     pub shipped_tokenizers_dir: PathBuf,
 }
 
 impl Paths {
-    /// The XDG locations: [`config::default_path`], [`chat::default_chats_dir`], and
-    /// `tokenizers` beside it in the data directory; and [`tokenizer::shipped_tokenizers_dir`].
+    /// The XDG locations, [`config::default_path`] and [`chat::default_chats_dir`], and
+    /// [`tokenizer::shipped_tokenizers_dir`].
     pub fn from_env() -> Result<Paths> {
-        let chats_dir = chat::default_chats_dir()?;
         Ok(Paths {
             config_file: config::default_path()?,
-            tokenizers_dir: chats_dir.with_file_name("tokenizers"),
-            chats_dir,
+            chats_dir: chat::default_chats_dir()?,
             shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
         })
     }
@@ -162,21 +158,17 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    /// Create the config, data, chats, and tokenizers directories, load the config, catalog every
+    /// Create the config, data, and chats directories, load the config, catalog every
     /// chat, and prepare the transport with no endpoints. The returned runtime is running, though
     /// no loop runs until [`Runtime::run`] is called.
     pub fn prepare(paths: Paths) -> Result<Runtime> {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
         create_dir(&paths.chats_dir)?;
-        create_dir(&paths.tokenizers_dir)?;
         let config = Config::load(&paths.config_file)?;
         let mut catalog = Catalog::new();
         catalog::catalog_chats(&paths.chats_dir, &mut catalog)?;
-        let vocabularies = Vocabularies::new(
-            paths.tokenizers_dir.clone(),
-            paths.shipped_tokenizers_dir.clone(),
-        );
+        let vocabularies = Vocabularies::new(paths.shipped_tokenizers_dir.clone());
         Ok(Runtime {
             paths,
             running: AtomicBool::new(true),
@@ -224,8 +216,8 @@ impl Runtime {
         self.lock().config.clone()
     }
 
-    /// The vocabulary `name`, from the tokenizers directory, else the shipped set; loaded on
-    /// first request, and cached, a rejection included.
+    /// The shipped vocabulary `name`, loaded on first request, and cached, a rejection
+    /// included.
     pub fn vocabulary(&self, name: &str) -> tokenizer::Result<Arc<Vocabulary>> {
         self.vocabularies.get(name)
     }

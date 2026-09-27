@@ -9,16 +9,14 @@ use super::{Result, Vocabulary, resolve_tokenizer_file};
 /// vocabulary is read at most once.
 #[derive(Debug)]
 pub struct Vocabularies {
-    dir: PathBuf,
     shipped_dir: PathBuf,
     cache: Mutex<HashMap<String, Result<Arc<Vocabulary>>>>,
 }
 
 impl Vocabularies {
-    /// Vocabularies resolved from `dir`, then from `shipped_dir`.
-    pub fn new(dir: PathBuf, shipped_dir: PathBuf) -> Vocabularies {
+    /// Vocabularies resolved from the shipped vocabularies at `shipped_dir`.
+    pub fn new(shipped_dir: PathBuf) -> Vocabularies {
         Vocabularies {
-            dir,
             shipped_dir,
             cache: Mutex::new(HashMap::new()),
         }
@@ -31,7 +29,7 @@ impl Vocabularies {
         cache
             .entry(name.to_owned())
             .or_insert_with(|| {
-                let file = resolve_tokenizer_file(&self.dir, &self.shipped_dir, name);
+                let file = resolve_tokenizer_file(&self.shipped_dir, name);
                 Vocabulary::load(name, file.as_deref()).map(Arc::new)
             })
             .clone()

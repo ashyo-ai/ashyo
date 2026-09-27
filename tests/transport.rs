@@ -22,7 +22,6 @@ fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
     let paths = Paths {
         config_file: root.join("config").join("ashyo.json"),
         chats_dir: root.join("data").join("chats"),
-        tokenizers_dir: root.join("data").join("tokenizers"),
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     };
     if let Some(seconds) = read_timeout {

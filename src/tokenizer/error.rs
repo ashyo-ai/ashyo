@@ -5,8 +5,7 @@ use std::fmt;
 /// An error raised while loading a vocabulary or encoding with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// The vocabulary is unusable: its file is missing or unreadable, or it declares something
-    /// that would miscount.
+    /// The vocabulary is unusable: its file is missing, unreadable, or refused by the crate.
     Rejected { vocabulary: String, reason: String },
     /// The vocabulary failed to encode a text.
     Encode { vocabulary: String, reason: String },

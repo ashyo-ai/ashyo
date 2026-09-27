@@ -88,7 +88,7 @@ fn freeze(
     let inputs = Inputs::freeze(chat, config).unwrap();
     let mut snapshot =
         Snapshot::new(chat, config, inputs, None, request_type, skipped_turn).unwrap();
-    let vocabularies = Vocabularies::new(shipped_tokenizers_dir(), shipped_tokenizers_dir());
+    let vocabularies = Vocabularies::new(shipped_tokenizers_dir());
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
@@ -616,7 +616,7 @@ fn record_writes_the_budget_and_evictions() {
         None,
     )
     .unwrap();
-    let vocabularies = Vocabularies::new(shipped_tokenizers_dir(), shipped_tokenizers_dir());
+    let vocabularies = Vocabularies::new(shipped_tokenizers_dir());
     let estimator = Estimator {
         provider: &NoCounts,
         vocabularies: &vocabularies,
@@ -1084,7 +1084,7 @@ impl ProviderCounts for Counts {
 }
 
 fn vocabularies() -> Vocabularies {
-    Vocabularies::new(shipped_tokenizers_dir(), shipped_tokenizers_dir())
+    Vocabularies::new(shipped_tokenizers_dir())
 }
 
 /// A snapshot of `chat` under `budget` frozen, estimated through the shipped vocabularies, and

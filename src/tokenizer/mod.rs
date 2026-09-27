@@ -23,11 +23,8 @@ pub fn shipped_tokenizers_dir() -> PathBuf {
         .join("tokenizers")
 }
 
-/// The file of the vocabulary `name`: `<dir>/<name>.json` if it exists, else
+/// The file of the vocabulary `name` in the shipped vocabularies at `shipped_dir`:
 /// `<shipped_dir>/<name>.json` if it exists, else none.
-pub fn resolve_tokenizer_file(dir: &Path, shipped_dir: &Path, name: &str) -> Option<PathBuf> {
-    let file = format!("{name}.json");
-    [dir.join(&file), shipped_dir.join(&file)]
-        .into_iter()
-        .find(|path| path.is_file())
+pub fn resolve_tokenizer_file(shipped_dir: &Path, name: &str) -> Option<PathBuf> {
+    Some(shipped_dir.join(format!("{name}.json"))).filter(|path| path.is_file())
 }

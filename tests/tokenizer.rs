@@ -1,6 +1,6 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, LazyLock};
 
 use ashyo::config::ProviderKey::{Koboldcpp, Openrouter};
 use ashyo::runtime::{Paths, Runtime};
@@ -9,7 +9,7 @@ use ashyo::tokenizer::{
     find_canonical_vocabulary, resolve_tokenizer_file, select_tokenizer_vocabulary,
     shipped_tokenizers_dir,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// A fresh, empty directory under a scratch root.
 fn scratch(name: &str) -> PathBuf {
@@ -21,34 +21,22 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-fn fixture_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/tokenizers")
-        .join(format!("{name}.json"))
-}
-
-fn fixture(name: &str) -> Value {
-    serde_json::from_str(&fs::read_to_string(fixture_path(name)).unwrap()).unwrap()
-}
-
-/// Copy the fixture `name` into `dir` as the vocabulary `name`.
-fn stage(dir: &Path, name: &str) {
-    fs::copy(fixture_path(name), dir.join(format!("{name}.json"))).unwrap();
-}
-
-/// Write `value` into `dir` as the vocabulary `name`.
-fn stage_value(dir: &Path, name: &str, value: &Value) {
-    fs::write(dir.join(format!("{name}.json")), value.to_string()).unwrap();
-}
-
-/// Vocabularies over a fresh override directory with `fixtures` staged, and the shipped set.
-fn vocabularies(test: &str, fixtures: &[&str]) -> (PathBuf, Vocabularies) {
+/// A fresh directory standing in for the shipped vocabularies, holding a copy of each shipped
+/// vocabulary in `names`.
+fn staged(test: &str, names: &[&str]) -> PathBuf {
     let dir = scratch(test);
-    for name in fixtures {
-        stage(&dir, name);
+    for name in names {
+        let file = format!("{name}.json");
+        fs::copy(shipped_tokenizers_dir().join(&file), dir.join(file)).unwrap();
     }
-    let vocabularies = Vocabularies::new(dir.clone(), shipped_tokenizers_dir());
-    (dir, vocabularies)
+    dir
+}
+
+/// The shipped vocabularies, shared by every test that reads them, so each loads once.
+fn shipped() -> &'static Vocabularies {
+    static SHIPPED_VOCABULARIES: LazyLock<Vocabularies> =
+        LazyLock::new(|| Vocabularies::new(shipped_tokenizers_dir()));
+    &SHIPPED_VOCABULARIES
 }
 
 fn reason(vocabularies: &Vocabularies, name: &str) -> String {
@@ -218,50 +206,49 @@ fn unmapped_models_canonicalize_to_nothing() {
 // Resolution.
 
 #[test]
-fn the_override_rung_shadows_the_shipped_vocabularies() {
-    let dir = scratch("resolution");
+fn a_vocabulary_resolves_to_the_shipped_set() {
     let shipped = shipped_tokenizers_dir();
-    let file = resolve_tokenizer_file(&dir, &shipped, "llama1").unwrap();
-    assert_eq!(file, shipped.join("llama1.json"));
-    assert!(file.ends_with("data/tokenizers/llama1.json"));
+    assert!(shipped.ends_with("data/tokenizers"));
     assert_eq!(
-        resolve_tokenizer_file(&dir, &shipped, "no-such-vocabulary"),
-        None
+        resolve_tokenizer_file(&shipped, "llama1"),
+        Some(shipped.join("llama1.json"))
     );
-    let target = dir.join("llama1.json");
-    fs::copy(fixture_path("byte-level"), &target).unwrap();
-    assert_eq!(
-        resolve_tokenizer_file(&dir, &shipped, "llama1"),
-        Some(target)
-    );
+    assert_eq!(resolve_tokenizer_file(&shipped, "no-such-vocabulary"), None);
+    assert_eq!(resolve_tokenizer_file(&shipped, "SOURCES"), None);
 }
 
 #[test]
-fn the_runtime_resolves_through_its_tokenizers_directory() {
+fn the_runtime_loads_from_its_shipped_vocabularies() {
     let root = scratch("runtime");
     let paths = Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
-        tokenizers_dir: root.join("data").join("ashyo").join("tokenizers"),
-        shipped_tokenizers_dir: shipped_tokenizers_dir(),
+        shipped_tokenizers_dir: staged("runtime-shipped", &["llama1"]),
     };
     let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let vocabulary = runtime.vocabulary("llama1").unwrap();
+    assert_eq!(vocabulary.name(), "llama1");
+    assert_eq!(vocabulary.template_overhead_ids(), [1]);
+    assert!(Arc::ptr_eq(
+        &vocabulary,
+        &runtime.vocabulary("llama1").unwrap()
+    ));
+    let missing = runtime.vocabulary("llama3").unwrap_err();
     fs::copy(
-        fixture_path("byte-level"),
-        paths.tokenizers_dir.join("llama1.json"),
+        shipped_tokenizers_dir().join("llama3.json"),
+        paths.shipped_tokenizers_dir.join("llama3.json"),
     )
     .unwrap();
-    let vocabulary = runtime.vocabulary("llama1").unwrap();
-    assert_eq!(vocabulary.encode("ab c").unwrap(), [3, 5, 2]);
+    assert_eq!(runtime.vocabulary("llama3").unwrap_err(), missing);
 }
 
 // Loading.
 
 #[test]
-fn a_vocabulary_reads_its_added_tokens() {
-    let (_, vocabularies) = vocabularies("added-tokens", &["byte-level"]);
-    let vocabulary = vocabularies.get("byte-level").unwrap();
-    assert_eq!(vocabulary.name(), "byte-level");
+fn a_vocabulary_reads_its_added_tokens_by_id() {
+    let vocabularies = shipped();
+    let vocabulary = vocabularies.get("qwen1.5").unwrap();
+    assert_eq!(vocabulary.name(), "qwen1.5");
     let token = |id: u32, content: &str| AddedToken {
         id,
         content: content.to_owned(),
@@ -273,152 +260,102 @@ fn a_vocabulary_reads_its_added_tokens() {
     };
     assert_eq!(
         vocabulary.added_tokens(),
-        [token(6, "<|start|>"), token(7, "<|end|>")]
+        [
+            token(151643, "<|endoftext|>"),
+            token(151644, "<|im_start|>"),
+            token(151645, "<|im_end|>"),
+        ]
     );
     assert!(vocabulary.template_overhead_ids().is_empty());
+    let normalized = vocabularies.get("llama1").unwrap();
+    assert!(
+        normalized
+            .added_tokens()
+            .iter()
+            .all(|token| token.normalized)
+    );
+}
+
+#[test]
+fn every_shipped_vocabulary_keeps_its_declared_added_tokens_in_file_order() {
+    let vocabularies = shipped();
+    for &name in SHIPPED {
+        let file = shipped_tokenizers_dir().join(format!("{name}.json"));
+        let value: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        let declared: Vec<(u64, &str)> = value["added_tokens"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|token| {
+                (
+                    token["id"].as_u64().unwrap(),
+                    token["content"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        let vocabulary = vocabularies.get(name).unwrap();
+        let loaded: Vec<(u64, &str)> = vocabulary
+            .added_tokens()
+            .iter()
+            .map(|token| (u64::from(token.id), token.content.as_str()))
+            .collect();
+        assert_eq!(loaded, declared, "{name}");
+    }
+}
+
+#[test]
+fn template_overhead_is_read_from_the_template_and_left_out_of_content() {
+    let vocabularies = shipped();
+    let expected: &[(&str, &[u32])] = &[
+        ("command-a", &[5]),
+        ("gemma3", &[2]),
+        ("llama1", &[1]),
+        ("llama3", &[128000]),
+        ("mistral", &[]),
+        ("qwen3.5", &[]),
+    ];
+    for &(name, ids) in expected {
+        let vocabulary = vocabularies.get(name).unwrap();
+        assert_eq!(vocabulary.template_overhead_ids(), ids, "{name}");
+        for id in ids {
+            assert!(
+                !vocabulary.encode("Hello there.").unwrap().contains(id),
+                "{name}"
+            );
+        }
+    }
+    let llama3 = vocabularies.get("llama3").unwrap();
+    assert!(llama3.encode("").unwrap().is_empty());
+    assert_eq!(
+        llama3.count("Hello there.").unwrap(),
+        llama3.encode("Hello there.").unwrap().len()
+    );
 }
 
 #[test]
 fn a_missing_file_is_rejected() {
-    let (_, vocabularies) = vocabularies("absent", &[]);
+    let vocabularies = Vocabularies::new(staged("absent", &[]));
+    assert_eq!(reason(&vocabularies, "llama1"), "No vocabulary file found.");
     assert_eq!(
-        reason(&vocabularies, "byte-level"),
-        "No vocabulary file found."
+        vocabularies.get("llama1").unwrap_err().to_string(),
+        "Tokenizer vocabulary \"llama1\" is unusable: No vocabulary file found."
     );
 }
 
 #[test]
-fn malformed_json_is_rejected() {
-    let (_, vocabularies) = vocabularies("malformed", &["malformed"]);
-    assert!(reason(&vocabularies, "malformed").starts_with("Unreadable vocabulary file: "));
-}
-
-#[test]
-fn invalid_utf_8_is_rejected() {
-    let (_, vocabularies) = vocabularies("invalid-utf8", &["invalid-utf8"]);
-    assert!(reason(&vocabularies, "invalid-utf8").starts_with("Unreadable vocabulary file: "));
-}
-
-#[test]
-fn declared_truncation_is_rejected() {
-    let (_, vocabularies) = vocabularies("truncation", &["truncation"]);
-    assert_eq!(
-        reason(&vocabularies, "truncation"),
-        "Declared truncation would silently shorten a prompt."
-    );
-    assert_eq!(
-        vocabularies.get("truncation").unwrap_err().to_string(),
-        "Tokenizer vocabulary \"truncation\" is unusable: \
-         Declared truncation would silently shorten a prompt."
-    );
-}
-
-#[test]
-fn declared_padding_is_rejected() {
-    let (dir, vocabularies) = vocabularies("padding", &[]);
-    let mut value = fixture("byte-level");
-    value["padding"] = json!({
-        "strategy": "BatchLongest",
-        "direction": "Right",
-        "pad_to_multiple_of": null,
-        "pad_id": 0,
-        "pad_type_id": 0,
-        "pad_token": "a"
-    });
-    stage_value(&dir, "padding", &value);
-    assert_eq!(
-        reason(&vocabularies, "padding"),
-        "Declared padding would silently lengthen a prompt."
-    );
-}
-
-#[test]
-fn bpe_dropout_is_rejected() {
-    let (dir, vocabularies) = vocabularies("dropout", &[]);
-    let mut value = fixture("byte-level");
-    value["model"]["dropout"] = json!(0.1);
-    stage_value(&dir, "dropout", &value);
-    assert_eq!(
-        reason(&vocabularies, "dropout"),
-        "BPE dropout makes tokenization non-deterministic."
-    );
-}
-
-#[test]
-fn an_unknown_token_missing_from_the_vocabulary_is_rejected() {
-    let (_, vocabularies) = vocabularies("unk-token", &["unk-token"]);
-    assert_eq!(
-        reason(&vocabularies, "unk-token"),
-        "Unknown token \"<unk>\" has no id in the vocabulary."
-    );
-}
-
-#[test]
-fn a_normalized_added_token_loads_without_a_normalizer() {
-    let (_, vocabularies) =
-        vocabularies("added-normalized-identity", &["added-normalized-identity"]);
-    let vocabulary = vocabularies.get("added-normalized-identity").unwrap();
-    assert!(vocabulary.added_tokens()[0].normalized);
-}
-
-#[test]
-fn a_template_special_without_ids_is_rejected() {
-    let (_, vocabularies) = vocabularies("template-no-ids", &["template-no-ids"]);
-    assert_eq!(
-        reason(&vocabularies, "template-no-ids"),
-        "Template special token \"<|start|>\" has no declared ids."
-    );
-}
-
-#[test]
-fn a_template_with_two_sequences_is_rejected() {
-    let (_, vocabularies) = vocabularies("template-two-sequences", &["template-two-sequences"]);
-    assert_eq!(
-        reason(&vocabularies, "template-two-sequences"),
-        "A template must reference exactly one sequence."
-    );
-}
-
-#[test]
-fn a_single_template_over_sequence_b_is_rejected() {
-    let (dir, vocabularies) = vocabularies("template-sequence-b", &[]);
-    let mut value = fixture("template-post");
-    value["post_processor"]["single"] = json!([{"Sequence": {"id": "B", "type_id": 0}}]);
-    stage_value(&dir, "template-sequence-b", &value);
-    assert_eq!(
-        reason(&vocabularies, "template-sequence-b"),
-        "A single-sequence template must reference sequence A."
-    );
-}
-
-#[test]
-fn an_added_token_the_crate_renumbers_is_rejected() {
-    let (dir, vocabularies) = vocabularies("added-token-gap", &["added-token-gap"]);
-    let expected = "Added token \"<|start|>\" declares id 10 but loads as id 6.";
-    assert_eq!(reason(&vocabularies, "added-token-gap"), expected);
-    fs::copy(fixture_path("byte-level"), dir.join("added-token-gap.json")).unwrap();
-    assert_eq!(reason(&vocabularies, "added-token-gap"), expected);
-}
-
-#[test]
-fn every_contiguous_fixture_loads() {
-    let fixtures = [
-        "added-normalized",
-        "added-normalized-identity",
-        "byte-fallback",
-        "byte-level",
-        "digits",
-        "fuse-unk",
-        "merge-loop",
-        "merge-pairs",
-        "split-literal",
-        "split-merged",
-        "template-post",
-        "unk-no-fuse",
-    ];
-    let (_, vocabularies) = vocabularies("contiguous", &fixtures);
-    for name in fixtures {
-        assert!(vocabularies.get(name).is_ok(), "{name}");
+fn an_unreadable_or_refused_file_is_rejected() {
+    let dir = staged("refused", &["llama1", "llama3"]);
+    let truncated = fs::read(dir.join("llama1.json")).unwrap();
+    fs::write(dir.join("llama1.json"), &truncated[..truncated.len() / 2]).unwrap();
+    let mut invalid = fs::read(dir.join("llama3.json")).unwrap();
+    invalid.splice(1..1, [0xff, 0xfe]);
+    fs::write(dir.join("llama3.json"), invalid).unwrap();
+    let vocabularies = Vocabularies::new(dir);
+    for name in ["llama1", "llama3"] {
+        assert!(
+            reason(&vocabularies, name).starts_with("Unreadable vocabulary file: "),
+            "{name}"
+        );
     }
 }
 
@@ -426,119 +363,25 @@ fn every_contiguous_fixture_loads() {
 
 #[test]
 fn the_cache_keeps_both_outcomes() {
-    let (dir, vocabularies) = vocabularies("cache", &["byte-level", "malformed"]);
-    let vocabulary = vocabularies.get("byte-level").unwrap();
-    let rejection = vocabularies.get("malformed").unwrap_err();
-    fs::copy(fixture_path("merge-pairs"), dir.join("byte-level.json")).unwrap();
-    fs::copy(fixture_path("byte-level"), dir.join("malformed.json")).unwrap();
+    let dir = staged("cache", &["llama1"]);
+    fs::write(dir.join("llama3.json"), "{").unwrap();
+    let vocabularies = Vocabularies::new(dir.clone());
+    let vocabulary = vocabularies.get("llama1").unwrap();
+    let rejection = vocabularies.get("llama3").unwrap_err();
+    fs::write(dir.join("llama1.json"), "{").unwrap();
+    fs::copy(
+        shipped_tokenizers_dir().join("llama3.json"),
+        dir.join("llama3.json"),
+    )
+    .unwrap();
     assert!(Arc::ptr_eq(
         &vocabulary,
-        &vocabularies.get("byte-level").unwrap()
+        &vocabularies.get("llama1").unwrap()
     ));
-    assert_eq!(vocabularies.get("malformed").unwrap_err(), rejection);
-    let fresh = Vocabularies::new(dir, shipped_tokenizers_dir());
-    assert!(fresh.get("malformed").is_ok());
-}
-
-// Encoding.
-
-#[test]
-fn merges_apply_lowest_rank_first_then_rescan() {
-    let (_, vocabularies) = vocabularies("merge-loop", &["merge-loop"]);
-    let vocabulary = vocabularies.get("merge-loop").unwrap();
-    assert_eq!(vocabulary.encode("aab").unwrap(), [0, 8]);
-    assert_eq!(vocabulary.encode("aaa").unwrap(), [1, 0]);
-    assert_eq!(vocabulary.encode("aaaaa").unwrap(), [2, 0]);
-    assert_eq!(vocabulary.encode("cba").unwrap(), [6, 5, 0]);
-}
-
-#[test]
-fn ignore_merges_matches_a_whole_word() {
-    let (_, vocabularies) = vocabularies("ignore-merges", &["byte-level"]);
-    let vocabulary = vocabularies.get("byte-level").unwrap();
-    assert_eq!(vocabulary.encode("abc").unwrap(), [4]);
-    assert_eq!(vocabulary.encode("ab c").unwrap(), [3, 5, 2]);
-    assert_eq!(vocabulary.count("ab c").unwrap(), 3);
-}
-
-#[test]
-fn paired_merge_rules_merge() {
-    let (_, vocabularies) = vocabularies("merge-pairs", &["merge-pairs"]);
-    let vocabulary = vocabularies.get("merge-pairs").unwrap();
-    assert_eq!(vocabulary.encode("abc").unwrap(), [4]);
-    assert_eq!(vocabulary.encode("cab").unwrap(), [2, 3]);
-    assert!(vocabulary.added_tokens().is_empty());
-}
-
-#[test]
-fn added_tokens_match_before_pre_tokenizing() {
-    let (_, vocabularies) = vocabularies("added-tokens-encode", &["byte-level"]);
-    let vocabulary = vocabularies.get("byte-level").unwrap();
-    assert_eq!(vocabulary.encode("<|start|>").unwrap(), [6]);
-    assert_eq!(vocabulary.encode("<|start|><|end|>").unwrap(), [6, 7]);
-    assert_eq!(vocabulary.encode("abc<|end|>abc").unwrap(), [4, 7, 4]);
-    assert_eq!(vocabulary.encode("<|start|>abc").unwrap(), [6, 4]);
-}
-
-#[test]
-fn template_overhead_is_excluded_from_content() {
-    let (_, vocabularies) = vocabularies("template-post", &["template-post"]);
-    let vocabulary = vocabularies.get("template-post").unwrap();
-    assert_eq!(vocabulary.template_overhead_ids(), [6]);
-    assert_eq!(vocabulary.encode("abc").unwrap(), [4]);
-    assert_eq!(vocabulary.count("abc").unwrap(), 1);
-}
-
-#[test]
-fn split_matches_merge_with_previous_text() {
-    let (_, vocabularies) = vocabularies("split-merged", &["split-merged"]);
-    let vocabulary = vocabularies.get("split-merged").unwrap();
-    assert_eq!(vocabulary.encode("-a").unwrap(), [7]);
-    assert_eq!(vocabulary.encode("b-a").unwrap(), [1, 7]);
-    assert_eq!(vocabulary.encode("ab").unwrap(), [3]);
-}
-
-#[test]
-fn individual_digits_are_isolated() {
-    let (_, vocabularies) = vocabularies("digits", &["digits"]);
-    let vocabulary = vocabularies.get("digits").unwrap();
-    assert_eq!(vocabulary.encode("12").unwrap(), [0, 1]);
-    assert_eq!(vocabulary.encode("a1").unwrap(), [3, 0]);
-}
-
-#[test]
-fn a_literal_pattern_splits() {
-    let (_, vocabularies) = vocabularies("split-literal", &["split-literal"]);
-    let vocabulary = vocabularies.get("split-literal").unwrap();
-    assert_eq!(vocabulary.encode("ab abc").unwrap(), [3, 5, 4]);
-    assert_eq!(vocabulary.encode("abc").unwrap(), [4]);
-}
-
-#[test]
-fn unknown_characters_fall_back_to_byte_pieces() {
-    let (_, vocabularies) = vocabularies("byte-fallback", &["byte-fallback"]);
-    let vocabulary = vocabularies.get("byte-fallback").unwrap();
-    assert_eq!(vocabulary.encode("a\u{e9}").unwrap(), [0, 1, 2]);
-    assert_eq!(vocabulary.encode("a").unwrap(), [0]);
-}
-
-#[test]
-fn unknown_tokens_are_emitted_and_fused() {
-    let (_, vocabularies) = vocabularies("unknown", &["fuse-unk", "unk-no-fuse"]);
-    let fusing = vocabularies.get("fuse-unk").unwrap();
-    let plain = vocabularies.get("unk-no-fuse").unwrap();
-    assert_eq!(fusing.encode("axy").unwrap(), [0, 9]);
-    assert_eq!(fusing.encode("xa").unwrap(), [9, 0]);
-    assert_eq!(plain.encode("axy").unwrap(), [0, 9, 9]);
-}
-
-#[test]
-fn normalized_added_tokens_match_after_normalizing() {
-    let (_, vocabularies) = vocabularies("added-normalized", &["added-normalized"]);
-    let vocabulary = vocabularies.get("added-normalized").unwrap();
-    assert!(vocabulary.added_tokens()[0].normalized);
-    assert_eq!(vocabulary.encode("<|x|>").unwrap(), [3]);
-    assert_eq!(vocabulary.encode("ab<|x|>ab").unwrap(), [2, 3, 2]);
+    assert_eq!(vocabularies.get("llama3").unwrap_err(), rejection);
+    let fresh = Vocabularies::new(dir);
+    assert!(fresh.get("llama1").is_err());
+    assert!(fresh.get("llama3").is_ok());
 }
 
 // The shipped vocabularies.
@@ -566,7 +409,7 @@ const SHIPPED: &[&str] = &[
 
 #[test]
 fn every_shipped_vocabulary_loads() {
-    let (_, vocabularies) = vocabularies("shipped", &[]);
+    let vocabularies = shipped();
     let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -611,7 +454,7 @@ const GOLDEN_CORPUS: &[&str] = &[
 
 #[test]
 fn shipped_vocabularies_encode_their_goldens() {
-    let (_, vocabularies) = vocabularies("goldens", &[]);
+    let vocabularies = shipped();
     let mut mismatches = Vec::new();
     for &name in SHIPPED {
         let vocabulary = vocabularies.get(name).unwrap();

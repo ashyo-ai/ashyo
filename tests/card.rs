@@ -284,7 +284,6 @@ fn scratch(name: &str) -> Paths {
     Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
-        tokenizers_dir: root.join("data").join("ashyo").join("tokenizers"),
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     }
 }

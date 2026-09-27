@@ -43,7 +43,6 @@ fn runtime(name: &str) -> Runtime {
     Runtime::prepare(Paths {
         config_file: root.join("config").join("ashyo.json"),
         chats_dir: root.join("data").join("chats"),
-        tokenizers_dir: root.join("data").join("tokenizers"),
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     })
     .unwrap()

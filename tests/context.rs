@@ -117,7 +117,7 @@ fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot
 }
 
 fn vocabularies() -> Vocabularies {
-    Vocabularies::new(shipped_tokenizers_dir(), shipped_tokenizers_dir())
+    Vocabularies::new(shipped_tokenizers_dir())
 }
 
 /// A provider counting nothing itself.
