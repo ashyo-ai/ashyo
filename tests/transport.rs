@@ -493,7 +493,7 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
             contents.push(delta.content.clone())
         })
     });
-    assert!(matches!(result, Err(Error::Stalled)));
+    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
     assert!(elapsed < Duration::from_secs(2));
     assert_eq!(contents, ["a"]);
@@ -503,6 +503,21 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
         report.cause_message.as_deref(),
         Some("no data for 1 second; the request was aborted")
     );
+}
+
+/// A silent stream's socket read times out a read timeout after the event before it was read,
+/// which a slow delta handler puts before the wait for the next event gives up; either way the
+/// stream stalled.
+#[test]
+fn a_stream_whose_read_times_out_first_stalls() {
+    let runtime = runtime("read-timeout", None);
+    let events = "data: {\"token\":\"a\"}\n\n";
+    let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
+    let result = runtime.run_request_stream(&request(port, 1), |_| {
+        thread::sleep(Duration::from_millis(300));
+    });
+    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
+    assert_eq!(status_of(&runtime, port).cause, Some(Cause::Stalled));
 }
 
 #[test]
@@ -534,7 +549,7 @@ fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
         let _ = closed.send((eof, start.elapsed()));
     });
     let result = runtime.run_request_stream(&request(port, 1), |_| {});
-    assert!(matches!(result, Err(Error::Stalled)));
+    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     let (eof, elapsed) = closes.recv().unwrap();
     assert!(eof);
     assert!(elapsed < Duration::from_secs(3));

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::io::BufReader;
+use std::io::{self, BufReader};
 use std::panic;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -164,6 +164,16 @@ impl<T: Send + 'static> Worker<T> {
             thread: Some(thread),
         }
     }
+}
+
+/// Whether reading a body failed because a read waited out its bound: the server sent nothing
+/// for the read timeout, as when the wait for the next event gives up.
+fn timed_out(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+        || error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<ureq::Error>())
+            .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
 /// The error message of a rejected send: the provider's message from a JSON body, the body
@@ -328,6 +338,11 @@ impl Runtime {
             let event = match event {
                 None => return Ok(()),
                 Some(Ok(event)) => event,
+                Some(Err(source)) if timed_out(&source) => {
+                    let seconds = request.read_timeout.as_secs();
+                    self.with_endpoint(&claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
+                    return Err(Error::Stalled);
+                }
                 Some(Err(source)) => {
                     self.note_failure(&claim);
                     return Err(Error::Read(source));
