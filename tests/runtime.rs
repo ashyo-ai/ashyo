@@ -5,11 +5,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Bundle, Chat, Meta, ParticipantSelection, Participants, Prompt, SamplerSelection, Samplers,
-    Selection, State, TemplateSelection, Timestamp,
+    self, Bundle, Chat, Message, Meta, ParticipantSelection, Participants, Prompt, Role,
+    SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
 };
 use ashyo::config::Config;
-use ashyo::runtime::{Paths, Runtime};
+use ashyo::runtime::{Error, Paths, Runtime};
 use serde_json::Map;
 
 /// Fresh paths under a scratch root that does not exist yet.
@@ -267,4 +267,152 @@ fn a_runtime_stopped_before_running_does_not_loop() {
     assert!(runtime.stop());
     runtime.run();
     assert!(!runtime.stop());
+}
+
+fn message(id: &str) -> Message {
+    Message {
+        id: id.to_owned(),
+        role: Role::User,
+        participant: None,
+        time_created: ts("2026-08-02T10:00:00.000000Z"),
+        time_modified: None,
+        content: format!("{id} says hi"),
+        content_tokens: None,
+        content_hash: None,
+        generation: None,
+    }
+}
+
+fn turn(id: &str, messages: &[&str]) -> Turn {
+    Turn {
+        id: id.to_owned(),
+        enabled: true,
+        time_created: ts("2026-08-02T10:00:00.000000Z"),
+        time_modified: None,
+        active_message: Some(0),
+        alternates: messages.iter().map(|id| message(id)).collect(),
+    }
+}
+
+fn saved(paths: &Paths, id: &str) -> Bundle {
+    Bundle::read(&paths.chats_dir.join(id)).unwrap()
+}
+
+#[test]
+fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
+    let paths = scratch("lifecycle");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_chat(Some("Tea".to_owned()));
+    let created = runtime.open_chat(&id).unwrap();
+    assert_eq!(created.name.as_deref(), Some("Tea"));
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(runtime.catalog().is_empty());
+
+    runtime
+        .with_chat(&id, |chat| chat.register_turn(turn("t", &["m"])))
+        .unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert!(matches!(
+        runtime.with_chat(&id, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    let bundle = saved(&paths, &id);
+    assert!(bundle.meta.time_saved.is_some());
+    assert_eq!(bundle.meta.turn_count, 1);
+    assert_eq!(bundle.meta.personas, ["User"]);
+    assert_eq!(runtime.catalog()[&id].meta, bundle.meta);
+
+    let reopened = runtime.open_chat(&id).unwrap();
+    assert_eq!(reopened.to_bundle(), bundle);
+    assert_eq!(runtime.open_chat(&id).unwrap(), reopened);
+
+    runtime.delete_chat(&id).unwrap();
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(runtime.catalog().is_empty());
+    assert!(matches!(
+        runtime.with_chat(&id, |_| ()),
+        Err(Error::ChatNotLoaded)
+    ));
+    for error in [
+        runtime.delete_chat(&id).unwrap_err(),
+        runtime.open_chat(&id).unwrap_err(),
+    ] {
+        assert!(matches!(error, Error::ChatNotFound));
+        assert_eq!(error.to_string(), "Chat not found.");
+    }
+}
+
+#[test]
+fn deleting_an_unsaved_chat_is_not_found() {
+    let runtime = Runtime::prepare(scratch("delete-unsaved")).unwrap();
+    let id = runtime.create_chat(None);
+    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
+    assert!(runtime.open_chat(&id).is_ok());
+}
+
+#[test]
+fn closing_a_chat_that_is_not_open_does_nothing() {
+    let paths = scratch("close-unopened");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    runtime.close_chat("nothing").unwrap();
+    assert!(fs::read_dir(&paths.chats_dir).unwrap().next().is_none());
+}
+
+#[test]
+fn opening_normalizes_the_chat_against_the_config() {
+    let paths = scratch("open-normalizes");
+    write(&paths, &bundle("a", None));
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let chat = runtime.open_chat("a").unwrap();
+    assert_eq!(chat.state.participants.persona.preset, "User");
+    assert_eq!(chat.state.participants.character.preset, "Assistant");
+    assert_eq!(saved(&paths, "a").state, chat.state);
+    assert_eq!(saved(&paths, "a").meta, bundle("a", None).meta);
+}
+
+#[test]
+fn operations_that_save_write_the_chat() {
+    let paths = scratch("saving-operations");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_chat(None);
+    runtime
+        .with_chat(&id, |chat| {
+            for (turn_id, messages) in [("a", &["a1", "a2"][..]), ("b", &["b1"]), ("c", &["c1"])] {
+                chat.register_turn(turn(turn_id, messages));
+            }
+        })
+        .unwrap();
+    let turn_ids =
+        |bundle: Bundle| -> Vec<String> { bundle.turns.into_iter().map(|turn| turn.id).collect() };
+
+    runtime.rename_chat(&id, " Tea  time ").unwrap();
+    assert_eq!(saved(&paths, &id).meta.name.as_deref(), Some("Tea time"));
+    assert_eq!(runtime.catalog()[&id].display_name, "Tea time");
+    assert!(matches!(
+        runtime.rename_chat(&id, " "),
+        Err(Error::Chat(chat::Error::NameRequired))
+    ));
+
+    runtime.move_turn(&id, "a", 2).unwrap();
+    assert_eq!(turn_ids(saved(&paths, &id)), ["b", "c", "a"]);
+    let error = runtime.move_turn(&id, "a", 3).unwrap_err();
+    assert_eq!(error.to_string(), "Invalid turn index.");
+
+    assert!(!runtime.delete_message(&id, "a2").unwrap());
+    assert_eq!(saved(&paths, &id).turns[2].alternates.len(), 1);
+    assert!(runtime.delete_message(&id, "a1").unwrap());
+    assert_eq!(turn_ids(saved(&paths, &id)), ["b", "c"]);
+
+    assert_eq!(runtime.unregister_turn(&id, "b").unwrap().id, "b");
+    assert_eq!(turn_ids(saved(&paths, &id)), ["c"]);
+
+    let before = runtime.catalog()[&id].clone();
+    assert!(runtime.unregister_turns(&id, &["zz"]).unwrap().is_empty());
+    assert_eq!(runtime.catalog()[&id], before);
+    assert_eq!(runtime.unregister_turns(&id, &["c", "zz"]).unwrap(), ["c"]);
+    assert_eq!(saved(&paths, &id).meta.turn_count, 0);
+
+    let error = runtime.rename_chat("zz", "Tea").unwrap_err();
+    assert!(matches!(error, Error::ChatNotLoaded));
+    assert_eq!(error.to_string(), "Chat not loaded.");
 }
