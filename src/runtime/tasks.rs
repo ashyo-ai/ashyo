@@ -20,11 +20,11 @@ pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
 fn snapshot_chats(runtime: &Runtime) -> Result<()> {
     let mut shared = runtime.lock();
     let shared = &mut *shared;
-    for bundle in shared.registered_chats.values_mut() {
-        if let Some(modified) = bundle.meta.time_modified
-            && bundle.meta.time_saved.is_none_or(|saved| modified > saved)
+    for chat in shared.registered_chats.values_mut() {
+        if let Some(modified) = chat.time_modified
+            && chat.time_saved.is_none_or(|saved| modified > saved)
         {
-            save_chat(&runtime.paths.chats_dir, &mut shared.catalog, bundle)?;
+            save_chat(&runtime.paths.chats_dir, &mut shared.catalog, chat)?;
         }
     }
     Ok(())

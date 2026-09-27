@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Bundle, Meta, ParticipantSelection, Participants, Prompt, SamplerSelection, Samplers,
+    Bundle, Chat, Meta, ParticipantSelection, Participants, Prompt, SamplerSelection, Samplers,
     Selection, State, TemplateSelection, Timestamp,
 };
 use ashyo::config::Config;
@@ -90,6 +90,17 @@ fn bundle_with_times(id: &str, time_modified: Option<&str>, time_saved: Option<&
     let mut bundle = bundle(id, None);
     bundle.meta.time_modified = time_modified.map(ts);
     bundle.meta.time_saved = time_saved.map(ts);
+    bundle
+}
+
+/// `bundle` selecting the shipped persona and character, so opening it changes nothing.
+fn openable(mut bundle: Bundle) -> Bundle {
+    bundle.state.participants = Participants {
+        persona: participant("User"),
+        character: participant("Assistant"),
+    };
+    bundle.meta.persona = "User".to_owned();
+    bundle.meta.character = "Assistant".to_owned();
     bundle
 }
 
@@ -180,33 +191,37 @@ fn file_size_counts_every_file_recursively() {
 #[test]
 fn the_snapshot_task_saves_only_modified_chats() {
     let paths = scratch("snapshot");
-    let modified = bundle_with_times(
+    let modified = openable(bundle_with_times(
         "modified",
         Some("2026-08-02T10:05:00.000000Z"),
         Some("2026-08-02T10:04:00.000000Z"),
-    );
-    let never_saved = bundle_with_times("never-saved", Some("2026-08-02T10:05:00.000000Z"), None);
-    let unmodified = bundle_with_times(
+    ));
+    let unmodified = openable(bundle_with_times(
         "unmodified",
         Some("2026-08-02T10:05:00.000000Z"),
         Some("2026-08-02T10:05:00.000000Z"),
-    );
-    let untouched = bundle_with_times("untouched", None, None);
+    ));
     write(&paths, &modified);
     write(&paths, &unmodified);
     let unmodified_meta = fs::read_to_string(paths.chats_dir.join("unmodified/meta.json")).unwrap();
 
     let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    runtime.open_chat("modified").unwrap();
+    runtime.open_chat("unmodified").unwrap();
     let before = runtime.catalog();
-    for bundle in [&modified, &never_saved, &unmodified, &untouched] {
-        runtime.register_chat(bundle.clone());
-    }
+    let never_saved = runtime.create_chat(None);
+    runtime
+        .with_chat(&never_saved, Chat::mark_modified)
+        .unwrap();
+    let untouched = runtime.create_chat(None);
     let looping = thread::spawn({
         let runtime = Arc::clone(&runtime);
         move || runtime.run()
     });
     let deadline = Instant::now() + Duration::from_secs(5);
-    while runtime.catalog()["modified"].meta.time_saved == modified.meta.time_saved {
+    while !runtime.catalog().contains_key(&never_saved)
+        || runtime.catalog()["modified"].meta.time_saved == modified.meta.time_saved
+    {
         assert!(Instant::now() < deadline, "the snapshot task never ran");
         thread::sleep(Duration::from_millis(10));
     }
@@ -214,21 +229,20 @@ fn the_snapshot_task_saves_only_modified_chats() {
     looping.join().unwrap();
 
     let catalog = runtime.catalog();
-    for bundle in [&modified, &never_saved] {
-        let id = &bundle.meta.id;
+    for id in ["modified", never_saved.as_str()] {
+        let chat = runtime.open_chat(id).unwrap();
         let saved = Bundle::read(&paths.chats_dir.join(id)).unwrap();
-        let time_saved = saved.meta.time_saved.unwrap();
-        assert!(time_saved > bundle.meta.time_modified.unwrap());
+        assert!(saved.meta.time_saved.unwrap() > chat.time_modified.unwrap());
+        assert_eq!(saved, chat.to_bundle());
         assert_eq!(catalog[id].meta, saved.meta);
-        assert_eq!(saved.state, bundle.state);
     }
     assert_eq!(
         fs::read_to_string(paths.chats_dir.join("unmodified/meta.json")).unwrap(),
         unmodified_meta
     );
     assert_eq!(catalog["unmodified"], before["unmodified"]);
-    assert!(!paths.chats_dir.join("untouched").exists());
-    assert!(!catalog.contains_key("untouched"));
+    assert!(!paths.chats_dir.join(&untouched).exists());
+    assert!(!catalog.contains_key(&untouched));
 }
 
 #[test]

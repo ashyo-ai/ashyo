@@ -8,9 +8,10 @@ use serde::{Serialize, Serializer};
 pub struct Timestamp(pub jiff::Timestamp);
 
 impl Timestamp {
-    /// The current instant.
+    /// The current instant, truncated to the microsecond so that it writes without loss.
     pub fn now() -> Timestamp {
-        Timestamp(jiff::Timestamp::now())
+        let microseconds = jiff::Timestamp::now().as_microsecond();
+        Timestamp(jiff::Timestamp::from_microsecond(microseconds).expect("now is in range"))
     }
 
     /// Parse the written form. Any other spelling, even of a valid RFC 3339 instant, is rejected

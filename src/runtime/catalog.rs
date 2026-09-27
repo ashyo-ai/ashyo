@@ -1,14 +1,14 @@
 //! The chat catalog, and saving an open chat.
 //!
 //! Saving lives here rather than in [`crate::chat`] because it ends by re-cataloging the chat,
-//! and the catalog is runtime state; the chat module stays a stateless file layer.
+//! and the catalog is runtime state, which the chat module holds none of.
 
 use std::collections::HashMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::chat::{self, Bundle, Meta, Timestamp};
+use crate::chat::{self, Chat, Meta, Timestamp};
 
 use super::{Error, Result};
 
@@ -96,14 +96,10 @@ pub(super) fn catalog_chats(chats_dir: &Path, catalog: &mut Catalog) -> Result<(
     Ok(())
 }
 
-/// Save an open chat: stamp `time_saved`, write the bundle to `<chats_dir>/<id>`, and re-catalog
+/// Save an open chat: stamp `time_saved`, write its bundle to `<chats_dir>/<id>`, and re-catalog
 /// it.
-pub(super) fn save_chat(
-    chats_dir: &Path,
-    catalog: &mut Catalog,
-    bundle: &mut Bundle,
-) -> Result<()> {
-    bundle.meta.time_saved = Some(Timestamp::now());
-    bundle.write(&chats_dir.join(&bundle.meta.id))?;
-    catalog_chat(chats_dir, catalog, &bundle.meta.id)
+pub(super) fn save_chat(chats_dir: &Path, catalog: &mut Catalog, chat: &mut Chat) -> Result<()> {
+    chat.time_saved = Some(Timestamp::now());
+    chat.to_bundle().write(&chats_dir.join(&chat.id))?;
+    catalog_chat(chats_dir, catalog, &chat.id)
 }

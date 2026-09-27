@@ -2,8 +2,9 @@
 //! operations on them. A turn or message is reached through its chat by id; every mutation
 //! marks modified up the chain, from message to turn to chat.
 //!
-//! The operations that remove turns, move a turn, or rename the chat leave the chat unsaved;
-//! the runtime's operations of the same names save it afterwards.
+//! The operations that remove turns or messages, move a turn, or rename the chat leave the chat
+//! unsaved; the runtime's `unregister_turn`, `unregister_turns`, `delete_message`, `move_turn`,
+//! and `rename_chat` run them and save it afterwards.
 
 use uuid::Uuid;
 
