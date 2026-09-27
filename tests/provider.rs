@@ -1,6 +1,7 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
+use std::mem;
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
@@ -69,13 +70,39 @@ fn golden(name: &str) -> String {
 
 // A loopback backend.
 
-/// A loopback port nothing listens on.
+/// A loopback port nothing listens on, held for the rest of the run so that no listener or
+/// connection a parallel test opens can take it: a socket bound to it and never listening, which
+/// refuses connections as a closed port does.
 fn closed_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    let mut address = libc::sockaddr_in {
+        sin_family: libc::AF_INET as libc::sa_family_t,
+        sin_port: 0,
+        sin_addr: libc::in_addr {
+            s_addr: u32::from(Ipv4Addr::LOCALHOST).to_be(),
+        },
+        sin_zero: [0; 8],
+    };
+    let mut length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
+    // SAFETY: `address` is a valid sockaddr_in of `length` bytes for both calls; the socket is
+    // deliberately never closed.
+    unsafe {
+        let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
+        assert!(socket >= 0);
+        assert_eq!(libc::bind(socket, (&raw const address).cast(), length), 0);
+        assert_eq!(
+            libc::getsockname(socket, (&raw mut address).cast(), &mut length),
+            0
+        );
+    }
+    u16::from_be(address.sin_port)
+}
+
+#[test]
+fn a_closed_port_stays_closed_for_the_rest_of_the_run() {
+    let port = closed_port();
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
+    let error = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
 }
 
 /// Read one request's path and body; None if the connection closed first, as a probe's does.
