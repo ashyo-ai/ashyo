@@ -1,0 +1,78 @@
+//! Chat bundle read and write errors.
+
+use std::fmt;
+use std::io;
+use std::path::PathBuf;
+
+/// An error raised while reading or writing a chat bundle.
+///
+/// Every validation variant carries the offending field path rooted at its file, such as
+/// `meta.name`, `state.samplers.chat_completions.preset`, or `messages[2].alternates[0].content`,
+/// where the index after `messages` is the line.
+#[derive(Debug)]
+pub enum Error {
+    /// A bundle file could not be read, written, or renamed into place.
+    Io { path: PathBuf, source: io::Error },
+    /// The directory has no `meta.json`, so it is not a chat.
+    NotAChat { dir: PathBuf },
+    /// `meta.json` is present but `state.json` or `messages.jsonl` is not.
+    MissingFile { path: PathBuf },
+    /// No chats directory could be derived from `XDG_DATA_HOME` or `HOME`.
+    NoDataDir,
+    /// A file, or a line of `messages.jsonl`, is not well-formed JSON; `path` is `meta`,
+    /// `state`, or `messages[N]`.
+    Parse {
+        path: String,
+        source: serde_json::Error,
+    },
+    /// A present value has the wrong type or is out of range.
+    InvalidValue { path: String },
+    /// A required key is absent.
+    MissingKey { path: String },
+    /// A key the file's shape does not have at that position.
+    UnknownKey { path: String },
+}
+
+impl Error {
+    /// The field path the error names, if it is a validation error.
+    pub fn path(&self) -> Option<&str> {
+        match self {
+            Error::InvalidValue { path }
+            | Error::MissingKey { path }
+            | Error::UnknownKey { path } => Some(path),
+            Error::Io { .. }
+            | Error::NotAChat { .. }
+            | Error::MissingFile { .. }
+            | Error::NoDataDir
+            | Error::Parse { .. } => None,
+        }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Io { path, source } => write!(f, "chat file {}: {source}", path.display()),
+            Error::NotAChat { dir } => write!(f, "{} is not a chat: no meta.json", dir.display()),
+            Error::MissingFile { path } => write!(f, "missing chat file {}", path.display()),
+            Error::NoDataDir => write!(f, "neither XDG_DATA_HOME nor HOME is set"),
+            Error::Parse { path, source } => write!(f, "{path} is not valid JSON: {source}"),
+            Error::InvalidValue { path } => write!(f, "invalid value for chat field at {path}"),
+            Error::MissingKey { path } => write!(f, "missing required chat key at {path}"),
+            Error::UnknownKey { path } => write!(f, "unknown chat key at {path}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Error::Io { source, .. } => Some(source),
+            Error::Parse { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// The chat result type.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
