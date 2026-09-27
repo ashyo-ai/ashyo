@@ -3,9 +3,8 @@
 
 use std::path::Path;
 
-use super::domain::stamp;
 use super::write::write_file;
-use super::{Bundle, Chat, Meta, Result, Role, State, Turn, messages_to_string, state_to_string};
+use super::{Bundle, Chat, Meta, Result, Role, State, Turn, state_to_string};
 use crate::config::{Config, builtin};
 
 /// Whether `items` holds one named `name`.
@@ -101,11 +100,9 @@ fn normalize_state(state: &mut State, config: &Config) -> bool {
 fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for message in turns.iter().flat_map(|turn| &turn.alternates) {
-        if message.role == role
-            && let Some(name) = &message.participant
-            && !names.contains(name)
-        {
-            names.push(name.clone());
+        let name = message.participant();
+        if message.role() == role && !names.iter().any(|known| known == name) {
+            names.push(name.to_owned());
         }
     }
     names
@@ -167,32 +164,12 @@ impl Chat {
         }
     }
 
-    /// Stamp the participant of every user and assistant message without one. Returns whether
-    /// any was stamped.
-    fn normalize_message_participants(&mut self) -> bool {
-        let mut changed = false;
-        for turn in &mut self.turns {
-            for message in &mut turn.alternates {
-                changed |= stamp(&self.state, message);
-            }
-        }
-        changed
-    }
-
     /// Read the chat in `dir` and normalize it against `config`: selections of config items
-    /// that no longer exist are reset, then messages without a participant are stamped.
-    /// `state.json` is rewritten if the state changed, and `messages.jsonl` if any message was
-    /// stamped.
+    /// that no longer exist are reset, and `state.json` is rewritten if any was.
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
         if normalize_state(&mut chat.state, config) {
             write_file(&dir.join("state.json"), &state_to_string(&chat.state))?;
-        }
-        if chat.normalize_message_participants() {
-            write_file(
-                &dir.join("messages.jsonl"),
-                &messages_to_string(&chat.turns),
-            )?;
         }
         Ok(chat)
     }

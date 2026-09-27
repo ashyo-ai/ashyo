@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::chat::{
-    Bundle, Error, Generation, Message, Meta, ParticipantSelection, Participants, Prompt, Role,
-    SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants,
+    Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
     messages_to_string, meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
@@ -84,22 +84,29 @@ fn state() -> State {
     }
 }
 
-fn human(role: Role, participant: Option<&str>, content: &str) -> Message {
-    Message {
+fn human(role: Role, participant: &str, content: &str) -> Message {
+    Message::Human(HumanMessage {
         id: "b1d2c3e4-0000-4000-8000-000000000001".to_owned(),
         role,
-        participant: participant.map(str::to_owned),
+        participant: participant.to_owned(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
         time_modified: Some(ts("2026-08-02T10:04:16.000001Z")),
         content: content.to_owned(),
         content_tokens: Some(4),
         content_hash: Some("ab12".to_owned()),
-        generation: None,
-    }
+    })
 }
 
-fn generation() -> Generation {
-    Generation {
+fn generated(content: &str) -> Message {
+    Message::Model(ModelMessage {
+        id: "b1d2c3e4-0000-4000-8000-000000000001".to_owned(),
+        role: Role::Assistant,
+        participant: "Assistant".to_owned(),
+        time_created: ts("2026-08-02T10:04:15.289931Z"),
+        time_modified: Some(ts("2026-08-02T10:04:16.000001Z")),
+        content: content.to_owned(),
+        content_tokens: Some(4),
+        content_hash: Some("ab12".to_owned()),
         provider: Some("KoboldCpp".to_owned()),
         model: Some("mistral".to_owned()),
         reasoning: "Think.".to_owned(),
@@ -110,14 +117,7 @@ fn generation() -> Generation {
         reasoning_duration: 0.5,
         reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
         finish_reason: Some("stop".to_owned()),
-    }
-}
-
-fn generated(content: &str) -> Message {
-    Message {
-        generation: Some(generation()),
-        ..human(Role::Assistant, Some("Assistant"), content)
-    }
+    })
 }
 
 fn turn(enabled: bool, active_message: Option<usize>, alternates: Vec<Message>) -> Turn {
@@ -139,13 +139,9 @@ fn full_bundle() -> Bundle {
             turn(
                 true,
                 Some(0),
-                vec![human(Role::System, None, "The scene opens.")],
+                vec![human(Role::Assistant, "Assistant", "The scene opens.")],
             ),
-            turn(
-                true,
-                Some(0),
-                vec![human(Role::User, Some("User"), "Hello.")],
-            ),
+            turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]),
             turn(
                 true,
                 Some(1),
@@ -158,27 +154,42 @@ fn full_bundle() -> Bundle {
             turn(
                 false,
                 Some(0),
-                vec![human(
-                    Role::User,
-                    Some("Ünïcödé"),
-                    "日本語のテキスト — ✓ 🍵",
-                )],
+                vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")],
             ),
         ],
     }
 }
 
 fn null_bundle() -> Bundle {
-    let null_message = |generation| Message {
+    let null_human = HumanMessage {
         id: "b1d2c3e4-0000-4000-8000-000000000002".to_owned(),
         role: Role::Assistant,
-        participant: None,
+        participant: "Assistant".to_owned(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
         time_modified: None,
         content: String::new(),
         content_tokens: None,
         content_hash: None,
-        generation,
+    };
+    let null_model = ModelMessage {
+        id: "b1d2c3e4-0000-4000-8000-000000000002".to_owned(),
+        role: Role::Assistant,
+        participant: "Assistant".to_owned(),
+        time_created: ts("2026-08-02T10:04:15.289931Z"),
+        time_modified: None,
+        content: String::new(),
+        content_tokens: None,
+        content_hash: None,
+        provider: None,
+        model: None,
+        reasoning: String::new(),
+        completion_tokens: 0,
+        reasoning_tokens: 0,
+        reasoning_hash: None,
+        content_duration: 0.0,
+        reasoning_duration: 0.0,
+        reply_received_time: None,
+        finish_reason: None,
     };
     let null_selection = || Selection {
         preset: None,
@@ -216,21 +227,7 @@ fn null_bundle() -> Bundle {
                 ..turn(
                     true,
                     Some(0),
-                    vec![
-                        null_message(Some(Generation {
-                            provider: None,
-                            model: None,
-                            reasoning: String::new(),
-                            completion_tokens: 0,
-                            reasoning_tokens: 0,
-                            reasoning_hash: None,
-                            content_duration: 0.0,
-                            reasoning_duration: 0.0,
-                            reply_received_time: None,
-                            finish_reason: None,
-                        })),
-                        null_message(None),
-                    ],
+                    vec![Message::Model(null_model), Message::Human(null_human)],
                 )
             },
         ],
@@ -269,7 +266,6 @@ fn nulls_round_trip() {
     for key in [
         "time_modified",
         "active_message",
-        "participant",
         "content_tokens",
         "content_hash",
         "provider",
@@ -362,11 +358,7 @@ const STATE_TEXT: &str = r#"{
 
 fn small_turns() -> Vec<Turn> {
     vec![
-        turn(
-            true,
-            Some(0),
-            vec![human(Role::User, Some("User"), "Hello.")],
-        ),
+        turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]),
         turn(false, Some(0), vec![generated("Hi.")]),
     ]
 }
@@ -523,6 +515,14 @@ fn missing_keys_are_rejected_with_their_path() {
     });
     assert!(matches!(error, Error::MissingKey { .. }));
     assert_eq!(path, "messages[0].alternates[0].generated");
+
+    for line in [0, 1] {
+        let (error, path) = messages_error(|values| {
+            alternate(values, line).remove("participant");
+        });
+        assert!(matches!(error, Error::MissingKey { .. }));
+        assert_eq!(path, format!("messages[{line}].alternates[0].participant"));
+    }
 }
 
 #[test]
@@ -572,6 +572,12 @@ fn wrong_types_are_rejected_with_their_path() {
     });
     assert!(matches!(error, Error::InvalidValue { .. }));
     assert_eq!(path, "messages[0].alternates[0].content");
+
+    let (error, path) = messages_error(|values| {
+        alternate(values, 1).insert("participant".to_owned(), json!(null));
+    });
+    assert!(matches!(error, Error::InvalidValue { .. }));
+    assert_eq!(path, "messages[1].alternates[0].participant");
 
     let (_, path) = messages_error(|values| {
         alternate(values, 1).insert("content_duration".to_owned(), json!("1s"));
@@ -626,7 +632,12 @@ fn bad_kinds_are_rejected() {
 
 #[test]
 fn bad_roles_are_rejected() {
-    for role in [json!("narrator"), json!("User"), json!(null)] {
+    for role in [
+        json!("system"),
+        json!("narrator"),
+        json!("User"),
+        json!(null),
+    ] {
         let (error, path) = messages_error(|values| {
             alternate(values, 0).insert("role".to_owned(), role);
         });

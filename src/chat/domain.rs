@@ -10,8 +10,8 @@ use uuid::Uuid;
 
 use super::container;
 use super::{
-    Error, Message, ParticipantSelection, Participants, Prompt, Result, Role, SamplerSelection,
-    Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
+    Selection, State, TemplateSelection, Timestamp, Turn,
 };
 use crate::config::builtin;
 
@@ -35,21 +35,6 @@ pub(super) fn collapse_extra_whitespace(text: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
-}
-
-/// Stamp `message` with the selected participant's name if it has none: the persona for a user
-/// message, the character for an assistant message. Returns whether it stamped.
-pub(super) fn stamp(state: &State, message: &mut Message) -> bool {
-    if message.participant.is_some() {
-        return false;
-    }
-    let selection = match message.role {
-        Role::User => &state.participants.persona,
-        Role::Assistant => &state.participants.character,
-        Role::System => return false,
-    };
-    message.participant = Some(selection.preset.clone());
-    true
 }
 
 fn selection() -> Selection {
@@ -182,18 +167,8 @@ impl Chat {
         }
     }
 
-    /// Stamp `message` with the selected persona's name if it is a user message, or the
-    /// selected character's name if it is an assistant message, unless it already has a
-    /// participant.
-    pub fn stamp_message_participant(&self, message: &mut Message) {
-        stamp(&self.state, message);
-    }
-
-    /// Append `turn`, then stamp the participant of each of its messages.
-    pub fn register_turn(&mut self, mut turn: Turn) {
-        for message in &mut turn.alternates {
-            stamp(&self.state, message);
-        }
+    /// Append `turn`.
+    pub fn register_turn(&mut self, turn: Turn) {
         self.append_item(turn);
     }
 
@@ -266,40 +241,26 @@ impl Chat {
         Ok(())
     }
 
-    /// Stamp `message`'s participant, then append it to the turn with `turn_id` as its active
-    /// alternate.
-    pub fn append_message(&mut self, turn_id: &str, mut message: Message) -> Result<()> {
-        stamp(&self.state, &mut message);
+    /// Append `message` to the turn with `turn_id` as its active alternate.
+    pub fn append_message(&mut self, turn_id: &str, message: Message) -> Result<()> {
         self.change_turn(turn_id, |turn| turn.append_item(message))
     }
 
-    /// Apply `change` to the message with `id`, then mark it, its turn, and the chat modified.
-    fn change_message(&mut self, id: &str, change: impl FnOnce(&mut Message)) -> Result<()> {
+    /// Apply `change` to the message with `id`, then mark its turn and the chat modified.
+    /// `change` is a message operation, such as [`Message::edit`] or
+    /// [`ModelMessage::edit_reasoning`](super::ModelMessage::edit_reasoning), which marks the
+    /// message itself.
+    pub fn change_message<R>(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut Message) -> R,
+    ) -> Result<R> {
         let (turn, message) = self.message_position(id)?;
         let turn = &mut self.turns[turn];
-        let message = &mut turn.alternates[message];
-        change(message);
-        message.mark_modified();
+        let result = change(&mut turn.alternates[message]);
         turn.mark_modified();
         self.mark_modified();
-        Ok(())
-    }
-
-    /// Replace the content of the message with `id`.
-    pub fn edit_message(&mut self, id: &str, content: String) -> Result<()> {
-        self.change_message(id, |message| message.content = content)
-    }
-
-    /// Replace the reasoning of the generated message with `id`.
-    pub fn edit_reasoning(&mut self, id: &str, reasoning: String) -> Result<()> {
-        if self.find_message(id)?.generation.is_none() {
-            return Err(Error::NotGenerated);
-        }
-        self.change_message(id, |message| {
-            if let Some(generation) = &mut message.generation {
-                generation.reasoning = reasoning;
-            }
-        })
+        Ok(result)
     }
 
     /// Delete the message with `id`. Deleting a turn's only alternate unregisters the turn.
@@ -360,7 +321,7 @@ impl Chat {
     pub fn excerpt(&self) -> String {
         self.tail_turn()
             .and_then(Turn::active)
-            .map(|message| collapse_extra_whitespace(&message.content))
+            .map(|message| collapse_extra_whitespace(message.content()))
             .unwrap_or_default()
     }
 

@@ -1,16 +1,35 @@
-//! Turn and message behavior. A turn or message on its own marks only itself modified; the
-//! [`Chat`](super::Chat) methods that reach one through its chat also mark the chat.
+//! Turn and message construction and behavior. A turn or message on its own marks only itself
+//! modified; the [`Chat`] methods that reach one through its chat also mark the chat.
+
+use uuid::Uuid;
 
 use super::container;
-use super::{Message, Timestamp, Turn};
+use super::{Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
 
-impl Message {
-    /// Seconds spent generating the message: 0 for a human message, else its content and
-    /// reasoning durations summed.
-    pub fn duration(&self) -> f64 {
-        self.generation.as_ref().map_or(0.0, |generation| {
-            generation.content_duration + generation.reasoning_duration
-        })
+/// The name `chat` stamps on a message with `role`: its selected persona's for `user`, its
+/// selected character's for `assistant`.
+fn participant(chat: &Chat, role: Role) -> String {
+    let participants = &chat.state.participants;
+    match role {
+        Role::User => participants.persona.preset.clone(),
+        Role::Assistant => participants.character.preset.clone(),
+    }
+}
+
+impl HumanMessage {
+    /// A `user` message holding `content`, with a fresh random (version 4) uuid, created now,
+    /// stamped with `chat`'s selected persona.
+    pub fn new(chat: &Chat, content: String) -> HumanMessage {
+        HumanMessage {
+            id: Uuid::new_v4().to_string(),
+            role: Role::User,
+            participant: participant(chat, Role::User),
+            time_created: Timestamp::now(),
+            time_modified: None,
+            content,
+            content_tokens: None,
+            content_hash: None,
+        }
     }
 
     /// Stamp `time_modified` with now.
@@ -19,7 +38,117 @@ impl Message {
     }
 }
 
+impl ModelMessage {
+    /// An empty `assistant` message with a fresh random (version 4) uuid, created now, stamped
+    /// with `chat`'s selected character.
+    pub fn new(chat: &Chat) -> ModelMessage {
+        ModelMessage {
+            id: Uuid::new_v4().to_string(),
+            role: Role::Assistant,
+            participant: participant(chat, Role::Assistant),
+            time_created: Timestamp::now(),
+            time_modified: None,
+            content: String::new(),
+            content_tokens: None,
+            content_hash: None,
+            provider: None,
+            model: None,
+            reasoning: String::new(),
+            completion_tokens: 0,
+            reasoning_tokens: 0,
+            reasoning_hash: None,
+            content_duration: 0.0,
+            reasoning_duration: 0.0,
+            reply_received_time: None,
+            finish_reason: None,
+        }
+    }
+
+    /// Seconds spent generating the message: its content and reasoning durations summed.
+    pub fn duration(&self) -> f64 {
+        self.content_duration + self.reasoning_duration
+    }
+
+    /// Stamp `time_modified` with now.
+    pub fn mark_modified(&mut self) {
+        self.time_modified = Some(Timestamp::now());
+    }
+
+    /// Replace the reasoning and mark the message modified.
+    pub fn edit_reasoning(&mut self, reasoning: String) {
+        self.reasoning = reasoning;
+        self.mark_modified();
+    }
+}
+
+impl Message {
+    pub fn id(&self) -> &str {
+        match self {
+            Message::Human(message) => &message.id,
+            Message::Model(message) => &message.id,
+        }
+    }
+
+    pub fn role(&self) -> Role {
+        match self {
+            Message::Human(message) => message.role,
+            Message::Model(message) => message.role,
+        }
+    }
+
+    pub fn participant(&self) -> &str {
+        match self {
+            Message::Human(message) => &message.participant,
+            Message::Model(message) => &message.participant,
+        }
+    }
+
+    pub fn content(&self) -> &str {
+        match self {
+            Message::Human(message) => &message.content,
+            Message::Model(message) => &message.content,
+        }
+    }
+
+    /// Seconds spent generating the message: 0 for a human message.
+    pub fn duration(&self) -> f64 {
+        match self {
+            Message::Human(_) => 0.0,
+            Message::Model(message) => message.duration(),
+        }
+    }
+
+    /// Replace the content and mark the message modified.
+    pub fn edit(&mut self, content: String) {
+        match self {
+            Message::Human(message) => {
+                message.content = content;
+                message.mark_modified();
+            }
+            Message::Model(message) => {
+                message.content = content;
+                message.mark_modified();
+            }
+        }
+    }
+}
+
 impl Turn {
+    /// An enabled turn with a fresh random (version 4) uuid, created now, holding `message` as
+    /// its active alternate.
+    pub fn new(message: Message) -> Turn {
+        let mut turn = Turn {
+            id: Uuid::new_v4().to_string(),
+            enabled: true,
+            time_created: Timestamp::now(),
+            time_modified: None,
+            active_message: None,
+            alternates: Vec::new(),
+        };
+        turn.append_item(message);
+        turn
+    }
+
     /// The number of alternates.
     pub fn item_count(&self) -> usize {
         self.alternates.len()
@@ -27,12 +156,14 @@ impl Turn {
 
     /// The alternate with `id`.
     pub fn find_message(&self, id: &str) -> Option<&Message> {
-        self.alternates.iter().find(|message| message.id == id)
+        self.alternates.iter().find(|message| message.id() == id)
     }
 
     /// The index of the alternate with `id`.
     pub(super) fn message_index(&self, id: &str) -> Option<usize> {
-        self.alternates.iter().position(|message| message.id == id)
+        self.alternates
+            .iter()
+            .position(|message| message.id() == id)
     }
 
     /// The active alternate.

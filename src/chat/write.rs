@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde::{Serialize, Serializer};
 
-use super::{Bundle, Error, Generation, Message, Meta, Result, Role, State, Timestamp, Turn};
+use super::{
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn,
+};
 
 /// A file's top-level object: its `kind` discriminator, then its fields.
 #[derive(Serialize)]
@@ -15,23 +17,23 @@ struct Tagged<'a, T> {
     body: &'a T,
 }
 
-impl Serialize for Message {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        #[derive(Serialize)]
-        struct Wire<'a> {
-            id: &'a str,
-            role: Role,
-            participant: &'a Option<String>,
-            time_created: Timestamp,
-            time_modified: Option<Timestamp>,
-            content: &'a str,
-            content_tokens: Option<u64>,
-            content_hash: &'a Option<String>,
-            generated: bool,
-            #[serde(flatten)]
-            generation: &'a Option<Generation>,
-        }
-        Wire {
+/// The fields every message writes, ending with `generated`.
+#[derive(Serialize)]
+struct AuthoredWire<'a> {
+    id: &'a str,
+    role: Role,
+    participant: &'a str,
+    time_created: Timestamp,
+    time_modified: Option<Timestamp>,
+    content: &'a str,
+    content_tokens: Option<u64>,
+    content_hash: &'a Option<String>,
+    generated: bool,
+}
+
+impl HumanMessage {
+    fn wire(&self) -> AuthoredWire<'_> {
+        AuthoredWire {
             id: &self.id,
             role: self.role,
             participant: &self.participant,
@@ -40,10 +42,62 @@ impl Serialize for Message {
             content: &self.content,
             content_tokens: self.content_tokens,
             content_hash: &self.content_hash,
-            generated: self.generation.is_some(),
-            generation: &self.generation,
+            generated: false,
         }
-        .serialize(serializer)
+    }
+}
+
+/// A model message's wire form: the authored fields, then its own.
+#[derive(Serialize)]
+struct ModelWire<'a> {
+    #[serde(flatten)]
+    authored: AuthoredWire<'a>,
+    provider: &'a Option<String>,
+    model: &'a Option<String>,
+    reasoning: &'a str,
+    completion_tokens: u64,
+    reasoning_tokens: u64,
+    reasoning_hash: &'a Option<String>,
+    content_duration: f64,
+    reasoning_duration: f64,
+    reply_received_time: Option<Timestamp>,
+    finish_reason: &'a Option<String>,
+}
+
+impl ModelMessage {
+    fn wire(&self) -> ModelWire<'_> {
+        ModelWire {
+            authored: AuthoredWire {
+                id: &self.id,
+                role: self.role,
+                participant: &self.participant,
+                time_created: self.time_created,
+                time_modified: self.time_modified,
+                content: &self.content,
+                content_tokens: self.content_tokens,
+                content_hash: &self.content_hash,
+                generated: true,
+            },
+            provider: &self.provider,
+            model: &self.model,
+            reasoning: &self.reasoning,
+            completion_tokens: self.completion_tokens,
+            reasoning_tokens: self.reasoning_tokens,
+            reasoning_hash: &self.reasoning_hash,
+            content_duration: self.content_duration,
+            reasoning_duration: self.reasoning_duration,
+            reply_received_time: self.reply_received_time,
+            finish_reason: &self.finish_reason,
+        }
+    }
+}
+
+impl Serialize for Message {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Message::Human(message) => message.wire().serialize(serializer),
+            Message::Model(message) => message.wire().serialize(serializer),
+        }
     }
 }
 

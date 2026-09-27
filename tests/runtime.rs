@@ -5,8 +5,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    self, Bundle, Chat, Message, Meta, ParticipantSelection, Participants, Prompt, Role,
-    SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection,
+    Participants, Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection,
+    Timestamp, Turn,
 };
 use ashyo::config::Config;
 use ashyo::runtime::{Error, Paths, Runtime};
@@ -270,17 +271,16 @@ fn a_runtime_stopped_before_running_does_not_loop() {
 }
 
 fn message(id: &str) -> Message {
-    Message {
+    Message::Human(HumanMessage {
         id: id.to_owned(),
         role: Role::User,
-        participant: None,
+        participant: "User".to_owned(),
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
         content: format!("{id} says hi"),
         content_tokens: None,
         content_hash: None,
-        generation: None,
-    }
+    })
 }
 
 fn turn(id: &str, messages: &[&str]) -> Turn {
@@ -309,7 +309,15 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert!(runtime.catalog().is_empty());
 
     runtime
-        .with_chat(&id, |chat| chat.register_turn(turn("t", &["m"])))
+        .with_chat(&id, |chat| {
+            let message = HumanMessage::new(chat, "Hello.".to_owned());
+            let turn = Turn::new(Message::Human(message));
+            let turn_id = turn.id.clone();
+            chat.register_turn(turn);
+            let reply = ModelMessage::new(chat);
+            chat.append_message(&turn_id, Message::Model(reply))
+                .unwrap();
+        })
         .unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(matches!(
@@ -320,6 +328,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert!(bundle.meta.time_saved.is_some());
     assert_eq!(bundle.meta.turn_count, 1);
     assert_eq!(bundle.meta.personas, ["User"]);
+    assert_eq!(bundle.meta.characters, ["Assistant"]);
     assert_eq!(runtime.catalog()[&id].meta, bundle.meta);
 
     let reopened = runtime.open_chat(&id).unwrap();

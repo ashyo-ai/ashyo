@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ashyo::chat::{
-    Bundle, Chat, Error, Generation, Message, Meta, Role, Timestamp, Turn, messages_to_string,
-    state_to_string,
+    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Timestamp, Turn,
+    messages_to_string, state_to_string,
 };
 use ashyo::config::Config;
 use serde_json::{Map, Value, json};
@@ -20,40 +20,52 @@ fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
 }
 
-fn message(id: &str, role: Role, participant: Option<&str>) -> Message {
-    Message {
+fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
+    HumanMessage {
         id: id.to_owned(),
         role,
-        participant: participant.map(str::to_owned),
+        participant: participant.to_owned(),
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
         content: format!("{id} says hi"),
         content_tokens: None,
         content_hash: None,
-        generation: None,
     }
+}
+
+fn message(id: &str, role: Role, participant: &str) -> Message {
+    Message::Human(human(id, role, participant))
 }
 
 fn user(id: &str) -> Message {
-    message(id, Role::User, Some("User"))
+    message(id, Role::User, "User")
+}
+
+fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelMessage {
+    ModelMessage {
+        id: id.to_owned(),
+        role: Role::Assistant,
+        participant: "Assistant".to_owned(),
+        time_created: ts("2026-08-02T10:00:00.000000Z"),
+        time_modified: None,
+        content: format!("{id} says hi"),
+        content_tokens: None,
+        content_hash: None,
+        provider: Some("koboldcpp".to_owned()),
+        model: None,
+        reasoning: "hmm".to_owned(),
+        completion_tokens: 0,
+        reasoning_tokens: 0,
+        reasoning_hash: None,
+        content_duration,
+        reasoning_duration,
+        reply_received_time: None,
+        finish_reason: None,
+    }
 }
 
 fn generated(id: &str, content_duration: f64, reasoning_duration: f64) -> Message {
-    Message {
-        generation: Some(Generation {
-            provider: Some("koboldcpp".to_owned()),
-            model: None,
-            reasoning: "hmm".to_owned(),
-            completion_tokens: 0,
-            reasoning_tokens: 0,
-            reasoning_hash: None,
-            content_duration,
-            reasoning_duration,
-            reply_received_time: None,
-            finish_reason: None,
-        }),
-        ..message(id, Role::Assistant, Some("Assistant"))
-    }
+    Message::Model(model(id, content_duration, reasoning_duration))
 }
 
 fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
@@ -73,7 +85,7 @@ fn alternates(ids: &[&str], active: usize) -> Turn {
 }
 
 fn alternate_ids(turn: &Turn) -> Vec<&str> {
-    turn.alternates.iter().map(|m| m.id.as_str()).collect()
+    turn.alternates.iter().map(Message::id).collect()
 }
 
 fn chat(turns: Vec<Turn>) -> Chat {
@@ -135,7 +147,7 @@ fn append_makes_the_new_alternate_active() {
 #[test]
 fn delete_before_the_active_alternate_shifts_the_active_index() {
     let mut turn = alternates(&["a", "b", "c"], 1);
-    assert_eq!(turn.delete_item(0).id, "a");
+    assert_eq!(turn.delete_item(0).id(), "a");
     assert_eq!(alternate_ids(&turn), ["b", "c"]);
     assert_eq!(turn.active_message, Some(0));
     assert!(turn.time_modified.is_some());
@@ -277,7 +289,7 @@ fn chat_move_shifts_the_turns_between() {
 fn finding_an_unknown_turn_or_message_fails() {
     let chat = chat_of(&["a"]);
     assert_eq!(chat.find_turn("a").unwrap().id, "a");
-    assert_eq!(chat.find_message("a-m").unwrap().id, "a-m");
+    assert_eq!(chat.find_message("a-m").unwrap().id(), "a-m");
     let error = chat.find_turn("zz").unwrap_err();
     assert!(matches!(error, Error::TurnNotFound));
     assert_eq!(error.to_string(), "Turn not found.");
@@ -289,48 +301,59 @@ fn finding_an_unknown_turn_or_message_fails() {
 // Operations.
 
 #[test]
-fn register_turn_appends_and_stamps_participants() {
+fn register_turn_appends_it() {
     let mut chat = chat_of(&["a"]);
-    chat.register_turn(turn(
-        "x",
-        vec![
-            message("u", Role::User, None),
-            message("s", Role::System, None),
-            message("n", Role::Assistant, Some("Aria")),
-            message("g", Role::Assistant, None),
-        ],
-        0,
-    ));
+    chat.register_turn(turn("x", vec![message("u", Role::User, "Old")], 0));
     let turn = chat.tail_turn().unwrap();
     assert_eq!(turn.id, "x");
-    let participants: Vec<Option<&str>> = turn
-        .alternates
-        .iter()
-        .map(|m| m.participant.as_deref())
-        .collect();
-    assert_eq!(
-        participants,
-        [Some("User"), None, Some("Aria"), Some("Assistant")]
-    );
+    assert_eq!(turn.alternates[0].participant(), "Old");
     assert!(chat.time_modified.is_some());
 }
 
 #[test]
-fn stamping_uses_the_selected_persona_and_character() {
+fn constructors_stamp_the_selected_persona_and_character() {
     let mut chat = Chat::new(None);
     chat.state.participants.persona.preset = "Ada".to_owned();
     chat.state.participants.character.preset = "Aria".to_owned();
-    let mut user = message("u", Role::User, None);
-    let mut assistant = message("a", Role::Assistant, None);
-    let mut stamped = message("s", Role::User, Some("Kept"));
-    let mut system = message("y", Role::System, None);
-    for message in [&mut user, &mut assistant, &mut stamped, &mut system] {
-        chat.stamp_message_participant(message);
-    }
-    assert_eq!(user.participant.as_deref(), Some("Ada"));
-    assert_eq!(assistant.participant.as_deref(), Some("Aria"));
-    assert_eq!(stamped.participant.as_deref(), Some("Kept"));
-    assert_eq!(system.participant, None);
+
+    let human = HumanMessage::new(&chat, "Hello.".to_owned());
+    assert!(uuid_shape(&human.id), "{} is not a v4 uuid", human.id);
+    assert_ne!(human.id, HumanMessage::new(&chat, String::new()).id);
+    assert_eq!(human.role, Role::User);
+    assert_eq!(human.participant, "Ada");
+    assert_eq!(human.content, "Hello.");
+    assert_eq!(human.time_modified, None);
+    assert_eq!(human.content_tokens, None);
+    assert_eq!(human.content_hash, None);
+
+    let model = ModelMessage::new(&chat);
+    assert!(uuid_shape(&model.id), "{} is not a v4 uuid", model.id);
+    assert_eq!(model.role, Role::Assistant);
+    assert_eq!(model.participant, "Aria");
+    assert_eq!(model.content, "");
+    assert_eq!(model.time_modified, None);
+    assert_eq!(model.provider, None);
+    assert_eq!(model.model, None);
+    assert_eq!(model.reasoning, "");
+    assert_eq!(model.completion_tokens, 0);
+    assert_eq!(model.reasoning_tokens, 0);
+    assert_eq!(model.reasoning_hash, None);
+    assert_eq!(model.duration(), 0.0);
+    assert_eq!(model.reply_received_time, None);
+    assert_eq!(model.finish_reason, None);
+}
+
+#[test]
+fn a_new_turn_holds_its_message_active() {
+    let chat = Chat::new(None);
+    let message = Message::Human(HumanMessage::new(&chat, "Hello.".to_owned()));
+    let turn = Turn::new(message.clone());
+    assert!(uuid_shape(&turn.id), "{} is not a v4 uuid", turn.id);
+    assert_ne!(turn.id, Turn::new(message.clone()).id);
+    assert!(turn.enabled);
+    assert_eq!(turn.alternates, [message]);
+    assert_eq!(turn.active_message, Some(0));
+    assert!(turn.time_modified.is_some());
 }
 
 #[test]
@@ -398,37 +421,66 @@ fn cycling_a_turn_without_alternates_changes_nothing() {
 }
 
 #[test]
-fn append_message_stamps_and_activates_it() {
+fn append_message_activates_it() {
     let mut chat = chat_of(&["a"]);
-    chat.append_message("a", message("x", Role::Assistant, None))
-        .unwrap();
+    let message = ModelMessage::new(&chat);
+    let id = message.id.clone();
+    chat.append_message("a", Message::Model(message)).unwrap();
     let turn = &chat.turns[0];
-    assert_eq!(alternate_ids(turn), ["a-m", "x"]);
+    assert_eq!(alternate_ids(turn), ["a-m", id.as_str()]);
     assert_eq!(turn.active_message, Some(1));
-    assert_eq!(turn.alternates[1].participant.as_deref(), Some("Assistant"));
+    assert_eq!(turn.alternates[1].participant(), "Assistant");
     assert!(chat.time_modified.is_some());
 }
 
 #[test]
 fn editing_marks_the_message_turn_and_chat() {
-    let mut chat = chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
-    chat.edit_message("g", "  as given\n".to_owned()).unwrap();
-    let message = &chat.turns[0].alternates[0];
+    let mut chat = chat(vec![turn(
+        "t",
+        vec![user("u"), generated("g", 0.0, 0.0)],
+        0,
+    )]);
+    chat.change_message("u", |message| message.edit("  as given\n".to_owned()))
+        .unwrap();
+    let Message::Human(message) = &chat.turns[0].alternates[0] else {
+        panic!("a human message");
+    };
     assert_eq!(message.content, "  as given\n");
     assert!(message.time_modified.is_some());
     assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
-    chat.edit_reasoning("g", "because".to_owned()).unwrap();
-    let generation = chat.turns[0].alternates[0].generation.as_ref().unwrap();
-    assert_eq!(generation.reasoning, "because");
+
+    let mut chat = self::chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
+    chat.change_message("g", |message| message.edit("new".to_owned()))
+        .unwrap();
+    assert_eq!(chat.turns[0].alternates[0].content(), "new");
 }
 
 #[test]
-fn editing_reasoning_requires_a_generated_message() {
-    let mut chat = chat_of(&["a"]);
-    let error = chat.edit_reasoning("a-m", "x".to_owned()).unwrap_err();
-    assert!(matches!(error, Error::NotGenerated));
-    assert_eq!(chat.time_modified, None);
+fn editing_reasoning_marks_the_model_message_turn_and_chat() {
+    let mut model = model("g", 0.0, 0.0);
+    model.edit_reasoning("alone".to_owned());
+    assert_eq!(model.reasoning, "alone");
+    assert!(model.time_modified.is_some());
+
+    let mut chat = chat(vec![turn("t", vec![generated("g", 0.0, 0.0)], 0)]);
+    chat.change_message("g", |message| {
+        if let Message::Model(model) = message {
+            model.edit_reasoning("because".to_owned());
+        }
+    })
+    .unwrap();
+    let Message::Model(model) = &chat.turns[0].alternates[0] else {
+        panic!("a model message");
+    };
+    assert_eq!(model.reasoning, "because");
+    assert!(model.time_modified.is_some());
+    assert!(chat.turns[0].time_modified.is_some());
+    assert!(chat.time_modified.is_some());
+    assert!(matches!(
+        chat.change_message("zz", |_| ()),
+        Err(Error::MessageNotFound)
+    ));
 }
 
 #[test]
@@ -459,9 +511,9 @@ fn swiping_is_refused_off_the_tail_turn() {
     assert_eq!(chat.swipe_message_right("b").unwrap(), None);
     assert_eq!(chat.turns[0].active_message, Some(0));
     assert_eq!(chat.time_modified, None);
-    assert_eq!(chat.swipe_message_right("c").unwrap().unwrap().id, "d");
-    assert_eq!(chat.swipe_message_right("c").unwrap().unwrap().id, "c");
-    assert_eq!(chat.swipe_message_left("c").unwrap().unwrap().id, "d");
+    assert_eq!(chat.swipe_message_right("c").unwrap().unwrap().id(), "d");
+    assert_eq!(chat.swipe_message_right("c").unwrap().unwrap().id(), "c");
+    assert_eq!(chat.swipe_message_left("c").unwrap().unwrap().id(), "d");
     assert!(chat.time_modified.is_some());
 }
 
@@ -484,10 +536,14 @@ fn rename_collapses_whitespace_and_requires_a_name() {
 fn excerpt_is_the_tail_turns_active_content_collapsed() {
     assert_eq!(Chat::new(None).excerpt(), "");
     assert_eq!(chat(vec![turn("t", Vec::new(), 0)]).excerpt(), "");
-    let mut first = user("a");
-    first.content = "first".to_owned();
-    let mut active = user("b");
-    active.content = "  Hello,\n\n  there. ".to_owned();
+    let first = Message::Human(HumanMessage {
+        content: "first".to_owned(),
+        ..human("a", Role::User, "User")
+    });
+    let active = Message::Human(HumanMessage {
+        content: "  Hello,\n\n  there. ".to_owned(),
+        ..human("b", Role::User, "User")
+    });
     let chat = chat(vec![
         turn("s", vec![first.clone()], 0),
         turn("t", vec![first, active], 1),
@@ -496,8 +552,9 @@ fn excerpt_is_the_tail_turns_active_content_collapsed() {
 }
 
 #[test]
-fn message_duration_is_zero_for_a_human_message() {
+fn message_duration_is_zero_for_a_human_message_and_summed_for_a_model_message() {
     assert_eq!(user("a").duration(), 0.0);
+    assert_eq!(model("g", 1.5, 0.25).duration(), 1.75);
     assert_eq!(generated("g", 1.5, 0.25).duration(), 1.75);
 }
 
@@ -532,29 +589,25 @@ fn chat_duration_rounds_the_active_messages_sum() {
 
 fn transcript() -> Vec<Turn> {
     vec![
-        turn(
-            "t1",
-            vec![message("m1", Role::User, Some("Ada")), user("m2")],
-            0,
-        ),
+        turn("t1", vec![message("m1", Role::User, "Ada"), user("m2")], 0),
         turn(
             "t2",
             vec![
-                message("m3", Role::Assistant, Some("Aria")),
-                message("m4", Role::Assistant, None),
-                Message {
+                message("m3", Role::Assistant, "Aria"),
+                generated("m4", 0.0, 0.0),
+                Message::Model(ModelMessage {
                     content: " Last\n reply ".to_owned(),
-                    ..generated("m5", 2.0, 0.5)
-                },
+                    ..model("m5", 2.0, 0.5)
+                }),
             ],
             2,
         ),
         turn(
             "t3",
             vec![
-                message("m6", Role::User, Some("Ada")),
-                message("m7", Role::System, Some("Narrator")),
-                message("m8", Role::Assistant, Some("Aria")),
+                message("m6", Role::User, "Ada"),
+                message("m7", Role::Assistant, "Narrator"),
+                message("m8", Role::Assistant, "Aria"),
             ],
             2,
         ),
@@ -582,7 +635,11 @@ fn to_bundle_derives_the_metadata() {
             persona: "Ada".to_owned(),
             personas: vec!["Ada".to_owned(), "User".to_owned()],
             character: "Assistant".to_owned(),
-            characters: vec!["Aria".to_owned(), "Assistant".to_owned()],
+            characters: vec![
+                "Aria".to_owned(),
+                "Assistant".to_owned(),
+                "Narrator".to_owned(),
+            ],
         }
     );
     assert_eq!(bundle.state, chat.state);
@@ -735,13 +792,13 @@ fn read(dir: &Path, name: &str) -> String {
     fs::read_to_string(dir.join(name)).unwrap()
 }
 
-fn stamped_turns() -> Vec<Turn> {
+fn loaded_turns() -> Vec<Turn> {
     vec![turn(
         "t",
         vec![
-            message("a", Role::User, Some("Ada")),
-            message("b", Role::Assistant, Some("Aria")),
-            message("c", Role::System, None),
+            message("a", Role::User, "Ada"),
+            message("b", Role::Assistant, "Aria"),
+            generated("c", 1.0, 0.5),
         ],
         0,
     )]
@@ -750,7 +807,7 @@ fn stamped_turns() -> Vec<Turn> {
 #[test]
 fn loading_with_every_item_present_changes_and_rewrites_nothing() {
     let dir = scratch("present");
-    let bundle = full_bundle(stamped_turns());
+    let bundle = full_bundle(loaded_turns());
     let written = write_marked(&dir, &bundle);
     let chat = Chat::load(&dir, &full_config()).unwrap();
     assert_eq!(chat.state, bundle.state);
@@ -762,7 +819,7 @@ fn loading_with_every_item_present_changes_and_rewrites_nothing() {
 #[test]
 fn loading_with_every_item_absent_resets_each_selection() {
     let dir = scratch("absent");
-    let bundle = full_bundle(stamped_turns());
+    let bundle = full_bundle(loaded_turns());
     let written = write_marked(&dir, &bundle);
     let chat = Chat::load(&dir, &Config::default()).unwrap();
 
@@ -821,7 +878,7 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
     let full = Chat::load(
         &{
             let dir = scratch("only-full");
-            write_marked(&dir, &full_bundle(stamped_turns()));
+            write_marked(&dir, &full_bundle(loaded_turns()));
             dir
         },
         &full_config(),
@@ -830,7 +887,7 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
     .state;
     for (kind, remove) in cases {
         let dir = scratch(&format!("only-{kind}"));
-        let written = write_marked(&dir, &full_bundle(stamped_turns()));
+        let written = write_marked(&dir, &full_bundle(loaded_turns()));
         let mut config = full_config();
         remove(&mut config);
         let state = Chat::load(&dir, &config).unwrap().state;
@@ -874,54 +931,6 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
         assert_eq!(read(&dir, "state.json"), rewritten, "{kind}");
         assert_eq!(read(&dir, "messages.jsonl"), written.messages, "{kind}");
     }
-}
-
-#[test]
-fn loading_stamps_messages_without_a_participant() {
-    let dir = scratch("stamp");
-    let turns = vec![turn(
-        "t",
-        vec![
-            message("a", Role::User, None),
-            message("b", Role::Assistant, None),
-            message("c", Role::System, None),
-            message("d", Role::User, Some("Old")),
-        ],
-        0,
-    )];
-    let written = write_marked(&dir, &full_bundle(turns));
-    let chat = Chat::load(&dir, &full_config()).unwrap();
-    let participants: Vec<Option<&str>> = chat.turns[0]
-        .alternates
-        .iter()
-        .map(|m| m.participant.as_deref())
-        .collect();
-    assert_eq!(
-        participants,
-        [Some("Ada"), Some("Aria"), None, Some("Old")]
-    );
-    assert_eq!(read(&dir, "state.json"), written.state);
-    assert_eq!(
-        read(&dir, "messages.jsonl"),
-        messages_to_string(&chat.turns)
-    );
-}
-
-#[test]
-fn loading_stamps_with_the_normalized_selection() {
-    let dir = scratch("stamp-normalized");
-    let turns = vec![turn("t", vec![message("a", Role::User, None)], 0)];
-    write_marked(&dir, &full_bundle(turns));
-    let chat = Chat::load(&dir, &Config::default()).unwrap();
-    assert_eq!(
-        chat.turns[0].alternates[0].participant.as_deref(),
-        Some("User")
-    );
-    assert_eq!(read(&dir, "state.json"), state_to_string(&chat.state));
-    assert_eq!(
-        read(&dir, "messages.jsonl"),
-        messages_to_string(&chat.turns)
-    );
 }
 
 #[test]

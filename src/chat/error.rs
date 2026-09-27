@@ -39,8 +39,6 @@ pub enum Error {
     InvalidTurnIndex,
     /// A chat was renamed to a name that is blank once its whitespace is collapsed.
     NameRequired,
-    /// Reasoning was edited on a message that is not generated.
-    NotGenerated,
 }
 
 impl Error {
@@ -58,8 +56,7 @@ impl Error {
             | Error::TurnNotFound
             | Error::MessageNotFound
             | Error::InvalidTurnIndex
-            | Error::NameRequired
-            | Error::NotGenerated => None,
+            | Error::NameRequired => None,
         }
     }
 }
@@ -79,7 +76,6 @@ impl fmt::Display for Error {
             Error::MessageNotFound => write!(f, "Message not found."),
             Error::InvalidTurnIndex => write!(f, "Invalid turn index."),
             Error::NameRequired => write!(f, "Chat name is required."),
-            Error::NotGenerated => write!(f, "Message is not generated."),
         }
     }
 }

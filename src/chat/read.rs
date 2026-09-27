@@ -7,9 +7,9 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::{
-    Bundle, Error, Generation, Message, Meta, Overrides, ParticipantSelection, Participants,
-    Prompt, Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection,
-    Timestamp, Turn,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection,
+    Participants, Prompt, Result, Role, SamplerSelection, Samplers, Selection, State,
+    TemplateSelection, Timestamp, Turn,
 };
 
 const META_KEYS: &[&str] = &[
@@ -54,7 +54,7 @@ const MESSAGE_KEYS: &[&str] = &[
     "content_hash",
     "generated",
 ];
-const GENERATION_KEYS: &[&str] = &[
+const MODEL_KEYS: &[&str] = &[
     "provider",
     "model",
     "reasoning",
@@ -253,13 +253,49 @@ fn role(value: &Value) -> Option<Role> {
     match value.as_str()? {
         "user" => Some(Role::User),
         "assistant" => Some(Role::Assistant),
-        "system" => Some(Role::System),
         _ => None,
     }
 }
 
-fn generation(object: &Object<'_>) -> Result<Generation> {
-    Ok(Generation {
+/// A message: a model message when `generated` is true, whose fields are known keys only then,
+/// else a human message.
+fn message(value: &Value, path: String) -> Result<Message> {
+    let object = Object::new(value, path, &[MESSAGE_KEYS, MODEL_KEYS])?;
+    let generated = object.decode("generated", Value::as_bool)?;
+    let object = if generated {
+        object
+    } else {
+        Object::new(value, object.path, &[MESSAGE_KEYS])?
+    };
+    let id = object.decode("id", string)?;
+    let role = object.decode("role", role)?;
+    let participant = object.decode("participant", string)?;
+    let time_created = object.decode("time_created", timestamp)?;
+    let time_modified = object.nullable("time_modified", timestamp)?;
+    let content = object.decode("content", string)?;
+    let content_tokens = object.nullable("content_tokens", Value::as_u64)?;
+    let content_hash = object.nullable("content_hash", string)?;
+    if !generated {
+        return Ok(Message::Human(HumanMessage {
+            id,
+            role,
+            participant,
+            time_created,
+            time_modified,
+            content,
+            content_tokens,
+            content_hash,
+        }));
+    }
+    Ok(Message::Model(ModelMessage {
+        id,
+        role,
+        participant,
+        time_created,
+        time_modified,
+        content,
+        content_tokens,
+        content_hash,
         provider: object.nullable("provider", string)?,
         model: object.nullable("model", string)?,
         reasoning: object.decode("reasoning", string)?,
@@ -270,29 +306,7 @@ fn generation(object: &Object<'_>) -> Result<Generation> {
         reasoning_duration: object.decode("reasoning_duration", Value::as_f64)?,
         reply_received_time: object.nullable("reply_received_time", timestamp)?,
         finish_reason: object.nullable("finish_reason", string)?,
-    })
-}
-
-/// A message; its model fields are known keys only when `generated` is true.
-fn message(value: &Value, path: String) -> Result<Message> {
-    let object = Object::new(value, path, &[MESSAGE_KEYS, GENERATION_KEYS])?;
-    let generated = object.decode("generated", Value::as_bool)?;
-    let object = if generated {
-        object
-    } else {
-        Object::new(value, object.path, &[MESSAGE_KEYS])?
-    };
-    Ok(Message {
-        id: object.decode("id", string)?,
-        role: object.decode("role", role)?,
-        participant: object.nullable("participant", string)?,
-        time_created: object.decode("time_created", timestamp)?,
-        time_modified: object.nullable("time_modified", timestamp)?,
-        content: object.decode("content", string)?,
-        content_tokens: object.nullable("content_tokens", Value::as_u64)?,
-        content_hash: object.nullable("content_hash", string)?,
-        generation: generated.then(|| generation(&object)).transpose()?,
-    })
+    }))
 }
 
 fn turn(value: &Value, path: String) -> Result<Turn> {

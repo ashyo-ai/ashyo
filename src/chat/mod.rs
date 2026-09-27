@@ -144,29 +144,44 @@ pub struct Turn {
 pub enum Role {
     User,
     Assistant,
-    System,
 }
 
-/// One message of a turn. Written with `generated` after `content_hash`, true exactly when
-/// `generation` is present, followed by the generation's fields.
+/// One alternate of a turn: a message a person wrote or one a model generated. Written as one
+/// flat object: the authored fields, then `generated`, true exactly for a model message, then a
+/// model message's own fields.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Message {
+pub enum Message {
+    Human(HumanMessage),
+    Model(ModelMessage),
+}
+
+/// A message a person wrote, its role `user` unless given otherwise.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HumanMessage {
     pub id: String,
     pub role: Role,
-    /// The persona or character name captured when the message was stamped.
-    pub participant: Option<String>,
+    /// The persona or character name stamped when the message was created.
+    pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub content: String,
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
-    /// The model fields, present only on a generated message.
-    pub generation: Option<Generation>,
 }
 
-/// The fields a model-generated message carries beyond a human one.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Generation {
+/// A message a model generated, its role `assistant` unless given otherwise: the authored
+/// fields of a [`HumanMessage`] and the generation's own.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelMessage {
+    pub id: String,
+    pub role: Role,
+    /// The persona or character name stamped when the message was created.
+    pub participant: String,
+    pub time_created: Timestamp,
+    pub time_modified: Option<Timestamp>,
+    pub content: String,
+    pub content_tokens: Option<u64>,
+    pub content_hash: Option<String>,
     pub provider: Option<String>,
     pub model: Option<String>,
     pub reasoning: String,
