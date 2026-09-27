@@ -1,6 +1,8 @@
 //! The chat-completions message list: one message per candidate, the rows' candidates with
 //! their row prefixes, consecutive system messages squashed as the context template sets, then
-//! post-processed as it sets.
+//! post-processed as it sets. Each list rendered is logged at `trace`.
+
+use log::trace;
 
 use super::text::RowUnit;
 use super::{Candidate, CandidateKind, Inputs, Role};
@@ -127,6 +129,8 @@ impl Inputs {
             }
             previous_squashable = squash;
         }
-        self.post_process(messages)
+        let messages = self.post_process(messages);
+        trace!("Rendered the chat-completions messages: {messages:?}");
+        messages
     }
 }

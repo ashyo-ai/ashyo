@@ -1,8 +1,12 @@
 //! HTTP calls over `ureq`: the request each call sends, and how its outcome reads. What an
-//! outcome does to the endpoint is the caller's to apply.
+//! outcome does to the endpoint is the caller's to apply. Each call logs its method, URL,
+//! status, and duration at `debug`, and its request and response bodies at `trace`; never its
+//! headers, which carry the API key.
 
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use log::{debug, trace};
 
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
@@ -121,24 +125,64 @@ fn classify<T>(error: ureq::Error) -> Reply<T> {
     }
 }
 
+/// A call as its log entries name it: its method and URL, and when it started.
+struct Call<'a> {
+    method: &'static str,
+    url: &'a str,
+    start: Instant,
+}
+
+impl<'a> Call<'a> {
+    fn start(method: &'static str, url: &'a str) -> Call<'a> {
+        Call {
+            method,
+            url,
+            start: Instant::now(),
+        }
+    }
+
+    /// Log the call's answer, or that it got none.
+    fn log(&self, status: Option<u16>) {
+        let (method, url) = (self.method, self.url);
+        let elapsed = self.start.elapsed().as_secs_f64();
+        match status {
+            Some(status) => debug!("{method} {url} answered {status} in {elapsed:.3} s"),
+            None => debug!("{method} {url} got no answer after {elapsed:.3} s"),
+        }
+    }
+}
+
 fn finish<T>(
+    call: &Call,
     result: Result<Response<Body>, ureq::Error>,
     read: impl FnOnce(Body) -> Result<T, ureq::Error>,
 ) -> Reply<T> {
     let response = match result {
         Ok(response) => response,
-        Err(error) => return classify(error),
+        Err(error) => {
+            call.log(None);
+            return classify(error);
+        }
     };
     let status = response.status().as_u16();
+    call.log(Some(status));
     let mut body = response.into_body();
     if status >= 400 {
         let body = body.read_to_string().unwrap_or_default();
+        trace!("{} {} rejected with body: {body}", call.method, call.url);
         return Reply::Rejected { status, body };
     }
     match read(body) {
         Ok(value) => Reply::Ok(value),
         Err(error) => classify(error),
     }
+}
+
+/// Read the whole body, logging it.
+fn read_logged(call: &Call, body: Body) -> Result<String, ureq::Error> {
+    let body = read_all(body)?;
+    trace!("{} {} answered with body: {body}", call.method, call.url);
+    Ok(body)
 }
 
 fn read_all(body: Body) -> Result<String, ureq::Error> {
@@ -153,12 +197,13 @@ pub(crate) fn get(
     api_key: &str,
     read_timeout: Duration,
 ) -> Reply<String> {
+    let call = Call::start("GET", url);
     let request = headers(agent.get(url), api_key)
         .config()
         .timeout_recv_response(Some(read_timeout))
         .timeout_recv_body(Some(read_timeout))
         .build();
-    finish(request.call(), read_all)
+    finish(&call, request.call(), |body| read_logged(&call, body))
 }
 
 /// POST `content` to `url`, reading the whole body; receiving the response and its body each
@@ -170,12 +215,16 @@ pub(crate) fn post(
     content: &str,
     read_timeout: Duration,
 ) -> Reply<String> {
+    let call = Call::start("POST", url);
+    trace!("POST {url} sends body: {content}");
     let request = headers(agent.post(url), api_key)
         .config()
         .timeout_recv_response(Some(read_timeout))
         .timeout_recv_body(Some(read_timeout))
         .build();
-    finish(request.send(content), read_all)
+    finish(&call, request.send(content), |body| {
+        read_logged(&call, body)
+    })
 }
 
 /// POST `content` to `url`, returning the body unread; receiving the response times out after
@@ -188,9 +237,11 @@ pub(crate) fn post_stream(
     content: &str,
     read_timeout: Duration,
 ) -> Reply<BodyReader<'static>> {
+    let call = Call::start("POST", url);
+    trace!("POST {url} sends body: {content}");
     let request = headers(agent.post(url), api_key)
         .config()
         .timeout_recv_response(Some(read_timeout))
         .build();
-    finish(request.send(content), |body| Ok(body.into_reader()))
+    finish(&call, request.send(content), |body| Ok(body.into_reader()))
 }

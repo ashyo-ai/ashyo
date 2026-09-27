@@ -2,6 +2,7 @@
 mod koboldcpp;
 mod openrouter;
 
+use log::warn;
 use serde_json::{Map, Value};
 
 use crate::chat::{Chat, Result};
@@ -33,6 +34,14 @@ fn non_empty<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
 /// `body` parsed as JSON, or null when it is not JSON.
 fn maybe_parse(body: &str) -> Value {
     serde_json::from_str(body).unwrap_or(Value::Null)
+}
+
+/// An endpoint's answer `body` parsed as JSON, or null, logged at `warn`, when it is not JSON.
+fn parse_answer(body: &str) -> Value {
+    serde_json::from_str(body).unwrap_or_else(|error| {
+        warn!("A backend answer is not JSON, so it taught nothing: {error}");
+        Value::Null
+    })
 }
 
 /// The frozen samplers of `inputs` as the request writes them, each under the name the provider

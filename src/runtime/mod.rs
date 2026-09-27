@@ -8,6 +8,10 @@
 //! call it from a spawned thread, then call [`Runtime::stop`] from any other. A generation
 //! streams on whichever thread calls [`Runtime::stream`], its events reaching the receiver
 //! [`Runtime::stream_events`] hands out.
+//!
+//! The runtime logs its lifecycle at `info`: prepared and stopped, each chat created, opened,
+//! saved, closed, or deleted, each generation and its outcome, each sweep, and each library item
+//! created, renamed, or deleted; and at `error` what it swallows or reports on a caller's behalf.
 
 mod catalog;
 mod error;
@@ -28,6 +32,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use log::info;
 use serde_json::{Map, Value};
 
 use crate::chat::{self, Chat, SettingsPatch, Turn};
@@ -169,6 +174,13 @@ impl Runtime {
         let mut catalog = Catalog::new();
         catalog::catalog_chats(&paths.chats_dir, &mut catalog)?;
         let vocabularies = Vocabularies::new(paths.shipped_tokenizers_dir.clone());
+        info!(
+            "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
+            paths.config_file.display(),
+            paths.chats_dir.display(),
+            catalog.len(),
+            paths.shipped_tokenizers_dir.display()
+        );
         Ok(Runtime {
             paths,
             running: AtomicBool::new(true),
@@ -190,8 +202,8 @@ impl Runtime {
         })
     }
 
-    /// Run every task in turn, then sleep 100 ms, until stopped. A failing task is logged to
-    /// stderr and the loop continues. On exit the runtime is no longer running.
+    /// Run every task in turn, then sleep 100 ms, until stopped. A failing task is logged at
+    /// `error` and the loop continues. On exit the runtime is no longer running.
     pub fn run(&self) {
         let _teardown = Teardown(&self.running);
         while self.running.load(Ordering::SeqCst) {
@@ -208,7 +220,11 @@ impl Runtime {
     pub fn stop(&self) -> bool {
         self.lock().endpoints.clear();
         self.state.endpoint_changed.notify_all();
-        self.running.swap(false, Ordering::SeqCst)
+        let was_running = self.running.swap(false, Ordering::SeqCst);
+        if was_running {
+            info!("Stopped the runtime");
+        }
+        was_running
     }
 
     /// A copy of the config.
@@ -241,6 +257,7 @@ impl Runtime {
         };
         let id = chat.id.clone();
         self.lock().registered_chats.insert(id.clone(), chat);
+        info!("Created chat {id}");
         id
     }
 
@@ -250,6 +267,7 @@ impl Runtime {
         let chat = Chat::new(name);
         let id = chat.id.clone();
         self.lock().temporary_chat = Some(chat);
+        info!("Created temporary chat {id}");
         id
     }
 
@@ -267,6 +285,7 @@ impl Runtime {
         }
         if shared.is_temporary(id) {
             shared.temporary_chat = None;
+            info!("Discarded temporary chat {id}");
         }
         Ok(())
     }
@@ -288,6 +307,7 @@ impl Runtime {
             };
             catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
             shared.registered_chats.insert(id.to_owned(), chat);
+            info!("Opened chat {id}");
         }
         self.refresh_chat_connection_metadata(id)?;
         let mut shared = self.lock();
@@ -305,10 +325,12 @@ impl Runtime {
         }
         if shared.is_temporary(id) {
             shared.temporary_chat = None;
+            info!("Discarded temporary chat {id}");
         } else if let Some(chat) = shared.registered_chats.get_mut(id) {
             catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)?;
             context::sweep_chat_context_store(&self.store(id), chat, CONTEXT_SWEEP_GRACE)?;
             shared.registered_chats.remove(id);
+            info!("Closed chat {id}");
         }
         Ok(())
     }
@@ -327,7 +349,9 @@ impl Runtime {
         let mut shared = self.lock();
         shared.registered_chats.remove(id);
         shared.catalog.remove(id);
-        fs::remove_dir_all(&dir).map_err(|source| Error::Io { path: dir, source })
+        fs::remove_dir_all(&dir).map_err(|source| Error::Io { path: dir, source })?;
+        info!("Deleted chat {id}");
+        Ok(())
     }
 
     /// Run `f` on the open chat with `id`, leaving it for the snapshot task to save unless it is
@@ -472,15 +496,19 @@ impl Runtime {
 
     /// [`Chat::save_preset`] on the open chat with `chat_id`, then save the config and the chat.
     pub fn save_preset(&self, chat_id: &str, kind: Kind) -> Result<()> {
-        self.change_settings(chat_id, |chat, config| chat.save_preset(config, kind))
+        self.change_settings(chat_id, |chat, config| chat.save_preset(config, kind))?;
+        info!("Saved chat {chat_id}'s {kind:?} settings into its preset");
+        Ok(())
     }
 
     /// [`Chat::save_preset_as`] on the open chat with `chat_id`, then save the config and the
     /// chat. Returns the new item's name.
     pub fn save_preset_as(&self, chat_id: &str, kind: Kind, name: &str) -> Result<String> {
-        self.change_settings(chat_id, |chat, config| {
+        let saved = self.change_settings(chat_id, |chat, config| {
             chat.save_preset_as(config, kind, name)
-        })
+        })?;
+        info!("Created library item {kind:?} {saved:?} from chat {chat_id}");
+        Ok(saved)
     }
 
     /// Rename the item of `kind` named `name` to `new_name` and save the config. Every chat
@@ -500,6 +528,7 @@ impl Runtime {
         config.delete_item(kind, name)?;
         config.save(&self.paths.config_file)?;
         shared.config = config;
+        info!("Deleted library item {kind:?} {name:?}");
         let config = &shared.config;
         if let Some(chat) = &mut shared.temporary_chat {
             chat.state.normalize(config);
@@ -521,6 +550,10 @@ impl Runtime {
         let name = config.import_character_card(body)?;
         config.save(&self.paths.config_file)?;
         shared.config = config;
+        info!(
+            "Created library item {:?} {name:?} from a character card",
+            Kind::Character
+        );
         Ok(name)
     }
 
@@ -549,6 +582,13 @@ impl Runtime {
         };
         config.save(&self.paths.config_file)?;
         shared.config = config;
+        match name {
+            None => info!("Created library item {kind:?} {saved:?}"),
+            Some(name) if name != saved => {
+                info!("Renamed library item {kind:?} {name:?} to {saved:?}");
+            }
+            Some(name) => info!("Updated library item {kind:?} {name:?}"),
+        }
         if let Some(name) = name {
             self.rename_selections(shared, kind, name, &saved)?;
         }

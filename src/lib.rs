@@ -1,10 +1,13 @@
 //! Ashyo, a terminal client for LLM roleplay.
+//!
+//! Every module logs through the `log` facade; only a binary configures where entries go.
 
 pub mod chat;
 pub mod config;
 pub mod context;
 pub mod prompt;
 pub mod provider;
+pub mod report;
 pub mod runtime;
 pub mod tokenizer;
 pub mod transport;

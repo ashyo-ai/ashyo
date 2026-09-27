@@ -1,4 +1,5 @@
 
+use log::debug;
 use serde_json::{Map, Value};
 
 use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, Turn};
@@ -72,6 +73,20 @@ pub struct SettingsPatch {
     pub persona_overrides: Overrides,
     /// Character fields to override.
     pub character_overrides: Overrides,
+}
+
+/// What a log entry shows in place of an API key.
+const REDACTED: &str = "[redacted]";
+
+impl SettingsPatch {
+    /// A copy for a log entry: an API key among the connection overrides shown as redacted.
+    fn redacted(&self) -> SettingsPatch {
+        let mut patch = self.clone();
+        if let Some(key) = patch.connection_overrides.get_mut("api_key") {
+            *key = Value::from(REDACTED);
+        }
+        patch
+    }
 }
 
 /// The `state.json` path of the selection of `kind`.
@@ -664,8 +679,13 @@ impl Chat {
     }
 
     /// Apply `patch` to the chat, and its global banned tokens to `config`, then mark the chat
-    /// modified.
+    /// modified. The patch is logged at `debug`, without an API key it sets.
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
+        debug!(
+            "Patching the settings of chat {}: {:?}",
+            self.id,
+            patch.redacted()
+        );
         if let Some(tokens) = &patch.global_banned_tokens {
             config.sampler_globals.banned_tokens = tokens.clone();
         }

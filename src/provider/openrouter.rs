@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use super::{maybe_parse, non_empty, request_samplers, value};
+use log::trace;
+
+use super::{maybe_parse, non_empty, parse_answer, request_samplers, value};
 use crate::chat::{Chat, Result};
 use crate::config::{Config, Kind};
 use crate::context::Snapshot;
@@ -126,7 +128,7 @@ fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
 /// The models a model-list answer holds, those without an id and the unresolvable aliases left
 /// out, recording each listed model's canonical slug in `slugs`.
 pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
-    let body = maybe_parse(body);
+    let body = parse_answer(body);
     let mut models = Vec::new();
     for item in value(&body, "data")
         .and_then(Value::as_array)
@@ -158,7 +160,7 @@ pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
 
 /// The providers a provider-list answer holds, those without a slug left out.
 pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
-    let body = maybe_parse(body);
+    let body = parse_answer(body);
     value(&body, "data")
         .and_then(Value::as_array)
         .into_iter()
@@ -192,6 +194,7 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
         ));
     }
     prompt.push_str("<|im_start|>assistant\n");
+    trace!("Rendered the proxy prompt: {prompt}");
     prompt
 }
 

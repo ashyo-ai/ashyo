@@ -1,6 +1,8 @@
 //! The text-completions prompt: the story string the context-template rows render, wrapped in
 //! the instruct template's story-string sequences, then the messages in the instruct template's
-//! turn sequences, then the generation prefix.
+//! turn sequences, then the generation prefix. Each prompt rendered is logged at `trace`.
+
+use log::trace;
 
 use super::format::{expand_participant_names, trim_whitespace};
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
@@ -399,6 +401,7 @@ impl Inputs {
         if !continuing {
             instruct.write_generation_prefix(&mut out, self);
         }
+        trace!("Rendered the text-completions prompt: {out}");
         Some(out)
     }
 }

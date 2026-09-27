@@ -1,8 +1,9 @@
-//! Saving: the sparse form, written atomically.
+//! Saving: the sparse form, written atomically, and logged at `info` once written.
 
 use std::fs;
 use std::path::Path;
 
+use log::info;
 use serde_json::{Map, Value};
 
 use super::node::{Item, allow_all, save_node};
@@ -130,6 +131,8 @@ impl Config {
         if result.is_err() {
             let _ = fs::remove_file(&temp);
         }
-        result.map_err(error)
+        result.map_err(error)?;
+        info!("Saved the config to {}", path.display());
+        Ok(())
     }
 }

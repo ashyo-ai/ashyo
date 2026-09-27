@@ -15,6 +15,9 @@ use ashyo::prompt::Inputs;
 use ashyo::runtime::{Error, Paths, Runtime};
 use serde_json::{Map, Value};
 
+#[path = "support/log.rs"]
+mod logs;
+
 /// Fresh paths under a scratch root that does not exist yet.
 fn scratch(name: &str) -> Paths {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -156,7 +159,15 @@ fn the_catalog_holds_every_chat_and_skips_the_rest() {
     .unwrap();
     fs::write(paths.chats_dir.join("meta.json"), "{}").unwrap();
 
+    let mark = logs::mark();
     let catalog = Runtime::prepare(paths.clone()).unwrap().catalog();
+    for id in ["not-json", "bad-shape"] {
+        let skipped = format!("Skipped chat {id}: metadata file has invalid JSON.");
+        assert_eq!(
+            logs::reports_since(mark, &skipped),
+            [format!("WARN ashyo::runtime::catalog {skipped}")]
+        );
+    }
     let mut ids: Vec<&str> = catalog.keys().map(String::as_str).collect();
     ids.sort_unstable();
     assert_eq!(ids, ["a", "b"]);
@@ -583,6 +594,38 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     runtime.stop();
     looping.join().unwrap();
     assert_eq!(record_ids(&store), [reply]);
+}
+
+/// A task's failure is swallowed by the loop, so it is logged: once, as the context-gc task,
+/// which fails here because the chat's records directory is a file, runs once in five minutes.
+#[test]
+fn a_failed_task_is_logged_once() {
+    let paths = scratch("task-failure");
+    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let id = runtime.create_chat(None);
+    let store = Store::new(&paths.chats_dir.join(&id));
+    fs::create_dir_all(store.dir()).unwrap();
+    fs::write(store.records_dir(), "not a directory").unwrap();
+    let mark = logs::mark();
+    let looping = thread::spawn({
+        let runtime = Arc::clone(&runtime);
+        move || runtime.run()
+    });
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while logs::reports_since(mark, &id).is_empty() {
+        assert!(Instant::now() < deadline, "the failure was never logged");
+        thread::sleep(Duration::from_millis(10));
+    }
+    thread::sleep(Duration::from_millis(350));
+    runtime.stop();
+    looping.join().unwrap();
+    let reports = logs::reports_since(mark, &id);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(
+        reports[0].starts_with("ERROR ashyo::runtime::tasks Task context-gc failed: "),
+        "{}",
+        reports[0]
+    );
 }
 
 #[test]

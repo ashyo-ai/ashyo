@@ -2,7 +2,10 @@
 
 use std::time::{Duration, Instant};
 
+use log::{error, info};
+
 use crate::context::sweep_chat_context_records;
+use crate::report::Chain;
 
 use super::catalog::save_chat;
 use super::{Result, Runtime};
@@ -19,10 +22,10 @@ pub(super) const TASKS: &[Task] = &[
     ("context-gc", context_gc),
 ];
 
-/// Run a task; a failure is logged to stderr and does not propagate.
+/// Run a task; a failure is logged at `error` and does not propagate.
 pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
-    if let Err(error) = task(runtime) {
-        eprintln!("[ashyo state task {name}] {error}");
+    if let Err(failure) = task(runtime) {
+        error!("Task {name} failed: {}", Chain(&failure));
     }
 }
 
@@ -53,7 +56,11 @@ fn context_gc(runtime: &Runtime) -> Result<()> {
     }
     shared.context_gc_last_run = Some(now);
     for chat in shared.registered_chats.values() {
-        sweep_chat_context_records(&runtime.store(&chat.id), chat)?;
+        let removed = sweep_chat_context_records(&runtime.store(&chat.id), chat)?;
+        info!(
+            "Swept the context records of chat {}: removed {removed}",
+            chat.id
+        );
     }
     Ok(())
 }

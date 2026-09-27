@@ -2,6 +2,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use log::warn;
 use serde_json::{Map, Value, json};
 
 use crate::chat::{self, Chat, Message, ModelMessage, SettingsPatch};
@@ -18,6 +19,7 @@ use crate::provider::{
     decode_model_provider_list, encode_token_count, envelope_candidate_providers,
     render_proxy_prompt,
 };
+use crate::report::Chain;
 use crate::tokenizer::{ModelSlugs, select_tokenizer_vocabulary};
 use crate::transport::{self, Request};
 
@@ -50,6 +52,25 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
         Protocol::ChatCompletions => EndpointIntent::ChatCompletions,
         Protocol::TextCompletions => EndpointIntent::TextCompletions,
     }
+}
+
+/// `result`'s value; none when it failed, the failure logged at `warn` as `what` learning
+/// nothing.
+pub(super) fn learned<T, E: std::error::Error + 'static>(
+    result: Result<T, E>,
+    what: &str,
+) -> Option<T> {
+    result
+        .inspect_err(|error| warn!("{what} learned nothing: {}", Chain(error)))
+        .ok()
+}
+
+/// `result`'s value; none when it failed, the failure logged at `warn` as `what` falling back
+/// a rung.
+fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
+    result
+        .inspect_err(|error| warn!("{what} fell back a rung: {}", Chain(error)))
+        .ok()
 }
 
 /// A count as a message keeps it, none below zero.
@@ -262,9 +283,12 @@ impl<'a> Adapter<'a> {
         if self.provider == ProviderKey::Koboldcpp
             && let Ok(Some(url)) = self.url(EndpointIntent::Abort)
         {
-            let _ = self
+            let aborted = self
                 .runtime
                 .http_post(&url, &self.api_key(), "{}", "Abort failed.");
+            if let Err(error) = aborted {
+                warn!("Asking KoboldCPP to abort failed: {}", Chain(&error));
+            }
         }
     }
 
@@ -394,7 +418,7 @@ impl<'a> Adapter<'a> {
             };
             Ok(self.token_count(text)?.map(|count| (count - offset).max(0)))
         };
-        count().ok().flatten()
+        counted(count(), "Counting content with KoboldCPP").flatten()
     }
 
     /// The tokens of `text` as a fragment of the prompt: its content count, kept per token-count
@@ -469,7 +493,7 @@ impl<'a> Adapter<'a> {
         let model = snapshot.inputs.model.as_deref()?;
         let slugs = self.runtime.lock().providers.model_slugs.clone();
         let name = select_tokenizer_vocabulary(self.provider, model, &slugs)?;
-        let vocabulary = self.runtime.vocabulary(name).ok()?;
+        let vocabulary = counted(self.runtime.vocabulary(name), "Counting the prompt")?;
         let count = match self.runtime.envelope_fit(snapshot) {
             Some(fit) => {
                 let messages = snapshot.plan.selected.len() as i64;
@@ -477,7 +501,8 @@ impl<'a> Adapter<'a> {
                 (items + fit.predict(messages)).ceil()
             }
             None => {
-                let count = vocabulary.count(&render_proxy_prompt(snapshot)).ok()?;
+                let prompt = render_proxy_prompt(snapshot);
+                let count = counted(vocabulary.count(&prompt), "Counting the prompt")?;
                 i64::try_from(count).ok()?
             }
         };
@@ -493,13 +518,14 @@ impl ProviderCounts for Adapter<'_> {
         match self.provider {
             ProviderKey::Koboldcpp => {
                 let url = self.url(EndpointIntent::MaxContext).ok()??;
-                let body = self.runtime.http_get(&url, &self.api_key(), error).ok()?;
-                decode_count(&body)
+                let body = self.runtime.http_get(&url, &self.api_key(), error);
+                decode_count(&learned(body, "Fetching the context size")?)
             }
             ProviderKey::Openrouter => {
                 let model = self.model()?;
                 let url = self.url(EndpointIntent::ModelList).ok()??;
-                let body = self.runtime.http_get(&url, &self.api_key(), error).ok()?;
+                let body = self.runtime.http_get(&url, &self.api_key(), error);
+                let body = learned(body, "Fetching the context size")?;
                 let models = self.decode_model_list(&body).ok()?;
                 models
                     .into_iter()
@@ -523,7 +549,7 @@ impl ProviderCounts for Adapter<'_> {
                 if prompt.is_empty() {
                     return None;
                 }
-                let count = self.token_count(&prompt).ok()??;
+                let count = counted(self.token_count(&prompt), "Counting the prompt")??;
                 Some((count, Method::TokenCount))
             }
             ProviderKey::Openrouter => self.count_openrouter_prompt(snapshot),
@@ -633,7 +659,8 @@ impl Runtime {
         };
         let size = fetch_chat_connection_context_size(&adapter.chat, &adapter.config, &adapter);
         let providers = if self.model_provider_names_missing() {
-            adapter.fetch_model_provider_list().ok().flatten()
+            let fetched = adapter.fetch_model_provider_list();
+            learned(fetched, "Fetching the model providers").flatten()
         } else {
             None
         };

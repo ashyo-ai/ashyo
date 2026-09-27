@@ -14,6 +14,9 @@ use ashyo::context::{Method, ProviderCounts, RequestType, Store};
 use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
 use serde_json::{Map, Value, json};
 
+#[path = "support/log.rs"]
+mod logs;
+
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
 
 const KOBOLDCPP_ERROR_BODY: &str =
@@ -711,6 +714,58 @@ fn reasoning_is_not_split_without_both_delimiters() {
     assert_eq!(
         (message.content.as_str(), message.reasoning.as_str()),
         ("<think>Plan.", "")
+    );
+}
+
+// Logging.
+
+/// A record that cannot be written is swallowed, the reply kept, so it is logged, once.
+#[test]
+fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
+    let name = "record-failure";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Kept."]);
+    let id = koboldcpp_chat(&runtime, port);
+    let store = Store::new(&root(name).join("data").join("chats").join(&id));
+    fs::create_dir_all(store.dir()).unwrap();
+    fs::write(store.records_dir(), "not a directory").unwrap();
+    let mark = logs::mark();
+    let events = send(&runtime, &id, "Hi.");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    assert_eq!(tail_model_message(&runtime, &id).content, "Kept.");
+    let reports = logs::reports_since(mark, &id);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert!(
+        reports[0]
+            .starts_with("ERROR ashyo::runtime::streaming Could not write the context record"),
+        "{}",
+        reports[0]
+    );
+}
+
+#[test]
+fn a_refused_generation_is_logged_once_without_the_api_key() {
+    let runtime = runtime("refusal-log");
+    stage(&runtime);
+    let error = fixture("error.json");
+    let (port, _requests, _calls) = openrouter(move |_| Answer::Body(404, error.clone()));
+    let mark = logs::mark();
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    let message = "No endpoints found matching your data policy.";
+    assert_eq!(failure(&events), message);
+    let reports = logs::reports_since(mark, message);
+    assert_eq!(
+        reports,
+        [format!(
+            "ERROR ashyo::runtime::streaming Generation in chat {id} failed: {message}"
+        )]
+    );
+    assert!(
+        logs::lines_since(mark)
+            .iter()
+            .all(|line| !line.contains("stub-key"))
     );
 }
 

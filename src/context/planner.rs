@@ -1,4 +1,6 @@
 
+use log::{Level, debug, log_enabled};
+
 use crate::chat::{Error, Result};
 use crate::prompt::{Candidate, CandidateKind, Role};
 
@@ -204,6 +206,11 @@ impl Estimator<'_> {
     ) -> Result<()> {
         let Some(budget) = snapshot.budget else {
             self.measure_prompt_snapshot(snapshot);
+            debug!(
+                "Planned {} candidates without a budget: measured {:?}",
+                snapshot.plan.candidates.len(),
+                snapshot.measured_count.and_then(|count| count.value)
+            );
             return Ok(());
         };
         let droppable = collect_droppable_context_items(snapshot);
@@ -217,6 +224,23 @@ impl Estimator<'_> {
             self.verify_context_plan(snapshot, &droppable, seeded, effective);
         snapshot.preflight_passes = passes;
         record_context_evictions(snapshot, &droppable, drop_count);
+        if log_enabled!(Level::Debug) {
+            debug!(
+                "Planned {} candidates within {effective} of {} tokens{}: estimated {}, measured \
+                 {:?} in {passes} passes; evicted {drop_count} of {} droppable in {} runs",
+                snapshot.plan.candidates.len(),
+                budget.context_size,
+                if overflow_retry {
+                    " after an overflow"
+                } else {
+                    ""
+                },
+                self.build_prompt_estimate(snapshot).total,
+                snapshot.measured_count.and_then(|count| count.value),
+                droppable.len(),
+                snapshot.plan.rejected.len(),
+            );
+        }
         check_context_plan_fits(snapshot, &budget)
     }
 }

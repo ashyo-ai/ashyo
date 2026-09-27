@@ -1,9 +1,11 @@
 
 use std::sync::Arc;
 
+use log::warn;
 use serde::Serialize;
 
 use crate::prompt::{Candidate, Inputs};
+use crate::report::Chain;
 use crate::tokenizer::{ModelSlugs, Vocabularies, Vocabulary, select_tokenizer_vocabulary};
 
 use super::{
@@ -173,12 +175,30 @@ impl Estimator<'_> {
     fn vocabulary(&self, inputs: &Inputs) -> Option<Arc<Vocabulary>> {
         let model = inputs.model.as_deref()?;
         let name = select_tokenizer_vocabulary(inputs.provider, model, self.slugs)?;
-        self.vocabularies.get(name).ok()
+        self.vocabularies
+            .get(name)
+            .inspect_err(|error| {
+                warn!(
+                    "Counting with vocabulary {name} fell back a rung: {}",
+                    Chain(error)
+                );
+            })
+            .ok()
     }
 
     /// The tokens `vocabulary` encodes `text` to, if it can encode it.
     fn count_text(vocabulary: Option<&Vocabulary>, text: &str) -> Option<i64> {
-        let count = vocabulary?.count(text).ok()?;
+        let vocabulary = vocabulary?;
+        let count = vocabulary
+            .count(text)
+            .inspect_err(|error| {
+                warn!(
+                    "Counting with vocabulary {} fell back a rung: {}",
+                    vocabulary.name(),
+                    Chain(error)
+                );
+            })
+            .ok()?;
         i64::try_from(count).ok()
     }
 

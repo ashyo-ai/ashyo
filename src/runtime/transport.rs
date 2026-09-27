@@ -1,5 +1,8 @@
 //! The transport's calls: the endpoint table behind the runtime's lock, each endpoint's
 //! supervisor, the gate every call claims its endpoint through, and the calls themselves.
+//!
+//! A stall is logged at `warn`, with the read error behind it and its sources when there is one;
+//! each stream event and delta at `trace`. An error a call returns is its caller's to report.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -11,6 +14,7 @@ use std::sync::{PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use log::{trace, warn};
 use serde_json::Value;
 use ureq::BodyReader;
 
@@ -18,6 +22,8 @@ use crate::transport::{
     self, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request, Result,
     TransportStatus, now_ms,
 };
+
+use crate::report::Chain;
 
 use super::{Runtime, State};
 
@@ -340,6 +346,12 @@ impl Runtime {
                 Some(Ok(event)) => event,
                 Some(Err(source)) if timed_out(&source) => {
                     let seconds = request.read_timeout.as_secs();
+                    warn!(
+                        "{} stalled: a read got nothing for {seconds} s, so the request was \
+                         abandoned: {}",
+                        claim.label,
+                        Chain(&source)
+                    );
                     self.with_endpoint(&claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
                     return Err(Error::Stalled);
                 }
@@ -348,10 +360,14 @@ impl Runtime {
                     return Err(Error::Read(source));
                 }
             };
+            trace!("{} sent event {event:?}", claim.label);
             match transport::decode(event.as_deref())? {
                 Event::Done => return Ok(()),
                 Event::Failed(message) => return Err(Error::Stream(message)),
-                Event::Delta(delta) => on_delta(&delta),
+                Event::Delta(delta) => {
+                    trace!("{} sent delta {delta:?}", claim.label);
+                    on_delta(&delta);
+                }
             }
         }
     }
@@ -381,6 +397,11 @@ impl Runtime {
             }
             if Instant::now() >= deadline {
                 let seconds = request.read_timeout.as_secs();
+                warn!(
+                    "{} stalled: nothing came back within {seconds} s, so the request was \
+                     abandoned",
+                    claim.label
+                );
                 self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
                 return Err(Error::Stalled);
             }

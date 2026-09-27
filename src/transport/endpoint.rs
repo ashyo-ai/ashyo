@@ -2,12 +2,14 @@
 //!
 //! An endpoint's state changes only on an observed connect: a probe's verdict, or a call that
 //! reached the server. Every wait is visible on it: the attempt, when a probe started, and when
-//! the next one is due.
+//! the next one is due. Each change of an endpoint's status is logged at `info`, and each failed
+//! probe at `warn`.
 
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use log::{info, warn};
 use serde::Serialize;
 use ureq::http::Uri;
 
@@ -244,20 +246,33 @@ impl Endpoint {
             Verdict::Connected => self.connect(now),
             Verdict::Failed(cause, message) => {
                 self.attempt += 1;
-                self.status = if cause.is_hard() {
+                let backoff = probe_backoff(self.attempt);
+                warn!(
+                    "{} failed probe {} ({message}); the next is due in {backoff} s",
+                    self.label, self.attempt
+                );
+                self.set_status(if cause.is_hard() {
                     Status::Refused
                 } else {
                     Status::NoAnswer
-                };
+                });
                 self.cause = Some(cause);
                 self.cause_message = Some(message);
-                self.next_probe_at = Some(now + 1000 * probe_backoff(self.attempt));
+                self.next_probe_at = Some(now + 1000 * backoff);
             }
         }
     }
 
+    /// Change the status, logging a change.
+    fn set_status(&mut self, status: Status) {
+        if status != self.status {
+            info!("{} is {status:?}, was {:?}", self.label, self.status);
+            self.status = status;
+        }
+    }
+
     fn connect(&mut self, now: u64) {
-        self.status = Status::Connected;
+        self.set_status(Status::Connected);
         self.cause = None;
         self.cause_message = None;
         self.attempt = 0;
@@ -268,7 +283,7 @@ impl Endpoint {
     /// Start a probe: returns its token, for the supervisor to run it under.
     fn launch_probe(&mut self, now: u64) -> u64 {
         self.probe_token += 1;
-        self.status = Status::Probing;
+        self.set_status(Status::Probing);
         self.probe_started_at = Some(now);
         self.probe_token
     }
@@ -368,7 +383,7 @@ impl Endpoint {
     /// launched unless one is running. Returns the launched probe's token.
     pub(crate) fn note_failure(&mut self, now: u64) -> Option<u64> {
         if self.status == Status::Connected {
-            self.status = Status::Unverified;
+            self.set_status(Status::Unverified);
         }
         self.ensure_probe_scheduled(now, true)
     }
@@ -376,7 +391,7 @@ impl Endpoint {
     /// A call received nothing for `seconds` and was abandoned.
     pub(crate) fn note_stalled(&mut self, seconds: u64, now: u64) {
         let plural = if seconds == 1 { "" } else { "s" };
-        self.status = Status::Unverified;
+        self.set_status(Status::Unverified);
         self.cause = Some(Cause::Stalled);
         self.cause_message = Some(format!(
             "no data for {seconds} second{plural}; the request was aborted"

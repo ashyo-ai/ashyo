@@ -2,6 +2,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
+use log::info;
 use serde_json::Value;
 
 use crate::chat::{Chat, Result};
@@ -119,21 +120,28 @@ fn mark_context_item_log_references(
 pub fn sweep_chat_context_store(store: &Store, chat: &mut Chat, grace: Duration) -> Result<()> {
     let mut hashes = HashSet::new();
     let mut seqs = HashSet::new();
-    sweep_chat_context_records(store, chat)?;
+    let records = sweep_chat_context_records(store, chat)?;
+    let (mut blobs, mut entries) = (0, 0);
     if mark_context_store_references(store, &mut hashes, &mut seqs)? {
         let (total, retained) = mark_context_item_log_references(store, chat, &mut hashes, &seqs)?;
-        store.sweep_blobs(|hash| hashes.contains(hash), grace)?;
+        blobs = store.sweep_blobs(|hash| hashes.contains(hash), grace)?;
         let (numerator, denominator) = CONTEXT_LOG_COMPACTION_RATIO;
         if total > 0 && (total - retained) * denominator >= total * numerator {
-            store.compact_item_log(|entry| {
+            let kept = store.compact_item_log(|entry| {
                 entry
                     .get("seq")
                     .and_then(Value::as_u64)
                     .is_some_and(|seq| seqs.contains(&seq))
             })?;
+            entries = total.saturating_sub(kept);
             chat.context_item_index = None;
         }
     }
-    store.sweep_temp_files(grace)?;
+    let temp_files = store.sweep_temp_files(grace)?;
+    info!(
+        "Swept the context store of chat {}: removed {records} records, {blobs} blobs, {entries} \
+         item log entries, and {temp_files} temporary files",
+        chat.id
+    );
     Ok(())
 }

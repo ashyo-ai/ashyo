@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use log::debug;
+
 use super::{Result, Vocabulary, resolve_tokenizer_file};
 
 /// The vocabularies, each loaded on first request and cached, a rejection included, so a
@@ -30,7 +32,11 @@ impl Vocabularies {
             .entry(name.to_owned())
             .or_insert_with(|| {
                 let file = resolve_tokenizer_file(&self.shipped_dir, name);
-                Vocabulary::load(name, file.as_deref()).map(Arc::new)
+                let loaded = Vocabulary::load(name, file.as_deref()).map(Arc::new);
+                if loaded.is_ok() {
+                    debug!("Loaded vocabulary {name} from {file:?}");
+                }
+                loaded
             })
             .clone()
     }

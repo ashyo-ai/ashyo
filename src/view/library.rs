@@ -1,4 +1,5 @@
 
+use log::warn;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
@@ -303,7 +304,10 @@ impl LibraryField<()> {
 fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     if field.control == Control::ContextRows {
-        let rows: Vec<ContextRow> = load_vec(&value, "rows").unwrap_or_default();
+        let rows: Vec<ContextRow> = load_vec(&value, "rows").unwrap_or_else(|error| {
+            warn!("Showing no context rows: they do not load: {error}");
+            Vec::new()
+        });
         let rows = context_rows(&rows);
         let enabled = rows.iter().filter(|row| row.enabled).count();
         return ItemValue {

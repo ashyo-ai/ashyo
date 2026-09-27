@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value, json};
 
-use super::{maybe_parse, non_empty, render_text_completions_prompt, request_samplers, value};
+use super::{non_empty, parse_answer, render_text_completions_prompt, request_samplers, value};
 use crate::context::Snapshot;
 
 /// The prefix KoboldCPP names its loaded model with.
@@ -43,13 +43,13 @@ pub(crate) fn encode_token_count(prompt: &str) -> String {
 
 /// The count a token-count or max-context answer holds, its `value`.
 pub(crate) fn decode_count(body: &str) -> Option<i64> {
-    value(&maybe_parse(body), "value").and_then(Value::as_i64)
+    value(&parse_answer(body), "value").and_then(Value::as_i64)
 }
 
 /// The model a current-model answer names, its `result` without KoboldCPP's prefix; none when
 /// that leaves nothing.
 pub(crate) fn decode_current_model(body: &str) -> Option<String> {
-    let body = maybe_parse(body);
+    let body = parse_answer(body);
     let model = non_empty(&body, "result").unwrap_or_default();
     let model = model.strip_prefix(MODEL_PREFIX).unwrap_or(model);
     (!model.is_empty()).then(|| model.to_owned())

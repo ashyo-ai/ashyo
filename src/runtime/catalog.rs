@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use log::{info, warn};
 use serde::Serialize;
 
 use crate::chat::{self, Chat, Meta, Timestamp};
@@ -54,7 +55,7 @@ fn directory_size(dir: &Path) -> Result<u64> {
 
 /// Catalog the chat in `<chats_dir>/<id>`, keyed by the id its `meta.json` holds. A directory
 /// without `meta.json` catalogs nothing; one whose `meta.json` fails to parse is skipped with a
-/// warning on stderr, leaving the catalog as it was.
+/// warning logged, leaving the catalog as it was.
 pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) -> Result<()> {
     let dir = chats_dir.join(id);
     let meta_path = dir.join("meta.json");
@@ -67,7 +68,7 @@ pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) ->
         .ok()
         .and_then(|text| chat::parse_meta(&text).ok());
     let Some(meta) = meta else {
-        eprintln!("Skipped chat {id}: metadata file has invalid JSON.");
+        warn!("Skipped chat {id}: metadata file has invalid JSON.");
         return Ok(());
     };
     let display_name = meta
@@ -106,5 +107,6 @@ pub(super) fn catalog_chats(chats_dir: &Path, catalog: &mut Catalog) -> Result<(
 pub(super) fn save_chat(chats_dir: &Path, catalog: &mut Catalog, chat: &mut Chat) -> Result<()> {
     chat.time_saved = Some(Timestamp::now());
     chat.to_bundle().write(&chats_dir.join(&chat.id))?;
+    info!("Saved chat {}", chat.id);
     catalog_chat(chats_dir, catalog, &chat.id)
 }

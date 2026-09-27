@@ -1,5 +1,6 @@
 //! A completion request: what a send posts, and whether it was asked to stop.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -7,8 +8,8 @@ use serde_json::Value;
 
 use crate::config::Backend;
 
-/// A completion request, shared with whoever may cancel it.
-#[derive(Debug)]
+/// A completion request, shared with whoever may cancel it. Its debug form leaves out the API
+/// key, so no log entry can show it.
 pub struct Request {
     pub(crate) url: String,
     pub(crate) api_key: String,
@@ -21,6 +22,18 @@ pub struct Request {
     /// The provider's message for a JSON error body.
     pub(crate) parse_error: fn(&Value) -> String,
     pub(crate) stop: AtomicBool,
+}
+
+impl fmt::Debug for Request {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Request")
+            .field("url", &self.url)
+            .field("connect_timeout", &self.connect_timeout)
+            .field("read_timeout", &self.read_timeout)
+            .field("prompt", &self.prompt)
+            .field("stop", &self.stop)
+            .finish_non_exhaustive()
+    }
 }
 
 /// A request is equal only to itself: each is one send, shared with whoever may cancel it.

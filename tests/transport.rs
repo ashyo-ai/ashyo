@@ -13,6 +13,9 @@ use ashyo::runtime::{Gate, Paths, Runtime};
 use ashyo::transport::{Cause, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
 use serde_json::Value;
 
+#[path = "support/log.rs"]
+mod logs;
+
 /// A prepared runtime under a fresh scratch root, its config setting the read timeout if given.
 fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -544,6 +547,54 @@ fn a_stream_whose_read_times_out_first_stalls() {
     });
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_eq!(status_of(&runtime, port).cause, Some(Cause::Stalled));
+}
+
+#[test]
+fn a_stall_logs_the_read_error_behind_it_once() {
+    let runtime = runtime("stall-log", None);
+    let events = "data: {\"token\":\"a\"}\n\n";
+    let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
+    let mark = logs::mark();
+    let result = runtime.run_request_stream(&request(port, 1), |_| {
+        thread::sleep(Duration::from_millis(300));
+    });
+    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
+    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port} "));
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    let [report] = &reports[..] else {
+        unreachable!()
+    };
+    assert!(
+        report.starts_with("WARN ashyo::runtime::transport "),
+        "{report}"
+    );
+    assert!(
+        report.contains("stalled: a read got nothing for 1 s"),
+        "{report}"
+    );
+    assert!(report.contains("abandoned: timeout"), "{report}");
+}
+
+#[test]
+fn a_rejected_request_is_not_logged_where_it_is_raised() {
+    let runtime = runtime("rejected-log", None);
+    let body = r#"{"error":{"message":"rejected by the stub"}}"#;
+    let (port, _requests) = serve(reply("400 Bad Request", body));
+    let mark = logs::mark();
+    let error = runtime
+        .run_request_stream(&request(port, 300), |_| {})
+        .unwrap_err();
+    assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
+    assert_eq!(error.to_string(), "rejected by the stub");
+    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port}"));
+    assert_eq!(reports, Vec::<String>::new());
+}
+
+#[test]
+fn a_requests_debug_form_leaves_out_its_api_key() {
+    let backend = Backend::default();
+    let request = Request::new(&backend, &url(1), "sk-secret", String::new(), parse_error);
+    assert!(!format!("{request:?}").contains("sk-secret"));
 }
 
 #[test]

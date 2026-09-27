@@ -1,6 +1,7 @@
 //! The application: the runtime it drives, the screens stacked over the chat list, the modal
 //! over them, the status line, and the generation streaming; every key and stream event goes
-//! through it, and every change it asks of the runtime.
+//! through it, and every change it asks of the runtime. A failure it shows on the status line is
+//! logged at `error` as well, except a generation's, which the runtime logged.
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -11,6 +12,7 @@ use ashyo::chat::{Message, SettingsPatch};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::runtime::{Runtime, StreamEvent};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use log::error;
 use serde_json::{Map, Value};
 
 use super::chat::Chat;
@@ -295,8 +297,14 @@ impl App {
             }
         }
         if let Some(message) = failure {
-            self.status = Some(Status::Error(message));
+            self.show_failure(message);
         }
+    }
+
+    /// Show `message` on the status line, and log it.
+    fn show_failure(&mut self, message: String) {
+        error!("{message}");
+        self.status = Some(Status::Error(message));
     }
 
     /// Keep what changes on its own current: the transport status the settings show.
@@ -358,7 +366,7 @@ impl App {
             Ok(()) => self.refresh(),
             Err(message) => {
                 self.refresh();
-                self.status = Some(Status::Error(message));
+                self.show_failure(message);
             }
         }
     }
@@ -847,10 +855,11 @@ impl App {
 
 impl Drop for App {
     /// Shut down if a panic left it undone; by then the panic hook restored the terminal, so a
-    /// failure is printed.
+    /// failure is printed, and logged.
     fn drop(&mut self) {
         if let Err(message) = self.shutdown() {
             eprintln!("ashyo: {message}");
+            error!("{message}");
         }
     }
 }

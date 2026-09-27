@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
+use log::{error, info, warn};
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
@@ -11,6 +12,7 @@ use crate::context::{
     RequestType, Snapshot, effective_context_size, ensure_chat_context_size, hash_context_content,
 };
 use crate::prompt::{apply_context_formatting, trim_whitespace};
+use crate::report::Chain;
 use crate::transport::{self, Request};
 
 use super::generation::GenerationState;
@@ -207,11 +209,15 @@ impl Runtime {
     pub fn stream(&self, generation: Generation) {
         match self.adapter(&generation.chat_id) {
             Ok(adapter) => adapter.stream(generation),
-            Err(error) => self.lock().publish(StreamEvent::Failed {
-                chat_id: generation.chat_id,
-                error,
-            }),
+            Err(error) => self.publish_failure(generation.chat_id, error),
         }
+    }
+
+    /// Log the failure of the generation in the chat with `chat_id`, reported on the caller's
+    /// behalf, and send its event.
+    fn publish_failure(&self, chat_id: String, error: Error) {
+        error!("Generation in chat {chat_id} failed: {}", Chain(&error));
+        self.lock().publish(StreamEvent::Failed { chat_id, error });
     }
 
     /// Stop the generation streaming into the open chat with `chat_id`: cancel its request,
@@ -293,8 +299,11 @@ impl Runtime {
                 *live = Message::Model(message);
             })?,
         }
-        if let Err(error) = self.persist_record(shared, &chat_id, &message_id, snapshot) {
-            eprintln!("[ashyo context record] {error}");
+        if let Err(failure) = self.persist_record(shared, &chat_id, &message_id, snapshot) {
+            error!(
+                "Could not write the context record of message {message_id} in chat {chat_id}: {}",
+                Chain(&failure)
+            );
         }
         if let Some(chat) = shared.open_chat(&chat_id) {
             chat.prompt_snapshots.insert(message_id, snapshot.clone());
@@ -320,10 +329,12 @@ impl<'a> Adapter<'a> {
     /// outcome, the chat stops streaming before its terminal event.
     pub fn stream(&self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
+        info!(
+            "Generation started in chat {chat_id} through {}: {intent:?}",
+            self.provider.label()
+        );
         if let Err(error) = self.start(&chat_id, intent) {
-            self.runtime
-                .lock()
-                .publish(StreamEvent::Failed { chat_id, error });
+            self.runtime.publish_failure(chat_id, error);
         }
     }
 
@@ -344,6 +355,9 @@ impl<'a> Adapter<'a> {
             Intent::Swipe { message_id } => {
                 let (turn_id, role, swipeable) = self.swiped(chat_id, &message_id)?;
                 if !swipeable {
+                    info!(
+                        "Generation in chat {chat_id} finished at once: turn {turn_id} is not the tail"
+                    );
                     let event = StreamEvent::Finished {
                         chat_id: chat_id.to_owned(),
                         turn_id,
@@ -464,7 +478,10 @@ impl<'a> Adapter<'a> {
         if listed != Some(true) || !self.runtime.model_provider_names_missing() {
             return;
         }
-        if let Ok(Some(providers)) = self.fetch_model_provider_list() {
+        let fetched = self.fetch_model_provider_list();
+        if let Some(Some(providers)) =
+            super::provider::learned(fetched, "Fetching the model providers")
+        {
             self.runtime.record_model_provider_names(&providers);
         }
     }
@@ -520,6 +537,18 @@ impl<'a> Adapter<'a> {
             (&mut request, &mut snapshot, &mut state),
             &mut message,
         );
+        let summary = format!(
+            "{} prompt items; {} completion, {} reasoning, and {} content tokens; {:.3} s of \
+             content and {:.3} s of reasoning",
+            snapshot.plan.selected.len(),
+            message.completion_tokens,
+            message.reasoning_tokens,
+            message
+                .content_tokens
+                .map_or_else(|| "uncounted".to_owned(), |tokens| tokens.to_string()),
+            message.content_duration,
+            message.reasoning_duration,
+        );
         let runtime = self.runtime;
         let mut shared = runtime.lock();
         let event = generated
@@ -530,6 +559,21 @@ impl<'a> Adapter<'a> {
                 chat_id: chat_id.to_owned(),
                 error,
             });
+        match &event {
+            StreamEvent::Finished { turn_id, .. } => {
+                info!("Generation in chat {chat_id} finished into turn {turn_id}: {summary}");
+            }
+            StreamEvent::Stopped { turn_id, .. } => {
+                info!("Generation in chat {chat_id} stopped into turn {turn_id}: {summary}");
+            }
+            StreamEvent::Discarded { .. } => {
+                info!("Generation in chat {chat_id} discarded: nothing came back; {summary}");
+            }
+            StreamEvent::Failed { error, .. } => {
+                error!("Generation in chat {chat_id} failed: {}", Chain(error));
+            }
+            StreamEvent::Delta { .. } => {}
+        }
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.active_request = None;
             chat.streaming = false;
@@ -562,6 +606,10 @@ impl<'a> Adapter<'a> {
             else {
                 return Err(error.into());
             };
+            warn!(
+                "The prompt of chat {chat_id} overflowed; retrying once within one margin less: {}",
+                Chain(&error)
+            );
             *state = GenerationState::new(&adapter.chat, &adapter.config)?;
             *request = Arc::new(retry);
             *snapshot = retry_snapshot;
