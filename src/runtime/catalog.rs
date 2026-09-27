@@ -8,17 +8,22 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use serde::Serialize;
+
 use crate::chat::{self, Chat, Meta, Timestamp};
 
 use super::{Error, Result};
 
-/// What the catalog knows of a chat, read from its `meta.json` alone.
-#[derive(Debug, Clone, PartialEq)]
+/// What the catalog knows of a chat, read from its `meta.json` alone. A chat list shows it as
+/// the metadata's fields beside its own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CatalogEntry {
+    #[serde(flatten)]
     pub meta: Meta,
     /// The chat's name, or else `"{persona} / {character}"`.
     pub display_name: String,
     /// The chat's directory.
+    #[serde(rename = "file_path")]
     pub path: PathBuf,
     /// The byte total of every file under the chat's directory, recursively.
     pub file_size: u64,

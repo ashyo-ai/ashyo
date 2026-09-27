@@ -29,6 +29,9 @@ pub enum Error {
     },
     /// A present value has the wrong type or is out of range.
     InvalidValue { path: String },
+    /// A settings change gave a field a value it refuses, `message` saying why in the field's
+    /// label's terms.
+    InvalidSetting { path: String, message: String },
     /// A required key is absent.
     MissingKey { path: String },
     /// A key the file's shape does not have at that position.
@@ -81,6 +84,7 @@ impl Error {
     pub fn path(&self) -> Option<&str> {
         match self {
             Error::InvalidValue { path }
+            | Error::InvalidSetting { path, .. }
             | Error::MissingKey { path }
             | Error::UnknownKey { path } => Some(path),
             Error::Config(error) => error.path(),
@@ -118,6 +122,7 @@ impl fmt::Display for Error {
             Error::NoDataDir => write!(f, "neither XDG_DATA_HOME nor HOME is set"),
             Error::Parse { path, source } => write!(f, "{path} is not valid JSON: {source}"),
             Error::InvalidValue { path } => write!(f, "invalid value for chat field at {path}"),
+            Error::InvalidSetting { message, .. } => f.write_str(message),
             Error::MissingKey { path } => write!(f, "missing required chat key at {path}"),
             Error::UnknownKey { path } => write!(f, "unknown chat key at {path}"),
             Error::TurnNotFound => write!(f, "Turn not found."),

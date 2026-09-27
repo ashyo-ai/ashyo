@@ -46,7 +46,7 @@ pub struct Chat {
 
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
 /// to one space, and none at either end.
-pub(super) fn collapse_extra_whitespace(text: &str) -> String {
+pub(crate) fn collapse_extra_whitespace(text: &str) -> String {
     text.split([' ', '\t', '\n', '\r', '\x0c'])
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
@@ -126,11 +126,14 @@ impl Chat {
         Ok(())
     }
 
-    /// Refuse to continue `message` of `turn` unless the connection speaks text completions,
-    /// `turn` is the tail turn, and `message` is a model message with content besides
-    /// whitespace.
+    /// Refuse to continue `message` of `turn` unless the connection's protocol continues a
+    /// message, as text completions does, `turn` is the tail turn, and `message` is a model
+    /// message with content besides whitespace.
     pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
-        if self.protocol(config) != Some(Protocol::TextCompletions) {
+        if !self
+            .protocol(config)
+            .is_some_and(Protocol::continues_message)
+        {
             return Err(Error::ContinueNeedsTextCompletions);
         }
         if self.tail_turn().is_none_or(|tail| tail.id != turn.id) {

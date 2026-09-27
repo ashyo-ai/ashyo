@@ -1,13 +1,15 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::node::{Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Protocol, Result, builtin};
 
 /// A kind of config item a chat selects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Connection,
     ChatCompletions,
@@ -286,6 +288,11 @@ impl Config {
     /// Whether an item of `kind` is named `name`.
     pub fn item_exists(&self, kind: Kind, name: &str) -> bool {
         with_items!(self, kind, &items => position(items, name).is_some())
+    }
+
+    /// The names of the items of `kind`, in the order the config keeps them: by name.
+    pub fn item_names(&self, kind: Kind) -> Vec<String> {
+        with_items!(self, kind, &items => items.iter().map(|item| item.name().to_owned()).collect())
     }
 
     /// Every field, in JSON form, of the item of `kind` named `name`, or, when there is no such

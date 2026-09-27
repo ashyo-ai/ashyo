@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 
 use super::{maybe_parse, non_empty, request_samplers, value};
@@ -16,8 +17,14 @@ use crate::transport::Error;
 /// The models that route a request to another model rather than serving it.
 const PSEUDO_MODELS: &[&str] = &["openrouter/auto", "openrouter/free"];
 
+/// The quantizations OpenRouter routes by, the options of a connection's model quantizations.
+pub const MODEL_QUANTIZATIONS: &[&str] = &[
+    "int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32",
+    "unknown",
+];
+
 /// A model OpenRouter lists.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Model {
     pub id: String,
     /// Its name, else its id.
@@ -27,7 +34,7 @@ pub struct Model {
 }
 
 /// A provider OpenRouter routes to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelProvider {
     /// Its slug.
     pub id: String,

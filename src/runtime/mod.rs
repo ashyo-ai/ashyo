@@ -17,6 +17,7 @@ mod provider;
 mod streaming;
 mod tasks;
 mod transport;
+mod view;
 
 use std::collections::HashMap;
 use std::fs;

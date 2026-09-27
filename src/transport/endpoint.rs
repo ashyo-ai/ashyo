@@ -8,6 +8,7 @@ use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use serde::Serialize;
 use ureq::http::Uri;
 
 use super::{Error, Result};
@@ -38,7 +39,8 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// Where an endpoint stands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Status {
     /// No connect has been observed, or the last one is in doubt.
     Unverified,

@@ -5,10 +5,11 @@ use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, 
 use crate::config::node::Item;
 use crate::config::value::Scalar;
 use crate::config::{
-    Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol,
-    Provider, ProviderEndpoint, ProviderKey, StopSequence,
+    self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona,
+    Protocol, Provider, ProviderEndpoint, ProviderKey, StopSequence,
 };
 use crate::prompt::{apply_context_formatting, expand_participant_names};
+use crate::view;
 
 /// A field of a chat's selected item.
 #[derive(Debug, Clone, PartialEq)]
@@ -400,6 +401,29 @@ impl State {
         }
     }
 
+    /// Override the sampler `key` of `protocol` with `value`, as [`State::set_value`] does; a
+    /// value its spec field refuses is an error saying why in the field's label's terms.
+    fn set_sampler_value(
+        &mut self,
+        config: &Config,
+        protocol: Protocol,
+        key: &str,
+        value: &Value,
+    ) -> Result<()> {
+        match self.set_value(config, Kind::samplers(protocol), key, value) {
+            Err(Error::Config(config::Error::InvalidValue { path })) => {
+                Err(match view::sampler_field(protocol, key) {
+                    Some(field) => Error::InvalidSetting {
+                        path,
+                        message: view::check_sampler_value(&field, value),
+                    },
+                    None => config::Error::InvalidValue { path }.into(),
+                })
+            }
+            result => result.map(drop),
+        }
+    }
+
     fn update_samplers(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let changes = patch.sampler_preset.is_some()
             || patch.discard_sampler_overrides
@@ -434,7 +458,9 @@ impl State {
             }
         }
         Self::check_sampler_keys(config, protocol, patch.sampler_overrides.keys())?;
-        self.set_values(config, kind, &patch.sampler_overrides)?;
+        for (key, value) in &patch.sampler_overrides {
+            self.set_sampler_value(config, protocol, key, value)?;
+        }
         if let Some(groups) = &patch.sampler_hidden_groups {
             if let Some(index) = groups.iter().position(String::is_empty) {
                 return Err(Error::InvalidValue {

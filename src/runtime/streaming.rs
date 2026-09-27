@@ -2,6 +2,7 @@
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
+use serde::{Serialize, Serializer};
 use serde_json::json;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
@@ -17,8 +18,10 @@ use super::provider::stored_count;
 use super::{Adapter, Error, Result, Runtime, Shared};
 
 /// What a frontend follows a generation by. Each is sent once the chat has been updated under
-/// the runtime's lock, so a frontend redraws from the event or re-reads the chat.
-#[derive(Debug)]
+/// the runtime's lock, so a frontend redraws from the event or re-reads the chat. In JSON, `event`
+/// names the variant beside its fields, and a failure's error is its `message`.
+#[derive(Debug, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
 pub enum StreamEvent {
     /// Text the generation added to its message. A sent reply or a swipe joins its chat only
     /// once it finishes; a continued message holds the text in its chat already.
@@ -42,7 +45,16 @@ pub enum StreamEvent {
     /// Nothing was generated, so nothing was kept.
     Discarded { chat_id: String, turn_id: String },
     /// The generation failed, keeping nothing.
-    Failed { chat_id: String, error: Error },
+    Failed {
+        chat_id: String,
+        #[serde(rename = "message", serialize_with = "error_message")]
+        error: Error,
+    },
+}
+
+/// A failure's error as the message a frontend shows: `Error: ` and the error.
+fn error_message<S: Serializer>(error: &Error, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&format_args!("Error: {error}"))
 }
 
 /// What a generation does.

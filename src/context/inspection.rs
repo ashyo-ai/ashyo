@@ -50,13 +50,6 @@ impl Status {
     }
 }
 
-fn protocol_label(protocol: Protocol) -> &'static str {
-    match protocol {
-        Protocol::ChatCompletions => "Chat Completions",
-        Protocol::TextCompletions => "Text Completions",
-    }
-}
-
 fn request_type_label(request_type: RequestType) -> &'static str {
     match request_type {
         RequestType::Completion => "Send",
@@ -447,7 +440,7 @@ fn encode_itemization(
             "provider": inputs.provider,
             "provider_label": inputs.provider.label(),
             "protocol": inputs.protocol,
-            "protocol_label": protocol_label(inputs.protocol),
+            "protocol_label": inputs.protocol.label(),
             "model": inputs.model,
             "instruct_template_name": inputs.instruct_template,
             "persona_name": inputs.persona,

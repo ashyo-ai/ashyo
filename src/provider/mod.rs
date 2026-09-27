@@ -13,7 +13,8 @@ use crate::transport::Error;
 pub(crate) use koboldcpp::{decode_count, decode_current_model, encode_token_count};
 pub(crate) use openrouter::envelope_candidate_providers;
 pub use openrouter::{
-    Model, ModelProvider, decode_model_list, decode_model_provider_list, render_proxy_prompt,
+    MODEL_QUANTIZATIONS, Model, ModelProvider, decode_model_list, decode_model_provider_list,
+    render_proxy_prompt,
 };
 
 /// `data`'s `key`, absent when null or false.

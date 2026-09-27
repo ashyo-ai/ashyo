@@ -8,3 +8,4 @@ pub mod provider;
 pub mod runtime;
 pub mod tokenizer;
 pub mod transport;
+pub mod view;

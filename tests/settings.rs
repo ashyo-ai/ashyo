@@ -603,6 +603,77 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     );
 }
 
+/// The message and path a sampler override of `values` fails with.
+fn refused_sampler(chat: &mut Chat, config: &mut Config, values: Value) -> (String, String) {
+    let patch = SettingsPatch {
+        sampler_overrides: map(values),
+        ..Default::default()
+    };
+    let error = update(chat, config, patch).unwrap_err();
+    assert!(
+        matches!(error, chat::Error::InvalidSetting { .. }),
+        "{error:?}"
+    );
+    let message = error.to_string();
+    (message, error_path(error))
+}
+
+#[test]
+fn a_refused_sampler_override_names_why_by_its_label() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    for (values, message) in [
+        (
+            json!({"temperature": 5}),
+            "Temperature must be between 0.0 and 2.0.",
+        ),
+        (
+            json!({"temperature": "hot"}),
+            "Temperature must be a number.",
+        ),
+        (json!({"temperature": null}), "Temperature is required."),
+        (json!({"max_tokens": 0}), "Max length must be 1 or higher."),
+        (json!({"max_tokens": 2.5}), "Max length must be an integer."),
+        (
+            json!({"mirostat_mode": 3}),
+            "Mirostat mode must be between 0 and 2.",
+        ),
+        (
+            json!({"repetition_penalty": 0}),
+            "Repetition penalty must be between 1.0 and 3.0.",
+        ),
+        (
+            json!({"dynamic_temperature": "yes"}),
+            "Dynamic temperature must be true or false.",
+        ),
+        (json!({"stop": "END"}), "Invalid value for Stop."),
+    ] {
+        let key = values.as_object().unwrap().keys().next().unwrap().clone();
+        assert_eq!(
+            refused_sampler(&mut chat, &mut config, values),
+            (
+                message.to_owned(),
+                format!("state.samplers.text_completions.overrides.{key}")
+            )
+        );
+    }
+    let patch = SettingsPatch {
+        sampler_overrides: map(json!({"trim_stop": "x"})),
+        ..Default::default()
+    };
+    let error = update(&mut chat, &mut config, patch).unwrap_err();
+    assert!(matches!(
+        config_error(error),
+        config::Error::InvalidValue { path } if path == "state.samplers.text_completions.overrides.trim_stop"
+    ));
+    let mut chat = Chat::new(None);
+    chat.state.connection.preset = name("Router");
+    assert_eq!(
+        refused_sampler(&mut chat, &mut config, json!({"reasoning_effort": "max"})).0,
+        "Reasoning effort must be one of: none, minimal, low, medium, high, xhigh."
+    );
+}
+
 #[test]
 fn the_system_prompt_keeps_its_override_across_selections() {
     let mut config = config();
