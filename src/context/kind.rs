@@ -1,9 +1,12 @@
 
+use serde::Serialize;
+
 use crate::chat::Chat;
 use crate::prompt::{Candidate, CandidateKind};
 
 /// The group of items an overview totals together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Category {
     SystemPrompt,
     Injections,
@@ -11,14 +14,16 @@ pub enum Category {
 }
 
 /// Where an item comes from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Origin {
     ContextTemplate,
     ChatHistory,
 }
 
 /// When the planner may evict an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Eviction {
     Never,
     /// When the prompt overflows the budget.

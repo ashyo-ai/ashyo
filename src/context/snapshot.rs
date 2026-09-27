@@ -1,5 +1,5 @@
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Timestamp};
@@ -9,7 +9,7 @@ use crate::prompt::{Candidate, Inputs};
 use super::{Budget, Estimate, EvictionRun, collect_context_candidates};
 
 /// What a generation asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestType {
     /// A new reply.

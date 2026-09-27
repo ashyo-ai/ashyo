@@ -1,6 +1,8 @@
 
 use std::sync::Arc;
 
+use serde::Serialize;
+
 use crate::prompt::{Candidate, Inputs};
 use crate::tokenizer::{ModelSlugs, Vocabularies, Vocabulary, select_tokenizer_vocabulary};
 
@@ -12,7 +14,8 @@ use super::{
 };
 
 /// A part of the prompt around its items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Overhead {
     /// The story string's sequences around what the rows render.
     StoryString,

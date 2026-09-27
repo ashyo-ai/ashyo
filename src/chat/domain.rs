@@ -6,6 +6,7 @@
 //! unsaved; the runtime's `unregister_turn`, `unregister_turns`, `delete_message`, `move_turn`,
 //! and `rename_chat` run them and save it afterwards.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use uuid::Uuid;
@@ -16,7 +17,7 @@ use super::{
     Selection, State, TemplateSelection, Timestamp, Turn,
 };
 use crate::config::{Config, Protocol, builtin};
-use crate::context::ItemIndex;
+use crate::context::{ItemIndex, Snapshot};
 use crate::prompt::{apply_context_formatting, trim_whitespace};
 use crate::transport::Request;
 
@@ -38,6 +39,9 @@ pub struct Chat {
     pub streaming: bool,
     /// The request of the generation streaming into the chat, which stopping it cancels.
     pub active_request: Option<Arc<Request>>,
+    /// The prompt snapshot of each message generated while the chat was open, by message id,
+    /// held in memory only until the message leaves the chat; never saved.
+    pub prompt_snapshots: HashMap<String, Snapshot>,
 }
 
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
@@ -110,6 +114,7 @@ impl Chat {
             context_item_index: None,
             streaming: false,
             active_request: None,
+            prompt_snapshots: HashMap::new(),
         }
     }
 
@@ -188,9 +193,13 @@ impl Chat {
         self.mark_modified();
     }
 
-    /// Remove and return the turn at `index`. Panics if `index` is out of range.
+    /// Remove and return the turn at `index`, forgetting its messages' prompt snapshots. Panics
+    /// if `index` is out of range.
     pub fn delete_item(&mut self, index: usize) -> Turn {
         let turn = container::delete(&mut self.turns, &mut None, index);
+        for message in &turn.alternates {
+            self.prompt_snapshots.remove(message.id());
+        }
         self.mark_modified();
         turn
     }
@@ -288,7 +297,8 @@ impl Chat {
         self.change_turn(turn_id, |turn| turn.append_item(message))
     }
 
-    /// Apply `change` to the message with `id`, then mark its turn and the chat modified.
+    /// Apply `change` to the message with `id`, then mark its turn and the chat modified. A
+    /// message `change` replaces with another takes its prompt snapshot with it.
     /// `change` is a message operation, such as [`Message::edit`] or
     /// [`ModelMessage::edit_reasoning`](super::ModelMessage::edit_reasoning), which marks the
     /// message itself.
@@ -300,7 +310,11 @@ impl Chat {
         let (turn, message) = self.message_position(id)?;
         let turn = &mut self.turns[turn];
         let result = change(&mut turn.alternates[message]);
+        let replaced = turn.alternates[message].id() != id;
         turn.mark_modified();
+        if replaced {
+            self.prompt_snapshots.remove(id);
+        }
         self.mark_modified();
         Ok(result)
     }
@@ -312,7 +326,8 @@ impl Chat {
         self.change_message(id, |message| message.edit(content))
     }
 
-    /// Delete the message with `id`. Deleting a turn's only alternate unregisters the turn.
+    /// Delete the message with `id`, forgetting its prompt snapshot. Deleting a turn's only
+    /// alternate unregisters the turn.
     /// Returns whether the turn was unregistered.
     pub fn delete_message(&mut self, id: &str) -> Result<bool> {
         let (turn, message) = self.message_position(id)?;
@@ -321,6 +336,7 @@ impl Chat {
             Ok(true)
         } else {
             self.turns[turn].delete_item(message);
+            self.prompt_snapshots.remove(id);
             self.mark_modified();
             Ok(false)
         }

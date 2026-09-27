@@ -49,6 +49,14 @@ fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
     store.read_record(message_id).unwrap()
 }
 
+/// The itemization of the message with `message_id` in the open chat with `chat_id`.
+fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Value {
+    let payload = runtime
+        .read_message_itemization(chat_id, message_id)
+        .unwrap();
+    serde_json::from_str(&payload).unwrap()
+}
+
 // A loopback backend.
 
 /// What the backend answers a request with.
@@ -578,6 +586,7 @@ fn a_temporary_chat_records_nothing() {
     let id = runtime.create_temporary_chat(None);
     let patch = SettingsPatch {
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        system_prompt: Some(Some("Temporary.".to_owned())),
         ..Default::default()
     };
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -590,6 +599,50 @@ fn a_temporary_chat_records_nothing() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
     assert_eq!(read_record(name, &id, &message.id), None);
+    let payload = itemize(&runtime, &id, &message.id);
+    assert_eq!(payload["status"], "in_memory");
+    assert_eq!(payload["turn_id"], tail_turn(&runtime, &id).id.as_str());
+    assert!(
+        payload["artifact"]
+            .as_str()
+            .unwrap()
+            .contains("Hello there.")
+    );
+    assert_eq!(payload["items"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
+    let name = "held-snapshot";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Hi."]);
+    let id = koboldcpp_chat(&runtime, port);
+    let events = send(&runtime, &id, "Hello there.");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    let message = tail_model_message(&runtime, &id);
+    assert!(
+        chat(&runtime, &id)
+            .prompt_snapshots
+            .contains_key(&message.id)
+    );
+    assert_eq!(itemize(&runtime, &id, &message.id)["status"], "recorded");
+    let record = read_record(name, &id, &message.id).unwrap();
+    let store = Store::new(&root(name).join("data").join("chats").join(&id));
+    store
+        .delete_blob(record["inputs_hash"].as_str().unwrap())
+        .unwrap();
+    let payload = itemize(&runtime, &id, &message.id);
+    assert_eq!(payload["status"], "in_memory");
+    assert!(
+        payload["artifact"]
+            .as_str()
+            .unwrap()
+            .contains("Hello there.")
+    );
+    runtime.close_chat(&id).unwrap();
+    runtime.open_chat(&id).unwrap();
+    assert_eq!(itemize(&runtime, &id, &message.id)["status"], "unavailable");
 }
 
 // Reasoning.
@@ -1064,6 +1117,8 @@ fn a_send_fills_a_missing_context_size() {
     let message = tail_model_message(&runtime, &id);
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["budget"]["context_size"], 13312);
+    let payload = itemize(&runtime, &id, &message.id);
+    assert!(payload["budget"].is_object());
 }
 
 #[test]
@@ -1134,6 +1189,12 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
+    let payload = itemize(&runtime, &id, &message.id);
+    assert_eq!(payload["status"], "recorded");
+    assert_eq!(
+        payload["overflow_retry"],
+        "Maximum context length exceeded."
+    );
     assert_idle(&runtime, &id);
 }
 
@@ -1186,11 +1247,20 @@ fn openrouter_usage_is_stored_with_the_record() {
     assert_eq!(record["backend_count"], 112);
     assert_eq!(record["served_model"], "test/model-1b");
     assert_eq!(record["served_provider"], "DeepInfra");
+    let payload = itemize(&runtime, &id, &message.id);
+    assert_eq!(payload["status"], "recorded");
+    assert_eq!(payload["backend_count"], 112);
+    assert_eq!(payload["served_model"], "test/model-1b");
+    assert_eq!(payload["served_provider"], "DeepInfra");
     let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], Value::Null);
+    assert_eq!(
+        itemize(&runtime, &id, &message.id)["backend_count"],
+        Value::Null
+    );
 }
 
 #[test]
@@ -1312,6 +1382,17 @@ fn two_generations_calibrate_the_envelope() {
             (Some(10), Method::Calibrated)
         ]
     );
+    let second = chat(&runtime, &id).turns[3].alternates[0].id().to_owned();
+    let tree = itemize(&runtime, &id, &second)["tree"].clone();
+    let fixed = tree["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["name"] == "request_overhead")
+        .unwrap();
+    assert_eq!(fixed["total"], 10);
+    assert_eq!(fixed["method"], "calibrated");
+    assert_eq!(fixed["label"], "Request overhead");
 }
 
 #[test]

@@ -1,0 +1,178 @@
+{
+  "provider": "koboldcpp",
+  "protocol": "text_completions",
+  "model": null,
+  "kind": "text_completions_prompt",
+  "artifact": "You are a concise, imaginative storyteller.\nKeep replies under three sentences.\n\nUser:\nHello there. How are you today?\n\nAssistant:\nI'm doing well, thank you! How can I help?\n\nUser:\nTell me a story about a naïve café — with an émoji 😀.\n\nAssistant:\nOnce upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.\n\nAssistant:\n",
+  "count": null,
+  "tree": {
+    "kind": "root",
+    "label": "Prompt",
+    "total": 101,
+    "method": "byte_classes",
+    "method_label": "Byte classes",
+    "tier": "estimated",
+    "tier_label": "Estimated",
+    "tier_description": "Approximated from content statistics; the true count varies by model.",
+    "confidence": 0.5,
+    "unit": "tokens",
+    "children": [
+      {
+        "kind": "group",
+        "label": "Items",
+        "total": 96,
+        "method": "byte_classes",
+        "method_label": "Byte classes",
+        "tier": "estimated",
+        "tier_label": "Estimated",
+        "tier_description": "Approximated from content statistics; the true count varies by model.",
+        "confidence": 0.5,
+        "name": "items",
+        "children": [
+          {
+            "kind": "item",
+            "label": "System prompt",
+            "total": 21,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 0,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "User",
+            "total": 12,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 1,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "Assistant",
+            "total": 16,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 2,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "User",
+            "total": 20,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 3,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "Assistant",
+            "total": 27,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 4,
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "overhead",
+        "label": "Story string",
+        "total": 1,
+        "method": "byte_classes",
+        "method_label": "Byte classes",
+        "tier": "estimated",
+        "tier_label": "Estimated",
+        "tier_description": "Approximated from content statistics; the true count varies by model.",
+        "confidence": 0.5,
+        "name": "story_string",
+        "children": []
+      },
+      {
+        "kind": "overhead",
+        "label": "Filler message",
+        "total": 0,
+        "method": "byte_classes",
+        "method_label": "Byte classes",
+        "tier": "estimated",
+        "tier_label": "Estimated",
+        "tier_description": "Approximated from content statistics; the true count varies by model.",
+        "confidence": 0.5,
+        "name": "filler_message",
+        "children": []
+      },
+      {
+        "kind": "overhead",
+        "label": "Generation prefix",
+        "total": 4,
+        "method": "byte_classes",
+        "method_label": "Byte classes",
+        "tier": "estimated",
+        "tier_label": "Estimated",
+        "tier_description": "Approximated from content statistics; the true count varies by model.",
+        "confidence": 0.5,
+        "name": "generation_prefix",
+        "children": []
+      }
+    ]
+  },
+  "budget": {
+    "over": false,
+    "used": 101,
+    "rows": [
+      {
+        "key": "context_size",
+        "label": "Context size",
+        "description": "The context window the connection is configured for.",
+        "value": 4096
+      },
+      {
+        "key": "generation_reserve",
+        "label": "Generation reserve",
+        "description": "Tokens withheld for the reply, taken from the max tokens sampler.",
+        "value": 1024
+      },
+      {
+        "key": "margin",
+        "label": "Estimator margin",
+        "description": "Headroom withheld to absorb estimation error. Zero when the count is exact.",
+        "value": 0
+      },
+      {
+        "key": "effective",
+        "label": "Effective budget",
+        "description": "Context size less the generation reserve and the estimator margin.",
+        "value": 3072
+      },
+      {
+        "key": "remaining",
+        "label": "Remaining",
+        "description": "Effective budget less the prompt total.",
+        "value": 2971
+      }
+    ]
+  },
+  "preflight_passes": 0,
+  "rejected": []
+}

@@ -2,7 +2,7 @@
 use std::iter::Sum;
 use std::ops::{Add, Sub};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The confidence of an approximated estimate.
 pub const ESTIMATED_CONFIDENCE: f64 = 0.5;
@@ -20,7 +20,7 @@ pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 const WEIGHT_DENOMINATOR: i64 = 84;
 
 /// How an estimate was reached.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     /// Not yet estimated.
@@ -43,7 +43,8 @@ pub enum Method {
 }
 
 /// How trustworthy an estimate's method is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tier {
     /// The backend reported it for the exact bytes sent.
     Measured,

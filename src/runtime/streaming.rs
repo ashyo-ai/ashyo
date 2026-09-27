@@ -110,7 +110,10 @@ impl Runtime {
 
     /// The open chat with `chat_id`, which must accept a generation: none may be streaming into
     /// it, and its connection needs a provider.
-    fn streamable_chat<'a>(shared: &'a mut Shared, chat_id: &str) -> Result<&'a mut Chat> {
+    pub(super) fn streamable_chat<'a>(
+        shared: &'a mut Shared,
+        chat_id: &str,
+    ) -> Result<&'a mut Chat> {
         let config = &shared.config;
         let chat = match &mut shared.temporary_chat {
             Some(chat) if chat.id == chat_id => chat,
@@ -146,7 +149,7 @@ impl Runtime {
 
     /// The active message of the turn with `turn_id` in the open chat with `chat_id`, which
     /// must accept a generation.
-    fn active_message<'a>(
+    pub(super) fn active_message<'a>(
         shared: &'a mut Shared,
         chat_id: &str,
         turn_id: &str,
@@ -245,8 +248,9 @@ impl Runtime {
     }
 
     /// Keep the finished `message` in its chat as `target` says, then record the prompt it was
-    /// generated from; a failure to record is logged and kept nothing from failing. Returns the
-    /// generation's outcome: stopped or finished, or discarded when `message` holds no text.
+    /// generated from, and hold it in the chat's memory for the session; a failure to record is
+    /// logged and kept nothing from failing. Returns the generation's outcome: stopped or
+    /// finished, or discarded when `message` holds no text.
     fn keep_message(
         &self,
         shared: &mut Shared,
@@ -279,6 +283,9 @@ impl Runtime {
         }
         if let Err(error) = self.persist_record(shared, &chat_id, &message_id, snapshot) {
             eprintln!("[ashyo context record] {error}");
+        }
+        if let Some(chat) = shared.open_chat(&chat_id) {
+            chat.prompt_snapshots.insert(message_id, snapshot.clone());
         }
         Ok(if stopped {
             StreamEvent::Stopped { chat_id, turn_id }

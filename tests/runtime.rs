@@ -13,7 +13,7 @@ use ashyo::config::{Config, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
 use ashyo::runtime::{Error, Paths, Runtime};
-use serde_json::Map;
+use serde_json::{Map, Value};
 
 /// Fresh paths under a scratch root that does not exist yet.
 fn scratch(name: &str) -> Paths {
@@ -530,7 +530,7 @@ fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
     let first = record_reply(&runtime, &id, "Very well.");
     add_user_turn(&runtime, &id, "Continue.");
     let second = record_reply(&runtime, &id, "As you wish.");
-    let expected = sorted(vec![first, second]);
+    let expected = sorted(vec![first, second.clone()]);
     let store = Store::new(&paths.chats_dir.join(&id));
     let cached = runtime.open_chat(&id).unwrap().context_item_index.unwrap();
     assert_eq!(cached, index_context_item_log(&store).unwrap());
@@ -551,6 +551,16 @@ fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
         reopened.context_item_index,
         Some(index_context_item_log(&store).unwrap())
     );
+    let payload = runtime.read_message_itemization(&id, &second).unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["status"], "recorded");
+    let contents: Vec<&str> = payload["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["content"].as_str().unwrap())
+        .collect();
+    assert!(contents.ends_with(&["Begin.", "Very well.", "Continue."]));
 }
 
 #[test]

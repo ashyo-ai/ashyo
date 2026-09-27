@@ -375,15 +375,14 @@ fn encode(runtime: &Runtime, id: &str) -> String {
     encode_request(&freeze(runtime, id))
 }
 
+/// The id of the chat's last turn.
+fn tail_turn_id(runtime: &Runtime, id: &str) -> String {
+    let chat = runtime.open_chat(id).unwrap();
+    chat.turns.last().unwrap().id.clone()
+}
+
 fn encode_swipe(runtime: &Runtime, id: &str) -> String {
-    let tail = runtime
-        .open_chat(id)
-        .unwrap()
-        .turns
-        .last()
-        .unwrap()
-        .id
-        .clone();
+    let tail = tail_turn_id(runtime, id);
     let adapter = runtime.adapter(id).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::CompletionSwipe, Some(&tail), false)
@@ -446,6 +445,16 @@ fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
     assert_eq!(
         encode_swipe(&runtime, &id),
         golden("02_kobold_text_baseline_swipe")
+    );
+    assert_eq!(
+        runtime.inspect_chat_send(&id, "").unwrap(),
+        golden("03_kobold_text_inspect_send")
+    );
+    assert_eq!(
+        runtime
+            .inspect_chat_swipe(&id, &tail_turn_id(&runtime, &id))
+            .unwrap(),
+        golden("04_kobold_text_inspect_swipe")
     );
 }
 
@@ -630,6 +639,10 @@ fn koboldcpp_budgeted_send_is_its_golden() {
     set_connection(&runtime, &id, json!({"context_size": 4096}));
     populate_standard_transcript(&runtime, &id);
     assert_eq!(encode(&runtime, &id), golden("21_kobold_text_budget_send"));
+    assert_eq!(
+        runtime.inspect_chat_send(&id, "").unwrap(),
+        golden("22_kobold_text_inspect_budget")
+    );
 }
 
 #[test]
@@ -659,6 +672,10 @@ fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
     assert_eq!(
         encode_swipe(&runtime, &id),
         golden("17_openrouter_chat_baseline_swipe")
+    );
+    assert_eq!(
+        runtime.inspect_chat_send(&id, "").unwrap(),
+        golden("18_openrouter_chat_inspect_send")
     );
 }
 
@@ -829,6 +846,9 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
         inputs["routing"],
         json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]})
     );
+    let payload = decode(&runtime.read_message_itemization(&id, &message).unwrap());
+    assert_eq!(payload["status"], "recorded");
+    assert_eq!(payload["routing"], inputs["routing"]);
     assert_eq!(
         routing_pairs(&encode(&runtime, &id)),
         [
@@ -1652,4 +1672,178 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
         .join(&id)
         .join("state.json");
     assert!(!fs::read_to_string(state).unwrap().contains("context_size"));
+}
+
+// Inspection.
+
+/// A koboldcpp token counter answering `count` for any text but empty text, which it refuses.
+fn fixed_counter(count: i64) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static {
+    move |path, body| {
+        if !path.ends_with("tokencount") || counted_prompt(body).is_empty() {
+            return (500, String::new());
+        }
+        (200, json!({"value": count}).to_string())
+    }
+}
+
+fn set_samplers(runtime: &Runtime, id: &str, values: Value) {
+    let patch = SettingsPatch {
+        sampler_overrides: map(values),
+        ..Default::default()
+    };
+    update(runtime, id, patch);
+}
+
+fn inspect(runtime: &Runtime, id: &str) -> Value {
+    decode(&runtime.inspect_chat_send(id, "").unwrap())
+}
+
+/// The value of the budget row `key` of an inspection.
+fn budget_value(inspection: &Value, key: &str) -> i64 {
+    let rows = inspection["budget"]["rows"].as_array().unwrap();
+    let row = rows.iter().find(|row| row["key"] == key).unwrap();
+    row["value"].as_i64().unwrap()
+}
+
+#[test]
+fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
+    let runtime = runtime("inspect-send");
+    stage(&runtime, json!({}));
+    let values = map(json!({"rows": [{"section": "system_prompt"}], "trim_spaces": true}));
+    runtime
+        .save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values)
+        .unwrap();
+    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
+    populate_standard_transcript(&runtime, &id);
+    let before = runtime.open_chat(&id).unwrap();
+    let inspection = decode(&runtime.inspect_chat_send(&id, "  And then?  ").unwrap());
+    let artifact = inspection["artifact"].as_str().unwrap();
+    assert!(artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
+    let items = &inspection["tree"]["children"][0]["children"];
+    assert_eq!(items.as_array().unwrap().len(), 6);
+    assert_eq!(runtime.open_chat(&id).unwrap(), before);
+    let chat_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("provider/inspect-send/data/chats")
+        .join(&id);
+    assert!(!Store::new(&chat_dir).dir().exists());
+    assert_eq!(
+        runtime.inspect_chat_send(&id, "   ").unwrap(),
+        runtime.inspect_chat_send(&id, "").unwrap()
+    );
+}
+
+#[test]
+fn inspecting_a_continue_leaves_the_message_open() {
+    let runtime = runtime("inspect-continue");
+    stage(&runtime, json!({}));
+    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
+    populate_standard_transcript(&runtime, &id);
+    let tail = tail_turn_id(&runtime, &id);
+    let inspection = decode(&runtime.inspect_chat_continue(&id, &tail).unwrap());
+    let artifact = inspection["artifact"].as_str().unwrap();
+    assert!(artifact.ends_with("Its first customer was the sunrise itself."));
+    let names: Vec<&Value> = inspection["tree"]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| &node["name"])
+        .collect();
+    assert_eq!(names, ["items", "story_string", "filler_message"]);
+    let first = runtime.open_chat(&id).unwrap().turns[0].id.clone();
+    let error = runtime.inspect_chat_continue(&id, &first).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Only the newest message can be continued."
+    );
+}
+
+#[test]
+fn inspecting_refuses_as_generating_does() {
+    let runtime = runtime("inspect-refusals");
+    stage(&runtime, json!({}));
+    let bare = runtime.create_chat(None);
+    let error = runtime.inspect_chat_send(&bare, "Hello.").unwrap_err();
+    assert_eq!(error.to_string(), "Choose a connection provider first.");
+    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    populate_standard_transcript(&runtime, &id);
+    let tail = tail_turn_id(&runtime, &id);
+    let error = runtime.inspect_chat_continue(&id, &tail).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Continuing a message requires a text-completions connection."
+    );
+    runtime
+        .with_chat(&id, |chat| chat.streaming = true)
+        .unwrap();
+    let error = runtime.inspect_chat_swipe(&id, &tail).unwrap_err();
+    assert_eq!(error.to_string(), "Streaming in progress.");
+}
+
+#[test]
+fn an_impossible_window_inspects_as_over_budget() {
+    let runtime = runtime("inspect-impossible-window");
+    stage(&runtime, json!({}));
+    let id = koboldcpp_chat(
+        &runtime,
+        closed_port(),
+        Some("You are a concise storyteller."),
+    );
+    add_user_turn(&runtime, &id, "Hello there.");
+    set_connection(&runtime, &id, json!({"context_size": 100}));
+    set_samplers(&runtime, &id, json!({"max_tokens": 256}));
+    let inspection = inspect(&runtime, &id);
+    assert_eq!(inspection["budget"]["over"], true);
+    assert_eq!(budget_value(&inspection, "effective"), -156);
+    assert!(budget_value(&inspection, "remaining") < 0);
+    assert_eq!(inspection["budget"]["used"], inspection["tree"]["total"]);
+}
+
+#[test]
+fn a_measured_count_reaches_the_inspection() {
+    let runtime = runtime("inspect-measured");
+    stage(&runtime, json!({}));
+    let (port, _requests) = serve(fixed_counter(1234));
+    let id = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
+    populate_standard_transcript(&runtime, &id);
+    let count = inspect(&runtime, &id)["count"].clone();
+    assert_eq!(
+        count,
+        json!({"unit": "tokens", "value": 1234, "method": "token_count", "confidence": 1.0})
+    );
+}
+
+#[test]
+fn the_count_is_null_when_the_backend_is_unreachable() {
+    let runtime = runtime("inspect-unreachable");
+    stage(&runtime, json!({}));
+    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
+    populate_standard_transcript(&runtime, &id);
+    let inspection = inspect(&runtime, &id);
+    assert!(inspection["count"].is_null());
+    assert!(inspection["tree"]["total"].as_i64().unwrap() > 0);
+}
+
+#[test]
+fn the_count_is_absent_on_the_estimate_path() {
+    let runtime = runtime("inspect-estimate-path");
+    stage(&runtime, json!({}));
+    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    populate_standard_transcript(&runtime, &id);
+    assert!(inspect(&runtime, &id)["count"].is_null());
+}
+
+#[test]
+fn the_count_supersedes_the_estimate_as_used() {
+    let runtime = runtime("inspect-count-used");
+    stage(&runtime, json!({}));
+    let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
+    populate_standard_transcript(&runtime, &id);
+    set_connection(&runtime, &id, json!({"context_size": 4096}));
+    let estimated = inspect(&runtime, &id);
+    assert_eq!(estimated["budget"]["used"], estimated["tree"]["total"]);
+    let (port, _requests) = serve(fixed_counter(1234));
+    set_connection(&runtime, &id, json!({"port": port}));
+    let measured = inspect(&runtime, &id);
+    assert_eq!(measured["budget"]["used"], 1234);
+    assert_eq!(budget_value(&measured, "remaining"), 4096 - 1024 - 1234);
 }

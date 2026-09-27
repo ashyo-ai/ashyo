@@ -1,0 +1,117 @@
+{
+  "provider": "openrouter",
+  "protocol": "chat_completions",
+  "model": "test/model-1",
+  "kind": "chat_completions_messages",
+  "artifact": "[\n  {\n    \"role\": \"system\",\n    \"content\": \"You are a concise, imaginative storyteller.\\nKeep replies under three sentences.\"\n  },\n  {\n    \"role\": \"user\",\n    \"content\": \"Hello there. How are you today?\"\n  },\n  {\n    \"role\": \"assistant\",\n    \"content\": \"I'm doing well, thank you! How can I help?  \\n\"\n  },\n  {\n    \"role\": \"user\",\n    \"content\": \"Tell me a story about a naïve café — with an émoji 😀.\"\n  },\n  {\n    \"role\": \"assistant\",\n    \"content\": \"Once upon a time, a café opened at dawn.\\nIts first customer was the sunrise itself.\"\n  }\n]",
+  "count": null,
+  "tree": {
+    "kind": "root",
+    "label": "Prompt",
+    "total": 102,
+    "method": "mixed",
+    "method_label": "Mixed",
+    "tier": "estimated",
+    "tier_label": "Estimated",
+    "tier_description": "Approximated from content statistics; the true count varies by model.",
+    "confidence": 0.5,
+    "unit": "tokens",
+    "children": [
+      {
+        "kind": "group",
+        "label": "Items",
+        "total": 82,
+        "method": "byte_classes",
+        "method_label": "Byte classes",
+        "tier": "estimated",
+        "tier_label": "Estimated",
+        "tier_description": "Approximated from content statistics; the true count varies by model.",
+        "confidence": 0.5,
+        "name": "items",
+        "children": [
+          {
+            "kind": "item",
+            "label": "System prompt",
+            "total": 21,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 0,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "User",
+            "total": 9,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 1,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "Assistant",
+            "total": 13,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 2,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "User",
+            "total": 17,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 3,
+            "children": []
+          },
+          {
+            "kind": "item",
+            "label": "Assistant",
+            "total": 22,
+            "method": "byte_classes",
+            "method_label": "Byte classes",
+            "tier": "estimated",
+            "tier_label": "Estimated",
+            "tier_description": "Approximated from content statistics; the true count varies by model.",
+            "confidence": 0.5,
+            "item_index": 4,
+            "children": []
+          }
+        ]
+      },
+      {
+        "kind": "overhead",
+        "label": "Message envelope",
+        "total": 20,
+        "method": "fixed_overhead",
+        "method_label": "Fixed template overhead",
+        "tier": "estimated",
+        "tier_label": "Estimated",
+        "tier_description": "Approximated from content statistics; the true count varies by model.",
+        "confidence": 0.5,
+        "name": "message_envelope",
+        "children": []
+      }
+    ]
+  },
+  "budget": null,
+  "preflight_passes": 0,
+  "rejected": []
+}

@@ -1,6 +1,6 @@
 //! The inputs a generation freezes once from a chat's effective settings.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::chat::{Chat, Error, Result};
@@ -10,7 +10,7 @@ use crate::config::{
 };
 
 /// The instruct template values text-completions rendering reads.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstructValues {
     pub include_names: IncludeNames,
     pub system_uses_user_format: bool,

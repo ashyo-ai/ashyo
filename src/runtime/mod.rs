@@ -12,6 +12,7 @@
 mod catalog;
 mod error;
 mod generation;
+mod inspection;
 mod provider;
 mod streaming;
 mod tasks;

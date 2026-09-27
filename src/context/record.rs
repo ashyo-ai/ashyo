@@ -1,12 +1,16 @@
 
 use std::collections::HashMap;
 
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::chat::{Chat, Result};
-use crate::prompt::{Candidate, Inputs};
+use crate::chat::{Chat, Result, Timestamp};
+use crate::config::{ContextRow, PromptPostProcessing};
+use crate::prompt::{Candidate, CandidateKind, Inputs};
 
-use super::{Snapshot, Store};
+use super::{
+    Budget, Estimate, EvictionRun, EvictionStrategy, Plan, Snapshot, Store, hash_context_content,
+};
 
 /// The version every record and frozen inputs blob is written with.
 const CONTEXT_RECORD_VERSION: u64 = 0;
@@ -282,4 +286,246 @@ pub fn persist_context_record(
         &collapse_context_item_ranges(&seqs),
     );
     store.write_record(message_id, &record)
+}
+
+/// What an item whose content blob is gone reads back as.
+const UNAVAILABLE_CONTENT: &str = "[content unavailable]";
+
+/// What a chat message whose content blob is gone reads back as once the message is deleted.
+const DELETED_CONTENT: &str = "[content unavailable: message deleted]";
+
+/// What a chat message whose content blob is gone reads back as once the message was edited.
+const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later edit]";
+
+/// `data`'s `key` decoded as `T`; none when absent, null, or not a `T`.
+fn field<T: DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
+    data.get(key)
+        .filter(|value| !value.is_null())
+        .and_then(|value| T::deserialize(value).ok())
+}
+
+/// `data`'s `key`, an object, as its entries in order; none when it is not an object.
+fn entries(data: &Value, key: &str) -> Vec<(String, Value)> {
+    data.get(key)
+        .and_then(Value::as_object)
+        .map(|object| {
+            object
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The content of the item log `entry` whose content hashed to `hash`: its blob; when the blob
+/// is gone, a chat message reads as deleted when the chat no longer holds it, superseded when
+/// its content has changed since, and unavailable otherwise, as does any other item.
+fn resolve_context_item_content(
+    store: &Store,
+    chat: &Chat,
+    entry: &Value,
+    hash: &str,
+) -> Result<String> {
+    if let Some(content) = store.read_blob(hash)? {
+        return Ok(content);
+    }
+    if field::<CandidateKind>(entry, "kind") != Some(CandidateKind::ChatMessage) {
+        return Ok(UNAVAILABLE_CONTENT.to_owned());
+    }
+    let message = field::<String>(entry, "source_id").and_then(|id| chat.find_message(&id).ok());
+    Ok(match message {
+        None => DELETED_CONTENT,
+        Some(message) if hash_context_content(message.content()) == hash => UNAVAILABLE_CONTENT,
+        Some(_) => SUPERSEDED_CONTENT,
+    }
+    .to_owned())
+}
+
+/// The estimate `data` holds, not yet estimated where it holds none.
+fn decode_context_estimate(data: &Value) -> Estimate {
+    Estimate {
+        value: field(data, "value"),
+        method: field(data, "method").unwrap_or_default(),
+        confidence: field(data, "confidence").unwrap_or_default(),
+    }
+}
+
+/// The item the item log `entry` holds, its content resolved in `chat`; none when its kind,
+/// role, or collector does not decode.
+fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Option<Candidate>> {
+    let (Some(kind), Some(role), Some(collector)) = (
+        field(entry, "kind"),
+        field(entry, "role"),
+        entry
+            .get("provenance")
+            .and_then(|data| field(data, "collector")),
+    ) else {
+        return Ok(None);
+    };
+    let hash = field::<String>(entry, "content_hash").unwrap_or_default();
+    let content = resolve_context_item_content(store, chat, entry, &hash)?;
+    Ok(Some(Candidate {
+        source_id: field(entry, "source_id"),
+        participant: field(entry, "participant"),
+        parent_id: field(entry, "parent_id"),
+        estimate: entry
+            .get("estimate")
+            .map(decode_context_estimate)
+            .unwrap_or_default(),
+        ..Candidate::new(
+            kind,
+            role,
+            content,
+            field(entry, "priority").unwrap_or_default(),
+            collector,
+        )
+    }))
+}
+
+/// The items `record` names, in order: each sequence number of its ranges whose item log entry
+/// is present and decodes.
+fn resolve_context_record_items(
+    store: &Store,
+    chat: &Chat,
+    record: &Value,
+) -> Result<Vec<Candidate>> {
+    let log: HashMap<u64, Value> = store
+        .read_item_log()?
+        .into_iter()
+        .filter_map(|entry| Some((entry.get("seq")?.as_u64()?, entry)))
+        .collect();
+    let mut items = Vec::new();
+    for (from, to) in field::<Vec<(u64, u64)>>(record, "items").unwrap_or_default() {
+        for seq in from..=to {
+            if let Some(entry) = log.get(&seq)
+                && let Some(item) = decode_context_item(store, chat, entry)?
+            {
+                items.push(item);
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// The inputs the frozen inputs blob `data` holds; none when its protocol, provider, or
+/// instruct values do not decode.
+fn decode_serialization_inputs(data: &Value) -> Option<Inputs> {
+    let instruct = match data.get("instruct_values") {
+        Some(Value::Object(values)) if !values.is_empty() => Some(field(data, "instruct_values")?),
+        _ => None,
+    };
+    let rows = data
+        .get("context_rows")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some(ContextRow {
+                section: field(row, "section")?,
+                prefix: field(row, "prefix").unwrap_or_default(),
+                enabled: field(row, "enabled").unwrap_or_default(),
+            })
+        })
+        .collect();
+    Some(Inputs {
+        provider: field(data, "provider_key")?,
+        model: field(data, "model"),
+        protocol: field(data, "protocol")?,
+        samplers: entries(data, "samplers"),
+        routing: entries(data, "routing"),
+        instruct_template: field(data, "instruct_template_name"),
+        instruct,
+        rows,
+        example_separator: field(data, "example_separator").unwrap_or_default(),
+        chat_start: field(data, "chat_start").unwrap_or_default(),
+        squash_system_messages: field(data, "squash_system_messages").unwrap_or_default(),
+        prompt_post_processing: field(data, "prompt_post_processing")
+            .unwrap_or(PromptPostProcessing::None),
+        persona: field(data, "persona_name").unwrap_or_default(),
+        character: field(data, "character_name").unwrap_or_default(),
+    })
+}
+
+/// The budget `data` holds, if it holds all of it.
+fn decode_context_budget(data: &Value) -> Option<Budget> {
+    Some(Budget {
+        context_size: field(data, "context_size")?,
+        generation_reserve: field(data, "generation_reserve")?,
+        margin: field(data, "margin")?,
+        effective: field(data, "effective")?,
+    })
+}
+
+/// The eviction run `data` holds, oldest first unless it says otherwise.
+fn decode_context_eviction(data: &Value) -> EvictionRun {
+    EvictionRun {
+        first_source_id: field(data, "first_source_id"),
+        last_source_id: field(data, "last_source_id"),
+        count: field(data, "count").unwrap_or_default(),
+        estimate_sum: field(data, "estimate_sum").unwrap_or_default(),
+        strategy: field(data, "strategy").unwrap_or(EvictionStrategy::OldestFirst),
+    }
+}
+
+/// The snapshot `record` of `chat` was generated from, read back from the store: its frozen
+/// inputs, its items with every one selected, and what it recorded of its budget, evictions,
+/// counts, and request. None unless the record is version 0 and its inputs blob, identity,
+/// request, and time read back.
+pub fn decode_context_record(
+    store: &Store,
+    chat: &Chat,
+    record: &Value,
+) -> Result<Option<Snapshot>> {
+    if record.get("version").and_then(Value::as_u64) != Some(CONTEXT_RECORD_VERSION) {
+        return Ok(None);
+    }
+    let Some(blob) = field::<String>(record, "inputs_hash")
+        .map(|hash| store.read_blob(&hash))
+        .transpose()?
+        .flatten()
+    else {
+        return Ok(None);
+    };
+    let inputs = serde_json::from_str(&blob)
+        .ok()
+        .and_then(|data| decode_serialization_inputs(&data));
+    let time_created =
+        field::<String>(record, "time_created").and_then(|text| Timestamp::parse(&text));
+    let (Some(inputs), Some(id), Some(request_type), Some(time_created)) = (
+        inputs,
+        field(record, "snapshot_id"),
+        field(record, "request_type"),
+        time_created,
+    ) else {
+        return Ok(None);
+    };
+    let rejected = record
+        .get("rejected")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(decode_context_eviction)
+        .collect();
+    let plan = Plan {
+        rejected,
+        ..Plan::new(resolve_context_record_items(store, chat, record)?)
+    };
+    Ok(Some(Snapshot {
+        id,
+        plan,
+        inputs,
+        budget: record.get("budget").and_then(decode_context_budget),
+        measured_count: record
+            .get("count")
+            .filter(|count| !count.is_null())
+            .map(decode_context_estimate),
+        backend_count: field(record, "backend_count"),
+        served_model: field(record, "served_model"),
+        served_provider: field(record, "served_provider"),
+        preflight_passes: field(record, "preflight_passes").unwrap_or_default(),
+        overflow_retry: field(record, "overflow_retry"),
+        request_type,
+        skipped_turn_id: field(record, "skipped_turn_id"),
+        time_created,
+    }))
 }

@@ -1,6 +1,7 @@
 //! Converting between a [`Chat`] and its bundle, and loading a chat with normalization against
 //! the config.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -144,6 +145,7 @@ impl Chat {
             context_item_index: None,
             streaming: false,
             active_request: None,
+            prompt_snapshots: HashMap::new(),
         }
     }
 

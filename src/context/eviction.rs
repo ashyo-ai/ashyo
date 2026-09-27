@@ -1,12 +1,12 @@
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::prompt::Candidate;
 
 use super::{Estimate, sum_context_estimates};
 
 /// The order an eviction run was dropped in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionStrategy {
     /// Lowest priority first: the example messages.

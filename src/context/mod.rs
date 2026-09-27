@@ -6,6 +6,7 @@ mod estimate;
 mod estimator;
 mod eviction;
 mod gc;
+mod inspection;
 mod kind;
 mod planner;
 mod record;
@@ -33,10 +34,13 @@ pub use estimator::{
 };
 pub use eviction::{EvictionRun, EvictionStrategy};
 pub use gc::{sweep_chat_context_records, sweep_chat_context_store};
+pub(crate) use inspection::encode_prompt_inspection;
+pub use inspection::read_message_itemization;
 pub use kind::{
     Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups,
 };
 pub use planner::MAX_PREFLIGHT_PASSES;
+pub(crate) use record::decode_context_record;
 pub use record::{ItemIndex, index_context_item_log, persist_context_record};
 pub use snapshot::{Plan, RequestType, Snapshot};
 pub use store::{CONTEXT_SWEEP_GRACE, Store, hash_context_content};

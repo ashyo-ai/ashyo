@@ -463,17 +463,6 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    /// The envelope fit for the snapshot's prompt among the providers its routing allows.
-    fn envelope_fit(&self, snapshot: &Snapshot) -> Option<Fit> {
-        let shared = self.runtime.lock();
-        let state = &shared.providers;
-        let providers = envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names);
-        state
-            .calibration
-            .select_prompt_envelope_fit(snapshot, &providers)
-            .copied()
-    }
-
     /// OpenRouter's count of the snapshot's prompt through the vocabulary its model selects:
     /// the tokenized items and the overhead a fit predicts, else the proxy prompt's count.
     fn count_openrouter_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
@@ -481,7 +470,7 @@ impl<'a> Adapter<'a> {
         let slugs = self.runtime.lock().providers.model_slugs.clone();
         let name = select_tokenizer_vocabulary(self.provider, model, &slugs)?;
         let vocabulary = self.runtime.vocabulary(name).ok()?;
-        let count = match self.envelope_fit(snapshot) {
+        let count = match self.runtime.envelope_fit(snapshot) {
             Some(fit) => {
                 let messages = snapshot.plan.selected.len() as i64;
                 let items = Ratio::from(sum_tokenized_context_items(snapshot));
@@ -541,10 +530,36 @@ impl ProviderCounts for Adapter<'_> {
         }
     }
 
-    /// OpenRouter's overhead as a calibrated fit predicts it, an envelope per selected item and
-    /// the fixed overhead, when there is a fit.
+    /// OpenRouter's overhead as a calibrated fit predicts it, when there is a fit.
     fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        if self.provider != ProviderKey::Openrouter {
+        self.runtime.calibrated_overhead(snapshot)
+    }
+}
+
+impl Runtime {
+    /// A copy of the canonical slugs of the models OpenRouter lists.
+    pub(super) fn model_slugs(&self) -> ModelSlugs {
+        self.lock().providers.model_slugs.clone()
+    }
+
+    /// The envelope fit for the snapshot's prompt among the providers its routing allows.
+    fn envelope_fit(&self, snapshot: &Snapshot) -> Option<Fit> {
+        let shared = self.lock();
+        let state = &shared.providers;
+        let providers = envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names);
+        state
+            .calibration
+            .select_prompt_envelope_fit(snapshot, &providers)
+            .copied()
+    }
+
+    /// The overhead of the snapshot's OpenRouter prompt as a calibrated fit predicts it, an
+    /// envelope per selected item and the fixed overhead, when there is a fit.
+    pub(super) fn calibrated_overhead(
+        &self,
+        snapshot: &Snapshot,
+    ) -> Option<Vec<(Overhead, Estimate)>> {
+        if snapshot.inputs.provider != ProviderKey::Openrouter {
             return None;
         }
         let fit = self.envelope_fit(snapshot)?;
@@ -560,9 +575,7 @@ impl ProviderCounts for Adapter<'_> {
             ),
         ])
     }
-}
 
-impl Runtime {
     /// An adapter for the connection of the open chat with `chat_id`.
     pub fn adapter(&self, chat_id: &str) -> Result<Adapter<'_>> {
         let mut shared = self.lock();
