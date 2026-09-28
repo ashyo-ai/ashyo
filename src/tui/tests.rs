@@ -7,15 +7,15 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-use ashyo::chat::{HumanMessage, Message, Turn};
+use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
-use ashyo::view::Control;
+use ashyo::view::{Control, TurnView};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
 
-use super::app::{App, Generate, Live, Modal, Screen, Status};
+use super::app::{Action, App, Generate, Live, Modal, Screen, Status};
 use super::chat::Focus;
 use super::editor::Editor;
 use super::field::{Field, Target};
@@ -144,13 +144,60 @@ fn select_row(app: &mut App, label: &str, nth: usize) {
     *cursor = found;
 }
 
-fn add_user_turn(app: &App, id: &str, content: &str) {
-    app.runtime
+/// Register a turn holding what `message` makes in the chat `id` behind the application's back,
+/// returning the turn as the runtime shows it.
+fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
+    let turn = app
+        .runtime
         .with_chat(id, |chat| {
-            let message = HumanMessage::new(chat, content.to_owned());
-            chat.register_turn(Turn::new(Message::Human(message)));
+            let turn = Turn::new(message(chat));
+            let turn_id = turn.id.clone();
+            chat.register_turn(turn);
+            turn_id
         })
         .unwrap();
+    app.runtime.turn_view(id, &turn).unwrap()
+}
+
+fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
+    add_turn(app, id, |chat| {
+        Message::Human(HumanMessage::new(chat, content.to_owned()))
+    })
+}
+
+fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnView {
+    add_turn(app, id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = content.to_owned();
+        message.reasoning = reasoning.to_owned();
+        Message::Model(message)
+    })
+}
+
+/// A delta of `content` into the turn `turn_id` of the chat `chat_id`.
+fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
+    StreamEvent::Delta {
+        chat_id: chat_id.to_owned(),
+        turn_id: turn_id.to_owned(),
+        content: content.to_owned(),
+        reasoning: String::new(),
+        content_duration: 0.5,
+        reasoning_duration: 0.0,
+        reply_received_time: None,
+    }
+}
+
+/// The contents of the transcript's active messages, in order.
+fn transcript(app: &App) -> Vec<String> {
+    let turns = &app.chat().unwrap().view.turns;
+    turns
+        .iter()
+        .map(|turn| {
+            turn.message
+                .as_ref()
+                .map_or_else(String::new, |m| m.content.clone())
+        })
+        .collect()
 }
 
 #[test]
@@ -277,8 +324,9 @@ fn temporary_chat_is_discarded_when_closed() {
 #[test]
 fn transcript_shows_turns_and_swipes_through_alternates() {
     let (mut app, _events) = app("transcript-swipe");
-    chat_with_greetings(&mut app);
+    let id = chat_with_greetings(&mut app);
     assert!(matches!(app.screens.last(), Some(Screen::Chat(_))));
+    assert_eq!(transcript(&app), ["Hi."]);
     assert_shows(&app, "#1 Aria");
     assert_shows(&app, "  Hi.");
     assert_shows(&app, "‹ 1/2 ›");
@@ -294,6 +342,10 @@ fn transcript_shows_turns_and_swipes_through_alternates() {
     assert_shows(&app, "  Hello.");
     assert_hides(&app, "‹ 1/2 ›");
     assert_hides(&app, "Delete swipe");
+    assert_eq!(
+        app.chat().unwrap().view.turns,
+        app.runtime.chat_view(&id).unwrap().turns
+    );
 }
 
 #[test]
@@ -312,11 +364,11 @@ fn composer_sends_or_reports_why_it_cannot() {
 #[test]
 fn transcript_edits_toggles_moves_and_deletes_turns() {
     let (mut app, _events) = app("transcript-turns");
-    press(&mut app, &[KeyCode::Char('n')]);
-    let id = app.chat().unwrap().id.clone();
+    let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     add_user_turn(&app, &id, "second");
-    app.refresh();
+    app.perform(Action::OpenChat(id.clone()));
+    assert_eq!(transcript(&app), ["first", "second"]);
     press(&mut app, &[KeyCode::Tab, KeyCode::Home]);
     assert_eq!(app.chat().unwrap().focus, Focus::Transcript);
     press(&mut app, &[KeyCode::Char('e')]);
@@ -334,9 +386,16 @@ fn transcript_edits_toggles_moves_and_deletes_turns() {
         .map(|turn| turn.message.as_ref().unwrap().content.clone())
         .collect();
     assert_eq!(contents, ["second", "first edited"]);
+    assert_eq!(transcript(&app), contents);
+    assert_eq!(app.chat().unwrap().view.turns, view.turns);
     assert_eq!(app.chat().unwrap().cursor, 1);
+    press(&mut app, &[KeyCode::Char('n')]);
+    replace(&mut app, "Tea  time");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_shows(&app, "Tea time · Prompt inspector: Off");
     press(&mut app, &[KeyCode::Char('d'), KeyCode::Char('y')]);
     assert_hides(&app, "first edited");
+    assert_eq!(transcript(&app), ["second"]);
     press(&mut app, &[KeyCode::Char('v'), KeyCode::Char(' ')]);
     assert_shows(&app, "1 selected.");
     assert_shows(&app, "Enter Delete 1 message");
@@ -383,9 +442,144 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
     assert_eq!(error(&app), Some("API key is required."));
     assert_hides(&app, "Once upon a time");
     app.live = Some(Live::new(chat_id.clone(), Generate::Send(String::new())));
-    let turn_id = "t".to_owned();
-    app.handle_event(StreamEvent::Discarded { chat_id, turn_id });
+    app.handle_event(StreamEvent::Discarded {
+        chat_id: chat_id.clone(),
+        turn: None,
+    });
     assert!(app.live.is_none());
+    assert_shows(&app, "No messages yet.");
+}
+
+#[test]
+fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
+    let (mut app, events) = app("send-events");
+    press(&mut app, &[KeyCode::Char('n')]);
+    let id = app.chat().unwrap().id.clone();
+    app.live = Some(Live::new(id.clone(), Generate::Send("Hi.".to_owned())));
+    let sent = add_user_turn(&app, &id, "Hi.");
+    events
+        .send(StreamEvent::Append {
+            chat_id: id.clone(),
+            turn: sent.clone(),
+        })
+        .unwrap();
+    app.drain_events();
+    assert_eq!(transcript(&app), ["Hi."]);
+    add_user_turn(&app, &id, "Unseen.");
+    app.refresh();
+    press(&mut app, &[KeyCode::Char('p'), KeyCode::Char('p')]);
+    assert_hides(&app, "Unseen.");
+    let mut reply = add_model_turn(&app, &id, "", "");
+    let mut start = reply.clone();
+    start.index = 1;
+    app.handle_event(StreamEvent::Start {
+        chat_id: id.clone(),
+        turn: start,
+    });
+    for content in ["Once upon", " a time."] {
+        app.handle_event(delta(&id, &reply.id, content));
+    }
+    assert_shows(&app, "#2 Assistant");
+    assert_shows(&app, "  Once upon a time.");
+    assert_eq!(transcript(&app), ["Hi."]);
+    reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
+    app.handle_event(StreamEvent::Finished {
+        chat_id: id.clone(),
+        turn: reply,
+    });
+    assert!(app.live.is_none());
+    assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
+    assert_eq!(app.chat().unwrap().view.turns[1].index, 1);
+    assert_hides(&app, "Unseen.");
+}
+
+#[test]
+fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
+    let (mut app, _events) = app("swipe-events");
+    let id = chat_with_greetings(&mut app);
+    let greetings = app.chat().unwrap().view.turns[0].clone();
+    let mut preview = greetings.clone();
+    preview.message_count = 3;
+    preview.active_message = Some(2);
+    preview.message.as_mut().unwrap().content = String::new();
+    app.live = Some(Live::new(id.clone(), Generate::Swipe(greetings.id.clone())));
+    assert_shows(&app, "‹ 3/3 ›");
+    app.handle_event(StreamEvent::Start {
+        chat_id: id.clone(),
+        turn: preview.clone(),
+    });
+    app.handle_event(delta(&id, &greetings.id, "Howdy."));
+    assert_shows(&app, "  Howdy.");
+    assert_shows(&app, "‹ 3/3 ›");
+    assert_eq!(transcript(&app), ["Hi."]);
+    app.handle_event(StreamEvent::Discarded {
+        chat_id: id.clone(),
+        turn: Some(greetings.clone()),
+    });
+    assert!(app.live.is_none());
+    assert_shows(&app, "‹ 1/2 ›");
+    assert_hides(&app, "Howdy.");
+    app.live = Some(Live::new(id.clone(), Generate::Swipe(greetings.id.clone())));
+    app.handle_event(StreamEvent::Start {
+        chat_id: id.clone(),
+        turn: preview.clone(),
+    });
+    app.handle_event(delta(&id, &greetings.id, "Howdy."));
+    let mut kept = preview;
+    kept.message.as_mut().unwrap().content = "Howdy.".to_owned();
+    app.handle_event(StreamEvent::Stopped {
+        chat_id: id.clone(),
+        turn: kept,
+    });
+    assert!(app.live.is_none());
+    assert_eq!(transcript(&app), ["Howdy."]);
+    assert_shows(&app, "‹ 3/3 ›");
+}
+
+#[test]
+fn a_continue_appends_its_deltas_to_the_shown_message() {
+    let (mut app, _events) = app("continue-events");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Go on.");
+    let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
+    app.perform(Action::OpenChat(id.clone()));
+    app.live = Some(Live::new(
+        id.clone(),
+        Generate::Continue(continued.id.clone()),
+    ));
+    let mut start = continued.clone();
+    start.message.as_mut().unwrap().content = "It was late.".to_owned();
+    app.handle_event(StreamEvent::Start {
+        chat_id: id.clone(),
+        turn: start,
+    });
+    for content in [" The dawn", " lingered."] {
+        app.handle_event(delta(&id, &continued.id, content));
+    }
+    assert_eq!(
+        transcript(&app),
+        ["Go on.", "It was late. The dawn lingered."]
+    );
+    let model = app.chat().unwrap().view.turns[1].message.clone().unwrap();
+    assert_eq!(model.model.unwrap().content_duration, 0.5);
+    assert_shows(&app, "  It was late. The dawn lingered.");
+    let shown = app.runtime.turn_view(&id, &continued.id).unwrap();
+    assert_eq!(shown.message.unwrap().content, "  It was late.  ");
+}
+
+#[test]
+fn editing_reasoning_patches_the_turn_from_its_read_back() {
+    let (mut app, _events) = app("edit-reasoning");
+    let id = app.runtime.create_chat(None);
+    add_model_turn(&app, &id, "Answer.", "Hmm.");
+    app.perform(Action::OpenChat(id.clone()));
+    press(&mut app, &[KeyCode::Tab, KeyCode::Char('R')]);
+    replace(&mut app, "Thought it through.");
+    press(&mut app, &[KeyCode::Enter, KeyCode::Char('z')]);
+    assert_eq!(error(&app), None);
+    assert_shows(&app, "    Thought it through.");
+    let turn = &app.chat().unwrap().view.turns[0];
+    assert_eq!(turn, &app.runtime.turn_view(&id, &turn.id).unwrap());
 }
 
 #[test]

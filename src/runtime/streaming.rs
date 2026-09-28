@@ -1,8 +1,9 @@
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use log::{error, info, warn};
+use log::{error, info, trace, warn};
 use serde::{Serialize, Serializer};
 use serde_json::json;
 
@@ -14,19 +15,47 @@ use crate::context::{
 use crate::prompt::{apply_context_formatting, trim_whitespace};
 use crate::report::Chain;
 use crate::transport::{self, Request};
+use crate::view::TurnView;
 
 use super::generation::GenerationState;
 use super::provider::stored_count;
-use super::{Adapter, Error, Result, Runtime, Shared};
+use super::{Adapter, Error, Result, Runtime, Shared, view_turn};
 
-/// What a frontend follows a generation by. Each is sent once the chat has been updated under
-/// the runtime's lock, so a frontend redraws from the event or re-reads the chat. In JSON, `event`
-/// names the variant beside its fields, and a failure's error is its `message`.
+/// What a frontend follows a generation by: the turns it touches and the text it adds, so a
+/// frontend that read the chat once patches it from these and never reads it again. Each is
+/// sent once the chat has been updated under the runtime's lock. A send goes `Append`, `Update`
+/// once its message is counted, `Start`, an `Update` per earlier turn recounted while its prompt
+/// was estimated, the deltas, and the outcome; a swipe and a continue from `Start`. In JSON,
+/// `event` names the variant beside its fields, a turn's fields among them, and a failure's
+/// error is its `message`.
 #[derive(Debug, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum StreamEvent {
+    /// The turn the generation begins: for a sent reply its new turn, not yet in the chat, at
+    /// the index it takes when kept; for a swipe the swiped turn with the new alternate active,
+    /// a preview the chat holds only once it finishes; for a continue the continued turn, its
+    /// message trimmed.
+    Start {
+        chat_id: String,
+        #[serde(flatten)]
+        turn: TurnView,
+    },
+    /// The turn a send registered, holding the sent message.
+    Append {
+        chat_id: String,
+        #[serde(flatten)]
+        turn: TurnView,
+    },
+    /// A turn whose message's content count was stamped: the sent turn once counted, and each
+    /// earlier turn recounted while the prompt was estimated.
+    Update {
+        chat_id: String,
+        #[serde(flatten)]
+        turn: TurnView,
+    },
     /// Text the generation added to its message. A sent reply or a swipe joins its chat only
-    /// once it finishes; a continued message holds the text in its chat already.
+    /// once it finishes; a continued message holds the text in its chat already, as the shown
+    /// message does once the delta is appended to it.
     Delta {
         chat_id: String,
         /// The turn the message goes to: its own new turn for a sent reply.
@@ -39,13 +68,26 @@ pub enum StreamEvent {
         reasoning_duration: f64,
         reply_received_time: Option<Timestamp>,
     },
-    /// The message was kept in the turn.
-    Finished { chat_id: String, turn_id: String },
-    /// The generation was stopped and what it had generated was kept in the turn, its finish
-    /// reason `stop`.
-    Stopped { chat_id: String, turn_id: String },
-    /// Nothing was generated, so nothing was kept.
-    Discarded { chat_id: String, turn_id: String },
+    /// The message was kept in the turn, as it now stands.
+    Finished {
+        chat_id: String,
+        #[serde(flatten)]
+        turn: TurnView,
+    },
+    /// The generation was stopped and what it had generated was kept in the turn, as it now
+    /// stands, its finish reason `stop`.
+    Stopped {
+        chat_id: String,
+        #[serde(flatten)]
+        turn: TurnView,
+    },
+    /// Nothing was generated, so nothing was kept: the swiped or continued turn as it stands,
+    /// none for a sent reply, whose turn never joined the chat.
+    Discarded {
+        chat_id: String,
+        #[serde(flatten)]
+        turn: Option<TurnView>,
+    },
     /// The generation failed, keeping nothing.
     Failed {
         chat_id: String,
@@ -57,6 +99,69 @@ pub enum StreamEvent {
 /// A failure's error as the message a frontend shows: `Error: ` and the error.
 fn error_message<S: Serializer>(error: &Error, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(&format_args!("Error: {error}"))
+}
+
+/// A turn event, sent with the turn it names.
+#[derive(Debug, Clone, Copy)]
+enum TurnEvent {
+    Start,
+    Append,
+    Update,
+}
+
+impl Shared {
+    /// Send `turn` of the chat with `chat_id` as the turn event `kind`.
+    fn publish_turn(&self, kind: TurnEvent, chat_id: &str, turn: TurnView) {
+        trace!("Turn event {kind:?} in chat {chat_id}: turn {}", turn.id);
+        let chat_id = chat_id.to_owned();
+        self.publish(match kind {
+            TurnEvent::Start => StreamEvent::Start { chat_id, turn },
+            TurnEvent::Append => StreamEvent::Append { chat_id, turn },
+            TurnEvent::Update => StreamEvent::Update { chat_id, turn },
+        });
+    }
+
+    /// Send each turn of the open chat with `chat_id` holding a message whose id is in
+    /// `stamped` as updated, in the chat's order, all but the turn with `except`.
+    fn publish_restamped(&mut self, chat_id: &str, except: &str, stamped: &HashSet<String>) {
+        let Some(chat) = self.open_chat(chat_id) else {
+            return;
+        };
+        let turns: Vec<TurnView> = (chat.turns.iter().enumerate())
+            .filter(|(_, turn)| {
+                turn.id != except
+                    && (turn.alternates.iter()).any(|message| stamped.contains(message.id()))
+            })
+            .map(|(index, turn)| TurnView::new(turn, index))
+            .collect();
+        for turn in turns {
+            self.publish_turn(TurnEvent::Update, chat_id, turn);
+        }
+    }
+}
+
+/// The turn a generation of `message` into `target` begins in `chat`, as its start event shows
+/// it.
+fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<TurnView> {
+    let generated = Message::Model(message.clone());
+    let (mut turn, index) = match target {
+        Target::New(turn) => (turn.clone(), chat.turns.len()),
+        Target::Swipe(id) | Target::Continue(id) => {
+            let index = (chat.turns.iter())
+                .position(|turn| turn.id == *id)
+                .ok_or(chat::Error::TurnNotFound)?;
+            (chat.turns[index].clone(), index)
+        }
+    };
+    match target {
+        Target::Swipe(_) => turn.append_item(generated),
+        Target::New(_) | Target::Continue(_) => {
+            if let Some(live) = (turn.alternates.iter_mut()).find(|m| m.id() == message.id) {
+                *live = generated;
+            }
+        }
+    }
+    Ok(TurnView::new(&turn, index))
 }
 
 /// What a generation does.
@@ -143,7 +248,8 @@ impl Runtime {
 
     /// Accept a reply to `content` in the open chat with `chat_id`: `content` is formatted as
     /// the chat's context template sets and, unless that leaves it empty, registered as a new
-    /// user turn at once; with nothing to send, the reply follows the transcript as it is.
+    /// user turn at once, which is sent as appended; with nothing to send, the reply follows the
+    /// transcript as it is.
     pub fn prepare_chat_send(&self, chat_id: &str, content: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let config = shared.config.clone();
@@ -153,6 +259,11 @@ impl Runtime {
             let message = HumanMessage::new(chat, content);
             let id = message.id.clone();
             chat.register_turn(Turn::new(Message::Human(message)));
+            let index = chat.turns.len() - 1;
+            (id, TurnView::new(&chat.turns[index], index))
+        });
+        let sent = sent.map(|(id, turn)| {
+            shared.publish_turn(TurnEvent::Append, chat_id, turn);
             id
         });
         Ok(Generation {
@@ -267,8 +378,8 @@ impl Runtime {
 
     /// Keep the finished `message` in its chat as `target` says, then record the prompt it was
     /// generated from, and hold it in the chat's memory for the session; a failure to record is
-    /// logged and kept nothing from failing. Returns the generation's outcome: stopped or
-    /// finished, or discarded when `message` holds no text.
+    /// logged and kept nothing from failing. Returns the generation's outcome with the turn as it
+    /// then stands: stopped or finished, or discarded when `message` holds no text.
     fn keep_message(
         &self,
         shared: &mut Shared,
@@ -280,7 +391,13 @@ impl Runtime {
     ) -> Result<StreamEvent> {
         let (chat_id, turn_id) = (chat_id.to_owned(), target.turn_id().to_owned());
         if message.content.is_empty() && message.reasoning.is_empty() {
-            return Ok(StreamEvent::Discarded { chat_id, turn_id });
+            let turn = match target {
+                Target::New(_) => None,
+                Target::Swipe(_) | Target::Continue(_) => shared
+                    .open_chat(&chat_id)
+                    .and_then(|chat| view_turn(chat, &turn_id).ok()),
+            };
+            return Ok(StreamEvent::Discarded { chat_id, turn });
         }
         let stopped = request.stop_requested();
         if stopped {
@@ -305,13 +422,13 @@ impl Runtime {
                 Chain(&failure)
             );
         }
-        if let Some(chat) = shared.open_chat(&chat_id) {
-            chat.prompt_snapshots.insert(message_id, snapshot.clone());
-        }
+        let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
+        chat.prompt_snapshots.insert(message_id, snapshot.clone());
+        let turn = view_turn(chat, &turn_id)?;
         Ok(if stopped {
-            StreamEvent::Stopped { chat_id, turn_id }
+            StreamEvent::Stopped { chat_id, turn }
         } else {
-            StreamEvent::Finished { chat_id, turn_id }
+            StreamEvent::Finished { chat_id, turn }
         })
     }
 }
@@ -358,11 +475,13 @@ impl<'a> Adapter<'a> {
                     info!(
                         "Generation in chat {chat_id} finished at once: turn {turn_id} is not the tail"
                     );
-                    let event = StreamEvent::Finished {
+                    let mut shared = self.runtime.lock();
+                    let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+                    let turn = view_turn(chat, &turn_id)?;
+                    shared.publish(StreamEvent::Finished {
                         chat_id: chat_id.to_owned(),
-                        turn_id,
-                    };
-                    self.runtime.lock().publish(event);
+                        turn,
+                    });
                     return Ok(());
                 }
                 let request_type = RequestType::CompletionSwipe;
@@ -394,7 +513,7 @@ impl<'a> Adapter<'a> {
     }
 
     /// Count the sent message with `message_id` and cache the count on it, when the provider
-    /// counts.
+    /// counts, sending its turn as updated.
     fn count_sent_message(&self, chat_id: &str, message_id: &str) {
         let content = self.runtime.with_chat(chat_id, |chat| {
             chat.find_message(message_id)
@@ -404,10 +523,22 @@ impl<'a> Adapter<'a> {
         let Ok(Some(content)) = content else {
             return;
         };
-        if let Some(count) = self.count_content_tokens(&content) {
-            let hash = hash_context_content(&content);
-            self.runtime
-                .stamp_content_tokens(chat_id, message_id, stored_count(count), hash);
+        let Some(count) = self.count_content_tokens(&content) else {
+            return;
+        };
+        let hash = hash_context_content(&content);
+        let runtime = self.runtime;
+        if !runtime.stamp_content_tokens(chat_id, message_id, stored_count(count), hash) {
+            return;
+        }
+        let mut shared = runtime.lock();
+        let turn = shared.open_chat(chat_id).and_then(|chat| {
+            let index =
+                (chat.turns.iter()).position(|turn| turn.find_message(message_id).is_some())?;
+            Some(TurnView::new(&chat.turns[index], index))
+        });
+        if let Some(turn) = turn {
+            shared.publish_turn(TurnEvent::Update, chat_id, turn);
         }
     }
 
@@ -560,10 +691,12 @@ impl<'a> Adapter<'a> {
                 error,
             });
         match &event {
-            StreamEvent::Finished { turn_id, .. } => {
+            StreamEvent::Finished { turn, .. } => {
+                let turn_id = &turn.id;
                 info!("Generation in chat {chat_id} finished into turn {turn_id}: {summary}");
             }
-            StreamEvent::Stopped { turn_id, .. } => {
+            StreamEvent::Stopped { turn, .. } => {
+                let turn_id = &turn.id;
                 info!("Generation in chat {chat_id} stopped into turn {turn_id}: {summary}");
             }
             StreamEvent::Discarded { .. } => {
@@ -572,7 +705,10 @@ impl<'a> Adapter<'a> {
             StreamEvent::Failed { error, .. } => {
                 error!("Generation in chat {chat_id} failed: {}", Chain(error));
             }
-            StreamEvent::Delta { .. } => {}
+            StreamEvent::Start { .. }
+            | StreamEvent::Append { .. }
+            | StreamEvent::Update { .. }
+            | StreamEvent::Delta { .. } => {}
         }
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.active_request = None;
@@ -595,6 +731,13 @@ impl<'a> Adapter<'a> {
         if let Some(model) = self.provider_model()? {
             message.model = Some(model);
         }
+        {
+            let mut shared = self.runtime.lock();
+            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+            let turn = start_view(chat, target, message)?;
+            shared.publish_turn(TurnEvent::Start, chat_id, turn);
+            shared.publish_restamped(chat_id, target.turn_id(), &self.stamped());
+        }
         let streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
         if let Err(error) = streamed {
             if request.stop_requested() {
@@ -613,9 +756,12 @@ impl<'a> Adapter<'a> {
             *state = GenerationState::new(&adapter.chat, &adapter.config)?;
             *request = Arc::new(retry);
             *snapshot = retry_snapshot;
-            if let Some(chat) = self.runtime.lock().open_chat(chat_id) {
+            let mut shared = self.runtime.lock();
+            if let Some(chat) = shared.open_chat(chat_id) {
                 chat.active_request = Some(Arc::clone(request));
             }
+            shared.publish_restamped(chat_id, target.turn_id(), &adapter.stamped());
+            drop(shared);
             self.stream_phase(chat_id, target, request, snapshot, state, message)?;
         }
         state.finish(message);

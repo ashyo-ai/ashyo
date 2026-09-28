@@ -12,6 +12,7 @@ use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, SettingsPatch
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
 use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
+use ashyo::view::TurnView;
 use serde_json::{Map, Value, json};
 
 #[path = "support/log.rs"]
@@ -415,17 +416,20 @@ fn run(runtime: &Runtime, generation: Generation) -> Vec<StreamEvent> {
     events.try_iter().collect()
 }
 
-/// Send `content` in the open chat `id` and run the reply, returning every event.
+/// Send `content` in the open chat `id` and run the reply, returning every event, the sent
+/// turn's among them.
 fn send(runtime: &Runtime, id: &str, content: &str) -> Vec<StreamEvent> {
-    run(runtime, runtime.prepare_chat_send(id, content).unwrap())
+    let events = runtime.stream_events();
+    runtime.stream(runtime.prepare_chat_send(id, content).unwrap());
+    events.try_iter().collect()
 }
 
 /// Send "Hello there." in the open OpenRouter chat `id`, reaching the backend on the loopback
 /// `port`, and run the reply, returning every event.
 fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     let config = loopback_openrouter_config(runtime, port);
-    let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
     let events = runtime.stream_events();
+    let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
     Adapter::new(runtime, &chat(runtime, id), &config)
         .unwrap()
         .stream(generation);
@@ -450,6 +454,53 @@ fn deltas(events: &[StreamEvent]) -> Vec<(&str, &str)> {
             } => Some((content.as_str(), reasoning.as_str())),
             _ => None,
         })
+        .collect()
+}
+
+/// Each event's name and the id of the turn it carries, a delta's the id of its turn.
+fn sequence(events: &[StreamEvent]) -> Vec<(&'static str, &str)> {
+    events
+        .iter()
+        .map(|event| match event {
+            StreamEvent::Start { turn, .. } => ("start", turn.id.as_str()),
+            StreamEvent::Append { turn, .. } => ("append", turn.id.as_str()),
+            StreamEvent::Update { turn, .. } => ("update", turn.id.as_str()),
+            StreamEvent::Delta { turn_id, .. } => ("delta", turn_id.as_str()),
+            StreamEvent::Finished { turn, .. } => ("finished", turn.id.as_str()),
+            StreamEvent::Stopped { turn, .. } => ("stopped", turn.id.as_str()),
+            StreamEvent::Discarded { turn, .. } => (
+                "discarded",
+                turn.as_ref().map_or("", |turn| turn.id.as_str()),
+            ),
+            StreamEvent::Failed { .. } => ("failed", ""),
+        })
+        .collect()
+}
+
+/// The turn the event with `name` at `index` of `events` carries.
+fn turn_of<'a>(events: &'a [StreamEvent], index: usize, name: &str) -> &'a TurnView {
+    match (&events[index], name) {
+        (StreamEvent::Start { turn, .. }, "start")
+        | (StreamEvent::Append { turn, .. }, "append")
+        | (StreamEvent::Update { turn, .. }, "update")
+        | (StreamEvent::Finished { turn, .. }, "finished")
+        | (StreamEvent::Stopped { turn, .. }, "stopped")
+        | (
+            StreamEvent::Discarded {
+                turn: Some(turn), ..
+            },
+            "discarded",
+        ) => turn,
+        (event, _) => panic!("not {name}: {event:?}"),
+    }
+}
+
+/// The ids of the turns of the open chat `id`.
+fn turn_ids(runtime: &Runtime, id: &str) -> Vec<String> {
+    chat(runtime, id)
+        .turns
+        .into_iter()
+        .map(|turn| turn.id)
         .collect()
 }
 
@@ -480,8 +531,12 @@ fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
     let chat = chat(&runtime, &id);
     let turn = chat.turns.last().unwrap();
     match outcome(&events) {
-        StreamEvent::Finished { chat_id, turn_id } => {
-            assert_eq!((chat_id, turn_id), (&id, &turn.id));
+        StreamEvent::Finished {
+            chat_id,
+            turn: finished,
+        } => {
+            assert_eq!(chat_id, &id);
+            assert_eq!(finished, &runtime.turn_view(&id, &turn.id).unwrap());
         }
         event => panic!("{event:?}"),
     }
@@ -523,6 +578,51 @@ fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
     let streamed = paths(&requests);
     assert!(streamed.contains(&"/api/extra/generate/stream".to_owned()));
     assert!(!streamed.contains(&"/api/extra/true_max_context_length".to_owned()));
+}
+
+#[test]
+fn a_send_emits_its_turn_events_in_order() {
+    let runtime = runtime("send-events");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Hello", " there."]);
+    let id = koboldcpp_chat(&runtime, port);
+    populate_standard_transcript(&runtime, &id);
+    let events = send(&runtime, &id, "Hi.");
+    let ids = turn_ids(&runtime, &id);
+    let [earlier @ .., sent, reply] = &ids[..] else {
+        panic!("a sent turn and a reply");
+    };
+    let mut expected = vec![("append", sent), ("update", sent), ("start", reply)];
+    expected.extend(earlier.iter().map(|turn| ("update", turn)));
+    expected.extend([("delta", reply), ("delta", reply), ("finished", reply)]);
+    let expected: Vec<(&str, &str)> = (expected.into_iter())
+        .map(|(name, id)| (name, id.as_str()))
+        .collect();
+    assert_eq!(sequence(&events), expected);
+    let appended = turn_of(&events, 0, "append");
+    assert_eq!(appended.index, 4);
+    let message = appended.message.as_ref().unwrap();
+    assert_eq!(
+        (message.content.as_str(), message.content_tokens),
+        ("Hi.", None)
+    );
+    let counted = turn_of(&events, 1, "update");
+    assert_eq!(counted.message.as_ref().unwrap().content_tokens, Some(3));
+    let started = turn_of(&events, 2, "start");
+    assert_eq!((started.index, started.message_count), (5, 1));
+    let message = started.message.as_ref().unwrap();
+    assert_eq!(message.content, "");
+    let model = message.model.as_ref().unwrap();
+    assert_eq!(model.provider.as_deref(), Some("KoboldCPP"));
+    assert_eq!(model.model.as_deref(), Some("stub-model"));
+    for (index, turn) in earlier.iter().enumerate() {
+        let updated = turn_of(&events, 3 + index, "update");
+        assert_eq!(updated, &runtime.turn_view(&id, turn).unwrap());
+        assert!(updated.message.as_ref().unwrap().content_tokens.is_some());
+    }
+    let finished = turn_of(&events, events.len() - 1, "finished");
+    assert_eq!(finished, &runtime.turn_view(&id, reply).unwrap());
+    assert_eq!(finished.message.as_ref().unwrap().content, "Hello there.");
 }
 
 #[test]
@@ -574,7 +674,20 @@ fn an_empty_reply_is_discarded() {
     let id = koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert!(deltas(&events).is_empty());
-    assert!(matches!(outcome(&events), StreamEvent::Discarded { chat_id, .. } if *chat_id == id));
+    assert!(
+        matches!(outcome(&events), StreamEvent::Discarded { chat_id, turn: None } if *chat_id == id)
+    );
+    let sent = tail_turn(&runtime, &id).id;
+    let reply = turn_of(&events, 2, "start").id.clone();
+    assert_eq!(
+        sequence(&events),
+        [
+            ("append", sent.as_str()),
+            ("update", sent.as_str()),
+            ("start", reply.as_str()),
+            ("discarded", "")
+        ]
+    );
     assert_eq!(chat(&runtime, &id).item_count(), 1);
     assert_idle(&runtime, &id);
 }
@@ -784,7 +897,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
     let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
     let events = run(&runtime, generation);
     assert!(
-        matches!(outcome(&events), StreamEvent::Finished { turn_id, .. } if *turn_id == turn.id)
+        matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id)
     );
     let swiped = tail_turn(&runtime, &id);
     assert_eq!(swiped.id, turn.id);
@@ -801,6 +914,63 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
         .find(|(path, _)| path == "/api/extra/generate/stream")
         .unwrap();
     assert!(!prompt.contains("First take."));
+}
+
+#[test]
+fn a_swipe_starts_with_its_preview_and_finishes_with_the_swiped_turn() {
+    let runtime = runtime("swipe-events");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Another", " take."]);
+    let id = koboldcpp_chat(&runtime, port);
+    populate_standard_transcript(&runtime, &id);
+    let ids = turn_ids(&runtime, &id);
+    let [earlier @ .., swiped] = &ids[..] else {
+        panic!("turns");
+    };
+    let source = runtime.turn_view(&id, swiped).unwrap();
+    let generation = runtime.prepare_chat_swipe(&id, swiped).unwrap();
+    let events = run(&runtime, generation);
+    let mut expected = vec![("start", swiped)];
+    expected.extend(earlier.iter().map(|turn| ("update", turn)));
+    expected.extend([("delta", swiped), ("delta", swiped), ("finished", swiped)]);
+    let expected: Vec<(&str, &str)> = (expected.into_iter())
+        .map(|(name, id)| (name, id.as_str()))
+        .collect();
+    assert_eq!(sequence(&events), expected);
+    let preview = turn_of(&events, 0, "start");
+    assert_eq!(
+        (preview.index, preview.active_message, preview.message_count),
+        (3, Some(1), 2)
+    );
+    let message = preview.message.as_ref().unwrap();
+    assert_eq!(message.content, "");
+    assert_ne!(message.id, source.message.as_ref().unwrap().id);
+    for (index, turn) in earlier.iter().enumerate() {
+        let updated = turn_of(&events, 1 + index, "update");
+        assert_eq!(updated, &runtime.turn_view(&id, turn).unwrap());
+    }
+    let finished = turn_of(&events, events.len() - 1, "finished");
+    assert_eq!(finished, &runtime.turn_view(&id, swiped).unwrap());
+    assert_eq!(finished.message.as_ref().unwrap().id, message.id);
+    assert_eq!(finished.message.as_ref().unwrap().content, "Another take.");
+}
+
+#[test]
+fn a_discarded_swipe_carries_the_swiped_turn_as_it_stands() {
+    let runtime = runtime("swipe-discard");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp(|| events(vec!["data: [DONE]\n\n".to_owned()]));
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    add_model_turn(&runtime, &id, "First take.");
+    let turn = tail_turn(&runtime, &id);
+    let events = run(&runtime, runtime.prepare_chat_swipe(&id, &turn.id).unwrap());
+    let sequence = sequence(&events);
+    assert_eq!(sequence.first(), Some(&("start", turn.id.as_str())));
+    assert_eq!(sequence.last(), Some(&("discarded", turn.id.as_str())));
+    let discarded = turn_of(&events, events.len() - 1, "discarded");
+    assert_eq!(discarded, &runtime.turn_view(&id, &turn.id).unwrap());
+    assert_eq!(discarded.message_count, 1);
 }
 
 #[test]
@@ -830,7 +1000,12 @@ fn a_swipe_no_longer_of_the_tail_turn_finishes_at_once() {
     let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
     add_user_turn(&runtime, &id, "Never mind.");
     let events = run(&runtime, generation);
-    assert!(matches!(&events[..], [StreamEvent::Finished { turn_id, .. }] if *turn_id == turn.id));
+    match &events[..] {
+        [StreamEvent::Finished { turn: kept, .. }] => {
+            assert_eq!(kept, &runtime.turn_view(&id, &turn.id).unwrap());
+        }
+        events => panic!("{events:?}"),
+    }
     let chat = chat(&runtime, &id);
     assert_eq!(chat.find_turn(&turn.id).unwrap().item_count(), 1);
     assert!(paths(&requests).is_empty());
@@ -860,7 +1035,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
     let generation = runtime.prepare_chat_continue(&id, &turn.id).unwrap();
     let events = run(&runtime, generation);
     assert!(
-        matches!(outcome(&events), StreamEvent::Finished { turn_id, .. } if *turn_id == turn.id)
+        matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id)
     );
     let message = tail_model_message(&runtime, &id);
     assert_eq!(
@@ -901,12 +1076,53 @@ fn a_continue_trims_the_message_and_grows_its_usage_and_durations() {
         message.completion_tokens,
         "Some. More.".chars().count() as u64 + 1
     );
-    match &events[0] {
-        StreamEvent::Delta {
+    let delta = events
+        .iter()
+        .find(|event| matches!(event, StreamEvent::Delta { .. }));
+    match delta {
+        Some(StreamEvent::Delta {
             content_duration, ..
-        } => assert!(*content_duration >= 5.0),
+        }) => assert!(*content_duration >= 5.0),
         event => panic!("{event:?}"),
     }
+}
+
+#[test]
+fn a_continue_starts_with_the_trimmed_turn_and_its_deltas_extend_it() {
+    let runtime = runtime("continue-events");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
+    let id = koboldcpp_chat(&runtime, port);
+    populate_standard_transcript(&runtime, &id);
+    add_model_turn(&runtime, &id, "  It was late.  \n");
+    let ids = turn_ids(&runtime, &id);
+    let [earlier @ .., continued] = &ids[..] else {
+        panic!("turns");
+    };
+    let generation = runtime.prepare_chat_continue(&id, continued).unwrap();
+    let events = run(&runtime, generation);
+    let mut expected = vec![("start", continued)];
+    expected.extend(earlier.iter().map(|turn| ("update", turn)));
+    expected.extend([
+        ("delta", continued),
+        ("delta", continued),
+        ("finished", continued),
+    ]);
+    let expected: Vec<(&str, &str)> = (expected.into_iter())
+        .map(|(name, id)| (name, id.as_str()))
+        .collect();
+    assert_eq!(sequence(&events), expected);
+    let started = turn_of(&events, 0, "start");
+    assert_eq!((started.index, started.message_count), (4, 1));
+    let mut shown = started.message.as_ref().unwrap().content.clone();
+    assert_eq!(shown, "It was late.");
+    for (content, _) in deltas(&events) {
+        shown.push_str(content);
+    }
+    assert_eq!(shown, "It was late. The dawn lingered.");
+    let finished = turn_of(&events, events.len() - 1, "finished");
+    assert_eq!(finished, &runtime.turn_view(&id, continued).unwrap());
+    assert_eq!(finished.message.as_ref().unwrap().content, shown);
 }
 
 fn continue_failure(runtime: &Runtime, id: &str) -> String {
@@ -997,6 +1213,33 @@ fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String,
 
 const WAIT: Duration = Duration::from_secs(5);
 
+/// Send `content` in the open chat `id` and run the reply on a thread of its own, returning
+/// the events, the sent turn's among them, and the thread.
+fn spawn_send(
+    runtime: &Arc<Runtime>,
+    id: &str,
+    content: &str,
+) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
+    let events = runtime.stream_events();
+    let generation = runtime.prepare_chat_send(id, content).unwrap();
+    let streaming = Arc::clone(runtime);
+    let worker = thread::spawn(move || streaming.stream(generation));
+    (events, worker)
+}
+
+/// The events up to and including the first delta, by which the generation is streaming.
+fn until_delta(events: &Receiver<StreamEvent>) -> Vec<StreamEvent> {
+    let mut received = Vec::new();
+    loop {
+        let event = events.recv_timeout(WAIT).unwrap();
+        let delta = matches!(event, StreamEvent::Delta { .. });
+        received.push(event);
+        if delta {
+            return received;
+        }
+    }
+}
+
 #[test]
 fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
     let name = "stop";
@@ -1004,24 +1247,32 @@ fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
     stage(&runtime);
     let (port, requests) = koboldcpp_holding(&["Partial reply."]);
     let id = koboldcpp_chat(&runtime, port);
-    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
-    let (events, worker) = spawn(&runtime, generation);
-    let first = events.recv_timeout(WAIT).unwrap();
-    assert!(matches!(first, StreamEvent::Delta { .. }));
+    let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
+    let mut received = until_delta(&events);
     let streaming = chat(&runtime, &id);
     assert!(streaming.streaming);
     assert!(streaming.active_request.is_some());
     assert_eq!(streaming.item_count(), 1);
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
-    let rest: Vec<StreamEvent> = events.try_iter().collect();
-    match &rest[..] {
-        [StreamEvent::Stopped { chat_id, turn_id }] => {
-            assert_eq!(chat_id, &id);
-            assert_eq!(turn_id, &tail_turn(&runtime, &id).id);
-        }
-        events => panic!("{events:?}"),
-    }
+    received.extend(events.try_iter());
+    let [sent, reply] = &turn_ids(&runtime, &id)[..] else {
+        panic!("a sent turn and a reply");
+    };
+    let expected = [
+        ("append", sent),
+        ("update", sent),
+        ("start", reply),
+        ("delta", reply),
+        ("stopped", reply),
+    ];
+    let expected: Vec<(&str, &str)> = expected.map(|(name, id)| (name, id.as_str())).to_vec();
+    assert_eq!(sequence(&received), expected);
+    assert!(matches!(&received[4], StreamEvent::Stopped { chat_id, .. } if *chat_id == id));
+    assert_eq!(
+        turn_of(&received, 4, "stopped"),
+        &runtime.turn_view(&id, reply).unwrap()
+    );
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.content, "Partial reply.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
@@ -1038,15 +1289,27 @@ fn stopping_before_any_text_discards_the_reply() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_holding(&[]);
     let id = koboldcpp_chat(&runtime, port);
-    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
-    let (events, worker) = spawn(&runtime, generation);
+    let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     while !chat(&runtime, &id).streaming {
         thread::sleep(Duration::from_millis(10));
     }
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
     let events: Vec<StreamEvent> = events.try_iter().collect();
-    assert!(matches!(&events[..], [StreamEvent::Discarded { .. }]));
+    let sent = tail_turn(&runtime, &id).id;
+    let reply = match &events[2] {
+        StreamEvent::Start { turn, .. } => turn.id.clone(),
+        event => panic!("{event:?}"),
+    };
+    assert_eq!(
+        sequence(&events),
+        [
+            ("append", sent.as_str()),
+            ("update", sent.as_str()),
+            ("start", reply.as_str()),
+            ("discarded", "")
+        ]
+    );
     assert_eq!(chat(&runtime, &id).item_count(), 1);
 }
 
@@ -1061,7 +1324,7 @@ fn a_streaming_chat_refuses_another_generation_and_closing() {
     let turn = tail_turn(&runtime, &id);
     let generation = runtime.prepare_chat_send(&id, "Go on.").unwrap();
     let (events, worker) = spawn(&runtime, generation);
-    events.recv_timeout(WAIT).unwrap();
+    until_delta(&events);
     let refused = [
         runtime.prepare_chat_send(&id, "Again.").unwrap_err(),
         runtime.prepare_chat_swipe(&id, &turn.id).unwrap_err(),
@@ -1091,7 +1354,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
     runtime.open_chat(&id).unwrap();
     let generation = runtime.prepare_chat_send(&id, "").unwrap();
     let (events, worker) = spawn(&runtime, generation);
-    events.recv_timeout(WAIT).unwrap();
+    until_delta(&events);
     runtime.delete_chat(&id).unwrap();
     worker.join().unwrap();
     assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
@@ -1125,7 +1388,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     );
     let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
     let (events, worker) = spawn(&runtime, generation);
-    events.recv_timeout(WAIT).unwrap();
+    until_delta(&events);
     runtime.discard_temporary_chat(&id).unwrap();
     worker.join().unwrap();
     assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));

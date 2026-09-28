@@ -1,11 +1,20 @@
 //! The views the runtime hands a frontend, each read from its config and chats under its lock.
 
+use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
 use crate::view::{
     self, ChatList, ChatQuery, ChatSettings, ChatView, LibraryItem, TransportView, TurnView,
 };
 
 use super::{Error, Result, Runtime};
+
+/// The turn with `turn_id` of `chat` as a frontend shows it.
+pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
+    let index = (chat.turns.iter())
+        .position(|turn| turn.id == turn_id)
+        .ok_or(chat::Error::TurnNotFound)?;
+    Ok(TurnView::new(&chat.turns[index], index))
+}
 
 impl Runtime {
     /// The open chat with `id` as a frontend shows it.
@@ -19,12 +28,7 @@ impl Runtime {
 
     /// The turn with `turn_id` of the open chat with `chat_id` as a frontend shows it.
     pub fn turn_view(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
-        self.with_chat(chat_id, |chat| {
-            let index = (chat.turns.iter())
-                .position(|turn| turn.id == turn_id)
-                .ok_or(crate::chat::Error::TurnNotFound)?;
-            Ok(TurnView::new(&chat.turns[index], index))
-        })?
+        Ok(self.with_chat(chat_id, |chat| view_turn(chat, turn_id))??)
     }
 
     /// The settings of the open chat with `id` as a frontend edits them.

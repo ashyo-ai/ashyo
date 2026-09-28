@@ -32,6 +32,17 @@ pub struct TurnView {
     pub message: Option<MessageView>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MessageDeletion {
+    /// The id of the message's turn.
+    pub id: String,
+    /// Whether the turn was unregistered, the message having been its only alternate.
+    pub deleted: bool,
+    /// The turn without the message, unless it was unregistered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<TurnView>,
+}
+
 /// A message as a frontend shows it. A count is null once the text it counted was edited.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MessageView {

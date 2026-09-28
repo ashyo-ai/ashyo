@@ -10,7 +10,9 @@ use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
-use ashyo::view::{ChatQuery, ChatSort, LibraryItem, TransportView, TurnView, library_kinds};
+use ashyo::view::{
+    ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, library_kinds,
+};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
@@ -1053,13 +1055,79 @@ fn stream_events_encode_as_pinned() {
                "reasoning": "", "content_duration": 0.5, "reasoning_duration": 0.0,
                "reply_received_time": null})
     );
-    let finished = StreamEvent::Finished {
-        chat_id: "c1".to_owned(),
-        turn_id: "t1".to_owned(),
+    let turn = TurnView {
+        id: "t1".to_owned(),
+        index: 2,
+        enabled: true,
+        active_message: None,
+        message_count: 0,
+        message: None,
+    };
+    let fields = json!({"id": "t1", "index": 2, "enabled": true, "active_message": null,
+                        "message_count": 0});
+    let with_turn = |event: &str| {
+        let mut expected = json!({"event": event, "chat_id": "c1"});
+        expected
+            .as_object_mut()
+            .unwrap()
+            .extend(map(fields.clone()));
+        expected
+    };
+    let chat_id = || "c1".to_owned();
+    let events = [
+        (
+            "start",
+            StreamEvent::Start {
+                chat_id: chat_id(),
+                turn: turn.clone(),
+            },
+        ),
+        (
+            "append",
+            StreamEvent::Append {
+                chat_id: chat_id(),
+                turn: turn.clone(),
+            },
+        ),
+        (
+            "update",
+            StreamEvent::Update {
+                chat_id: chat_id(),
+                turn: turn.clone(),
+            },
+        ),
+        (
+            "finished",
+            StreamEvent::Finished {
+                chat_id: chat_id(),
+                turn: turn.clone(),
+            },
+        ),
+        (
+            "stopped",
+            StreamEvent::Stopped {
+                chat_id: chat_id(),
+                turn: turn.clone(),
+            },
+        ),
+        (
+            "discarded",
+            StreamEvent::Discarded {
+                chat_id: chat_id(),
+                turn: Some(turn.clone()),
+            },
+        ),
+    ];
+    for (name, event) in events {
+        assert_eq!(to_json(&event), with_turn(name));
+    }
+    let discarded = StreamEvent::Discarded {
+        chat_id: chat_id(),
+        turn: None,
     };
     assert_eq!(
-        to_json(&finished),
-        json!({"event": "finished", "chat_id": "c1", "turn_id": "t1"})
+        to_json(&discarded),
+        json!({"event": "discarded", "chat_id": "c1"})
     );
     let failed = StreamEvent::Failed {
         chat_id: "c1".to_owned(),
@@ -1069,6 +1137,34 @@ fn stream_events_encode_as_pinned() {
         to_json(&failed),
         json!({"event": "failed", "chat_id": "c1", "message": "Error: Chat not loaded."})
     );
+}
+
+#[test]
+fn a_message_deletion_encodes_as_pinned() {
+    let turn = TurnView {
+        id: "t1".to_owned(),
+        index: 0,
+        enabled: true,
+        active_message: None,
+        message_count: 0,
+        message: None,
+    };
+    let kept = MessageDeletion {
+        id: "t1".to_owned(),
+        deleted: false,
+        turn: Some(turn),
+    };
+    assert_eq!(
+        to_json(&kept),
+        json!({"id": "t1", "deleted": false, "turn": {"id": "t1", "index": 0, "enabled": true,
+               "active_message": null, "message_count": 0}})
+    );
+    let gone = MessageDeletion {
+        id: "t1".to_owned(),
+        deleted: true,
+        turn: None,
+    };
+    assert_eq!(to_json(&gone), json!({"id": "t1", "deleted": true}));
 }
 
 #[test]

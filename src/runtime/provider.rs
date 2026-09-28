@@ -1,6 +1,6 @@
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use log::warn;
 use serde_json::{Map, Value, json};
@@ -103,6 +103,11 @@ impl<'a> Adapter<'a> {
             provider,
             stamps: RefCell::new(HashMap::new()),
         })
+    }
+
+    /// The ids of the messages whose content count this adapter stamped.
+    pub(super) fn stamped(&self) -> HashSet<String> {
+        self.stamps.borrow().keys().cloned().collect()
     }
 
     /// The URL of the connection's endpoint with `intent`, if the provider has one.
@@ -611,27 +616,30 @@ impl Runtime {
     }
 
     /// Cache `tokens` as the count of the content hashing to `hash` of the message with
-    /// `message_id` in the open chat with `chat_id`, if its content still hashes so.
+    /// `message_id` in the open chat with `chat_id`, if its content still hashes so. Returns
+    /// whether it did.
     pub(super) fn stamp_content_tokens(
         &self,
         chat_id: &str,
         message_id: &str,
         tokens: u64,
         hash: String,
-    ) {
+    ) -> bool {
         let mut shared = self.lock();
         let Some(chat) = shared.open_chat(chat_id) else {
-            return;
+            return false;
         };
         let message = chat
             .turns
             .iter_mut()
             .flat_map(|turn| turn.alternates.iter_mut())
             .find(|message| message.id() == message_id);
-        if let Some(message) = message
-            && hash_context_content(message.content()) == hash
-        {
-            message.stamp_content_tokens(tokens, hash);
+        match message {
+            Some(message) if hash_context_content(message.content()) == hash => {
+                message.stamp_content_tokens(tokens, hash);
+                true
+            }
+            _ => false,
         }
     }
 

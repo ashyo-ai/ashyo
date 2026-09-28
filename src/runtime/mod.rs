@@ -39,12 +39,15 @@ use crate::chat::{self, Chat, SettingsPatch, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
+use crate::view::{MessageDeletion, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
 pub use provider::Adapter;
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
+
+use view::view_turn;
 
 /// How long the main loop sleeps after each pass over the tasks.
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
@@ -430,28 +433,66 @@ impl Runtime {
         )
     }
 
-    /// [`Chat::move_turn`] on the open chat with `chat_id`, then save it.
-    pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<()> {
-        self.change_chat(chat_id, |chat| chat.move_turn(turn_id, index), |_| true)
+    /// [`Chat::move_turn`] on the open chat with `chat_id`, then save it. Returns the moved turn
+    /// at its new index; a frontend shifts the turns between its old and new index itself.
+    pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.move_turn(turn_id, index)?;
+                view_turn(chat, turn_id)
+            },
+            |_| true,
+        )
     }
 
     /// [`Chat::edit_message`] on the open chat with `chat_id`, leaving it for the snapshot task
-    /// to save.
-    pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<()> {
+    /// to save. Returns the message's turn.
+    pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Ok(chat.edit_message(&config, message_id, content)?)
+        chat.edit_message(&config, message_id, content)?;
+        let turn = (chat.turns.iter())
+            .find(|turn| turn.find_message(message_id).is_some())
+            .map(|turn| turn.id.clone())
+            .ok_or(chat::Error::MessageNotFound)?;
+        Ok(view_turn(chat, &turn)?)
     }
 
-    /// [`Chat::delete_message`] on the open chat with `chat_id`, then save it.
-    pub fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<bool> {
-        self.change_chat(chat_id, |chat| chat.delete_message(message_id), |_| true)
+    /// [`Chat::delete_message`] on the open chat with `chat_id`, then save it. Returns the
+    /// message's turn: its id, whether it went with the message, and what is left of it if not.
+    pub fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<MessageDeletion> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                let turn = (chat.turns.iter())
+                    .find(|turn| turn.find_message(message_id).is_some())
+                    .map(|turn| turn.id.clone())
+                    .ok_or(chat::Error::MessageNotFound)?;
+                let deleted = chat.delete_message(message_id)?;
+                let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;
+                Ok(MessageDeletion {
+                    id: turn,
+                    deleted,
+                    turn: view,
+                })
+            },
+            |_| true,
+        )
     }
 
-    /// [`Chat::rename`] on the open chat with `chat_id`, then save it.
-    pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<()> {
-        self.change_chat(chat_id, |chat| chat.rename(name), |_| true)
+    /// [`Chat::rename`] on the open chat with `chat_id`, then save it. Returns the name as the
+    /// chat now holds it.
+    pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<String> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.rename(name)?;
+                Ok(chat.name.clone().unwrap_or_default())
+            },
+            |_| true,
+        )
     }
 
     /// Run `change` on a copy of the open chat with `chat_id` and of the config; if it
@@ -489,9 +530,22 @@ impl Runtime {
     }
 
     /// [`Chat::update_settings`] on the open chat with `chat_id`, then save it, and the config if
-    /// the patch replaced its global banned tokens.
-    pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<()> {
-        self.change_settings(chat_id, |chat, config| chat.update_settings(config, patch))
+    /// the patch replaced its global banned tokens. Returns the turn of greetings the patch
+    /// seeded an empty chat with, if it seeded one.
+    pub fn update_chat_settings(
+        &self,
+        chat_id: &str,
+        patch: &SettingsPatch,
+    ) -> Result<Option<TurnView>> {
+        self.change_settings(chat_id, |chat, config| {
+            let empty = chat.turns.is_empty();
+            chat.update_settings(config, patch)?;
+            Ok(chat
+                .turns
+                .first()
+                .filter(|_| empty)
+                .map(|turn| TurnView::new(turn, 0)))
+        })
     }
 
     /// [`Chat::save_preset`] on the open chat with `chat_id`, then save the config and the chat.

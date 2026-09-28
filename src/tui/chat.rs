@@ -3,7 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use ashyo::chat::Role;
 use ashyo::runtime::Runtime;
-use ashyo::view::{ChatView, TurnView};
+use ashyo::view::{ChatView, MessageView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -24,7 +24,8 @@ pub enum Focus {
 
 pub struct Chat {
     pub id: String,
-    pub view: Option<ChatView>,
+    /// The chat as read when the screen opened, patched since.
+    pub view: ChatView,
     /// The character a reply is stamped with.
     pub character: String,
     pub composer: Editor,
@@ -45,10 +46,12 @@ fn blank(text: &str) -> bool {
 }
 
 impl Chat {
-    pub fn new(id: String) -> Chat {
-        Chat {
+    /// The screen of the open chat with `id`: the one read of its view.
+    pub fn open(runtime: &Runtime, id: String) -> Result<Chat, String> {
+        let view = runtime.chat_view(&id).map_err(|e| e.to_string())?;
+        let mut chat = Chat {
             id,
-            view: None,
+            view,
             character: String::new(),
             composer: Editor::default(),
             focus: Focus::Composer,
@@ -56,22 +59,92 @@ impl Chat {
             inspector: false,
             expanded: HashSet::new(),
             selection: None,
-        }
+        };
+        chat.refresh(runtime)?;
+        Ok(chat)
     }
 
+    /// Re-read what the settings decide: the character a reply is stamped with, and whether a
+    /// message can be continued. The transcript is not re-read.
     pub fn refresh(&mut self, runtime: &Runtime) -> Result<(), String> {
-        let view = runtime.chat_view(&self.id).map_err(|e| e.to_string())?;
-        self.cursor = self.cursor.min(view.turns.len().saturating_sub(1));
-        self.view = Some(view);
-        self.character = runtime
-            .chat_settings(&self.id)
-            .map_err(|e| e.to_string())?
-            .character;
+        let settings = runtime.chat_settings(&self.id).map_err(|e| e.to_string())?;
+        self.character = settings.character;
+        self.view.can_continue = settings.can_continue;
         Ok(())
     }
 
     fn turns(&self) -> &[TurnView] {
-        self.view.as_ref().map_or(&[], |view| &view.turns)
+        &self.view.turns
+    }
+
+    /// Put `turn` in the transcript at its index, in place of the turn with its id, shifting the
+    /// turns after it.
+    pub fn put(&mut self, turn: TurnView) {
+        let turns = &mut self.view.turns;
+        if let Some(at) = turns.iter().position(|t| t.id == turn.id) {
+            turns.remove(at);
+        }
+        let index = turn.index.min(turns.len());
+        turns.insert(index, turn);
+        self.reindex();
+    }
+
+    /// Put `turn` in place of the turn with its id, if the transcript shows one.
+    pub fn replace(&mut self, turn: TurnView) {
+        if self.turns().iter().any(|t| t.id == turn.id) {
+            self.put(turn);
+        }
+    }
+
+    /// Take the turn with `id` out of the transcript.
+    pub fn remove(&mut self, id: &str) {
+        self.view.turns.retain(|turn| turn.id != id);
+        self.reindex();
+    }
+
+    /// Number the turns by their place, and keep the cursor on one.
+    fn reindex(&mut self) {
+        for (index, turn) in self.view.turns.iter_mut().enumerate() {
+            turn.index = index;
+        }
+        self.cursor = self.cursor.min(self.view.turns.len().saturating_sub(1));
+    }
+
+    /// The shown message with `id`.
+    fn message_mut(&mut self, id: &str) -> Option<&mut MessageView> {
+        (self.view.turns.iter_mut())
+            .filter_map(|turn| turn.message.as_mut())
+            .find(|message| message.id == id)
+    }
+
+    /// The id of the turn showing the message with `id`.
+    pub fn turn_of(&self, id: &str) -> Option<String> {
+        (self.turns().iter())
+            .find(|turn| turn.message.as_ref().is_some_and(|m| m.id == id))
+            .map(|turn| turn.id.clone())
+    }
+
+    /// Add a continue's delta to the active message of the turn with `turn_id`: its text and
+    /// reasoning, and its durations so far.
+    pub fn append_delta(
+        &mut self,
+        turn_id: &str,
+        (content, reasoning): (&str, &str),
+        (content_duration, reasoning_duration): (f64, f64),
+    ) {
+        let message = (self.view.turns.iter())
+            .find(|turn| turn.id == turn_id)
+            .and_then(|turn| turn.message.as_ref())
+            .map(|message| message.id.clone());
+        let Some(message) = message.and_then(|id| self.message_mut(&id)) else {
+            return;
+        };
+        message.content.push_str(content);
+        if let Some(model) = &mut message.model {
+            model.reasoning.push_str(reasoning);
+            model.content_duration = content_duration;
+            model.reasoning_duration = reasoning_duration;
+        }
     }
 
     fn selected(&self) -> Option<&TurnView> {
@@ -94,7 +167,7 @@ impl Chat {
     /// Whether the continue the footer offers applies to `turn`: the connection continues a
     /// message, the tail turn's active message was generated, and it holds more than whitespace.
     fn continuable(&self, turn: &TurnView) -> bool {
-        self.view.as_ref().is_some_and(|view| view.can_continue)
+        self.view.can_continue
             && self.turns().last().is_some_and(|last| last.id == turn.id)
             && turn
                 .message
@@ -129,7 +202,7 @@ impl Chat {
 
     pub fn handle_key(&mut self, key: KeyEvent, live: bool) -> Command {
         if let Some(selection) = &mut self.selection {
-            let count = self.view.as_ref().map_or(0, |view| view.turns.len());
+            let count = self.view.turns.len();
             match key.code {
                 KeyCode::Esc => self.selection = None,
                 KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
@@ -137,7 +210,7 @@ impl Chat {
                     self.cursor = (self.cursor + 1).min(count.saturating_sub(1));
                 }
                 KeyCode::Char(' ') => {
-                    if let Some(turn) = self.view.as_ref().and_then(|v| v.turns.get(self.cursor))
+                    if let Some(turn) = self.view.turns.get(self.cursor)
                         && !selection.remove(&turn.id)
                     {
                         selection.insert(turn.id.clone());
@@ -201,8 +274,8 @@ impl Chat {
             KeyCode::Char('p') => self.inspector = !self.inspector,
             KeyCode::Char('s') => return Command::Do(Action::OpenSettings),
             KeyCode::Char('q') => return Command::Back,
-            KeyCode::Char('n') if !self.view.as_ref().is_some_and(|view| view.temporary) => {
-                let name = self.view.as_ref().and_then(|view| view.name.clone());
+            KeyCode::Char('n') if !self.view.temporary => {
+                let name = self.view.name.clone();
                 let submit = Submit::RenameChat(self.id.clone());
                 return Command::Modal(Modal::prompt(
                     "Rename chat",
@@ -309,12 +382,11 @@ impl Chat {
             frame.render_widget(Paragraph::new(text).block(Block::bordered()), area);
             return;
         }
-        let view = self.view.as_ref();
-        let title = match view {
-            Some(view) if view.temporary => "Temporary chat".to_owned(),
-            Some(ChatView {
+        let title = match &self.view {
+            view if view.temporary => "Temporary chat".to_owned(),
+            ChatView {
                 name: Some(name), ..
-            }) => name.clone(),
+            } => name.clone(),
             _ => "Untitled chat".to_owned(),
         };
         let inspector = if self.inspector { "On" } else { "Off" };
@@ -359,7 +431,8 @@ impl Chat {
             }
             let start = lines.len();
             let swiping = live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
-            self.card(&mut lines, turn, number, swiping, width);
+            let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
+            self.card(&mut lines, shown, number, swiping, width);
             if index == self.cursor {
                 selected = (start, lines.len());
             }
@@ -367,12 +440,17 @@ impl Chat {
         }
         if let Some(live) = live.filter(|live| matches!(live.generate, Generate::Send(_))) {
             number += 1;
-            let header = Line::from(vec![
-                format!("#{number} ").dim(),
-                Span::styled(self.character.clone(), Style::new().magenta().bold()),
-            ]);
-            lines.push(header);
-            body(&mut lines, live_text(live), width);
+            match &live.turn {
+                Some(turn) => self.card(&mut lines, turn, number, Some(live), width),
+                None => {
+                    let header = Line::from(vec![
+                        format!("#{number} ").dim(),
+                        Span::styled(self.character.clone(), Style::new().magenta().bold()),
+                    ]);
+                    lines.push(header);
+                    body(&mut lines, live_text(live), width);
+                }
+            }
         }
         if self.turns().is_empty() && live.is_none() {
             lines.push(Line::from("No messages yet.").dim());
@@ -399,7 +477,7 @@ impl Chat {
     }
 
     /// The card of `turn`, the `number`th with a message, its reply from `swiping` while that
-    /// swipes it.
+    /// generates it: a swipe's preview, or a sent reply's new turn, once the generation started.
     fn card<'a>(
         &'a self,
         lines: &mut Vec<Line<'a>>,
@@ -492,8 +570,10 @@ impl Chat {
         body(lines, content, width);
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selection.is_none() {
             let (active, count) = match swiping {
-                Some(_) => (turn.message_count + 1, turn.message_count + 1),
-                None => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),
+                Some(live) if live.turn.is_none() => {
+                    (turn.message_count + 1, turn.message_count + 1)
+                }
+                _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),
             };
             let mut footer = vec![format!("  ‹ {active}/{count} ›").dim()];
             if count > 1 && swiping.is_none() {

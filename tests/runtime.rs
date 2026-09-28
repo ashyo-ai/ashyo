@@ -408,7 +408,7 @@ fn operations_that_save_write_the_chat() {
     let turn_ids =
         |bundle: Bundle| -> Vec<String> { bundle.turns.into_iter().map(|turn| turn.id).collect() };
 
-    runtime.rename_chat(&id, " Tea  time ").unwrap();
+    assert_eq!(runtime.rename_chat(&id, " Tea  time ").unwrap(), "Tea time");
     assert_eq!(saved(&paths, &id).meta.name.as_deref(), Some("Tea time"));
     assert_eq!(runtime.catalog()[&id].display_name, "Tea time");
     assert!(matches!(
@@ -416,15 +416,29 @@ fn operations_that_save_write_the_chat() {
         Err(Error::Chat(chat::Error::NameRequired))
     ));
 
-    runtime.move_turn(&id, "a", 2).unwrap();
+    let moved = runtime.move_turn(&id, "a", 2).unwrap();
+    assert_eq!(moved, runtime.turn_view(&id, "a").unwrap());
+    assert_eq!((moved.id.as_str(), moved.index), ("a", 2));
     assert_eq!(turn_ids(saved(&paths, &id)), ["b", "c", "a"]);
     let error = runtime.move_turn(&id, "a", 3).unwrap_err();
     assert_eq!(error.to_string(), "Invalid turn index.");
 
-    assert!(!runtime.delete_message(&id, "a2").unwrap());
+    let kept = runtime.delete_message(&id, "a2").unwrap();
+    assert_eq!((kept.id.as_str(), kept.deleted), ("a", false));
+    let turn = kept.turn.unwrap();
+    assert_eq!(turn, runtime.turn_view(&id, "a").unwrap());
+    assert_eq!((turn.index, turn.message_count), (2, 1));
     assert_eq!(saved(&paths, &id).turns[2].alternates.len(), 1);
-    assert!(runtime.delete_message(&id, "a1").unwrap());
+    let gone = runtime.delete_message(&id, "a1").unwrap();
+    assert_eq!(
+        (gone.id.as_str(), gone.deleted, gone.turn),
+        ("a", true, None)
+    );
     assert_eq!(turn_ids(saved(&paths, &id)), ["b", "c"]);
+    assert!(matches!(
+        runtime.delete_message(&id, "a1"),
+        Err(Error::Chat(chat::Error::MessageNotFound))
+    ));
 
     assert_eq!(runtime.unregister_turn(&id, "b").unwrap().id, "b");
     assert_eq!(turn_ids(saved(&paths, &id)), ["c"]);
@@ -448,7 +462,9 @@ fn editing_a_message_formats_it_with_the_configs_context_template_without_saving
     runtime
         .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
         .unwrap();
-    runtime.edit_message(&id, "a1", "  Hello.\n").unwrap();
+    let turn = runtime.edit_message(&id, "a1", "  Hello.\n").unwrap();
+    assert_eq!(turn, runtime.turn_view(&id, "a").unwrap());
+    assert_eq!(turn.message.unwrap().content, "Hello.");
     let content = runtime
         .with_chat(&id, |chat| {
             chat.find_message("a1").unwrap().content().to_owned()
@@ -464,6 +480,32 @@ fn editing_a_message_formats_it_with_the_configs_context_template_without_saving
         runtime.edit_message("zz", "a1", "x"),
         Err(Error::ChatNotLoaded)
     ));
+}
+
+#[test]
+fn a_settings_patch_returns_the_greetings_turn_it_seeded() {
+    let runtime = Runtime::prepare(scratch("settings-seeding")).unwrap();
+    let values = serde_json::json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
+    let values = values.as_object().unwrap();
+    runtime
+        .save_library_object(ashyo::config::Kind::Character, None, "Nyx", values)
+        .unwrap();
+    let id = runtime.create_chat(None);
+    let persona = SettingsPatch {
+        persona: Some("User".to_owned()),
+        ..Default::default()
+    };
+    assert_eq!(runtime.update_chat_settings(&id, &persona).unwrap(), None);
+    let nyx = SettingsPatch {
+        character: Some("Nyx".to_owned()),
+        ..Default::default()
+    };
+    let seeded = runtime.update_chat_settings(&id, &nyx).unwrap().unwrap();
+    let turn_id = runtime.open_chat(&id).unwrap().turns[0].id.clone();
+    assert_eq!(seeded, runtime.turn_view(&id, &turn_id).unwrap());
+    assert_eq!((seeded.index, seeded.message_count), (0, 2));
+    assert_eq!(seeded.message.unwrap().content, "Hi.");
+    assert_eq!(runtime.update_chat_settings(&id, &nyx).unwrap(), None);
 }
 
 // The context store and the temporary chat.
@@ -645,7 +687,7 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
         .move_turn(&id, &runtime.open_chat(&id).unwrap().turns[0].id, 1)
         .unwrap();
     runtime.edit_message(&id, &reply, "Still nothing.").unwrap();
-    assert!(runtime.delete_message(&id, &reply).unwrap());
+    assert!(runtime.delete_message(&id, &reply).unwrap().deleted);
     assert_eq!(
         runtime.open_chat(&id).unwrap().name.as_deref(),
         Some("Other")

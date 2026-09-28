@@ -11,6 +11,7 @@ use std::time::Instant;
 use ashyo::chat::{Message, SettingsPatch};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::runtime::{Runtime, StreamEvent};
+use ashyo::view::TurnView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use log::error;
 use serde_json::{Map, Value};
@@ -61,6 +62,9 @@ pub struct Live {
     pub content_duration: f64,
     pub reasoning_duration: f64,
     pub started: Instant,
+    /// The turn the generation began, once it started: a sent reply's new turn, a swipe's
+    /// preview, the continued turn.
+    pub turn: Option<TurnView>,
     /// Whether a delta arrived.
     pub received: bool,
     /// Whether stopping was asked.
@@ -77,6 +81,7 @@ impl Live {
             content_duration: 0.0,
             reasoning_duration: 0.0,
             started: Instant::now(),
+            turn: None,
             received: false,
             stopping: false,
         }
@@ -277,7 +282,8 @@ impl App {
             .ok_or_else(|| "No chat is open.".to_owned())
     }
 
-    /// Re-read every screen's view, reporting the first failure.
+    /// Re-read every screen's view but the transcript, which is patched instead, reporting the
+    /// first failure.
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
         let mut failure = None;
@@ -359,7 +365,8 @@ impl App {
         }
     }
 
-    /// Do `action`, then re-read the views; a failure goes to the status line.
+    /// Do `action`, patching the transcript with what it returns, then re-read the other views; a
+    /// failure goes to the status line.
     pub fn perform(&mut self, action: Action) {
         self.status = None;
         match self.act(action) {
@@ -382,10 +389,10 @@ impl App {
             }
             Action::OpenChat(id) => {
                 runtime.open_chat(&id).map_err(error)?;
-                self.push_chat(id);
+                self.push_chat(id)?;
             }
-            Action::CreateChat => self.push_chat(runtime.create_chat(None)),
-            Action::CreateTemporaryChat => self.push_chat(runtime.create_temporary_chat(None)),
+            Action::CreateChat => self.push_chat(runtime.create_chat(None))?,
+            Action::CreateTemporaryChat => self.push_chat(runtime.create_temporary_chat(None))?,
             Action::RenameChat(id, name) => {
                 let open = self.chat().is_some_and(|chat| chat.id == id);
                 if !open {
@@ -395,7 +402,10 @@ impl App {
                 if !open {
                     runtime.close_chat(&id).map_err(error)?;
                 }
-                renamed?;
+                let renamed = renamed?;
+                if let Some(chat) = self.chat_mut().filter(|chat| chat.id == id) {
+                    chat.view.name = Some(renamed);
+                }
             }
             Action::DeleteChat(id) => runtime.delete_chat(&id).map_err(error)?,
             Action::CloseChat => {
@@ -426,13 +436,16 @@ impl App {
                 runtime.stop_streaming(&self.chat_id()?).map_err(error)?;
             }
             Action::EditMessage(message, content) => {
-                runtime
+                let turn = runtime
                     .edit_message(&self.chat_id()?, &message, &content)
                     .map_err(error)?;
+                self.put(turn);
             }
             Action::EditReasoning(message, reasoning) => {
+                let id = self.chat_id()?;
+                let turn = self.chat().and_then(|chat| chat.turn_of(&message));
                 runtime
-                    .with_chat(&self.chat_id()?, |chat| {
+                    .with_chat(&id, |chat| {
                         chat.change_message(&message, |message| {
                             if let Message::Model(message) = message {
                                 message.edit_reasoning(reasoning);
@@ -441,43 +454,62 @@ impl App {
                     })
                     .map_err(error)?
                     .map_err(error)?;
+                if let Some(turn) = turn {
+                    self.put(runtime.turn_view(&id, &turn).map_err(error)?);
+                }
             }
             Action::ToggleTurn(turn) => {
+                let id = self.chat_id()?;
                 runtime
-                    .with_chat(&self.chat_id()?, |chat| chat.toggle_turn(&turn))
+                    .with_chat(&id, |chat| chat.toggle_turn(&turn))
                     .map_err(error)?
                     .map_err(error)?;
+                self.put(runtime.turn_view(&id, &turn).map_err(error)?);
             }
             Action::DeleteTurn(turn) => {
-                runtime
+                let turn = runtime
                     .unregister_turn(&self.chat_id()?, &turn)
                     .map_err(error)?;
+                if let Some(chat) = self.chat_mut() {
+                    chat.remove(&turn.id);
+                }
             }
             Action::DeleteMessage(message) => {
-                runtime
+                let deletion = runtime
                     .delete_message(&self.chat_id()?, &message)
                     .map_err(error)?;
+                if let Some(chat) = self.chat_mut() {
+                    match deletion.turn {
+                        Some(turn) if !deletion.deleted => chat.put(turn),
+                        _ => chat.remove(&deletion.id),
+                    }
+                }
             }
             Action::DeleteTurns(turns) => {
                 let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
-                runtime
+                let deleted = runtime
                     .unregister_turns(&self.chat_id()?, &turns)
                     .map_err(error)?;
                 if let Some(chat) = self.chat_mut() {
+                    for turn in &deleted {
+                        chat.remove(turn);
+                    }
                     chat.end_selection();
                 }
             }
             Action::MoveTurn(turn, index) => {
-                runtime
+                let turn = runtime
                     .move_turn(&self.chat_id()?, &turn, index)
                     .map_err(error)?;
                 if let Some(chat) = self.chat_mut() {
-                    chat.cursor = index;
+                    chat.cursor = turn.index;
+                    chat.put(turn);
                 }
             }
             Action::CycleTurn(turn, right) => {
+                let id = self.chat_id()?;
                 runtime
-                    .with_chat(&self.chat_id()?, |chat| {
+                    .with_chat(&id, |chat| {
                         chat.check_streamable()?;
                         if right {
                             chat.cycle_turn_right(&turn)
@@ -487,6 +519,7 @@ impl App {
                     })
                     .map_err(error)?
                     .map_err(error)?;
+                self.put(runtime.turn_view(&id, &turn).map_err(error)?);
             }
             Action::Itemization(message) => {
                 let itemization = runtime
@@ -611,15 +644,32 @@ impl App {
         Ok(())
     }
 
-    fn push_chat(&mut self, id: String) {
+    /// Open the screen of the open chat with `id` over the chat list.
+    fn push_chat(&mut self, id: String) -> Outcome {
+        let chat = Chat::open(&self.runtime, id)?;
         self.screens.truncate(1);
-        self.screens.push(Screen::Chat(Chat::new(id)));
+        self.screens.push(Screen::Chat(chat));
+        Ok(())
     }
 
-    fn patch(&self, patch: SettingsPatch) -> Outcome {
-        self.runtime
+    /// Put `turn` in the open chat's transcript.
+    fn put(&mut self, turn: TurnView) {
+        if let Some(chat) = self.chat_mut() {
+            chat.put(turn);
+        }
+    }
+
+    /// Apply `patch` to the open chat's settings, putting the greetings it seeded in the
+    /// transcript.
+    fn patch(&mut self, patch: SettingsPatch) -> Outcome {
+        let seeded = self
+            .runtime
             .update_chat_settings(&self.chat_id()?, &patch)
-            .map_err(error)
+            .map_err(error)?;
+        if let Some(turn) = seeded {
+            self.put(turn);
+        }
+        Ok(())
     }
 
     /// Set the value `target` edits to `value`.
@@ -752,11 +802,40 @@ impl App {
         }
     }
 
-    /// Apply `event`: a delta adds to the live generation, and an outcome ends it.
+    /// The open chat's screen, if its chat is the one with `chat_id`.
+    fn chat_of(&mut self, chat_id: &str) -> Option<&mut Chat> {
+        self.chat_mut().filter(|chat| chat.id == chat_id)
+    }
+
+    /// Apply `event`: a turn event patches the transcript or begins the live generation's turn,
+    /// a delta adds to the live generation, or to the continued message, and an outcome puts
+    /// its turn in place and ends it.
     pub fn handle_event(&mut self, event: StreamEvent) {
         match event {
+            StreamEvent::Start { chat_id, turn } => {
+                let Some(live) = self.live.as_mut().filter(|live| live.chat_id == chat_id) else {
+                    return;
+                };
+                live.turn = Some(turn.clone());
+                if matches!(live.generate, Generate::Continue(_))
+                    && let Some(chat) = self.chat_of(&chat_id)
+                {
+                    chat.put(turn);
+                }
+            }
+            StreamEvent::Append { chat_id, turn } => {
+                if let Some(chat) = self.chat_of(&chat_id) {
+                    chat.put(turn);
+                }
+            }
+            StreamEvent::Update { chat_id, turn } => {
+                if let Some(chat) = self.chat_of(&chat_id) {
+                    chat.replace(turn);
+                }
+            }
             StreamEvent::Delta {
                 chat_id,
+                turn_id,
                 content,
                 reasoning,
                 content_duration,
@@ -771,13 +850,25 @@ impl App {
                 live.content_duration = content_duration;
                 live.reasoning_duration = reasoning_duration;
                 live.received = true;
-                if matches!(live.generate, Generate::Continue(_)) {
-                    self.refresh();
+                if matches!(live.generate, Generate::Continue(_))
+                    && let Some(chat) = self.chat_of(&chat_id)
+                {
+                    let durations = (content_duration, reasoning_duration);
+                    chat.append_delta(&turn_id, (&content, &reasoning), durations);
                 }
             }
-            StreamEvent::Finished { chat_id, .. }
-            | StreamEvent::Stopped { chat_id, .. }
-            | StreamEvent::Discarded { chat_id, .. } => self.finish(&chat_id),
+            StreamEvent::Finished { chat_id, turn } | StreamEvent::Stopped { chat_id, turn } => {
+                if let Some(chat) = self.chat_of(&chat_id) {
+                    chat.put(turn);
+                }
+                self.finish(&chat_id);
+            }
+            StreamEvent::Discarded { chat_id, turn } => {
+                if let (Some(turn), Some(chat)) = (turn, self.chat_of(&chat_id)) {
+                    chat.put(turn);
+                }
+                self.finish(&chat_id);
+            }
             StreamEvent::Failed { chat_id, error } => {
                 self.finish(&chat_id);
                 self.status = Some(Status::Error(error.to_string()));
@@ -785,6 +876,8 @@ impl App {
         }
     }
 
+    /// End the live generation in the chat with `chat_id`, then re-read the views the
+    /// generation may have changed, the transcript not among them.
     fn finish(&mut self, chat_id: &str) {
         if self
             .live
