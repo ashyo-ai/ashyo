@@ -16,6 +16,10 @@ use std::thread;
 use ashyo::report::Chain;
 use ashyo::runtime::{Paths, Runtime};
 
+/// Held by a test while it sets the process's panic hook, so no two tests set it at once.
+#[cfg(test)]
+static PANIC_HOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Print `message` for the user, and log `entry`, the message with whatever explains it.
 fn fail(message: impl Display, entry: impl Display) {
     eprintln!("ashyo: {message}");
@@ -50,14 +54,23 @@ fn main() -> ExitCode {
             .spawn(move || runtime.run())
             .expect("failed to spawn the pass loop thread")
     };
-    let mut terminal = ratatui::init();
+    let (mut screen, enhanced) = match tui::terminal::init() {
+        Ok(taken) => taken,
+        Err(error) => {
+            runtime.stop();
+            let _ = pass_loop.join();
+            fail(&error, &error);
+            return ExitCode::FAILURE;
+        }
+    };
     logging::install_panic_hook();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
-        let result = tui::run(&mut terminal, &mut app);
+        app.keyboard_enhanced = enhanced;
+        let result = tui::run(&mut screen, &mut app);
         (result, app.shutdown())
     }));
-    ratatui::restore();
+    tui::terminal::restore(enhanced);
     runtime.stop();
     let _ = pass_loop.join();
     let (result, shutdown) = match result {

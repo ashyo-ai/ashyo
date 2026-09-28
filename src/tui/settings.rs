@@ -13,8 +13,9 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Tabs};
 use serde_json::{Map, Value, json};
 
-use super::app::{Action, Command, Modal, Status, Submit};
+use super::app::{Action, Command, Modal, Report, Submit};
 use super::field::{self, Field, Row, Target, limits, notes, show, truncate};
+use super::theme::P;
 
 /// The tabs, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -615,10 +616,10 @@ impl Settings {
         let templates = matches!(kind, Kind::ContextTemplate | Kind::InstructTemplate);
         match (c, selected) {
             ('s', _) if templates => Command::None,
-            ('s', None) => Command::Do(Action::Status(Status::Error(
+            ('s', None) => Command::Do(Action::Report(Report::Failure(
                 "No preset is selected.".to_owned(),
             ))),
-            ('s', Some(_)) if !self.dirty(kind) => Command::Do(Action::Status(Status::Info(
+            ('s', Some(_)) if !self.dirty(kind) => Command::Do(Action::Report(Report::Notice(
                 "No unsaved changes.".to_owned(),
             ))),
             ('s', Some(_)) => Command::Do(Action::SavePreset(kind)),
@@ -639,8 +640,8 @@ impl Settings {
                     _ => None,
                 };
                 match (participant, kind.default_name()) {
-                    (Some(noun), Some(default)) if name == default => Command::Do(Action::Status(
-                        Status::Error(format!("Cannot delete the default {noun}.")),
+                    (Some(noun), Some(default)) if name == default => Command::Do(Action::Report(
+                        Report::Failure(format!("Cannot delete the default {noun}.")),
                     )),
                     (Some(noun), Some(default)) => Command::Modal(Modal::Confirm {
                         text: format!("Delete {name}?"),
@@ -672,7 +673,7 @@ impl Settings {
                 if offered.contains(tab) {
                     Line::from(*title)
                 } else {
-                    Line::from(*title).dim()
+                    Line::from(*title).fg(P.muted)
                 }
             })
             .collect();
@@ -693,13 +694,13 @@ impl Settings {
             Tab::Participants => self.changes(Kind::Persona) + self.changes(Kind::Character),
         };
         let status = match changes {
-            0 => Line::from("No unsaved changes.").dim(),
-            1 => Line::from("1 unsaved change.").yellow(),
-            n => Line::from(format!("{n} unsaved changes.")).yellow(),
+            0 => Line::from("No unsaved changes.").fg(P.muted),
+            1 => Line::from("1 unsaved change.").fg(P.warning),
+            n => Line::from(format!("{n} unsaved changes.")).fg(P.warning),
         };
         let status = if self.tab == Tab::Samplers {
             let mut status = status;
-            status.push_span(" · U Reset all · N Neutralize".dim());
+            status.push_span(" · U Reset all · N Neutralize".fg(P.muted));
             status
         } else {
             status

@@ -350,6 +350,9 @@ impl Runtime {
             shared.registered_chats.insert(id.to_owned(), chat);
             info!("Opened chat {id}");
         }
+        let chat = self.with_chat(id, |chat| chat.clone())?;
+        let total = self.recorded_prompt_total(&chat)?;
+        self.with_chat(id, |chat| chat.prompt_total = total)?;
         self.refresh_chat_connection_metadata(id)?;
         let mut shared = self.lock();
         shared.open_chat(id).cloned().ok_or(Error::ChatNotLoaded)

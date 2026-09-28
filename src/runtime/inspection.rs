@@ -1,10 +1,13 @@
 
-use crate::chat::{HumanMessage, Message, Turn};
+use serde_json::Value;
+
+use crate::chat::{Chat, HumanMessage, Message, Timestamp, Turn};
 use crate::context::{
     self, Estimate, Estimator, Overhead, ProviderCounts, RequestType, Snapshot,
-    encode_prompt_inspection,
+    build_prompt_overview, decode_context_record, effective_context_size, encode_prompt_inspection,
 };
 use crate::prompt::apply_context_formatting;
+use crate::view::ContextUsage;
 
 use super::{Adapter, Result, Runtime};
 
@@ -102,5 +105,53 @@ impl Runtime {
         Ok(context::read_message_itemization(
             &store, &chat, message_id, &estimator,
         )?)
+    }
+
+    /// How much of its context the open chat with `chat_id` uses: the total tokens of the last
+    /// prompt built for it, as the chat holds it, and its connection's context size. Nothing is
+    /// read from disk.
+    pub fn context_usage(&self, chat_id: &str) -> Result<ContextUsage> {
+        let config = self.config();
+        let (used, size) = self.with_chat(chat_id, |chat| {
+            (chat.prompt_total, effective_context_size(chat, &config))
+        })?;
+        Ok(ContextUsage { used, size: size? })
+    }
+
+    /// The total tokens of the prompt `snapshot` froze, as its itemization totals it.
+    pub(super) fn prompt_total(&self, snapshot: &Snapshot) -> i64 {
+        let slugs = self.model_slugs();
+        let estimator = Estimator {
+            provider: &Recorded(self),
+            vocabularies: &self.vocabularies,
+            slugs: &slugs,
+        };
+        build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
+    }
+
+    /// The total of the prompt of the newest context record of a message of `chat` that reads
+    /// back, by the time its prompt was built; none when none does.
+    pub(super) fn recorded_prompt_total(&self, chat: &Chat) -> Result<Option<i64>> {
+        let store = self.store(&chat.id);
+        let mut records = Vec::new();
+        for id in store.list_record_ids()? {
+            if chat.find_message(&id).is_err() {
+                continue;
+            }
+            if let Some(record) = store.read_record(&id)? {
+                let time = record
+                    .get("time_created")
+                    .and_then(Value::as_str)
+                    .and_then(Timestamp::parse);
+                records.push((time, record));
+            }
+        }
+        records.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+        for (_, record) in records {
+            if let Some(snapshot) = decode_context_record(&store, chat, &record)? {
+                return Ok(Some(self.prompt_total(&snapshot)));
+            }
+        }
+        Ok(None)
     }
 }

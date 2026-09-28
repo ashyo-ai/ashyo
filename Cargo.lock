@@ -54,6 +54,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tokenizers",
+ "unicode-width",
  "ureq",
  "uuid",
 ]

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::app::{Action, Command, Modal, Submit};
 use super::field::{self, Field, Row, Target, limits, notes};
+use super::theme::P;
 
 /// The pane the arrows move in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,7 +204,7 @@ impl Library {
             if self.pane == pane {
                 Style::new().bold()
             } else {
-                Style::new().dim()
+                Style::new().fg(P.muted)
             }
         };
         let kinds: Vec<ListItem> = (self.kinds.iter())
@@ -233,7 +234,7 @@ impl Library {
             let text = Text::from(vec![
                 Line::from(format!("No {}", kind.label.to_lowercase())).bold(),
                 Line::from("This collection is empty."),
-                Line::from("n New item").dim(),
+                Line::from("n New item").fg(P.muted),
             ]);
             frame.render_widget(Paragraph::new(text).block(items_block), items_area);
         } else {

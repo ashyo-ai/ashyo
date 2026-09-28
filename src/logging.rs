@@ -124,7 +124,7 @@ pub fn configure(data_dir: &Path) -> Result<(), String> {
     dispatch.apply().map_err(|error| error.to_string())
 }
 
-/// Wrap the panic hook installed so far, ratatui's once the terminal is initialized: a panic on
+/// Wrap the panic hook installed so far, the terminal's once it is taken: a panic on
 /// the calling thread, the main one, runs it as before; a panic on any other thread leaves the
 /// terminal alone and is logged instead, see [`on_panic`].
 pub fn install_panic_hook() {
@@ -189,8 +189,9 @@ mod tests {
     /// `main` is set, else this one; every other thread's panic goes to the hook in place.
     /// Returns whether the previous hook ran. Probes take turns, each restoring the hook it found.
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
-        static HOOK: Mutex<()> = Mutex::new(());
-        let _hook = HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _hook = crate::PANIC_HOOK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous_ran = Arc::new(AtomicBool::new(false));
         let original: Arc<dyn Fn(&PanicHookInfo) + Send + Sync> = Arc::from(panic::take_hook());
         let this = thread::current().id();

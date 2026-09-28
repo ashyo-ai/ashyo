@@ -1,34 +1,46 @@
-//! The application at its seam: its state and key handling against a runtime prepared on a
+//! The application at its seam: its state, keys, and mouse against a runtime prepared on a
 //! temporary data directory, and its drawing through `ratatui`'s test backend. No terminal and
 //! no network: a generation's events are fed to the application as the runtime sends them.
 
+use std::cell::Cell;
 use std::fs;
+use std::panic;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::rc::Rc;
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
-use ashyo::config::Kind;
+use ashyo::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
+use ashyo::config::{Kind, ProviderKey};
 use ashyo::provider::ModelProvider;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
-use ashyo::view::{Control, TurnView};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ashyo::view::{ContextUsage, Control, TurnView};
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
-use serde_json::json;
+use ratatui::buffer::Buffer;
+use ratatui::style::{Color, Modifier};
+use serde_json::{Map, Value, json};
 
-use super::app::{
-    Action, App, Command, Generate, Live, Modal, Screen, Status, model_provider_picker,
-};
-use super::chat::Focus;
+use super::app::{Action, App, Command, Focus, Generate, Live, Modal, Report, Surface};
+use super::clipboard;
+use super::commands::{COMMANDS, Command as SlashCommand, argument_hint};
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::format::wrap;
+use super::format::{wrap, wrap_ranges};
+use super::frame::{Layout, QUIT_QUESTION, box_areas};
+use super::input::NO_CHAT;
 use super::inspector::{Inspector, Itemization};
+use super::keyshelp;
 use super::library::Pane;
 use super::settings::Tab;
+use super::terminal;
+use super::theme::P;
 
-fn config() -> serde_json::Value {
+fn config() -> Value {
     json!({
         "connection_presets": [
             {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002}
@@ -56,10 +68,31 @@ fn runtime(name: &str) -> Arc<Runtime> {
     Arc::new(Runtime::prepare(paths).unwrap())
 }
 
-/// An application on a fresh runtime, and the sender of its stream events.
-fn app(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
+/// An application on a fresh runtime, and the sender of its stream events, its clock stopped at
+/// the time [`advance`] moves, and no clipboard tool.
+fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
-    (App::new(runtime(name), receiver), sender)
+    let mut app = App::new(runtime(name), receiver);
+    let now = Rc::new(Cell::new(Instant::now()));
+    let clock = Rc::clone(&now);
+    app.clock = Box::new(move || clock.get());
+    app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
+    CLOCKS.with(|clocks| clocks.borrow_mut().push(now));
+    (app, sender)
+}
+
+thread_local! {
+    /// The clocks of the applications made on this thread, the last the one [`advance`] moves.
+    static CLOCKS: std::cell::RefCell<Vec<Rc<Cell<Instant>>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Move the clock of the application made last on this thread by `millis`.
+fn advance(millis: u64) {
+    CLOCKS.with(|clocks| {
+        let clocks = clocks.borrow();
+        let clock = clocks.last().unwrap();
+        clock.set(clock.get() + Duration::from_millis(millis));
+    });
 }
 
 fn key(code: KeyCode) -> KeyEvent {
@@ -72,6 +105,14 @@ fn press(app: &mut App, codes: &[KeyCode]) {
     }
 }
 
+fn chord(app: &mut App, code: KeyCode, modifiers: KeyModifiers) {
+    app.handle_key(KeyEvent::new(code, modifiers));
+}
+
+fn ctrl(app: &mut App, c: char) {
+    chord(app, KeyCode::Char(c), KeyModifiers::CONTROL);
+}
+
 fn char_keys(text: &str) -> Vec<KeyCode> {
     text.chars().map(KeyCode::Char).collect()
 }
@@ -80,64 +121,130 @@ fn type_text(app: &mut App, text: &str) {
     press(app, &char_keys(text));
 }
 
-/// Clear the prompt's text and type `text` into it.
+/// Select all of the prompt's text and type `text` over it.
 fn replace(app: &mut App, text: &str) {
-    app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+    ctrl(app, 'a');
     type_text(app, text);
 }
 
-/// The screen as `app` draws it on a terminal of 120 by 40 cells, one line per row.
-fn screen(app: &App) -> String {
-    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
-    terminal.draw(|frame| super::render(frame, app)).unwrap();
-    let buffer = terminal.backend().buffer();
-    let mut lines = Vec::new();
-    for y in 0..buffer.area.height {
-        let line: String = (0..buffer.area.width)
-            .map(|x| buffer[(x, y)].symbol())
-            .collect();
-        lines.push(line.trim_end().to_owned());
-    }
-    lines.join("\n")
+/// Move the focus to the transcript.
+fn to_transcript(app: &mut App) {
+    chord(app, KeyCode::Up, KeyModifiers::CONTROL);
 }
 
-fn assert_shows(app: &App, text: &str) {
+/// Send `text` from the composer, in place of what it holds.
+fn command(app: &mut App, text: &str) {
+    app.focus = Focus::Composer;
+    replace(app, text);
+    press(app, &[KeyCode::Enter]);
+}
+
+fn mouse(app: &mut App, kind: MouseEventKind, x: u16, y: u16) {
+    app.handle_input(Event::Mouse(MouseEvent {
+        kind,
+        column: x,
+        row: y,
+        modifiers: KeyModifiers::NONE,
+    }));
+}
+
+fn click(app: &mut App, x: u16, y: u16) {
+    mouse(app, MouseEventKind::Down(MouseButton::Left), x, y);
+    mouse(app, MouseEventKind::Up(MouseButton::Left), x, y);
+}
+
+/// The buffer `app` draws on a terminal of `width` by `height` cells.
+fn draw(app: &mut App, width: u16, height: u16) -> Buffer {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    terminal.draw(|frame| app.render(frame)).unwrap();
+    terminal.backend().buffer().clone()
+}
+
+/// Row `y` of `buffer`, trailing blanks trimmed.
+fn row(buffer: &Buffer, y: u16) -> String {
+    let line: String = (0..buffer.area.width)
+        .map(|x| buffer[(x, y)].symbol())
+        .collect();
+    line.trim_end().to_owned()
+}
+
+/// The cells of row `y` of `buffer` from column `from` up to `to`.
+fn cells(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
+    (from..to).map(|x| buffer[(x, y)].symbol()).collect()
+}
+
+fn rows(buffer: &Buffer) -> Vec<String> {
+    (0..buffer.area.height).map(|y| row(buffer, y)).collect()
+}
+
+/// The screen as `app` draws it on a terminal of 160 by 50 cells, one line per row.
+fn screen(app: &mut App) -> String {
+    rows(&draw(app, 160, 50)).join("\n")
+}
+
+fn assert_shows(app: &mut App, text: &str) {
     let screen = screen(app);
     assert!(screen.contains(text), "{text:?} not on screen:\n{screen}");
 }
 
-fn assert_hides(app: &App, text: &str) {
+fn assert_hides(app: &mut App, text: &str) {
     let screen = screen(app);
     assert!(!screen.contains(text), "{text:?} on screen:\n{screen}");
 }
 
-fn error(app: &App) -> Option<&str> {
-    match &app.status {
-        Some(Status::Error(message)) => Some(message),
-        _ => None,
+/// Take the last report: the status row's, or the open chat's last note.
+fn take_report(app: &mut App) -> Option<Report> {
+    if let Some(report) = app.notice.take() {
+        return Some(report);
+    }
+    app.chat
+        .as_mut()
+        .and_then(|chat| chat.notes.pop())
+        .map(|note| note.report)
+}
+
+/// Take the last report, a failure's message.
+fn failure(app: &mut App) -> Option<String> {
+    match take_report(app) {
+        Some(Report::Failure(message)) => Some(message),
+        Some(Report::Notice(message)) => panic!("a notice, {message:?}, where a failure was"),
+        None => None,
     }
 }
 
-/// Open a new chat and seed it with the character's greetings through the settings screen.
+fn settings(app: &mut App) -> &mut super::settings::Settings {
+    match app.boxes.last_mut() {
+        Some(Surface::Settings(settings)) => settings,
+        _ => panic!("the settings are open"),
+    }
+}
+
+fn library(app: &mut App) -> &mut super::library::Library {
+    match app.boxes.last_mut() {
+        Some(Surface::Library(library)) => library,
+        _ => panic!("the library is open"),
+    }
+}
+
+/// Open a new chat and seed it with the character's greetings through the settings box.
 fn chat_with_greetings(app: &mut App) -> String {
-    press(app, &[KeyCode::Char('n'), KeyCode::Tab, KeyCode::Char('s')]);
-    let Screen::Settings(settings) = app.screens.last_mut().unwrap() else {
-        panic!("the settings are open");
-    };
-    settings.tab = Tab::Participants;
+    press(app, &[KeyCode::Char('n')]);
+    command(app, "/settings");
+    settings(app).tab = Tab::Participants;
     app.refresh();
     select_row(app, "Preset", 1);
     press(app, &[KeyCode::Enter]);
     type_text(app, "Aria");
     press(app, &[KeyCode::Enter, KeyCode::Esc]);
-    app.chat().unwrap().id.clone()
+    assert!(app.boxes.is_empty());
+    app.chat.as_ref().unwrap().id.clone()
 }
 
 /// Put the settings or library cursor on the `nth` row labeled `label`, from 0.
 fn select_row(app: &mut App, label: &str, nth: usize) {
-    let (rows, cursor) = match app.screens.last_mut().unwrap() {
-        Screen::Settings(settings) => (&settings.rows, &mut settings.cursor),
-        Screen::Library(library) => (&library.rows, &mut library.cursor),
+    let (rows, cursor) = match app.boxes.last_mut().unwrap() {
+        Surface::Settings(settings) => (&settings.rows, &mut settings.cursor),
+        Surface::Library(library) => (&library.rows, &mut library.cursor),
         _ => panic!("no rows"),
     };
     let found = (rows.iter().enumerate())
@@ -193,7 +300,7 @@ fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
 
 /// The contents of the transcript's active messages, in order.
 fn transcript(app: &App) -> Vec<String> {
-    let turns = &app.chat().unwrap().view.turns;
+    let turns = &app.chat.as_ref().unwrap().view.turns;
     turns
         .iter()
         .map(|turn| {
@@ -203,6 +310,28 @@ fn transcript(app: &App) -> Vec<String> {
         })
         .collect()
 }
+
+/// A chat with `count` user turns, opened, its composer focused.
+fn chat_with_turns(app: &mut App, count: usize) -> String {
+    let id = app.runtime.create_chat(None);
+    for n in 0..count {
+        add_user_turn(app, &id, &format!("message {n}"));
+    }
+    app.perform(Action::OpenChat(id.clone()));
+    id
+}
+
+/// The composer's text.
+fn composer(app: &App) -> &str {
+    app.composer.text()
+}
+
+/// The foreground of the cell at `x`, `y`.
+fn fg_at(buffer: &Buffer, x: u16, y: u16) -> Color {
+    buffer[(x, y)].fg
+}
+
+// The editor, the fields, and wrapping.
 
 #[test]
 fn editor_edits_by_key() {
@@ -216,11 +345,15 @@ fn editor_edits_by_key() {
     editor.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT));
     editor.handle_key(key(KeyCode::Char('!')));
     assert_eq!(editor.text(), "hll\n!");
-    editor.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
-    assert_eq!(editor.text(), "hll\n");
+    assert_eq!(
+        editor.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL)),
+        None
+    );
+    assert_eq!(editor.text(), "hll\n!");
     editor.handle_key(key(KeyCode::Home));
     editor.handle_key(key(KeyCode::Up));
-    assert_eq!(editor.take(), "hll\n");
+    assert_eq!(editor.cursor(), 0);
+    assert_eq!(editor.take(), "hll\n!");
     assert_eq!(editor.text(), "");
     let masked = Editor::new("key").view(true);
     assert_eq!(masked.lines[0].to_string(), "••• ");
@@ -257,138 +390,1112 @@ fn wrap_breaks_at_words_and_long_words() {
     assert_eq!(wrap("one two three", 7), ["one two", "three"]);
     assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
     assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
+    assert_eq!(wrap("a  b", 10), ["a  b"]);
+    assert_eq!(wrap(" b", 10), ["b"]);
+    let text = "one two\nthree";
+    let ranges = wrap_ranges(text, 4);
+    assert_eq!(ranges, [0..3, 4..7, 8..12, 12..13]);
+}
+
+// The frame.
+
+#[test]
+fn the_row_budget_is_gos_at_every_size() {
+    let (mut app, _events) = start("row-budget");
+    draw(&mut app, 80, 24);
+    let layout = app.layout;
+    assert_eq!(
+        (
+            layout.transcript,
+            layout.body,
+            layout.dock,
+            layout.status_top()
+        ),
+        (20, 1, 0, 23)
+    );
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, 20), "─".repeat(80));
+    assert_eq!(row(&buffer, 21), "❯");
+    assert_eq!(row(&buffer, 22), "─".repeat(80));
+    app.focus = Focus::Composer;
+    for _ in 0..7 {
+        chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    }
+    draw(&mut app, 80, 24);
+    assert_eq!((app.layout.transcript, app.layout.body), (16, 5));
+    draw(&mut app, 80, 12);
+    assert_eq!((app.layout.transcript, app.layout.body), (5, 4));
+    assert_eq!(Layout::new(12, false, None, 9, 0).transcript, 5);
+    let prompted = Layout::new(24, true, Some((2, 1)), 1, 0);
+    assert_eq!(
+        (
+            prompted.transcript,
+            prompted.activity,
+            prompted.prompt,
+            prompted.prompt_content,
+            prompted.body
+        ),
+        (15, 2, 3, 1, 1)
+    );
+    let capped = Layout::new(20, false, Some((2, 30)), 1, 0);
+    assert_eq!((capped.prompt, capped.prompt_content), (8, 6));
+    let squeezed = Layout::new(12, true, Some((2, 30)), 1, 0);
+    assert_eq!((squeezed.prompt, squeezed.prompt_content), (2, 0));
+    let docked = Layout::new(24, false, None, 1, 4);
+    assert_eq!((docked.dock, docked.transcript), (4, 16));
+    let tight = Layout::new(12, false, None, 1, 10);
+    assert_eq!((tight.dock, tight.transcript), (3, 5));
 }
 
 #[test]
+fn below_24_by_12_the_resize_notice_is_drawn_and_input_held() {
+    let (mut app, _events) = start("resize");
+    let buffer = draw(&mut app, 23, 12);
+    let shown = rows(&buffer).join(" ");
+    let words: Vec<&str> = shown.split_whitespace().collect();
+    assert_eq!(
+        words.join(" "),
+        "Terminal too small: need at least 24 columns (have 23). Please resize."
+    );
+    let first = (0..12).find(|&y| !row(&buffer, y).is_empty()).unwrap();
+    let x = (0..23)
+        .find(|&x| buffer[(x, first)].symbol() != " ")
+        .unwrap();
+    assert_eq!(fg_at(&buffer, x, first), P.error);
+    let buffer = draw(&mut app, 30, 8);
+    assert!(
+        rows(&buffer)
+            .join(" ")
+            .contains("need at least 12 rows (have 8)")
+    );
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert!(app.chat.is_none());
+    draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert!(app.chat.is_some());
+}
+
+#[test]
+fn a_box_has_gos_border_padding_title_and_scrollbar() {
+    let (mut app, _events) = start("box");
+    draw(&mut app, 80, 24);
+    command(&mut app, "/keys");
+    assert!(matches!(app.boxes.last(), Some(Surface::Keys(0))));
+    let buffer = draw(&mut app, 80, 24);
+    let (border, title, window) = box_areas(buffer.area);
+    assert_eq!(
+        (border.x, border.y, border.width, border.height),
+        (11, 3, 58, 18)
+    );
+    assert_eq!(buffer[(11, 3)].symbol(), "╭");
+    assert_eq!(buffer[(68, 3)].symbol(), "╮");
+    assert_eq!(buffer[(11, 20)].symbol(), "╰");
+    assert_eq!(fg_at(&buffer, 11, 3), P.border_accent);
+    assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
+    assert_eq!(
+        buffer[(12, 10)].symbol(),
+        " ",
+        "a cell of padding inside it"
+    );
+    assert_eq!((title.x, title.y, window.y), (13, 4, 6));
+    assert_eq!(
+        cells(&buffer, 4, 11, 69),
+        format!("│ keys — ↑↓ scroll, esc: close{}│", " ".repeat(27))
+    );
+    assert!(buffer[(13, 4)].modifier.contains(Modifier::BOLD));
+    assert_eq!(cells(&buffer, 5, 11, 69), format!("│{}│", " ".repeat(56)));
+    assert!(row(&buffer, 6).contains("enter"));
+    let bar = window.right() - 1;
+    assert_eq!(buffer[(bar, window.y)].symbol(), "█");
+    assert_eq!(fg_at(&buffer, bar, window.y), P.accent);
+    assert_eq!(buffer[(bar, window.bottom() - 1)].symbol(), "│");
+    assert_eq!(fg_at(&buffer, bar, window.bottom() - 1), P.border);
+    click(&mut app, 1, 1);
+    assert!(
+        !app.boxes.is_empty(),
+        "a click outside the box does nothing"
+    );
+    type_text(&mut app, "q");
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "the box owns every key");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    let buffer = draw(&mut app, 200, 120);
+    assert_eq!(fg_at(&buffer, 0, 0), Color::Reset);
+    command(&mut app, "/keys");
+    let buffer = draw(&mut app, 200, 120);
+    let (_, title, window) = box_areas(buffer.area);
+    let (border, _, _) = box_areas(buffer.area);
+    let text = cells(&buffer, title.y, border.x, border.right());
+    assert_eq!(text.trim_end_matches(['│', ' ']), "│ keys — esc: close");
+    assert_eq!(
+        buffer[(window.right() - 1, window.y)].symbol(),
+        " ",
+        "no bar when it fits"
+    );
+}
+
+#[test]
+fn the_wheel_scrolls_what_is_under_the_pointer() {
+    let (mut app, _events) = start("wheel");
+    for n in 0..6 {
+        let id = app.runtime.create_chat(None);
+        app.runtime.rename_chat(&id, &format!("Chat {n}")).unwrap();
+        app.runtime.close_chat(&id).unwrap();
+    }
+    app.refresh();
+    draw(&mut app, 80, 24);
+    mouse(&mut app, MouseEventKind::ScrollDown, 5, 5);
+    assert_eq!(app.home.cursor, 3, "the chat list's highlight moves");
+    chat_with_turns(&mut app, 30);
+    draw(&mut app, 80, 24);
+    let bottom = app.transcript.offset;
+    assert!(app.transcript.pinned && bottom > 0);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
+    assert_eq!(app.transcript.offset, bottom - 3);
+    assert!(!app.transcript.pinned);
+    draw(&mut app, 80, 24);
+    assert_eq!(
+        app.transcript.offset,
+        bottom - 3,
+        "the window holds its place"
+    );
+    mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
+    assert_eq!(
+        app.transcript.offset, bottom,
+        "the status row scrolls the transcript"
+    );
+    for n in 0..9 {
+        type_text(&mut app, &format!("line {n}"));
+        chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    }
+    draw(&mut app, 80, 24);
+    let bottom = app.transcript.offset;
+    let top = app.layout.composer_top();
+    assert_eq!(app.composer_offset, 5);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 2);
+    draw(&mut app, 80, 24);
+    assert_eq!(app.composer_offset, 2, "the composer's window moves");
+    assert_eq!(app.transcript.offset, bottom, "and the transcript stays");
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(buffer[(79, top + 1)].symbol(), "│");
+    assert_eq!(buffer[(79, top + 3)].symbol(), "█");
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/");
+    draw(&mut app, 80, 12);
+    let dock = app.layout;
+    assert_eq!(dock.dock, 3);
+    mouse(&mut app, MouseEventKind::ScrollDown, 5, dock.dock_top());
+    let open = app.dock.as_ref().unwrap();
+    assert_eq!(
+        (open.offset, open.cursor),
+        (1, 1),
+        "the dock scrolls, bringing the highlight"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/keys");
+    mouse(&mut app, MouseEventKind::ScrollDown, 0, 0);
+    assert!(
+        matches!(app.boxes.last(), Some(Surface::Keys(3))),
+        "a box scrolls wherever the pointer is"
+    );
+}
+
+#[test]
+fn focus_moves_by_chord_and_by_click() {
+    let (mut app, _events) = start("focus");
+    chat_with_turns(&mut app, 2);
+    assert_eq!(app.focus, Focus::Composer);
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.composer_top();
+    assert_eq!(buffer[(0, top + 1)].symbol(), "❯");
+    assert_eq!(fg_at(&buffer, 0, top + 1), P.accent);
+    assert!((0..top).all(|y| buffer[(0, y)].symbol() != "┃"));
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    assert_eq!(app.focus, Focus::Composer, "nothing past the bottom");
+    to_transcript(&mut app);
+    assert_eq!(app.focus, Focus::Transcript);
+    to_transcript(&mut app);
+    assert_eq!(app.focus, Focus::Transcript, "nothing past the top");
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(fg_at(&buffer, 0, top + 1), P.muted);
+    let marks: Vec<u16> = (0..top)
+        .filter(|&y| buffer[(0, y)].symbol() == "┃")
+        .collect();
+    assert_eq!(marks.len(), 2, "the selected message's rows");
+    assert_eq!(fg_at(&buffer, 0, marks[0]), P.accent);
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(app.focus, Focus::Transcript, "tab moves no focus");
+    click(&mut app, 10, top + 1);
+    assert_eq!(app.focus, Focus::Composer);
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(app.focus, Focus::Composer);
+    click(&mut app, 10, 2);
+    assert_eq!(app.focus, Focus::Transcript);
+    click(&mut app, 10, 23);
+    assert_eq!(
+        app.focus,
+        Focus::Transcript,
+        "the status row focuses nothing"
+    );
+    let id = app.chat.as_ref().unwrap().id.clone();
+    app.live = Some(Live::new(id, Generate::Send(String::new())));
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert_eq!(app.focus, Focus::Prompt);
+    draw(&mut app, 80, 24);
+    let y = app.layout.composer_top() + 1;
+    click(&mut app, 10, y);
+    assert_eq!(app.focus, Focus::Composer);
+    let y = app.layout.prompt_top() + 1;
+    click(&mut app, 10, y);
+    assert_eq!(app.focus, Focus::Prompt);
+}
+
+#[test]
+fn the_composer_edits_undoes_and_redoes_as_gos() {
+    let (mut app, _events) = start("composer-keys");
+    app.focus = Focus::Composer;
+    type_text(&mut app, "hello there world");
+    chord(&mut app, KeyCode::Left, KeyModifiers::CONTROL);
+    assert_eq!(app.composer.editor.cursor(), "hello there ".len());
+    chord(&mut app, KeyCode::Backspace, KeyModifiers::CONTROL);
+    assert_eq!(composer(&app), "hello world");
+    press(&mut app, &[KeyCode::Home]);
+    chord(&mut app, KeyCode::Delete, KeyModifiers::CONTROL);
+    assert_eq!(composer(&app), " world");
+    chord(&mut app, KeyCode::Right, KeyModifiers::ALT);
+    press(&mut app, &[KeyCode::End]);
+    assert_eq!(app.composer.editor.cursor(), " world".len());
+    ctrl(&mut app, 'a');
+    assert_eq!(app.composer.editor.selected_text(), Some(" world"));
+    for (c, modifiers) in [
+        ('k', KeyModifiers::CONTROL),
+        ('w', KeyModifiers::CONTROL),
+        ('e', KeyModifiers::CONTROL),
+        ('d', KeyModifiers::CONTROL),
+        ('d', KeyModifiers::ALT),
+        ('b', KeyModifiers::ALT),
+    ] {
+        press(&mut app, &[KeyCode::Left]);
+        let before = (composer(&app).to_owned(), app.composer.editor.cursor());
+        chord(&mut app, KeyCode::Char(c), modifiers);
+        let after = (composer(&app).to_owned(), app.composer.editor.cursor());
+        assert_eq!(before, after, "a readline chord is unbound");
+    }
+    press(&mut app, &[KeyCode::End]);
+    chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
+    chord(
+        &mut app,
+        KeyCode::Left,
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    );
+    assert_eq!(app.composer.editor.selected_text(), Some("world"));
+    for (code, modifiers) in [
+        (KeyCode::Enter, KeyModifiers::SHIFT),
+        (KeyCode::Enter, KeyModifiers::ALT),
+        (KeyCode::Char('j'), KeyModifiers::CONTROL),
+    ] {
+        press(&mut app, &[KeyCode::End]);
+        chord(&mut app, code, modifiers);
+    }
+    assert_eq!(composer(&app), " world\n\n\n");
+
+    let (mut app, _events) = start("composer-undo");
+    app.focus = Focus::Composer;
+    type_text(&mut app, "hello world");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "hello ");
+    assert_eq!(app.composer.editor.cursor(), "hello ".len());
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "");
+    ctrl(&mut app, 'r');
+    assert_eq!(composer(&app), "hello ");
+    ctrl(&mut app, 'r');
+    assert_eq!(composer(&app), "hello world");
+    ctrl(&mut app, 'r');
+    assert_eq!(composer(&app), "hello world");
+    ctrl(&mut app, 'u');
+    type_text(&mut app, "there");
+    ctrl(&mut app, 'r');
+    assert_eq!(
+        composer(&app),
+        "hello there",
+        "an edit after an undo drops the redo"
+    );
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Backspace]);
+    type_text(&mut app, "abc");
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
+    assert_eq!(composer(&app), "a");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "abc", "a run of deletions is one step");
+    app.handle_input(Event::Paste("def".to_owned()));
+    assert_eq!(composer(&app), "abcdef");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "abc", "a paste is one step");
+    press(&mut app, &[KeyCode::Left]);
+    type_text(&mut app, "X");
+    assert_eq!(composer(&app), "abXc");
+    ctrl(&mut app, 'u');
+    assert_eq!((composer(&app), app.composer.editor.cursor()), ("abc", 2));
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/settings/sub/");
+    chord(&mut app, KeyCode::Backspace, KeyModifiers::CONTROL);
+    assert_eq!(
+        composer(&app),
+        "/settings/",
+        "a word delete stops at the slash"
+    );
+    chord(&mut app, KeyCode::Backspace, KeyModifiers::ALT);
+    assert_eq!(composer(&app), "/");
+    chord(&mut app, KeyCode::Backspace, KeyModifiers::CONTROL);
+    assert_eq!(composer(&app), "");
+}
+
+#[test]
+fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
+    let (mut app, _events) = start("selection");
+    let id = app.runtime.create_chat(None);
+    let said = "The quick brown fox jumps over the lazy dog and keeps running far away";
+    add_user_turn(&app, &id, said);
+    app.perform(Action::OpenChat(id));
+    let buffer = draw(&mut app, 40, 20);
+    let first = (0..20)
+        .find(|&y| row(&buffer, y).contains("The quick"))
+        .unwrap();
+    assert_eq!(
+        row(&buffer, first),
+        "    The quick brown fox jumps over the"
+    );
+    assert_eq!(
+        row(&buffer, first + 1),
+        "    lazy dog and keeps running far"
+    );
+    assert_eq!(row(&buffer, first + 2), "    away");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, first);
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        30,
+        first + 2,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        30,
+        first + 2,
+    );
+    assert!(app.selection.on);
+    let copied = app.selected_text().unwrap();
+    assert!(
+        said.starts_with("The quick") && said.contains(&copied),
+        "{copied:?}"
+    );
+    assert_eq!(copied, &said["The ".len()..]);
+    assert!(!copied.contains('\n'), "{copied:?}");
+    let buffer = draw(&mut app, 40, 20);
+    assert_eq!(buffer[(8, first)].bg, P.selection);
+    assert_ne!(buffer[(7, first)].bg, P.selection);
+    assert_eq!(buffer[(2, first + 1)].bg, P.selection);
+    assert_eq!(buffer[(7, first + 2)].bg, P.selection);
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output, [clipboard::copy(&copied)]);
+    assert!(!app.selection.on);
+    assert!(!app.quit);
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, first);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 13, first);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 13, first);
+    assert_eq!(app.selected_text().as_deref(), Some("quick "));
+    click(&mut app, 3, first);
+    assert!(
+        !app.selection.on,
+        "a click takes it down and selects nothing"
+    );
+    assert_eq!(app.focus, Focus::Transcript);
+
+    draw(&mut app, 40, 20);
+    let y = app.layout.composer_top() + 1;
+    click(&mut app, 3, y);
+    type_text(&mut app, "cut this out");
+    draw(&mut app, 40, 20);
+    let y = app.layout.composer_top() + 1;
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 5, y);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, y);
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 10, y);
+    assert_eq!(app.composer.editor.selected_text(), Some(" this"));
+    let buffer = draw(&mut app, 40, 20);
+    assert_eq!(buffer[(7, y)].bg, P.selection);
+    ctrl(&mut app, 'x');
+    assert_eq!(composer(&app), "cut out");
+    assert_eq!(app.output.last(), Some(&clipboard::copy(" this")));
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "cut this out", "a cut is a step");
+}
+
+#[test]
+fn the_dock_lists_narrows_completes_runs_and_closes() {
+    let (mut app, _events) = start("dock");
+    chat_with_turns(&mut app, 1);
+    draw(&mut app, 80, 24);
+    type_text(&mut app, "/");
+    let names = |app: &App| -> Vec<&str> {
+        let dock = app.dock.as_ref().unwrap();
+        dock.rows.iter().map(|command| command.name).collect()
+    };
+    assert_eq!(names(&app), ["/keys", "/library", "/quit", "/settings"]);
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.dock_top();
+    assert_eq!(app.layout.dock, 4);
+    assert_eq!(row(&buffer, top), "❯ keys      Show keyboard shortcuts");
+    assert_eq!(row(&buffer, top + 3), "  settings  Open the settings menu");
+    assert_eq!(buffer[(0, top)].fg, P.accent);
+    assert_eq!(buffer[(10, top)].bg, P.selected_bg);
+    assert_eq!(fg_at(&buffer, 12, top + 1), P.muted);
+    assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
+    press(
+        &mut app,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down],
+    );
+    assert_eq!(
+        app.dock.as_ref().unwrap().cursor,
+        3,
+        "the highlight stops at the end"
+    );
+    type_text(&mut app, "l");
+    assert_eq!(names(&app), ["/library"]);
+    press(&mut app, &[KeyCode::Backspace]);
+    type_text(&mut app, "s");
+    assert_eq!(names(&app), ["/settings"]);
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(composer(&app), "/settings");
+    assert_eq!(names(&app), ["/settings"]);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.dock.is_none());
+    assert_eq!(composer(&app), "/settings");
+    press(&mut app, &[KeyCode::Backspace]);
+    assert_eq!(names(&app), ["/settings"], "an edit derives the dock again");
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/k");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        matches!(app.boxes.last(), Some(Surface::Keys(0))),
+        "enter runs the command"
+    );
+    assert_eq!(composer(&app), "");
+    press(&mut app, &[KeyCode::Esc]);
+    type_text(&mut app, "/nope");
+    assert!(app.dock.is_none());
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        take_report(&mut app),
+        Some(Report::Notice("unknown command /nope".to_owned()))
+    );
+    type_text(&mut app, "hello /k");
+    assert!(app.dock.is_none(), "a command starts the message");
+}
+
+#[test]
+fn a_commands_argument_hint_follows_its_name() {
+    let table = [SlashCommand {
+        name: "/rename",
+        argument: Some("[<title>]"),
+        description: "Rename the chat",
+    }];
+    assert_eq!(
+        argument_hint(&table, "/rename ").as_deref(),
+        Some("<title>")
+    );
+    assert_eq!(
+        argument_hint(&table, "  /rename ").as_deref(),
+        Some("<title>")
+    );
+    assert_eq!(argument_hint(&table, "/rename"), None);
+    assert_eq!(argument_hint(&table, "/rename x"), None);
+    assert_eq!(argument_hint(COMMANDS, "/keys "), None);
+}
+
+#[test]
+fn the_key_help_lists_every_binding_and_every_command() {
+    let (mut app, _events) = start("keys");
+    draw(&mut app, 120, 40);
+    command(&mut app, "/keys");
+    let mut shown = Vec::new();
+    for _ in 0..40 {
+        let buffer = draw(&mut app, 120, 40);
+        let (_, _, window) = box_areas(buffer.area);
+        for y in window.y..window.bottom() {
+            let text: String = (window.x..window.right() - 1)
+                .map(|x| buffer[(x, y)].symbol())
+                .collect();
+            shown.push(text.trim_end().to_owned());
+        }
+        press(&mut app, &[KeyCode::PageDown]);
+    }
+    let shown = shown.join("\n");
+    for command in COMMANDS {
+        assert!(shown.contains(command.name), "{} not listed", command.name);
+        assert!(shown.contains(command.description));
+    }
+    for keys in [
+        "enter",
+        "shift+enter / alt+enter / ctrl+j",
+        "ctrl+up / ctrl+down",
+        "pageup / pagedown",
+        "mouse wheel",
+        "mouse drag",
+        "ctrl+c (selection)",
+        "ctrl+x (composer selection)",
+        "ctrl+u / ctrl+r (composer focused)",
+        "ctrl+a (composer)",
+        "ctrl+v",
+        "esc esc",
+        "ctrl+c ctrl+c",
+        "v (transcript focused)",
+        "L (chat list)",
+        "T / U / N (settings)",
+    ] {
+        assert!(shown.contains(keys), "{keys:?} not listed:\n{shown}");
+    }
+    assert_eq!(
+        keyshelp::entries(false).len(),
+        keyshelp::entries(true).len()
+    );
+    assert!(
+        keyshelp::entries(false)[1]
+            .1
+            .contains("does not distinguish")
+    );
+    assert!(
+        !keyshelp::entries(true)[1]
+            .1
+            .contains("does not distinguish")
+    );
+    let narrow = keyshelp::lines(30, true);
+    assert_eq!(narrow[0], "enter");
+    assert_eq!(narrow[1], "  send composer message");
+}
+
+#[test]
+fn ctrl_c_twice_quits_asks_while_streaming_and_copies_a_selection() {
+    let (mut app, _events) = start("quit-pair");
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "a single press does nothing");
+    advance(600);
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "a press outside the window arms it again");
+    advance(400);
+    ctrl(&mut app, 'c');
+    assert!(app.quit);
+
+    let (mut app, _events) = start("quit-prompt");
+    let id = chat_with_turns(&mut app, 1);
+    app.live = Some(Live::new(id.clone(), Generate::Send(String::new())));
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(!app.quit);
+    assert_eq!(app.focus, Focus::Prompt);
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.prompt_top();
+    assert_eq!(row(&buffer, top), "─".repeat(80));
+    assert_eq!(row(&buffer, top + 1), QUIT_QUESTION);
+    assert_eq!(row(&buffer, top + 2), "  y: quit   n / esc: keep working");
+    for code in [KeyCode::Enter, KeyCode::Char('Y'), KeyCode::Char('x')] {
+        press(&mut app, &[code]);
+    }
+    ctrl(&mut app, 'c');
+    assert!(
+        !app.quit && app.quit_prompt.is_some(),
+        "the prompt owns every key"
+    );
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert!(app.quit_prompt.is_none());
+    assert_eq!(app.focus, Focus::Composer, "focus goes back");
+    assert!(app.live.is_some(), "the generation keeps running");
+    command(&mut app, "/quit");
+    assert!(app.quit_prompt.is_some());
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.quit_prompt.is_none());
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert!(app.quit);
+
+    let (mut app, _events) = start("quit-copy");
+    app.focus = Focus::Composer;
+    type_text(&mut app, "copy me");
+    ctrl(&mut app, 'a');
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output, [clipboard::copy("copy me")]);
+    assert!(app.composer.editor.selection().is_none());
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "the copy is no press of the pair");
+    command(&mut app, "/quit");
+    assert!(app.quit);
+}
+
+#[test]
+fn esc_closes_one_thing_a_press_in_order() {
+    let (mut app, _events) = start("esc");
+    let id = chat_with_turns(&mut app, 1);
+    draw(&mut app, 80, 24);
+    type_text(&mut app, "/keys");
+    chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
+    assert!(app.dock.is_some() && app.composer.editor.selection().is_some());
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(
+        app.composer.editor.selection().is_none(),
+        "a selection first"
+    );
+    assert!(app.dock.is_some());
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.dock.is_none(), "then the dock");
+    assert_eq!(composer(&app), "/keys");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(!app.boxes.is_empty());
+    app.live = Some(Live::new(id.clone(), Generate::Send(String::new())));
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "then a box");
+    assert_eq!(take_report(&mut app), None);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Chat is not streaming."),
+        "then the generation"
+    );
+    app.live = None;
+    press(&mut app, &[KeyCode::Esc]);
+    advance(100);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(
+        composer(&app),
+        "",
+        "nothing to close and an empty composer: nothing"
+    );
+    type_text(&mut app, "draft");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(composer(&app), "draft");
+    advance(600);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(composer(&app), "draft", "a second press outside the window");
+    advance(300);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(composer(&app), "", "two presses within the window clear it");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "draft", "the clear is a step");
+}
+
+#[test]
+fn the_status_line_reads_the_chat_its_model_and_its_context() {
+    let (mut app, _events) = start("status");
+    press(&mut app, &[KeyCode::Char('n')]);
+    let id = app.chat.as_ref().unwrap().id.clone();
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, 23), "User / Assistant");
+    assert_eq!(fg_at(&buffer, 0, 23), P.user);
+    let connection: Map<String, Value> = json!({"model": "z-ai/glm-4.6", "context_size": 8192})
+        .as_object()
+        .unwrap()
+        .clone();
+    app.runtime
+        .update_chat_settings(
+            &id,
+            &SettingsPatch {
+                connection_provider: Some(Some(ProviderKey::Openrouter)),
+                connection_overrides: connection,
+                ..SettingsPatch::default()
+            },
+        )
+        .unwrap();
+    app.runtime.rename_chat(&id, "Picnic").unwrap();
+    app.chat.as_mut().unwrap().view.name = Some("Picnic".to_owned());
+    app.refresh();
+    let status = &app.chat.as_ref().unwrap().status;
+    assert_eq!(
+        status.usage,
+        Some(ContextUsage {
+            used: None,
+            size: Some(8192)
+        })
+    );
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(
+        row(&buffer, 23),
+        "Picnic · openrouter/z-ai/glm-4.6",
+        "blank until both exist"
+    );
+    assert_eq!(fg_at(&buffer, 7, 23), P.muted);
+    assert_eq!(fg_at(&buffer, 9, 23), P.accent);
+    app.chat.as_mut().unwrap().status.usage = Some(ContextUsage {
+        used: Some(3100),
+        size: Some(8192),
+    });
+    let buffer = draw(&mut app, 80, 24);
+    let line = row(&buffer, 23);
+    assert!(
+        line.starts_with("Picnic · openrouter/z-ai/glm-4.6  "),
+        "{line:?}"
+    );
+    assert!(line.ends_with("  3.1k / 8.2k (37%)"), "{line:?}");
+    assert_eq!(line.chars().count(), 80);
+    let bar_start = line
+        .find('█')
+        .map(|at| line[..at].chars().count() as u16)
+        .unwrap();
+    assert_eq!(fg_at(&buffer, bar_start, 23), P.success);
+    let rail = line
+        .find('░')
+        .map(|at| line[..at].chars().count() as u16)
+        .unwrap();
+    assert_eq!(buffer[(rail, 23)].bg, P.selected_bg);
+    let cells = line.chars().filter(|c| "█▏▎▍▌▋▊▉░".contains(*c)).count();
+    assert_eq!(cells, 24, "the bar takes at most 24 cells");
+    let buffer = draw(&mut app, 40, 24);
+    assert_eq!(
+        row(&buffer, 23),
+        "Picnic · openrouter/z-ai/glm-4.6",
+        "the right part goes first"
+    );
+    let buffer = draw(&mut app, 24, 24);
+    assert_eq!(
+        row(&buffer, 23),
+        "Picnic",
+        "then the left's pieces from the right"
+    );
+    app.chat.as_mut().unwrap().status.usage = Some(ContextUsage {
+        used: Some(7000),
+        size: Some(8192),
+    });
+    let buffer = draw(&mut app, 80, 24);
+    let line = row(&buffer, 23);
+    let bar_start = line
+        .find('█')
+        .map(|at| line[..at].chars().count() as u16)
+        .unwrap();
+    assert_eq!(fg_at(&buffer, bar_start, 23), P.error);
+
+    let (mut app, _events) = start("status-temporary");
+    press(&mut app, &[KeyCode::Char('t')]);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, 23), "User / Assistant (temp)");
+    assert_eq!(fg_at(&buffer, 15, 23), P.user);
+    assert_eq!(
+        fg_at(&buffer, 18, 23),
+        P.text,
+        "the annotation in the line's own style"
+    );
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.chat.is_none());
+    assert_eq!(
+        row(&draw(&mut app, 80, 24), 23),
+        "",
+        "with no chat only messages"
+    );
+}
+
+#[test]
+fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise() {
+    let (mut app, _events) = start("reports");
+    draw(&mut app, 80, 24);
+    command(&mut app, "hello");
+    assert_eq!(
+        composer(&app),
+        "",
+        "the refused text goes, as send takes it"
+    );
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, 23), format!(" {NO_CHAT}"));
+    assert_eq!(fg_at(&buffer, 1, 23), P.muted);
+    press(&mut app, &[KeyCode::End]);
+    assert_eq!(
+        row(&draw(&mut app, 80, 24), 23),
+        "",
+        "until the next action"
+    );
+    command(&mut app, "/settings");
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, 23), " No chat is open.");
+    assert_eq!(fg_at(&buffer, 1, 23), P.error);
+
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('n')]);
+    type_text(&mut app, "Hello there");
+    press(&mut app, &[KeyCode::Enter]);
+    let screen = rows(&draw(&mut app, 80, 24));
+    let at = screen
+        .iter()
+        .position(|line| line == "  error: Choose a connection provider first.")
+        .unwrap_or_else(|| panic!("no failure row:\n{}", screen.join("\n")));
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(fg_at(&buffer, 2, at as u16), P.error);
+    assert_eq!(
+        row(&buffer, 23),
+        "User / Assistant",
+        "not on the status row"
+    );
+    assert_eq!(composer(&app), "Hello there");
+    command(&mut app, "/settings");
+    let buffer = draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Char('T')]);
+    let buffer_after = draw(&mut app, 80, 24);
+    let status = row(&buffer_after, 23);
+    assert!(status.starts_with("User / Assistant "), "{status:?}");
+    assert!(
+        status.ends_with("Choose a connection provider first."),
+        "{status:?}"
+    );
+    let x = status
+        .find("Choose")
+        .map(|at| status[..at].chars().count() as u16)
+        .unwrap();
+    assert_eq!(fg_at(&buffer_after, x, 23), P.error);
+    assert_eq!(row(&buffer, 23), "User / Assistant");
+    press(&mut app, &[KeyCode::Esc]);
+    let notes = &app.chat.as_ref().unwrap().notes;
+    assert_eq!(
+        notes.len(),
+        1,
+        "with a box up it went to the status row alone"
+    );
+}
+
+#[test]
+fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
+    let (mut app, _events) = start("paste");
+    to_transcript(&mut app);
+    app.read_clipboard = Box::new(|| Ok("from the tool".to_owned()));
+    ctrl(&mut app, 'v');
+    assert_eq!(composer(&app), "from the tool");
+    assert_eq!(app.focus, Focus::Composer);
+    app.read_clipboard = Box::new(|| Err("none".to_owned()));
+    ctrl(&mut app, 'v');
+    assert_eq!(app.output, [clipboard::QUERY]);
+    chord(&mut app, KeyCode::Char(']'), KeyModifiers::ALT);
+    let reply = clipboard::copy(", and the terminal");
+    let reply = reply.trim_start_matches("\x1b]").trim_end_matches('\x07');
+    for c in reply.chars() {
+        let modifiers = if c.is_uppercase() {
+            KeyModifiers::SHIFT
+        } else {
+            KeyModifiers::NONE
+        };
+        chord(&mut app, KeyCode::Char(c), modifiers);
+    }
+    ctrl(&mut app, 'g');
+    assert_eq!(composer(&app), "from the tool, and the terminal");
+    assert_eq!(clipboard::answer("52;c;"), Some(String::new()));
+    assert_eq!(clipboard::answer("51;c;aGk="), None);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    app.handle_input(Event::Paste("tea".to_owned()));
+    let Some(Modal::Prompt { editor, .. }) = &app.modal else {
+        panic!("the search prompt is open");
+    };
+    assert_eq!(editor.text(), "tea", "a prompt takes the paste");
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/keys");
+    app.handle_input(Event::Paste("lost".to_owned()));
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(
+        !composer(&app).contains("lost"),
+        "nothing lands while a box is up"
+    );
+}
+
+#[test]
+fn the_mouse_is_taken_and_released_on_the_normal_and_the_panic_path() {
+    let mut out = Vec::new();
+    terminal::enter(&mut out, false).unwrap();
+    let entered = String::from_utf8(out).unwrap();
+    assert!(entered.contains(terminal::MOUSE_ON));
+    assert!(entered.contains("\x1b[?1049h"), "the alternate screen");
+    assert!(entered.contains("\x1b[?2004h"), "the paste bracketed");
+    let mut out = Vec::new();
+    terminal::leave(&mut out, true).unwrap();
+    let left = String::from_utf8(out).unwrap();
+    assert!(left.contains(terminal::MOUSE_OFF));
+    assert!(left.contains("\x1b[?1049l"));
+    assert!(left.contains("\x1b[<1u"), "the keys given back");
+
+    let released = Arc::new(Mutex::new(Vec::new()));
+    let reported = Arc::new(Mutex::new(false));
+    let _hook = crate::PANIC_HOOK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let original = panic::take_hook();
+    panic::set_hook(terminal::release_on_panic(
+        {
+            let released = Arc::clone(&released);
+            move || terminal::leave(&mut *released.lock().unwrap(), false).unwrap()
+        },
+        {
+            let reported = Arc::clone(&reported);
+            let released = Arc::clone(&released);
+            Box::new(move |_| {
+                assert!(
+                    !released.lock().unwrap().is_empty(),
+                    "released before the report"
+                );
+                *reported.lock().unwrap() = true;
+            })
+        },
+    ));
+    let panicked = std::thread::spawn(|| panic!("the interface panicked on purpose")).join();
+    panic::set_hook(original);
+    assert!(panicked.is_err());
+    let released = String::from_utf8(released.lock().unwrap().clone()).unwrap();
+    assert!(released.contains(terminal::MOUSE_OFF));
+    assert!(*reported.lock().unwrap());
+}
+
+// The chat list, the transcript, and the generation.
+
+#[test]
 fn home_lists_the_catalog_with_the_selected_chats_details() {
-    let (mut app, _events) = app("home-list");
+    let (mut app, _events) = start("home-list");
     let runtime = Arc::clone(&app.runtime);
     let id = runtime.create_chat(None);
     runtime.rename_chat(&id, "Tea party").unwrap();
     runtime.close_chat(&id).unwrap();
     app.refresh();
-    assert_shows(&app, "Showing all 1 chat");
-    assert_shows(&app, "Tea party");
-    assert_shows(&app, "Selected chat");
-    assert_shows(&app, "Character: Assistant");
-    assert_shows(&app, "No message excerpt.");
+    assert_eq!(app.focus, Focus::Transcript);
+    assert_shows(&mut app, "Showing all 1 chat");
+    assert_shows(&mut app, "Tea party");
+    assert_shows(&mut app, "Selected chat");
+    assert_shows(&mut app, "Character: Assistant");
+    assert_shows(&mut app, "No message excerpt.");
     press(&mut app, &[KeyCode::Char('/')]);
     type_text(&mut app, "nothing like it");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "No matching chats");
-    assert_shows(&app, "Select a chat to view details.");
+    assert_shows(&mut app, "No matching chats");
+    assert_shows(&mut app, "Select a chat to view details.");
     press(&mut app, &[KeyCode::Char('/')]);
     replace(&mut app, "tea");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Showing all 1 matching chat");
+    assert_shows(&mut app, "Showing all 1 matching chat");
     press(&mut app, &[KeyCode::Char('s'), KeyCode::Char('o')]);
-    assert_shows(&app, "s Turns · o Ascending");
+    assert_shows(&mut app, "s Turns · o Ascending");
 }
 
 #[test]
 fn home_creates_opens_renames_and_deletes_chats() {
-    let (mut app, _events) = app("home-crud");
+    let (mut app, _events) = start("home-crud");
     press(&mut app, &[KeyCode::Char('n')]);
-    assert!(matches!(app.screens.last(), Some(Screen::Chat(_))));
-    assert_shows(&app, "Untitled chat · Prompt inspector: Off");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Char('q')]);
-    assert_eq!(app.screens.len(), 1);
-    assert_shows(&app, "User / Assistant");
+    assert!(app.chat.is_some());
+    assert_eq!(app.focus, Focus::Composer);
+    assert_shows(&mut app, "No messages yet.");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.chat.is_none());
+    assert_eq!(app.focus, Focus::Transcript);
+    assert_shows(&mut app, "User / Assistant");
     press(&mut app, &[KeyCode::Char('r')]);
     type_text(&mut app, "Picnic");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), None);
-    assert_shows(&app, "Picnic");
+    assert_eq!(failure(&mut app), None);
+    assert_shows(&mut app, "Picnic");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Picnic · Prompt inspector: Off");
-    press(
-        &mut app,
-        &[KeyCode::Esc, KeyCode::Char('q'), KeyCode::Char('d')],
-    );
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('q'), KeyCode::Char('d')]);
     assert!(matches!(app.modal, Some(Modal::Confirm { .. })));
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_shows(&app, "Picnic");
+    assert_shows(&mut app, "Picnic");
     press(&mut app, &[KeyCode::Char('d'), KeyCode::Char('y')]);
-    assert_shows(&app, "No chats");
+    assert_shows(&mut app, "No chats");
     press(&mut app, &[KeyCode::Char('r')]);
     assert!(app.modal.is_none());
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.quit, "the chat list's q quits");
 }
 
 #[test]
 fn temporary_chat_is_discarded_when_closed() {
-    let (mut app, _events) = app("temporary");
+    let (mut app, _events) = start("temporary");
     press(&mut app, &[KeyCode::Char('t')]);
-    assert_shows(&app, "Temporary chat · Prompt inspector: Off");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Char('n')]);
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "User / Assistant (temp)");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('n')]);
     assert!(app.modal.is_none(), "a temporary chat is not renamed");
     press(&mut app, &[KeyCode::Char('q')]);
-    assert_shows(&app, "No chats");
+    assert_shows(&mut app, "No chats");
 }
 
 #[test]
 fn transcript_shows_turns_and_swipes_through_alternates() {
-    let (mut app, _events) = app("transcript-swipe");
+    let (mut app, _events) = start("transcript-swipe");
     let id = chat_with_greetings(&mut app);
-    assert!(matches!(app.screens.last(), Some(Screen::Chat(_))));
     assert_eq!(transcript(&app), ["Hi."]);
-    assert_shows(&app, "#1 Aria");
-    assert_shows(&app, "  Hi.");
-    assert_shows(&app, "‹ 1/2 ›");
-    assert_shows(&app, "x Delete swipe");
+    assert_shows(&mut app, "#1 Aria");
+    assert_shows(&mut app, "  Hi.");
+    assert_shows(&mut app, "‹ 1/2 ›");
+    assert_shows(&mut app, "x Delete swipe");
     press(&mut app, &[KeyCode::Right]);
-    assert_shows(&app, "  Hello.");
-    assert_shows(&app, "‹ 2/2 ›");
-    let swiped = &app.chat().unwrap().view.turns[0];
+    assert_shows(&mut app, "  Hello.");
+    assert_shows(&mut app, "‹ 2/2 ›");
+    let swiped = &app.chat.as_ref().unwrap().view.turns[0];
     assert_eq!(swiped, &app.runtime.turn_view(&id, &swiped.id).unwrap());
     press(&mut app, &[KeyCode::Right]);
-    assert_eq!(error(&app), Some("Choose a connection provider first."));
-    press(&mut app, &[KeyCode::Left]);
-    assert_shows(&app, "‹ 1/2 ›");
-    press(&mut app, &[KeyCode::Char('x'), KeyCode::Char('y')]);
-    assert_shows(&app, "  Hello.");
-    assert_hides(&app, "‹ 1/2 ›");
-    assert_hides(&app, "Delete swipe");
     assert_eq!(
-        app.chat().unwrap().view.turns,
+        failure(&mut app).as_deref(),
+        Some("Choose a connection provider first.")
+    );
+    press(&mut app, &[KeyCode::Left]);
+    assert_shows(&mut app, "‹ 1/2 ›");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('x'), KeyCode::Char('y')]);
+    assert_shows(&mut app, "  Hello.");
+    assert_hides(&mut app, "‹ 1/2 ›");
+    assert_hides(&mut app, "Delete swipe");
+    assert_eq!(
+        app.chat.as_ref().unwrap().view.turns,
         app.runtime.chat_view(&id).unwrap().turns
     );
 }
 
 #[test]
 fn composer_sends_or_reports_why_it_cannot() {
-    let (mut app, _events) = app("composer");
+    let (mut app, _events) = start("composer");
     press(&mut app, &[KeyCode::Char('n')]);
     type_text(&mut app, "Hello there");
-    assert_shows(&app, "Hello there");
+    assert_shows(&mut app, "❯ Hello there");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), Some("Choose a connection provider first."));
-    assert_shows(&app, "Choose a connection provider first.");
-    assert_eq!(app.chat().unwrap().composer.text(), "Hello there");
-    assert_shows(&app, "No messages yet.");
+    assert_shows(&mut app, "error: Choose a connection provider first.");
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Choose a connection provider first.")
+    );
+    assert_eq!(composer(&app), "Hello there");
+    assert_shows(&mut app, "No messages yet.");
 }
 
 #[test]
 fn transcript_edits_toggles_moves_and_deletes_turns() {
-    let (mut app, _events) = app("transcript-turns");
+    let (mut app, _events) = start("transcript-turns");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     add_user_turn(&app, &id, "second");
     app.perform(Action::OpenChat(id.clone()));
     assert_eq!(transcript(&app), ["first", "second"]);
-    press(&mut app, &[KeyCode::Tab, KeyCode::Home]);
-    assert_eq!(app.chat().unwrap().focus, Focus::Transcript);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Home]);
+    assert_eq!(app.focus, Focus::Transcript);
     press(&mut app, &[KeyCode::Char('e')]);
     type_text(&mut app, " edited");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "  first edited");
-    assert_shows(&app, "*");
+    assert_shows(&mut app, "  first edited");
+    assert_shows(&mut app, "*");
     press(&mut app, &[KeyCode::Char('t')]);
-    assert_shows(&app, "· Disabled");
-    let toggled = &app.chat().unwrap().view.turns[0];
+    assert_shows(&mut app, "· Disabled");
+    let toggled = &app.chat.as_ref().unwrap().view.turns[0];
     assert!(!toggled.enabled);
     assert_eq!(toggled, &app.runtime.turn_view(&id, &toggled.id).unwrap());
     press(&mut app, &[KeyCode::Char('t')]);
-    assert_hides(&app, "· Disabled");
+    assert_hides(&mut app, "· Disabled");
     press(&mut app, &[KeyCode::Char('J')]);
     let view = app.runtime.chat_view(&id).unwrap();
     let contents: Vec<_> = (view.turns.iter())
@@ -396,30 +1503,43 @@ fn transcript_edits_toggles_moves_and_deletes_turns() {
         .collect();
     assert_eq!(contents, ["second", "first edited"]);
     assert_eq!(transcript(&app), contents);
-    assert_eq!(app.chat().unwrap().view.turns, view.turns);
-    assert_eq!(app.chat().unwrap().cursor, 1);
+    assert_eq!(app.chat.as_ref().unwrap().view.turns, view.turns);
+    assert_eq!(app.chat.as_ref().unwrap().cursor, 1);
     press(&mut app, &[KeyCode::Char('n')]);
     replace(&mut app, "Tea  time");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Tea time · Prompt inspector: Off");
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
     press(&mut app, &[KeyCode::Char('d'), KeyCode::Char('y')]);
-    assert_hides(&app, "first edited");
+    assert_hides(&mut app, "first edited");
     assert_eq!(transcript(&app), ["second"]);
     press(&mut app, &[KeyCode::Char('v'), KeyCode::Char(' ')]);
-    assert_shows(&app, "1 selected.");
-    assert_shows(&app, "Enter Delete 1 message");
+    assert_shows(&mut app, "1 selected.");
+    assert_shows(&mut app, "Enter Delete 1 message");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "No messages yet.");
-    assert!(app.chat().unwrap().selection.is_none());
+    assert_shows(&mut app, "No messages yet.");
+    assert!(app.chat.as_ref().unwrap().selection.is_none());
+    press(&mut app, &[KeyCode::Char('v'), KeyCode::Esc]);
+    assert!(
+        app.chat.as_ref().unwrap().selection.is_none(),
+        "esc stops selecting"
+    );
 }
 
 #[test]
 fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
-    let (mut app, events) = app("streaming");
+    let (mut app, events) = start("streaming");
     press(&mut app, &[KeyCode::Char('n')]);
-    let chat_id = app.chat().unwrap().id.clone();
+    let chat_id = app.chat.as_ref().unwrap().id.clone();
     app.live = Some(Live::new(chat_id.clone(), Generate::Send(String::new())));
-    assert_shows(&app, "Esc Stop generation");
+    app.live.as_mut().unwrap().started = app.now();
+    advance(1900);
+    let buffer = draw(&mut app, 80, 24);
+    let layout = app.layout;
+    assert_eq!(layout.activity, 2);
+    assert_eq!(row(&buffer, layout.transcript), "");
+    assert_eq!(row(&buffer, layout.transcript + 1), "⠴ Generating… 1s");
+    assert_eq!(fg_at(&buffer, 0, layout.transcript + 1), P.accent);
+    assert_eq!(fg_at(&buffer, 2, layout.transcript + 1), P.muted);
     for content in ["Once upon", " a time"] {
         events
             .send(StreamEvent::Delta {
@@ -434,12 +1554,10 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
             .unwrap();
     }
     app.drain_events();
-    assert_shows(&app, "#1 Assistant");
-    assert_shows(&app, "  Once upon a time");
+    assert_shows(&mut app, "#1 Assistant");
+    assert_shows(&mut app, "  Once upon a time");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(error(&app), Some("Chat is not streaming."));
-    assert!(app.live.as_ref().unwrap().stopping);
-    assert_shows(&app, "Stopping generation");
+    assert_eq!(failure(&mut app).as_deref(), Some("Chat is not streaming."));
     events
         .send(StreamEvent::Failed {
             chat_id: chat_id.clone(),
@@ -448,22 +1566,23 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
         .unwrap();
     app.drain_events();
     assert!(app.live.is_none());
-    assert_eq!(error(&app), Some("API key is required."));
-    assert_hides(&app, "Once upon a time");
+    assert_eq!(failure(&mut app).as_deref(), Some("API key is required."));
+    assert_hides(&mut app, "Once upon a time");
+    assert_hides(&mut app, "Generating");
     app.live = Some(Live::new(chat_id.clone(), Generate::Send(String::new())));
     app.handle_event(StreamEvent::Discarded {
         chat_id: chat_id.clone(),
         turn: None,
     });
     assert!(app.live.is_none());
-    assert_shows(&app, "No messages yet.");
+    assert_shows(&mut app, "No messages yet.");
 }
 
 #[test]
 fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
-    let (mut app, events) = app("send-events");
+    let (mut app, events) = start("send-events");
     press(&mut app, &[KeyCode::Char('n')]);
-    let id = app.chat().unwrap().id.clone();
+    let id = app.chat.as_ref().unwrap().id.clone();
     app.live = Some(Live::new(id.clone(), Generate::Send("Hi.".to_owned())));
     let sent = add_user_turn(&app, &id, "Hi.");
     events
@@ -476,8 +1595,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     assert_eq!(transcript(&app), ["Hi."]);
     add_user_turn(&app, &id, "Unseen.");
     app.refresh();
-    press(&mut app, &[KeyCode::Char('p'), KeyCode::Char('p')]);
-    assert_hides(&app, "Unseen.");
+    assert_hides(&mut app, "Unseen.");
     let mut reply = add_model_turn(&app, &id, "", "");
     let mut start = reply.clone();
     start.index = 1;
@@ -488,8 +1606,8 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     for content in ["Once upon", " a time."] {
         app.handle_event(delta(&id, &reply.id, content));
     }
-    assert_shows(&app, "#2 Assistant");
-    assert_shows(&app, "  Once upon a time.");
+    assert_shows(&mut app, "#2 Assistant");
+    assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
     reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
     app.handle_event(StreamEvent::Finished {
@@ -498,36 +1616,36 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     });
     assert!(app.live.is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
-    assert_eq!(app.chat().unwrap().view.turns[1].index, 1);
-    assert_hides(&app, "Unseen.");
+    assert_eq!(app.chat.as_ref().unwrap().view.turns[1].index, 1);
+    assert_hides(&mut app, "Unseen.");
 }
 
 #[test]
 fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
-    let (mut app, _events) = app("swipe-events");
+    let (mut app, _events) = start("swipe-events");
     let id = chat_with_greetings(&mut app);
-    let greetings = app.chat().unwrap().view.turns[0].clone();
+    let greetings = app.chat.as_ref().unwrap().view.turns[0].clone();
     let mut preview = greetings.clone();
     preview.message_count = 3;
     preview.active_message = Some(2);
     preview.message.as_mut().unwrap().content = String::new();
     app.live = Some(Live::new(id.clone(), Generate::Swipe(greetings.id.clone())));
-    assert_shows(&app, "‹ 3/3 ›");
+    assert_shows(&mut app, "‹ 3/3 ›");
     app.handle_event(StreamEvent::Start {
         chat_id: id.clone(),
         turn: preview.clone(),
     });
     app.handle_event(delta(&id, &greetings.id, "Howdy."));
-    assert_shows(&app, "  Howdy.");
-    assert_shows(&app, "‹ 3/3 ›");
+    assert_shows(&mut app, "  Howdy.");
+    assert_shows(&mut app, "‹ 3/3 ›");
     assert_eq!(transcript(&app), ["Hi."]);
     app.handle_event(StreamEvent::Discarded {
         chat_id: id.clone(),
         turn: Some(greetings.clone()),
     });
     assert!(app.live.is_none());
-    assert_shows(&app, "‹ 1/2 ›");
-    assert_hides(&app, "Howdy.");
+    assert_shows(&mut app, "‹ 1/2 ›");
+    assert_hides(&mut app, "Howdy.");
     app.live = Some(Live::new(id.clone(), Generate::Swipe(greetings.id.clone())));
     app.handle_event(StreamEvent::Start {
         chat_id: id.clone(),
@@ -542,12 +1660,12 @@ fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
     });
     assert!(app.live.is_none());
     assert_eq!(transcript(&app), ["Howdy."]);
-    assert_shows(&app, "‹ 3/3 ›");
+    assert_shows(&mut app, "‹ 3/3 ›");
 }
 
 #[test]
 fn a_continue_appends_its_deltas_to_the_shown_message() {
-    let (mut app, _events) = app("continue-events");
+    let (mut app, _events) = start("continue-events");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "Go on.");
     let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
@@ -569,83 +1687,93 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
         transcript(&app),
         ["Go on.", "It was late. The dawn lingered."]
     );
-    let model = app.chat().unwrap().view.turns[1].message.clone().unwrap();
+    let model = app.chat.as_ref().unwrap().view.turns[1]
+        .message
+        .clone()
+        .unwrap();
     assert_eq!(model.model.unwrap().content_duration, 0.5);
-    assert_shows(&app, "  It was late. The dawn lingered.");
+    assert_shows(&mut app, "  It was late. The dawn lingered.");
     let shown = app.runtime.turn_view(&id, &continued.id).unwrap();
     assert_eq!(shown.message.unwrap().content, "  It was late.  ");
 }
 
 #[test]
 fn editing_reasoning_patches_the_turn_from_the_operations_return() {
-    let (mut app, _events) = app("edit-reasoning");
+    let (mut app, _events) = start("edit-reasoning");
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "Answer.", "Hmm.");
     app.perform(Action::OpenChat(id.clone()));
-    press(&mut app, &[KeyCode::Tab, KeyCode::Char('R')]);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('R')]);
     replace(&mut app, "Thought it through.");
     press(&mut app, &[KeyCode::Enter, KeyCode::Char('z')]);
-    assert_eq!(error(&app), None);
-    assert_shows(&app, "    Thought it through.");
-    let turn = &app.chat().unwrap().view.turns[0];
+    assert_eq!(failure(&mut app), None);
+    assert_shows(&mut app, "    Thought it through.");
+    let turn = &app.chat.as_ref().unwrap().view.turns[0];
     assert_eq!(turn, &app.runtime.turn_view(&id, &turn.id).unwrap());
 }
 
+// The settings and the library, in their boxes.
+
 #[test]
 fn settings_set_reset_and_save_values_through_the_patch() {
-    let (mut app, _events) = app("settings");
-    press(
-        &mut app,
-        &[KeyCode::Char('n'), KeyCode::Tab, KeyCode::Char('s')],
-    );
-    assert_shows(&app, "Connection");
-    assert_shows(&app, "No unsaved changes.");
-    assert_shows(&app, "Provider: No provider selected");
+    let (mut app, _events) = start("settings");
+    press(&mut app, &[KeyCode::Char('n')]);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('s')]);
+    assert!(matches!(app.boxes.last(), Some(Surface::Settings(_))));
+    assert_shows(&mut app, "settings — esc: close");
+    assert_shows(&mut app, "Connection");
+    assert_shows(&mut app, "No unsaved changes.");
+    assert_shows(&mut app, "Provider: No provider selected");
     select_row(&mut app, "Preset", 0);
     press(&mut app, &[KeyCode::Enter]);
     type_text(&mut app, "Local");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), None);
-    assert_shows(&app, "Preset: Local");
-    assert_shows(&app, "Provider: KoboldCPP");
-    assert_shows(&app, "Protocol: Text Completions");
-    assert_shows(&app, "Port: 5002");
-    assert_shows(&app, "min 1 · max 65535 · step 1");
+    assert_eq!(failure(&mut app), None);
+    assert_shows(&mut app, "Preset: Local");
+    assert_shows(&mut app, "Provider: KoboldCPP");
+    assert_shows(&mut app, "Protocol: Text Completions");
+    assert_shows(&mut app, "Port: 5002");
+    assert_shows(&mut app, "min 1 · max 65535 · step 1");
     select_row(&mut app, "Port", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "5003");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "* Port: 5003");
-    assert_shows(&app, "Inherits: 5002");
-    assert_shows(&app, "1 unsaved change.");
+    assert_shows(&mut app, "* Port: 5003");
+    assert_shows(&mut app, "Inherits: 5002");
+    assert_shows(&mut app, "1 unsaved change.");
     press(&mut app, &[KeyCode::Char('u')]);
-    assert_shows(&app, "No unsaved changes.");
+    assert_shows(&mut app, "No unsaved changes.");
     press(&mut app, &[KeyCode::Tab]);
-    assert_shows(&app, "Preset (Text Completions)");
+    assert_shows(&mut app, "Preset (Text Completions)");
     select_row(&mut app, "Temperature", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "abc");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "\"abc\" is not a number.");
+    assert_shows(&mut app, "\"abc\" is not a number.");
     replace(&mut app, "9");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
-        error(&app),
+        failure(&mut app).as_deref(),
         Some("Temperature must be between 0.0 and 2.0.")
     );
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "0.7");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "* Temperature: 0.7");
-    assert_shows(&app, "Default: 1.0");
+    assert_shows(&mut app, "* Temperature: 0.7");
+    assert_shows(&mut app, "Default: 1.0");
     press(&mut app, &[KeyCode::Char('s')]);
-    assert_eq!(error(&app), Some("No preset is selected."));
+    assert_eq!(failure(&mut app).as_deref(), Some("No preset is selected."));
     press(&mut app, &[KeyCode::Char('a')]);
     replace(&mut app, "Warm");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(app.status, Some(Status::Info("Saved as Warm.".to_owned())));
-    assert_shows(&app, "Preset: Warm");
-    assert_shows(&app, "  Temperature: 0.7");
+    assert_eq!(
+        app.notice,
+        Some(Report::Notice("Saved as Warm.".to_owned()))
+    );
+    assert_shows(&mut app, "Preset: Warm");
+    assert_shows(&mut app, "  Temperature: 0.7");
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "1.2");
     press(&mut app, &[KeyCode::Enter]);
@@ -658,10 +1786,13 @@ fn settings_set_reset_and_save_values_through_the_patch() {
         app.modal,
         Some(Modal::Switch { savable: true, .. })
     ));
-    assert_shows(&app, "Switching to None will discard the current changes");
+    assert_shows(
+        &mut app,
+        "Switching to None will discard the current changes",
+    );
     press(&mut app, &[KeyCode::Char('s')]);
-    assert_shows(&app, "Preset: None");
-    assert_shows(&app, "No unsaved changes.");
+    assert_shows(&mut app, "Preset: None");
+    assert_shows(&mut app, "No unsaved changes.");
     let config = app.runtime.config();
     let warm = &config.sampler_presets.text_completions[0];
     assert_eq!(
@@ -673,108 +1804,100 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     press(&mut app, &[KeyCode::Char('r')]);
     replace(&mut app, "Warmer");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Preset: Warmer");
+    assert_shows(&mut app, "Preset: Warmer");
     press(&mut app, &[KeyCode::Char('x'), KeyCode::Char('y')]);
-    assert_shows(&app, "Preset: None");
-    assert_shows(&app, "No saved presets.");
+    assert_shows(&mut app, "Preset: None");
+    assert_shows(&mut app, "No saved presets.");
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.boxes.is_empty());
 }
 
 #[test]
 fn settings_select_participants_and_override_their_descriptions() {
-    let (mut app, _events) = app("participants");
+    let (mut app, _events) = start("participants");
     chat_with_greetings(&mut app);
-    press(&mut app, &[KeyCode::Char('s')]);
-    let Screen::Settings(settings) = app.screens.last_mut().unwrap() else {
-        panic!("the settings are open");
-    };
-    settings.tab = Tab::Participants;
+    command(&mut app, "/settings");
+    settings(&mut app).tab = Tab::Participants;
     app.refresh();
-    assert_shows(&app, "Preset: Aria");
+    assert_shows(&mut app, "Preset: Aria");
     select_row(&mut app, "Description", 1);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "Her, today.");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "* Description: Her, today.");
-    assert_shows(&app, "Preset: Her.");
+    assert_shows(&mut app, "* Description: Her, today.");
+    assert_shows(&mut app, "Preset: Her.");
     press(&mut app, &[KeyCode::Char('x')]);
-    assert_shows(&app, "Delete Aria?");
-    assert_shows(&app, "Chats using this character will switch to Assistant.");
+    assert_shows(&mut app, "Delete Aria?");
+    assert_shows(
+        &mut app,
+        "Chats using this character will switch to Assistant.",
+    );
     press(&mut app, &[KeyCode::Esc]);
     select_row(&mut app, "Preset", 0);
     press(&mut app, &[KeyCode::Char('x')]);
-    assert_eq!(error(&app), Some("Cannot delete the default persona."));
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Cannot delete the default persona.")
+    );
 }
 
 #[test]
 fn prompt_tab_edits_the_system_prompt_and_the_template_in_the_library() {
-    let (mut app, _events) = app("prompt");
-    press(
-        &mut app,
-        &[
-            KeyCode::Char('n'),
-            KeyCode::Tab,
-            KeyCode::Char('s'),
-            KeyCode::Tab,
-        ],
-    );
-    assert_shows(&app, "Context template");
-    assert_hides(&app, "Instruct template");
+    let (mut app, _events) = start("prompt");
+    press(&mut app, &[KeyCode::Char('n')]);
+    command(&mut app, "/settings");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_shows(&mut app, "Context template");
+    assert_hides(&mut app, "Instruct template");
     select_row(&mut app, "System prompt", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "Be terse.");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "* System prompt: Be terse.");
-    assert_shows(&app, "1 unsaved change.");
+    assert_shows(&mut app, "* System prompt: Be terse.");
+    assert_shows(&mut app, "1 unsaved change.");
     press(&mut app, &[KeyCode::Char('u')]);
-    assert_hides(&app, "Be terse.");
+    assert_hides(&mut app, "Be terse.");
     select_row(&mut app, "Trim spaces", 0);
     let before = app.runtime.config().context_templates.clone();
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), None);
+    assert_eq!(failure(&mut app), None);
     assert_ne!(app.runtime.config().context_templates, before);
 }
 
 #[test]
 fn library_creates_edits_renames_and_deletes_items() {
-    let (mut app, _events) = app("library");
+    let (mut app, _events) = start("library");
     press(&mut app, &[KeyCode::Char('L')]);
-    assert_shows(&app, "Connection presets");
-    assert_shows(&app, "Local");
-    let Screen::Library(library) = app.screens.last_mut().unwrap() else {
-        panic!("the library is open");
-    };
-    library.kind = 6;
+    assert_shows(&mut app, "library — esc: close");
+    assert_shows(&mut app, "Connection presets");
+    assert_shows(&mut app, "Local");
+    library(&mut app).kind = 6;
     app.refresh();
-    assert_shows(&app, "Personas");
+    assert_shows(&mut app, "Personas");
     press(&mut app, &[KeyCode::Char('n')]);
     type_text(&mut app, "Bob");
     press(&mut app, &[KeyCode::Enter]);
-    let Screen::Library(library) = app.screens.last().unwrap() else {
-        panic!("the library is open");
-    };
-    assert_eq!(library.name().map(String::as_str), Some("Bob"));
+    assert_eq!(library(&mut app).name().map(String::as_str), Some("Bob"));
     press(&mut app, &[KeyCode::Right, KeyCode::Right]);
     select_row(&mut app, "Description", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "A builder.");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Description: A builder.");
+    assert_shows(&mut app, "Description: A builder.");
     press(&mut app, &[KeyCode::Char('r')]);
     replace(&mut app, "Robert");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Robert");
+    assert_shows(&mut app, "Robert");
     press(&mut app, &[KeyCode::Char('x')]);
-    assert_shows(&app, "Delete this item?");
+    assert_shows(&mut app, "Delete this item?");
     press(&mut app, &[KeyCode::Char('y')]);
     assert!(
         !app.runtime
             .config()
-            .item_names(ashyo::config::Kind::Persona)
+            .item_names(Kind::Persona)
             .contains(&"Robert".to_owned())
     );
-    let Screen::Library(library) = app.screens.last_mut().unwrap() else {
-        panic!("the library is open");
-    };
+    let library = library(&mut app);
     assert_eq!(library.pane, Pane::Fields);
     library.kind = 7;
     library.pane = Pane::Items;
@@ -782,9 +1905,15 @@ fn library_creates_edits_renames_and_deletes_items() {
     press(&mut app, &[KeyCode::Char('i')]);
     type_text(&mut app, "/nonexistent/card.png");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(error(&app).unwrap().starts_with("/nonexistent/card.png: "));
+    assert!(
+        failure(&mut app)
+            .unwrap()
+            .starts_with("/nonexistent/card.png: ")
+    );
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(app.screens.len(), 1);
+    assert!(app.boxes.is_empty());
+    command(&mut app, "/library");
+    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))));
 }
 
 /// The providers a model-provider listing returns, as `Runtime::list_model_providers` decodes
@@ -808,50 +1937,46 @@ fn listed_providers() -> Vec<ModelProvider> {
 /// network.
 fn pick_model_provider(app: &mut App, providers: Vec<ModelProvider>) {
     let m = key(KeyCode::Char('m'));
-    let command = match app.screens.last_mut().unwrap() {
-        Screen::Settings(settings) => settings.handle_key(m),
-        Screen::Library(library) => library.handle_key(m),
+    let command = match app.boxes.last_mut().unwrap() {
+        Surface::Settings(settings) => settings.handle_key(m),
+        Surface::Library(library) => library.handle_key(m),
         _ => panic!("no rows"),
     };
     let Command::Do(Action::PickModelProvider(field)) = command else {
         panic!("m does not pick a model provider");
     };
-    app.modal = Some(model_provider_picker(field, providers).unwrap());
+    app.modal = Some(super::app::model_provider_picker(field, providers).unwrap());
 }
 
-/// Clear the prompt's two lines of text, its cursor at the end.
-fn clear_two_lines(app: &mut App) {
-    let clear_line = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
-    app.handle_key(clear_line);
+/// Clear the prompt's text.
+fn clear_prompt(app: &mut App) {
+    ctrl(app, 'a');
     press(app, &[KeyCode::Backspace]);
-    app.handle_key(clear_line);
 }
 
 #[test]
 fn the_model_provider_picker_appends_a_provider_in_the_settings() {
-    let (mut app, _events) = app("model-provider-picker-settings");
-    press(
-        &mut app,
-        &[KeyCode::Char('n'), KeyCode::Tab, KeyCode::Char('s')],
-    );
+    let (mut app, _events) = start("model-provider-picker-settings");
+    press(&mut app, &[KeyCode::Char('n')]);
+    command(&mut app, "/settings");
     select_row(&mut app, "Provider", 0);
     press(&mut app, &[KeyCode::Enter]);
     type_text(&mut app, "OpenRouter");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "  Model providers: Any provider");
-    assert_shows(&app, "m Add provider · Enter edits one per line");
+    assert_shows(&mut app, "  Model providers: Any provider");
+    assert_shows(&mut app, "m Add provider · Enter edits one per line");
     select_row(&mut app, "Model providers", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "chutes");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "* Model providers: chutes");
+    assert_shows(&mut app, "* Model providers: chutes");
     pick_model_provider(&mut app, listed_providers());
-    assert_shows(&app, "AtlasCloud · atlas-cloud");
-    assert_hides(&app, "Chutes · chutes");
+    assert_shows(&mut app, "AtlasCloud · atlas-cloud");
+    assert_hides(&mut app, "Chutes · chutes");
     type_text(&mut app, "name");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), None);
-    let id = app.chat().unwrap().id.clone();
+    assert_eq!(failure(&mut app), None);
+    let id = app.chat.as_ref().unwrap().id.clone();
     let listed = |app: &App| {
         let config = app.runtime.config();
         app.runtime
@@ -863,25 +1988,25 @@ fn the_model_provider_picker_appends_a_provider_in_the_settings() {
             .unwrap()
     };
     assert_eq!(listed(&app), json!(["chutes", "nameless"]));
-    assert_shows(&app, "* Model providers: chutes");
-    assert_shows(&app, "    nameless");
+    assert_shows(&mut app, "* Model providers: chutes");
+    assert_shows(&mut app, "    nameless");
     press(&mut app, &[KeyCode::Enter]);
-    clear_two_lines(&mut app);
+    clear_prompt(&mut app);
     type_text(&mut app, "nameless");
-    app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+    ctrl(&mut app, 'j');
     type_text(&mut app, "chutes");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(listed(&app), json!(["nameless", "chutes"]));
     press(&mut app, &[KeyCode::Enter]);
-    clear_two_lines(&mut app);
+    clear_prompt(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(listed(&app), json!([]));
-    assert_shows(&app, "  Model providers: Any provider");
+    assert_shows(&mut app, "  Model providers: Any provider");
 }
 
 #[test]
 fn the_model_provider_picker_appends_a_provider_in_the_library() {
-    let (mut app, _events) = app("model-provider-picker-library");
+    let (mut app, _events) = start("model-provider-picker-library");
     let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
     app.runtime
         .save_library_object(
@@ -896,11 +2021,11 @@ fn the_model_provider_picker_appends_a_provider_in_the_library() {
         &[KeyCode::Char('L'), KeyCode::Right, KeyCode::Down],
     );
     press(&mut app, &[KeyCode::Right]);
-    assert_shows(&app, "Model providers: Any provider");
+    assert_shows(&mut app, "Model providers: Any provider");
     select_row(&mut app, "Model providers", 0);
     pick_model_provider(&mut app, listed_providers());
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_eq!(error(&app), None);
+    assert_eq!(failure(&mut app), None);
     let listed = |app: &App| {
         let config = app.runtime.config();
         let preset = (config.connection_presets.iter())
@@ -909,7 +2034,7 @@ fn the_model_provider_picker_appends_a_provider_in_the_library() {
         preset.model_providers.clone()
     };
     assert_eq!(listed(&app), ["chutes"]);
-    assert_shows(&app, "Model providers: chutes");
+    assert_shows(&mut app, "Model providers: chutes");
     pick_model_provider(&mut app, listed_providers());
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(listed(&app), ["chutes", "atlas-cloud"]);
@@ -918,7 +2043,7 @@ fn the_model_provider_picker_appends_a_provider_in_the_library() {
         Control::ModelProviderPicker,
         json!(["atlas-cloud", "chutes", "nameless"]),
     );
-    let Err(message) = model_provider_picker(field, listed_providers()) else {
+    let Err(message) = super::app::model_provider_picker(field, listed_providers()) else {
         panic!("a full list offers a provider to add");
     };
     assert_eq!(message, "Nothing left to add.");
@@ -926,16 +2051,18 @@ fn the_model_provider_picker_appends_a_provider_in_the_library() {
 
 #[test]
 fn inspector_shows_the_prompt_until_it_is_sent_or_canceled() {
-    let (mut app, _events) = app("inspector");
-    press(
-        &mut app,
-        &[KeyCode::Char('n'), KeyCode::Tab, KeyCode::Char('p')],
-    );
-    assert_shows(&app, "Prompt inspector: On");
-    press(&mut app, &[KeyCode::Tab]);
+    let (mut app, _events) = start("inspector");
+    press(&mut app, &[KeyCode::Char('n')]);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('p')]);
+    assert!(app.chat.as_ref().unwrap().inspector);
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     type_text(&mut app, "Hi");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), Some("Choose a connection provider first."));
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Choose a connection provider first.")
+    );
     let inspection = json!({
         "provider": "koboldcpp",
         "protocol": "text_completions",
@@ -945,26 +2072,32 @@ fn inspector_shows_the_prompt_until_it_is_sent_or_canceled() {
     });
     let inspector =
         Inspector::new(&inspection.to_string(), Generate::Send("Hi".to_owned())).unwrap();
-    app.screens.push(Screen::Inspector(inspector));
-    assert_shows(&app, "Prompt inspector: Text Completions");
-    assert_shows(&app, "KoboldCPP · tiny");
-    assert_shows(&app, "<|user|>Hi<|assistant|>");
+    app.boxes.push(Surface::Inspector(inspector));
+    assert_shows(&mut app, "prompt inspector — enter: send, esc: close");
+    assert_shows(&mut app, "Prompt inspector: Text Completions");
+    assert_shows(&mut app, "KoboldCPP · tiny");
+    assert_shows(&mut app, "<|user|>Hi<|assistant|>");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(error(&app), Some("Choose a connection provider first."));
-    assert!(matches!(app.screens.last(), Some(Screen::Inspector(_))));
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Choose a connection provider first.")
+    );
+    assert!(matches!(app.boxes.last(), Some(Surface::Inspector(_))));
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(app.screens.last(), Some(Screen::Chat(_))));
+    assert!(app.boxes.is_empty());
 }
 
 #[test]
 fn itemization_reads_back_a_message_or_says_none_was_recorded() {
-    let (mut app, _events) = app("itemization");
+    let (mut app, _events) = start("itemization");
     chat_with_greetings(&mut app);
+    to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('i')]);
-    assert_shows(&app, "Prompt itemization");
-    assert_shows(&app, "Not recorded");
-    assert_shows(&app, "Nothing to show for this message.");
+    assert_shows(&mut app, "Prompt itemization");
+    assert_shows(&mut app, "Not recorded");
+    assert_shows(&mut app, "Nothing to show for this message.");
     press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
     let itemization = json!({
         "status": "recorded",
         "status_label": "Recorded",
@@ -998,30 +2131,34 @@ fn itemization_reads_back_a_message_or_says_none_was_recorded() {
         ]
     });
     let itemization = Itemization::new(&itemization.to_string()).unwrap();
-    app.screens.push(Screen::Itemization(itemization));
-    assert_shows(&app, "Request: Send");
-    assert_shows(&app, "Chat history (3): 1,000 tokens (83%)");
-    assert_shows(&app, "  Persona description: 200");
-    assert_shows(&app, "Total tokens in prompt: 1,200");
-    assert_shows(&app, "Remaining: 2,800");
-    assert_shows(&app, "Used: 1,200 tokens (30%)");
-    assert_shows(&app, "Evicted messages (2): 1,500 tokens");
-    assert_shows(&app, "  Evicted oldest-first to fit the context budget.");
+    app.boxes.push(Surface::Itemization(itemization));
+    assert_shows(&mut app, "Request: Send");
+    assert_shows(&mut app, "Chat history (3): 1,000 tokens (83%)");
+    assert_shows(&mut app, "  Persona description: 200");
+    assert_shows(&mut app, "Total tokens in prompt: 1,200");
+    assert_shows(&mut app, "Remaining: 2,800");
+    assert_shows(&mut app, "Used: 1,200 tokens (30%)");
+    assert_shows(&mut app, "Evicted messages (2): 1,500 tokens");
+    assert_shows(
+        &mut app,
+        "  Evicted oldest-first to fit the context budget.",
+    );
     press(&mut app, &[KeyCode::Tab]);
-    assert_shows(&app, "▸ Chat Message Hello there · 4 tokens");
+    assert_shows(&mut app, "▸ Chat Message Hello there · 4 tokens");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&app, "Chat history · Eviction: On overflow");
+    assert_shows(&mut app, "Chat history · Eviction: On overflow");
     press(&mut app, &[KeyCode::Tab]);
-    assert_shows(&app, "the prompt");
+    assert_shows(&mut app, "the prompt");
 }
 
 #[test]
 fn quitting_closes_the_open_chat() {
-    let (mut app, _events) = app("quit");
+    let (mut app, _events) = start("quit");
     press(&mut app, &[KeyCode::Char('n')]);
     let runtime = Arc::clone(&app.runtime);
-    let id = app.chat().unwrap().id.clone();
-    app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    let id = app.chat.as_ref().unwrap().id.clone();
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
     assert!(app.quit);
     drop(app);
     assert!(runtime.catalog().contains_key(&id));
@@ -1030,15 +2167,68 @@ fn quitting_closes_the_open_chat() {
 
 #[test]
 fn shutdown_returns_a_failure_to_close_the_chat_for_main_to_report() {
-    let (mut app, _events) = app("shutdown-failure");
+    let (mut app, _events) = start("shutdown-failure");
     press(&mut app, &[KeyCode::Char('n')]);
-    let id = app.chat().unwrap().id.clone();
+    let id = app.chat.as_ref().unwrap().id.clone();
     let chats =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/shutdown-failure/chats");
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
     assert!(message.contains(&id), "{message}");
-    assert!(app.chat().is_none());
+    assert!(app.chat.is_none());
     assert_eq!(app.shutdown(), Ok(()));
+}
+
+#[test]
+fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
+    let (mut app, _events) = start("activity-click");
+    let id = chat_with_turns(&mut app, 30);
+    app.live = Some(Live::new(id, Generate::Send(String::new())));
+    draw(&mut app, 80, 24);
+    let layout = app.layout;
+    assert_eq!(layout.activity, 2);
+    for y in [layout.transcript, layout.transcript + 1] {
+        app.focus = Focus::Composer;
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, y);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 20, y);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 20, y);
+        assert_eq!(app.focus, Focus::Transcript);
+        assert!(!app.selection.on && app.selected_text().is_none());
+    }
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 4, 0);
+    mouse(
+        &mut app,
+        MouseEventKind::Drag(MouseButton::Left),
+        10,
+        layout.transcript + 1,
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::Up(MouseButton::Left),
+        10,
+        layout.transcript + 1,
+    );
+    let (_, head) = app.selection_bounds();
+    let last = app.transcript.offset + usize::from(layout.transcript) - 1;
+    assert!(
+        head.0 <= last,
+        "the drag stays on the transcript's drawn rows"
+    );
+}
+
+#[test]
+fn esc_on_the_chat_list_closes_nothing_and_q_quits() {
+    let (mut app, _events) = start("home-esc");
+    assert_eq!(app.focus, Focus::Transcript);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(!app.quit);
+    press(&mut app, &[KeyCode::Char('n')]);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.chat.is_none());
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(!app.quit, "after a close too");
+    press(&mut app, &[KeyCode::Char('q')]);
+    assert!(app.quit);
 }

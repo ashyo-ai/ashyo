@@ -19,6 +19,16 @@ pub struct ChatView {
     pub turns: Vec<TurnView>,
 }
 
+/// How much of its context a chat's prompts use, as a frontend's meter reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ContextUsage {
+    /// The total tokens of the last prompt built for the chat this session, as its itemization
+    /// totals them; none before one was.
+    pub used: Option<i64>,
+    /// The connection's context size, through the chat's overrides; none when it has none.
+    pub size: Option<i64>,
+}
+
 /// A turn as a frontend shows it: its place, and its active message.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TurnView {

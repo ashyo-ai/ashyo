@@ -682,6 +682,7 @@ impl<'a> Adapter<'a> {
             message.reasoning_duration,
         );
         let runtime = self.runtime;
+        let total = generated.is_ok().then(|| runtime.prompt_total(&snapshot));
         let mut shared = runtime.lock();
         let event = generated
             .and_then(|()| {
@@ -714,6 +715,12 @@ impl<'a> Adapter<'a> {
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.active_request = None;
             chat.streaming = false;
+            if matches!(
+                event,
+                StreamEvent::Finished { .. } | StreamEvent::Stopped { .. }
+            ) {
+                chat.prompt_total = total;
+            }
         }
         shared.publish(event);
     }

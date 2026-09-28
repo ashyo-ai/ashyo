@@ -8,6 +8,8 @@ use ratatui::style::{Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
+use super::theme::P;
+
 /// Where an edited value goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
@@ -199,7 +201,7 @@ impl Row {
         };
         let marker = if self.overridden { "* " } else { "  " };
         let value_style = if self.overridden {
-            Style::new().yellow()
+            Style::new().fg(P.warning)
         } else {
             Style::new()
         };
@@ -210,7 +212,7 @@ impl Row {
         ])];
         lines.extend(first.map(|line| Line::from(format!("    {line}")).style(value_style)));
         if let Some(note) = &self.note {
-            lines.push(Line::from(format!("    {note}")).dim());
+            lines.push(Line::from(format!("    {note}")).fg(P.muted));
         }
         lines
     }

@@ -760,6 +760,47 @@ fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
     assert_eq!(itemize(&runtime, &id, &message.id)["status"], "unavailable");
 }
 
+#[test]
+fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
+    let runtime = runtime("context-usage");
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_tokens(&["Hi."]);
+    let id = runtime.create_chat(None);
+    let usage = runtime.context_usage(&id).unwrap();
+    assert_eq!((usage.used, usage.size), (None, None));
+    let id = koboldcpp_chat(&runtime, port);
+    let usage = runtime.context_usage(&id).unwrap();
+    assert_eq!((usage.used, usage.size), (None, Some(8192)));
+    send(&runtime, &id, "Hello there.");
+    let first = tail_model_message(&runtime, &id);
+    let total = |message: &str| itemize(&runtime, &id, message)["overview"]["total"].as_i64();
+    let usage = runtime.context_usage(&id).unwrap();
+    assert_eq!((usage.used, usage.size), (total(&first.id), Some(8192)));
+    send(&runtime, &id, "And again, at more length than before.");
+    let second = tail_model_message(&runtime, &id);
+    assert!(total(&second.id) > total(&first.id));
+    let before = runtime.context_usage(&id).unwrap();
+    assert_eq!(before.used, total(&second.id));
+    runtime.close_chat(&id).unwrap();
+    assert!(runtime.context_usage(&id).is_err());
+    runtime.open_chat(&id).unwrap();
+    assert!(chat(&runtime, &id).prompt_snapshots.is_empty());
+    assert_eq!(
+        runtime.context_usage(&id).unwrap(),
+        before,
+        "a reopened chat reads its last prompt back from its records"
+    );
+    let store = Store::new(&root("context-usage").join("data").join("chats").join(&id));
+    for message in [&first.id, &second.id] {
+        fs::write(store.record_file(message), "not a record").unwrap();
+    }
+    assert_eq!(
+        runtime.context_usage(&id).unwrap(),
+        before,
+        "the total is held from the load, the records not read again"
+    );
+}
+
 // Reasoning.
 
 #[test]

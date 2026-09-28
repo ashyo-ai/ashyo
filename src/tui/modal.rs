@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph, Wrap}
 use serde_json::Value;
 
 use super::app::{Action, Modal, Submit};
+use super::theme::P;
 
 /// What `text` submitted by `submit` asks for; a value its field refuses is an error.
 fn submitted(submit: Submit, text: String) -> Result<Action, String> {
@@ -97,7 +98,7 @@ pub fn handle_key(modal: Modal, key: KeyEvent) -> (Option<Modal>, Option<Action>
                 KeyCode::Up => cursor = cursor.saturating_sub(1),
                 KeyCode::Down => cursor = (cursor + 1).min(count.saturating_sub(1)),
                 _ => {
-                    if filter.handle_key(key) {
+                    if filter.handle_key(key).is_some() {
                         cursor = 0;
                     }
                 }
@@ -164,7 +165,7 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
             let secret = matches!(submit, Submit::Field(field) if field.control == Control::Secret);
             let mut text = editor.view(secret);
             if let Some(error) = error {
-                text.lines.push(Line::from(error.as_str()).red());
+                text.lines.push(Line::from(error.as_str()).fg(P.error));
             }
             let block = Block::bordered()
                 .title(title.as_str())
@@ -180,7 +181,7 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
         Modal::Confirm { text, detail, .. } => {
             let mut lines = vec![Line::from(text.as_str()).bold()];
             lines.extend(detail.iter().map(|detail| Line::from(detail.as_str())));
-            lines.push(Line::from("y Yes · n No").dim());
+            lines.push(Line::from("y Yes · n No").fg(P.muted));
             let area = centered(frame, area, width, lines.len() as u16 + 2);
             frame.render_widget(
                 Paragraph::new(Text::from(lines))
@@ -207,7 +208,7 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
             let [filter_area, list_area] =
                 Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
             frame.render_widget(
-                Paragraph::new(filter.view(false)).style(Style::new().dim()),
+                Paragraph::new(filter.view(false)).style(Style::new().fg(P.muted)),
                 filter_area,
             );
             let items: Vec<ListItem> = shown
@@ -239,9 +240,12 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
             };
             let area = centered(frame, area, width, 6);
             frame.render_widget(
-                Paragraph::new(Text::from(vec![Line::from(text), Line::from(keys).dim()]))
-                    .block(Block::bordered().title("Unsaved changes"))
-                    .wrap(Wrap { trim: false }),
+                Paragraph::new(Text::from(vec![
+                    Line::from(text),
+                    Line::from(keys).fg(P.muted),
+                ]))
+                .block(Block::bordered().title("Unsaved changes"))
+                .wrap(Wrap { trim: false }),
                 area,
             );
         }

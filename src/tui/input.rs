@@ -1,0 +1,764 @@
+
+use std::time::Duration;
+
+use crossterm::event::{
+    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Rect;
+
+use super::app::{Action, App, Capture, Command, Drag, Focus, Modal, Report, Selection, Surface};
+use super::clipboard;
+use super::commands::{KEYS, LIBRARY, QUIT, SETTINGS};
+use super::completion::Dock;
+use super::editor::EditKind;
+use super::format::char_width;
+use super::frame::box_areas;
+use super::scroll::{WHEEL_STEP, moved};
+
+/// The window a second Ctrl-C quits in, and a second Esc clears the composer in.
+const PAIR_WINDOW: Duration = Duration::from_millis(500);
+
+/// What a plain send with no chat open is refused with.
+pub const NO_CHAT: &str = "no chat is open; press ctrl+s to pick a chat";
+
+fn control(key: &KeyEvent, c: char) -> bool {
+    key.code == KeyCode::Char(c)
+        && key.modifiers.contains(KeyModifiers::CONTROL)
+        && !key.modifiers.contains(KeyModifiers::ALT)
+}
+
+fn plain(key: &KeyEvent, code: KeyCode) -> bool {
+    key.code == code && key.modifiers.is_empty()
+}
+
+/// The byte of `text` drawn at `column`: the start of the character covering it, or the end.
+fn byte_at(text: &str, column: usize) -> usize {
+    let mut taken = 0;
+    for (at, c) in text.char_indices() {
+        taken += char_width(c);
+        if taken > column {
+            return at;
+        }
+    }
+    text.len()
+}
+
+/// The byte of `text` ending the character drawn at `column`, or the end.
+fn byte_after(text: &str, column: usize) -> usize {
+    let mut taken = 0;
+    for (at, c) in text.char_indices() {
+        if taken >= column {
+            return at;
+        }
+        taken += char_width(c);
+    }
+    text.len()
+}
+
+/// Where a word delete before the cursor stops in `before`, the cursor's line up to it, when the
+/// word there begins with a slash: at the slash starting its last segment, so a press takes back
+/// one segment, and just after a slash that slash too.
+fn slash_segment(before: &str) -> Option<usize> {
+    let end = before.trim_end().len();
+    let start = before[..end]
+        .rfind(char::is_whitespace)
+        .map_or(0, |i| i + 1);
+    let word = &before[start..end];
+    if !word.starts_with('/') {
+        return None;
+    }
+    let word = word.strip_suffix('/').unwrap_or(word);
+    Some(start + word.rfind('/').map_or(0, |i| i + 1))
+}
+
+impl App {
+    /// Take `event` from the terminal.
+    pub fn handle_input(&mut self, event: Event) {
+        match event {
+            Event::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
+            Event::Mouse(mouse) => self.handle_mouse(mouse),
+            Event::Paste(text) if !self.too_small() => {
+                self.notice = None;
+                self.paste(&text);
+            }
+            _ => {}
+        }
+    }
+
+    /// Take `key`: the terminal's answer to a paste first, then, unless the terminal is too
+    /// small, the modal, the quit prompt, a selection, the box, the dock, the global chords, and
+    /// the focused region, the first that takes it.
+    pub fn handle_key(&mut self, key: KeyEvent) {
+        if self.capture_key(&key) || self.too_small() {
+            return;
+        }
+        self.notice = None;
+        if let Some(modal) = self.modal.take() {
+            let (modal, action) = super::modal::handle_key(modal, key);
+            self.modal = modal;
+            if let Some(action) = action {
+                self.perform(action);
+            }
+            return;
+        }
+        if self.quit_prompt.is_some() {
+            return self.quit_prompt_key(key);
+        }
+        if self.selection_key(&key) {
+            return;
+        }
+        if !self.boxes.is_empty() {
+            return self.box_key(key);
+        }
+        if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
+            return;
+        }
+        if control(&key, 'c') {
+            return self.quit_key();
+        }
+        if control(&key, 'v') {
+            return self.paste_key();
+        }
+        let chord = key.modifiers == KeyModifiers::CONTROL;
+        match key.code {
+            KeyCode::Up if chord => return self.step_focus(-1),
+            KeyCode::Down if chord => return self.step_focus(1),
+            KeyCode::Esc if key.modifiers.is_empty() => return self.escape(),
+            KeyCode::PageUp | KeyCode::PageDown if key.modifiers.is_empty() => {
+                return self.page(key);
+            }
+            _ => {}
+        }
+        match self.focus {
+            Focus::Transcript => self.transcript_key(key),
+            Focus::Prompt => {}
+            Focus::Composer => self.composer_key(key),
+        }
+    }
+
+    /// A key of the terminal's answer to a Ctrl-V the clipboard tool could not serve: its
+    /// escape arrives as keys, `Alt-]` opening it and `Ctrl-G` or `Alt-\` closing it.
+    fn capture_key(&mut self, key: &KeyEvent) -> bool {
+        let alt = key.modifiers.contains(KeyModifiers::ALT);
+        match self.capture.take() {
+            Some(Capture::Asked) if alt && key.code == KeyCode::Char(']') => {
+                self.capture = Some(Capture::Arriving(String::new()));
+                true
+            }
+            Some(Capture::Arriving(reply))
+                if control(key, 'g') || (alt && key.code == KeyCode::Char('\\')) =>
+            {
+                if let Some(text) = clipboard::answer(&reply) {
+                    self.paste(&text);
+                }
+                true
+            }
+            Some(Capture::Arriving(mut reply)) => match key.code {
+                KeyCode::Char(c) if !alt && !key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    reply.push(c);
+                    self.capture = Some(Capture::Arriving(reply));
+                    true
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    /// The quit prompt owns every key while it is docked: `y` quits, `n` and Esc keep the
+    /// generation running.
+    fn quit_prompt_key(&mut self, key: KeyEvent) {
+        match key.code {
+            KeyCode::Char('y') if key.modifiers.is_empty() => self.quit = true,
+            KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
+                if let Some(back) = self.quit_prompt.take() {
+                    self.set_focus(back);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a selection stands: on the transcript, or in the composer.
+    pub fn has_selection(&self) -> bool {
+        self.selection.on || self.composer.editor.selection().is_some()
+    }
+
+    /// The selected text: the transcript's as it was said rather than as it wrapped, else the
+    /// composer's.
+    pub fn selected_text(&self) -> Option<String> {
+        if self.selection.on {
+            return Some(self.transcript_text());
+        }
+        self.composer.editor.selected_text().map(str::to_owned)
+    }
+
+    /// The transcript's text between the selection's ends: each text the rows show sliced from
+    /// the first selected cell to the last, the texts joined by a blank line.
+    fn transcript_text(&self) -> String {
+        let (start, end) = self.selection_bounds();
+        let rows = &self.transcript.rows;
+        let mut slices: Vec<(usize, usize, usize)> = Vec::new();
+        for (index, row) in rows.rows.iter().enumerate().take(end.0 + 1).skip(start.0) {
+            let Some(source) = &row.source else {
+                continue;
+            };
+            let text = &rows.texts[source.text][source.range.clone()];
+            let from = if index == start.0 {
+                byte_at(text, start.1.saturating_sub(source.indent))
+            } else {
+                0
+            };
+            let to = if index == end.0 {
+                byte_after(text, (end.1 + 1).saturating_sub(source.indent))
+            } else {
+                text.len()
+            };
+            let (from, to) = (source.range.start + from, source.range.start + to.max(from));
+            match slices.last_mut() {
+                Some((text, _, last)) if *text == source.text => *last = to,
+                _ => slices.push((source.text, from, to)),
+            }
+        }
+        slices
+            .iter()
+            .map(|&(text, from, to)| &rows.texts[text][from..to])
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// Take the selection down.
+    fn clear_selection(&mut self) {
+        self.selection = Selection::default();
+        self.composer.editor.clear_selection();
+    }
+
+    /// Copy the selection through the terminal, and take it down.
+    fn copy(&mut self) {
+        if let Some(text) = self.selected_text() {
+            self.output.push(clipboard::copy(&text));
+        }
+        self.clear_selection();
+    }
+
+    /// A key a selection answers first: Ctrl-C and Ctrl-Shift-C copy it, Ctrl-X cuts the
+    /// composer's with the composer focused, and Esc takes it down.
+    fn selection_key(&mut self, key: &KeyEvent) -> bool {
+        if !self.has_selection() {
+            return false;
+        }
+        if control(key, 'c') || control(key, 'C') {
+            self.copy();
+            return true;
+        }
+        if control(key, 'x') && self.focus == Focus::Composer {
+            if let Some(text) = self.composer.editor.selected_text().map(str::to_owned) {
+                self.output.push(clipboard::copy(&text));
+                self.composer.edit(EditKind::Other, |editor| {
+                    editor.delete_selection();
+                });
+                self.selection = Selection::default();
+                self.derive_dock();
+                return true;
+            }
+            return false;
+        }
+        if plain(key, KeyCode::Esc) {
+            self.clear_selection();
+            return true;
+        }
+        false
+    }
+
+    /// A key for the top box, which owns every key.
+    fn box_key(&mut self, key: KeyEvent) {
+        let visible = usize::from(box_areas(self.frame_area()).2.height);
+        let command = match self.boxes.last_mut() {
+            Some(Surface::Keys(offset)) => match key.code {
+                KeyCode::Esc => Command::Back,
+                KeyCode::Up => {
+                    *offset = offset.saturating_sub(1);
+                    Command::None
+                }
+                KeyCode::Down => {
+                    *offset += 1;
+                    Command::None
+                }
+                KeyCode::PageUp => {
+                    *offset = offset.saturating_sub(visible.max(1));
+                    Command::None
+                }
+                KeyCode::PageDown => {
+                    *offset += visible.max(1);
+                    Command::None
+                }
+                _ => Command::None,
+            },
+            Some(Surface::Settings(settings)) => settings.handle_key(key),
+            Some(Surface::Library(library)) => library.handle_key(key),
+            Some(Surface::Inspector(inspector)) => inspector.handle_key(key),
+            Some(Surface::Itemization(itemization)) => itemization.handle_key(key),
+            None => Command::None,
+        };
+        self.run(command);
+    }
+
+    /// The screen's area.
+    fn frame_area(&self) -> Rect {
+        Rect::new(0, 0, self.size.0, self.size.1)
+    }
+
+    /// A key the dock answers ahead of the composer: the arrows move, the page keys scroll, Tab
+    /// takes the highlighted command, Enter takes it and sends, and Esc closes the dock.
+    fn dock_key(&mut self, key: &KeyEvent) -> bool {
+        let visible = usize::from(self.layout.dock).max(1);
+        let Some(dock) = &mut self.dock else {
+            return false;
+        };
+        if !key.modifiers.is_empty() {
+            return false;
+        }
+        match key.code {
+            KeyCode::Up => dock.step(-1, visible),
+            KeyCode::Down => dock.step(1, visible),
+            KeyCode::PageUp => dock.scroll(-(visible as isize), visible),
+            KeyCode::PageDown => dock.scroll(visible as isize, visible),
+            KeyCode::Tab => {
+                let text = dock.accepted();
+                self.composer.edit(EditKind::Other, |editor| {
+                    let end = text.len();
+                    editor.set(text, end);
+                });
+                self.derive_dock();
+            }
+            KeyCode::Enter => {
+                let text = dock.accepted();
+                self.composer.edit(EditKind::Other, |editor| {
+                    let end = text.len();
+                    editor.set(text, end);
+                });
+                self.dock = None;
+                self.submit();
+            }
+            KeyCode::Esc => self.dock = None,
+            _ => return false,
+        }
+        true
+    }
+
+    /// The dock the composer's text calls for after an edit, opened only where there is room.
+    fn derive_dock(&mut self) {
+        let open = self.dock.is_some();
+        self.dock = Dock::derive(self.composer.text());
+        if !open && self.dock_room() == 0 {
+            self.dock = None;
+        }
+    }
+
+    /// Ctrl-C: a first press arms the pair, and a second within its window quits.
+    fn quit_key(&mut self) {
+        let now = self.now();
+        match self.quit_armed.take() {
+            Some(armed) if now.saturating_duration_since(armed) <= PAIR_WINDOW => {
+                self.request_quit();
+            }
+            _ => self.quit_armed = Some(now),
+        }
+    }
+
+    /// Quit, or while a generation runs, dock the prompt asking first.
+    fn request_quit(&mut self) {
+        if self.live.is_none() {
+            self.quit = true;
+            return;
+        }
+        if self.quit_prompt.is_none() {
+            self.quit_prompt = Some(self.focus);
+            self.prompt_offset = 0;
+            self.set_focus(Focus::Prompt);
+        }
+    }
+
+    /// Ctrl-V: the clipboard tool's text into the composer, else ask the terminal for it.
+    fn paste_key(&mut self) {
+        match (self.read_clipboard)() {
+            Ok(text) => self.paste(&text),
+            Err(_) => {
+                self.output.push(clipboard::QUERY.to_owned());
+                self.capture = Some(Capture::Asked);
+            }
+        }
+    }
+
+    /// Put `text` where typing goes: a prompt's editor while one is up, else the composer, in
+    /// place of its selection, the composer focused. Nothing lands while a box is up.
+    pub fn paste(&mut self, text: &str) {
+        if text.is_empty() || !self.boxes.is_empty() {
+            return;
+        }
+        if let Some(Modal::Prompt { editor, .. }) = &mut self.modal {
+            editor.insert_str(text);
+            return;
+        }
+        if self.modal.is_some() || self.quit_prompt.is_some() {
+            return;
+        }
+        self.set_focus(Focus::Composer);
+        self.composer
+            .edit(EditKind::Other, |editor| editor.insert_str(text));
+        self.derive_dock();
+    }
+
+    /// Move the focus a region up or down, stopping at either end; the docked prompt is a region
+    /// only while it is docked.
+    fn step_focus(&mut self, delta: isize) {
+        let mut order = vec![Focus::Transcript];
+        if self.quit_prompt.is_some() {
+            order.push(Focus::Prompt);
+        }
+        order.push(Focus::Composer);
+        let at = order
+            .iter()
+            .position(|&focus| focus == self.focus)
+            .unwrap_or(order.len() - 1);
+        let to = at.saturating_add_signed(delta).min(order.len() - 1);
+        self.set_focus(order[to]);
+    }
+
+    pub fn set_focus(&mut self, focus: Focus) {
+        self.focus = focus;
+    }
+
+    /// Esc, with nothing ahead of it to close: the transcript's selecting mode, then stopping the
+    /// generation; with nothing to stop, two presses within the window clear the composer.
+    fn escape(&mut self) {
+        if self.focus == Focus::Transcript
+            && let Some(chat) = &mut self.chat
+            && chat.selection.is_some()
+        {
+            let command = chat.selection_key(KeyEvent::from(KeyCode::Esc));
+            return self.run(command);
+        }
+        if self.live.is_some() {
+            return self.perform(Action::Stop);
+        }
+        let now = self.now();
+        match self.esc_armed.take() {
+            Some(armed) if now.saturating_duration_since(armed) <= PAIR_WINDOW => {
+                if !self.composer.text().is_empty() {
+                    self.dock = None;
+                    self.composer.edit(EditKind::Other, |editor| {
+                        editor.take();
+                    });
+                }
+            }
+            _ => self.esc_armed = Some(now),
+        }
+    }
+
+    /// PageUp or PageDown: the docked prompt focused scrolls it, the composer focused scrolls it
+    /// once it holds more than it shows, and anything else the transcript, or pages the chat list.
+    fn page(&mut self, key: KeyEvent) {
+        let up = key.code == KeyCode::PageUp;
+        let rows = |visible: u16| {
+            let rows = visible.max(1) as isize;
+            if up { -rows } else { rows }
+        };
+        match self.focus {
+            Focus::Prompt => self.scroll_prompt(rows(self.layout.prompt_content)),
+            Focus::Composer if self.composer_overflows() => {
+                self.scroll_composer(rows(self.layout.body));
+            }
+            _ if self.chat.is_none() => {
+                let command = self.home.handle_key(key);
+                self.run(command);
+            }
+            _ => self.scroll_transcript(rows(self.layout.transcript)),
+        }
+    }
+
+    fn scroll_transcript(&mut self, rows: isize) {
+        let visible = usize::from(self.layout.transcript);
+        let total = self.transcript.rows.rows.len();
+        let view = &mut self.transcript;
+        view.offset = moved(view.offset, rows, visible, total);
+        view.pinned = view.offset >= total.saturating_sub(visible);
+    }
+
+    fn scroll_prompt(&mut self, rows: isize) {
+        let visible = usize::from(self.layout.prompt_content);
+        let total = self.prompt_lines().len();
+        self.prompt_offset = moved(self.prompt_offset, rows, visible, total);
+    }
+
+    fn composer_overflows(&self) -> bool {
+        self.composer.editor.rows(self.text_width()) > usize::from(self.layout.body)
+    }
+
+    /// Scroll the composer's window by `rows`, the cursor moved to the window's first row going
+    /// up and its last going down; nothing when the window cannot move.
+    fn scroll_composer(&mut self, rows: isize) {
+        let width = self.text_width();
+        let visible = usize::from(self.layout.body);
+        let total = self.composer.editor.rows(width);
+        let offset = self.composer_offset;
+        let target = moved(offset, rows, visible, total);
+        if target == offset {
+            return;
+        }
+        let row = if rows > 0 {
+            target + visible - 1
+        } else {
+            target
+        };
+        let (_, column) = self
+            .composer
+            .editor
+            .place(width, self.composer.editor.cursor());
+        let at = self
+            .composer
+            .editor
+            .position(width, row.min(total - 1), column);
+        let text = self.composer.text().to_owned();
+        self.composer.editor.set(text, at);
+        self.composer_offset = target;
+    }
+
+    /// A key with the transcript focused: the chat's, or the chat list's while no chat is open.
+    fn transcript_key(&mut self, key: KeyEvent) {
+        let live = self.live.is_some();
+        let command = match &mut self.chat {
+            Some(chat) => {
+                let cursor = chat.cursor;
+                let command = if chat.selection.is_some() {
+                    chat.selection_key(key)
+                } else {
+                    chat.transcript_key(key, live)
+                };
+                if chat.cursor != cursor {
+                    self.transcript.follow = true;
+                }
+                command
+            }
+            None => self.home.handle_key(key),
+        };
+        self.run(command);
+    }
+
+    /// A key with the composer focused: Enter sends, Ctrl-U and Ctrl-R undo and redo, the chat
+    /// answers the arrows on an empty composer, a word delete in a command stops at its slash,
+    /// and every other key edits.
+    fn composer_key(&mut self, key: KeyEvent) {
+        if plain(&key, KeyCode::Enter) {
+            return self.submit();
+        }
+        if control(&key, 'u') || control(&key, 'r') {
+            if key.code == KeyCode::Char('u') {
+                self.composer.undo();
+            } else {
+                self.composer.redo();
+            }
+            return self.derive_dock();
+        }
+        let live = self.live.is_some();
+        if let Some(command) =
+            (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text(), live))
+        {
+            return self.run(command);
+        }
+        let word_back = key.code == KeyCode::Backspace
+            && (key.modifiers == KeyModifiers::CONTROL || key.modifiers == KeyModifiers::ALT);
+        let editor = &self.composer.editor;
+        if word_back && editor.selection().is_none() {
+            let line = editor.text()[..editor.cursor()]
+                .rfind('\n')
+                .map_or(0, |i| i + 1);
+            let cursor = editor.cursor();
+            if let Some(stop) = slash_segment(&editor.text()[line..cursor]) {
+                self.composer.edit(EditKind::Delete, |editor| {
+                    editor.begin_selection(line + stop);
+                    editor.extend_selection(cursor);
+                    editor.delete_selection();
+                });
+                return self.derive_dock();
+            }
+        }
+        let before = self.composer.text().to_owned();
+        self.composer.handle_key(key);
+        if self.composer.text() != before || self.dock.is_some() {
+            self.derive_dock();
+        }
+    }
+
+    fn submit(&mut self) {
+        self.dock = None;
+        let text = self.composer.text().trim().to_owned();
+        if text.starts_with('/') {
+            self.composer.take();
+            let name = text.split_whitespace().next().unwrap_or_default();
+            return match name {
+                KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
+                QUIT if text == QUIT => self.request_quit(),
+                SETTINGS if text == SETTINGS => self.perform(Action::OpenSettings),
+                LIBRARY if text == LIBRARY => self.perform(Action::OpenLibrary),
+                _ => self.show(Report::Notice(format!("unknown command {name}"))),
+            };
+        }
+        let live = self.live.is_some();
+        let enter = KeyEvent::from(KeyCode::Enter);
+        match (self.chat.as_ref())
+            .and_then(|chat| chat.composer_key(enter, self.composer.text(), live))
+        {
+            Some(command) => self.run(command),
+            None if !text.is_empty() => {
+                self.composer.take();
+                self.show(Report::Notice(NO_CHAT.to_owned()));
+            }
+            None => {}
+        }
+    }
+
+    /// Take a mouse event: the wheel scrolls what is under the pointer, a left click focuses the
+    /// region under it and starts a selection, a drag extends it, and the release ends it.
+    fn handle_mouse(&mut self, mouse: MouseEvent) {
+        if self.too_small() {
+            return;
+        }
+        let (x, y) = (mouse.column, mouse.row);
+        match mouse.kind {
+            MouseEventKind::ScrollUp => self.wheel(y, -WHEEL_STEP),
+            MouseEventKind::ScrollDown => self.wheel(y, WHEEL_STEP),
+            MouseEventKind::Down(MouseButton::Left) => {
+                self.notice = None;
+                self.click(x, y);
+            }
+            MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),
+            MouseEventKind::Up(MouseButton::Left) => self.release(),
+            _ => {}
+        }
+    }
+
+    /// The wheel at row `y`: a box scrolls whatever the pointer is over; else the dock, the
+    /// docked prompt, the composer, or anything else the transcript, by the region under it.
+    fn wheel(&mut self, y: u16, rows: isize) {
+        if self.modal.is_some() {
+            return;
+        }
+        if let Some(surface) = self.boxes.last_mut() {
+            match surface {
+                Surface::Keys(offset) => *offset = offset.saturating_add_signed(rows),
+                _ => {
+                    let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
+                    for _ in 0..rows.unsigned_abs() {
+                        self.box_key(KeyEvent::from(code));
+                    }
+                }
+            }
+            return;
+        }
+        let layout = self.layout;
+        if let Some(dock) = &mut self.dock
+            && (layout.dock_top()..layout.status_top()).contains(&y)
+        {
+            return dock.scroll(rows, usize::from(layout.dock));
+        }
+        if self.quit_prompt.is_some() && (layout.prompt_top()..layout.composer_top()).contains(&y) {
+            return self.scroll_prompt(rows);
+        }
+        if (layout.composer_top()..layout.dock_top()).contains(&y) {
+            return self.scroll_composer(rows);
+        }
+        if self.chat.is_none() {
+            let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
+            for _ in 0..rows.unsigned_abs() {
+                let command = self.home.handle_key(KeyEvent::from(code));
+                self.run(command);
+            }
+            return;
+        }
+        self.scroll_transcript(rows);
+    }
+
+    /// The transcript's cell under the pointer at `x`, `y`: a row of the whole transcript and a
+    /// column past its gutter.
+    fn transcript_cell(&self, x: u16, y: u16) -> (usize, usize) {
+        let total = self.transcript.rows.rows.len();
+        let row = (self.transcript.offset + usize::from(y)).min(total.saturating_sub(1));
+        (row, usize::from(x.saturating_sub(2)))
+    }
+
+    /// The composer's byte under the pointer at `x`, `y`.
+    fn composer_byte(&self, x: u16, y: u16) -> usize {
+        let top = self.layout.composer_top() + 1;
+        let row = self.composer_offset + usize::from(y.saturating_sub(top));
+        let column = usize::from(x.saturating_sub(2));
+        self.composer
+            .editor
+            .position(self.text_width(), row, column)
+    }
+
+    /// A left click at `x`, `y`: it takes any selection down and focuses the region under it,
+    /// starting a selection on the transcript's drawn rows or the composer's text; the activity
+    /// row focuses the transcript and selects nothing. Nothing while a box or the
+    /// modal is up.
+    fn click(&mut self, x: u16, y: u16) {
+        if self.modal.is_some() || !self.boxes.is_empty() {
+            return;
+        }
+        self.clear_selection();
+        self.drag = None;
+        let layout = self.layout;
+        if y < layout.prompt_top() {
+            self.set_focus(Focus::Transcript);
+            if self.chat.is_some() && y < layout.transcript {
+                let cell = self.transcript_cell(x, y);
+                self.selection = Selection {
+                    anchor: cell,
+                    head: cell,
+                    on: false,
+                };
+                self.drag = Some(Drag::Transcript);
+            }
+        } else if y < layout.composer_top() {
+            self.set_focus(Focus::Prompt);
+        } else if y < layout.status_top() {
+            self.set_focus(Focus::Composer);
+            let top = layout.composer_top() + 1;
+            if (top..top + layout.body).contains(&y) {
+                let at = self.composer_byte(x, y);
+                self.composer.editor.begin_selection(at);
+                self.drag = Some(Drag::Composer);
+            }
+        }
+    }
+
+    /// A drag to `x`, `y` with the button down: the composer's selection extends, and the
+    /// transcript's, which scrolls a row for every motion past its bottom.
+    fn drag_to(&mut self, x: u16, y: u16) {
+        match self.drag {
+            Some(Drag::Composer) => {
+                let at = self.composer_byte(x, y);
+                self.composer.editor.extend_selection(at);
+            }
+            Some(Drag::Transcript) => {
+                let bottom = self.layout.transcript;
+                let y = if y >= bottom {
+                    self.scroll_transcript(1);
+                    bottom.saturating_sub(1)
+                } else {
+                    y
+                };
+                self.selection.head = self.transcript_cell(x, y);
+            }
+            None => {}
+        }
+    }
+
+    /// The button released: a transcript selection stands if it moved off the cell it began
+    /// on, a release there being a click.
+    fn release(&mut self) {
+        if self.drag.take() == Some(Drag::Transcript) {
+            self.selection.on = self.selection.anchor != self.selection.head;
+        }
+    }
+}

@@ -12,6 +12,7 @@ use serde_json::Value;
 use super::app::{Action, Command, Generate};
 use super::field::{self, truncate};
 use super::format;
+use super::theme::P;
 
 /// `value`'s text: a string as itself, else its JSON.
 fn text(value: &Value) -> String {
@@ -204,7 +205,7 @@ impl Itemization {
         frame.render_widget(
             Paragraph::new(Text::from(vec![
                 Line::from(text(&it["status_label"])).bold(),
-                Line::from(text(&it["status_description"])).dim(),
+                Line::from(text(&it["status_description"])).fg(P.muted),
             ]))
             .wrap(Wrap { trim: false }),
             status,
@@ -235,8 +236,9 @@ impl Itemization {
 
     fn render_overview(&self, frame: &mut Frame, area: Rect) {
         let it = &self.itemization;
-        let row =
-            |label: &str, value: String| Line::from(vec![format!("{label}: ").dim(), value.into()]);
+        let row = |label: &str, value: String| {
+            Line::from(vec![format!("{label}: ").fg(P.muted), value.into()])
+        };
         let mut lines = Vec::new();
         let model = text(&it["model"]);
         let served_model = text(&it["served_model"]);
@@ -317,7 +319,7 @@ impl Itemization {
             });
         }
         if budget["over"].as_bool() == Some(true) {
-            lines.push(Line::from("Over budget").red().bold());
+            lines.push(Line::from("Over budget").fg(P.error).bold());
         }
         for rejection in it["rejected"].as_array().into_iter().flatten() {
             let label = format!(
@@ -327,7 +329,7 @@ impl Itemization {
             );
             let tokens = rejection["estimate_sum"].as_f64().unwrap_or(0.0);
             lines.push(row(&label, format!("{} tokens", thousands(tokens))));
-            lines.push(Line::from(format!("  {}", text(&rejection["policy_label"]))).dim());
+            lines.push(Line::from(format!("  {}", text(&rejection["policy_label"]))).fg(P.muted));
         }
         let [gauge_area, lines_area] =
             Layout::vertical([Constraint::Length(gauge_height), Constraint::Fill(1)]).areas(area);
@@ -335,9 +337,9 @@ impl Itemization {
             let used = budget["used"].as_f64().unwrap_or(total);
             let ratio = (used / effective).clamp(0.0, 1.0);
             let style = if budget["over"].as_bool() == Some(true) {
-                Style::new().red()
+                Style::new().fg(P.error)
             } else {
-                Style::new().green()
+                Style::new().fg(P.success)
             };
             frame.render_widget(
                 Gauge::default()
@@ -373,7 +375,7 @@ impl Itemization {
                 let toggle = if open { "▾" } else { "▸" };
                 let mut header = Line::from(vec![
                     format!("{toggle} {} ", text(&item["header"])).bold(),
-                    truncate(&content).dim(),
+                    truncate(&content).fg(P.muted),
                     format!(" · {estimate}").into(),
                 ]);
                 if index == self.cursor {
@@ -387,7 +389,7 @@ impl Itemization {
                             text(&item["origin_label"]),
                             text(&item["eviction_label"])
                         ))
-                        .dim(),
+                        .fg(P.muted),
                     );
                     lines.extend(
                         format::wrap(&content, width.saturating_sub(2))

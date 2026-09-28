@@ -146,6 +146,7 @@ impl Chat {
             streaming: false,
             active_request: None,
             prompt_snapshots: HashMap::new(),
+            prompt_total: None,
             opening: 0,
         }
     }

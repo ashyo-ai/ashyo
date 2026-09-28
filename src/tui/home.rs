@@ -10,6 +10,7 @@ use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph, Wrap};
 
 use super::app::{Action, Command, Modal, Submit};
 use super::format;
+use super::theme::P;
 
 /// How many chats a page holds.
 const PAGE_SIZE: usize = 20;
@@ -191,8 +192,8 @@ impl Home {
         };
         frame.render_widget(
             Text::from(vec![
-                Line::from(vec!["Chats ".bold(), self.summary().dim()]),
-                Line::from(format!("/ {search} · s {sort} · o {direction}")).dim(),
+                Line::from(vec!["Chats ".bold(), self.summary().fg(P.muted)]),
+                Line::from(format!("/ {search} · s {sort} · o {direction}")).fg(P.muted),
             ]),
             controls,
         );
@@ -202,7 +203,7 @@ impl Home {
             .map(|entry| {
                 ListItem::new(Text::from(vec![
                     Line::from(entry.display_name.as_str()).bold(),
-                    Line::from(entry.meta.last_message_excerpt.as_str()).dim(),
+                    Line::from(entry.meta.last_message_excerpt.as_str()).fg(P.muted),
                 ]))
             })
             .collect();
@@ -230,12 +231,13 @@ impl Home {
         } else {
             meta.persona.as_str()
         };
-        let row =
-            |label: &str, value: String| Line::from(vec![format!("{label}: ").dim(), value.into()]);
+        let row = |label: &str, value: String| {
+            Line::from(vec![format!("{label}: ").fg(P.muted), value.into()])
+        };
         Paragraph::new(Text::from(vec![
             Line::from("Selected chat").bold(),
             Line::from(entry.display_name.as_str()),
-            Line::from(excerpt).dim(),
+            Line::from(excerpt).fg(P.muted),
             Line::default(),
             row("Persona", persona.to_owned()),
             row("Character", meta.character.clone()),

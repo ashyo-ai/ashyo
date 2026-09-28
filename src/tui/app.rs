@@ -1,7 +1,8 @@
-//! The application: the runtime it drives, the screens stacked over the chat list, the modal
-//! over them, the status line, and the generation streaming; every key and stream event goes
-//! through it, and every change it asks of the runtime. A failure it shows on the status line is
-//! logged at `error` as well, except a generation's, which the runtime logged.
+//! The application: the runtime it drives, the frame it lays out (the transcript, or the chat
+//! list while no chat is open, over the composer and the status line), the boxes and the modal
+//! over it, and the generation streaming; every key, mouse event, and stream event goes through
+//! it, and every change it asks of the runtime. A failure it reports is logged at `error` as
+//! well, except a generation's, which the runtime logged.
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -13,11 +14,12 @@ use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::ModelProvider;
 use ashyo::runtime::{Direction, Runtime, StreamEvent};
 use ashyo::view::TurnView;
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use log::error;
 use serde_json::{Map, Value};
 
-use super::chat::Chat;
+use super::chat::{Chat, Note, Rows};
+use super::completion::Dock;
+use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
 use super::home::Home;
@@ -25,21 +27,31 @@ use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::settings::Settings;
 
-/// A surface of the stack.
-pub enum Screen {
-    Home(Home),
-    Chat(Chat),
+/// A box over the frame, taking every key until it closes.
+pub enum Surface {
+    /// The key help, scrolled `offset` rows.
+    Keys(usize),
     Settings(Box<Settings>),
     Library(Library),
     Inspector(Inspector),
     Itemization(Itemization),
 }
 
-/// The status line: what the last action reported.
+/// What an action reported: a failure, or a notice.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Status {
-    Info(String),
-    Error(String),
+pub enum Report {
+    Failure(String),
+    Notice(String),
+}
+
+/// The region of the frame the keys go to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The transcript, or the chat list while no chat is open.
+    Transcript,
+    /// The docked prompt.
+    Prompt,
+    Composer,
 }
 
 /// What a generation does.
@@ -68,8 +80,6 @@ pub struct Live {
     pub turn: Option<TurnView>,
     /// Whether a delta arrived.
     pub received: bool,
-    /// Whether stopping was asked.
-    pub stopping: bool,
 }
 
 impl Live {
@@ -84,7 +94,6 @@ impl Live {
             started: Instant::now(),
             turn: None,
             received: false,
-            stopping: false,
         }
     }
 }
@@ -103,7 +112,7 @@ pub enum Submit {
     ImportCard,
 }
 
-/// A modal over the screens, taking every key until it closes.
+/// A modal over everything, taking every key until it closes.
 pub enum Modal {
     /// Text to enter: `Enter` submits, `Esc` cancels.
     Prompt {
@@ -160,8 +169,8 @@ impl Modal {
 /// What a key asks of the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Report on the status line.
-    Status(Status),
+    /// Report a failure or a notice.
+    Report(Report),
     Search(String),
     OpenChat(String),
     CreateChat,
@@ -204,27 +213,96 @@ pub enum Action {
     ImportCard(String),
 }
 
-/// What a screen's key asks for.
+/// What a surface's key asks for.
 pub enum Command {
     None,
     Do(Action),
     Modal(Modal),
     /// Re-read the views.
     Refresh,
+    /// Close the box.
     Back,
     Quit,
+}
+
+/// Where the transcript's window is, and what it last drew.
+#[derive(Debug, Clone, Default)]
+pub struct Transcript {
+    /// The first row in the window.
+    pub offset: usize,
+    /// Whether the window stays on the last row as rows come.
+    pub pinned: bool,
+    /// Whether the window is to bring the selected turn into view on the next draw.
+    pub follow: bool,
+    /// The rows last drawn.
+    pub rows: Rows,
+}
+
+/// Text selected with the mouse on the transcript: from the anchor to the head, each a row of
+/// the whole transcript and a column past its gutter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Selection {
+    pub anchor: (usize, usize),
+    pub head: (usize, usize),
+    /// Whether it stands: a release that moved nothing takes it back.
+    pub on: bool,
+}
+
+/// Where a drag with the button down is selecting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drag {
+    Transcript,
+    Composer,
+}
+
+/// Where the reply to a Ctrl-V the clipboard tool could not serve is in its arrival: asked of
+/// the terminal, or its text arriving.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Capture {
+    Asked,
+    Arriving(String),
 }
 
 /// The application.
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
-    pub screens: Vec<Screen>,
+    pub home: Home,
+    pub chat: Option<Chat>,
+    pub boxes: Vec<Surface>,
     pub modal: Option<Modal>,
-    pub status: Option<Status>,
+    pub composer: Composer,
+    /// The composer's window: its first row.
+    pub composer_offset: usize,
+    pub focus: Focus,
+    pub dock: Option<Dock>,
+    pub transcript: Transcript,
+    pub selection: Selection,
+    pub drag: Option<Drag>,
+    /// The focus the quit prompt returns to, while it is docked.
+    pub quit_prompt: Option<Focus>,
+    /// The docked prompt's window: its first row.
+    pub prompt_offset: usize,
+    /// When the unpartnered Ctrl-C, and the unpartnered Esc, arrived.
+    pub quit_armed: Option<Instant>,
+    pub esc_armed: Option<Instant>,
+    /// What the status row carries until the next action.
+    pub notice: Option<Report>,
     pub live: Option<Live>,
     stream: Option<JoinHandle<()>>,
     pub quit: bool,
+    /// The time, which the tests move.
+    pub clock: Box<dyn Fn() -> Instant>,
+    /// The clipboard as its tool reads it, which the tests stand in for.
+    pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
+    pub capture: Option<Capture>,
+    /// What is to be written to the terminal: the clipboard's escapes.
+    pub output: Vec<String>,
+    /// Whether the terminal tells Shift-Enter from Enter, which the key help words.
+    pub keyboard_enhanced: bool,
+    /// The terminal's size and the rows as last laid out, which the mouse reads.
+    pub size: (u16, u16),
+    pub layout: super::frame::Layout,
 }
 
 type Outcome = Result<(), String>;
@@ -245,138 +323,120 @@ impl App {
         App {
             runtime,
             events,
-            screens: vec![Screen::Home(home)],
+            home,
+            chat: None,
+            boxes: Vec::new(),
             modal: None,
-            status: None,
+            composer: Composer::default(),
+            composer_offset: 0,
+            focus: Focus::Transcript,
+            dock: None,
+            transcript: Transcript::default(),
+            selection: Selection::default(),
+            drag: None,
+            quit_prompt: None,
+            prompt_offset: 0,
+            quit_armed: None,
+            esc_armed: None,
+            notice: None,
             live: None,
             stream: None,
             quit: false,
+            clock: Box::new(Instant::now),
+            read_clipboard: Box::new(super::clipboard::read_tool),
+            capture: None,
+            output: Vec::new(),
+            keyboard_enhanced: false,
+            size: (80, 24),
+            layout: super::frame::Layout::default(),
         }
     }
 
-    pub fn screen(&self) -> &Screen {
-        self.screens.last().expect("the chat list is never popped")
-    }
-
-    fn screen_mut(&mut self) -> &mut Screen {
-        self.screens
-            .last_mut()
-            .expect("the chat list is never popped")
-    }
-
-    /// The open chat.
-    pub fn chat(&self) -> Option<&Chat> {
-        self.screens.iter().find_map(|screen| match screen {
-            Screen::Chat(chat) => Some(chat),
-            _ => None,
-        })
-    }
-
-    fn chat_mut(&mut self) -> Option<&mut Chat> {
-        self.screens.iter_mut().find_map(|screen| match screen {
-            Screen::Chat(chat) => Some(chat),
-            _ => None,
-        })
-    }
-
     fn chat_id(&self) -> Result<String, String> {
-        self.chat()
+        self.chat
+            .as_ref()
             .map(|chat| chat.id.clone())
             .ok_or_else(|| "No chat is open.".to_owned())
     }
 
-    /// Re-read every screen's view but the transcript, which is patched instead, reporting the
-    /// first failure.
+    /// Re-read every view but the transcript, which is patched instead, reporting the first
+    /// failure.
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        let mut failure = None;
-        for screen in &mut self.screens {
-            let result = match screen {
-                Screen::Home(home) => {
-                    home.refresh(&runtime);
-                    Ok(())
-                }
-                Screen::Chat(chat) => chat.refresh(&runtime),
-                Screen::Settings(settings) => settings.refresh(&runtime),
-                Screen::Library(library) => library.refresh(&runtime),
-                Screen::Inspector(_) | Screen::Itemization(_) => Ok(()),
+        self.home.refresh(&runtime);
+        let mut failure = self
+            .chat
+            .as_mut()
+            .and_then(|chat| chat.refresh(&runtime).err());
+        for surface in &mut self.boxes {
+            let result = match surface {
+                Surface::Settings(settings) => settings.refresh(&runtime),
+                Surface::Library(library) => library.refresh(&runtime),
+                Surface::Keys(_) | Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
             };
             if let Err(message) = result {
                 failure.get_or_insert(message);
             }
         }
         if let Some(message) = failure {
-            self.show_failure(message);
+            self.fail(message);
         }
     }
 
-    /// Show `message` on the status line, and log it.
-    fn show_failure(&mut self, message: String) {
+    /// Report `message` as a failure, and log it.
+    fn fail(&mut self, message: String) {
         error!("{message}");
-        self.status = Some(Status::Error(message));
+        self.show(Report::Failure(message));
+    }
+
+    /// Show `report`: as a row of the transcript while a chat is open and no box is up, else on
+    /// the status row until the next action.
+    pub fn show(&mut self, report: Report) {
+        match &mut self.chat {
+            Some(chat) if self.boxes.is_empty() => {
+                let after = chat.view.turns.len();
+                chat.notes.push(Note { after, report });
+            }
+            _ => self.notice = Some(report),
+        }
     }
 
     /// Keep what changes on its own current: the transport status the settings show.
     pub fn tick(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        if let Screen::Settings(settings) = self.screen_mut() {
+        if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
             settings.tick(&runtime);
         }
     }
 
-    /// Handle `key`: `Ctrl+C` quits; the modal takes it, else the top screen.
-    pub fn handle_key(&mut self, key: KeyEvent) {
-        if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
-            self.quit = true;
-            return;
-        }
-        if let Some(modal) = self.modal.take() {
-            let (modal, action) = super::modal::handle_key(modal, key);
-            self.modal = modal;
-            if let Some(action) = action {
-                self.perform(action);
-            }
-            return;
-        }
-        let live = self.live.is_some();
-        let command = match self.screen_mut() {
-            Screen::Home(home) => home.handle_key(key),
-            Screen::Chat(chat) => chat.handle_key(key, live),
-            Screen::Settings(settings) => settings.handle_key(key),
-            Screen::Library(library) => library.handle_key(key),
-            Screen::Inspector(inspector) => inspector.handle_key(key),
-            Screen::Itemization(itemization) => itemization.handle_key(key),
-        };
+    /// The time now.
+    pub fn now(&self) -> Instant {
+        (self.clock)()
+    }
+
+    /// Do what `command` asks.
+    pub fn run(&mut self, command: Command) {
         match command {
             Command::None => {}
             Command::Do(action) => self.perform(action),
             Command::Modal(modal) => self.modal = Some(modal),
             Command::Refresh => self.refresh(),
-            Command::Back => self.back(),
+            Command::Back => {
+                self.boxes.pop();
+                self.refresh();
+            }
             Command::Quit => self.quit = true,
         }
     }
 
-    /// Leave the top screen for the one under it; leaving the chat closes it.
-    fn back(&mut self) {
-        if matches!(self.screen(), Screen::Chat(_)) {
-            return self.perform(Action::CloseChat);
-        }
-        if self.screens.len() > 1 {
-            self.screens.pop();
-            self.refresh();
-        }
-    }
-
     /// Do `action`, patching the transcript with what it returns, then re-read the other views; a
-    /// failure goes to the status line.
+    /// failure is reported.
     pub fn perform(&mut self, action: Action) {
-        self.status = None;
         match self.act(action) {
             Ok(()) => self.refresh(),
             Err(message) => {
                 self.refresh();
-                self.show_failure(message);
+                self.fail(message);
             }
         }
     }
@@ -384,12 +444,8 @@ impl App {
     fn act(&mut self, action: Action) -> Outcome {
         let runtime = Arc::clone(&self.runtime);
         match action {
-            Action::Status(status) => self.status = Some(status),
-            Action::Search(query) => {
-                if let Screen::Home(home) = self.screen_mut() {
-                    home.search(query);
-                }
-            }
+            Action::Report(report) => self.show(report),
+            Action::Search(query) => self.home.search(query),
             Action::OpenChat(id) => {
                 runtime.open_chat(&id).map_err(error)?;
                 self.push_chat(id)?;
@@ -397,7 +453,7 @@ impl App {
             Action::CreateChat => self.push_chat(runtime.create_chat(None))?,
             Action::CreateTemporaryChat => self.push_chat(runtime.create_temporary_chat(None))?,
             Action::RenameChat(id, name) => {
-                let open = self.chat().is_some_and(|chat| chat.id == id);
+                let open = self.chat.as_ref().is_some_and(|chat| chat.id == id);
                 if !open {
                     runtime.open_chat(&id).map_err(error)?;
                 }
@@ -406,19 +462,20 @@ impl App {
                     runtime.close_chat(&id).map_err(error)?;
                 }
                 let renamed = renamed?;
-                if let Some(chat) = self.chat_mut().filter(|chat| chat.id == id) {
+                if let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) {
                     chat.view.name = Some(renamed);
                 }
             }
             Action::DeleteChat(id) => runtime.delete_chat(&id).map_err(error)?,
             Action::CloseChat => {
                 runtime.close_chat(&self.chat_id()?).map_err(error)?;
-                self.screens.truncate(1);
+                self.chat = None;
+                self.set_focus(Focus::Transcript);
             }
             Action::Generate(generate) => {
                 self.generate(generate)?;
-                if matches!(self.screen(), Screen::Inspector(_)) {
-                    self.screens.pop();
+                if matches!(self.boxes.last(), Some(Surface::Inspector(_))) {
+                    self.boxes.pop();
                 }
             }
             Action::Inspect(generate) => {
@@ -430,14 +487,9 @@ impl App {
                 }
                 .map_err(error)?;
                 let inspector = Inspector::new(&inspection, generate)?;
-                self.screens.push(Screen::Inspector(inspector));
+                self.boxes.push(Surface::Inspector(inspector));
             }
-            Action::Stop => {
-                if let Some(live) = &mut self.live {
-                    live.stopping = true;
-                }
-                runtime.stop_streaming(&self.chat_id()?).map_err(error)?;
-            }
+            Action::Stop => runtime.stop_streaming(&self.chat_id()?).map_err(error)?,
             Action::EditMessage(message, content) => {
                 let turn = runtime
                     .edit_message(&self.chat_id()?, &message, &content)
@@ -460,7 +512,7 @@ impl App {
                 let turn = runtime
                     .unregister_turn(&self.chat_id()?, &turn)
                     .map_err(error)?;
-                if let Some(chat) = self.chat_mut() {
+                if let Some(chat) = &mut self.chat {
                     chat.remove(&turn.id);
                 }
             }
@@ -468,7 +520,7 @@ impl App {
                 let deletion = runtime
                     .delete_message(&self.chat_id()?, &message)
                     .map_err(error)?;
-                if let Some(chat) = self.chat_mut() {
+                if let Some(chat) = &mut self.chat {
                     match deletion.turn {
                         Some(turn) if !deletion.deleted => chat.put(turn),
                         _ => chat.remove(&deletion.id),
@@ -480,7 +532,7 @@ impl App {
                 let deleted = runtime
                     .unregister_turns(&self.chat_id()?, &turns)
                     .map_err(error)?;
-                if let Some(chat) = self.chat_mut() {
+                if let Some(chat) = &mut self.chat {
                     for turn in &deleted {
                         chat.remove(turn);
                     }
@@ -491,10 +543,11 @@ impl App {
                 let turn = runtime
                     .move_turn(&self.chat_id()?, &turn, index)
                     .map_err(error)?;
-                if let Some(chat) = self.chat_mut() {
+                if let Some(chat) = &mut self.chat {
                     chat.cursor = turn.index;
                     chat.put(turn);
                 }
+                self.transcript.follow = true;
             }
             Action::CycleTurn(turn, direction) => {
                 let turn = runtime
@@ -506,24 +559,24 @@ impl App {
                 let itemization = runtime
                     .read_message_itemization(&self.chat_id()?, &message)
                     .map_err(error)?;
-                self.screens
-                    .push(Screen::Itemization(Itemization::new(&itemization)?));
+                self.boxes
+                    .push(Surface::Itemization(Itemization::new(&itemization)?));
             }
             Action::OpenSettings => {
                 let settings = Settings::new(&runtime, self.chat_id()?)?;
-                self.screens.push(Screen::Settings(Box::new(settings)));
+                self.boxes.push(Surface::Settings(Box::new(settings)));
             }
             Action::Set(target, value) => self.set(target, value)?,
             Action::Reset(target) => self.reset(target)?,
             Action::Select(kind, name, discard) => {
                 let dirty = !discard
-                    && match self.screen() {
-                        Screen::Settings(settings) => settings.dirty(kind),
+                    && match self.boxes.last() {
+                        Some(Surface::Settings(settings)) => settings.dirty(kind),
                         _ => false,
                     };
                 if dirty {
-                    let savable = match self.screen() {
-                        Screen::Settings(settings) => settings.selected(kind).is_some(),
+                    let savable = match self.boxes.last() {
+                        Some(Surface::Settings(settings)) => settings.selected(kind).is_some(),
                         _ => false,
                     };
                     self.modal = Some(Modal::Switch {
@@ -541,19 +594,19 @@ impl App {
             }
             Action::SavePreset(kind) => {
                 runtime.save_preset(&self.chat_id()?, kind).map_err(error)?;
-                self.status = Some(Status::Info("Saved.".to_owned()));
+                self.show(Report::Notice("Saved.".to_owned()));
             }
             Action::SavePresetAs(kind, name) => {
                 let name = runtime
                     .save_preset_as(&self.chat_id()?, kind, &name)
                     .map_err(error)?;
-                self.status = Some(Status::Info(format!("Saved as {name}.")));
+                self.show(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
                 runtime
                     .rename_preset(kind, &name, &new_name)
                     .map_err(error)?;
-                if let Screen::Library(library) = self.screen_mut() {
+                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.follow(new_name);
                 }
             }
@@ -604,7 +657,7 @@ impl App {
             }
             Action::TestConnection => {
                 let result = runtime.test_chat_connection(&self.chat_id()?);
-                if let Screen::Settings(settings) = self.screen_mut() {
+                if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
                     settings.connected = result.is_ok();
                 }
                 result.map_err(error)?;
@@ -617,14 +670,12 @@ impl App {
                 use_sampler_defaults: true,
                 ..SettingsPatch::default()
             })?,
-            Action::OpenLibrary => {
-                self.screens.push(Screen::Library(Library::new(&runtime)));
-            }
+            Action::OpenLibrary => self.boxes.push(Surface::Library(Library::new(&runtime))),
             Action::NewItem(kind, name) => {
                 let name = runtime
                     .save_library_object(kind, None, &name, &Map::new())
                     .map_err(error)?;
-                if let Screen::Library(library) = self.screen_mut() {
+                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.follow(name);
                 }
             }
@@ -632,26 +683,30 @@ impl App {
                 let body =
                     std::fs::read(path.trim()).map_err(|e| format!("{}: {e}", path.trim()))?;
                 let name = runtime.import_character_card(&body).map_err(error)?;
-                if let Screen::Library(library) = self.screen_mut() {
+                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.follow(name.clone());
                 }
-                self.status = Some(Status::Info(format!("Imported {name}.")));
+                self.show(Report::Notice(format!("Imported {name}.")));
             }
         }
         Ok(())
     }
 
-    /// Open the screen of the open chat with `id` over the chat list.
+    /// Open the open chat with `id` in the frame, the composer focused.
     fn push_chat(&mut self, id: String) -> Outcome {
-        let chat = Chat::open(&self.runtime, id)?;
-        self.screens.truncate(1);
-        self.screens.push(Screen::Chat(chat));
+        self.chat = Some(Chat::open(&self.runtime, id)?);
+        self.transcript = Transcript {
+            pinned: true,
+            ..Transcript::default()
+        };
+        self.selection = Selection::default();
+        self.set_focus(Focus::Composer);
         Ok(())
     }
 
     /// Put `turn` in the open chat's transcript.
     fn put(&mut self, turn: TurnView) {
-        if let Some(chat) = self.chat_mut() {
+        if let Some(chat) = &mut self.chat {
             chat.put(turn);
         }
     }
@@ -709,7 +764,7 @@ impl App {
                 ..SettingsPatch::default()
             },
             Target::HiddenGroup(title) => {
-                let Screen::Settings(settings) = self.screen() else {
+                let Some(Surface::Settings(settings)) = self.boxes.last() else {
                     return Ok(());
                 };
                 let mut hidden = settings.settings.sampler_hidden_groups.clone();
@@ -779,8 +834,9 @@ impl App {
             Generate::Continue(turn) => runtime.prepare_chat_continue(&id, turn),
         }
         .map_err(error)?;
-        if let (Generate::Send(_), Some(chat)) = (&generate, self.chat_mut()) {
-            chat.composer.take();
+        if let Generate::Send(_) = &generate {
+            self.composer.take();
+            self.dock = None;
         }
         self.live = Some(Live::new(id, generate));
         let runtime = Arc::clone(&self.runtime);
@@ -799,9 +855,9 @@ impl App {
         }
     }
 
-    /// The open chat's screen, if its chat is the one with `chat_id`.
+    /// The open chat, if it is the one with `chat_id`.
     fn chat_of(&mut self, chat_id: &str) -> Option<&mut Chat> {
-        self.chat_mut().filter(|chat| chat.id == chat_id)
+        self.chat.as_mut().filter(|chat| chat.id == chat_id)
     }
 
     /// Apply `event`: a turn event patches the transcript or begins the live generation's turn,
@@ -868,7 +924,7 @@ impl App {
             }
             StreamEvent::Failed { chat_id, error } => {
                 self.finish(&chat_id);
-                self.status = Some(Status::Error(error.to_string()));
+                self.show(Report::Failure(error.to_string()));
             }
         }
     }
@@ -947,11 +1003,11 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 }
 
 impl App {
-    /// Stop the generation streaming, wait for it to end, and close the open chat, leaving the
-    /// chat list; a failure to close it is returned for `main` to report once the terminal is
-    /// restored. Nothing is left to do after.
+    /// Stop the generation streaming, wait for it to end, and close the open chat; a failure to
+    /// close it is returned for `main` to report once the terminal is restored. Nothing is left
+    /// to do after.
     pub fn shutdown(&mut self) -> Result<(), String> {
-        let Some(id) = self.chat().map(|chat| chat.id.clone()) else {
+        let Some(id) = self.chat.as_ref().map(|chat| chat.id.clone()) else {
             return Ok(());
         };
         if self.live.take().is_some() {
@@ -960,7 +1016,7 @@ impl App {
         if let Some(stream) = self.stream.take() {
             let _ = stream.join();
         }
-        self.screens.truncate(1);
+        self.chat = None;
         self.runtime.close_chat(&id).map_err(error)
     }
 }

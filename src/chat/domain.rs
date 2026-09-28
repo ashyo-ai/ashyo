@@ -42,6 +42,10 @@ pub struct Chat {
     /// The prompt snapshot of each message generated while the chat was open, by message id,
     /// held in memory only until the message leaves the chat; never saved.
     pub prompt_snapshots: HashMap<String, Snapshot>,
+    /// The total tokens of the last prompt a kept message was generated from, as its
+    /// itemization totals it: held once the prompt is built, or read back from the newest
+    /// context record when the chat loads; never saved.
+    pub prompt_total: Option<i64>,
     /// The number the runtime gave the opening that registered the chat, distinct for every
     /// registration within the process; zero until registered, and never saved.
     pub opening: u64,
@@ -118,6 +122,7 @@ impl Chat {
             streaming: false,
             active_request: None,
             prompt_snapshots: HashMap::new(),
+            prompt_total: None,
             opening: 0,
         }
     }
