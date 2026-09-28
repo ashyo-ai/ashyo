@@ -8,7 +8,9 @@ use std::env;
 use std::fmt;
 use std::fs;
 use std::io;
+use std::panic::{self, PanicHookInfo};
 use std::path::Path;
+use std::thread::{self, ThreadId};
 
 use log::{LevelFilter, Record};
 
@@ -122,9 +124,136 @@ pub fn configure(data_dir: &Path) -> Result<(), String> {
     dispatch.apply().map_err(|error| error.to_string())
 }
 
+/// Wrap the panic hook installed so far, ratatui's once the terminal is initialized: a panic on
+/// the calling thread, the main one, runs it as before; a panic on any other thread leaves the
+/// terminal alone and is logged instead, see [`on_panic`].
+pub fn install_panic_hook() {
+    let main = thread::current().id();
+    let previous = panic::take_hook();
+    panic::set_hook(Box::new(move |info| on_panic(info, main, &*previous)));
+}
+
+/// Run `previous` for a panic on the `main` thread; log any other at `error` with its thread's
+/// name, location, and message, writing nothing to the terminal.
+fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookInfo)) {
+    let thread = thread::current();
+    if thread.id() == main {
+        previous(info);
+        return;
+    }
+    let name = thread.name().unwrap_or("<unnamed>");
+    let location = info
+        .location()
+        .map_or_else(|| "an unknown location".to_owned(), ToString::to_string);
+    let message = info.payload_as_str().unwrap_or("Box<dyn Any>");
+    log::error!("Thread {name} panicked at {location}: {message}");
+}
+
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, Once};
+
+    use log::{Log, Metadata};
+
     use super::*;
+
+    /// Every entry logged in this test binary, as `<LEVEL> <message>`.
+    static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    struct Capture;
+
+    impl Log for Capture {
+        fn enabled(&self, _: &Metadata) -> bool {
+            true
+        }
+
+        fn log(&self, record: &Record) {
+            let entry = format!("{} {}", record.level(), record.args());
+            ENTRIES.lock().unwrap().push(entry);
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn capture_logs() {
+        static CAPTURE: Once = Once::new();
+        CAPTURE.call_once(|| {
+            log::set_logger(&Capture).unwrap();
+            log::set_max_level(LevelFilter::Trace);
+        });
+    }
+
+    /// Panic with `message` on a thread named `name`, under a hook that runs [`on_panic`] for it
+    /// with a previous hook recording that it ran, the main thread being the panicking one when
+    /// `main` is set, else this one; every other thread's panic goes to the hook in place.
+    /// Returns whether the previous hook ran. Probes take turns, each restoring the hook it found.
+    fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
+        static HOOK: Mutex<()> = Mutex::new(());
+        let _hook = HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous_ran = Arc::new(AtomicBool::new(false));
+        let original: Arc<dyn Fn(&PanicHookInfo) + Send + Sync> = Arc::from(panic::take_hook());
+        let this = thread::current().id();
+        panic::set_hook({
+            let previous_ran = Arc::clone(&previous_ran);
+            let original = Arc::clone(&original);
+            Box::new(move |info| {
+                if thread::current().name() == Some(name) {
+                    let main = if main { thread::current().id() } else { this };
+                    on_panic(info, main, &|_| previous_ran.store(true, Ordering::SeqCst));
+                } else {
+                    original(info);
+                }
+            })
+        });
+        let joined = thread::Builder::new()
+            .name(name.to_owned())
+            .spawn(move || panic!("{message}"))
+            .unwrap()
+            .join();
+        drop(panic::take_hook());
+        panic::set_hook(Box::new(move |info| original(info)));
+        assert!(joined.is_err());
+        previous_ran.load(Ordering::SeqCst)
+    }
+
+    fn entries_naming(text: &str) -> Vec<String> {
+        let entries = ENTRIES.lock().unwrap();
+        entries
+            .iter()
+            .filter(|e| e.contains(text))
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn a_panic_off_the_main_thread_is_logged_and_leaves_the_terminal() {
+        capture_logs();
+        assert!(!probe(
+            "probe-worker",
+            "a worker panicked on purpose",
+            false
+        ));
+        let entries = entries_naming("a worker panicked on purpose");
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        let prefix = format!("ERROR Thread probe-worker panicked at {}:", file!());
+        assert!(entries[0].starts_with(&prefix), "{entries:?}");
+        assert!(
+            entries[0].ends_with(": a worker panicked on purpose"),
+            "{entries:?}"
+        );
+    }
+
+    #[test]
+    fn a_panic_on_the_main_thread_runs_the_previous_hook_unlogged() {
+        capture_logs();
+        assert!(probe(
+            "probe-main",
+            "the main thread panicked on purpose",
+            true
+        ));
+        assert!(entries_naming("the main thread panicked on purpose").is_empty());
+    }
 
     #[test]
     fn the_level_defaults_to_info_and_takes_each_name() {

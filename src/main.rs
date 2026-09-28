@@ -1,6 +1,7 @@
 //! Ashyo's terminal interface: the runtime prepared from the XDG locations and its pass loop run
 //! on a thread of its own, the interface on the main thread; on quit, even by a panic, the open
-//! chat is closed, the terminal restored, and the runtime stopped. Log entries go where
+//! chat is closed, the terminal restored, and the runtime stopped. A panic on any other thread
+//! leaves the terminal alone and is logged, see [`logging::install_panic_hook`]. Log entries go where
 //! [`logging`] says, configured before the runtime is prepared.
 
 mod logging;
@@ -44,9 +45,13 @@ fn main() -> ExitCode {
     let events = runtime.stream_events();
     let pass_loop = {
         let runtime = Arc::clone(&runtime);
-        thread::spawn(move || runtime.run())
+        thread::Builder::new()
+            .name("pass-loop".to_owned())
+            .spawn(move || runtime.run())
+            .expect("failed to spawn the pass loop thread")
     };
     let mut terminal = ratatui::init();
+    logging::install_panic_hook();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
         let result = tui::run(&mut terminal, &mut app);

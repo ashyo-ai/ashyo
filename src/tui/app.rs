@@ -737,7 +737,11 @@ impl App {
         }
         self.live = Some(Live::new(id, generate));
         let runtime = Arc::clone(&self.runtime);
-        self.stream = Some(thread::spawn(move || runtime.stream(generation)));
+        let stream = thread::Builder::new()
+            .name("stream".to_owned())
+            .spawn(move || runtime.stream(generation))
+            .expect("failed to spawn the stream thread");
+        self.stream = Some(stream);
         Ok(())
     }
 
