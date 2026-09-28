@@ -15,6 +15,7 @@ use super::{Config, Error, Result, VERSION, builtin};
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
+    "ui",
     "backend",
     "connection_presets",
     "sampler_globals",
@@ -147,6 +148,7 @@ impl Config {
             Some(value) => decode(value, "config", "version", |version| version, version_valid)?,
             None => VERSION,
         };
+        let ui: Ui = singleton(root, "ui")?;
         let backend: Backend = singleton(root, "backend")?;
         let providers = builtin::providers();
         let connection_presets = items(
@@ -189,6 +191,7 @@ impl Config {
         )?;
         Ok(Config {
             version,
+            ui,
             backend,
             providers,
             connection_presets,

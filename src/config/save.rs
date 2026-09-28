@@ -56,6 +56,7 @@ impl Config {
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
         out.insert("version".to_owned(), Value::from(self.version));
+        insert_object(&mut out, "ui", save_node(&self.ui, None, &allow_all));
         insert_object(
             &mut out,
             "backend",

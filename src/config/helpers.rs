@@ -1,10 +1,9 @@
-//! Provider, sampler, and connection-field rules.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::Config;
-use super::node::{Node, fields};
+use super::node::{Node, check_keys, fields};
 use super::schema::*;
+use super::{Config, Result};
 
 impl Provider {
     /// The connection-preset fields beyond the universal ones that apply to a preset of this
@@ -85,6 +84,18 @@ impl Config {
             .iter()
             .find(|provider| provider.key == key)
             .expect("every provider key is shipped")
+    }
+
+    /// Set each preference in `values` on [`Config::ui`], as a load reads it. An unknown key or an
+    /// invalid value is refused with its path, such as `config.ui.color_scheme`, and changes
+    /// nothing.
+    pub fn update_ui(&mut self, values: &Map<String, Value>) -> Result<()> {
+        const PATH: &str = "config.ui";
+        check_keys(values, PATH, Ui::is_known)?;
+        let mut object = fields(&self.ui);
+        object.extend(values.clone());
+        self.ui = Ui::load_fields(&object, None, PATH)?;
+        Ok(())
     }
 
     /// The sampler keys of `protocol`, in schema order.

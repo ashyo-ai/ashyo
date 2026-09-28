@@ -2,8 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::config::{
-    ChatCompletionsPreset, Config, ConnectionPreset, Error, InstructTemplate, Persona, Protocol,
-    ProviderKey, StopSequence, builtin,
+    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, InstructTemplate,
+    MessageTimingDisplay, Persona, Protocol, ProviderKey, ReasoningDisplay, StopSequence, Ui,
+    builtin,
 };
 use serde_json::{Value, json};
 
@@ -84,6 +85,65 @@ fn defaults_save_as_the_version_alone_and_load_back_equal() {
     assert_eq!(config.to_value(), json!({"version": 0}));
     assert_eq!(load(json!({"version": 0})).unwrap(), config);
     assert_eq!(load(json!({})).unwrap(), config);
+}
+
+#[test]
+fn the_ui_preferences_defaults() {
+    let ui = Config::default().ui;
+    assert_eq!(
+        ui,
+        Ui {
+            color_scheme: ColorScheme::BlueGraphite,
+            highlight_code_syntax: true,
+            highlight_dialogue: true,
+            message_timing_display: MessageTimingDisplay::Hidden,
+            reasoning_display: ReasoningDisplay::AlwaysCollapsed,
+            render_markdown: true,
+            show_message_duration: false,
+            show_message_indices: true,
+            show_message_timestamps: true,
+            show_message_token_count: false,
+        }
+    );
+    assert_eq!(load(json!({"ui": {}})).unwrap(), Config::default());
+}
+
+#[test]
+fn the_ui_preferences_round_trip_and_write_only_what_differs() {
+    let every = json!({
+        "version": 0,
+        "ui": {
+            "color_scheme": "violet_mist",
+            "highlight_code_syntax": false,
+            "highlight_dialogue": false,
+            "message_timing_display": "under_header",
+            "reasoning_display": "last_expanded",
+            "render_markdown": false,
+            "show_message_duration": true,
+            "show_message_indices": false,
+            "show_message_timestamps": false,
+            "show_message_token_count": true
+        }
+    });
+    let config = load(every.clone()).unwrap();
+    assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
+    assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
+    assert_eq!(
+        config.ui.message_timing_display,
+        MessageTimingDisplay::UnderHeader
+    );
+    assert_eq!(config.to_value(), every);
+    let mut config = Config::default();
+    config.ui.show_message_token_count = true;
+    config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;
+    assert_eq!(
+        config.to_value(),
+        json!({"version": 0, "ui": {"show_message_token_count": true}})
+    );
+    assert_eq!(
+        round_trip(json!({"ui": {"color_scheme": "blue_graphite", "render_markdown": true}})),
+        json!({"version": 0})
+    );
 }
 
 #[test]
@@ -304,6 +364,10 @@ fn unknown_keys_are_errors_at_every_level() {
         (json!({"future": 1}), "config.future"),
         (json!({"backend": {"retries": 3}}), "config.backend.retries"),
         (
+            json!({"ui": {"message_font_size": "large"}}),
+            "config.ui.message_font_size",
+        ),
+        (
             json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}),
             "config.personas[0].mood",
         ),
@@ -406,6 +470,23 @@ fn invalid_values_name_their_path() {
             "config.backend.connect_timeout",
         ),
         (json!({"backend": "fast"}), "config.backend"),
+        (
+            json!({"ui": {"color_scheme": "red"}}),
+            "config.ui.color_scheme",
+        ),
+        (
+            json!({"ui": {"reasoning_display": "always-expanded"}}),
+            "config.ui.reasoning_display",
+        ),
+        (
+            json!({"ui": {"message_timing_display": "tooltip"}}),
+            "config.ui.message_timing_display",
+        ),
+        (
+            json!({"ui": {"render_markdown": "yes"}}),
+            "config.ui.render_markdown",
+        ),
+        (json!({"ui": []}), "config.ui"),
         (
             json!({"sampler_globals": {"banned_tokens": [1]}}),
             "config.sampler_globals.banned_tokens",

@@ -1,4 +1,5 @@
 
+mod appearance;
 mod chat;
 mod connection;
 mod field;
@@ -9,6 +10,7 @@ mod sampler;
 mod settings;
 mod transport;
 
+pub use appearance::{AppearanceField, appearance_fields};
 pub use chat::{
     ChatView, ContextUsage, MessageDeletion, MessageView, ModelView, TreeTurnView, TreeView,
     TurnView,

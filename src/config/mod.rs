@@ -33,6 +33,7 @@ pub const VERSION: i64 = 0;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub version: i64,
+    pub ui: Ui,
     pub backend: Backend,
     pub providers: Vec<Provider>,
     pub connection_presets: Vec<ConnectionPreset>,
@@ -51,6 +52,7 @@ impl Default for Config {
     fn default() -> Self {
         let mut config = Config {
             version: VERSION,
+            ui: Ui::default(),
             backend: Backend::default(),
             providers: builtin::providers(),
             connection_presets: Vec::new(),

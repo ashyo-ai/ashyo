@@ -11,7 +11,8 @@ use ashyo::context::hash_context_content;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, library_kinds,
+    ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, appearance_fields,
+    library_kinds,
 };
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -339,6 +340,79 @@ fn the_library_kinds_name_their_items() {
              "sampler": false}
         ])
     );
+}
+
+#[test]
+fn the_appearance_fields_encode_as_pinned() {
+    let boolean = |key: &str, label: &str, description: &str| json!({"key": key, "label": label, "description": description, "control": "boolean"});
+    let options = |options: &[(&str, &str)]| {
+        (options.iter())
+            .map(|(value, label)| json!({"value": value, "label": label}))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        to_json(&appearance_fields()),
+        json!([
+            {"key": "color_scheme", "label": "Theme colors",
+             "description": "Choose the color scheme.", "control": "enum",
+             "options": options(&[
+                 ("blue_graphite", "Blue Graphite"),
+                 ("blue_mist", "Blue Mist"),
+                 ("rose_graphite", "Rose Graphite"),
+                 ("rose_mist", "Rose Mist"),
+                 ("violet_graphite", "Violet Graphite"),
+                 ("violet_mist", "Violet Mist"),
+                 ("graphite", "Graphite"),
+                 ("mist", "Mist"),
+             ])},
+            boolean("show_message_timestamps", "Show message timestamps",
+                    "Show the timestamp in each message header."),
+            boolean("show_message_indices", "Show message indices",
+                    "Show the numeric message index in each message header."),
+            boolean("show_message_token_count", "Show message token count",
+                    "Show generated token counts when available."),
+            boolean("show_message_duration", "Show message duration",
+                    "Show generation duration when available."),
+            {"key": "message_timing_display", "label": "Message timing",
+             "description": "Draw the timing lines under each message header when available.",
+             "control": "enum",
+             "options": options(&[("hidden", "Hidden"), ("under_header", "Under header")])},
+            boolean("render_markdown", "Render markdown",
+                    "Enable markdown rendering for message and reasoning text."),
+            {"key": "reasoning_display", "label": "Reasoning display",
+             "description": "Control the default expansion behavior of reasoning blocks.",
+             "control": "enum",
+             "options": options(&[
+                 ("always_expanded", "Always expanded"),
+                 ("always_collapsed", "Always collapsed"),
+                 ("last_expanded", "Only last expanded"),
+             ])},
+            boolean("highlight_dialogue", "Highlight dialogue",
+                    "Render dialogue in a distinct color from prose and action text."),
+            boolean("highlight_code_syntax", "Code block syntax highlighting",
+                    "Enable syntax highlighting for code blocks."),
+        ])
+    );
+}
+
+#[test]
+fn every_appearance_field_is_a_ui_preference_with_its_values_as_options() {
+    let mut config = ashyo::config::Config::default();
+    for field in appearance_fields() {
+        let values: Vec<Value> = match field.options {
+            [] => vec![json!(true), json!(false)],
+            options => options.iter().map(|option| json!(option.value)).collect(),
+        };
+        for value in values {
+            config
+                .update_ui(&map(json!({field.key: value.clone()})))
+                .unwrap();
+            assert_eq!(
+                config.to_value()["ui"].get(field.key).unwrap_or(&value),
+                &value
+            );
+        }
+    }
 }
 
 #[test]

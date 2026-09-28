@@ -773,6 +773,17 @@ impl Runtime {
         Ok(name)
     }
 
+    /// [`Config::update_ui`], then save the config. On a refusal or a failed save the runtime
+    /// keeps the config it had.
+    pub fn update_ui(&self, values: &Map<String, Value>) -> Result<()> {
+        let mut shared = self.lock();
+        let mut config = shared.config.clone();
+        config.update_ui(values)?;
+        config.save(&self.paths.config_file)?;
+        shared.config = config;
+        Ok(())
+    }
+
     /// Save an item of `kind` and the config. With no `name`, add an item named `new_name`: the
     /// kind's default with each field in `values` set. Otherwise rename the item named `name` to
     /// `new_name`, as [`Runtime::rename_preset`] does, which a built-in item refuses unless the

@@ -9,11 +9,11 @@ use ashyo::chat::{
     Participants, Prompt, Role, SamplerSelection, Samplers, Selection, SettingsPatch, State,
     TemplateSelection, Timestamp, Turn,
 };
-use ashyo::config::{Config, ProviderKey};
+use ashyo::config::{ColorScheme, Config, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
 use ashyo::runtime::{Direction, Error, Paths, Runtime};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 #[path = "support/log.rs"]
 mod logs;
@@ -1028,4 +1028,70 @@ fn discarding_the_temporary_chat_needs_one_open() {
         runtime.discard_temporary_chat(&current),
         Err(Error::ChatNotFound)
     ));
+}
+
+fn values(value: Value) -> Map<String, Value> {
+    value.as_object().unwrap().clone()
+}
+
+#[test]
+fn a_ui_update_is_saved_and_kept() {
+    let paths = scratch("ui-update");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    runtime
+        .update_ui(&values(
+            json!({"color_scheme": "rose_mist", "show_message_indices": false}),
+        ))
+        .unwrap();
+    let mut expected = Config::default();
+    expected.ui.color_scheme = ColorScheme::RoseMist;
+    expected.ui.show_message_indices = false;
+    assert_eq!(runtime.config(), expected);
+    assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
+    runtime
+        .update_ui(&values(json!({"color_scheme": "blue_graphite"})))
+        .unwrap();
+    let saved: Value =
+        serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"version": 0, "ui": {"show_message_indices": false}})
+    );
+}
+
+#[test]
+fn a_refused_ui_update_keeps_nothing() {
+    let paths = scratch("ui-refused");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let cases = [
+        (
+            json!({"render_markdown": false, "color_scheme": "red"}),
+            "config.ui.color_scheme",
+        ),
+        (
+            json!({"render_markdown": false, "message_font_size": "large"}),
+            "config.ui.message_font_size",
+        ),
+    ];
+    for (change, path) in cases {
+        let Error::Config(error) = runtime.update_ui(&values(change)).unwrap_err() else {
+            panic!("a config error");
+        };
+        assert_eq!(error.path(), Some(path));
+        assert_eq!(runtime.config(), Config::default());
+        assert!(!paths.config_file.exists());
+    }
+}
+
+#[test]
+fn a_ui_update_that_fails_to_save_keeps_nothing() {
+    let paths = scratch("ui-unsaved");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    fs::create_dir_all(paths.config_file.with_extension("tmp")).unwrap();
+    let error = runtime
+        .update_ui(&values(json!({"render_markdown": false})))
+        .unwrap_err();
+    assert!(matches!(error, Error::Config(_)), "{error}");
+    assert_eq!(runtime.config(), Config::default());
+    assert!(!paths.config_file.exists());
 }

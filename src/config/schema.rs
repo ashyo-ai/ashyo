@@ -99,6 +99,37 @@ pub enum Verbosity {
     High,
 }
 
+/// The palette the interface is painted in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorScheme {
+    BlueGraphite,
+    BlueMist,
+    RoseGraphite,
+    RoseMist,
+    VioletGraphite,
+    VioletMist,
+    Graphite,
+    Mist,
+}
+
+/// Which reasoning blocks open expanded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningDisplay {
+    AlwaysExpanded,
+    AlwaysCollapsed,
+    LastExpanded,
+}
+
+/// Where a message's timing lines are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageTimingDisplay {
+    Hidden,
+    UnderHeader,
+}
+
 /// An instruct template's stop sequence: one string or several.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -116,10 +147,29 @@ serde_scalar!(
     ReasoningEffort,
     Verbosity,
     StopSequence,
+    ColorScheme,
+    ReasoningDisplay,
+    MessageTimingDisplay,
 );
 
 fn s(text: &str) -> String {
     text.to_owned()
+}
+
+node! {
+    /// The appearance preferences, applied the moment one changes.
+    pub struct Ui {
+        scalar color_scheme: ColorScheme = ColorScheme::BlueGraphite;
+        scalar highlight_code_syntax: bool = true;
+        scalar highlight_dialogue: bool = true;
+        scalar message_timing_display: MessageTimingDisplay = MessageTimingDisplay::Hidden;
+        scalar reasoning_display: ReasoningDisplay = ReasoningDisplay::AlwaysCollapsed;
+        scalar render_markdown: bool = true;
+        scalar show_message_duration: bool = false;
+        scalar show_message_indices: bool = true;
+        scalar show_message_timestamps: bool = true;
+        scalar show_message_token_count: bool = false;
+    }
 }
 
 node! {
@@ -255,6 +305,7 @@ node! {
 }
 
 node_default!(
+    Ui,
     Backend,
     SamplerGlobals,
     TextCompletionsSamplers,
