@@ -39,7 +39,7 @@ use super::inspector::Itemization;
 use super::keyshelp;
 use super::library::Pane;
 use super::picker::{Mode, Row};
-use super::settings::Tab;
+use super::settings::{CATEGORIES, Category, List, Mode as SettingsMode};
 use super::terminal;
 use super::theme::P;
 use super::tree::Tree;
@@ -306,20 +306,23 @@ fn library(app: &mut App) -> &mut super::library::Library {
 fn chat_with_greetings(app: &mut App) -> String {
     new_chat(app);
     command(app, "/settings");
-    settings(app).tab = Tab::Participants;
-    app.refresh();
+    open_category(app, Category::Participants);
     select_row(app, "Preset", 1);
     press(app, &[KeyCode::Enter]);
-    type_text(app, "Aria");
-    press(app, &[KeyCode::Enter, KeyCode::Esc]);
+    choose(app, "Aria");
+    press(app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
     app.chat.as_ref().unwrap().id.clone()
 }
 
-/// Put the settings or library cursor on the `nth` row labeled `label`, from 0.
+/// Put the settings or library cursor on the `nth` row labeled `label`, from 0, the settings'
+/// rows focused.
 fn select_row(app: &mut App, label: &str, nth: usize) {
     let (rows, cursor) = match app.boxes.last_mut().unwrap() {
-        Surface::Settings(settings) => (&settings.rows, &mut settings.cursor),
+        Surface::Settings(settings) => {
+            settings.on_rows = true;
+            (&settings.rows, &mut settings.cursor)
+        }
         Surface::Library(library) => (&library.rows, &mut library.cursor),
         _ => panic!("no rows"),
     };
@@ -329,6 +332,70 @@ fn select_row(app: &mut App, label: &str, nth: usize) {
         .unwrap_or_else(|| panic!("no row {label:?}"))
         .0;
     *cursor = found;
+}
+
+/// Highlight `category` in the settings box by its keys, and focus its rows.
+fn open_category(app: &mut App, category: Category) {
+    press(app, &[KeyCode::Left]);
+    for _ in CATEGORIES {
+        press(app, &[KeyCode::Up]);
+    }
+    for _ in CATEGORIES {
+        if settings(app).category() == category {
+            break;
+        }
+        press(app, &[KeyCode::Down]);
+    }
+    assert_eq!(settings(app).category(), category);
+    press(app, &[KeyCode::Right]);
+}
+
+/// The value the `nth` settings row labeled `label` shows, from 0, and whether it is
+/// overridden.
+fn value_of(app: &mut App, label: &str, nth: usize) -> (String, bool) {
+    let row = (settings(app).rows.iter())
+        .filter(|row| row.label == label && !row.is_heading())
+        .nth(nth)
+        .unwrap_or_else(|| panic!("no row {label:?}"));
+    (row.value.clone().unwrap_or_default(), row.overridden)
+}
+
+/// The list up in place of the settings rows.
+fn settings_list(app: &mut App) -> &mut List {
+    match &mut settings(app).mode {
+        SettingsMode::List(list) => list,
+        _ => panic!("no list is up"),
+    }
+}
+
+/// The labels the list up in place of the settings rows shows.
+fn list_labels(app: &mut App) -> Vec<String> {
+    let list = settings_list(app);
+    list.shown()
+        .iter()
+        .map(|choice| choice.label.clone())
+        .collect()
+}
+
+/// Choose the row labeled `label` from the list up, moving the highlight to it by ↑ and ↓.
+fn choose(app: &mut App, label: &str) {
+    let labels = list_labels(app);
+    let at = (labels.iter().position(|shown| shown == label))
+        .unwrap_or_else(|| panic!("no {label:?} in {labels:?}"));
+    while settings_list(app).cursor != at {
+        let code = if settings_list(app).cursor < at {
+            KeyCode::Down
+        } else {
+            KeyCode::Up
+        };
+        press(app, &[code]);
+    }
+    press(app, &[KeyCode::Enter]);
+}
+
+/// The settings box's title row.
+fn settings_title(app: &mut App) -> String {
+    picker_box(app).0
 }
 
 /// Register a turn holding what `message` makes in the chat `id` behind the application's back,
@@ -600,7 +667,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     let buffer = draw(&mut app, 200, 120);
     assert_eq!(fg_at(&buffer, 0, 0), Color::Reset);
     command(&mut app, "/keys");
-    let buffer = draw(&mut app, 200, 160);
+    let buffer = draw(&mut app, 200, 200);
     let (_, title, window) = box_areas(buffer.area);
     let (border, _, _) = box_areas(buffer.area);
     let text = cells(&buffer, title.y, border.x, border.right());
@@ -1109,7 +1176,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "ctrl+f (tree open)",
         "left / right (tree open)",
         "home / end (tree open)",
-        "T / U / N (settings)",
+        "left / right (settings open)",
+        "enter (settings open)",
+        "tab (settings open)",
+        "tab / enter / esc (unsaved changes)",
     ] {
         assert!(shown.contains(keys), "{keys:?} not listed:\n{shown}");
     }
@@ -1393,7 +1463,7 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
         "",
         "until the next action"
     );
-    command(&mut app, "/settings");
+    command(&mut app, "/close");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
         row(&buffer, 23),
@@ -1419,8 +1489,11 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
     );
     assert_eq!(composer(&app), "Hello there");
     command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
-    press(&mut app, &[KeyCode::Char('T')]);
+    press(&mut app, &[KeyCode::Enter]);
     let buffer_after = draw(&mut app, 80, 24);
     let status = row(&buffer_after, 23);
     assert!(status.starts_with("User / Assistant "), "{status:?}");
@@ -2623,84 +2696,296 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
     assert_eq!(app.focus, Focus::Transcript);
 }
 
-// The settings and the library, in their boxes.
+// The settings box.
+
+/// Put the shown chat on OpenRouter speaking Chat Completions.
+fn on_chat_completions(app: &mut App) {
+    let id = app.chat.as_ref().unwrap().id.clone();
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Openrouter)),
+        ..SettingsPatch::default()
+    };
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.refresh();
+}
+
+/// The shown chat's setting `key` of `kind`, as the chat reads it.
+fn chat_setting(app: &App, kind: Kind, key: &str) -> Value {
+    let id = app.chat.as_ref().unwrap().id.clone();
+    let config = app.runtime.config();
+    app.runtime
+        .with_chat(&id, |chat| chat.setting(&config, kind, key).unwrap().value)
+        .unwrap()
+}
+
+/// Press Tab until the title row shows the action `act` of the highlighted row, then Enter.
+fn run_act(app: &mut App, act: &str) {
+    press(app, &[KeyCode::Tab]);
+    for _ in 0..10 {
+        if settings_title(app).contains(&format!(": {act} — ")) {
+            press(app, &[KeyCode::Enter]);
+            return;
+        }
+        press(app, &[KeyCode::Tab]);
+    }
+    panic!("no action {act:?}: {}", settings_title(app));
+}
+
+/// The actions the highlighted settings row offers, as their labels.
+fn acts(app: &mut App) -> Vec<String> {
+    settings(app)
+        .actions()
+        .iter()
+        .map(|act| act.label())
+        .collect()
+}
+
+#[test]
+fn the_settings_box_draws_its_lists_over_the_settings_rows() {
+    let (mut app, _events) = start("settings-box");
+    new_chat(&mut app);
+    command(&mut app, "/settings");
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "settings — ← →: switch pane, esc: close");
+    assert!(rows[0].starts_with("❯ Appearance    │  "), "{:?}", rows[0]);
+    assert!(rows[1].starts_with("  Connection    │"), "{:?}", rows[1]);
+    let theme = rows[0].split('│').nth(1).unwrap().trim_end();
+    assert!(
+        theme.starts_with("    Theme colors ") && theme.ends_with(" Blue Graphite"),
+        "the name at the left and the value at the right, no chevron off focus: {theme:?}"
+    );
+    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
+    assert_eq!(
+        rows[rule + 1],
+        " Choose the color scheme.",
+        "the row's description"
+    );
+    let buffer = draw(&mut app, 120, 30);
+    let (_, _, window) = box_areas(buffer.area);
+    assert_eq!(
+        fg_at(&buffer, window.x + 2, window.y + 2),
+        P.muted,
+        "Samplers inert without a protocol"
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(
+        settings(&mut app).category(),
+        Category::Prompt,
+        "the highlight steps over the inert Samplers"
+    );
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(settings(&mut app).category(), Category::Connection);
+    let (_, rows) = picker_box(&mut app);
+    assert!(rows[0].contains("│  No unsaved changes."), "{:?}", rows[0]);
+    assert!(rows[1].contains("│  Preset"), "the heading: {:?}", rows[1]);
+    assert!(rows[2].contains("  Preset") && rows[2].ends_with("None"));
+    assert_eq!(settings(&mut app).current().unwrap().label, "Preset");
+    press(&mut app, &[KeyCode::Right]);
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "settings — enter: change, tab: actions, esc: close");
+    assert!(rows[1].starts_with("  Connection    │"), "the chevron went");
+    assert!(rows[2].contains("│❯   Preset"), "{:?}", rows[2]);
+    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
+    assert_eq!(rows[rule + 1], "", "a row with no note describes nothing");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(settings(&mut app).current().unwrap().label, "Provider");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(
+        settings(&mut app).current().unwrap().label,
+        "Connection",
+        "headings are stepped over"
+    );
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(settings(&mut app).current().unwrap().label, "Connection");
+
+    select_row(&mut app, "Preset", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Local · KoboldCPP · Text Completions");
+    let buffer = draw(&mut app, 80, 24);
+    let (_, _, window) = box_areas(buffer.area);
+    let lists = window.height - 3;
+    let total = settings(&mut app).rows.len() + 1;
+    assert!(total > usize::from(lists), "the rows overflow: {total}");
+    let cursor = settings(&mut app).cursor;
+    press(&mut app, &[KeyCode::PageDown]);
+    draw(&mut app, 80, 24);
+    assert_eq!(
+        settings(&mut app).cursor,
+        cursor,
+        "a page leaves the highlight"
+    );
+    assert!(settings(&mut app).offset > 0);
+    press(&mut app, &[KeyCode::PageUp]);
+    draw(&mut app, 80, 24);
+    assert_eq!(settings(&mut app).offset, 0);
+    let x = window.x + 20;
+    mouse(&mut app, MouseEventKind::ScrollDown, x, window.y + 1);
+    draw(&mut app, 80, 24);
+    assert_eq!(
+        settings(&mut app).offset,
+        3,
+        "the wheel scrolls the rows under it"
+    );
+    mouse(
+        &mut app,
+        MouseEventKind::ScrollDown,
+        window.x + 1,
+        window.y + 1,
+    );
+    draw(&mut app, 80, 24);
+    assert_eq!(
+        (
+            settings(&mut app).offset,
+            settings(&mut app).category_offset
+        ),
+        (3, 0),
+        "the categories fit and do not scroll"
+    );
+    let bar = cells(&buffer, window.y, window.right() - 1, window.right());
+    assert!(bar == "█" || bar == "│", "the rows' bar: {bar:?}");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+}
 
 #[test]
 fn settings_set_reset_and_save_values_through_the_patch() {
     let (mut app, _events) = start("settings");
     new_chat(&mut app);
     command(&mut app, "/settings");
-    assert!(matches!(app.boxes.last(), Some(Surface::Settings(_))));
-    assert_shows(&mut app, "settings — esc: close");
-    assert_shows(&mut app, "Connection");
-    assert_shows(&mut app, "No unsaved changes.");
-    assert_shows(&mut app, "Provider: No provider selected");
+    open_category(&mut app, Category::Connection);
+    assert_eq!(value_of(&mut app, "Provider", 0).0, "No provider selected");
     select_row(&mut app, "Preset", 0);
     press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "Local");
-    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["None", "Local · KoboldCPP · Text Completions"],
+        "the options in place of the rows"
+    );
+    assert_eq!(settings_list(&mut app).cursor, 0, "on the current one");
+    choose(&mut app, "Local · KoboldCPP · Text Completions");
     assert_eq!(failure(&mut app), None);
-    assert_shows(&mut app, "Preset: Local");
-    assert_shows(&mut app, "Provider: KoboldCPP");
-    assert_shows(&mut app, "Protocol: Text Completions");
-    assert_shows(&mut app, "Port: 5002");
-    assert_shows(&mut app, "min 1 · max 65535 · step 1");
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Local");
+    assert_eq!(value_of(&mut app, "Provider", 0).0, "KoboldCPP");
+    assert_eq!(value_of(&mut app, "Protocol", 0).0, "Text Completions");
+    assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false));
     select_row(&mut app, "Port", 0);
+    let rule = picker_box(&mut app)
+        .1
+        .iter()
+        .position(|row| row.starts_with("────"))
+        .unwrap();
+    assert_eq!(
+        picker_box(&mut app).1[rule + 1],
+        " min 1 · max 65535 · step 1",
+        "the note under the lists"
+    );
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "5003");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "* Port: 5003");
+    assert_eq!(value_of(&mut app, "Port", 0), ("5003".to_owned(), true));
+    assert_shows(&mut app, "* Port");
     assert_shows(&mut app, "Inherits: 5002");
     assert_shows(&mut app, "1 unsaved change.");
-    press(&mut app, &[KeyCode::Char('u')]);
+    assert_eq!(acts(&mut app), ["Reset"]);
+    run_act(&mut app, "Reset");
     assert_shows(&mut app, "No unsaved changes.");
-    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false));
+    open_category(&mut app, Category::Samplers);
     assert_shows(&mut app, "Preset (Text Completions)");
     select_row(&mut app, "Temperature", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "abc");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "\"abc\" is not a number.");
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("\"abc\" is not a number."),
+        "refused in the field"
+    );
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Edit(_)));
     replace(&mut app, "9");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         failure(&mut app).as_deref(),
         Some("Temperature must be between 0.0 and 2.0.")
     );
-    press(&mut app, &[KeyCode::Enter]);
+    let SettingsMode::Edit(editor) = &settings(&mut app).mode else {
+        panic!("the refused value stays in the field");
+    };
+    assert_eq!(editor.text(), "9");
     replace(&mut app, "0.7");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "* Temperature: 0.7");
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert_eq!(
+        value_of(&mut app, "Temperature", 0),
+        ("0.7".to_owned(), true)
+    );
     assert_shows(&mut app, "Default: 1.0");
-    press(&mut app, &[KeyCode::Char('s')]);
-    assert_eq!(failure(&mut app).as_deref(), Some("No preset is selected."));
-    press(&mut app, &[KeyCode::Char('a')]);
-    replace(&mut app, "Warm");
+    select_row(&mut app, "Preset", 0);
+    assert_eq!(
+        acts(&mut app),
+        ["Save as", "Reset all", "Neutralize"],
+        "no Save, Rename, or Delete with nothing selected"
+    );
+    run_act(&mut app, "Save as");
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — save as: Untitled — enter: save, esc: cancel"
+    );
+    for _ in 0.."Untitled".len() {
+        press(&mut app, &[KeyCode::Backspace]);
+    }
+    press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
+    assert_eq!(failure(&mut app).as_deref(), Some("Name is required."));
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Name { .. }));
+    type_text(&mut app, "Warm");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         app.notice,
         Some(Report::Notice("Saved as Warm.".to_owned()))
     );
-    assert_shows(&mut app, "Preset: Warm");
-    assert_shows(&mut app, "  Temperature: 0.7");
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Warm");
+    assert_eq!(
+        value_of(&mut app, "Temperature", 0),
+        ("0.7".to_owned(), false)
+    );
+    select_row(&mut app, "Temperature", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "1.2");
     press(&mut app, &[KeyCode::Enter]);
     select_row(&mut app, "Preset", 0);
-    press(
-        &mut app,
-        &[KeyCode::Enter, KeyCode::Up, KeyCode::Up, KeyCode::Enter],
+    assert_eq!(
+        acts(&mut app),
+        [
+            "Save",
+            "Save as",
+            "Rename",
+            "Delete",
+            "Reset all",
+            "Neutralize"
+        ]
     );
-    assert!(matches!(
-        app.modal,
-        Some(Modal::Switch { savable: true, .. })
-    ));
-    assert_shows(
-        &mut app,
-        "Switching to None will discard the current changes",
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "None");
+    assert_eq!(
+        settings_title(&mut app),
+        "Unsaved changes: Discard and switch — enter: answer, tab: next, esc: cancel",
+        "the noun dropped to fit"
     );
-    press(&mut app, &[KeyCode::Char('s')]);
-    assert_shows(&mut app, "Preset: None");
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(settings_title(&mut app).contains("Unsaved changes: Save then switch"));
+    let rule = picker_box(&mut app)
+        .1
+        .iter()
+        .position(|row| row.starts_with("────"))
+        .unwrap();
+    assert_eq!(
+        picker_box(&mut app).1[rule + 1],
+        " Switching to None will discard the current changes unless you save them first."
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
     assert_shows(&mut app, "No unsaved changes.");
     let config = app.runtime.config();
     let warm = &config.sampler_presets.text_completions[0];
@@ -2708,70 +2993,788 @@ fn settings_set_reset_and_save_values_through_the_patch() {
         (warm.name.as_str(), warm.samplers.temperature),
         ("Warm", 1.2)
     );
-    select_row(&mut app, "Preset", 0);
-    press(&mut app, &[KeyCode::Enter, KeyCode::Down, KeyCode::Enter]);
-    press(&mut app, &[KeyCode::Char('r')]);
-    replace(&mut app, "Warmer");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "Preset: Warmer");
-    press(&mut app, &[KeyCode::Char('x'), KeyCode::Char('y')]);
-    assert_shows(&mut app, "Preset: None");
+    choose(&mut app, "Warm");
+    run_act(&mut app, "Rename");
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — rename: Warm — enter: rename, esc: cancel"
+    );
+    type_text(&mut app, "er");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
+    run_act(&mut app, "Delete");
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — Delete preset? [y/N] — y: delete, n / esc: keep"
+    );
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer", "n keeps it");
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
     assert_shows(&mut app, "No saved presets.");
-    press(&mut app, &[KeyCode::Char('q')]);
+    press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
 }
 
 #[test]
-fn settings_select_participants_and_override_their_descriptions() {
+fn each_control_edits_its_value_as_the_does() {
+    let (mut app, _events) = start("settings-controls");
+    new_chat(&mut app);
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Local · KoboldCPP · Text Completions");
+
+    select_row(&mut app, "Auto-update on connect", 0);
+    let before = chat_setting(&app, Kind::Connection, "context_size_auto_update");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "context_size_auto_update"),
+        json!(!before.as_bool().unwrap()),
+        "a boolean flips"
+    );
+
+    select_row(&mut app, "Address", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — Address: editing — enter: save, esc: cancel"
+    );
+    replace(&mut app, "10.0.0.2");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "address"),
+        json!("127.0.0.1"),
+        "esc puts the value back"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "10.0.0.2");
+    let (_, rows) = picker_box(&mut app);
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("│❯   Address  10.0.0.2")),
+        "the value a field in its row:\n{}",
+        rows.join("\n")
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "address"),
+        json!("10.0.0.2"),
+        "a text saved"
+    );
+
+    select_row(&mut app, "API key", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "sk");
+    app.handle_input(Event::Paste("-x".to_owned()));
+    let (_, rows) = picker_box(&mut app);
+    assert!(
+        rows.iter().any(|row| row.contains("API key  ••••")),
+        "a secret masked, and the terminal's paste lands in it"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+
+    select_row(&mut app, "Protocol", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["Text Completions"],
+        "an enum's options"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+
+    open_category(&mut app, Category::Samplers);
+    select_row(&mut app, "Banned tokens/strings", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "one");
+    chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    type_text(&mut app, "two");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        chat_setting(&app, Kind::TextCompletions, "banned_tokens"),
+        json!(["one", "two"]),
+        "a list, one entry a line"
+    );
+    select_row(&mut app, "Logit bias", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "{\"1\":");
+    press(&mut app, &[KeyCode::Enter]);
+    let refusal = failure(&mut app).unwrap();
+    assert!(refusal.starts_with("Invalid JSON: "), "{refusal}");
+    replace(&mut app, "[[1, -1]]");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        chat_setting(&app, Kind::TextCompletions, "logit_bias"),
+        json!([[1, -1]]),
+        "JSON"
+    );
+
+    open_category(&mut app, Category::Prompt);
+    select_row(&mut app, "System prompt", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "Be terse.");
+    chord(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
+    type_text(&mut app, "Be kind.");
+    let (_, rows) = picker_box(&mut app);
+    let at = rows
+        .iter()
+        .position(|row| row.contains("System prompt  Be terse."))
+        .unwrap_or_else(|| panic!("no field:\n{}", rows.join("\n")));
+    assert!(
+        rows[at + 1].contains("Be kind."),
+        "the field grows for a line more"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        settings(&mut app).settings.system_prompt.as_deref(),
+        Some("Be terse.\nBe kind.")
+    );
+
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Provider", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "OpenRouter");
+    assert_eq!(value_of(&mut app, "Protocol", 0).0, "Chat Completions");
+    open_category(&mut app, Category::Samplers);
+    select_row(&mut app, "Reasoning effort", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["Unset", "none", "minimal", "low", "medium", "high", "xhigh"],
+        "a nullable sampler's options, Unset first"
+    );
+    assert_eq!(settings_list(&mut app).cursor, 0);
+    choose(&mut app, "high");
+    assert_eq!(
+        chat_setting(&app, Kind::ChatCompletions, "reasoning_effort"),
+        json!("high")
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        settings_list(&mut app).cursor,
+        5,
+        "the highlight on the value"
+    );
+    choose(&mut app, "Unset");
+    assert_eq!(
+        chat_setting(&app, Kind::ChatCompletions, "reasoning_effort"),
+        Value::Null
+    );
+}
+
+#[test]
+fn the_participants_are_chosen_and_their_descriptions_overridden() {
     let (mut app, _events) = start("participants");
     chat_with_greetings(&mut app);
     command(&mut app, "/settings");
-    settings(&mut app).tab = Tab::Participants;
-    app.refresh();
-    assert_shows(&mut app, "Preset: Aria");
+    open_category(&mut app, Category::Participants);
+    assert_eq!(value_of(&mut app, "Preset", 1).0, "Aria");
     select_row(&mut app, "Description", 1);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "Her, today.");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "* Description: Her, today.");
+    assert_eq!(
+        value_of(&mut app, "Description", 1),
+        ("Her, today.".to_owned(), true)
+    );
     assert_shows(&mut app, "Preset: Her.");
-    press(&mut app, &[KeyCode::Char('x')]);
-    assert_shows(&mut app, "Delete Aria?");
+    select_row(&mut app, "Preset", 1);
+    assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"]);
+    run_act(&mut app, "Delete");
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — Delete Aria? [y/N] — y: delete, n / esc: keep"
+    );
     assert_shows(
         &mut app,
         "Chats using this character will switch to Assistant.",
     );
     press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
     select_row(&mut app, "Preset", 0);
-    press(&mut app, &[KeyCode::Char('x')]);
     assert_eq!(
-        failure(&mut app).as_deref(),
-        Some("Cannot delete the default persona.")
+        acts(&mut app),
+        ["Save as", "Rename"],
+        "the default persona is not deleted, and unchanged is not saved"
     );
 }
 
 #[test]
-fn prompt_tab_edits_the_system_prompt_and_the_template_in_the_library() {
+fn the_prompt_edits_the_system_prompt_and_the_template_in_the_library() {
     let (mut app, _events) = start("prompt");
     new_chat(&mut app);
     command(&mut app, "/settings");
-    press(&mut app, &[KeyCode::Tab]);
+    open_category(&mut app, Category::Prompt);
     assert_shows(&mut app, "Context template");
     assert_hides(&mut app, "Instruct template");
     select_row(&mut app, "System prompt", 0);
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "Be terse.");
     press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "* System prompt: Be terse.");
+    assert_eq!(
+        value_of(&mut app, "System prompt", 0),
+        ("Be terse.".to_owned(), true)
+    );
     assert_shows(&mut app, "1 unsaved change.");
-    press(&mut app, &[KeyCode::Char('u')]);
+    run_act(&mut app, "Reset");
     assert_hides(&mut app, "Be terse.");
+    select_row(&mut app, "Preset", 1);
+    assert_eq!(
+        acts(&mut app),
+        ["Save as", "Rename", "Delete"],
+        "a template is never saved in place"
+    );
     select_row(&mut app, "Trim spaces", 0);
     let before = app.runtime.config().context_templates.clone();
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None);
     assert_ne!(app.runtime.config().context_templates, before);
 }
+
+#[test]
+fn the_title_row_runs_the_samplers_and_connection_actions() {
+    let (mut app, _events) = start("settings-actions");
+    let warm = json!({"temperature": 0.5}).as_object().unwrap().clone();
+    app.runtime
+        .save_library_object(Kind::ChatCompletions, None, "Warm", &warm)
+        .unwrap();
+    new_chat(&mut app);
+    on_chat_completions(&mut app);
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Samplers);
+    select_row(&mut app, "Preset", 0);
+    assert_eq!(
+        acts(&mut app),
+        ["Save as", "Neutralize"],
+        "no changes to reset"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Warm");
+    assert_eq!(
+        value_of(&mut app, "Temperature", 0),
+        ("0.5".to_owned(), false)
+    );
+    select_row(&mut app, "Temperature", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "0.9");
+    press(&mut app, &[KeyCode::Enter]);
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Reset all");
+    assert!(!value_of(&mut app, "Temperature", 0).1, "reset all");
+    assert_shows(&mut app, "No unsaved changes.");
+    run_act(&mut app, "Neutralize");
+    let changes = settings(&mut app).status().unwrap();
+    assert!(changes > 0, "every sampler set to its default");
+    assert_eq!(
+        value_of(&mut app, "Temperature", 0),
+        ("1.0".to_owned(), true)
+    );
+    select_row(&mut app, "Top P", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "0.5");
+    press(&mut app, &[KeyCode::Enter]);
+    let changes = changes + 1;
+    assert_eq!(settings(&mut app).status(), Some(changes));
+    assert!(changes > 1);
+    let status = format!("{changes} unsaved changes.");
+    let buffer = draw(&mut app, 120, 30);
+    let (_, _, window) = box_areas(buffer.area);
+    let x = (window.x..window.right())
+        .find(|&x| cells(&buffer, window.y, x, window.right()).starts_with(&status))
+        .unwrap_or_else(|| panic!("{status:?} not on the status row"));
+    assert_eq!(
+        fg_at(&buffer, x, window.y),
+        P.warning,
+        "in the warning role"
+    );
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Save");
+    assert_eq!(app.notice, Some(Report::Notice("Saved.".to_owned())));
+    assert_eq!(settings(&mut app).status(), Some(0));
+    assert_eq!(
+        value_of(&mut app, "Temperature", 0),
+        ("1.0".to_owned(), false)
+    );
+    let config = app.runtime.config();
+    let warm = (config.sampler_presets.chat_completions.iter())
+        .find(|preset| preset.name == "Warm")
+        .unwrap();
+    assert_eq!(
+        (warm.samplers.temperature, warm.samplers.top_p),
+        (1.0, 0.5),
+        "saved into the preset"
+    );
+
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    assert_eq!(acts(&mut app), ["Save as", "Test connection"]);
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected");
+    run_act(&mut app, "Test connection");
+    assert_eq!(failure(&mut app).as_deref(), Some("API key is required."));
+    let buffer = draw(&mut app, 120, 60);
+    let (_, _, window) = box_areas(buffer.area);
+    let at = (window.y..window.bottom())
+        .find(|&y| cells(&buffer, y, window.x, window.right()).contains("Disconnected"))
+        .unwrap();
+    let x = (window.x..window.right())
+        .find(|&x| cells(&buffer, at, x, window.right()).starts_with("Disconnected"))
+        .unwrap();
+    assert_eq!(fg_at(&buffer, x, at), P.error, "red");
+    settings(&mut app).connected = true;
+    app.refresh();
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
+    let row = (settings(&mut app).rows.iter())
+        .find(|row| row.label == "Connection")
+        .unwrap();
+    assert_eq!(row.color, Some(P.success), "green");
+}
+
+#[test]
+fn the_model_and_model_provider_rows_list_in_place() {
+    let (mut app, _events) = start("settings-model-lists");
+    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    app.list_model_providers = Box::new(|_, _| Ok(listed_providers()));
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["Model One", "Auto Router", "Model Three •"],
+        "as the model picker lists them"
+    );
+    assert_eq!(settings_list(&mut app).cursor, 2, "on the chat's");
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "settings — Model — enter: set, esc: back");
+    assert!(
+        rows.iter()
+            .any(|row| row.contains("Model One  test/model-1") && row.contains("262144 context")),
+        "{}",
+        rows.join("\n")
+    );
+    type_text(&mut app, "AUTO");
+    assert_eq!(list_labels(&mut app), ["Auto Router"], "typing narrows");
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — Model — search: AUTO — enter: set, esc: clear"
+    );
+    type_text(&mut app, "x");
+    assert!(list_labels(&mut app).is_empty());
+    assert_shows(&mut app, "no model matches");
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
+    assert_eq!(
+        app.chat.as_ref().unwrap().status.model.as_deref(),
+        Some("openrouter/auto")
+    );
+    assert_eq!(value_of(&mut app, "Model", 0).0, "openrouter/auto");
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "one");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(list_labels(&mut app).len(), 3, "esc clears the text first");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    app.list_models = loopback_models(serve(500, String::new()));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app).as_deref(), Some("Model listing failed."));
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+
+    select_row(&mut app, "Model providers", 0);
+    assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
+    assert!(acts(&mut app).is_empty());
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["AtlasCloud", "Chutes", "nameless"]);
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — Model providers — enter: add, esc: back"
+    );
+    choose(&mut app, "Chutes");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["AtlasCloud", "nameless"],
+        "those not yet listed"
+    );
+    choose(&mut app, "nameless");
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "model_providers"),
+        json!(["chutes", "nameless"])
+    );
+    assert_eq!(
+        acts(&mut app),
+        ["Reset", "Remove chutes", "Remove nameless"]
+    );
+    run_act(&mut app, "Remove chutes");
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "model_providers"),
+        json!(["nameless"])
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "AtlasCloud");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Chutes");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(list_labels(&mut app).is_empty());
+    assert_shows(&mut app, "Nothing left to add.");
+    press(&mut app, &[KeyCode::Esc]);
+    run_act(&mut app, "Reset");
+    assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
+}
+
+#[test]
+fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
+    let (mut app, _events) = start("settings-switch");
+    app.runtime
+        .save_library_object(Kind::SystemPrompt, None, "Terse", &Map::new())
+        .unwrap();
+    new_chat(&mut app);
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Prompt);
+    let edit = |app: &mut App, text: &str| {
+        select_row(app, "System prompt", 0);
+        press(app, &[KeyCode::Enter]);
+        replace(app, text);
+        press(app, &[KeyCode::Enter]);
+        select_row(app, "Preset", 0);
+    };
+    let description = |app: &mut App| {
+        let rows = picker_box(app).1;
+        let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
+        rows[rule + 1].clone()
+    };
+    let selected = value_of(&mut app, "Preset", 0).0;
+    edit(&mut app, "Changed.");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, &selected);
+    assert!(
+        matches!(settings(&mut app).mode, SettingsMode::Rows),
+        "the selection again asks nothing"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Terse");
+    assert!(settings_title(&mut app).contains("Unsaved changes: Discard and switch"));
+    assert_eq!(
+        description(&mut app),
+        " Switching to Terse will discard the current changes unless you save them first."
+    );
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    assert!(settings_title(&mut app).contains("Unsaved changes: Cancel"));
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert_eq!(
+        value_of(&mut app, "Preset", 0).0,
+        selected,
+        "cancel keeps it"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Terse");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(
+        matches!(settings(&mut app).mode, SettingsMode::Rows),
+        "esc cancels"
+    );
+    assert_eq!(value_of(&mut app, "Preset", 0).0, selected);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Terse");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Terse");
+    assert_eq!(
+        settings(&mut app).settings.system_prompt,
+        None,
+        "discard and switch"
+    );
+    edit(&mut app, "Saved first.");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, &selected);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, selected);
+    let config = app.runtime.config();
+    let terse = (config.system_prompts.iter())
+        .find(|prompt| prompt.name == "Terse")
+        .unwrap();
+    assert_eq!(terse.content, "Saved first.", "save then switch");
+
+    let cold = json!({"temperature": 0.2}).as_object().unwrap().clone();
+    app.runtime
+        .save_library_object(Kind::TextCompletions, None, "Cold", &cold)
+        .unwrap();
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Local · KoboldCPP · Text Completions");
+    open_category(&mut app, Category::Samplers);
+    select_row(&mut app, "Temperature", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "0.3");
+    press(&mut app, &[KeyCode::Enter]);
+    select_row(&mut app, "Preset", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Cold");
+    assert_eq!(
+        description(&mut app),
+        " Switching to Cold will discard the current changes. No selected item to save into.",
+        "nothing selected to save into"
+    );
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(
+        settings_title(&mut app).contains("Unsaved changes: Cancel"),
+        "so no Save then switch"
+    );
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Cold");
+    assert_eq!(
+        value_of(&mut app, "Temperature", 0),
+        ("0.2".to_owned(), false)
+    );
+}
+
+#[test]
+fn with_no_chat_open_the_settings_read_and_write_the_chat_defaults() {
+    let (mut app, _events) = start("settings-defaults");
+    command(&mut app, "/settings");
+    assert!(matches!(app.boxes.last(), Some(Surface::Settings(_))));
+    assert_eq!(settings(&mut app).chat_id, None);
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Local · KoboldCPP · Text Completions");
+    assert_eq!(failure(&mut app), None);
+    let config = app.runtime.config();
+    assert_eq!(
+        config.defaults.selection(Kind::Connection),
+        Some("Local"),
+        "the defaults select it"
+    );
+    select_row(&mut app, "Port", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "5009");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Port", 0), ("5009".to_owned(), true));
+    select_row(&mut app, "Preset", 0);
+    assert!(acts(&mut app).contains(&"Save".to_owned()));
+    run_act(&mut app, "Save as");
+    for _ in 0.."Untitled".len() {
+        press(&mut app, &[KeyCode::Backspace]);
+    }
+    type_text(&mut app, "Nine");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        app.notice,
+        Some(Report::Notice("Saved as Nine.".to_owned()))
+    );
+    open_category(&mut app, Category::Participants);
+    select_row(&mut app, "Preset", 1);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Aria");
+    press(&mut app, &[KeyCode::Esc]);
+    let config = app.runtime.config();
+    assert_eq!(config.defaults.selection(Kind::Connection), Some("Nine"));
+    let nine = (config.connection_presets.iter())
+        .find(|preset| preset.name == "Nine")
+        .unwrap();
+    assert_eq!(nine.port, Some(5009));
+    new_chat(&mut app);
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "port"),
+        json!(5009),
+        "a new chat starts from them"
+    );
+    assert_eq!(
+        app.chat.as_ref().unwrap().view.turns.len(),
+        1,
+        "with the character's greeting"
+    );
+    let id = app.chat.as_ref().map(|chat| chat.id.clone());
+    command(&mut app, "/settings");
+    assert_eq!(
+        settings(&mut app).chat_id,
+        id,
+        "with a chat shown, the chat's own"
+    );
+}
+
+#[test]
+fn with_no_chat_open_the_model_row_and_the_test_read_the_chat_defaults() {
+    let (mut app, _events) = start("settings-defaults-model");
+    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Test connection");
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Choose a connection provider first.")
+    );
+    select_row(&mut app, "Provider", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "OpenRouter");
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app).len(), 3);
+    choose(&mut app, "Model Three");
+    assert_eq!(
+        value_of(&mut app, "Model", 0),
+        ("test/model-3".to_owned(), true)
+    );
+    let config = app.runtime.config();
+    let model = config.defaults.setting(&config, Kind::Connection, "model");
+    assert_eq!(model.unwrap().value, json!("test/model-3"));
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Test connection");
+    assert_eq!(failure(&mut app).as_deref(), Some("API key is required."));
+}
+
+#[test]
+fn the_appearance_rows_write_the_preferences() {
+    let (mut app, _events) = start("settings-appearance");
+    command(&mut app, "/settings");
+    press(&mut app, &[KeyCode::Right]);
+    let labels: Vec<String> = (settings(&mut app).rows.iter())
+        .map(|row| row.label.clone())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Theme colors",
+            "Show message timestamps",
+            "Show message indices",
+            "Show message token count",
+            "Show message duration",
+            "Message timing",
+            "Render markdown",
+            "Reasoning display",
+            "Highlight dialogue",
+            "Code block syntax highlighting",
+        ]
+    );
+    assert!(settings(&mut app).status().is_none(), "no status row");
+    select_row(&mut app, "Show message timestamps", 0);
+    assert_eq!(
+        value_of(&mut app, "Show message timestamps", 0).0,
+        "Enabled"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(!app.runtime.config().ui.show_message_timestamps);
+    assert_eq!(
+        value_of(&mut app, "Show message timestamps", 0).0,
+        "Disabled"
+    );
+    select_row(&mut app, "Reasoning display", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["Always expanded", "Always collapsed", "Only last expanded"]
+    );
+    assert_eq!(settings_list(&mut app).cursor, 1);
+    choose(&mut app, "Only last expanded");
+    assert_eq!(
+        app.runtime.config().ui.values()["reasoning_display"],
+        json!("last_expanded")
+    );
+    assert_eq!(
+        value_of(&mut app, "Reasoning display", 0).0,
+        "Only last expanded"
+    );
+}
+
+#[test]
+fn the_color_scheme_list_previews_as_its_highlight_moves() {
+    let (mut app, _events) = start("settings-scheme");
+    command(&mut app, "/settings");
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(settings(&mut app).current().unwrap().label, "Theme colors");
+    assert_eq!(settings(&mut app).previewed_scheme(), None);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app).len(), 8);
+    assert_eq!(
+        settings(&mut app).previewed_scheme(),
+        Some(ashyo::config::ColorScheme::BlueGraphite),
+        "the list opens on the scheme in force"
+    );
+    assert_eq!(
+        settings_title(&mut app),
+        "settings — Theme colors — ↑↓: preview, enter: choose, esc: cancel"
+    );
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(
+        settings(&mut app).previewed_scheme(),
+        Some(ashyo::config::ColorScheme::BlueMist),
+        "the hook follows the highlight"
+    );
+    let rows = picker_box(&mut app).1;
+    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
+    assert!(
+        rows[rule + 1].starts_with(" Previewing Blue Mist."),
+        "{:?}",
+        rows[rule + 1]
+    );
+    let said = rows[rule + 1..].join(" ");
+    let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        said.ends_with(
+            "Enter keeps it and writes it to your config file; esc puts Blue Graphite back."
+        ),
+        "{said}"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(settings(&mut app).previewed_scheme(), None, "esc ends it");
+    assert_eq!(
+        app.runtime.config().ui.color_scheme,
+        ashyo::config::ColorScheme::BlueGraphite,
+        "and keeps the scheme"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Violet Mist");
+    assert_eq!(settings(&mut app).previewed_scheme(), None);
+    assert_eq!(
+        app.runtime.config().ui.color_scheme,
+        ashyo::config::ColorScheme::VioletMist,
+        "enter keeps it"
+    );
+    assert_eq!(value_of(&mut app, "Theme colors", 0).0, "Violet Mist");
+}
+
+#[test]
+fn the_endpoints_under_the_test_row_refresh_each_tick() {
+    let (mut app, _events) = start("settings-endpoints");
+    new_chat(&mut app);
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    let listed = |app: &mut App| {
+        (settings(app).rows.iter())
+            .filter(|row| row.label.starts_with("127.0.0.1:"))
+            .count()
+    };
+    assert_eq!(listed(&mut app), 0);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let url = format!("http://127.0.0.1:{port}/");
+    let _ = app
+        .runtime
+        .claim_endpoint(&url, ashyo::runtime::Gate::Immediate);
+    assert_eq!(listed(&mut app), 0, "not until the tick");
+    app.tick();
+    assert!(listed(&mut app) >= 1, "the endpoint under the Test row");
+    let rows = &settings(&mut app).rows;
+    let test = rows
+        .iter()
+        .position(|row| row.label == "Connection")
+        .unwrap();
+    assert_eq!(rows[test + 1].label, "Endpoints");
+    let endpoint = &rows[test + 2];
+    assert_eq!(endpoint.label, format!("127.0.0.1:{port}"));
+    assert!(endpoint.color.is_some(), "in status color");
+}
+
+// The library, in its box.
 
 #[test]
 fn library_creates_edits_renames_and_deletes_items() {
@@ -2841,76 +3844,15 @@ fn listed_providers() -> Vec<ModelProvider> {
     .collect()
 }
 
-/// Press `m` on the selected row of the settings or the library, as the application does, and
-/// open the picker it asks for over `providers` in place of the listing, which needs the
-/// network.
+/// Press `m` on the selected row of the library, as the application does, and open the picker
+/// it asks for over `providers` in place of the listing, which needs the network.
 fn pick_model_provider(app: &mut App, providers: Vec<ModelProvider>) {
     let m = key(KeyCode::Char('m'));
-    let command = match app.boxes.last_mut().unwrap() {
-        Surface::Settings(settings) => settings.handle_key(m),
-        Surface::Library(library) => library.handle_key(m),
-        _ => panic!("no rows"),
-    };
+    let command = library(app).handle_key(m);
     let Command::Do(Action::PickModelProvider(field)) = command else {
         panic!("m does not pick a model provider");
     };
     app.modal = Some(super::app::model_provider_picker(field, providers).unwrap());
-}
-
-/// Clear the prompt's text.
-fn clear_prompt(app: &mut App) {
-    ctrl(app, 'a');
-    press(app, &[KeyCode::Backspace]);
-}
-
-#[test]
-fn the_model_provider_picker_appends_a_provider_in_the_settings() {
-    let (mut app, _events) = start("model-provider-picker-settings");
-    new_chat(&mut app);
-    command(&mut app, "/settings");
-    select_row(&mut app, "Provider", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "OpenRouter");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "  Model providers: Any provider");
-    assert_shows(&mut app, "m Add provider · Enter edits one per line");
-    select_row(&mut app, "Model providers", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    replace(&mut app, "chutes");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "* Model providers: chutes");
-    pick_model_provider(&mut app, listed_providers());
-    assert_shows(&mut app, "AtlasCloud · atlas-cloud");
-    assert_hides(&mut app, "Chutes · chutes");
-    type_text(&mut app, "name");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(failure(&mut app), None);
-    let id = app.chat.as_ref().unwrap().id.clone();
-    let listed = |app: &App| {
-        let config = app.runtime.config();
-        app.runtime
-            .with_chat(&id, |chat| {
-                chat.setting(&config, Kind::Connection, "model_providers")
-                    .unwrap()
-                    .value
-            })
-            .unwrap()
-    };
-    assert_eq!(listed(&app), json!(["chutes", "nameless"]));
-    assert_shows(&mut app, "* Model providers: chutes");
-    assert_shows(&mut app, "    nameless");
-    press(&mut app, &[KeyCode::Enter]);
-    clear_prompt(&mut app);
-    type_text(&mut app, "nameless");
-    ctrl(&mut app, 'j');
-    type_text(&mut app, "chutes");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(listed(&app), json!(["nameless", "chutes"]));
-    press(&mut app, &[KeyCode::Enter]);
-    clear_prompt(&mut app);
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(listed(&app), json!([]));
-    assert_shows(&mut app, "  Model providers: Any provider");
 }
 
 #[test]
@@ -3270,7 +4212,7 @@ fn details_and_delete_run_from_the_title_row() {
 #[test]
 fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
     let (mut app, _events) = start("chat-commands");
-    for text in ["/close", "/rename Tea", "/settings"] {
+    for text in ["/close", "/rename Tea"] {
         command(&mut app, text);
         assert_eq!(
             app.notice,
@@ -3796,8 +4738,8 @@ fn serve(status: u16, body: String) -> u16 {
     port
 }
 
-/// The chat's models listed by OpenRouter at the loopback `port`, the provider being
-/// code-owned and so out of any config file's reach.
+/// The models of the chat, or of the chat defaults, listed by OpenRouter at the loopback
+/// `port`, the provider being code-owned and so out of any config file's reach.
 fn loopback_models(port: u16) -> ListModels {
     Box::new(move |runtime, id| {
         let mut config = runtime.config();
@@ -3807,7 +4749,14 @@ fn loopback_models(port: u16) -> ListModels {
         provider.address = "127.0.0.1".to_owned();
         provider.port = Some(port.into());
         provider.ssl = false;
-        let chat = runtime.with_chat(id, |chat| chat.clone())?;
+        let chat = match id {
+            Some(id) => runtime.with_chat(id, |chat| chat.clone())?,
+            None => {
+                let mut chat = ashyo::chat::Chat::new(None);
+                chat.state = config.defaults.clone();
+                chat
+            }
+        };
         ashyo::runtime::Adapter::new(runtime, &chat, &config)?.list_models()
     })
 }

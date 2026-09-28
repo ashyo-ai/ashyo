@@ -321,14 +321,7 @@ impl Editor {
     /// `masked`.
     pub fn view(&self, masked: bool) -> Text<'static> {
         if masked {
-            let bullets = |at: usize| self.text[..at].chars().count() * '•'.len_utf8();
-            let shown = Editor {
-                text: "•".repeat(self.text.chars().count()),
-                cursor: bullets(self.cursor),
-                anchor: self.anchor.map(bullets),
-                width: None,
-            };
-            return shown.view(false);
+            return self.masked().view(false);
         }
         let mut lines = Vec::new();
         let mut start = 0;
@@ -338,6 +331,18 @@ impl Editor {
             start = end + 1;
         }
         Text::from(lines)
+    }
+
+    /// The editor as a secret is drawn: each character a bullet, the cursor and the selection on
+    /// the same characters.
+    pub fn masked(&self) -> Editor {
+        let bullets = |at: usize| self.text[..at].chars().count() * '•'.len_utf8();
+        Editor {
+            text: "•".repeat(self.text.chars().count()),
+            cursor: bullets(self.cursor),
+            anchor: self.anchor.map(bullets),
+            width: self.width,
+        }
     }
 
     /// The row of the text in `range`, the selection in the selection role and, if `cursor`,

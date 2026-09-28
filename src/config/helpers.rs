@@ -5,6 +5,13 @@ use super::node::{Node, check_keys, fields};
 use super::schema::*;
 use super::{Config, Result};
 
+impl Ui {
+    /// Every preference and its value, in its JSON form, as a frontend reads them.
+    pub fn values(&self) -> Map<String, Value> {
+        fields(self)
+    }
+}
+
 impl Provider {
     /// The connection-preset fields beyond the universal ones that apply to a preset of this
     /// provider: its category's, then its own.

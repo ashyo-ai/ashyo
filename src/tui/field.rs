@@ -1,10 +1,10 @@
-//! A field list as the settings screen and the library lay it out: rows built from the view
-//! specs, each a heading or a field with its label, value, and the summary line under it, and
-//! what editing a field sets.
+//! A field list as the settings box and the library lay it out: rows built from the view specs,
+//! each a heading or a field with its label, value, and the note on it, and what editing a field
+//! sets.
 
 use ashyo::config::Kind;
 use ashyo::view::{Control, Number};
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::style::{Color, Modifier, Style, Stylize};
 use ratatui::text::{Line, Span};
 use serde_json::Value;
 
@@ -32,6 +32,8 @@ pub enum Target {
     Item(Kind, String, String),
     /// Whether the sampler group with the title is hidden for the chat.
     HiddenGroup(&'static str),
+    /// The appearance preference with the key.
+    Ui(&'static str),
 }
 
 /// A field as a row edits it: where its value goes, how, and the value it holds.
@@ -136,6 +138,7 @@ pub struct Row {
     /// The kind of item whose preset actions the row offers.
     pub kind: Option<Kind>,
     pub field: Option<Field>,
+    pub color: Option<Color>,
 }
 
 impl Row {
@@ -147,6 +150,7 @@ impl Row {
             overridden: false,
             kind: None,
             field: None,
+            color: None,
         }
     }
 
@@ -182,6 +186,13 @@ impl Row {
 
     pub fn overridden(self, overridden: bool) -> Row {
         Row { overridden, ..self }
+    }
+
+    pub fn color(self, color: Color) -> Row {
+        Row {
+            color: Some(color),
+            ..self
+        }
     }
 
     pub fn is_heading(&self) -> bool {

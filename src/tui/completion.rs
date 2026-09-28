@@ -8,11 +8,11 @@ use super::scroll::{drag_row, follow_row, moved};
 
 pub const LIMIT: usize = 10;
 
-const MODEL_ROWS: usize = 100;
+pub const MODEL_ROWS: usize = 100;
 
 pub const NO_MODELS: &str = "no model matches";
 
-const CURRENT_MODEL: &str = " •";
+pub const CURRENT_MODEL: &str = " •";
 
 /// A row of the dock: what taking it writes, what it shows, the description beside that, and
 /// the short word right-aligned at its end.

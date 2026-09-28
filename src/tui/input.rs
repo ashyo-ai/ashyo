@@ -117,6 +117,9 @@ impl App {
             return self.search_key(key);
         }
         if !self.boxes.is_empty() {
+            if control(&key, 'v') && self.settings_take_text() {
+                return self.paste_key();
+            }
             return self.box_key(key);
         }
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
@@ -346,7 +349,7 @@ impl App {
                 }
                 _ => Command::None,
             },
-            Some(Surface::Settings(settings)) => settings.handle_key(key),
+            Some(Surface::Settings(settings)) => settings.handle_key(key, visible),
             Some(Surface::Library(library)) => library.handle_key(key),
             Some(Surface::Inspector(inspector)) => inspector.handle_key(key, visible),
             Some(Surface::Itemization(itemization)) => itemization.handle_key(key, visible),
@@ -480,7 +483,7 @@ impl App {
             return self.show(Report::Notice(NO_CHAT.to_owned()));
         };
         let (id, current) = (chat.id.clone(), chat.status.model.clone());
-        let models = match (self.list_models)(&self.runtime, &id) {
+        let models = match (self.list_models)(&self.runtime, Some(&id)) {
             Ok(models) => models,
             Err(e) => return self.fail(e.to_string()),
         };
@@ -587,11 +590,24 @@ impl App {
         }
     }
 
-    /// Put `text` where typing goes: a prompt's editor while one is up, the search prompt while
-    /// it is open, else the composer, in place of its selection, the composer focused. Nothing
-    /// lands while a box is up.
+    /// Whether the settings box is up taking text: a value edited in its row, a name it asks
+    /// for, or the models' filter.
+    fn settings_take_text(&self) -> bool {
+        matches!(self.boxes.last(), Some(Surface::Settings(settings)) if settings.takes_text())
+    }
+
+    /// Put `text` where typing goes: a prompt's editor while one is up, what the settings box
+    /// takes text in, the search prompt while it is open, else the composer, in place of its
+    /// selection, the composer focused. Nothing else lands while a box is up.
     pub fn paste(&mut self, text: &str) {
-        if text.is_empty() || !self.boxes.is_empty() {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
+            settings.paste(text);
+            return;
+        }
+        if !self.boxes.is_empty() {
             return;
         }
         if let Some(editor) = &mut self.search {
@@ -803,7 +819,7 @@ impl App {
                 None => (false, false),
             };
             return match name {
-                RENAME | CLOSE | SETTINGS | MODEL | DELETE | INSPECTOR | TREE if !open => {
+                RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE if !open => {
                     self.show(Report::Notice(NO_CHAT.to_owned()));
                 }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
@@ -859,8 +875,8 @@ impl App {
         }
         let (x, y) = (mouse.column, mouse.row);
         match mouse.kind {
-            MouseEventKind::ScrollUp => self.wheel(y, -WHEEL_STEP),
-            MouseEventKind::ScrollDown => self.wheel(y, WHEEL_STEP),
+            MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
+            MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
             MouseEventKind::Down(MouseButton::Left) => {
                 self.notice = None;
                 self.click(x, y);
@@ -871,16 +887,19 @@ impl App {
         }
     }
 
-    /// The wheel at row `y`: a box scrolls whatever the pointer is over; else the dock, the
-    /// docked prompt, the composer, or anything else the transcript, by the region under it.
-    fn wheel(&mut self, y: u16, rows: isize) {
+    /// The wheel at `x`, `y`: a box scrolls whatever the pointer is over, the settings the list
+    /// under it; else the dock, the docked prompt, the composer, or anything else the
+    /// transcript, by the region under it.
+    fn wheel(&mut self, x: u16, y: u16, rows: isize) {
         if self.modal.is_some() {
             return;
         }
-        let visible = usize::from(box_areas(self.frame_area()).2.height);
+        let window = box_areas(self.frame_area()).2;
+        let visible = usize::from(window.height);
         if let Some(surface) = self.boxes.last_mut() {
             match surface {
                 Surface::Keys(offset) => *offset = offset.saturating_add_signed(rows),
+                Surface::Settings(settings) => settings.wheel(x, y, rows, window),
                 Surface::Picker(picker) => picker.scroll(rows, visible),
                 Surface::Tree(tree) => tree.scroll(rows, visible),
                 _ => {

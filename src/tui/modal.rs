@@ -1,5 +1,5 @@
-//! The modals: a prompt for text, a confirmation, a picker, and the choice switching an item
-//! with unsaved changes offers; their keys and how they draw over the screen.
+//! The modals the library still asks with: a prompt for text, a confirmation, and a picker;
+//! their keys and how they draw over the screen.
 
 use ashyo::view::Control;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -17,7 +17,6 @@ use super::theme::P;
 fn submitted(submit: Submit, text: String) -> Result<Action, String> {
     Ok(match submit {
         Submit::Field(field) => Action::Set(field.target.clone(), field.parse(&text)?),
-        Submit::SavePresetAs(kind) => Action::SavePresetAs(kind, text),
         Submit::RenamePreset(kind, name) => Action::RenamePreset(kind, name, text),
         Submit::NewItem(kind) => Action::NewItem(kind, text),
         Submit::ImportCard => Action::ImportCard(text),
@@ -110,23 +109,6 @@ pub fn handle_key(modal: Modal, key: KeyEvent) -> (Option<Modal>, Option<Action>
                 None,
             )
         }
-        Modal::Switch {
-            kind,
-            name,
-            savable,
-        } => match key.code {
-            KeyCode::Char('d') => (None, Some(Action::Select(kind, name, true))),
-            KeyCode::Char('s') if savable => (None, Some(Action::SaveThenSelect(kind, name))),
-            KeyCode::Esc => (None, None),
-            _ => (
-                Some(Modal::Switch {
-                    kind,
-                    name,
-                    savable,
-                }),
-                None,
-            ),
-        },
     }
 }
 
@@ -217,33 +199,6 @@ pub fn render(frame: &mut Frame, area: Rect, modal: &Modal) {
                 .highlight_style(Style::new().reversed());
             let mut state = ListState::default().with_selected((!empty).then_some(*cursor));
             frame.render_stateful_widget(list, list_area, &mut state);
-        }
-        Modal::Switch { name, savable, .. } => {
-            let name = name.as_deref().unwrap_or("None");
-            let text = if *savable {
-                format!(
-                    "Switching to {name} will discard the current changes unless you save them first."
-                )
-            } else {
-                format!(
-                    "Switching to {name} will discard the current changes. No selected item to save into."
-                )
-            };
-            let keys = if *savable {
-                "d Discard and switch · s Save then switch · Esc Cancel"
-            } else {
-                "d Discard and switch · Esc Cancel"
-            };
-            let area = centered(frame, area, width, 6);
-            frame.render_widget(
-                Paragraph::new(Text::from(vec![
-                    Line::from(text),
-                    Line::from(keys).fg(P.muted),
-                ]))
-                .block(Block::bordered().title("Unsaved changes"))
-                .wrap(Wrap { trim: false }),
-                area,
-            );
         }
     }
 }

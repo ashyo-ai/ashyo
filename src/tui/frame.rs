@@ -650,8 +650,8 @@ impl App {
                 }
             }
             Surface::Settings(settings) => {
-                settings.render(frame, inner);
-                "settings — esc: close"
+                settings.render(frame.buffer_mut(), window);
+                &settings.title(title.width.into())
             }
             Surface::Library(library) => {
                 library.render(frame, inner);

@@ -79,11 +79,11 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         entry("ctrl+s", "open chat picker"),
         entry(
             "pageup / pagedown",
-            "scroll by a page: the completion dock, the composer once it holds more rows than it shows, or the focused pane",
+            "scroll by a page: the completion dock, the focused settings list, the composer once it holds more rows than it shows, or the focused pane",
         ),
         entry(
             "mouse wheel",
-            "scroll whatever is under the pointer: transcript, docked prompt, composer, box, or completion dock",
+            "scroll whatever is under the pointer: transcript, docked prompt, composer, box, settings list, or completion dock",
         ),
         entry(
             "mouse click",
@@ -191,26 +191,27 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "swipe the last reply to its previous / next alternate, generating a new one past the last",
         ),
         entry(
-            "tab / shift+tab, right / left (settings)",
-            "the next / previous tab",
+            "left / right (settings open)",
+            "move the focus between the categories and the highlighted category's rows",
         ),
         entry(
-            "up / down, k / j (settings, library)",
-            "select the previous / next row",
+            "up / down, pageup / pagedown (settings open)",
+            "move the highlight in the focused list / scroll it by a window, the highlight left where it is",
         ),
         entry(
-            "enter / u / m (settings)",
-            "edit the selected value / reset it / pick its model or add a model provider",
+            "enter (settings open)",
+            "change the highlighted row: a switch flips; a choice lists its options in place, up / down moving, enter choosing, esc going back, the theme colors previewed as the highlight moves; the model lists the connection's models, typing narrowing; the model providers list those not yet listed; any other value is edited in its row with the composer's keys, enter saving it and esc putting it back",
         ),
         entry(
-            "s / a / r / x (settings)",
-            "save the selected preset / save it as / rename it / delete it",
+            "tab (settings open)",
+            "cycle the highlighted row's actions in the title row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, the connection's test, a changed value's reset, a model provider's removal; enter runs the one shown, esc backs out; save as and rename ask for the name, delete asks first, where y deletes and n or esc keeps it",
         ),
         entry(
-            "T / U / N (settings)",
-            "test the connection / reset the samplers / neutralize them",
+            "tab / enter / esc (unsaved changes)",
+            "switching a preset holding unsaved changes asks first: tab cycles discard and switch, save then switch, and cancel; enter answers, esc cancels",
         ),
-        entry("L (settings)", "open the library"),
+        entry("esc (settings open)", "close the settings"),
+        entry("up / down, k / j (library)", "select the previous / next row"),
         entry(
             "left / right, h / l, tab / shift+tab (library)",
             "move between the kinds, the items, and the fields",
@@ -235,7 +236,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "up / down, home / end (prompt inspector, prompt itemization)",
             "scroll a row / to the top or the bottom",
         ),
-        entry("q / esc (settings, library)", "close the box"),
+        entry("q / esc (library)", "close the box"),
         entry(
             "enter / esc (text prompt)",
             "save the text / cancel; typing narrows a list of options, up / down select one",

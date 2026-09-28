@@ -26,7 +26,7 @@ use super::field::{Field, Target};
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
-use super::settings::Settings;
+use super::settings::{Mode as SettingsMode, Settings};
 use super::tree::Tree;
 
 /// A box over the frame, taking every key until it closes.
@@ -109,7 +109,6 @@ impl Live {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Submit {
     Field(Field),
-    SavePresetAs(Kind),
     RenamePreset(Kind, String),
     NewItem(Kind),
     ImportCard,
@@ -138,13 +137,6 @@ pub enum Modal {
         filter: Editor,
         cursor: usize,
         target: Target,
-    },
-    /// Switching the item of a kind that has unsaved changes.
-    Switch {
-        kind: Kind,
-        name: Option<String>,
-        /// Whether the changes can be saved into the selected item first.
-        savable: bool,
     },
 }
 
@@ -344,8 +336,10 @@ pub struct App {
     pub clock: Box<dyn Fn() -> Instant>,
     /// The wall-clock time the clock's start was at, which the history's times are read from.
     started: (jiff::Timestamp, Instant),
-    /// The models the chat with an id lists, which the tests stand in for.
+    /// The models the chat with an id, or the chat defaults, list, which the tests stand in for.
     pub list_models: ListModels,
+    /// The providers a provider routes to, which the tests stand in for.
+    pub list_model_providers: ListModelProviders,
     /// The clipboard as its tool reads it, which the tests stand in for.
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
     pub capture: Option<Capture>,
@@ -360,8 +354,12 @@ pub struct App {
 
 type Outcome = Result<(), String>;
 
-/// How the models of the open chat with an id are listed.
-pub type ListModels = Box<dyn Fn(&Runtime, &str) -> ashyo::runtime::Result<Vec<Model>>>;
+/// How the models of the open chat with an id, or of the chat defaults with none, are listed.
+pub type ListModels = Box<dyn Fn(&Runtime, Option<&str>) -> ashyo::runtime::Result<Vec<Model>>>;
+
+/// How the providers a provider routes to are listed.
+pub type ListModelProviders =
+    Box<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>>>;
 
 fn error(error: impl ToString) -> String {
     error.to_string()
@@ -405,7 +403,13 @@ impl App {
             quit: false,
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
-            list_models: Box::new(|runtime, id| runtime.adapter(id)?.list_models()),
+            list_models: Box::new(|runtime, id| match id {
+                Some(id) => runtime.adapter(id)?.list_models(),
+                None => runtime.default_adapter()?.list_models(),
+            }),
+            list_model_providers: Box::new(|runtime, key| {
+                runtime.list_model_providers(runtime.config().provider(key))
+            }),
             read_clipboard: Box::new(super::clipboard::read_tool),
             capture: None,
             output: Vec::new(),
@@ -818,10 +822,14 @@ impl App {
                 return self.act(Action::OpenChat(fork));
             }
             Action::OpenSettings => {
-                let settings = Settings::new(&runtime, self.chat_id()?)?;
+                let chat = self.chat.as_ref().map(|chat| chat.id.clone());
+                let settings = Settings::new(&runtime, chat)?;
                 self.boxes.push(Surface::Settings(Box::new(settings)));
             }
-            Action::Set(target, value) => self.set(target, value)?,
+            Action::Set(target, value) => {
+                self.set(target, value)?;
+                self.settings_answered(|mode| matches!(mode, SettingsMode::Edit(_)));
+            }
             Action::Reset(target) => self.reset(target)?,
             Action::Select(kind, name, discard) => {
                 let dirty = !discard
@@ -829,38 +837,41 @@ impl App {
                         Some(Surface::Settings(settings)) => settings.dirty(kind),
                         _ => false,
                     };
-                if dirty {
-                    let savable = match self.boxes.last() {
-                        Some(Surface::Settings(settings)) => settings.selected(kind).is_some(),
-                        _ => false,
-                    };
-                    self.modal = Some(Modal::Switch {
-                        kind,
-                        name,
-                        savable,
-                    });
-                } else {
-                    self.patch(select_patch(kind, name, discard)?)?;
+                match self.boxes.last_mut() {
+                    Some(Surface::Settings(settings)) if dirty => settings.ask_switch(kind, name),
+                    _ => self.patch(select_patch(kind, name, discard)?)?,
                 }
             }
             Action::SaveThenSelect(kind, name) => {
-                runtime.save_preset(&self.chat_id()?, kind).map_err(error)?;
+                match self.subject()? {
+                    Some(id) => runtime.save_preset(&id, kind),
+                    None => runtime.save_default_preset(kind),
+                }
+                .map_err(error)?;
                 self.patch(select_patch(kind, name, false)?)?;
             }
             Action::SavePreset(kind) => {
-                runtime.save_preset(&self.chat_id()?, kind).map_err(error)?;
+                match self.subject()? {
+                    Some(id) => runtime.save_preset(&id, kind),
+                    None => runtime.save_default_preset(kind),
+                }
+                .map_err(error)?;
                 self.show(Report::Notice("Saved.".to_owned()));
             }
             Action::SavePresetAs(kind, name) => {
-                let name = runtime
-                    .save_preset_as(&self.chat_id()?, kind, &name)
-                    .map_err(error)?;
+                let name = match self.subject()? {
+                    Some(id) => runtime.save_preset_as(&id, kind, &name),
+                    None => runtime.save_default_preset_as(kind, &name),
+                }
+                .map_err(error)?;
+                self.settings_answered(|mode| matches!(mode, SettingsMode::Name { .. }));
                 self.show(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
                 runtime
                     .rename_preset(kind, &name, &new_name)
                     .map_err(error)?;
+                self.settings_answered(|mode| matches!(mode, SettingsMode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.follow(new_name);
                 }
@@ -869,15 +880,20 @@ impl App {
                 runtime.delete_preset(kind, &name).map_err(error)?;
             }
             Action::PickModel(target) => {
-                let models = match &target {
-                    Target::Item(_, name, _) => {
-                        runtime.list_library_connection_models(Some(name), &Map::new())
+                if let Some(Surface::Settings(_)) = self.boxes.last() {
+                    let subject = self.subject()?;
+                    let models = (self.list_models)(&runtime, subject.as_deref()).map_err(error)?;
+                    if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
+                        settings.list_models(models);
                     }
-                    _ => runtime
-                        .adapter(&self.chat_id()?)
-                        .and_then(|adapter| adapter.list_models()),
+                    return Ok(());
                 }
-                .map_err(error)?;
+                let Target::Item(_, name, _) = &target else {
+                    return Ok(());
+                };
+                let models = runtime
+                    .list_library_connection_models(Some(name), &Map::new())
+                    .map_err(error)?;
                 if models.is_empty() {
                     return Err("No models found.".to_owned());
                 }
@@ -900,18 +916,27 @@ impl App {
                     Target::Item(_, name, _) => (config.connection_presets.iter())
                         .find(|preset| preset.name == *name)
                         .map(|preset| preset.provider),
-                    _ => runtime
-                        .with_chat(&self.chat_id()?, |chat| chat.provider(&config))
-                        .map_err(error)?,
+                    _ => match self.subject()? {
+                        Some(id) => runtime
+                            .with_chat(&id, |chat| chat.provider(&config))
+                            .map_err(error)?,
+                        None => config.defaults.provider(&config),
+                    },
                 }
                 .ok_or_else(|| error(ashyo::chat::Error::NoProvider))?;
-                let providers = runtime
-                    .list_model_providers(config.provider(provider))
-                    .map_err(error)?;
-                self.modal = Some(model_provider_picker(field, providers)?);
+                let providers = (self.list_model_providers)(&runtime, provider).map_err(error)?;
+                match self.boxes.last_mut() {
+                    Some(Surface::Settings(settings)) => settings.list_providers(providers),
+                    _ => self.modal = Some(model_provider_picker(field, providers)?),
+                }
             }
             Action::TestConnection => {
-                let result = runtime.test_chat_connection(&self.chat_id()?);
+                let result = match self.subject()? {
+                    Some(id) => runtime.test_chat_connection(&id),
+                    None => runtime
+                        .default_adapter()
+                        .and_then(|adapter| adapter.test_connection()),
+                };
                 if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
                     settings.connected = result.is_ok();
                 }
@@ -1005,15 +1030,41 @@ impl App {
         }
     }
 
-    /// Apply `patch` to the open chat's settings, taking the greetings it took out of the
-    /// transcript and putting the greetings it seeded in it.
+    /// Whose settings a change goes to: while the settings box is up, the chat it edits, or
+    /// none for the chat defaults; else the shown chat.
+    fn subject(&self) -> Result<Option<String>, String> {
+        match self.boxes.last() {
+            Some(Surface::Settings(settings)) => Ok(settings.chat_id.clone()),
+            _ => self.chat_id().map(Some),
+        }
+    }
+
+    /// The settings box's question or field, when `asking` says it is up, answered: the box
+    /// goes back to its rows.
+    fn settings_answered(&mut self, asking: impl Fn(&SettingsMode) -> bool) {
+        if let Some(Surface::Settings(settings)) = self.boxes.last_mut()
+            && asking(&settings.mode)
+        {
+            settings.mode = SettingsMode::Rows;
+        }
+    }
+
+    /// Apply `patch` to the settings a change goes to: a chat's, taking the greetings it took
+    /// out of the shown chat's transcript and putting the greetings it seeded in it, or the
+    /// chat defaults.
     fn patch(&mut self, patch: SettingsPatch) -> Outcome {
+        let Some(id) = self.subject()? else {
+            return self.runtime.update_defaults(&patch).map_err(error);
+        };
         let change = self
             .runtime
-            .update_chat_settings(&self.chat_id()?, &patch)
+            .update_chat_settings(&id, &patch)
             .map_err(error)?;
-        if let (Some(id), Some(chat)) = (&change.removed, &mut self.chat) {
-            chat.remove(id);
+        let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) else {
+            return Ok(());
+        };
+        if let Some(removed) = &change.removed {
+            chat.remove(removed);
         }
         if let Some(turn) = change.seeded {
             self.put(turn);
@@ -1080,6 +1131,7 @@ impl App {
                     .map_err(error)?;
                 return Ok(());
             }
+            Target::Ui(key) => return self.runtime.update_ui(&one(key, value)).map_err(error),
         };
         self.patch(patch)
     }

@@ -593,6 +593,14 @@ impl Runtime {
         Adapter::new(self, chat, &config)
     }
 
+    /// An adapter for the connection the chat defaults hold, as a new chat would start with it.
+    pub fn default_adapter(&self) -> Result<Adapter<'_>> {
+        let config = self.config();
+        let mut chat = Chat::new(None);
+        chat.state = config.defaults.clone();
+        Adapter::new(self, &chat, &config)
+    }
+
     /// Cache `tokens` as the count of the content hashing to `hash` of the message with
     /// `message_id` in the open chat with `chat_id`, if its content still hashes so. Returns
     /// whether it did.
