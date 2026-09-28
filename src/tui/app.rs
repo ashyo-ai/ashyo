@@ -10,7 +10,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use ashyo::chat::SettingsPatch;
-use ashyo::config::{Kind, Protocol, ProviderKey};
+use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::view::{ChatQuery, ChatSort, TurnView};
@@ -236,6 +236,8 @@ pub enum Capture {
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
+    /// The appearance preferences as last read, which the transcript renders by.
+    pub ui: Ui,
     /// The chat shown.
     pub chat: Option<Chat>,
     /// The other open chats, each with its transcript's window, the one shown last first.
@@ -325,9 +327,11 @@ impl App {
     /// The application over `runtime`, following its generations by `events`, on the chat
     /// picker.
     pub fn new(runtime: Arc<Runtime>, events: Receiver<StreamEvent>) -> App {
+        let ui = runtime.config().ui;
         let mut app = App {
             runtime,
             events,
+            ui,
             chat: None,
             parked: Vec::new(),
             streams: HashMap::new(),
@@ -1079,7 +1083,11 @@ impl App {
                     .map_err(error)?;
                 return Ok(());
             }
-            Target::Ui(key) => return self.runtime.update_ui(&one(key, value)).map_err(error),
+            Target::Ui(key) => {
+                self.runtime.update_ui(&one(key, value)).map_err(error)?;
+                self.ui = self.runtime.config().ui;
+                return Ok(());
+            }
         };
         self.patch(patch)
     }

@@ -250,26 +250,45 @@ impl App {
             let Some(source) = &row.source else {
                 continue;
             };
-            let text = &rows.texts[source.text][source.range.clone()];
-            let from = if index == start.0 {
-                byte_at(text, start.1.saturating_sub(source.indent))
-            } else {
-                0
+            let (from, to) = match &source.rendered {
+                None => {
+                    let text = &rows.texts[source.text][source.range.clone()];
+                    let from = if index == start.0 {
+                        byte_at(text, start.1.saturating_sub(source.indent))
+                    } else {
+                        0
+                    };
+                    let to = if index == end.0 {
+                        byte_after(text, (end.1 + 1).saturating_sub(source.indent))
+                    } else {
+                        text.len()
+                    };
+                    (source.range.start + from, source.range.start + to.max(from))
+                }
+                Some(rendered) => {
+                    let range = &source.range;
+                    let from = match start.1.checked_sub(source.indent) {
+                        Some(column) if index == start.0 => {
+                            rendered.at(column).map_or(range.end, |said| said.start)
+                        }
+                        _ => range.start,
+                    };
+                    let to = match end.1.checked_sub(source.indent) {
+                        _ if index != end.0 => range.end,
+                        Some(column) => rendered.at(column).map_or(range.end, |said| said.end),
+                        None => range.start,
+                    };
+                    (from, to.max(from))
+                }
             };
-            let to = if index == end.0 {
-                byte_after(text, (end.1 + 1).saturating_sub(source.indent))
-            } else {
-                text.len()
-            };
-            let (from, to) = (source.range.start + from, source.range.start + to.max(from));
             match slices.last_mut() {
-                Some((text, _, last)) if *text == source.text => *last = to,
+                Some((text, _, last)) if *text == source.text => *last = (*last).max(to),
                 _ => slices.push((source.text, from, to)),
             }
         }
         slices
             .iter()
-            .map(|&(text, from, to)| &rows.texts[text][from..to])
+            .filter_map(|&(text, from, to)| rows.texts[text].get(from..to))
             .collect::<Vec<_>>()
             .join("\n\n")
     }

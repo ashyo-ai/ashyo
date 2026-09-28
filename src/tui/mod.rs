@@ -14,6 +14,7 @@ mod input;
 mod inspector;
 mod keyshelp;
 mod library;
+mod markdown;
 mod picker;
 mod scroll;
 mod settings;

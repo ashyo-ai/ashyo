@@ -11,6 +11,7 @@ use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, NO_MODELS};
 use super::format::{truncate, width, wrap_words};
+use super::markdown::Flags;
 use super::scroll::{follow_row, scrollbar};
 use super::theme::{P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
@@ -312,7 +313,7 @@ impl App {
             return;
         };
         let focused = self.focus == Focus::Transcript;
-        let rows = chat.rows(self.text_width(), focused, self.now());
+        let rows = chat.rows(self.text_width(), focused, self.now(), Flags::new(&self.ui));
         let total = rows.rows.len();
         let last = total.saturating_sub(visible);
         let text = self.text_width() as u16;

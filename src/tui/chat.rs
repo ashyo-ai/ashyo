@@ -1,5 +1,6 @@
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::time::Instant;
 
@@ -13,6 +14,7 @@ use ratatui::text::{Line, Span};
 use super::app::{Action, Command, Generate, Live, Report};
 use super::editor::Editor;
 use super::format::{self, wrap_ranges};
+use super::markdown::{self, Flags, Rendering};
 use super::theme::{P, bold, fg};
 
 /// What an in-place edit says under its field.
@@ -39,10 +41,39 @@ pub struct Row {
 pub struct Source {
     /// Which of the transcript's texts.
     pub text: usize,
-    /// The bytes of it the row shows.
+    /// The bytes of it the row shows; for a rendered row, from where a selection beginning
+    /// before the row's text begins to where one ending past it ends.
     pub range: Range<usize>,
     /// The columns the row draws before them.
     pub indent: usize,
+    /// For a row rendered from the text, where each character it draws was said.
+    pub rendered: Option<Rendered>,
+}
+
+/// Where the characters a rendered row draws were said in its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rendered {
+    /// Each character, its width and the bytes of the text it was rendered from; none for one
+    /// not said there as it is drawn.
+    pub cells: Vec<(usize, Option<Range<usize>>)>,
+    /// The whole lines of the text the row's line came from, which a character said nowhere
+    /// stands for.
+    pub line: Range<usize>,
+}
+
+impl Rendered {
+    /// The bytes of the text the character drawn at `column` of the row's text came from: its
+    /// own, or its whole lines for one said nowhere; none past the row's last character.
+    pub fn at(&self, column: usize) -> Option<Range<usize>> {
+        let mut x = 0;
+        for (width, said) in &self.cells {
+            x += width;
+            if column < x {
+                return Some(said.clone().unwrap_or_else(|| self.line.clone()));
+            }
+        }
+        None
+    }
 }
 
 /// The transcript as drawn: its rows, the texts they show slices of, the rows each turn's card
@@ -76,11 +107,91 @@ impl Rows {
                     text: index,
                     range,
                     indent,
+                    rendered: None,
                 }),
                 marked: false,
             });
         }
         self.texts.push(text);
+    }
+
+    /// Rendered `lines` of `text` wrapped to `width` less `indent` and each line's lead, each
+    /// row indented by `indent` columns and its line's lead or hang; a rule drawn across the
+    /// width, a fence's rows painted in its background to the width. Every row knows where in
+    /// `text` each character it draws was said, so a selection copies the text between the
+    /// first selected character and the last; a row whose line came from none copies nothing.
+    fn lines(&mut self, text: &str, lines: &[&markdown::Line], indent: usize, width: usize) {
+        let index = self.texts.len();
+        for line in lines {
+            let said = line.text();
+            let lead = line.lead_width();
+            let columns = width.saturating_sub(indent + lead);
+            let margin = Span::raw(" ".repeat(indent));
+            let source = line
+                .source
+                .clone()
+                .filter(|source| text.get(source.clone()).is_some());
+            if line.rule {
+                let mut spans = vec![margin];
+                spans.extend(line.lead.iter().cloned());
+                spans.push(Span::styled("─".repeat(columns), fg(P.border)));
+                self.push(Line::from(spans));
+                continue;
+            }
+            let chars: Vec<(usize, char)> = said.char_indices().collect();
+            let ranges = wrap_ranges(&said, columns);
+            let last = ranges.len().saturating_sub(1);
+            for (row, range) in ranges.into_iter().enumerate() {
+                let mut spans = vec![margin.clone()];
+                spans.extend(
+                    if row == 0 { &line.lead } else { &line.hang }
+                        .iter()
+                        .cloned(),
+                );
+                let shown = slice(&line.spans, range.clone());
+                let taken: usize = shown.iter().map(|span| format::width(&span.content)).sum();
+                spans.extend(shown);
+                if let Some(fill) = line.fill {
+                    let pad = columns.saturating_sub(taken);
+                    spans.push(Span::styled(" ".repeat(pad), Style::new().bg(fill)));
+                }
+                let source = source.as_ref().map(|line_source| {
+                    let cells: Vec<(usize, Option<Range<usize>>)> = (chars.iter())
+                        .zip(&line.map)
+                        .filter(|((at, _), _)| range.contains(at))
+                        .map(|(&(_, c), said)| {
+                            let said = said.map(|at| at..at + c.len_utf8());
+                            (format::char_width(c), said)
+                        })
+                        .collect();
+                    let first = cells.iter().find_map(|(_, said)| said.clone());
+                    let final_ = cells.iter().rev().find_map(|(_, said)| said.clone());
+                    let start = match first {
+                        Some(said) if row > 0 => said.start,
+                        _ => line_source.start,
+                    };
+                    let end = match final_ {
+                        Some(said) if row < last => said.end,
+                        _ => line_source.end,
+                    };
+                    Source {
+                        text: index,
+                        range: start..end.max(start),
+                        indent: indent + lead,
+                        rendered: Some(Rendered {
+                            cells,
+                            line: line_source.clone(),
+                        }),
+                    }
+                });
+                self.rows.push(Row {
+                    line: Line::from(spans),
+                    source,
+                    marked: false,
+                });
+            }
+        }
+        self.texts.push(text.to_owned());
     }
 
     /// `edit`'s field wrapped to `width` less `indent`, its cursor drawn if `cursor`, then the
@@ -101,6 +212,28 @@ impl Rows {
         self.push(Line::styled(hint, fg(P.muted)));
     }
 }
+
+/// The spans of `spans` that the bytes `range` of what they say fall in, cut to them.
+fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for span in spans {
+        let end = at + span.content.len();
+        let (from, to) = (range.start.max(at), range.end.min(end));
+        if from < to {
+            out.push(Span::styled(
+                span.content[from - at..to - at].to_owned(),
+                span.style,
+            ));
+        }
+        at = end;
+    }
+    out
+}
+
+/// Which text a rendering is of: the content or the reasoning (`true`) of the message with an id,
+/// or with none of the generation streaming into the chat.
+type Which = (Option<String>, bool);
 
 /// A failure or a notice reported while the chat was open, after the turn it followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +333,8 @@ pub struct Chat {
     pub status: Status,
     /// The generation streaming into the chat.
     pub live: Option<Live>,
+    /// The messages' contents and reasoning as last rendered, before wrapping.
+    renders: RefCell<HashMap<Which, Rendering>>,
 }
 
 /// Whether `text` holds nothing but whitespace.
@@ -237,6 +372,7 @@ impl Chat {
             notes: Vec::new(),
             status: Status::default(),
             live: None,
+            renders: RefCell::default(),
         };
         chat.refresh(runtime)?;
         Ok(chat)
@@ -631,10 +767,11 @@ impl Chat {
         ])
     }
 
-    /// The transcript's rows at `width` columns at `now`: the cards, one blank row between, a
-    /// live send's card after them, and each note after the turn it followed; the marked message's
-    /// rows marked, an in-place edit's cursor drawn while `focused`.
-    pub fn rows(&self, width: usize, focused: bool, now: Instant) -> Rows {
+    /// The transcript's rows at `width` columns at `now`, the texts rendered under `flags`: the
+    /// cards, one blank row between, a live send's card after them, and each note after the turn
+    /// it followed; the marked message's rows marked, an in-place edit's cursor drawn while
+    /// `focused`. The renderings of messages no longer shown are dropped.
+    pub fn rows(&self, width: usize, focused: bool, now: Instant, flags: Flags) -> Rows {
         let live = self.live.as_ref();
         let marked = self.marked();
         let mut rows = Rows::default();
@@ -664,6 +801,7 @@ impl Chat {
                 width,
                 focused,
                 now,
+                flags,
             };
             self.card(&mut rows, &card);
             if marked == Some(index) {
@@ -686,6 +824,7 @@ impl Chat {
                         width,
                         focused,
                         now,
+                        flags,
                     };
                     self.card(&mut rows, &card);
                 }
@@ -694,14 +833,51 @@ impl Chat {
                         Span::styled(format!("#{number} "), fg(P.muted)),
                         Span::styled(self.character.clone(), bold(P.assistant)),
                     ]));
-                    body(&mut rows, live_text(live, now), width);
+                    let said = Said {
+                        which: (None, false),
+                        text: &live_text(live, now),
+                        streaming: live.received,
+                        base: Style::new(),
+                    };
+                    self.body(&mut rows, said, width, flags);
                 }
             }
         }
         if self.turns().is_empty() && live.is_none() {
             rows.push(Line::styled("No messages yet.", fg(P.muted)));
         }
+        let shown: Vec<&str> = (self.turns().iter())
+            .filter_map(|turn| turn.message.as_ref())
+            .map(|message| message.id.as_str())
+            .collect();
+        self.renders.borrow_mut().retain(|(id, _), _| match id {
+            Some(id) => shown.contains(&id.as_str()),
+            None => live.is_some(),
+        });
         rows
+    }
+
+    /// Add `said`'s rows to `rows`, rendered under `flags` and wrapped to `width` after `indent`
+    /// columns, its rendering kept, and fed only what it adds while it streams.
+    fn render(&self, rows: &mut Rows, said: Said, indent: usize, width: usize, flags: Flags) {
+        let mut renders = self.renders.borrow_mut();
+        let rendering =
+            (renders.entry(said.which)).or_insert_with(|| Rendering::new(flags, said.base));
+        rendering.update(said.text, flags, said.streaming);
+        rows.lines(said.text, &rendering.lines(), indent, width);
+    }
+
+    /// Add a message's content to `rows`, as [`Chat::render`] renders it, at the card's indent;
+    /// nothing when it is blank, and a waiting label, which is not the message's, as it is.
+    fn body(&self, rows: &mut Rows, said: Said, width: usize, flags: Flags) {
+        if blank(said.text) {
+            return;
+        }
+        if said.which.0.is_none() && !said.streaming {
+            rows.text(said.text.to_owned(), 2, width, said.base);
+            return;
+        }
+        self.render(rows, said, 2, width, flags);
     }
 
     /// The card of `card`'s turn.
@@ -713,6 +889,7 @@ impl Chat {
             width,
             focused,
             now,
+            flags,
         } = *card;
         let Some(message) = &turn.message else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
@@ -766,6 +943,17 @@ impl Chat {
                 )
             }
         };
+        // The texts a generation streams into: a swipe's preview, a send's reply, or the message
+        // a continue appends to.
+        let continued = Generate::Continue(turn.id.clone());
+        let streaming = match swiping {
+            Some(live) => live.received,
+            None => self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.generate == continued),
+        };
+        let id = swiping.is_none().then(|| message.id.clone());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
@@ -786,7 +974,13 @@ impl Chat {
                 fg(P.muted).add_modifier(Modifier::ITALIC),
             ));
             if open && editing_reasoning.is_none() {
-                rows.text(reasoning, 4, width, fg(P.muted));
+                let said = Said {
+                    which: (id.clone(), true),
+                    text: &reasoning,
+                    streaming: swiping.is_some() || streaming,
+                    base: fg(P.muted),
+                };
+                self.render(rows, said, 4, width, flags);
             }
         }
         if let Some(edit) = editing_reasoning {
@@ -794,7 +988,15 @@ impl Chat {
         }
         match edit.filter(|edit| !edit.reasoning) {
             Some(edit) => rows.field(edit, edit.indent(), width, focused),
-            None => body(rows, content, width),
+            None => {
+                let said = Said {
+                    which: (id, false),
+                    text: &content,
+                    streaming,
+                    base: Style::new(),
+                };
+                self.body(rows, said, width, flags);
+            }
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
             let (active, count) = match swiping {
@@ -810,7 +1012,8 @@ impl Chat {
 
 /// A card to draw: its turn, the `number`th with a message, its reply from `swiping` while that
 /// generates it (a swipe's preview, or a sent reply's new turn, once the generation started), at
-/// `width` columns and `now`, the edit's cursor drawn while `focused`.
+/// `width` columns and `now`, the edit's cursor drawn while `focused`, its texts rendered under
+/// `flags`.
 #[derive(Clone, Copy)]
 struct Card<'a> {
     turn: &'a TurnView,
@@ -819,6 +1022,16 @@ struct Card<'a> {
     width: usize,
     focused: bool,
     now: Instant,
+    flags: Flags,
+}
+
+/// A text to render: which it is, what it says so far, whether a generation is streaming into
+/// it, and the style it is drawn in before markdown styles it.
+struct Said<'a> {
+    which: Which,
+    text: &'a str,
+    streaming: bool,
+    base: Style,
 }
 
 fn live_text(live: &Live, now: Instant) -> String {
@@ -832,14 +1045,6 @@ fn live_text(live: &Live, now: Instant) -> String {
         8..30 => format!("Still waiting for first response... ({seconds}s)"),
         _ => format!("Provider is taking unusually long... ({seconds}s)"),
     }
-}
-
-/// Add `content` to `rows`, indented and wrapped to `width`; nothing when it is blank.
-fn body(rows: &mut Rows, content: String, width: usize) {
-    if blank(&content) {
-        return;
-    }
-    rows.text(content, 2, width, Style::new());
 }
 
 fn note_rows(rows: &mut Rows, report: &Report, width: usize) {

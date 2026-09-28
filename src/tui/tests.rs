@@ -22,7 +22,7 @@ use crossterm::event::{
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::style::{Color, Modifier};
+use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 
 use super::app::{
@@ -5893,4 +5893,543 @@ fn the_tree_opens_by_command_and_esc_and_closes_by_esc_and_switch() {
     assert_eq!(tree_box(&mut app).1, TREE_ROWS);
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes");
+}
+
+// Markdown rendering.
+
+/// A chat showing one assistant message saying `content`, opened, and its id.
+fn reply_chat(app: &mut App, content: &str) -> String {
+    let id = app.runtime.create_chat(None);
+    add_model_turn(app, &id, content, "");
+    app.perform(Action::OpenChat(id.clone()));
+    id
+}
+
+/// The transcript's rows as they would draw now, less the card's header, its footer, and the
+/// blank after it.
+fn rendered(app: &App) -> Vec<String> {
+    let rows = app.transcript_rows().rows;
+    let texts: Vec<String> = (rows.iter())
+        .map(|row| super::transcript::line_text(&row.line))
+        .collect();
+    texts[1..texts.len() - 2].to_vec()
+}
+
+/// The spans of the first row saying `text`, the card's indent left out, each with its style.
+fn spans_of(app: &App, text: &str) -> Vec<(String, Style)> {
+    let rows = app.transcript_rows().rows;
+    let row = (rows.iter())
+        .find(|row| super::transcript::line_text(&row.line).contains(text))
+        .unwrap_or_else(|| panic!("no row says {text:?}"));
+    (row.line.spans[1..].iter())
+        .map(|span| (span.content.to_string(), span.style))
+        .collect()
+}
+
+/// The style of the first span saying `text` exactly.
+fn style_of(app: &App, text: &str) -> Style {
+    let rows = app.transcript_rows().rows;
+    (rows.iter().flat_map(|row| row.line.spans.iter()))
+        .find(|span| span.content == text)
+        .unwrap_or_else(|| panic!("no span says {text:?}"))
+        .style
+}
+
+/// How many blocks the transcript turns into lines while `f` runs.
+fn blocks_rendered(f: impl FnOnce()) -> usize {
+    let before = super::markdown::RENDERED_BLOCKS.with(Cell::get);
+    f();
+    super::markdown::RENDERED_BLOCKS.with(Cell::get) - before
+}
+
+fn italic() -> Style {
+    Style::new().add_modifier(Modifier::ITALIC)
+}
+
+/// An action: italic and dimmed.
+fn action() -> Style {
+    Style::new().add_modifier(Modifier::ITALIC | Modifier::DIM)
+}
+
+/// Dialogue: the accent.
+fn dialogue() -> Style {
+    Style::new().fg(P.accent).remove_modifier(Modifier::DIM)
+}
+
+#[test]
+fn each_markdown_element_renders_as_recorded() {
+    let (mut app, _events) = start("markdown-elements");
+    app.ui.highlight_dialogue = false;
+    let content = "# Title\n\n## Sub\n\nSome *em*, **strong**, ~~gone~~, and `code`.\nNext line.\n\n\
+                   ```\nplain  code\n```\n\n> quoted\n> more\n\n- one\n- two\n  - nested\n\n\
+                   1. first\n2. second\n\n- [ ] todo\n- [x] done\n\n---\n\n\
+                   A [link](https://example.com), ![alt](https://img.png), and <b>html</b>.\n\n\
+                   | a | bb |\n|:--|--:|\n| 1 | 2 |\n| long cell | x |";
+    reply_chat(&mut app, content);
+    let rule = format!("  {}", "─".repeat(app.text_width() - 2));
+    let fence = format!("   plain  code{}", " ".repeat(app.text_width() - 14));
+    assert_eq!(
+        rendered(&app),
+        [
+            "  # Title",
+            "  ",
+            "  ## Sub",
+            "  ",
+            "  Some em, strong, gone, and code.",
+            "  Next line.",
+            "  ",
+            &fence,
+            "  ",
+            "  │ quoted",
+            "  │ more",
+            "  ",
+            "  • one",
+            "  • two",
+            "    ◦ nested",
+            "  ",
+            "  1. first",
+            "  2. second",
+            "  ",
+            "  [ ] todo",
+            "  [✓] done",
+            "  ",
+            &rule,
+            "  ",
+            "  A link (https://example.com), alt (https://img.png), and <b>html</b>.",
+            "  ",
+            "  a         │ bb",
+            "  ──────────┼───",
+            "  1         │  2",
+            "  long cell │  x",
+        ]
+    );
+    let muted = Style::new().fg(P.muted);
+    assert_eq!(style_of(&app, "# "), muted, "a heading's marks");
+    assert_eq!(
+        style_of(&app, "Title"),
+        Style::new().add_modifier(Modifier::BOLD)
+    );
+    assert_eq!(style_of(&app, "em"), italic());
+    assert_eq!(
+        style_of(&app, "strong"),
+        Style::new().add_modifier(Modifier::BOLD)
+    );
+    assert_eq!(
+        style_of(&app, "gone"),
+        Style::new().add_modifier(Modifier::CROSSED_OUT)
+    );
+    assert_eq!(style_of(&app, "code"), Style::new().fg(P.success));
+    assert_eq!(
+        style_of(&app, "plain  code"),
+        Style::new().bg(P.selected_bg),
+        "a fence with no language is plain on the selectedBg"
+    );
+    assert_eq!(style_of(&app, "│ "), muted, "a quote's bar");
+    assert_eq!(style_of(&app, "quoted"), Style::new().fg(P.dim));
+    assert_eq!(style_of(&app, "• "), muted);
+    assert_eq!(style_of(&app, "◦ "), muted);
+    assert_eq!(style_of(&app, "1. "), muted);
+    assert_eq!(style_of(&app, "[ ] "), muted);
+    assert_eq!(style_of(&app, "✓"), Style::new().fg(P.accent));
+    assert_eq!(style_of(&app, &rule[2..]), Style::new().fg(P.border));
+    let link = Style::new().fg(P.user).add_modifier(Modifier::UNDERLINED);
+    assert_eq!(style_of(&app, "link"), link);
+    assert_eq!(style_of(&app, " (https://example.com)"), muted);
+    assert_eq!(style_of(&app, "alt"), link, "an image is its link");
+    assert_eq!(
+        style_of(&app, "a"),
+        Style::new().add_modifier(Modifier::BOLD),
+        "a header cell"
+    );
+    assert_eq!(style_of(&app, " │ "), Style::new().fg(P.border));
+}
+
+#[test]
+fn a_fence_is_highlighted_on_its_theme_s_background_or_else_plain() {
+    let (mut app, _events) = start("markdown-fences");
+    let theme = Color::Rgb(0x2b, 0x30, 0x3b);
+    reply_chat(&mut app, "```rust\nfn main() {\n    \"hi\";\n}\n```");
+    let spans = spans_of(&app, "fn main");
+    assert_eq!(spans[0], (" ".to_owned(), Style::new().bg(theme)));
+    assert!(
+        (spans[1..spans.len() - 1].iter())
+            .all(|(_, style)| style.bg == Some(theme) && style.fg.is_some()),
+        "{spans:?}"
+    );
+    let keyword = &spans[1];
+    assert_eq!(keyword.0, "fn");
+    assert_ne!(keyword.1.fg, spans[3].1.fg, "fn and main are told apart");
+    let pad = spans.last().unwrap();
+    assert!(
+        pad.0.trim().is_empty() && pad.1.bg == Some(theme),
+        "painted to the width"
+    );
+    let quote = spans_of(&app, "\"hi\"");
+    assert!(
+        quote.iter().all(|(_, style)| style.fg != Some(P.accent)),
+        "dialogue is left alone in code: {quote:?}"
+    );
+    assert_eq!(
+        rendered(&app)[1],
+        "       \"hi\";".to_owned() + &" ".repeat(app.text_width() - 12)
+    );
+
+    app.ui.highlight_code_syntax = false;
+    let plain = Style::new().bg(P.selected_bg);
+    assert_eq!(
+        spans_of(&app, "fn main")[1],
+        ("fn main() {".to_owned(), plain)
+    );
+
+    app.ui.highlight_code_syntax = true;
+    reply_chat(&mut app, "```nosuchlanguage\nfn main() {}\n```");
+    assert_eq!(
+        spans_of(&app, "fn main")[1],
+        ("fn main() {}".to_owned(), plain)
+    );
+}
+
+#[test]
+fn a_streamed_reply_parses_only_its_pending_block_as_deltas_arrive() {
+    let (mut app, events) = start("markdown-streaming");
+    let chat_id = new_chat(&mut app);
+    set_live(&mut app, Generate::Send(String::new()));
+    // The live card has no footer: its rows but its header.
+    let streamed = |app: &App| -> Vec<String> {
+        (app.transcript_rows().rows.iter().skip(1))
+            .map(|row| super::transcript::line_text(&row.line))
+            .collect()
+    };
+    let send = |text: &str| {
+        events.send(delta(&chat_id, "t", text)).unwrap();
+    };
+    send("# Head\n\nFirst paragraph.\n\n```rust\nfn main");
+    app.drain_events();
+    let first = blocks_rendered(|| {
+        app.transcript_rows();
+    });
+    assert_eq!(
+        first, 3,
+        "the heading, the paragraph, and the pending fence"
+    );
+    let before = streamed(&app);
+    assert_eq!(&before[..4], ["  # Head", "  ", "  First paragraph.", "  "]);
+    let fence = spans_of(&app, "fn main");
+    assert_eq!(
+        fence[1].0, "fn",
+        "the open fence is terminated and highlighted"
+    );
+    assert_eq!(
+        blocks_rendered(|| {
+            app.transcript_rows();
+        }),
+        0,
+        "nothing new, nothing parsed"
+    );
+    for text in ["() {", "\n    body();", "\n}"] {
+        send(text);
+        app.drain_events();
+        let parsed = blocks_rendered(|| {
+            app.transcript_rows();
+        });
+        assert_eq!(parsed, 1, "only the pending fence after {text:?}");
+        assert_eq!(
+            streamed(&app)[..4],
+            before[..4],
+            "the committed blocks unchanged"
+        );
+    }
+    assert_eq!(
+        (streamed(&app).iter())
+            .filter(|row| row.contains("fn main() {") || row.contains("body();"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn with_markdown_off_paragraphs_split_on_blank_lines() {
+    let (mut app, _events) = start("markdown-plain");
+    app.ui.render_markdown = false;
+    app.ui.highlight_dialogue = false;
+    reply_chat(
+        &mut app,
+        "# Not *a* heading\nsecond line\n\n\n\n[x](y)\r\n\r\n  indented",
+    );
+    assert_eq!(
+        rendered(&app),
+        [
+            "  # Not *a* heading",
+            "  second line",
+            "  ",
+            "  [x](y)",
+            "  ",
+            "    indented",
+        ]
+    );
+}
+
+#[test]
+fn dialogue_is_highlighted_as_the_parser_reads_it() {
+    let (mut app, _events) = start("markdown-dialogue");
+    let plain = Style::new();
+    let s = |text: &str, style: Style| (text.to_owned(), style);
+    reply_chat(&mut app, "\"Hi,\" she said.");
+    assert_eq!(
+        spans_of(&app, "she said"),
+        [
+            s("\"", dialogue()),
+            s("Hi,", dialogue()),
+            s("\"", dialogue()),
+            s(" she said.", plain)
+        ]
+    );
+    reply_chat(&mut app, "He said \"hi and left.");
+    assert_eq!(
+        spans_of(&app, "left"),
+        [s("He said \"hi and left.", plain)],
+        "no closer"
+    );
+    reply_chat(&mut app, "\u{201c}Hi\" x \u{201d} done");
+    assert_eq!(
+        spans_of(&app, "done"),
+        [
+            s("\u{201c}", dialogue()),
+            s("Hi", dialogue()),
+            s("\"", dialogue()),
+            s(" x \u{201d} done", plain),
+        ],
+        "a quote opens only before its own closer, and any quote closes dialogue"
+    );
+    reply_chat(&mut app, "\"Look *here* now\" and _waves_ at _\"you\"_.");
+    assert_eq!(
+        spans_of(&app, "waves"),
+        [
+            s("\"", dialogue()),
+            s("Look ", dialogue()),
+            s("here", dialogue().patch(italic())),
+            s(" now", dialogue()),
+            s("\"", dialogue()),
+            s(" and ", plain),
+            s("waves", action()),
+            s(" at ", plain),
+            s("\"", italic().patch(dialogue())),
+            s("you", italic().patch(dialogue())),
+            s("\"", italic().patch(dialogue())),
+            s(".", plain),
+        ],
+        "markdown's emphasis: in dialogue, an action, and quoted"
+    );
+    reply_chat(&mut app, "- \"Item,\" she said.\n\n> *sighs* \"Quote.\"");
+    assert_eq!(
+        spans_of(&app, "Item")[2],
+        s("Item,", dialogue()),
+        "a list item"
+    );
+    let quote = Style::new().fg(P.dim);
+    assert_eq!(
+        spans_of(&app, "sighs")[1..],
+        [
+            s("sighs", quote.patch(action())),
+            s(" ", quote),
+            s("\"", quote.patch(dialogue())),
+            s("Quote.", quote.patch(dialogue())),
+            s("\"", quote.patch(dialogue())),
+        ],
+        "a block quote"
+    );
+    reply_chat(&mut app, "```\n\"code\" *stars*\n```");
+    assert_eq!(
+        spans_of(&app, "code")[1],
+        s("\"code\" *stars*", Style::new().bg(P.selected_bg)),
+        "a fence is left alone"
+    );
+
+    app.ui.render_markdown = false;
+    reply_chat(&mut app, "*waves* \"Hi *you*,\" 2 * 3\nnext\n\nOne \"two");
+    assert_eq!(
+        spans_of(&app, "waves"),
+        [
+            s("waves", action()),
+            s(" ", plain),
+            s("\"", dialogue()),
+            s("Hi ", dialogue()),
+            s("you", dialogue().patch(italic())),
+            s(",", dialogue()),
+            s("\"", dialogue()),
+            s(" 2 * 3", plain),
+        ],
+        "a literal * without another after it stays"
+    );
+    assert_eq!(
+        spans_of(&app, "two"),
+        [s("One \"two", plain)],
+        "each paragraph on its own"
+    );
+}
+
+#[test]
+fn a_rendering_is_cached_until_its_text_or_a_flag_changes() {
+    let (mut app, _events) = start("markdown-cache");
+    let id = app.runtime.create_chat(None);
+    add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
+    app.perform(Action::OpenChat(id));
+    app.chat.as_mut().unwrap().open = true;
+    assert_eq!(blocks_rendered(|| draw_default(&mut app)), 3);
+    assert_shows(&mut app, "    Thinks.");
+    assert_eq!(blocks_rendered(|| draw_default(&mut app)), 0, "cached");
+    app.ui.highlight_dialogue = false;
+    assert_eq!(
+        blocks_rendered(|| draw_default(&mut app)),
+        3,
+        "a flag changed"
+    );
+    assert_eq!(blocks_rendered(|| draw_default(&mut app)), 0);
+    let message = app.chat.as_ref().unwrap().turns()[0]
+        .message
+        .clone()
+        .unwrap();
+    app.perform(Action::EditMessage(
+        message.id.clone(),
+        "One.\n\nThree.".to_owned(),
+    ));
+    assert_eq!(
+        blocks_rendered(|| draw_default(&mut app)),
+        2,
+        "the content changed"
+    );
+    assert_eq!(blocks_rendered(|| draw_default(&mut app)), 0);
+    app.perform(Action::EditReasoning(message.id, "Thinks more.".to_owned()));
+    assert_eq!(
+        blocks_rendered(|| draw_default(&mut app)),
+        1,
+        "the reasoning changed"
+    );
+    assert_shows(&mut app, "    Thinks more.");
+}
+
+/// Draw the application at 80 by 24.
+fn draw_default(app: &mut App) {
+    draw(app, 80, 24);
+}
+
+#[test]
+fn an_appearance_change_renders_the_transcript_again() {
+    let (mut app, _events) = start("markdown-appearance");
+    reply_chat(&mut app, "A [link](https://example.com).");
+    assert_shows(&mut app, "  A link (https://example.com).");
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Appearance);
+    select_row(&mut app, "Render markdown", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(!app.runtime.config().ui.render_markdown);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    assert_shows(&mut app, "  A [link](https://example.com).");
+}
+
+#[test]
+fn a_drag_over_rendered_rows_copies_the_markdown_as_it_was_said() {
+    let (mut app, _events) = start("markdown-selection");
+    let said = "**Bold** start of a line that wraps across rows at forty columns.\n\n\
+                - An item.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\nThe end.";
+    reply_chat(&mut app, said);
+    let buffer = draw(&mut app, 40, 30);
+    let at = |text: &str| (0..30).find(|&y| row(&buffer, y).contains(text)).unwrap();
+    assert_eq!(
+        row(&buffer, at("Bold")),
+        "    Bold start of a line that wraps"
+    );
+    assert_eq!(row(&buffer, at("An item")), "    • An item.");
+    let select = |app: &mut App, from: (u16, u16), to: (u16, u16)| {
+        mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
+        mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
+        mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
+        app.selected_text().unwrap()
+    };
+    let from = |text: &str| said.find(text).unwrap();
+    assert_eq!(
+        select(&mut app, (2, at("Bold")), (39, at("The end"))),
+        said,
+        "from before the first row's text to past the last's, marks, bullet, table, and rule \
+         and all"
+    );
+    assert_eq!(
+        select(&mut app, (5, at("Bold")), (9, at("Bold"))),
+        "old** s",
+        "a drag inside a line copies the markdown between the two characters"
+    );
+    assert_eq!(select(&mut app, (4, at("Bold")), (7, at("Bold"))), "Bold");
+    let across = row(&buffer, at("across")).find("across").unwrap() as u16;
+    assert_eq!(
+        select(&mut app, (across, at("across")), (6, at("An item"))),
+        &said[from("across")..from("- An") + 3],
+        "across rows, from the first character's byte to the last's"
+    );
+    assert_eq!(
+        select(&mut app, (4, at("─┼─")), (8, at("─┼─"))),
+        "",
+        "a table's border has no text of its own"
+    );
+    assert_eq!(
+        select(&mut app, (4, at("a │ b")), (4, at("1 │ 2"))),
+        &said[from("a |")..from("1 |") + 1],
+        "the border keeps the selection whole"
+    );
+}
+
+#[test]
+fn crlf_text_with_non_ascii_renders_and_copies_the_span_it_was_said_in() {
+    let (mut app, events) = start("markdown-crlf");
+    let said = "# Café ☕\r\n\r\nNaïve **bôld** téxt\r\nsécond line\r\n\r\n- ítem\r\n\r\n\
+                ```\r\ncödé\r\n```\r\n\r\nÉnd.";
+    reply_chat(&mut app, said);
+    let fence = format!("   cödé{}", " ".repeat(app.text_width() - 7));
+    assert_eq!(
+        rendered(&app),
+        [
+            "  # Café ☕",
+            "  ",
+            "  Naïve bôld téxt",
+            "  sécond line",
+            "  ",
+            "  • ítem",
+            "  ",
+            &fence,
+            "  ",
+            "  Énd.",
+        ]
+    );
+    let buffer = draw(&mut app, 40, 30);
+    let at = |text: &str| (0..30).find(|&y| row(&buffer, y).contains(text)).unwrap();
+    let select = |app: &mut App, from: (u16, u16), to: (u16, u16)| {
+        mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
+        mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
+        mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
+        app.selected_text().unwrap()
+    };
+    let from = |text: &str| said.find(text).unwrap();
+    assert_eq!(select(&mut app, (2, at("Café")), (39, at("Énd"))), said);
+    assert_eq!(
+        select(&mut app, (6, at("Naïve")), (11, at("Naïve"))),
+        &said[from("ïve")..from("bôld") + "bô".len()]
+    );
+    assert_eq!(
+        select(&mut app, (8, at("Naïve")), (6, at("sécond"))),
+        &said[from("e **")..from("sécond") + "séc".len()],
+        "across a line ending said as \\r\\n"
+    );
+    assert_eq!(select(&mut app, (6, at("cödé")), (7, at("cödé"))), "öd");
+
+    let chat_id = new_chat(&mut app);
+    set_live(&mut app, Generate::Send(String::new()));
+    for text in ["Ünï **cödé** one\r", "\ntwo é\r", "\r", "\nthree"] {
+        events.send(delta(&chat_id, "t", text)).unwrap();
+        app.drain_events();
+        app.transcript_rows();
+    }
+    let rows: Vec<String> = (app.transcript_rows().rows.iter().skip(1))
+        .map(|row| super::transcript::line_text(&row.line))
+        .collect();
+    assert_eq!(rows, ["  Ünï cödé one", "  two é", "  ", "  three"]);
 }
