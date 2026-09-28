@@ -202,8 +202,8 @@ impl Runtime {
         })
     }
 
-    /// Run every task in turn, then sleep 100 ms, until stopped. A failing task is logged at
-    /// `error` and the loop continues. On exit the runtime is no longer running.
+    /// Run every task in turn, then sleep 100 ms, until stopped. A task that fails or panics
+    /// is logged at `error` and the loop continues. On exit the runtime is no longer running.
     pub fn run(&self) {
         let _teardown = Teardown(&self.running);
         while self.running.load(Ordering::SeqCst) {
