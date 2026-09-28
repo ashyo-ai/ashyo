@@ -89,7 +89,8 @@ pub fn char_width(c: char) -> usize {
 }
 
 /// Where [`wrap`] breaks `text`: each line's byte range in it, every line a slice of `text` whose
-/// breaks drop the space they fell on, or the newline.
+/// breaks drop the space they fell on, or the newline; the spaces a line of `text` begins with
+/// are kept, as the first word's.
 pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
     let width = width.max(1);
     let mut lines = Vec::new();
@@ -101,7 +102,10 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
         let mut end = offset;
         let mut line_width = 0;
         let mut word_start = offset;
-        for word in paragraph.split(' ') {
+        let lead = paragraph.len() - paragraph.trim_start_matches(' ').len();
+        let mut words = paragraph[lead..].split(' ');
+        let first = words.next().map(|word| &paragraph[..lead + word.len()]);
+        for word in first.into_iter().chain(words) {
             let word_width = self::width(word);
             if line_width > 0 && line_width + 1 + word_width > width {
                 lines.push(start..end);

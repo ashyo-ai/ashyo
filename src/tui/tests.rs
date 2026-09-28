@@ -559,7 +559,13 @@ fn wrap_breaks_at_words_and_long_words() {
     assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
     assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
     assert_eq!(wrap("a  b", 10), ["a  b"]);
-    assert_eq!(wrap(" b", 10), ["b"]);
+    assert_eq!(
+        wrap(" b", 10),
+        [" b"],
+        "a line keeps the spaces it begins with"
+    );
+    assert_eq!(wrap("a\n  b c", 4), ["a", "  b", "c"]);
+    assert_eq!(wrap("   ", 2), ["  ", " "]);
     let text = "one two\nthree";
     let ranges = wrap_ranges(text, 4);
     assert_eq!(ranges, [0..3, 4..7, 8..12, 12..13]);
@@ -827,6 +833,17 @@ fn focus_moves_by_chord_and_by_click() {
     let y = app.layout.prompt_top() + 1;
     click(&mut app, 10, y);
     assert_eq!(app.focus, Focus::Prompt);
+}
+
+#[test]
+fn the_composer_draws_the_spaces_a_line_begins_with() {
+    let (mut app, _events) = start("composer-leading-spaces");
+    app.focus = Focus::Composer;
+    type_text(&mut app, "  hi");
+    let buffer = draw(&mut app, 40, 20);
+    let y = app.layout.composer_top() + 1;
+    assert_eq!(row(&buffer, y), "❯   hi");
+    assert_eq!(app.composer.editor.place(30, 1), (0, 1));
 }
 
 #[test]
