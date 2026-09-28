@@ -13,6 +13,7 @@ use ashyo::config::{ColorScheme, Config, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
 use ashyo::runtime::{Direction, Error, Paths, Runtime};
+use ashyo::view::GreetingChange;
 use serde_json::{Map, Value, json};
 
 #[path = "support/log.rs"]
@@ -770,29 +771,63 @@ fn editing_the_reasoning_of_a_human_message_refuses_and_changes_nothing() {
 }
 
 #[test]
-fn a_settings_patch_returns_the_greetings_turn_it_seeded() {
+fn a_settings_patch_returns_the_greetings_turn_it_seeded_and_took_out() {
     let runtime = Runtime::prepare(scratch("settings-seeding")).unwrap();
     let values = serde_json::json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
     let values = values.as_object().unwrap();
     runtime
         .save_library_object(ashyo::config::Kind::Character, None, "Nyx", values)
         .unwrap();
+    let values = serde_json::json!({"description": "Owl.", "greetings": ["Hoo."]});
+    runtime
+        .save_library_object(
+            ashyo::config::Kind::Character,
+            None,
+            "Hoot",
+            values.as_object().unwrap(),
+        )
+        .unwrap();
     let id = runtime.create_chat(None);
     let persona = SettingsPatch {
         persona: Some("User".to_owned()),
         ..Default::default()
     };
-    assert_eq!(runtime.update_chat_settings(&id, &persona).unwrap(), None);
-    let nyx = SettingsPatch {
-        character: Some("Nyx".to_owned()),
+    let unchanged = GreetingChange::default();
+    assert_eq!(
+        runtime.update_chat_settings(&id, &persona).unwrap(),
+        unchanged
+    );
+    let character = |name: &str| SettingsPatch {
+        character: Some(name.to_owned()),
         ..Default::default()
     };
-    let seeded = runtime.update_chat_settings(&id, &nyx).unwrap().unwrap();
+    let seeded = runtime
+        .update_chat_settings(&id, &character("Nyx"))
+        .unwrap();
+    assert_eq!(seeded.removed, None);
+    let seeded = seeded.seeded.unwrap();
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id.clone();
     assert_eq!(seeded, runtime.turn_view(&id, &turn_id).unwrap());
     assert_eq!((seeded.index, seeded.message_count), (0, 2));
     assert_eq!(seeded.message.unwrap().content, "Hi.");
-    assert_eq!(runtime.update_chat_settings(&id, &nyx).unwrap(), None);
+    assert_eq!(
+        runtime
+            .update_chat_settings(&id, &character("Nyx"))
+            .unwrap(),
+        unchanged
+    );
+    let change = runtime
+        .update_chat_settings(&id, &character("Hoot"))
+        .unwrap();
+    assert_eq!(change.removed.as_deref(), Some(turn_id.as_str()));
+    let seeded = change.seeded.unwrap();
+    assert_eq!(seeded.message.unwrap().content, "Hoo.");
+    let change = runtime
+        .update_chat_settings(&id, &character("Assistant"))
+        .unwrap();
+    assert_eq!(change.removed, Some(seeded.id));
+    assert_eq!(change.seeded, None);
+    assert!(runtime.open_chat(&id).unwrap().turns.is_empty());
 }
 
 // The context store and the temporary chat.

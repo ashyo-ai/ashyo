@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 
 use super::node::{Item, allow_all, save_node};
 use super::schema::*;
-use super::{Config, Error, Result, builtin};
+use super::{Config, Error, Result, builtin, defaults};
 
 /// Each item against the built-in sharing its name, or else the schema defaults. A built-in with
 /// nothing but its name to write is omitted.
@@ -109,6 +109,7 @@ impl Config {
             "characters",
             items(&self.characters, &builtin::characters()),
         );
+        insert_object(&mut out, "defaults", defaults::save(&self.defaults));
         Value::Object(out)
     }
 

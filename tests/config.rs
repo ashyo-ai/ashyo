@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
+use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, InstructTemplate,
     MessageTimingDisplay, Persona, Protocol, ProviderKey, ReasoningDisplay, StopSequence, Ui,
@@ -106,6 +107,83 @@ fn the_ui_preferences_defaults() {
         }
     );
     assert_eq!(load(json!({"ui": {}})).unwrap(), Config::default());
+}
+
+#[test]
+fn the_chat_defaults_default_to_a_new_chat_s_settings() {
+    let defaults = Config::default().defaults;
+    assert_eq!(defaults, Chat::new(None).state);
+    assert_eq!(defaults.connection.preset, None);
+    assert_eq!(defaults.samplers.chat_completions.preset, None);
+    assert_eq!(defaults.samplers.text_completions.preset, None);
+    assert_eq!(
+        defaults.prompt.system_prompt.preset.as_deref(),
+        Some(builtin::DEFAULT_SYSTEM_PROMPT)
+    );
+    assert_eq!(
+        defaults.participants.persona.preset,
+        builtin::DEFAULT_PERSONA
+    );
+    assert_eq!(defaults.leaf, None);
+    assert_eq!(load(json!({"defaults": {}})).unwrap(), Config::default());
+    assert_eq!(
+        load(json!({"defaults": {"connection": {"preset": null}}})).unwrap(),
+        Config::default()
+    );
+}
+
+#[test]
+fn the_chat_defaults_round_trip_and_write_only_what_differs() {
+    let items = json!({
+        "version": 0,
+        "connection_presets": [kobold_preset(json!({}))],
+        "sampler_presets": {"text_completions": [{"name": "Precise", "temperature": 0.5}]},
+        "personas": [{"name": "Ada", "description": "Me."}]
+    });
+    let defaults = json!({
+        "connection": {"preset": "Local", "overrides": {"port": 5002}},
+        "samplers": {
+            "chat_completions": {"hidden_groups": ["penalties"]},
+            "text_completions": {"preset": "Precise", "overrides": {"top_k": 40}}
+        },
+        "prompt": {
+            "system_prompt": {"preset": null, "overrides": {"content": "Be terse."}},
+            "instruct_template": {"preset": "ChatML"}
+        },
+        "participants": {"persona": {"preset": "Ada", "overrides": {"description": "Tired."}}}
+    });
+    let mut every = items.clone();
+    every["defaults"] = defaults;
+    let config = load(every.clone()).unwrap();
+    let state = &config.defaults;
+    assert_eq!(state.connection.preset.as_deref(), Some("Local"));
+    assert_eq!(state.connection.overrides["port"], json!(5002));
+    assert_eq!(state.samplers.chat_completions.hidden_groups, ["penalties"]);
+    assert_eq!(state.samplers.chat_completions.preset, None);
+    assert_eq!(
+        state.samplers.text_completions.preset.as_deref(),
+        Some("Precise")
+    );
+    assert_eq!(state.prompt.system_prompt.preset, None);
+    assert_eq!(
+        state.prompt.context_template.preset.as_deref(),
+        Some(builtin::DEFAULT_CONTEXT_TEMPLATE)
+    );
+    assert_eq!(
+        state.participants.character.preset,
+        builtin::DEFAULT_CHARACTER
+    );
+    assert_eq!(config.to_value(), every);
+    assert_eq!(load(config.to_value()).unwrap(), config);
+
+    let mut config = load(items.clone()).unwrap();
+    config.defaults.participants.persona.preset = "Ada".to_owned();
+    config.defaults.prompt.context_template.preset =
+        Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
+    let mut expected = items;
+    expected["defaults"] = json!({"participants": {"persona": {"preset": "Ada"}}});
+    assert_eq!(config.to_value(), expected);
+    assert_eq!(keys(&config.to_value()).last(), Some(&"defaults"));
 }
 
 #[test]
@@ -393,6 +471,23 @@ fn unknown_keys_are_errors_at_every_level() {
             json!({"connection_presets": [kobold_preset(json!({"legacy": true}))]}),
             "config.connection_presets[0].legacy",
         ),
+        (json!({"defaults": {"leaf": "t"}}), "config.defaults.leaf"),
+        (
+            json!({"defaults": {"samplers": {"chat_completions": {"hidden": []}}}}),
+            "config.defaults.samplers.chat_completions.hidden",
+        ),
+        (
+            json!({"defaults": {"prompt": {"instruct_template": {"overrides": {}}}}}),
+            "config.defaults.prompt.instruct_template.overrides",
+        ),
+        (
+            json!({"defaults": {"participants": {"persona": {"overrides": {"mood": "x"}}}}}),
+            "config.defaults.participants.persona.overrides.mood",
+        ),
+        (
+            json!({"defaults": {"connection": {"overrides": {"name": "x"}}}}),
+            "config.defaults.connection.overrides.name",
+        ),
     ];
     for (file, expected) in cases {
         let (error, path) = error_path(file);
@@ -520,6 +615,23 @@ fn invalid_values_name_their_path() {
             "config.personas[0].name",
         ),
         (json!({"personas": {}}), "config.personas"),
+        (json!({"defaults": []}), "config.defaults"),
+        (
+            json!({"defaults": {"connection": {"preset": "Nowhere"}}}),
+            "config.defaults.connection.preset",
+        ),
+        (
+            json!({"defaults": {"participants": {"character": {"preset": null}}}}),
+            "config.defaults.participants.character.preset",
+        ),
+        (
+            json!({"defaults": {"samplers": {"text_completions": {"overrides": {"top_p": 2}}}}}),
+            "config.defaults.samplers.text_completions.overrides.top_p",
+        ),
+        (
+            json!({"defaults": {"samplers": {"chat_completions": {"hidden_groups": [""]}}}}),
+            "config.defaults.samplers.chat_completions.hidden_groups[0]",
+        ),
     ];
     for (file, expected) in cases {
         let (error, path) = error_path(file);

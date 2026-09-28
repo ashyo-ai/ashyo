@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::field::{Control, Group, Number, Spec, display};
-use crate::chat::{Chat, Result};
+use crate::chat::{Result, State};
 use crate::config::{Config, Kind, Protocol, request_sampler_value};
 
 /// A field of another spec a sampler field is shown with, and the settings patch key that sets
@@ -599,10 +599,10 @@ fn resolve_order(field: &SamplerField<()>, value: Value) -> Value {
     Value::from(result)
 }
 
-/// The value `chat` reads for the sampler `field` of `protocol`, a real keeping its fractional
-/// part, beside `defaults`, the samplers' defaults.
+/// The value `state`, a chat's or the chat defaults, reads for the sampler `field` of
+/// `protocol`, a real keeping its fractional part, beside `defaults`, the samplers' defaults.
 pub(super) fn chat_value(
-    chat: &Chat,
+    state: &State,
     config: &Config,
     protocol: Protocol,
     defaults: &Map<String, Value>,
@@ -610,9 +610,8 @@ pub(super) fn chat_value(
 ) -> Result<SamplerChatValue> {
     let kind = Kind::samplers(protocol);
     let exact = |value: &Value| request_sampler_value(protocol, field.key, value);
-    let setting = chat.setting(config, kind, field.key)?;
-    let overridden = chat
-        .state
+    let setting = state.setting(config, kind, field.key)?;
+    let overridden = state
         .overrides(kind)
         .and_then(|overrides| overrides.get(field.key));
     Ok(SamplerChatValue {

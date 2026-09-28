@@ -40,7 +40,7 @@ use crate::chat::{self, Chat, SettingsPatch, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
-use crate::view::{MessageDeletion, TurnView};
+use crate::view::{GreetingChange, MessageDeletion, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
@@ -111,6 +111,19 @@ struct Shared {
 }
 
 impl Shared {
+    /// `chat`, new, with its state a copy of the chat defaults, seeded with the greetings of the
+    /// character they select.
+    fn new_chat(&self, chat: Chat) -> Chat {
+        let config = &self.config;
+        let mut chat = Chat {
+            state: config.defaults.clone(),
+            ..chat
+        };
+        chat.insert_selected_character_greetings(config)
+            .expect("the chat defaults select a character, or its shipped default, that exists");
+        chat
+    }
+
     /// `chat` numbered as a new opening, ready to register.
     fn opening(&mut self, mut chat: Chat) -> Chat {
         self.openings += 1;
@@ -291,15 +304,16 @@ impl Runtime {
         Store::new(&self.paths.chats_dir.join(id))
     }
 
-    /// Create an unsaved chat named `name`, its item index empty, register it as open, and
-    /// return its fresh id.
+    /// Create an unsaved chat named `name`, its state a copy of the config's chat defaults and
+    /// its item index empty, seeded with the greetings of the character they select as a
+    /// settings patch picking it seeds them, register it as open, and return its fresh id.
     pub fn create_chat(&self, name: Option<String>) -> String {
-        let chat = Chat {
+        let mut shared = self.lock();
+        let chat = shared.new_chat(Chat {
             context_item_index: Some(Default::default()),
             ..Chat::new(name)
-        };
+        });
         let id = chat.id.clone();
-        let mut shared = self.lock();
         let chat = shared.opening(chat);
         shared.registered_chats.insert(id.clone(), chat);
         drop(shared);
@@ -307,12 +321,14 @@ impl Runtime {
         id
     }
 
-    /// Create a temporary chat named `name`, open in place of any other, and return its fresh
-    /// id. It is never saved, and no record is written for it.
+    /// Create a temporary chat named `name`, its state a copy of the config's chat defaults and
+    /// seeded with the greetings of the character they select, as [`Runtime::create_chat`]
+    /// does, open in place of any other, and return its fresh id. It is never saved, and no
+    /// record is written for it.
     pub fn create_temporary_chat(&self, name: Option<String>) -> String {
-        let chat = Chat::new(name);
-        let id = chat.id.clone();
         let mut shared = self.lock();
+        let chat = shared.new_chat(Chat::new(name));
+        let id = chat.id.clone();
         shared.temporary_chat = Some(shared.opening(chat));
         drop(shared);
         info!("Created temporary chat {id}");
@@ -680,21 +696,25 @@ impl Runtime {
     }
 
     /// [`Chat::update_settings`] on the open chat with `chat_id`, then save it, and the config if
-    /// the patch replaced its global banned tokens. Returns the turn of greetings the patch
-    /// seeded an empty chat with, if it seeded one.
+    /// the patch replaced its global banned tokens. Returns the greetings turn the patch took out
+    /// and the one it seeded the chat with.
     pub fn update_chat_settings(
         &self,
         chat_id: &str,
         patch: &SettingsPatch,
-    ) -> Result<Option<TurnView>> {
+    ) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
+            let only = match chat.turns.as_slice() {
+                [turn] => Some(turn.id.clone()),
+                _ => None,
+            };
             let empty = chat.turns.is_empty();
             chat.update_settings(config, patch)?;
-            Ok(chat
-                .turns
-                .first()
-                .filter(|_| empty)
-                .map(|turn| TurnView::new(turn, 0)))
+            let removed = only.filter(|id| chat.find_turn(id).is_err());
+            let seeded = (chat.turns.first())
+                .filter(|_| empty || removed.is_some())
+                .map(|turn| TurnView::new(turn, 0));
+            Ok(GreetingChange { removed, seeded })
         })
     }
 
@@ -715,22 +735,27 @@ impl Runtime {
         Ok(saved)
     }
 
-    /// Rename the item of `kind` named `name` to `new_name` and save the config. Every chat
-    /// selecting it keeps it selected under its new name: an open chat in memory, and a saved
-    /// one in its `state.json`. A built-in item cannot be renamed. Returns the new name, trimmed.
+    /// Rename the item of `kind` named `name` to `new_name` and save the config. The chat
+    /// defaults and every chat selecting it keep it selected under its new name: an open chat in
+    /// memory, and a saved one in its `state.json`. A built-in item cannot be renamed. Returns
+    /// the new name, trimmed.
     pub fn rename_preset(&self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         self.save_library_object(kind, Some(name), new_name, &Map::new())
     }
 
-    /// Delete the item of `kind` named `name`, save the config, and normalize every open chat
-    /// against it, writing the state of each that changed from memory to its `state.json`, even
-    /// one never saved; the temporary chat only in memory. A closed chat is normalized when it
-    /// is next opened.
+    /// Delete the item of `kind` named `name`, normalize the chat defaults against it as a
+    /// chat's state is normalized, save the config, and normalize every open chat against it,
+    /// writing the state of each that changed from memory to its `state.json`, even one never
+    /// saved; the temporary chat only in memory. A closed chat is normalized when it is next
+    /// opened.
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
         let mut config = shared.config.clone();
         config.delete_item(kind, name)?;
+        let mut defaults = config.defaults.clone();
+        defaults.normalize(&config);
+        config.defaults = defaults;
         config.save(&self.paths.config_file)?;
         shared.config = config;
         info!("Deleted library item {kind:?} {name:?}");
@@ -784,6 +809,38 @@ impl Runtime {
         Ok(())
     }
 
+    /// Run `change` on a copy of the config, then save it and keep it. On a refusal or a failed
+    /// save the runtime keeps the config it had.
+    fn change_config<R>(&self, change: impl FnOnce(&mut Config) -> chat::Result<R>) -> Result<R> {
+        let mut shared = self.lock();
+        let mut config = shared.config.clone();
+        let result = change(&mut config)?;
+        config.save(&self.paths.config_file)?;
+        shared.config = config;
+        Ok(result)
+    }
+
+    /// [`Config::update_defaults`], then save the config: the chat defaults change as a chat's
+    /// settings do, and no chat, open or saved, sees it. On a refusal or a failed save the
+    /// runtime keeps the config it had.
+    pub fn update_defaults(&self, patch: &SettingsPatch) -> Result<()> {
+        self.change_config(|config| config.update_defaults(patch))
+    }
+
+    /// [`Config::save_default_preset`], then save the config.
+    pub fn save_default_preset(&self, kind: Kind) -> Result<()> {
+        self.change_config(|config| config.save_default_preset(kind))?;
+        info!("Saved the chat defaults' {kind:?} settings into its preset");
+        Ok(())
+    }
+
+    /// [`Config::save_default_preset_as`], then save the config. Returns the new item's name.
+    pub fn save_default_preset_as(&self, kind: Kind, name: &str) -> Result<String> {
+        let saved = self.change_config(|config| config.save_default_preset_as(kind, name))?;
+        info!("Created library item {kind:?} {saved:?} from the chat defaults");
+        Ok(saved)
+    }
+
     /// Save an item of `kind` and the config. With no `name`, add an item named `new_name`: the
     /// kind's default with each field in `values` set. Otherwise rename the item named `name` to
     /// `new_name`, as [`Runtime::rename_preset`] does, which a built-in item refuses unless the
@@ -804,6 +861,7 @@ impl Runtime {
             Some(name) => {
                 let saved = config.rename_item(kind, name, new_name)?;
                 config.update_item(kind, &saved, values)?;
+                config.defaults.rename_selection(kind, name, &saved);
                 saved
             }
         };

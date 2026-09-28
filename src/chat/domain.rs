@@ -119,9 +119,37 @@ fn participant_selection(name: &str) -> ParticipantSelection {
     }
 }
 
+impl Default for State {
+    /// The settings a new chat starts from without chat defaults: no connection or sampler
+    /// preset, the shipped default of every other kind, no overrides, and no leaf.
+    fn default() -> State {
+        State {
+            connection: selection(),
+            samplers: Samplers {
+                chat_completions: sampler_selection(),
+                text_completions: sampler_selection(),
+            },
+            prompt: Prompt {
+                system_prompt: Selection {
+                    preset: Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned()),
+                    ..selection()
+                },
+                context_template: template_selection(builtin::DEFAULT_CONTEXT_TEMPLATE),
+                instruct_template: template_selection(builtin::DEFAULT_INSTRUCT_TEMPLATE),
+            },
+            participants: Participants {
+                persona: participant_selection(builtin::DEFAULT_PERSONA),
+                character: participant_selection(builtin::DEFAULT_CHARACTER),
+            },
+            leaf: None,
+        }
+    }
+}
+
 impl Chat {
-    /// A chat with a fresh random (version 4) uuid, created now, without turns. It selects no
-    /// connection or sampler preset and the shipped default of every other kind.
+    /// A chat with a fresh random (version 4) uuid, created now, without turns, its state the
+    /// [`State::default`]: no connection or sampler preset and the shipped default of every
+    /// other kind.
     pub fn new(name: Option<String>) -> Chat {
         Chat {
             id: Uuid::new_v4().to_string(),
@@ -129,26 +157,7 @@ impl Chat {
             time_created: Timestamp::now(),
             time_modified: None,
             time_saved: None,
-            state: State {
-                connection: selection(),
-                samplers: Samplers {
-                    chat_completions: sampler_selection(),
-                    text_completions: sampler_selection(),
-                },
-                prompt: Prompt {
-                    system_prompt: Selection {
-                        preset: Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned()),
-                        ..selection()
-                    },
-                    context_template: template_selection(builtin::DEFAULT_CONTEXT_TEMPLATE),
-                    instruct_template: template_selection(builtin::DEFAULT_INSTRUCT_TEMPLATE),
-                },
-                participants: Participants {
-                    persona: participant_selection(builtin::DEFAULT_PERSONA),
-                    character: participant_selection(builtin::DEFAULT_CHARACTER),
-                },
-                leaf: None,
-            },
+            state: State::default(),
             turns: Vec::new(),
             context_item_index: None,
             streaming: false,

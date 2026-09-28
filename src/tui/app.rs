@@ -1005,14 +1005,17 @@ impl App {
         }
     }
 
-    /// Apply `patch` to the open chat's settings, putting the greetings it seeded in the
-    /// transcript.
+    /// Apply `patch` to the open chat's settings, taking the greetings it took out of the
+    /// transcript and putting the greetings it seeded in it.
     fn patch(&mut self, patch: SettingsPatch) -> Outcome {
-        let seeded = self
+        let change = self
             .runtime
             .update_chat_settings(&self.chat_id()?, &patch)
             .map_err(error)?;
-        if let Some(turn) = seeded {
+        if let (Some(id), Some(chat)) = (&change.removed, &mut self.chat) {
+            chat.remove(id);
+        }
+        if let Some(turn) = change.seeded {
             self.put(turn);
         }
         Ok(())

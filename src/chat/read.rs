@@ -29,14 +29,8 @@ const META_KEYS: &[&str] = &[
     "character",
     "characters",
 ];
-const STATE_KEYS: &[&str] = &[
-    "kind",
-    "connection",
-    "samplers",
-    "prompt",
-    "participants",
-    "leaf",
-];
+/// The settings part of `state.json`, which is also the shape of the config's chat defaults.
+const SETTINGS_KEYS: &[&str] = &["connection", "samplers", "prompt", "participants"];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
 const SAMPLER_SELECTION_KEYS: &[&str] = &["preset", "overrides", "hidden_groups"];
@@ -248,9 +242,19 @@ fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSe
 }
 
 fn state(value: &Value) -> Result<State> {
-    let object = Object::new(value, "state".to_owned(), &[STATE_KEYS])?;
+    let object = Object::new(
+        value,
+        "state".to_owned(),
+        &[&["kind"], SETTINGS_KEYS, &["leaf"]],
+    )?;
     object.kind("state")?;
-    let connection = selection(&object, "connection")?;
+    let leaf = object.optional("leaf", string)?;
+    settings(&object, leaf)
+}
+
+/// The settings `object` holds, its selections and their overrides, with `leaf`.
+fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
+    let connection = selection(object, "connection")?;
     let samplers = object.object("samplers", SAMPLERS_KEYS)?;
     let samplers = Samplers {
         chat_completions: sampler_selection(&samplers, "chat_completions")?,
@@ -272,8 +276,18 @@ fn state(value: &Value) -> Result<State> {
         samplers,
         prompt,
         participants,
-        leaf: object.optional("leaf", string)?,
+        leaf,
     })
+}
+
+/// Read `value` as the settings part of a state, at `path`: its selections and their
+/// overrides, every key required and none other allowed, validated as `state.json` is. The
+/// state has no leaf.
+pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
+    settings(
+        &Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?,
+        None,
+    )
 }
 
 fn role(value: &Value) -> Option<Role> {

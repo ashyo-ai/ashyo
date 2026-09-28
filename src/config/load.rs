@@ -11,7 +11,7 @@ use super::node::{
 };
 use super::schema::*;
 use super::value::version_valid;
-use super::{Config, Error, Result, VERSION, builtin};
+use super::{Config, Error, Result, VERSION, builtin, defaults};
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
@@ -25,6 +25,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "system_prompts",
     "personas",
     "characters",
+    "defaults",
 ];
 
 const SAMPLER_PRESET_KEYS: &[&str] = &["text_completions", "chat_completions"];
@@ -189,7 +190,7 @@ impl Config {
             builtin::characters(),
             no_check,
         )?;
-        Ok(Config {
+        let mut config = Config {
             version,
             ui,
             backend,
@@ -203,6 +204,9 @@ impl Config {
             system_prompts,
             personas,
             characters,
-        })
+            defaults: Default::default(),
+        };
+        config.defaults = defaults::load(root, &config)?;
+        Ok(config)
     }
 }

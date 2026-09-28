@@ -79,6 +79,19 @@ pub struct MessageDeletion {
     pub turn: Option<TurnView>,
 }
 
+/// What a settings patch did to a chat's greetings: a patch picking another character takes out
+/// a greetings turn that was the chat's only turn, and seeds a chat left without turns with the
+/// new character's greetings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct GreetingChange {
+    /// The id of the greetings turn taken out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed: Option<String>,
+    /// The greetings turn seeded, the chat's first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seeded: Option<TurnView>,
+}
+
 /// A message as a frontend shows it. A count is null once the text it counted was edited.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MessageView {

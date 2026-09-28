@@ -43,7 +43,14 @@ impl Runtime {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
-        Ok(ChatSettings::new(chat, &config)?)
+        Ok(ChatSettings::new(&chat.state, &config)?)
+    }
+
+    /// The config's chat defaults as a frontend edits them with no chat open: the same settings
+    /// a chat's are, read from the defaults.
+    pub fn default_settings(&self) -> Result<ChatSettings> {
+        let config = &self.lock().config;
+        Ok(ChatSettings::new(&config.defaults, config)?)
     }
 
     /// The page of the chat catalog `query` asks for.

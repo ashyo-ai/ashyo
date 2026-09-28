@@ -8,6 +8,7 @@
 
 pub mod builtin;
 mod card;
+mod defaults;
 mod error;
 mod helpers;
 mod item;
@@ -19,6 +20,8 @@ pub(crate) mod value;
 
 use std::env;
 use std::path::PathBuf;
+
+use crate::chat::State;
 
 pub use error::{Error, Result};
 pub use helpers::{request_sampler_value, sampler_active};
@@ -45,6 +48,9 @@ pub struct Config {
     pub system_prompts: Vec<SystemPrompt>,
     pub personas: Vec<Persona>,
     pub characters: Vec<Character>,
+    /// The chat defaults: the selections and overrides a new chat copies into its state, never
+    /// read by a chat afterwards. Its leaf is always none.
+    pub defaults: State,
 }
 
 impl Default for Config {
@@ -64,6 +70,7 @@ impl Default for Config {
             system_prompts: builtin::system_prompts(),
             personas: builtin::personas(),
             characters: builtin::characters(),
+            defaults: State::default(),
         };
         node::sort_by_name(&mut config.context_templates);
         node::sort_by_name(&mut config.instruct_templates);

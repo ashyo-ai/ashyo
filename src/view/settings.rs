@@ -6,7 +6,7 @@ use super::connection::{self, ChatValue, ConnectionFields};
 use super::field::NamedOption;
 use super::library::{self, ContextRowView, LibraryField};
 use super::sampler::{self, SamplerChatValue, SamplerFields};
-use crate::chat::{Chat, Result};
+use crate::chat::{Result, State};
 use crate::config::node::fields;
 use crate::config::{Config, Kind, Protocol, ProviderKey};
 
@@ -91,20 +91,19 @@ pub struct ChatSettings {
 }
 
 impl ChatSettings {
-    /// The settings of `chat` on `config`.
-    pub(crate) fn new(chat: &Chat, config: &Config) -> Result<ChatSettings> {
-        let state = &chat.state;
-        let provider_key = chat.provider(config);
+    /// The settings `state` holds on `config`: a chat's, or the chat defaults.
+    pub(crate) fn new(state: &State, config: &Config) -> Result<ChatSettings> {
+        let provider_key = state.provider(config);
         let provider = provider_key.map(|key| config.provider(key));
-        let protocol = chat.protocol(config);
+        let protocol = state.protocol(config);
         let participant = |kind: Kind, name: &str, description: &str| ParticipantOption {
             name: name.to_owned(),
             description: description.to_owned(),
             default: kind.default_name() == Some(name),
         };
-        let system_prompt = chat.setting(config, Kind::SystemPrompt, "content")?;
+        let system_prompt = state.setting(config, Kind::SystemPrompt, "content")?;
         let connection = connection::connection_fields(provider, |field| {
-            connection::chat_value(chat, config, field)
+            connection::chat_value(state, config, field)
         })?;
         let (sampler_preset, sampler_hidden_groups, sampler_presets, samplers) = match protocol {
             Some(protocol) => {
@@ -119,7 +118,7 @@ impl ChatSettings {
                     hidden_groups.clone(),
                     config.item_names(kind),
                     sampler::sampler_fields(protocol, |field| {
-                        sampler::chat_value(chat, config, protocol, &defaults, field)
+                        sampler::chat_value(state, config, protocol, &defaults, field)
                     })?,
                 )
             }
@@ -142,8 +141,8 @@ impl ChatSettings {
             connection_protocol: protocol,
             prompt_serialized: protocol.is_some_and(Protocol::serializes_prompt),
             can_continue: protocol.is_some_and(Protocol::continues_message),
-            context_template: chat.context_template(config)?.name.clone(),
-            instruct_template: chat.instruct_template(config)?.name.clone(),
+            context_template: state.context_template(config)?.name.clone(),
+            instruct_template: state.instruct_template(config)?.name.clone(),
             system_prompt_preset: state.selection(Kind::SystemPrompt).map(str::to_owned),
             system_prompt_default: system_prompt.base.as_str().unwrap_or_default().to_owned(),
             system_prompt: state
@@ -152,8 +151,8 @@ impl ChatSettings {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             global_banned_tokens: config.sampler_globals.banned_tokens.clone(),
-            persona: chat.persona(config)?.name.clone(),
-            character: chat.character(config)?.name.clone(),
+            persona: state.persona(config)?.name.clone(),
+            character: state.character(config)?.name.clone(),
             personas: (config.personas.iter())
                 .map(|persona| participant(Kind::Persona, &persona.name, &persona.description))
                 .collect(),

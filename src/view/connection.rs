@@ -3,7 +3,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::field::{Control, Group, NamedOption, Number, Spec, display, is_false, secret_present};
-use crate::chat::{Chat, Result};
+use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
 use crate::provider::MODEL_QUANTIZATIONS;
 
@@ -209,15 +209,14 @@ impl ConnectionField<()> {
     }
 }
 
-/// The value `chat` reads for `field` of its connection.
+/// The value `state`, a chat's or the chat defaults, reads for `field` of its connection.
 pub(super) fn chat_value(
-    chat: &Chat,
+    state: &State,
     config: &Config,
     field: &ConnectionField<()>,
 ) -> Result<ChatValue> {
-    let setting = chat.setting(config, Kind::Connection, field.key)?;
-    let overridden = chat
-        .state
+    let setting = state.setting(config, Kind::Connection, field.key)?;
+    let overridden = state
         .overrides(Kind::Connection)
         .and_then(|overrides| overrides.get(field.key));
     if field.control == Control::Secret {
