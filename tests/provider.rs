@@ -9,17 +9,20 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
-use ashyo::config::{Config, ConnectionPreset, EndpointIntent, Kind, ProviderKey};
+use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, ProviderKey};
 use ashyo::context::{
-    Estimate, Method, ProviderCounts, RequestType, Snapshot, Store, ensure_chat_context_size,
-    update_chat_connection_context_size,
+    Estimate, Estimator, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
+    ensure_chat_context_size, hash_context_content, update_chat_connection_context_size,
 };
 use ashyo::provider::{
     decode_model_list, decode_model_provider_list, encode_request, parse_error,
     recoverable_overflow, render_proxy_prompt,
 };
 use ashyo::runtime::{Adapter, Paths, Runtime};
-use ashyo::tokenizer::{ModelSlugs, canonicalize_model_name, select_tokenizer_vocabulary};
+use ashyo::tokenizer::{
+    ModelSlugs, Vocabularies, canonicalize_model_name, select_tokenizer_vocabulary,
+    shipped_tokenizers_dir,
+};
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
 
@@ -616,6 +619,62 @@ fn koboldcpp_injection_rows_send_as_their_golden() {
 }
 
 #[test]
+fn a_saved_context_template_reorders_and_enables_its_rows_as_its_golden() {
+    let runtime = runtime("golden-template-save");
+    stage(&runtime, json!({}));
+    let id = koboldcpp_chat(&runtime, closed_port(), Some("Stay in character."));
+    let patch = SettingsPatch {
+        character_overrides: map(json!({"personality": "Warm and wry."})),
+        ..Default::default()
+    };
+    update(&runtime, &id, patch);
+    let rows = json!([
+        {"section": "character", "prefix": "About {{char}}:\n", "enabled": true},
+        {"section": "system_prompt", "prefix": "", "enabled": true},
+        {"section": "lore_early", "prefix": "", "enabled": true},
+        {"section": "persona", "prefix": "", "enabled": false},
+        {"section": "scenario", "prefix": "", "enabled": false},
+        {"section": "lore_late", "prefix": "", "enabled": true},
+    ]);
+    runtime
+        .save_library_object(
+            Kind::ContextTemplate,
+            Some("Default"),
+            "Default",
+            &map(json!({"rows": rows})),
+        )
+        .unwrap();
+    add_user_turn(&runtime, &id, "Hello.");
+    let config = runtime.config();
+    let template = config
+        .context_templates
+        .iter()
+        .find(|template| template.name == "Default")
+        .unwrap();
+    let saved: Vec<(ContextSection, bool)> = template
+        .rows
+        .iter()
+        .map(|row| (row.section, row.enabled))
+        .collect();
+    assert_eq!(
+        saved,
+        [
+            (ContextSection::Character, true),
+            (ContextSection::SystemPrompt, true),
+            (ContextSection::LoreEarly, true),
+            (ContextSection::Persona, false),
+            (ContextSection::Scenario, false),
+            (ContextSection::LoreLate, true),
+        ]
+    );
+    let body = decode(&encode(&runtime, &id));
+    assert_eq!(
+        body["prompt"].as_str().unwrap(),
+        golden("context-template/save.reorders-and-enables-rows")
+    );
+}
+
+#[test]
 fn koboldcpp_empty_system_prompt_sends_as_its_golden() {
     let runtime = runtime("golden-empty-system");
     stage(&runtime, json!({}));
@@ -889,6 +948,25 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
 }
 
 #[test]
+fn the_context_size_never_reaches_the_openrouter_request() {
+    let runtime = runtime("budget-request");
+    stage(&runtime, json!({}));
+    let id = openrouter_chat(&runtime, Some("Answer in one sentence."), json!({}));
+    add_user_turn(&runtime, &id, "What is the tallest mountain?");
+    set_connection(&runtime, &id, json!({"context_size": 32768}));
+    let budgeted = freeze(&runtime, &id);
+    assert!(budgeted.budget.is_some());
+    let patch = SettingsPatch {
+        connection_resets: vec!["context_size".to_owned()],
+        ..Default::default()
+    };
+    update(&runtime, &id, patch);
+    let unbudgeted = freeze(&runtime, &id);
+    assert_eq!(unbudgeted.budget, None);
+    assert_eq!(encode_request(&budgeted), encode_request(&unbudgeted));
+}
+
+#[test]
 fn the_provider_list_decodes_slugs_and_names() {
     let providers: Vec<(String, String)> = decode_model_provider_list(&fixture("providers.json"))
         .into_iter()
@@ -1061,6 +1139,23 @@ fn a_passing_connection_test_refreshes_the_context_size() {
     assert_eq!(size.value, json!(13312));
 }
 
+#[test]
+fn the_connection_test_plans_without_a_budget() {
+    let runtime = runtime("connection-test-no-preflight");
+    stage(&runtime, json!({}));
+    let (port, _requests) = serve(fixed_counter(999_999));
+    let id = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
+    populate_long_transcript(&runtime, &id, 6);
+    set_connection(&runtime, &id, json!({"context_size": 1030}));
+    set_samplers(&runtime, &id, json!({"max_tokens": 1024}));
+    let adapter = runtime.adapter(&id).unwrap();
+    let planned = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
+    assert!(planned.is_err());
+    let snapshot = adapter.connection_test_snapshot().unwrap();
+    assert_eq!(snapshot.budget, None);
+    assert!(!encode_request(&snapshot).is_empty());
+}
+
 // Overflow.
 
 fn rejection(status: u16) -> TransportError {
@@ -1227,6 +1322,96 @@ fn openrouter_usage_calibrates_the_envelope() {
         snapshot.measured_count,
         Some(Estimate::measured(items + 30, Method::Tokenizer))
     );
+}
+
+/// Sample `LLAMA`'s envelope as served by the provider `Alpha`, from a chat of its own: 20
+/// tokens beyond the items of a two-message prompt and 30 beyond those of a four-message one,
+/// a fixed 10 and 5 per message.
+fn sample_alpha_envelope(runtime: &Runtime) {
+    let id = openrouter_chat(runtime, Some("Be brief."), json!({"model": LLAMA}));
+    add_user_turn(runtime, &id, "Hello there.");
+    let chat = runtime.open_chat(&id).unwrap();
+    let mut message = ModelMessage::new(&chat);
+    let sample = |message: &mut ModelMessage, overhead: i64| {
+        let mut snapshot = freeze(runtime, &id);
+        let items: i64 = snapshot
+            .plan
+            .candidates
+            .iter()
+            .map(|item| item.estimate.value.unwrap())
+            .sum();
+        snapshot.backend_count = Some(items + overhead);
+        snapshot.served_provider = Some("Alpha".to_owned());
+        let adapter = runtime.adapter(&id).unwrap();
+        adapter.finalize_request(message, 0, &snapshot).unwrap();
+    };
+    sample(&mut message, 20);
+    add_model_turn(runtime, &id, "Hi.");
+    add_user_turn(runtime, &id, "How are you?");
+    sample(&mut message, 30);
+}
+
+/// An OpenRouter chat on `LLAMA` pinned to the provider slug `alpha`, asking one question.
+fn pinned_alpha_chat(runtime: &Runtime) -> String {
+    let connection = json!({
+        "model": LLAMA,
+        "api_key": "stub-key",
+        "context_size": 8192,
+        "model_providers": ["alpha"],
+    });
+    let id = openrouter_chat(runtime, Some(SYSTEM_PROMPT), connection);
+    add_user_turn(runtime, &id, "Hello there.");
+    id
+}
+
+/// The overhead of the open chat `id`'s prompt as its adapter prices it.
+fn priced_overhead(runtime: &Runtime, id: &str) -> Vec<(Overhead, Option<i64>, Method)> {
+    let adapter = runtime.adapter(id).unwrap();
+    let snapshot = freeze(runtime, id);
+    let vocabularies = Vocabularies::new(shipped_tokenizers_dir());
+    let estimator = Estimator {
+        provider: &adapter,
+        vocabularies: &vocabularies,
+        slugs: &ModelSlugs::default(),
+    };
+    estimator
+        .build_prompt_estimate(&snapshot)
+        .overhead
+        .into_iter()
+        .map(|(overhead, estimate)| (overhead, estimate.value, estimate.method))
+        .collect()
+}
+
+#[test]
+fn a_pinned_provider_slug_selects_the_fit_of_its_learned_name() {
+    let runtime = runtime("calibration-pinned-slug");
+    stage(&runtime, json!({}));
+    let providers = r#"{"data":[{"slug":"alpha","name":"Alpha"}]}"#;
+    let (port, _requests) = serve(move |_, _| (200, providers.to_owned()));
+    let config = loopback_openrouter_config(&runtime, port);
+    runtime
+        .list_model_providers(config.provider(ProviderKey::Openrouter))
+        .unwrap();
+    sample_alpha_envelope(&runtime);
+    let id = pinned_alpha_chat(&runtime);
+    assert_eq!(
+        priced_overhead(&runtime, &id),
+        [
+            (Overhead::MessageEnvelope, Some(10), Method::Calibrated),
+            (Overhead::RequestOverhead, Some(10), Method::Calibrated),
+        ]
+    );
+}
+
+#[test]
+fn a_pinned_provider_slug_without_a_learned_name_prices_the_fixed_overhead() {
+    let runtime = runtime("calibration-pinned-slug-unnamed");
+    stage(&runtime, json!({}));
+    sample_alpha_envelope(&runtime);
+    let id = pinned_alpha_chat(&runtime);
+    let overhead = priced_overhead(&runtime, &id);
+    assert_eq!(overhead[0].0, Overhead::MessageEnvelope);
+    assert_eq!(overhead[0].2, Method::FixedOverhead);
 }
 
 #[test]
@@ -1475,6 +1660,109 @@ fn koboldcpp_items_fall_back_to_estimates_when_the_backend_cannot_count() {
             .all(|item| item.estimate.method == Method::ByteClasses)
     );
     assert_eq!(snapshot.measured_count, None);
+}
+
+#[test]
+fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
+    let runtime = runtime("counts-koboldcpp-stale");
+    stage(&runtime, json!({}));
+    let (port, requests) = serve(character_counter);
+    let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
+    let user = add_user_turn(&runtime, &id, "Hello.");
+    let model = add_model_turn(&runtime, &id, "A reply.");
+    runtime
+        .with_chat(&id, |chat| {
+            let Message::Model(message) = &mut chat.turns[1].alternates[0] else {
+                unreachable!("the second turn is the model's");
+            };
+            message.content_tokens = Some(7);
+            message.content_hash = Some(hash_context_content("An old reply."));
+        })
+        .unwrap();
+    let snapshot = freeze(&runtime, &id);
+    let turns: Vec<Option<i64>> = snapshot
+        .plan
+        .candidates
+        .iter()
+        .filter(|item| item.source_message.is_some())
+        .map(|item| item.estimate.value)
+        .collect();
+    let count = |text: &str| Some(text.chars().count() as i64);
+    assert_eq!(
+        turns,
+        [
+            count("User:\nHello.\n\n"),
+            count("Assistant:\nA reply.\n\n")
+        ]
+    );
+    let chat = runtime.open_chat(&id).unwrap();
+    let stamp = |message_id: &str| {
+        let (tokens, hash) = chat.find_message(message_id).unwrap().content_tokens();
+        (tokens, hash.map(str::to_owned))
+    };
+    assert_eq!(
+        stamp(&user),
+        (Some(6), Some(hash_context_content("Hello.")))
+    );
+    assert_eq!(
+        stamp(&model),
+        (Some(8), Some(hash_context_content("A reply.")))
+    );
+    let counted: Vec<String> = received(&requests)
+        .into_iter()
+        .map(|(_, body)| counted_prompt(&body))
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            "",
+            "Be brief.",
+            "Hello.",
+            "User:\n",
+            "\n\n",
+            "A reply.",
+            "Assistant:\n",
+            "Be brief.\n\nUser:\nHello.\n\nAssistant:\nA reply.\n\nAssistant:\n",
+        ]
+    );
+}
+
+#[test]
+fn koboldcpp_content_counts_skip_empty_text_and_fail_to_none_after_the_offset() {
+    let runtime = runtime("counts-koboldcpp-offset");
+    let answered = AtomicUsize::new(0);
+    let (port, requests) = serve(move |_, _| match answered.fetch_add(1, Ordering::SeqCst) {
+        0 => (200, r#"{"value":2}"#.to_owned()),
+        1 => (200, r#"{"value":9}"#.to_owned()),
+        2 => (200, r#"{"value":12}"#.to_owned()),
+        _ => (500, String::new()),
+    });
+    let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
+    let adapter = runtime.adapter(&id).unwrap();
+    assert_eq!(adapter.count_content_tokens(""), None);
+    assert!(received(&requests).is_empty());
+    assert_eq!(adapter.count_content_tokens("The road is long."), Some(7));
+    assert_eq!(
+        adapter.count_content_tokens("Beyond the village."),
+        Some(10)
+    );
+    assert_eq!(
+        adapter.count_content_tokens("After the well runs dry."),
+        None
+    );
+    let counted: Vec<String> = received(&requests)
+        .into_iter()
+        .map(|(_, body)| counted_prompt(&body))
+        .collect();
+    assert_eq!(
+        counted,
+        [
+            "",
+            "The road is long.",
+            "Beyond the village.",
+            "After the well runs dry."
+        ]
+    );
 }
 
 // OpenRouter's counts and canonical slugs.

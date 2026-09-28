@@ -2131,3 +2131,127 @@ fn example_messages_itemize_with_their_eviction_and_overview() {
         sum_children(injections)
     );
 }
+
+/// Add `pairs` exchanges about the road, each a user turn and a model turn, then a closing
+/// question.
+fn populate_long_transcript(chat: &mut Chat, pairs: usize) {
+    for index in 1..=pairs {
+        add_user_turn(
+            chat,
+            &format!("Question {index} about the road past the old mill."),
+        );
+        let answer = format!("Answer {index}: it climbs toward the quiet village.");
+        let message = model_message(chat, &answer);
+        chat.register_turn(Turn::new(Message::Model(message)));
+    }
+    add_user_turn(chat, "And what lies beyond the village?");
+}
+
+#[test]
+fn a_priority_eviction_round_trips_through_the_record() {
+    let (_, store) = scratch("record-priority-eviction");
+    let mut config = config();
+    let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
+    config
+        .update_item(
+            Kind::ContextTemplate,
+            "Default",
+            &map(json!({"rows": rows})),
+        )
+        .unwrap();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let example = "User: Any rooms left?\nNyx: One, upstairs, with a window over the pass. It \
+                   creaks in the wind, but the stove is good and the blankets are thick.";
+    chat.set_setting(
+        &config,
+        Kind::Character,
+        "example_messages",
+        &json!([example]),
+    )
+    .unwrap();
+    populate_long_transcript(&mut chat, 4);
+    let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
+    let budget = Budget::new(total + 1024 - 20, 1024, 0);
+    let (message, snapshot) = generate_priced(
+        &store,
+        &config,
+        &mut chat,
+        "A reply.",
+        &NoCounts,
+        Some(budget),
+    );
+    let run = &snapshot.plan.rejected[0];
+    let text = fs::read_to_string(store.record_file(&message)).unwrap();
+    let record: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        record["rejected"].to_string(),
+        json!([{
+            "kind": "evicted_range",
+            "first_source_id": run.first_source_id,
+            "last_source_id": run.last_source_id,
+            "count": 1,
+            "estimate_sum": run.estimate_sum,
+            "policy": "budget",
+            "strategy": "priority",
+        }])
+        .to_string()
+    );
+    assert!(text.contains(r#""strategy":"priority""#));
+    let payload = itemize(&store, &chat, &message);
+    assert_eq!(payload["status"], "recorded");
+    let rows = payload["rejected"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["strategy"], "priority");
+    assert_eq!(
+        rows[0]["policy_label"],
+        "Evicted by priority to fit the context budget."
+    );
+}
+
+/// A provider counting every prompt as one token per `per` characters of its text-completions
+/// rendering, rounded up.
+struct PromptCounter(usize);
+
+impl ProviderCounts for PromptCounter {
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
+        let prompt = snapshot
+            .inputs
+            .render_text_completions_prompt(&snapshot.plan.selected_items(), false)?;
+        let count = prompt.chars().count().div_ceil(self.0) as i64;
+        Some((count, Method::TokenCount))
+    }
+}
+
+#[test]
+fn the_preflight_passes_reach_the_itemization() {
+    let (_, store) = scratch("record-preflight-passes");
+    let mut config = config();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    populate_long_transcript(&mut chat, 6);
+    chat.set_setting(&config, Kind::Connection, "context_size", &json!(1200))
+        .unwrap();
+    chat.set_setting(&config, Kind::TextCompletions, "max_tokens", &json!(1024))
+        .unwrap();
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    let budget = ashyo::context::freeze_context_budget(
+        &chat,
+        &config,
+        &inputs,
+        &ashyo::context::ParityDeltas::default(),
+    )
+    .unwrap();
+    let (message, snapshot) = generate_priced(
+        &store,
+        &config,
+        &mut chat,
+        "A reply.",
+        &PromptCounter(3),
+        budget,
+    );
+    assert!(snapshot.preflight_passes >= 2);
+    let record = read_record(&store, &message);
+    assert_eq!(record["preflight_passes"], snapshot.preflight_passes);
+    let payload = itemize(&store, &chat, &message);
+    assert_eq!(payload["status"], "recorded");
+    assert_eq!(payload["preflight_passes"], snapshot.preflight_passes);
+}

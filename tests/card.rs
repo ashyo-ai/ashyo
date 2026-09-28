@@ -315,3 +315,26 @@ fn a_failed_runtime_import_changes_nothing() {
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
 }
+
+#[test]
+fn a_library_save_round_trips_the_greetings() {
+    let paths = scratch("save-greetings");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let name = runtime.import_character_card(&fixture("v2.json")).unwrap();
+    let values = serde_json::json!({"greetings": ["Well met."]});
+    let saved = runtime
+        .save_library_object(
+            Kind::Character,
+            Some(&name),
+            "Nyx 2",
+            values.as_object().unwrap(),
+        )
+        .unwrap();
+    assert_eq!(saved, "Nyx 2");
+    assert_eq!(
+        character(&runtime.config(), "Nyx 2").greetings,
+        ["Well met."]
+    );
+    let reloaded = Config::load(&paths.config_file).unwrap();
+    assert_eq!(character(&reloaded, "Nyx 2").greetings, ["Well met."]);
+}

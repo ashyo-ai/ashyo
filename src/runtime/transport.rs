@@ -477,3 +477,72 @@ impl Runtime {
         Duration::from_secs(self.lock().config.backend.read_timeout.unsigned_abs())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::panic::AssertUnwindSafe;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::config::Backend;
+    use crate::runtime::Paths;
+
+    /// A runtime on a fresh data directory named `name`.
+    fn runtime(name: &str) -> Runtime {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp/transport")
+            .join(name);
+        let _ = fs::remove_dir_all(&root);
+        Runtime::prepare(Paths {
+            config_file: root.join("config").join("ashyo.json"),
+            chats_dir: root.join("chats"),
+            shipped_tokenizers_dir: crate::tokenizer::shipped_tokenizers_dir(),
+        })
+        .unwrap()
+    }
+
+    fn request() -> Request {
+        let url = "http://127.0.0.1:9/x";
+        Request::new(&Backend::default(), url, "", String::new(), |_| {
+            String::new()
+        })
+    }
+
+    fn claim() -> Claim {
+        Claim {
+            host: "127.0.0.1".to_owned(),
+            port: 9,
+            id: 0,
+            label: "127.0.0.1:9".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_failing_worker_hands_back_its_failure_and_exits() {
+        let runtime = runtime("worker-fails");
+        let request = request();
+        let mut worker = Worker::start("ashyo-test-worker", &request, |results| {
+            let _ = results.send(Err::<(), _>("worker exploded".to_owned()));
+        });
+        let result = runtime.wait_for_worker(&mut worker, &request, &claim());
+        assert_eq!(result.unwrap(), Some(Err("worker exploded".to_owned())));
+        let thread = worker.thread.take().unwrap();
+        assert!(thread.join().is_ok());
+    }
+
+    #[test]
+    fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
+        let runtime = runtime("worker-panics");
+        let request = request();
+        let mut worker = Worker::start("ashyo-test-worker", &request, |_: Sender<()>| {
+            panic!("worker exploded");
+        });
+        let waited = panic::catch_unwind(AssertUnwindSafe(|| {
+            runtime.wait_for_worker(&mut worker, &request, &claim())
+        }));
+        let payload = waited.unwrap_err();
+        assert_eq!(payload.downcast_ref::<&str>(), Some(&"worker exploded"));
+        assert!(worker.thread.is_none());
+    }
+}
