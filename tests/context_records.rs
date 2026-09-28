@@ -186,6 +186,20 @@ fn record_item_field(store: &Store, record: &Value, key: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Rewrite each item log entry as `rewrite` changes it.
+fn rewrite_item_log(store: &Store, rewrite: impl Fn(&mut Map<String, Value>)) {
+    let text: String = store
+        .read_item_log()
+        .unwrap()
+        .into_iter()
+        .map(|mut entry| {
+            rewrite(entry.as_object_mut().unwrap());
+            format!("{entry}\n")
+        })
+        .collect();
+    fs::write(store.item_log_file(), text).unwrap();
+}
+
 fn count_blobs(store: &Store) -> usize {
     store.list_blob_hashes().unwrap().len()
 }
@@ -1758,7 +1772,93 @@ fn the_overview_categorizes_the_prompt() {
 }
 
 #[test]
-fn provenance_labels_its_collector() {
+fn an_item_log_entry_writes_its_provenance() {
+    let (_, store) = scratch("record-provenance");
+    let mut config = config();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    add_user_turn(&mut chat, "Hello there.");
+    let message = generate(&store, &config, &mut chat, "Well met, traveler.");
+    let provenances: Vec<String> =
+        record_item_field(&store, &read_record(&store, &message), "provenance")
+            .iter()
+            .map(Value::to_string)
+            .collect();
+    assert_eq!(
+        provenances,
+        [
+            r#"{"collector":"system_prompt","tier":null,"trigger":{"kind":"always"},"dependencies":[]}"#,
+            r#"{"collector":"transcript","tier":null,"trigger":{"kind":"always"},"dependencies":[]}"#,
+        ]
+    );
+}
+
+#[test]
+fn an_item_log_entrys_provenance_reads_back() {
+    let (_, store) = scratch("record-provenance-read-back");
+    let mut config = config();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    add_user_turn(&mut chat, "Hello there.");
+    let message = generate(&store, &config, &mut chat, "Well met, traveler.");
+    rewrite_item_log(&store, |entry| {
+        let provenance = entry["provenance"].as_object_mut().unwrap();
+        provenance.insert("tier".to_owned(), json!("early"));
+        provenance.insert("dependencies".to_owned(), json!(["lore-1", "lore-2"]));
+    });
+    let payload = itemize(&store, &chat, &message);
+    assert_eq!(payload["status"], "recorded");
+    let items = payload["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for item in items {
+        let provenance = &item["provenance"];
+        assert_eq!(provenance["tier"], "early");
+        assert_eq!(provenance["trigger"]["kind"], "always");
+        assert_eq!(provenance["dependencies"], json!(["lore-1", "lore-2"]));
+    }
+}
+
+#[test]
+fn an_item_log_entry_missing_a_provenance_field_does_not_read_back() {
+    for key in ["collector", "tier", "trigger", "dependencies"] {
+        let (_, store) = scratch(&format!("record-provenance-missing-{key}"));
+        let mut config = config();
+        let mut chat = chat(&mut config, "You are a concise storyteller.");
+        add_user_turn(&mut chat, "Hello there.");
+        let message = generate(&store, &config, &mut chat, "Well met, traveler.");
+        rewrite_item_log(&store, |entry| {
+            if entry["provenance"]["collector"] == "transcript" {
+                entry["provenance"].as_object_mut().unwrap().remove(key);
+            }
+        });
+        let payload = itemize(&store, &chat, &message);
+        assert_eq!(payload["status"], "recorded", "{key}");
+        let collectors: Vec<&Value> = payload["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| &item["provenance"]["collector"])
+            .collect();
+        assert_eq!(collectors, [&json!("system_prompt")], "{key}");
+    }
+}
+
+#[test]
+fn an_item_log_entry_with_an_unknown_trigger_does_not_read_back() {
+    let (_, store) = scratch("record-provenance-unknown-trigger");
+    let mut config = config();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    add_user_turn(&mut chat, "Hello there.");
+    let message = generate(&store, &config, &mut chat, "Well met, traveler.");
+    rewrite_item_log(&store, |entry| {
+        if entry["provenance"]["collector"] == "transcript" {
+            entry["provenance"]["trigger"] = json!({"kind": "keyword"});
+        }
+    });
+    let payload = itemize(&store, &chat, &message);
+    assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn provenance_labels_its_collector_and_trigger() {
     let (_, store) = scratch("itemization-provenance");
     let mut config = config();
     let mut chat = chat(&mut config, "You are a concise storyteller.");
@@ -1768,10 +1868,20 @@ fn provenance_labels_its_collector() {
     let system = &payload["items"][0]["provenance"];
     let transcript = &payload["items"][1]["provenance"];
     assert_eq!(payload["status"], "recorded");
-    assert_eq!(system["collector"], "system_prompt");
-    assert_eq!(system["collector_label"], "System prompt");
+    assert_eq!(
+        system.to_string(),
+        json!({
+            "collector": "system_prompt",
+            "collector_label": "System prompt",
+            "tier": null,
+            "trigger": {"kind": "always", "kind_label": "Always included"},
+            "dependencies": [],
+        })
+        .to_string()
+    );
     assert_eq!(transcript["collector"], "transcript");
     assert_eq!(transcript["collector_label"], "Chat history");
+    assert_eq!(transcript["trigger"]["kind_label"], "Always included");
 }
 
 #[test]

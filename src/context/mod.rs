@@ -20,7 +20,7 @@ pub use budget::{
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
 pub(crate) use candidate::collect_system_prompt_candidate;
-pub use candidate::{Collector, Provenance, collect_context_candidates};
+pub use candidate::{Collector, Provenance, Trigger, collect_context_candidates};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, ESTIMATED_CONFIDENCE, Estimate, MEASURED_CONFIDENCE, Method,
     TOKENIZED_CONFIDENCE, Tier, TokenWeight, combine_context_estimate_confidence,

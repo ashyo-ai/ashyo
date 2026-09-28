@@ -36,10 +36,38 @@ pub enum Collector {
     ConnectionTest,
 }
 
+/// What brought a candidate into the prompt, written as an object of its `kind` and the kind's
+/// own fields beside it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Trigger {
+    /// Included whenever its collector runs.
+    #[default]
+    Always,
+}
+
 /// Where a candidate came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Provenance {
     pub collector: Collector,
+    pub trigger: Trigger,
+    /// The name of the tier it was injected at, if any.
+    pub tier: Option<String>,
+    /// The ids of the candidates it depends on.
+    pub dependencies: Vec<String>,
+}
+
+impl Provenance {
+    /// The provenance of a candidate `collector` collected: always included, with no tier and
+    /// no dependencies.
+    pub fn new(collector: Collector) -> Provenance {
+        Provenance {
+            collector,
+            trigger: Trigger::default(),
+            tier: None,
+            dependencies: Vec::new(),
+        }
+    }
 }
 
 /// The text setting `key` of `kind` the chat reads; empty when it is not text.

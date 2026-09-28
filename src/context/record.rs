@@ -9,7 +9,8 @@ use crate::config::{ContextRow, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
 use super::{
-    Budget, Estimate, EvictionRun, EvictionStrategy, Plan, Snapshot, Store, hash_context_content,
+    Budget, Estimate, EvictionRun, EvictionStrategy, Plan, Provenance, Snapshot, Store,
+    hash_context_content,
 };
 
 /// The version every record and frozen inputs blob is written with.
@@ -104,6 +105,17 @@ fn resolve_context_item_seqs(
     Ok(seqs)
 }
 
+/// `provenance` as an item log entry writes it: its collector, tier (null when absent),
+/// trigger, and dependencies.
+fn encode_context_provenance(provenance: &Provenance) -> Value {
+    json!({
+        "collector": provenance.collector,
+        "tier": provenance.tier,
+        "trigger": provenance.trigger,
+        "dependencies": provenance.dependencies,
+    })
+}
+
 /// The item tuple of `item` whose content is the blob with `content_hash`: an item log entry
 /// without its sequence number.
 fn encode_context_item_tuple(item: &Candidate, content_hash: &str) -> String {
@@ -116,7 +128,7 @@ fn encode_context_item_tuple(item: &Candidate, content_hash: &str) -> String {
         "participant": item.participant,
         "priority": item.priority,
         "content_hash": content_hash,
-        "provenance": {"collector": item.provenance.collector},
+        "provenance": encode_context_provenance(&item.provenance),
         "estimate": {
             "value": estimate.value,
             "method": estimate.method,
@@ -350,18 +362,33 @@ fn decode_context_estimate(data: &Value) -> Estimate {
     }
 }
 
+/// The provenance `data` holds; none when its collector, trigger, or dependencies do not
+/// decode, or its tier is absent or neither null nor a name.
+fn decode_context_provenance(data: &Value) -> Option<Provenance> {
+    let tier = match data.get("tier")? {
+        Value::Null => None,
+        Value::String(tier) => Some(tier.clone()),
+        _ => return None,
+    };
+    Some(Provenance {
+        collector: field(data, "collector")?,
+        trigger: field(data, "trigger")?,
+        tier,
+        dependencies: field(data, "dependencies")?,
+    })
+}
+
 /// The item the item log `entry` holds, its content resolved in `chat`; none when its kind,
-/// role, or collector does not decode.
+/// role, or provenance does not decode.
 fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Option<Candidate>> {
-    let (Some(kind), Some(role), Some(collector)) = (
+    let (Some(kind), Some(role), Some(provenance)) = (
         field(entry, "kind"),
         field(entry, "role"),
-        entry
-            .get("provenance")
-            .and_then(|data| field(data, "collector")),
+        entry.get("provenance").and_then(decode_context_provenance),
     ) else {
         return Ok(None);
     };
+    let collector = provenance.collector;
     let hash = field::<String>(entry, "content_hash").unwrap_or_default();
     let content = resolve_context_item_content(store, chat, entry, &hash)?;
     Ok(Some(Candidate {
@@ -372,6 +399,7 @@ fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Opti
             .get("estimate")
             .map(decode_context_estimate)
             .unwrap_or_default(),
+        provenance,
         ..Candidate::new(
             kind,
             role,

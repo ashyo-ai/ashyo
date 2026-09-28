@@ -1,16 +1,20 @@
+use std::fs;
+use std::path::PathBuf;
+
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
 use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE,
     Estimate, Estimator, Eviction, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead,
-    OverviewKey, ParityDeltas, ParityKey, ProviderCounts, Ratio, RequestType, Snapshot,
-    TOKENIZED_CONFIDENCE, Tier, TreeNodeKind, build_prompt_budget, build_prompt_overview,
+    OverviewKey, ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot,
+    TOKENIZED_CONFIDENCE, Tier, TreeNodeKind, Trigger, build_prompt_budget, build_prompt_overview,
     build_prompt_tree, collect_context_candidates, collect_context_item_groups,
     effective_context_size, ensure_chat_context_size, estimate_token_weight, estimator_margin,
     fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
     measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
+use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
     ModelSlugs, Vocabularies, select_tokenizer_vocabulary, shipped_tokenizers_dir,
 };
@@ -458,6 +462,52 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
             .iter()
             .all(|candidate| candidate.estimate == Estimate::default())
     );
+    assert_default_provenance(&candidates);
+}
+
+/// Every candidate's provenance is its collector's default: always included, with no tier and
+/// no dependencies.
+fn assert_default_provenance(candidates: &[Candidate]) {
+    for candidate in candidates {
+        let provenance = &candidate.provenance;
+        assert_eq!(provenance.trigger, Trigger::Always);
+        assert_eq!(provenance.tier, None);
+        assert!(provenance.dependencies.is_empty());
+        assert_eq!(*provenance, Provenance::new(provenance.collector));
+    }
+}
+
+#[test]
+fn connection_test_candidates_have_the_default_provenance() {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join("context")
+        .join("connection-test-provenance");
+    let _ = fs::remove_dir_all(&root);
+    let runtime = Runtime::prepare(Paths {
+        config_file: root.join("config").join("ashyo.json"),
+        chats_dir: root.join("data").join("chats"),
+        shipped_tokenizers_dir: shipped_tokenizers_dir(),
+    })
+    .unwrap();
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        system_prompt: Some(Some(SYSTEM_PROMPT.to_owned())),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let snapshot = runtime
+        .adapter(&id)
+        .unwrap()
+        .connection_test_snapshot()
+        .unwrap();
+    let candidates = snapshot.plan.selected_items();
+    let collectors: Vec<Collector> = candidates.iter().map(|c| c.provenance.collector).collect();
+    assert_eq!(
+        collectors,
+        [Collector::SystemPrompt, Collector::ConnectionTest]
+    );
+    assert_default_provenance(&candidates);
 }
 
 #[test]

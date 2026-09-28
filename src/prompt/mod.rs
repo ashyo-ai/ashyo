@@ -89,7 +89,7 @@ pub struct Candidate {
 
 impl Candidate {
     /// A candidate of `kind` speaking with `role`, without source, source message, participant,
-    /// or parent, not yet estimated.
+    /// or parent, not yet estimated, with the default provenance of `collector`.
     pub fn new(
         kind: CandidateKind,
         role: Role,
@@ -107,7 +107,7 @@ impl Candidate {
             priority,
             source_message: None,
             estimate: Estimate::default(),
-            provenance: Provenance { collector },
+            provenance: Provenance::new(collector),
         }
     }
 }

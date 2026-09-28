@@ -7,8 +7,9 @@ use crate::prompt::{Candidate, CandidateKind};
 
 use super::{
     Category, Collector, Estimate, Estimator, Eviction, EvictionStrategy, Method, Origin, Overhead,
-    OverviewKey, PromptEstimate, RequestType, Snapshot, Store, Tier, TreeNode, TreeNodeKind,
-    build_prompt_budget, build_prompt_overview, build_prompt_tree, decode_context_record,
+    OverviewKey, PromptEstimate, Provenance, RequestType, Snapshot, Store, Tier, TreeNode,
+    TreeNodeKind, Trigger, build_prompt_budget, build_prompt_overview, build_prompt_tree,
+    decode_context_record,
 };
 
 /// Where an itemization's snapshot came from.
@@ -133,6 +134,33 @@ fn collector_label(collector: Collector) -> &'static str {
         Collector::Transcript => "Chat history",
         Collector::ConnectionTest => "Connection test",
     }
+}
+
+fn trigger_label(trigger: &Trigger) -> &'static str {
+    match trigger {
+        Trigger::Always => "Always included",
+    }
+}
+
+/// `provenance` as the itemization writes it: its collector and label, tier, trigger with its
+/// kind and label beside the kind's own fields, and dependencies.
+fn encode_provenance(provenance: &Provenance) -> Value {
+    let mut trigger = Map::new();
+    if let Value::Object(fields) = json!(provenance.trigger) {
+        trigger.insert("kind".to_owned(), fields["kind"].clone());
+        trigger.insert(
+            "kind_label".to_owned(),
+            json!(trigger_label(&provenance.trigger)),
+        );
+        trigger.extend(fields.into_iter().filter(|(key, _)| key != "kind"));
+    }
+    json!({
+        "collector": provenance.collector,
+        "collector_label": collector_label(provenance.collector),
+        "tier": provenance.tier,
+        "trigger": trigger,
+        "dependencies": provenance.dependencies,
+    })
 }
 
 fn origin_label(origin: Origin) -> &'static str {
@@ -377,7 +405,6 @@ fn encode_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> Value {
 /// A selected item as it presents, its turn ordinal read from `chat`.
 fn encode_item(item: &Candidate, chat: &Chat) -> Value {
     let presentation = item.presentation(Some(chat));
-    let collector = item.provenance.collector;
     json!({
         "kind": item.kind,
         "kind_label": item.kind.label(),
@@ -392,7 +419,7 @@ fn encode_item(item: &Candidate, chat: &Chat) -> Value {
         "eviction": presentation.eviction,
         "eviction_label": eviction_label(presentation.eviction),
         "content": item.content,
-        "provenance": {"collector": collector, "collector_label": collector_label(collector)},
+        "provenance": encode_provenance(&item.provenance),
         "estimate": encode_estimate(&item.estimate),
     })
 }
