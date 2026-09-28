@@ -7,8 +7,8 @@ use crate::prompt::{Candidate, CandidateKind};
 
 use super::{
     Category, Collector, Estimate, Estimator, Eviction, EvictionStrategy, Method, Origin, Overhead,
-    OverviewKey, PromptEstimate, Provenance, RequestType, Snapshot, Store, Tier, TreeNode,
-    TreeNodeKind, Trigger, build_prompt_budget, build_prompt_overview, build_prompt_tree,
+    OverviewKey, PromptEstimate, Provenance, RejectionKind, RequestType, Snapshot, Store, Tier,
+    TreeNode, TreeNodeKind, Trigger, build_prompt_budget, build_prompt_overview, build_prompt_tree,
     decode_context_record,
 };
 
@@ -177,6 +177,12 @@ fn eviction_label(eviction: Eviction) -> &'static str {
     }
 }
 
+fn rejection_kind_label(kind: RejectionKind) -> &'static str {
+    match kind {
+        RejectionKind::EvictedRange => "Evicted messages",
+    }
+}
+
 fn strategy_label(strategy: EvictionStrategy) -> &'static str {
     match strategy {
         EvictionStrategy::OldestFirst => "Evicted oldest-first to fit the context budget.",
@@ -300,20 +306,24 @@ fn encode_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Value {
     })
 }
 
-/// The snapshot's eviction runs.
+/// The snapshot's eviction runs, each labeled by its kind and, as `policy_label`, its strategy.
 fn encode_rejections(snapshot: &Snapshot) -> Value {
     snapshot
         .plan
         .rejected
         .iter()
         .map(|run| {
+            let kind = RejectionKind::EvictedRange;
             json!({
+                "kind": kind,
+                "kind_label": rejection_kind_label(kind),
                 "first_source_id": run.first_source_id,
                 "last_source_id": run.last_source_id,
                 "count": run.count,
                 "estimate_sum": run.estimate_sum,
+                "policy": run.policy,
+                "policy_label": strategy_label(run.strategy),
                 "strategy": run.strategy,
-                "strategy_label": strategy_label(run.strategy),
             })
         })
         .collect()
@@ -327,7 +337,7 @@ pub fn encode_prompt_inspection(snapshot: &Snapshot, estimate: &PromptEstimate) 
     let (artifact, kind) = build_prompt_artifact(snapshot);
     let count = snapshot.measured_count.map(|count| {
         json!({
-            "unit": "tokens",
+            "unit": count.unit,
             "value": count.value,
             "method": count.method,
             "confidence": count.confidence,
@@ -351,7 +361,7 @@ pub fn encode_prompt_inspection(snapshot: &Snapshot, estimate: &PromptEstimate) 
 /// An estimate with its method's label and tier.
 fn encode_estimate(estimate: &Estimate) -> Value {
     json!({
-        "unit": "tokens",
+        "unit": estimate.unit,
         "value": estimate.value,
         "method": estimate.method,
         "method_label": method_label(estimate.method),

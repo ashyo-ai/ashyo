@@ -319,6 +319,16 @@ impl Itemization {
         if budget["over"].as_bool() == Some(true) {
             lines.push(Line::from("Over budget").red().bold());
         }
+        for rejection in it["rejected"].as_array().into_iter().flatten() {
+            let label = format!(
+                "{} ({})",
+                text(&rejection["kind_label"]),
+                rejection["count"].as_u64().unwrap_or(0)
+            );
+            let tokens = rejection["estimate_sum"].as_f64().unwrap_or(0.0);
+            lines.push(row(&label, format!("{} tokens", thousands(tokens))));
+            lines.push(Line::from(format!("  {}", text(&rejection["policy_label"]))).dim());
+        }
         let [gauge_area, lines_area] =
             Layout::vertical([Constraint::Length(gauge_height), Constraint::Fill(1)]).areas(area);
         if effective > 0.0 {

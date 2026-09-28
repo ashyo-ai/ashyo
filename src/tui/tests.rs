@@ -986,6 +986,12 @@ fn itemization_reads_back_a_message_or_says_none_was_recorded() {
             {"key": "effective", "label": "Effective budget", "value": 4000},
             {"key": "remaining", "label": "Remaining", "value": 2800}
         ]},
+        "rejected": [
+            {"kind": "evicted_range", "kind_label": "Evicted messages", "count": 2,
+             "estimate_sum": 1500, "policy": "budget",
+             "policy_label": "Evicted oldest-first to fit the context budget.",
+             "strategy": "oldest_first"}
+        ],
         "items": [
             {"header": "Chat Message", "content": "Hello there", "origin_label": "Chat history",
              "eviction_label": "Eviction: On overflow", "estimate": {"value": 4}}
@@ -999,6 +1005,8 @@ fn itemization_reads_back_a_message_or_says_none_was_recorded() {
     assert_shows(&app, "Total tokens in prompt: 1,200");
     assert_shows(&app, "Remaining: 2,800");
     assert_shows(&app, "Used: 1,200 tokens (30%)");
+    assert_shows(&app, "Evicted messages (2): 1,500 tokens");
+    assert_shows(&app, "  Evicted oldest-first to fit the context budget.");
     press(&mut app, &[KeyCode::Tab]);
     assert_shows(&app, "▸ Chat Message Hello there · 4 tokens");
     press(&mut app, &[KeyCode::Enter]);

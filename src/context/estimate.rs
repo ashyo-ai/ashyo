@@ -19,6 +19,14 @@ pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 /// The denominator of a [`TokenWeight`]: the least common multiple of the byte-class rates'.
 const WEIGHT_DENOMINATOR: i64 = 84;
 
+/// What an estimate counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    #[default]
+    Tokens,
+}
+
 /// How an estimate was reached.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -81,7 +89,8 @@ impl Tier {
 /// A token estimate.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Estimate {
-    /// The tokens, once estimated.
+    pub unit: Unit,
+    /// The count, once estimated.
     pub value: Option<i64>,
     pub method: Method,
     /// From 0, not estimated, to 1, the backend's count.
@@ -92,6 +101,7 @@ impl Estimate {
     /// `tokens` approximated by `method`.
     pub fn estimated(tokens: i64, method: Method) -> Estimate {
         Estimate {
+            unit: Unit::Tokens,
             value: Some(tokens),
             method,
             confidence: ESTIMATED_CONFIDENCE,
@@ -106,6 +116,7 @@ impl Estimate {
             _ => MEASURED_CONFIDENCE,
         };
         Estimate {
+            unit: Unit::Tokens,
             value: Some(tokens),
             method,
             confidence,

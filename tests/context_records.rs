@@ -6,9 +6,10 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{
-    Budget, Estimator, ItemIndex, Method, ProviderCounts, RequestType, Snapshot, Store,
-    hash_context_content, index_context_item_log, persist_context_record, read_message_itemization,
-    sweep_chat_context_records, sweep_chat_context_store,
+    Budget, Estimator, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts,
+    RequestType, Snapshot, Store, hash_context_content, index_context_item_log,
+    persist_context_record, read_message_itemization, sweep_chat_context_records,
+    sweep_chat_context_store,
 };
 use ashyo::prompt::Inputs;
 use ashyo::provider::encode_request;
@@ -600,9 +601,9 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     );
 }
 
-#[test]
-fn record_writes_the_budget_and_evictions() {
-    let (_, store) = scratch("record-budget");
+/// A chat of six long user turns over a 1300-token context, and the record of a model message
+/// generated from its planned snapshot, which evicted a run.
+fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
     let mut config = config();
     let mut chat = chat(&mut config, "Be brief.");
     for index in 0..6 {
@@ -640,11 +641,27 @@ fn record_writes_the_budget_and_evictions() {
     estimator
         .plan_prompt_snapshot(&mut snapshot, false)
         .unwrap();
-    let run = snapshot.plan.rejected[0].clone();
     let message = model_message(&chat, "Done.");
     let id = message.id.clone();
     chat.register_turn(Turn::new(Message::Model(message)));
-    persist_context_record(&store, &mut chat, &id, &snapshot).unwrap();
+    persist_context_record(store, &mut chat, &id, &snapshot).unwrap();
+    (chat, id, snapshot)
+}
+
+/// Rewrite the record of the message with `message_id` as `rewrite` changes it.
+fn rewrite_record(store: &Store, message_id: &str, rewrite: impl Fn(&mut Map<String, Value>)) {
+    let mut record = read_record(store, message_id);
+    rewrite(record.as_object_mut().unwrap());
+    store.write_record(message_id, &record.to_string()).unwrap();
+}
+
+#[test]
+fn record_writes_the_budget_and_evictions() {
+    let (_, store) = scratch("record-budget");
+    let (chat, id, snapshot) = generate_with_evictions(&store);
+    let run = snapshot.plan.rejected[0].clone();
+    assert_eq!(run.policy, EvictionPolicy::Budget);
+    assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
     let record = read_record(&store, &id);
     let budget = snapshot.budget.unwrap();
     assert_eq!(
@@ -657,14 +674,17 @@ fn record_writes_the_budget_and_evictions() {
         })
     );
     assert_eq!(
-        record["rejected"],
+        record["rejected"].to_string(),
         json!([{
+            "kind": "evicted_range",
             "first_source_id": run.first_source_id,
             "last_source_id": run.last_source_id,
             "count": run.count,
             "estimate_sum": run.estimate_sum,
+            "policy": "budget",
             "strategy": "oldest_first",
         }])
+        .to_string()
     );
     assert_eq!(
         record_items(&store, &record).len(),
@@ -673,17 +693,58 @@ fn record_writes_the_budget_and_evictions() {
     let payload = itemize(&store, &chat, &id);
     assert_eq!(payload["status"], "recorded");
     assert_eq!(
-        payload["rejected"],
+        payload["rejected"].to_string(),
         json!([{
+            "kind": "evicted_range",
+            "kind_label": "Evicted messages",
             "first_source_id": run.first_source_id,
             "last_source_id": run.last_source_id,
             "count": run.count,
             "estimate_sum": run.estimate_sum,
+            "policy": "budget",
+            "policy_label": "Evicted oldest-first to fit the context budget.",
             "strategy": "oldest_first",
-            "strategy_label": "Evicted oldest-first to fit the context budget.",
         }])
+        .to_string()
     );
     assert_eq!(payload["preflight_passes"], snapshot.preflight_passes);
+}
+
+#[test]
+fn a_recorded_eviction_reads_back_its_policy_and_strategy() {
+    let (_, store) = scratch("record-eviction-read-back");
+    let (chat, id, _) = generate_with_evictions(&store);
+    rewrite_record(&store, &id, |record| {
+        let row = &mut record["rejected"][0];
+        row["strategy"] = json!("priority");
+    });
+    let payload = itemize(&store, &chat, &id);
+    let row = &payload["rejected"][0];
+    assert_eq!(row["policy"], "budget");
+    assert_eq!(row["strategy"], "priority");
+    assert_eq!(
+        row["policy_label"],
+        "Evicted by priority to fit the context budget."
+    );
+}
+
+#[test]
+fn a_recorded_eviction_missing_its_kind_policy_or_strategy_reads_back_the_default() {
+    for key in ["kind", "policy", "strategy"] {
+        let (_, store) = scratch(&format!("record-eviction-missing-{key}"));
+        let (chat, id, snapshot) = generate_with_evictions(&store);
+        rewrite_record(&store, &id, |record| {
+            record["rejected"][0].as_object_mut().unwrap().remove(key);
+        });
+        let payload = itemize(&store, &chat, &id);
+        let row = &payload["rejected"][0];
+        assert_eq!(payload["status"], "recorded", "{key}");
+        assert_eq!(row["kind"], "evicted_range", "{key}");
+        assert_eq!(row["kind_label"], "Evicted messages", "{key}");
+        assert_eq!(row["policy"], "budget", "{key}");
+        assert_eq!(row["strategy"], "oldest_first", "{key}");
+        assert_eq!(row["count"], snapshot.plan.rejected[0].count, "{key}");
+    }
 }
 
 #[test]
@@ -1967,6 +2028,57 @@ fn the_measured_count_round_trips_through_the_record() {
     assert_eq!(count["method"], "token_count");
     assert_eq!(count["method_label"], "Backend token count");
     assert_eq!(count["confidence"], 1.0);
+    assert_eq!(count["unit"], "tokens");
+    assert_eq!(
+        read_record(&store, &message)["count"].to_string(),
+        r#"{"unit":"tokens","value":4321,"method":"token_count","confidence":1.0}"#
+    );
+}
+
+#[test]
+fn an_item_log_entry_writes_its_estimate_with_its_unit() {
+    let (_, store) = scratch("record-estimate-unit");
+    let mut config = config();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    add_user_turn(&mut chat, "Hello there.");
+    let message = generate(&store, &config, &mut chat, "Well met, traveler.");
+    let estimates = record_item_field(&store, &read_record(&store, &message), "estimate");
+    assert_eq!(estimates.len(), 2);
+    for estimate in &estimates {
+        let keys: Vec<&String> = estimate.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["unit", "value", "method", "confidence"]);
+        assert_eq!(estimate["unit"], "tokens");
+    }
+    let payload = itemize(&store, &chat, &message);
+    for item in payload["items"].as_array().unwrap() {
+        assert_eq!(item["estimate"]["unit"], "tokens");
+    }
+}
+
+#[test]
+fn an_estimate_missing_its_unit_reads_back_in_tokens() {
+    let (_, store) = scratch("record-estimate-missing-unit");
+    let mut config = config();
+    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    add_user_turn(&mut chat, "Hello there.");
+    let counts = Counts(4321, Method::TokenCount);
+    let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
+    rewrite_item_log(&store, |entry| {
+        entry["estimate"].as_object_mut().unwrap().remove("unit");
+    });
+    rewrite_record(&store, &message, |record| {
+        record["count"].as_object_mut().unwrap().remove("unit");
+    });
+    let payload = itemize(&store, &chat, &message);
+    assert_eq!(payload["status"], "recorded");
+    assert_eq!(payload["count"]["unit"], "tokens");
+    assert_eq!(payload["count"]["value"], 4321);
+    let items = payload["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for item in items {
+        assert_eq!(item["estimate"]["unit"], "tokens");
+        assert!(item["estimate"]["value"].as_i64().unwrap() > 0);
+    }
 }
 
 #[test]

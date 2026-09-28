@@ -4,7 +4,9 @@ use log::{Level, debug, log_enabled};
 use crate::chat::{Error, Result};
 use crate::prompt::{Candidate, CandidateKind, Role};
 
-use super::{Budget, Estimator, EvictionRun, EvictionStrategy, Method, RequestType, Snapshot};
+use super::{
+    Budget, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, RequestType, Snapshot,
+};
 
 /// The most times the planner prices the prompt and evicts, while seeding and again while
 /// verifying.
@@ -55,8 +57,9 @@ fn extend_context_eviction(
     index
 }
 
-/// Record the first `drop_count` of `droppable` as the plan's eviction runs: the example
-/// messages as one run by priority, then each contiguous run of the rest oldest first.
+/// Record the first `drop_count` of `droppable` as the plan's eviction runs, each for the
+/// budget: the example messages as one run by priority, then each contiguous run of the rest
+/// oldest first.
 fn record_context_evictions(snapshot: &mut Snapshot, droppable: &[usize], drop_count: usize) {
     let plan = &mut snapshot.plan;
     let candidates = &plan.candidates;
@@ -70,11 +73,16 @@ fn record_context_evictions(snapshot: &mut Snapshot, droppable: &[usize], drop_c
     if !examples.is_empty() {
         rejected.push(EvictionRun::new(
             &items(&examples),
+            EvictionPolicy::Budget,
             EvictionStrategy::Priority,
         ));
     }
     for run in messages.chunk_by(|&previous, &next| next == previous + 1) {
-        rejected.push(EvictionRun::new(&items(run), EvictionStrategy::OldestFirst));
+        rejected.push(EvictionRun::new(
+            &items(run),
+            EvictionPolicy::Budget,
+            EvictionStrategy::OldestFirst,
+        ));
     }
     plan.rejected = rejected;
 }

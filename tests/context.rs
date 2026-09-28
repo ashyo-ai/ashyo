@@ -5,13 +5,14 @@ use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn
 use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE,
-    Estimate, Estimator, Eviction, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead,
-    OverviewKey, ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot,
-    TOKENIZED_CONFIDENCE, Tier, TreeNodeKind, Trigger, build_prompt_budget, build_prompt_overview,
-    build_prompt_tree, collect_context_candidates, collect_context_item_groups,
-    effective_context_size, ensure_chat_context_size, estimate_token_weight, estimator_margin,
-    fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
-    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
+    Estimate, Estimator, Eviction, EvictionPolicy, EvictionStrategy, MEASURED_CONFIDENCE, Method,
+    Origin, Overhead, OverviewKey, ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio,
+    RequestType, Snapshot, TOKENIZED_CONFIDENCE, Tier, TreeNodeKind, Trigger, Unit,
+    build_prompt_budget, build_prompt_overview, build_prompt_tree, collect_context_candidates,
+    collect_context_item_groups, effective_context_size, ensure_chat_context_size,
+    estimate_token_weight, estimator_margin, fetch_chat_connection_context_size,
+    freeze_context_budget, measure_context_row_item_weight, measure_token_weight,
+    sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::runtime::{Paths, Runtime};
@@ -1095,6 +1096,7 @@ fn the_provider_count_measures_the_prompt() {
     assert_eq!(
         snapshot.measured_count,
         Some(Estimate {
+            unit: Unit::Tokens,
             value: Some(1234),
             method: Method::TokenCount,
             confidence: 1.0
@@ -2181,6 +2183,13 @@ fn messages_follow_once_examples_are_gone() {
     assert_eq!(
         rejection_strategies(&snapshot),
         [EvictionStrategy::Priority, EvictionStrategy::OldestFirst]
+    );
+    assert!(
+        snapshot
+            .plan
+            .rejected
+            .iter()
+            .all(|run| run.policy == EvictionPolicy::Budget)
     );
     assert!(row_item_estimates_current(&snapshot));
 }

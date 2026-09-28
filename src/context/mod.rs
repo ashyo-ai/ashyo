@@ -23,7 +23,7 @@ pub(crate) use candidate::collect_system_prompt_candidate;
 pub use candidate::{Collector, Provenance, Trigger, collect_context_candidates};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, ESTIMATED_CONFIDENCE, Estimate, MEASURED_CONFIDENCE, Method,
-    TOKENIZED_CONFIDENCE, Tier, TokenWeight, combine_context_estimate_confidence,
+    TOKENIZED_CONFIDENCE, Tier, TokenWeight, Unit, combine_context_estimate_confidence,
     combine_context_estimate_method, combine_context_estimate_tiers, estimate_token_weight,
     measure_token_weight, sum_context_estimates,
 };
@@ -32,7 +32,7 @@ pub use estimator::{
     ProviderCounts, TreeNode, TreeNodeKind, build_prompt_overview, build_prompt_tree,
     measure_context_row_item_weight,
 };
-pub use eviction::{EvictionRun, EvictionStrategy};
+pub use eviction::{EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
 pub use gc::{sweep_chat_context_records, sweep_chat_context_store};
 pub(crate) use inspection::encode_prompt_inspection;
 pub use inspection::read_message_itemization;

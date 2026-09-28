@@ -9,8 +9,8 @@ use crate::config::{ContextRow, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
 use super::{
-    Budget, Estimate, EvictionRun, EvictionStrategy, Plan, Provenance, Snapshot, Store,
-    hash_context_content,
+    Budget, Estimate, EvictionPolicy, EvictionRun, EvictionStrategy, Plan, Provenance,
+    RejectionKind, Snapshot, Store, hash_context_content,
 };
 
 /// The version every record and frozen inputs blob is written with.
@@ -116,10 +116,20 @@ fn encode_context_provenance(provenance: &Provenance) -> Value {
     })
 }
 
+/// `estimate` as a record and an item log entry write it: its unit, value, method, and
+/// confidence.
+fn encode_context_estimate(estimate: &Estimate) -> Value {
+    json!({
+        "unit": estimate.unit,
+        "value": estimate.value,
+        "method": estimate.method,
+        "confidence": estimate.confidence,
+    })
+}
+
 /// The item tuple of `item` whose content is the blob with `content_hash`: an item log entry
 /// without its sequence number.
 fn encode_context_item_tuple(item: &Candidate, content_hash: &str) -> String {
-    let estimate = &item.estimate;
     json!({
         "kind": item.kind,
         "role": item.role,
@@ -129,11 +139,7 @@ fn encode_context_item_tuple(item: &Candidate, content_hash: &str) -> String {
         "priority": item.priority,
         "content_hash": content_hash,
         "provenance": encode_context_provenance(&item.provenance),
-        "estimate": {
-            "value": estimate.value,
-            "method": estimate.method,
-            "confidence": estimate.confidence,
-        },
+        "estimate": encode_context_estimate(&item.estimate),
     })
     .to_string()
 }
@@ -218,11 +224,7 @@ fn encode_context_record(
         "protocol": inputs.protocol,
         "model": inputs.model,
         "inputs_hash": inputs_hash,
-        "count": snapshot.measured_count.map(|count| json!({
-            "value": count.value,
-            "method": count.method,
-            "confidence": count.confidence,
-        })),
+        "count": snapshot.measured_count.as_ref().map(encode_context_estimate),
     });
     let fields = record.as_object_mut().expect("a record is an object");
     if let Some(budget) = snapshot.budget {
@@ -242,10 +244,12 @@ fn encode_context_record(
         .iter()
         .map(|run| {
             json!({
+                "kind": RejectionKind::EvictedRange,
                 "first_source_id": run.first_source_id,
                 "last_source_id": run.last_source_id,
                 "count": run.count,
                 "estimate_sum": run.estimate_sum,
+                "policy": run.policy,
                 "strategy": run.strategy,
             })
         })
@@ -353,9 +357,11 @@ fn resolve_context_item_content(
     .to_owned())
 }
 
-/// The estimate `data` holds, not yet estimated where it holds none.
+/// The estimate `data` holds, not yet estimated where it holds none, in tokens unless it says
+/// otherwise.
 fn decode_context_estimate(data: &Value) -> Estimate {
     Estimate {
+        unit: field(data, "unit").unwrap_or_default(),
         value: field(data, "value"),
         method: field(data, "method").unwrap_or_default(),
         confidence: field(data, "confidence").unwrap_or_default(),
@@ -484,13 +490,15 @@ fn decode_context_budget(data: &Value) -> Option<Budget> {
     })
 }
 
-/// The eviction run `data` holds, oldest first unless it says otherwise.
+/// The eviction run `data` holds, of the one rejection kind, for the budget and oldest first
+/// unless it says otherwise.
 fn decode_context_eviction(data: &Value) -> EvictionRun {
     EvictionRun {
         first_source_id: field(data, "first_source_id"),
         last_source_id: field(data, "last_source_id"),
         count: field(data, "count").unwrap_or_default(),
         estimate_sum: field(data, "estimate_sum").unwrap_or_default(),
+        policy: field(data, "policy").unwrap_or(EvictionPolicy::Budget),
         strategy: field(data, "strategy").unwrap_or(EvictionStrategy::OldestFirst),
     }
 }
