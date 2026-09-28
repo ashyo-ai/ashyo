@@ -609,7 +609,8 @@ impl<'a> Adapter<'a> {
         if listed != Some(true) || !self.runtime.model_provider_names_missing() {
             return;
         }
-        let fetched = self.fetch_model_provider_list();
+        let provider = self.config.provider(self.provider);
+        let fetched = self.runtime.fetch_model_provider_list(provider);
         if let Some(Some(providers)) =
             super::provider::learned(fetched, "Fetching the model providers")
         {

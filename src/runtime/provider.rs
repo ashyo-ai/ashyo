@@ -6,7 +6,7 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use crate::chat::{self, Chat, Message, ModelMessage, SettingsPatch};
-use crate::config::{Config, EndpointIntent, Kind, Protocol, ProviderKey};
+use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Calibration, Collector, Estimate, Estimator, Fit, Method, Overhead, ParityDeltas, Plan,
     ProviderCounts, Ratio, RequestType, Snapshot, collect_system_prompt_candidate,
@@ -356,28 +356,6 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    /// The providers the connection's provider routes to, if it lists them.
-    pub(super) fn fetch_model_provider_list(&self) -> Result<Option<Vec<ModelProvider>>> {
-        let Some(url) = self.url(EndpointIntent::ModelProviderList)? else {
-            return Ok(None);
-        };
-        let error = "Model provider listing failed.";
-        let body = self.runtime.http_get(&url, "", error)?;
-        match self.provider {
-            ProviderKey::Openrouter => Ok(Some(decode_model_provider_list(&body))),
-            ProviderKey::Koboldcpp => Err(Error::ModelProvidersUnavailable(self.provider)),
-        }
-    }
-
-    /// The providers the connection's provider routes to, their names recorded.
-    pub fn list_model_providers(&self) -> Result<Vec<ModelProvider>> {
-        let providers = self
-            .fetch_model_provider_list()?
-            .ok_or(Error::ModelProvidersUnavailable(self.provider))?;
-        self.runtime.record_model_provider_names(&providers);
-        Ok(providers)
-    }
-
     /// The tokens koboldcpp counts for `text`, none when it answers without a count.
     fn token_count(&self, text: &str) -> Result<Option<i64>> {
         let Some(url) = self.url(EndpointIntent::TokenCount)? else {
@@ -643,6 +621,30 @@ impl Runtime {
         }
     }
 
+    pub(super) fn fetch_model_provider_list(
+        &self,
+        provider: &Provider,
+    ) -> Result<Option<Vec<ModelProvider>>> {
+        let Some(url) = provider.endpoint_url(EndpointIntent::ModelProviderList) else {
+            return Ok(None);
+        };
+        let body = self.http_get(&url, "", "Model provider listing failed.")?;
+        match provider.key {
+            ProviderKey::Openrouter => Ok(Some(decode_model_provider_list(&body))),
+            ProviderKey::Koboldcpp => Err(Error::ModelProvidersUnavailable(provider.key)),
+        }
+    }
+
+    /// The providers `provider` routes to, their names recorded; no chat needed. A provider
+    /// without a model-provider-list endpoint refuses.
+    pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
+        let providers = self
+            .fetch_model_provider_list(provider)?
+            .ok_or(Error::ModelProvidersUnavailable(provider.key))?;
+        self.record_model_provider_names(&providers);
+        Ok(providers)
+    }
+
     pub(super) fn record_model_provider_names(&self, providers: &[ModelProvider]) {
         let mut shared = self.lock();
         let names = &mut shared.providers.model_provider_names;
@@ -667,7 +669,7 @@ impl Runtime {
         };
         let size = fetch_chat_connection_context_size(&adapter.chat, &adapter.config, &adapter);
         let providers = if self.model_provider_names_missing() {
-            let fetched = adapter.fetch_model_provider_list();
+            let fetched = self.fetch_model_provider_list(adapter.config.provider(adapter.provider));
             learned(fetched, "Fetching the model providers").flatten()
         } else {
             None

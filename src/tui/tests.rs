@@ -8,6 +8,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
+use ashyo::config::Kind;
+use ashyo::provider::ModelProvider;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::view::{Control, TurnView};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -15,7 +17,9 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use serde_json::json;
 
-use super::app::{Action, App, Generate, Live, Modal, Screen, Status};
+use super::app::{
+    Action, App, Command, Generate, Live, Modal, Screen, Status, model_provider_picker,
+};
 use super::chat::Focus;
 use super::editor::Editor;
 use super::field::{Field, Target};
@@ -781,6 +785,143 @@ fn library_creates_edits_renames_and_deletes_items() {
     assert!(error(&app).unwrap().starts_with("/nonexistent/card.png: "));
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(app.screens.len(), 1);
+}
+
+/// The providers a model-provider listing returns, as `Runtime::list_model_providers` decodes
+/// them.
+fn listed_providers() -> Vec<ModelProvider> {
+    [
+        ("atlas-cloud", "AtlasCloud"),
+        ("chutes", "Chutes"),
+        ("nameless", "nameless"),
+    ]
+    .into_iter()
+    .map(|(id, name)| ModelProvider {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    })
+    .collect()
+}
+
+/// Press `m` on the selected row of the settings or the library, as the application does, and
+/// open the picker it asks for over `providers` in place of the listing, which needs the
+/// network.
+fn pick_model_provider(app: &mut App, providers: Vec<ModelProvider>) {
+    let m = key(KeyCode::Char('m'));
+    let command = match app.screens.last_mut().unwrap() {
+        Screen::Settings(settings) => settings.handle_key(m),
+        Screen::Library(library) => library.handle_key(m),
+        _ => panic!("no rows"),
+    };
+    let Command::Do(Action::PickModelProvider(field)) = command else {
+        panic!("m does not pick a model provider");
+    };
+    app.modal = Some(model_provider_picker(field, providers).unwrap());
+}
+
+/// Clear the prompt's two lines of text, its cursor at the end.
+fn clear_two_lines(app: &mut App) {
+    let clear_line = KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL);
+    app.handle_key(clear_line);
+    press(app, &[KeyCode::Backspace]);
+    app.handle_key(clear_line);
+}
+
+#[test]
+fn the_model_provider_picker_appends_a_provider_in_the_settings() {
+    let (mut app, _events) = app("model-provider-picker-settings");
+    press(
+        &mut app,
+        &[KeyCode::Char('n'), KeyCode::Tab, KeyCode::Char('s')],
+    );
+    select_row(&mut app, "Provider", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "OpenRouter");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_shows(&app, "  Model providers: Any provider");
+    assert_shows(&app, "m Add provider · Enter edits one per line");
+    select_row(&mut app, "Model providers", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "chutes");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_shows(&app, "* Model providers: chutes");
+    pick_model_provider(&mut app, listed_providers());
+    assert_shows(&app, "AtlasCloud · atlas-cloud");
+    assert_hides(&app, "Chutes · chutes");
+    type_text(&mut app, "name");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(error(&app), None);
+    let id = app.chat().unwrap().id.clone();
+    let listed = |app: &App| {
+        let config = app.runtime.config();
+        app.runtime
+            .with_chat(&id, |chat| {
+                chat.setting(&config, Kind::Connection, "model_providers")
+                    .unwrap()
+                    .value
+            })
+            .unwrap()
+    };
+    assert_eq!(listed(&app), json!(["chutes", "nameless"]));
+    assert_shows(&app, "* Model providers: chutes");
+    assert_shows(&app, "    nameless");
+    press(&mut app, &[KeyCode::Enter]);
+    clear_two_lines(&mut app);
+    type_text(&mut app, "nameless");
+    app.handle_key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+    type_text(&mut app, "chutes");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(listed(&app), json!(["nameless", "chutes"]));
+    press(&mut app, &[KeyCode::Enter]);
+    clear_two_lines(&mut app);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(listed(&app), json!([]));
+    assert_shows(&app, "  Model providers: Any provider");
+}
+
+#[test]
+fn the_model_provider_picker_appends_a_provider_in_the_library() {
+    let (mut app, _events) = app("model-provider-picker-library");
+    let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
+    app.runtime
+        .save_library_object(
+            Kind::Connection,
+            None,
+            "Router",
+            values.as_object().unwrap(),
+        )
+        .unwrap();
+    press(
+        &mut app,
+        &[KeyCode::Char('L'), KeyCode::Right, KeyCode::Down],
+    );
+    press(&mut app, &[KeyCode::Right]);
+    assert_shows(&app, "Model providers: Any provider");
+    select_row(&mut app, "Model providers", 0);
+    pick_model_provider(&mut app, listed_providers());
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(error(&app), None);
+    let listed = |app: &App| {
+        let config = app.runtime.config();
+        let preset = (config.connection_presets.iter())
+            .find(|preset| preset.name == "Router")
+            .unwrap();
+        preset.model_providers.clone()
+    };
+    assert_eq!(listed(&app), ["chutes"]);
+    assert_shows(&app, "Model providers: chutes");
+    pick_model_provider(&mut app, listed_providers());
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(listed(&app), ["chutes", "atlas-cloud"]);
+    let field = Field::new(
+        Target::Connection("model_providers"),
+        Control::ModelProviderPicker,
+        json!(["atlas-cloud", "chutes", "nameless"]),
+    );
+    let Err(message) = model_provider_picker(field, listed_providers()) else {
+        panic!("a full list offers a provider to add");
+    };
+    assert_eq!(message, "Nothing left to add.");
 }
 
 #[test]

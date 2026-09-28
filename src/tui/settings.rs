@@ -273,13 +273,13 @@ impl Settings {
                 let shown = if secret {
                     key_text(value.secret_present).to_owned()
                 } else {
-                    show(&value.value)
+                    field::show_field(field.control, &value.value)
                 };
                 let inherited = value.overridden.then(|| {
                     let inherited = if secret {
                         key_text(value.inherited_secret_present).to_owned()
                     } else {
-                        truncate(&show(&value.inherited_value))
+                        truncate(&field::show_field(field.control, &value.inherited_value))
                     };
                     format!("Inherits: {inherited}")
                 });
@@ -296,9 +296,7 @@ impl Settings {
                             .collect::<Vec<_>>()
                             .join(", ")
                     )),
-                    Control::ModelProviderPicker => {
-                        Some("one per line; none for any provider".to_owned())
-                    }
+                    Control::ModelProviderPicker => Some(field::MODEL_PROVIDER_HINT.to_owned()),
                     _ => None,
                 };
                 let edit = Field {
@@ -597,11 +595,8 @@ impl Settings {
                 }
             }
             KeyCode::Char('m') => {
-                if let Some(field) = row
-                    .and_then(|row| row.field.as_ref())
-                    .filter(|field| field.control == Control::ModelPicker)
-                {
-                    return Command::Do(Action::PickModel(field.target.clone()));
+                if let Some(field) = row.and_then(|row| row.field.as_ref()) {
+                    return field::pick(field);
                 }
             }
             KeyCode::Char(c @ ('s' | 'a' | 'r' | 'x')) => {

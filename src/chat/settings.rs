@@ -160,14 +160,6 @@ fn collect_stop_value(strings: &mut Vec<String>, value: &Value) {
     }
 }
 
-/// Text in a URL: a string as itself, any other value as its JSON.
-fn url_part(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
 impl State {
     /// The name of the item of `kind` selected, if any.
     pub fn selection(&self, kind: Kind) -> Option<&str> {
@@ -545,13 +537,7 @@ impl State {
                 Ok(provider.field(key))
             }
         };
-        let scheme = if provider.ssl { "https" } else { "http" };
-        let address = url_part(&value("address")?);
-        let base = match value("port")? {
-            Value::Null => format!("{scheme}://{address}"),
-            port => format!("{scheme}://{address}:{}", url_part(&port)),
-        };
-        Ok(format!("{base}/{}", endpoint.path))
+        Ok(provider.url(&value("address")?, &value("port")?, endpoint))
     }
 }
 

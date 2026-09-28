@@ -131,11 +131,8 @@ impl Library {
                 _ => self.pane = Pane::Fields,
             },
             KeyCode::Char('m') => {
-                if let Some(field) = row
-                    .and_then(|row| row.field.as_ref())
-                    .filter(|field| field.control == Control::ModelPicker)
-                {
-                    return Command::Do(Action::PickModel(field.target.clone()));
+                if let Some(field) = row.and_then(|row| row.field.as_ref()) {
+                    return field::pick(field);
                 }
             }
             KeyCode::Char('n') => {
@@ -390,9 +387,23 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                         options,
                         ..Field::new(target(field.key), field.control, field.value.value.clone())
                     };
-                    let hint = (field.control == Control::ModelPicker)
-                        .then(|| "m Select model".to_owned());
-                    let mut row = Row::field(field.label, field.value.display.clone(), edit);
+                    let (shown, hint) = match field.control {
+                        Control::ModelPicker => (
+                            field.value.display.clone(),
+                            Some("m Select model".to_owned()),
+                        ),
+                        Control::ModelProviderPicker => {
+                            let empty = field.value.value.as_array().is_none_or(Vec::is_empty);
+                            let shown = if empty {
+                                field::ANY_PROVIDER.to_owned()
+                            } else {
+                                field.value.display.clone()
+                            };
+                            (shown, Some(field::MODEL_PROVIDER_HINT.to_owned()))
+                        }
+                        _ => (field.value.display.clone(), None),
+                    };
+                    let mut row = Row::field(field.label, shown, edit);
                     if let Some(note) = notes([limits(field.min, field.max, field.step), hint]) {
                         row = row.note(note);
                     }

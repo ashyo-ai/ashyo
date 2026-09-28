@@ -235,6 +235,32 @@ pub fn show(value: &Value) -> String {
     }
 }
 
+pub fn show_field(control: Control, value: &Value) -> String {
+    let empty = value.as_array().is_none_or(Vec::is_empty);
+    if control == Control::ModelProviderPicker && empty {
+        return ANY_PROVIDER.to_owned();
+    }
+    show(value)
+}
+
+/// What an empty list of model providers routes to.
+pub const ANY_PROVIDER: &str = "Any provider";
+
+/// The note of a model-provider field: `m` adds a listed provider, the typed edit reorders and
+/// removes them.
+pub const MODEL_PROVIDER_HINT: &str = "m Add provider · Enter edits one per line";
+
+/// What the key picking a value for `field` from its connection's provider asks for: a model
+/// for a model field, a provider to add for a model-provider field; nothing for another field.
+pub fn pick(field: &Field) -> super::app::Command {
+    use super::app::{Action, Command};
+    match field.control {
+        Control::ModelPicker => Command::Do(Action::PickModel(field.target.clone())),
+        Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(field.clone())),
+        _ => Command::None,
+    }
+}
+
 /// `text` cut to 80 characters, as a summary line shows a value.
 pub fn truncate(text: &str) -> String {
     let flat = text.replace('\n', " ");

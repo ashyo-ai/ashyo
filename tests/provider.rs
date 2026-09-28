@@ -1560,18 +1560,10 @@ fn openrouter_counts_through_the_selected_vocabulary() {
 // Model and provider listings.
 
 #[test]
-fn openrouter_lists_its_models_and_providers() {
+fn openrouter_lists_its_models() {
     let runtime = runtime("listing-openrouter");
     let models = static_fixture("models.json");
-    let providers = static_fixture("providers.json");
-    let (port, requests) = serve(move |path, _| {
-        let body = if path.ends_with("providers") {
-            providers
-        } else {
-            models
-        };
-        (200, body.to_owned())
-    });
+    let (port, requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     let chat = loopback_openrouter_chat(&config, json!({"api_key": "stub-key"}));
     let adapter = Adapter::new(&runtime, &chat, &config).unwrap();
@@ -1582,17 +1574,63 @@ fn openrouter_lists_its_models_and_providers() {
         .map(|model| model.name)
         .collect();
     assert_eq!(names, ["Model One", "Auto Router", "Model Three"]);
-    let providers = adapter.list_model_providers().unwrap();
-    assert_eq!(providers.len(), 3);
     let paths: Vec<String> = received(&requests)
         .into_iter()
         .map(|(path, _)| path)
         .collect();
-    assert_eq!(paths, ["/api/v1/models", "/api/v1/providers"]);
+    assert_eq!(paths, ["/api/v1/models"]);
 }
 
 #[test]
-fn koboldcpp_lists_no_models_or_providers() {
+fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names() {
+    let runtime = runtime("listing-model-providers");
+    stage(&runtime, json!({}));
+    let providers = static_fixture("providers.json");
+    let reply = [
+        r#"data: {"choices":[{"delta":{"content":"OK."},"finish_reason":"stop"}]}"#,
+        "",
+        "data: [DONE]",
+        "",
+        "",
+    ]
+    .join("\n");
+    let (port, requests) = serve(move |path, _| match path {
+        "/api/v1/providers" => (200, providers.to_owned()),
+        _ => (200, reply.clone()),
+    });
+    let config = loopback_openrouter_config(&runtime, port);
+    let listed: Vec<(String, String)> = runtime
+        .list_model_providers(config.provider(ProviderKey::Openrouter))
+        .unwrap()
+        .into_iter()
+        .map(|provider| (provider.id, provider.name))
+        .collect();
+    let named = |id: &str, name: &str| (id.to_owned(), name.to_owned());
+    assert_eq!(
+        listed,
+        [
+            named("atlas-cloud", "AtlasCloud"),
+            named("chutes", "Chutes"),
+            named("nameless", "nameless"),
+        ]
+    );
+    let routed =
+        json!({"api_key": "stub-key", "context_size": 8192, "model_providers": ["chutes"]});
+    let id = openrouter_chat(&runtime, None, routed);
+    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
+    let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
+    Adapter::new(&runtime, &chat, &config)
+        .unwrap()
+        .stream(generation);
+    let paths: Vec<String> = received(&requests)
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(paths, ["/api/v1/providers", "/api/v1/chat/completions"]);
+}
+
+#[test]
+fn koboldcpp_lists_no_models_or_model_providers() {
     let runtime = runtime("listing-koboldcpp");
     let id = koboldcpp_chat(&runtime, closed_port(), None);
     let adapter = runtime.adapter(&id).unwrap();
@@ -1600,8 +1638,12 @@ fn koboldcpp_lists_no_models_or_providers() {
         adapter.list_models().unwrap_err().to_string(),
         "Model picker is not available for provider \"KoboldCPP\"."
     );
+    let config = runtime.config();
     assert_eq!(
-        adapter.list_model_providers().unwrap_err().to_string(),
+        runtime
+            .list_model_providers(config.provider(ProviderKey::Koboldcpp))
+            .unwrap_err()
+            .to_string(),
         "Model providers are not available for provider \"KoboldCPP\"."
     );
 }

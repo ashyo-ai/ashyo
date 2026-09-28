@@ -42,6 +42,23 @@ impl Provider {
             .or_else(|| protocols.first().copied())
     }
 
+    /// The URL of `endpoint` at `address` and `port`, a null port leaving it out: the
+    /// provider's scheme, then the endpoint's path.
+    pub fn url(&self, address: &Value, port: &Value, endpoint: &ProviderEndpoint) -> String {
+        let scheme = if self.ssl { "https" } else { "http" };
+        let address = url_part(address);
+        let base = match port {
+            Value::Null => format!("{scheme}://{address}"),
+            port => format!("{scheme}://{address}:{}", url_part(port)),
+        };
+        format!("{base}/{}", endpoint.path)
+    }
+
+    pub fn endpoint_url(&self, intent: EndpointIntent) -> Option<String> {
+        let endpoint = self.endpoint(intent)?;
+        Some(self.url(&self.field("address"), &self.field("port"), endpoint))
+    }
+
     /// The provider's value for a connection-preset field it also has, `address` or `port`;
     /// null for any other field.
     pub fn field(&self, key: &str) -> Value {
@@ -50,6 +67,14 @@ impl Provider {
             "port" => self.port.map_or(Value::Null, Value::from),
             _ => Value::Null,
         }
+    }
+}
+
+/// Text in a URL: a string as itself, any other value as its JSON.
+fn url_part(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
     }
 }
 

@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use ashyo::chat::SettingsPatch;
 use ashyo::config::{Kind, Protocol, ProviderKey};
+use ashyo::provider::ModelProvider;
 use ashyo::runtime::{Direction, Runtime, StreamEvent};
 use ashyo::view::TurnView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -193,6 +194,8 @@ pub enum Action {
     RenamePreset(Kind, String, String),
     DeletePreset(Kind, String),
     PickModel(Target),
+    /// Add a provider its connection's provider routes to to the end of the field's list.
+    PickModelProvider(Field),
     TestConnection,
     ResetSamplers,
     Neutralize,
@@ -583,6 +586,22 @@ impl App {
                     .collect();
                 self.modal = Some(Modal::pick("Select model", options, target));
             }
+            Action::PickModelProvider(field) => {
+                let config = runtime.config();
+                let provider = match &field.target {
+                    Target::Item(_, name, _) => (config.connection_presets.iter())
+                        .find(|preset| preset.name == *name)
+                        .map(|preset| preset.provider),
+                    _ => runtime
+                        .with_chat(&self.chat_id()?, |chat| chat.provider(&config))
+                        .map_err(error)?,
+                }
+                .ok_or_else(|| error(ashyo::chat::Error::NoProvider))?;
+                let providers = runtime
+                    .list_model_providers(config.provider(provider))
+                    .map_err(error)?;
+                self.modal = Some(model_provider_picker(field, providers)?);
+            }
             Action::TestConnection => {
                 let result = runtime.test_chat_connection(&self.chat_id()?);
                 if let Screen::Settings(settings) = self.screen_mut() {
@@ -869,6 +888,24 @@ impl App {
         }
         self.refresh();
     }
+}
+
+pub fn model_provider_picker(field: Field, providers: Vec<ModelProvider>) -> Result<Modal, String> {
+    let listed: Vec<Value> = field.value.as_array().cloned().unwrap_or_default();
+    let options: Vec<(Value, String)> = providers
+        .into_iter()
+        .filter(|provider| !listed.contains(&Value::from(provider.id.as_str())))
+        .map(|provider| {
+            let mut list = listed.clone();
+            list.push(Value::from(provider.id.as_str()));
+            let label = format!("{} · {}", provider.name, provider.id);
+            (Value::Array(list), label)
+        })
+        .collect();
+    if options.is_empty() {
+        return Err("Nothing left to add.".to_owned());
+    }
+    Ok(Modal::pick("Add provider", options, field.target))
 }
 
 /// The patch selecting the item of `kind` named `name`, or none, discarding its unsaved changes
