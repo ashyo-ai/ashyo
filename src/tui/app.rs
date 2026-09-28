@@ -12,8 +12,8 @@ use std::time::Instant;
 
 use ashyo::chat::SettingsPatch;
 use ashyo::config::{Kind, Protocol, ProviderKey};
-use ashyo::provider::ModelProvider;
-use ashyo::runtime::{Direction, Runtime, StreamEvent};
+use ashyo::provider::{Model, ModelProvider};
+use ashyo::runtime::{Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::view::{ChatQuery, ChatSort, TurnView};
 use log::error;
 use serde_json::{Map, Value};
@@ -291,6 +291,12 @@ pub struct App {
     pub composer_offset: usize,
     pub focus: Focus,
     pub dock: Option<Dock>,
+    /// The input history as last read, newest first.
+    pub history: Vec<HistoryEntry>,
+    /// Where the composer's text was recalled from in the history, and the text recalled.
+    pub recall: Option<(usize, String)>,
+    /// Whether the history failed to read or write, which is reported once.
+    pub history_failed: bool,
     pub transcript: Transcript,
     pub selection: Selection,
     pub drag: Option<Drag>,
@@ -306,6 +312,10 @@ pub struct App {
     pub quit: bool,
     /// The time, which the tests move.
     pub clock: Box<dyn Fn() -> Instant>,
+    /// The wall-clock time the clock's start was at, which the history's times are read from.
+    started: (jiff::Timestamp, Instant),
+    /// The models the chat with an id lists, which the tests stand in for.
+    pub list_models: ListModels,
     /// The clipboard as its tool reads it, which the tests stand in for.
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
     pub capture: Option<Capture>,
@@ -319,6 +329,9 @@ pub struct App {
 }
 
 type Outcome = Result<(), String>;
+
+/// How the models of the open chat with an id are listed.
+pub type ListModels = Box<dyn Fn(&Runtime, &str) -> ashyo::runtime::Result<Vec<Model>>>;
 
 fn error(error: impl ToString) -> String {
     error.to_string()
@@ -345,6 +358,9 @@ impl App {
             composer_offset: 0,
             focus: Focus::Composer,
             dock: None,
+            history: Vec::new(),
+            recall: None,
+            history_failed: false,
             transcript: Transcript::default(),
             selection: Selection::default(),
             drag: None,
@@ -355,6 +371,8 @@ impl App {
             notice: None,
             quit: false,
             clock: Box::new(Instant::now),
+            started: (jiff::Timestamp::now(), Instant::now()),
+            list_models: Box::new(|runtime, id| runtime.adapter(id)?.list_models()),
             read_clipboard: Box::new(super::clipboard::read_tool),
             capture: None,
             output: Vec::new(),
@@ -362,8 +380,31 @@ impl App {
             size: (80, 24),
             layout: super::frame::Layout::default(),
         };
+        match app.runtime.history().read() {
+            Ok(history) => app.history = history,
+            Err(e) => app.history_failure(e.to_string()),
+        }
         app.open_picker();
         app
+    }
+
+    /// The wall-clock time now, as the clock moves it.
+    pub fn wall_now(&self) -> jiff::Timestamp {
+        let (wall, instant) = self.started;
+        let elapsed = self.now().saturating_duration_since(instant);
+        wall.checked_add(elapsed).unwrap_or(wall)
+    }
+
+    /// Report the history failing, the first time only: a history that cannot be read or
+    /// written costs only the recall.
+    pub fn history_failure(&mut self, message: String) {
+        error!("input history: {message}");
+        if !self.history_failed {
+            self.history_failed = true;
+            self.show(Report::Notice(format!(
+                "input history: {message}; messages are sent as usual and nothing is recalled"
+            )));
+        }
     }
 
     /// The generation streaming into the shown chat.
@@ -477,7 +518,7 @@ impl App {
     }
 
     /// Report `message` as a failure, and log it.
-    fn fail(&mut self, message: String) {
+    pub fn fail(&mut self, message: String) {
         error!("{message}");
         self.show(Report::Failure(message));
     }

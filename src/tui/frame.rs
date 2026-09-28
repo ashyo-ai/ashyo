@@ -9,7 +9,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
-use super::completion::LIMIT;
+use super::completion::{LIMIT, NO_MODELS};
 use super::format::{truncate, width, wrap_words};
 use super::scroll::{follow_row, scrollbar};
 use super::theme::{P, band, bold, fg};
@@ -196,7 +196,7 @@ impl App {
     pub fn lay_out(&mut self) {
         let width = self.text_width();
         self.composer.editor.set_width(width);
-        let rows = self.dock.as_ref().map_or(0, |dock| dock.rows.len());
+        let rows = self.dock.as_ref().map_or(0, |dock| dock.height());
         self.layout = self.layout_with(rows);
         if self.dock.is_some() && self.layout.dock == 0 {
             self.dock = None;
@@ -456,8 +456,10 @@ impl App {
         scrollbar(buffer, window, self.composer_offset, rows.len());
     }
 
-    /// The completion dock under the composer: each command's name and description, the
-    /// highlighted one behind the `❯` on the band.
+    /// The dock under the composer: each row's label, its description beside it, muted but on
+    /// the highlighted row, and its tail right-aligned at the end in a column as wide as the
+    /// widest, muted on every row; the highlighted row behind the `❯` on the band. A model
+    /// picker listing nothing says so, muted.
     fn render_dock(&self, frame: &mut Frame) {
         let Some(dock) = &self.dock else {
             return;
@@ -467,20 +469,42 @@ impl App {
         let visible = usize::from(self.layout.dock);
         let text = usize::from(w.saturating_sub(4));
         let gap = 2;
-        let names = dock.rows.iter().map(|row| width(row.label));
-        let name_width = names.max().unwrap_or(0).min(text.max(1));
-        let description_width = text.saturating_sub(name_width + gap);
         let buffer = frame.buffer_mut();
+        if dock.rows.is_empty() {
+            put(
+                buffer,
+                2,
+                top,
+                &Line::styled(NO_MODELS, fg(P.muted)),
+                text as u16,
+            );
+            return;
+        }
+        let tail_width = dock.rows.iter().map(|row| width(&row.tail)).max();
+        let tail_width = tail_width.unwrap_or(0);
+        let tail_column = if tail_width > 0 { gap + tail_width } else { 0 };
+        let names = dock.rows.iter().map(|row| width(&row.label));
+        let name_width = (names.max().unwrap_or(0)).min(text.saturating_sub(tail_column).max(1));
+        let description_width = text.saturating_sub(name_width + gap + tail_column);
         for (i, row) in dock.rows.iter().enumerate().skip(dock.offset).take(visible) {
             let y = top + (i - dock.offset) as u16;
             let chosen = i == dock.cursor;
-            let name = truncate(row.label, name_width);
-            let mut spans = vec![Span::raw(format!("{name:<name_width$}"))];
+            let name = truncate(&row.label, name_width);
+            let pad = " ".repeat(name_width.saturating_sub(width(&name)));
+            let mut spans = vec![Span::raw(format!("{name}{pad}"))];
             if !row.description.is_empty() && description_width >= 12 {
-                let description = truncate(row.description, description_width);
+                let description = truncate(&row.description, description_width);
                 let style = if chosen { Style::new() } else { fg(P.muted) };
                 spans.push(Span::raw(" ".repeat(gap)));
                 spans.push(Span::styled(description, style));
+            }
+            if tail_column > 0 {
+                let taken: usize = spans.iter().map(|span| width(&span.content)).sum();
+                let tail = format!("{:>tail_width$}", row.tail);
+                spans.push(Span::raw(
+                    " ".repeat((text - tail_width).saturating_sub(taken)),
+                ));
+                spans.push(Span::styled(tail, fg(P.muted)));
             }
             if chosen {
                 buffer.set_style(Rect::new(0, y, w - 1, 1), band());

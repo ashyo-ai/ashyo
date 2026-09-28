@@ -24,6 +24,7 @@ impl Command {
     }
 }
 
+pub const MODEL: &str = "/model";
 pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
 pub const CHAT: &str = "/chat";
@@ -38,6 +39,12 @@ pub const TEMP: &str = "temp";
 
 /// In the order they are listed.
 pub const COMMANDS: &[Command] = &[
+    Command {
+        name: MODEL,
+        argument: Some("[<id>]"),
+        kind: Kind::Text,
+        description: "Open the model picker, or switch straight to one model for later turns",
+    },
     Command {
         name: RENAME,
         argument: Some("<title>"),

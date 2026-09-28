@@ -16,6 +16,7 @@
 mod catalog;
 mod error;
 mod generation;
+mod history;
 mod inspection;
 mod provider;
 mod streaming;
@@ -43,6 +44,7 @@ use crate::view::{MessageDeletion, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
+pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use provider::Adapter;
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
@@ -81,6 +83,11 @@ impl Paths {
             chats_dir: chat::default_chats_dir()?,
             shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
         })
+    }
+
+    /// The data directory: the chats directory's parent, else the chats directory itself.
+    pub fn data_dir(&self) -> &Path {
+        self.chats_dir.parent().unwrap_or(&self.chats_dir)
     }
 }
 
@@ -267,6 +274,11 @@ impl Runtime {
     /// included.
     pub fn vocabulary(&self, name: &str) -> tokenizer::Result<Arc<Vocabulary>> {
         self.vocabularies.get(name)
+    }
+
+    /// The composer's input history, `history.jsonl` at the root of the data directory.
+    pub fn history(&self) -> History {
+        History::new(self.paths.data_dir().join(history::FILE))
     }
 
     /// A copy of the chat catalog.

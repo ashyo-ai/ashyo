@@ -1,16 +1,19 @@
 
 use std::time::Duration;
 
+use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::layout::Rect;
+use serde_json::Value;
 
 use super::app::{Action, App, Capture, Command, Drag, Focus, Modal, Report, Selection, Surface};
 use super::clipboard;
-use super::commands::{CHAT, CLOSE, KEYS, LIBRARY, NEW, QUIT, RENAME, SETTINGS, TEMP};
-use super::completion::Dock;
+use super::commands::{CHAT, CLOSE, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP};
+use super::completion::{Dock, Source};
 use super::editor::EditKind;
+use super::field::Target;
 use super::format::char_width;
 use super::frame::box_areas;
 use super::scroll::{WHEEL_STEP, moved};
@@ -121,6 +124,12 @@ impl App {
         }
         if control(&key, 's') {
             return self.open_picker();
+        }
+        if control(&key, 'p') {
+            return self.request_model_picker();
+        }
+        if key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::ALT {
+            return self.open_history_dock();
         }
         let chord = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
@@ -313,8 +322,10 @@ impl App {
     }
 
     /// A key the dock answers ahead of the composer: the arrows move, the page keys scroll, Tab
-    /// takes the highlighted row, Enter takes it and sends, an argument's values offered untouched
-    /// sending the command as typed, and Esc closes the dock.
+    /// takes the highlighted row, Enter takes it, and Esc closes the dock. A command taken by
+    /// Enter is sent, an argument's values offered untouched sending the command as typed; a
+    /// history entry is put in the composer, Tab keeping the dock up and Enter closing it; a
+    /// model is set on the chat by Enter alone, the composer emptied and the dock closed.
     fn dock_key(&mut self, key: &KeyEvent) -> bool {
         let visible = usize::from(self.layout.dock).max(1);
         let Some(dock) = &mut self.dock else {
@@ -328,38 +339,174 @@ impl App {
             KeyCode::Down => dock.step(1, visible),
             KeyCode::PageUp => dock.scroll(-(visible as isize), visible),
             KeyCode::PageDown => dock.scroll(visible as isize, visible),
+            KeyCode::Tab if dock.is_models() => {}
             KeyCode::Tab => {
-                let text = dock.accepted();
-                self.composer.edit(EditKind::Other, |editor| {
-                    let end = text.len();
-                    editor.set(text, end);
-                });
+                let text = match dock.source {
+                    Source::History => dock.rows[dock.cursor].value.clone(),
+                    _ => dock.accepted(),
+                };
+                self.put_composer(text);
                 self.derive_dock();
             }
-            KeyCode::Enter => {
-                if !dock.untouched() {
-                    let text = dock.accepted();
-                    self.composer.edit(EditKind::Other, |editor| {
-                        let end = text.len();
-                        editor.set(text, end);
-                    });
+            KeyCode::Enter => match dock.source {
+                Source::Commands => {
+                    if !dock.untouched() {
+                        let text = dock.accepted();
+                        self.put_composer(text);
+                    }
+                    self.dock = None;
+                    self.submit();
                 }
-                self.dock = None;
-                self.submit();
-            }
+                Source::History => {
+                    let text = dock.rows[dock.cursor].value.clone();
+                    self.dock = None;
+                    self.put_composer(text);
+                }
+                Source::Models(..) => {
+                    let model = dock.rows.get(dock.cursor).map(|row| row.value.clone());
+                    self.dock = None;
+                    if let Some(model) = model {
+                        self.put_composer(String::new());
+                        let action = Action::Set(Target::Connection("model"), model.into());
+                        self.perform(action);
+                    }
+                }
+            },
             KeyCode::Esc => self.dock = None,
             _ => return false,
         }
         true
     }
 
-    /// The dock the composer's text calls for after an edit, opened only where there is room.
+    /// Put `text` in the composer in place of what it holds, the cursor at its end, as a step.
+    fn put_composer(&mut self, text: String) {
+        self.composer.edit(EditKind::Other, |editor| {
+            let end = text.len();
+            editor.set(text, end);
+        });
+    }
+
+    /// The dock the composer's text calls for after an edit, opened only where there is room:
+    /// the history or the models narrowed by it while either is up, else the commands.
     fn derive_dock(&mut self) {
         let open = self.dock.is_some();
         let temporary = self.chat.as_ref().is_some_and(|chat| chat.view.temporary);
-        self.dock = Dock::derive(self.composer.text(), temporary);
+        let source = self.dock.take().map(|dock| dock.source);
+        let text = self.composer.text();
+        self.dock = match source {
+            Some(Source::History) => Dock::history(&self.history, text, self.wall_now()),
+            Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
+            _ => Dock::derive(text, temporary),
+        };
         if !open && self.dock_room() == 0 {
             self.dock = None;
+        }
+    }
+
+    /// Alt-H with the composer focused: the history dock, narrowed by the composer's text, the
+    /// history read again first, since another Ashyo may have sent since; nothing when it is up
+    /// already, when there is no room, or when no entry holds the text.
+    fn open_history_dock(&mut self) {
+        if self.focus != Focus::Composer
+            || self.dock.as_ref().is_some_and(Dock::is_history)
+            || self.dock_room() == 0
+        {
+            return;
+        }
+        match self.runtime.history().read() {
+            Ok(history) => self.history = history,
+            Err(e) => self.history_failure(e.to_string()),
+        }
+        let text = self.composer.text();
+        if let Some(dock) = Dock::history(&self.history, text, self.wall_now()) {
+            self.dock = Some(dock);
+        }
+    }
+
+    /// Ctrl-P, a bare `/model` by chord: only from an empty focused composer, a draft being
+    /// what the picker would take as its filter.
+    fn request_model_picker(&mut self) {
+        if self.focus == Focus::Composer && self.composer.text().trim().is_empty() {
+            self.open_model_picker();
+        }
+    }
+
+    /// The model picker on the shown chat's connection, refused with no chat shown; a listing
+    /// that fails is reported.
+    fn open_model_picker(&mut self) {
+        let Some(chat) = &self.chat else {
+            return self.show(Report::Notice(NO_CHAT.to_owned()));
+        };
+        let (id, current) = (chat.id.clone(), chat.status.model.clone());
+        let models = match (self.list_models)(&self.runtime, &id) {
+            Ok(models) => models,
+            Err(e) => return self.fail(e.to_string()),
+        };
+        if self.dock_room() > 0 {
+            self.dock = Some(Dock::models(models, current, self.composer.text()));
+        }
+    }
+
+    /// Up or down with the composer focused, walking the input history where recall is what
+    /// they mean: from an empty composer, or one holding the entry last recalled, unedited. Up
+    /// recalls the next older entry, taken and doing nothing at the oldest; down the next newer,
+    /// and past the newest empties the composer. Returns whether the key was taken.
+    fn history_key(&mut self, up: bool) -> bool {
+        if (self.recall.as_ref()).is_some_and(|(index, _)| *index >= self.history.len()) {
+            self.recall = None;
+        }
+        let text = self.composer.text();
+        if !(self.recall.as_ref()).is_some_and(|(_, recalled)| recalled == text) {
+            self.recall = None;
+            if !text.is_empty() {
+                return false;
+            }
+        }
+        let index = self.recall.as_ref().map(|(index, _)| *index);
+        match (up, index) {
+            (true, _) => {
+                let next = index.map_or(0, |index| index + 1);
+                if next >= self.history.len() {
+                    return index.is_some();
+                }
+                self.recall_entry(next);
+            }
+            (false, None) => return false,
+            (false, Some(0)) => {
+                self.recall = None;
+                self.put_composer(String::new());
+            }
+            (false, Some(index)) => self.recall_entry(index - 1),
+        }
+        true
+    }
+
+    /// Put the history's entry at `index` in the composer, whole, as a step, the dock closed.
+    fn recall_entry(&mut self, index: usize) {
+        let text = self.history[index].text.clone();
+        self.dock = None;
+        self.put_composer(text.clone());
+        self.recall = Some((index, text));
+    }
+
+    /// Record `text`, sent from the composer, in the input history, ending any walk; the list
+    /// the file reads back replaces the one held, and when the file cannot be written the text
+    /// goes at the top of the one held.
+    fn record_input(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.recall = None;
+        let at = self.wall_now();
+        match self.runtime.history().append(text, at, HISTORY_LIMIT) {
+            Ok(history) => self.history = history,
+            Err(e) => {
+                self.history.retain(|entry| entry.text != text);
+                let text = text.to_owned();
+                self.history.insert(0, HistoryEntry { text, at });
+                self.history.truncate(HISTORY_LIMIT);
+                self.history_failure(e.to_string());
+            }
         }
     }
 
@@ -548,9 +695,9 @@ impl App {
         self.run(command);
     }
 
-    /// A key with the composer focused: Enter sends, Ctrl-U and Ctrl-R undo and redo, the chat
-    /// answers the arrows on an empty composer, a word delete in a command stops at its slash,
-    /// and every other key edits.
+    /// A key with the composer focused: Enter sends, Ctrl-U and Ctrl-R undo and redo, up and
+    /// down walk the input history, the chat answers left and right on an empty composer, a
+    /// word delete in a command stops at its slash, and every other key edits.
     fn composer_key(&mut self, key: KeyEvent) {
         if plain(&key, KeyCode::Enter) {
             return self.submit();
@@ -562,6 +709,10 @@ impl App {
                 self.composer.redo();
             }
             return self.derive_dock();
+        }
+        let arrow = plain(&key, KeyCode::Up) || plain(&key, KeyCode::Down);
+        if arrow && self.history_key(key.code == KeyCode::Up) {
+            return;
         }
         if let Some(command) =
             (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text()))
@@ -595,6 +746,9 @@ impl App {
     fn submit(&mut self) {
         self.dock = None;
         let text = self.composer.text().trim().to_owned();
+        if text.starts_with('/') || self.live().is_none() {
+            self.record_input(&text);
+        }
         if text.starts_with('/') {
             self.composer.take();
             let name = text.split_whitespace().next().unwrap_or_default();
@@ -605,7 +759,7 @@ impl App {
                 None => (false, false),
             };
             return match name {
-                RENAME | CLOSE | SETTINGS if !open => {
+                RENAME | CLOSE | SETTINGS | MODEL if !open => {
                     self.show(Report::Notice(NO_CHAT.to_owned()));
                 }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
@@ -619,6 +773,14 @@ impl App {
                 NEW => self.show(usage(NEW)),
                 CLOSE if argument.is_empty() => self.perform(Action::CloseChat),
                 CLOSE => self.show(usage(CLOSE)),
+                MODEL if argument.is_empty() => self.open_model_picker(),
+                MODEL if argument.split_whitespace().nth(1).is_some() => {
+                    self.show(usage("/model <id>"));
+                }
+                MODEL => {
+                    let model = Value::String(argument.to_owned());
+                    self.perform(Action::Set(Target::Connection("model"), model));
+                }
                 RENAME if temporary => {}
                 RENAME => self.perform(Action::RenameChat(argument.to_owned())),
                 _ => self.show(Report::Notice(format!("unknown command {name}"))),

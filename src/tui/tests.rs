@@ -25,7 +25,7 @@ use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
 use serde_json::{Map, Value, json};
 
-use super::app::{Action, App, Command, Focus, Generate, Live, Modal, Report, Surface};
+use super::app::{Action, App, Command, Focus, Generate, ListModels, Live, Modal, Report, Surface};
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
 use super::editor::Editor;
@@ -909,9 +909,9 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     chat_with_turns(&mut app, 1);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/");
-    let names = |app: &App| -> Vec<&str> {
+    let names = |app: &App| -> Vec<String> {
         let dock = app.dock.as_ref().unwrap();
-        dock.rows.iter().map(|row| row.value).collect()
+        dock.rows.iter().map(|row| row.value.clone()).collect()
     };
     assert_eq!(
         names(&app),
@@ -920,6 +920,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
             "/close",
             "/keys",
             "/library",
+            "/model",
             "/new",
             "/quit",
             "/rename",
@@ -928,20 +929,20 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!(app.layout.dock, 8);
+    assert_eq!(app.layout.dock, 9);
     assert_eq!(
         row(&buffer, top),
         "❯ chat      Open a chat, or start a temporary one"
     );
-    assert_eq!(row(&buffer, top + 7), "  settings  Open the settings menu");
+    assert_eq!(row(&buffer, top + 8), "  settings  Open the settings menu");
     assert_eq!(buffer[(0, top)].fg, P.accent);
     assert_eq!(buffer[(10, top)].bg, P.selected_bg);
     assert_eq!(fg_at(&buffer, 12, top + 1), P.muted);
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
-    press(&mut app, &[KeyCode::Down; 9]);
+    press(&mut app, &[KeyCode::Down; 10]);
     assert_eq!(
         app.dock.as_ref().unwrap().cursor,
-        7,
+        8,
         "the highlight stops at the end"
     );
     type_text(&mut app, "l");
@@ -2732,5 +2733,484 @@ fn the_picker_is_up_at_start_and_after_the_last_close() {
     assert_eq!(
         picker_rows(&mut app),
         ["User / Assistant", "User / Assistant"]
+    );
+}
+
+// Input history and the model picker.
+
+/// The time `seconds` before the application's wall clock.
+fn ago(app: &App, seconds: i64) -> jiff::Timestamp {
+    app.wall_now() - jiff::SignedDuration::from_secs(seconds)
+}
+
+/// Send each of `texts` from the composer, in order.
+fn send_all(app: &mut App, texts: &[&str]) {
+    for text in texts {
+        command(app, text);
+    }
+}
+
+fn alt_h(app: &mut App) {
+    chord(app, KeyCode::Char('h'), KeyModifiers::ALT);
+}
+
+/// The dock's rows as drawn at 80 by 24, trailing blanks trimmed.
+fn dock_rows(app: &mut App) -> Vec<String> {
+    let buffer = draw(app, 80, 24);
+    let top = app.layout.dock_top();
+    (top..top + app.layout.dock)
+        .map(|y| row(&buffer, y))
+        .collect()
+}
+
+/// The dock's rows' values.
+fn dock_values(app: &App) -> Vec<String> {
+    let dock = app.dock.as_ref().expect("the dock is up");
+    dock.rows.iter().map(|row| row.value.clone()).collect()
+}
+
+#[test]
+fn the_history_file_keeps_each_text_sent_once_at_its_newest_send_and_the_newest_thousand() {
+    let (mut app, _events) = start("history-file");
+    send_all(&mut app, &["hello", "/keys"]);
+    press(&mut app, &[KeyCode::Esc]);
+    send_all(&mut app, &["  hello  ", "/nope"]);
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/history-file/history.jsonl");
+    let file = fs::read_to_string(&path).unwrap();
+    let lines: Vec<Value> = file
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let texts: Vec<&str> = lines
+        .iter()
+        .map(|line| line["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        ["hello", "/keys", "hello", "/nope"],
+        "every send a line, trimmed"
+    );
+    for line in &lines {
+        let keys: Vec<&String> = line.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["text", "at"]);
+        line["at"]
+            .as_str()
+            .unwrap()
+            .parse::<jiff::Timestamp>()
+            .unwrap();
+    }
+    let read: Vec<String> = (app.runtime.history().read().unwrap().into_iter())
+        .map(|entry| entry.text)
+        .collect();
+    assert_eq!(
+        read,
+        ["/nope", "hello", "/keys"],
+        "one per text, newest first"
+    );
+    let held: Vec<&str> = app
+        .history
+        .iter()
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert_eq!(held, ["/nope", "hello", "/keys"]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        file,
+        "blank text records nothing"
+    );
+
+    let history = app.runtime.history();
+    let at = app.wall_now();
+    fs::write(&path, format!("{file}{{\"text\":\"torn")).unwrap();
+    let entries = history.append("after the tear", at, 1000).unwrap();
+    assert_eq!(entries[0].text, "after the tear", "a torn line is skipped");
+    assert!(
+        fs::read_to_string(&path)
+            .unwrap()
+            .contains("torn\n{\"text\":\"after the tear\"")
+    );
+    for text in ["a", "b", "a", "c"] {
+        history.append(text, at, 3).unwrap();
+    }
+    let kept: Vec<String> = (history.read().unwrap().into_iter())
+        .map(|entry| entry.text)
+        .collect();
+    assert_eq!(kept, ["c", "a", "b"], "the newest three kept");
+    let texts: Vec<String> = (fs::read_to_string(&path).unwrap().lines())
+        .map(|line| {
+            serde_json::from_str::<Value>(line).unwrap()["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(texts, ["b", "a", "c"], "rewritten oldest first");
+    assert_eq!(history.append("  ", at, 3).unwrap().len(), 3);
+    assert_eq!(
+        crate::tui::completion::entry_age(ago(&app, 0), app.wall_now()),
+        "now"
+    );
+}
+
+#[test]
+fn up_and_down_walk_the_history_from_an_empty_composer() {
+    let (mut app, _events) = start("history-walk");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "", "nothing to recall");
+    send_all(&mut app, &["first", "second\nline", "third"]);
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "third");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "second\nline", "an entry recalled whole");
+    press(&mut app, &[KeyCode::Up, KeyCode::Up]);
+    assert_eq!(
+        composer(&app),
+        "first",
+        "the oldest takes the press and stays"
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(composer(&app), "third");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(composer(&app), "", "past the newest empties the composer");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!((composer(&app), app.recall.clone()), ("", None));
+    press(&mut app, &[KeyCode::Up, KeyCode::Up]);
+    assert_eq!(composer(&app), "second\nline");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "third", "a recall is a step");
+    ctrl(&mut app, 'r');
+    assert_eq!(composer(&app), "second\nline");
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Backspace]);
+    press(&mut app, &[KeyCode::Up]);
+    type_text(&mut app, "!");
+    assert_eq!(composer(&app), "third!");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "third!", "an edit ends the walk");
+    assert_eq!(app.recall, None);
+    replace(&mut app, "/k");
+    assert!(app.dock.is_some());
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Up]);
+    assert_eq!(
+        composer(&app),
+        "third",
+        "an empty composer starts from the newest"
+    );
+    command(&mut app, "fourth");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(
+        composer(&app),
+        "fourth",
+        "a send ends the walk and leads it"
+    );
+    to_transcript(&mut app);
+    ctrl(&mut app, 'a');
+    app.composer.take();
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(composer(&app), "", "only with the composer focused");
+}
+
+#[test]
+fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
+    let (mut app, _events) = start("history-dock");
+    alt_h(&mut app);
+    assert!(app.dock.is_none(), "no entry, no dock");
+    let history = app.runtime.history();
+    let entries = [
+        ("an old one", 400 * 86_400),
+        ("two\nlines", 3 * 86_400),
+        ("hours", 7 * 3600),
+        ("minutes", 180),
+        ("seconds", 42),
+        ("just now", 2),
+    ];
+    for (text, seconds) in entries {
+        history.append(text, ago(&app, seconds), 1000).unwrap();
+    }
+    to_transcript(&mut app);
+    alt_h(&mut app);
+    assert!(app.dock.is_none(), "only with the composer focused");
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    alt_h(&mut app);
+    assert_eq!(
+        dock_rows(&mut app),
+        [
+            "❯ just now                                                                 now",
+            "  seconds                                                                  42s",
+            "  minutes                                                                   3m",
+            "  hours                                                                     7h",
+            "  two lines                                                                 3d",
+            "  an old one                                                                1y",
+        ],
+        "read again from the file, newest first, each on one line with its age"
+    );
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.dock_top();
+    assert_eq!(
+        fg_at(&buffer, 75, top),
+        P.muted,
+        "the age muted, highlighted too"
+    );
+    assert_eq!(buffer[(10, top)].bg, P.selected_bg);
+    type_text(&mut app, "ES");
+    assert_eq!(
+        dock_values(&app),
+        ["minutes", "two\nlines"],
+        "a substring, any case"
+    );
+    press(
+        &mut app,
+        &[KeyCode::Down, KeyCode::Down, KeyCode::Up, KeyCode::Down],
+    );
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 1);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        composer(&app),
+        "two\nlines",
+        "enter puts the entry in the composer"
+    );
+    assert!(app.dock.is_none());
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "ES", "a step");
+    alt_h(&mut app);
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(
+        composer(&app),
+        "minutes",
+        "tab takes the row and keeps the dock"
+    );
+    assert_eq!(dock_values(&app), ["minutes"]);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.dock.is_none());
+    assert_eq!(composer(&app), "minutes");
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "zzz");
+    alt_h(&mut app);
+    assert!(app.dock.is_none(), "nothing holds the text");
+    press(&mut app, &[KeyCode::Backspace; 3]);
+    alt_h(&mut app);
+    type_text(&mut app, "zzz");
+    assert!(app.dock.is_none(), "narrowed to nothing, it closes");
+    let d = |seconds: i64| crate::tui::completion::entry_age(ago(&app, seconds), app.wall_now());
+    assert_eq!(
+        [
+            d(9),
+            d(10),
+            d(59),
+            d(60),
+            d(3599),
+            d(3600),
+            d(86_399),
+            d(86_400),
+            d(365 * 86_400)
+        ],
+        ["now", "10s", "59s", "1m", "59m", "1h", "23h", "1d", "1y"]
+    );
+}
+
+/// Listen on a loopback port, answering every request with `status` and `body`.
+fn serve(status: u16, body: String) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = std::io::BufReader::new(&stream);
+            let mut line = String::new();
+            while std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0 && line != "\r\n"
+            {
+                line.clear();
+            }
+            let head = format!(
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
+            let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
+        }
+    });
+    port
+}
+
+/// The chat's models listed by OpenRouter at the loopback `port`, the provider being
+/// code-owned and so out of any config file's reach.
+fn loopback_models(port: u16) -> ListModels {
+    Box::new(move |runtime, id| {
+        let mut config = runtime.config();
+        let provider = (config.providers.iter_mut())
+            .find(|provider| provider.key == ProviderKey::Openrouter)
+            .unwrap();
+        provider.address = "127.0.0.1".to_owned();
+        provider.port = Some(port.into());
+        provider.ssl = false;
+        let chat = runtime.with_chat(id, |chat| chat.clone())?;
+        ashyo::runtime::Adapter::new(runtime, &chat, &config)?.list_models()
+    })
+}
+
+/// The OpenRouter listing the picker is tested over.
+const MODELS: &str = r#"{"data":[
+    {"id":"test/model-1","name":"Model One","context_length":1000000,"top_provider":{"context_length":262144}},
+    {"id":"openrouter/auto","name":"Auto Router"},
+    {"id":"test/model-3","name":"Model Three","context_length":8192}
+]}"#;
+
+/// Put the shown chat on OpenRouter with `model`.
+fn on_openrouter(app: &mut App, model: &str) {
+    let id = app.chat.as_ref().unwrap().id.clone();
+    let connection = json!({"model": model}).as_object().unwrap().clone();
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Openrouter)),
+        connection_overrides: connection,
+        ..SettingsPatch::default()
+    };
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.refresh();
+}
+
+#[test]
+fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
+    let (mut app, _events) = start("model-picker");
+    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    ctrl(&mut app, 'p');
+    assert_eq!(
+        dock_rows(&mut app),
+        [
+            "❯ Model One      test/model-1                                   262144 context",
+            "  Auto Router    openrouter/auto",
+            "  Model Three •  test/model-3                                     8192 context",
+        ],
+        "the name, the chat's marked, its id, and its context when known"
+    );
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.dock_top();
+    assert_eq!(
+        fg_at(&buffer, 17, top + 1),
+        P.muted,
+        "the id muted off the highlight"
+    );
+    assert_eq!(fg_at(&buffer, 70, top), P.muted, "the context muted on it");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(composer(&app), "", "tab takes no model");
+    type_text(&mut app, "AUTO");
+    assert_eq!(
+        dock_values(&app),
+        ["openrouter/auto"],
+        "by name or id, any case"
+    );
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "model-");
+    assert_eq!(dock_values(&app), ["test/model-1", "test/model-3"]);
+    type_text(&mut app, "x");
+    assert_eq!(
+        dock_rows(&mut app),
+        ["  no model matches"],
+        "up with no row"
+    );
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Down]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.dock.is_none());
+    assert_eq!(composer(&app), "", "enter empties the composer");
+    let chat = app.chat.as_ref().unwrap();
+    assert_eq!(chat.status.model.as_deref(), Some("test/model-3"));
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "model-", "the emptying a step");
+
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Backspace]);
+    command(&mut app, "/model");
+    assert_eq!(dock_values(&app).len(), 3, "a bare /model opens it too");
+    press(&mut app, &[KeyCode::Down]);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.dock.is_none(), "esc closes it");
+    assert_eq!(
+        app.chat.as_ref().unwrap().status.model.as_deref(),
+        Some("test/model-3")
+    );
+    type_text(&mut app, "draft");
+    ctrl(&mut app, 'p');
+    assert!(app.dock.is_none(), "ctrl+p only from an empty composer");
+    app.composer.take();
+    to_transcript(&mut app);
+    ctrl(&mut app, 'p');
+    assert!(app.dock.is_none(), "and with the composer focused");
+    command(&mut app, "/model");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        app.chat.as_ref().unwrap().status.model.as_deref(),
+        Some("test/model-1")
+    );
+    assert_eq!(
+        app.history[0].text, "/model",
+        "the command is recorded; the chord is not"
+    );
+}
+
+#[test]
+fn the_model_picker_is_refused() {
+    let (mut app, _events) = start("model-picker-refusals");
+    ctrl(&mut app, 'p');
+    assert_eq!(
+        take_report(&mut app),
+        Some(Report::Notice(NO_CHAT.to_owned()))
+    );
+    for text in ["/model", "/model test/model-1"] {
+        command(&mut app, text);
+        assert_eq!(
+            take_report(&mut app),
+            Some(Report::Notice(NO_CHAT.to_owned()))
+        );
+    }
+    let id = new_chat(&mut app);
+    ctrl(&mut app, 'p');
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Choose a connection provider first.")
+    );
+    let local = SettingsPatch {
+        connection_preset: Some(Some("Local".to_owned())),
+        ..SettingsPatch::default()
+    };
+    app.runtime.update_chat_settings(&id, &local).unwrap();
+    command(&mut app, "/model");
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Model picker is not available for provider \"KoboldCPP\".")
+    );
+    on_openrouter(&mut app, "test/model-1");
+    app.list_models = loopback_models(serve(500, String::new()));
+    ctrl(&mut app, 'p');
+    assert_eq!(failure(&mut app).as_deref(), Some("Model listing failed."));
+    assert!(app.dock.is_none());
+}
+
+#[test]
+fn a_model_named_after_model_is_set_outright() {
+    let (mut app, _events) = start("model-command");
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-1");
+    command(&mut app, "/model some/unlisted-model");
+    assert!(app.dock.is_none());
+    assert_eq!(composer(&app), "");
+    let chat = app.chat.as_ref().unwrap();
+    assert_eq!(chat.status.model.as_deref(), Some("some/unlisted-model"));
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(
+        row(&buffer, 23),
+        "User / Assistant · openrouter/some/unlisted-model"
+    );
+    command(&mut app, "/model two words");
+    assert_eq!(
+        take_report(&mut app),
+        Some(Report::Notice("usage: /model <id>".to_owned()))
+    );
+    assert_eq!(
+        app.chat.as_ref().unwrap().status.model.as_deref(),
+        Some("some/unlisted-model")
     );
 }

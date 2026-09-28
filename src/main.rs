@@ -34,8 +34,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let data_dir = paths.chats_dir.parent().unwrap_or(&paths.chats_dir);
-    if let Err(message) = logging::configure(data_dir) {
+    if let Err(message) = logging::configure(paths.data_dir()) {
         eprintln!("ashyo: {message}");
         return ExitCode::FAILURE;
     }

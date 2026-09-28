@@ -17,6 +17,18 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
         entry("enter", "send composer message"),
         entry("shift+enter / alt+enter / ctrl+j", &newline),
         entry(
+            "up / down (empty composer)",
+            "recall what was last sent, newest first; down past the newest empties it again",
+        ),
+        entry(
+            "alt+h (composer focused)",
+            "open the history dock on everything sent, newest first with its age; typing narrows it, enter puts the highlighted entry in the composer, esc closes it",
+        ),
+        entry(
+            "ctrl+p (empty composer)",
+            "open the model picker, as a bare /model does",
+        ),
+        entry(
             "/ (first in the message)",
             "open the completion dock on the commands; tab completes, enter runs the highlighted command, esc dismisses it until the next edit",
         ),
@@ -66,7 +78,7 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
         ),
         entry(
             "ctrl+u / ctrl+r (composer focused)",
-            "undo / redo the composer's last step: a word typed, a run of deletions, a paste; sending the message clears the history",
+            "undo / redo the composer's last step: a word typed, a run of deletions, a paste, a recall; sending the message clears the history",
         ),
         entry(
             "home / end, ctrl+left / ctrl+right (composer)",
