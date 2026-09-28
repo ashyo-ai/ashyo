@@ -669,6 +669,10 @@ impl App {
                 picker.render(frame.buffer_mut(), window);
                 &picker.title(title.width.into())
             }
+            Surface::Tree(tree) => {
+                tree.render(frame.buffer_mut(), window);
+                &tree.title(title.width.into())
+            }
         };
         let heading = truncate(heading, title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);

@@ -52,6 +52,30 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "tab (picker open)",
             "cycle the highlighted chat's actions in the title row, details and delete; enter runs the one shown, esc backs out; delete asks first, where y deletes and n or esc keeps it",
         ),
+        entry(
+            "tab (tree open)",
+            "cycle the turn tree's views: all, assistant-only, labels-only",
+        ),
+        entry(
+            "typing (tree open)",
+            "narrow the turn tree to the rows that say it, label included; a turn holding a match opens on it; backspace widens, esc clears",
+        ),
+        entry(
+            "ctrl+l (tree open)",
+            "label the highlighted row, so the branch is found again by name; enter saves it, esc cancels",
+        ),
+        entry(
+            "ctrl+f (tree open)",
+            "fork the branch down to the highlighted row into a chat of its own and carry on in it; on a folded turn, down to the end of that turn; the original is left where it was",
+        ),
+        entry(
+            "left / right (tree open)",
+            "fold the open turn back to its first row, or the highlighted branch away / open the branch again, then the turn",
+        ),
+        entry(
+            "home / end (tree open)",
+            "move the turn tree's highlight to its first / last row",
+        ),
         entry("ctrl+s", "open chat picker"),
         entry(
             "pageup / pagedown",
@@ -156,7 +180,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "esc",
-            "close the search, take down a selection, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation",
+            "close the search, take down a selection, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation, or with nothing to stop and an empty composer open the turn tree",
         ),
         entry(
             "esc esc",

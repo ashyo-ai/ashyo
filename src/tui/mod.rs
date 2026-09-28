@@ -23,6 +23,7 @@ pub mod terminal;
 mod tests;
 mod theme;
 mod transcript;
+mod tree;
 
 use std::io::{self, Write};
 use std::time::Duration;

@@ -27,6 +27,7 @@ use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
 use super::settings::Settings;
+use super::tree::Tree;
 
 /// A box over the frame, taking every key until it closes.
 pub enum Surface {
@@ -37,6 +38,7 @@ pub enum Surface {
     Inspector(Inspector),
     Itemization(Itemization),
     Picker(Picker),
+    Tree(Tree),
 }
 
 /// What an action reported: a failure, or a notice.
@@ -81,6 +83,9 @@ pub struct Live {
     pub turn: Option<TurnView>,
     /// Whether a delta arrived.
     pub received: bool,
+    /// Whether the chat's leaf was switched while it ran, so its outcome re-reads the transcript
+    /// rather than being put in it.
+    pub switched: bool,
 }
 
 impl Live {
@@ -95,6 +100,7 @@ impl Live {
             started,
             turn: None,
             received: false,
+            switched: false,
         }
     }
 }
@@ -191,6 +197,13 @@ pub enum Action {
     MoveTurn(String, usize),
     CycleTurn(String, Direction),
     Itemization(String),
+    /// Put the shown chat's conversation on the turn with this id, or with none on the chat
+    /// itself, and show the path it leaves.
+    SwitchLeaf(Option<String>),
+    /// Label the turn with this id of the shown chat.
+    LabelTurn(String, String),
+    /// Fork the shown chat at the turn with this id into a chat of its own and show it.
+    ForkChat(String),
     OpenSettings,
     Set(Target, Value),
     Reset(Target),
@@ -490,6 +503,45 @@ impl App {
         self.boxes.push(Surface::Picker(Picker::new(open, disk)));
     }
 
+    /// Open the turn tree of the shown chat over the frame; nothing with no chat shown.
+    pub fn open_tree(&mut self) {
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        match self.runtime.tree_view(&chat.id) {
+            Ok(view) => self.boxes.push(Surface::Tree(Tree::new(view))),
+            Err(e) => self.fail(e.to_string()),
+        }
+    }
+
+    /// Take the turn tree down.
+    fn close_tree(&mut self) {
+        self.boxes
+            .retain(|surface| !matches!(surface, Surface::Tree(_)));
+    }
+
+    /// Show the shown chat's path afresh, as its leaf now makes it, the window at its bottom: the
+    /// mark on the newest, an edit put back, the selecting of messages and the dock closed, and
+    /// each report kept, at most after the last turn. A generation running into it is marked
+    /// switched, so its outcome shows the path afresh too.
+    fn reproject(&mut self) -> Outcome {
+        let Some(chat) = &mut self.chat else {
+            return Ok(());
+        };
+        chat.reproject(&self.runtime)?;
+        chat.mark = None;
+        chat.edit = None;
+        chat.selecting = None;
+        if let Some(live) = &mut chat.live {
+            live.switched = true;
+        }
+        self.close_docked();
+        self.selection = Selection::default();
+        self.transcript.offset = 0;
+        self.transcript.pinned = true;
+        Ok(())
+    }
+
     /// Take the chat picker down.
     fn close_picker(&mut self) {
         self.boxes
@@ -526,6 +578,12 @@ impl App {
                     }
                     Ok(())
                 }
+                Surface::Tree(tree) => match self.chat.as_ref() {
+                    Some(chat) => (runtime.tree_view(&chat.id))
+                        .map(|view| tree.refresh(view))
+                        .map_err(error),
+                    None => Ok(()),
+                },
                 Surface::Keys(_) | Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
             };
             if let Err(message) = result {
@@ -742,6 +800,22 @@ impl App {
                     .map_err(error)?;
                 self.boxes
                     .push(Surface::Itemization(Itemization::new(&itemization)?));
+            }
+            Action::SwitchLeaf(turn) => {
+                self.close_tree();
+                let id = self.chat_id()?;
+                runtime.switch_leaf(&id, turn.as_deref()).map_err(error)?;
+                self.reproject()?;
+            }
+            Action::LabelTurn(turn, label) => {
+                runtime
+                    .label_turn(&self.chat_id()?, &turn, &label)
+                    .map_err(error)?;
+            }
+            Action::ForkChat(turn) => {
+                self.close_tree();
+                let fork = runtime.fork_chat(&self.chat_id()?, &turn).map_err(error)?;
+                return self.act(Action::OpenChat(fork));
             }
             Action::OpenSettings => {
                 let settings = Settings::new(&runtime, self.chat_id()?)?;
@@ -1133,15 +1207,11 @@ impl App {
                 }
             }
             StreamEvent::Finished { chat_id, turn } | StreamEvent::Stopped { chat_id, turn } => {
-                if let Some(chat) = self.open_chat_mut(&chat_id) {
-                    chat.put(turn);
-                }
+                self.outcome(&chat_id, Some(turn));
                 self.finish(&chat_id);
             }
             StreamEvent::Discarded { chat_id, turn } => {
-                if let (Some(turn), Some(chat)) = (turn, self.open_chat_mut(&chat_id)) {
-                    chat.put(turn);
-                }
+                self.outcome(&chat_id, turn);
                 self.finish(&chat_id);
             }
             StreamEvent::Failed { chat_id, error } => {
@@ -1156,6 +1226,22 @@ impl App {
                     _ => self.show(report),
                 }
             }
+        }
+    }
+
+    /// Put a generation's outcome, `turn`, in the transcript of the open chat with `chat_id`, or
+    /// show its path afresh when its leaf was switched while it ran.
+    fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
+        let runtime = Arc::clone(&self.runtime);
+        let Some(chat) = self.open_chat_mut(chat_id) else {
+            return;
+        };
+        if chat.live.as_ref().is_some_and(|live| live.switched) {
+            if let Err(message) = chat.reproject(&runtime) {
+                self.fail(message);
+            }
+        } else if let Some(turn) = turn {
+            chat.put(turn);
         }
     }
 

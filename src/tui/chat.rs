@@ -266,6 +266,16 @@ impl Chat {
             .unwrap_or(&self.status.participants)
     }
 
+    /// Read the path afresh, each report kept, at most after its last turn.
+    pub fn reproject(&mut self, runtime: &Runtime) -> Result<(), String> {
+        self.view = runtime.chat_view(&self.id).map_err(|e| e.to_string())?;
+        let turns = self.view.turns.len();
+        for note in &mut self.notes {
+            note.after = note.after.min(turns);
+        }
+        Ok(())
+    }
+
     pub fn turns(&self) -> &[TurnView] {
         &self.view.turns
     }

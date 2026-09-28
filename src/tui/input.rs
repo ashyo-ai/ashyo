@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::app::{Action, App, Capture, Command, Drag, Focus, Modal, Report, Selection, Surface};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP,
+    CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE,
 };
 use super::completion::{Dock, Source};
 use super::editor::EditKind;
@@ -351,6 +351,7 @@ impl App {
             Some(Surface::Inspector(inspector)) => inspector.handle_key(key, visible),
             Some(Surface::Itemization(itemization)) => itemization.handle_key(key, visible),
             Some(Surface::Picker(picker)) => picker.handle_key(key, visible),
+            Some(Surface::Tree(tree)) => tree.handle_key(key, visible),
             None => Command::None,
         };
         self.run(command);
@@ -637,7 +638,8 @@ impl App {
     }
 
     /// Esc, with nothing ahead of it to close: the selection mode, then stopping the generation;
-    /// with nothing to stop, two presses within the window clear the composer.
+    /// with nothing to stop, the turn tree on an empty composer, and two presses within the
+    /// window clearing one holding text.
     fn escape(&mut self) {
         if let Some(chat) = &mut self.chat
             && chat.selecting.is_some()
@@ -647,6 +649,10 @@ impl App {
         }
         if self.live().is_some() {
             return self.perform(Action::Stop);
+        }
+        if self.composer.text().is_empty() {
+            self.esc_armed = None;
+            return self.open_tree();
         }
         let now = self.now();
         match self.esc_armed.take() {
@@ -797,10 +803,12 @@ impl App {
                 None => (false, false),
             };
             return match name {
-                RENAME | CLOSE | SETTINGS | MODEL | DELETE | INSPECTOR if !open => {
+                RENAME | CLOSE | SETTINGS | MODEL | DELETE | INSPECTOR | TREE if !open => {
                     self.show(Report::Notice(NO_CHAT.to_owned()));
                 }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
+                TREE if argument.is_empty() => self.open_tree(),
+                TREE => self.show(usage(TREE)),
                 QUIT if text == QUIT => self.request_quit(),
                 SETTINGS if text == SETTINGS => self.perform(Action::OpenSettings),
                 LIBRARY if text == LIBRARY => self.perform(Action::OpenLibrary),
@@ -874,6 +882,7 @@ impl App {
             match surface {
                 Surface::Keys(offset) => *offset = offset.saturating_add_signed(rows),
                 Surface::Picker(picker) => picker.scroll(rows, visible),
+                Surface::Tree(tree) => tree.scroll(rows, visible),
                 _ => {
                     let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
                     for _ in 0..rows.unsigned_abs() {

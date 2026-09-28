@@ -27,6 +27,7 @@ impl Command {
 pub const MODEL: &str = "/model";
 pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
+pub const TREE: &str = "/tree";
 pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
@@ -58,6 +59,12 @@ pub const COMMANDS: &[Command] = &[
         argument: None,
         kind: Kind::None,
         description: "Start a new chat, leaving this one as it is",
+    },
+    Command {
+        name: TREE,
+        argument: None,
+        kind: Kind::None,
+        description: "Open the turn tree",
     },
     Command {
         name: CHAT,
