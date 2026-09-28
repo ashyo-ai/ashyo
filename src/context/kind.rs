@@ -35,7 +35,7 @@ pub enum Eviction {
 enum Fact {
     /// The kind's label.
     Label,
-    /// The one-based position of the item's turn in the chat.
+    /// The one-based position of the item's turn on its branch.
     Ordinal,
     /// The item's participant.
     Participant,
@@ -55,7 +55,7 @@ impl Fact {
             Fact::Label => Some(item.kind.label().to_owned()),
             Fact::Ordinal => {
                 let parent = item.parent_id.as_deref()?;
-                let index = chat?.turns.iter().position(|turn| turn.id == parent)?;
+                let index = chat?.turn_position(parent).ok()?;
                 Some((index + 1).to_string())
             }
             Fact::Participant => item.participant.clone(),

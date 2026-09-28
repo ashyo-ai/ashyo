@@ -1,11 +1,13 @@
 //! Reading: parse each file and validate it against its shape.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use super::domain::valid_label;
 use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection,
     Participants, Prompt, Result, Role, SamplerSelection, Samplers, Selection, State,
@@ -27,7 +29,14 @@ const META_KEYS: &[&str] = &[
     "character",
     "characters",
 ];
-const STATE_KEYS: &[&str] = &["kind", "connection", "samplers", "prompt", "participants"];
+const STATE_KEYS: &[&str] = &[
+    "kind",
+    "connection",
+    "samplers",
+    "prompt",
+    "participants",
+    "leaf",
+];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
 const SAMPLER_SELECTION_KEYS: &[&str] = &["preset", "overrides", "hidden_groups"];
@@ -37,6 +46,8 @@ const PARTICIPANTS_KEYS: &[&str] = &["persona", "character"];
 const TURN_KEYS: &[&str] = &[
     "kind",
     "id",
+    "parent",
+    "label",
     "enabled",
     "time_created",
     "time_modified",
@@ -117,6 +128,21 @@ impl<'a> Object<'a> {
         match self.get(key)? {
             Value::Null => Ok(None),
             value => decode(value)
+                .map(Some)
+                .ok_or_else(|| invalid(self.path(key))),
+        }
+    }
+
+    /// The value at `key` through `decode`, or `None` when the key is absent; a written value,
+    /// null included, must decode.
+    fn optional<T>(
+        &self,
+        key: &str,
+        decode: impl FnOnce(&'a Value) -> Option<T>,
+    ) -> Result<Option<T>> {
+        match self.map.get(key) {
+            None => Ok(None),
+            Some(value) => decode(value)
                 .map(Some)
                 .ok_or_else(|| invalid(self.path(key))),
         }
@@ -246,6 +272,7 @@ fn state(value: &Value) -> Result<State> {
         samplers,
         prompt,
         participants,
+        leaf: object.optional("leaf", string)?,
     })
 }
 
@@ -313,6 +340,13 @@ fn turn(value: &Value, path: String) -> Result<Turn> {
     let object = Object::new(value, path, &[TURN_KEYS])?;
     object.kind("turn")?;
     let id = object.decode("id", string)?;
+    let parent = object.optional("parent", string)?;
+    let label = object.optional("label", |value| {
+        value
+            .as_str()
+            .filter(|label| valid_label(label))
+            .map(str::to_owned)
+    })?;
     let enabled = object.decode("enabled", Value::as_bool)?;
     let time_created = object.decode("time_created", timestamp)?;
     let time_modified = object.nullable("time_modified", timestamp)?;
@@ -336,6 +370,8 @@ fn turn(value: &Value, path: String) -> Result<Turn> {
     };
     Ok(Turn {
         id,
+        parent,
+        label,
         enabled,
         time_created,
         time_modified,
@@ -354,15 +390,42 @@ pub fn parse_state(text: &str) -> Result<State> {
     state(&parse_json(text, "state")?)
 }
 
-/// Parse the text of `messages.jsonl`, one turn per line.
+/// Parse the text of `messages.jsonl`, one turn per line. Every parent must name a turn of the
+/// file, and no turn may hang below itself.
 pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
-    text.lines()
+    let turns = text
+        .lines()
         .enumerate()
         .map(|(index, line)| {
             let path = format!("messages[{index}]");
             turn(&parse_json(line, &path)?, path)
         })
-        .collect()
+        .collect::<Result<Vec<_>>>()?;
+    check_tree(&turns)?;
+    Ok(turns)
+}
+
+/// Refuse a parent naming no turn of `turns`, or one whose ancestors lead back to its turn.
+fn check_tree(turns: &[Turn]) -> Result<()> {
+    let parents: HashMap<&str, Option<&str>> = (turns.iter())
+        .map(|turn| (turn.id.as_str(), turn.parent.as_deref()))
+        .collect();
+    let mut rooted: HashSet<&str> = HashSet::new();
+    for (index, turn) in turns.iter().enumerate() {
+        let mut chain = vec![turn.id.as_str()];
+        let mut parent = turn.parent.as_deref();
+        while let Some(id) = parent.filter(|id| !rooted.contains(id)) {
+            match parents.get(id) {
+                Some(&next) if chain.len() <= turns.len() => {
+                    chain.push(id);
+                    parent = next;
+                }
+                _ => return Err(invalid(format!("messages[{index}].parent"))),
+            }
+        }
+        rooted.extend(chain);
+    }
+    Ok(())
 }
 
 fn read_file(path: &Path) -> Result<Option<String>> {
@@ -388,10 +451,16 @@ impl Bundle {
         };
         let state = required("state.json")?;
         let messages = required("messages.jsonl")?;
-        Ok(Bundle {
+        let bundle = Bundle {
             meta: parse_meta(&meta)?,
             state: parse_state(&state)?,
             turns: parse_messages(&messages)?,
-        })
+        };
+        if let Some(leaf) = &bundle.state.leaf
+            && !bundle.turns.iter().any(|turn| &turn.id == leaf)
+        {
+            return Err(invalid("state.leaf".to_owned()));
+        }
+        Ok(bundle)
     }
 }

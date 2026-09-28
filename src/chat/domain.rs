@@ -2,16 +2,21 @@
 //! operations on them. A turn or message is reached through its chat by id; every mutation
 //! marks modified up the chain, from message to turn to chat.
 //!
-//! The operations that remove turns or messages, move a turn, or rename the chat leave the chat
-//! unsaved; the runtime's `unregister_turn`, `unregister_turns`, `delete_message`, `move_turn`,
-//! and `rename_chat` run them and save it afterwards.
+//! The turns form a tree: each hangs from its parent, or from the chat itself, and the chat's
+//! leaf ends the path, the leaf and its ancestors root first, which is the transcript. Every
+//! index-taking operation counts along the path; an operation naming a turn or message by id
+//! finds it on any branch.
+//!
+//! The operations that remove turns or messages, move a turn, switch the leaf, label a turn, or
+//! rename the chat leave the chat unsaved; the runtime's `unregister_turn`, `unregister_turns`,
+//! `delete_message`, `move_turn`, `switch_leaf`, `label_turn`, and `rename_chat` run them and
+//! save it afterwards.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::container;
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
     Selection, State, TemplateSelection, Timestamp, Turn,
@@ -49,6 +54,32 @@ pub struct Chat {
     /// The number the runtime gave the opening that registered the chat, distinct for every
     /// registration within the process; zero until registered, and never saved.
     pub opening: u64,
+}
+
+/// The most characters a turn's label holds.
+const LABEL_LIMIT: usize = 80;
+
+/// Refuse `label` unless it is trimmed, non-empty, at most [`LABEL_LIMIT`] characters, and one
+/// line without control characters.
+fn check_label(label: &str) -> Result<()> {
+    if label.is_empty() {
+        return Err(Error::LabelRequired);
+    }
+    let length = label.chars().count();
+    if length > LABEL_LIMIT {
+        return Err(Error::LabelTooLong { length });
+    }
+    if label.chars().any(char::is_control) {
+        return Err(Error::LabelNotOneLine {
+            label: label.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+/// Whether `label` is one a turn can hold: trimmed, and passing [`check_label`].
+pub(super) fn valid_label(label: &str) -> bool {
+    label.trim() == label && check_label(label).is_ok()
 }
 
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
@@ -116,6 +147,7 @@ impl Chat {
                     persona: participant_selection(builtin::DEFAULT_PERSONA),
                     character: participant_selection(builtin::DEFAULT_CHARACTER),
                 },
+                leaf: None,
             },
             turns: Vec::new(),
             context_item_index: None,
@@ -157,9 +189,36 @@ impl Chat {
         Ok(())
     }
 
-    /// The number of turns.
+    /// The id of the turn the conversation is on; none while the path is empty.
+    pub fn leaf(&self) -> Option<&str> {
+        self.state.leaf.as_deref()
+    }
+
+    /// The indices into `turns` of the path, the leaf and its ancestors, root first.
+    fn path_indices(&self) -> Vec<usize> {
+        let at: HashMap<&str, usize> = (self.turns.iter().enumerate())
+            .map(|(index, turn)| (turn.id.as_str(), index))
+            .collect();
+        let mut path = Vec::new();
+        let mut step = self.leaf();
+        while let Some(&index) = step.and_then(|id| at.get(id)) {
+            path.push(index);
+            step = self.turns[index].parent.as_deref();
+        }
+        path.reverse();
+        path
+    }
+
+    /// The path: the leaf and its ancestors, root first. It is the transcript.
+    pub fn path(&self) -> Vec<&Turn> {
+        (self.path_indices().into_iter())
+            .map(|index| &self.turns[index])
+            .collect()
+    }
+
+    /// The number of turns on the path.
     pub fn item_count(&self) -> usize {
-        self.turns.len()
+        self.path_indices().len()
     }
 
     fn turn_index(&self, id: &str) -> Result<usize> {
@@ -169,12 +228,34 @@ impl Chat {
             .ok_or(Error::TurnNotFound)
     }
 
-    /// The turn with `id`.
+    /// The turn with `id`, on any branch.
     pub fn find_turn(&self, id: &str) -> Result<&Turn> {
         Ok(&self.turns[self.turn_index(id)?])
     }
 
-    /// The indices of the turn holding the message with `id` and of the message in it.
+    /// The index a turn hanging from `parent` takes on its branch: the number of turns from the
+    /// root down to `parent`, zero for a turn hanging from the chat. On the path it is the turn's
+    /// index there.
+    pub fn index_under(&self, parent: Option<&str>) -> usize {
+        let mut index = 0;
+        let mut step = parent;
+        while let Some(id) = step {
+            let Ok(turn) = self.find_turn(id) else {
+                break;
+            };
+            index += 1;
+            step = turn.parent.as_deref();
+        }
+        index
+    }
+
+    /// The index of the turn with `id` on its branch; on the path, its index there.
+    pub fn turn_position(&self, id: &str) -> Result<usize> {
+        Ok(self.index_under(self.find_turn(id)?.parent.as_deref()))
+    }
+
+    /// The indices of the message with `id`: of the turn holding it, on any branch, and of the
+    /// message in it.
     fn message_position(&self, id: &str) -> Result<(usize, usize)> {
         self.turns
             .iter()
@@ -189,9 +270,9 @@ impl Chat {
         Ok(&self.turns[turn].alternates[message])
     }
 
-    /// The last turn.
+    /// The last turn of the path: the leaf's.
     pub fn tail_turn(&self) -> Option<&Turn> {
-        self.turns.last()
+        self.leaf().and_then(|id| self.find_turn(id).ok())
     }
 
     /// Stamp `time_modified` with now.
@@ -199,68 +280,241 @@ impl Chat {
         self.time_modified = Some(Timestamp::now());
     }
 
-    /// Insert `turn` at `index`. Panics if `index` exceeds the turn count.
-    pub fn insert_item(&mut self, index: usize, turn: Turn) {
-        container::insert(&mut self.turns, &mut None, index, turn);
+    /// Insert `turn` at `index` of the path: it hangs from the turn before it there, and the
+    /// turn at `index` hangs from it, or it becomes the leaf at the path's end. Panics if `index`
+    /// exceeds the path's length.
+    pub fn insert_item(&mut self, index: usize, mut turn: Turn) {
+        let path = self.path_indices();
+        assert!(index <= path.len(), "insertion index out of range");
+        turn.parent = index
+            .checked_sub(1)
+            .map(|above| self.turns[path[above]].id.clone());
+        match path.get(index) {
+            Some(&below) => {
+                self.turns[below].parent = Some(turn.id.clone());
+                self.turns.insert(below, turn);
+            }
+            None => {
+                self.state.leaf = Some(turn.id.clone());
+                self.turns.push(turn);
+            }
+        }
         self.mark_modified();
     }
 
-    /// Remove and return the turn at `index`, forgetting its messages' prompt snapshots. Panics
-    /// if `index` is out of range.
-    pub fn delete_item(&mut self, index: usize) -> Turn {
-        let turn = container::delete(&mut self.turns, &mut None, index);
+    /// Take the turn with `id`, which must be on the path, out of the path: the turn after it
+    /// there hangs from its parent instead, or its parent becomes the leaf when it was the leaf.
+    /// It leaves the chat, its messages' prompt snapshots forgotten, unless another branch still
+    /// hangs from it, which keeps it as it was. Returns the turn.
+    fn take_out_of_path(&mut self, id: &str) -> Result<Turn> {
+        let path = self.path_indices();
+        let position = (path.iter())
+            .position(|&index| self.turns[index].id == id)
+            .ok_or(Error::TurnNotFound)?;
+        let index = path[position];
+        let parent = self.turns[index].parent.clone();
+        match path.get(position + 1) {
+            Some(&next) => self.turns[next].parent = parent,
+            None => self.state.leaf = parent,
+        }
+        let turn = if self.hangs_from(id) {
+            self.turns[index].clone()
+        } else {
+            self.remove_turn(index)
+        };
+        self.mark_modified();
+        Ok(turn)
+    }
+
+    /// Whether any turn hangs from the turn with `id`.
+    fn hangs_from(&self, id: &str) -> bool {
+        (self.turns.iter()).any(|turn| turn.parent.as_deref() == Some(id))
+    }
+
+    /// Remove and return the turn at `index` of `turns`, forgetting its messages' prompt
+    /// snapshots.
+    fn remove_turn(&mut self, index: usize) -> Turn {
+        let turn = self.turns.remove(index);
         for message in &turn.alternates {
             self.prompt_snapshots.remove(message.id());
         }
-        self.mark_modified();
         turn
     }
 
-    /// Append `turn`.
-    pub fn append_item(&mut self, turn: Turn) {
-        container::append(&mut self.turns, &mut None, turn);
+    /// Remove and return the turn at `index` of the path, as [`Chat::unregister_turn`] does.
+    /// Panics if `index` is out of range.
+    pub fn delete_item(&mut self, index: usize) -> Turn {
+        let id = self.turns[self.path_indices()[index]].id.clone();
+        self.take_out_of_path(&id).expect("the turn is on the path")
+    }
+
+    /// Hang `turn` from the leaf and make it the leaf.
+    pub fn append_item(&mut self, mut turn: Turn) {
+        turn.parent = self.state.leaf.replace(turn.id.clone());
+        self.turns.push(turn);
         self.mark_modified();
     }
 
-    /// Move the turn at `from` to `to`. Moving a turn onto its own index changes nothing.
-    /// Panics if either index is out of range.
-    pub fn move_item(&mut self, from: usize, to: usize) {
-        if container::relocate(&mut self.turns, &mut None, from, to) {
-            self.mark_modified();
+    /// Exchange the turn at `index` of the path with the one after it, as a list swaps two
+    /// neighbors: the lower takes the upper's parent, the upper hangs from the lower, and the
+    /// lower's child on the path hangs from the upper, or the upper becomes the leaf. When no
+    /// other branch hangs from either, the two exchange parents and places in `turns`, so the
+    /// file of a chat that never branched keeps the path's order. Otherwise the path gets its own
+    /// copies of the two, exchanged, and the originals stay where they were for the other
+    /// branches, each leaving the chat once nothing hangs from it.
+    fn swap_down(&mut self, index: usize) {
+        let path = self.path_indices();
+        let (upper, lower) = (path[index], path[index + 1]);
+        let below = path.get(index + 2).copied();
+        let upper_id = self.turns[upper].id.clone();
+        let lower_id = self.turns[lower].id.clone();
+        let below_id = below.map(|below| self.turns[below].id.clone());
+        let branched = self.turns.iter().any(|turn| match turn.parent.as_deref() {
+            Some(parent) if parent == upper_id => turn.id != lower_id,
+            Some(parent) if parent == lower_id => Some(&turn.id) != below_id.as_ref(),
+            _ => false,
+        });
+        if !branched {
+            self.turns[lower].parent = self.turns[upper].parent.take();
+            self.turns[upper].parent = Some(lower_id);
+            match below {
+                Some(below) => self.turns[below].parent = Some(upper_id),
+                None => self.state.leaf = Some(upper_id),
+            }
+            self.turns.swap(upper, lower);
+            return;
+        }
+        let mut lower_copy = self.turns[lower].copied();
+        let mut upper_copy = self.turns[upper].copied();
+        lower_copy.parent = self.turns[upper].parent.clone();
+        upper_copy.parent = Some(lower_copy.id.clone());
+        match below {
+            Some(below) => self.turns[below].parent = Some(upper_copy.id.clone()),
+            None => self.state.leaf = Some(upper_copy.id.clone()),
+        }
+        self.turns.extend([lower_copy, upper_copy]);
+        for id in [lower_id, upper_id] {
+            if !self.hangs_from(&id) {
+                let index = self.turn_index(&id).expect("the original is in the chat");
+                self.remove_turn(index);
+            }
         }
     }
 
-    /// Append `turn`.
+    /// Move the turn at `from` of the path to `to`, exchanging it with each neighbor between
+    /// them in turn, so the path reads as the list would after the move. Moving a turn onto its
+    /// own index changes nothing. Panics if either index is out of range.
+    pub fn move_item(&mut self, from: usize, to: usize) {
+        let length = self.item_count();
+        assert!(from < length && to < length, "move index out of range");
+        if from == to {
+            return;
+        }
+        if from < to {
+            for index in from..to {
+                self.swap_down(index);
+            }
+        } else {
+            for index in (to..from).rev() {
+                self.swap_down(index);
+            }
+        }
+        self.mark_modified();
+    }
+
+    /// Hang `turn` from the leaf and make it the leaf.
     pub fn register_turn(&mut self, turn: Turn) {
         self.append_item(turn);
     }
 
-    /// Remove and return the turn with `id`.
-    pub fn unregister_turn(&mut self, id: &str) -> Result<Turn> {
-        let index = self.turn_index(id)?;
-        Ok(self.delete_item(index))
+    /// Keep the reply `turn`, generated for the conversation as it stood when its parent was the
+    /// leaf: it hangs from its parent, becoming the leaf only if its parent still is. A reply
+    /// whose parent has left the chat hangs from the leaf instead.
+    pub fn register_reply(&mut self, turn: Turn) {
+        let parent = turn.parent.as_deref();
+        if parent == self.leaf() || parent.is_some_and(|id| self.find_turn(id).is_err()) {
+            self.register_turn(turn);
+        } else {
+            self.turns.push(turn);
+            self.mark_modified();
+        }
     }
 
-    /// Remove each turn whose id is in `ids`, skipping ids of no turn. Returns the ids removed.
+    /// Take the turn with `id` out of the path and return it: the turn after it on the path
+    /// hangs from its parent instead, the leaf moving to its parent when it was the leaf, and it
+    /// stays in the chat only while another branch hangs from it. A turn off the path is not
+    /// found.
+    pub fn unregister_turn(&mut self, id: &str) -> Result<Turn> {
+        self.take_out_of_path(id)
+    }
+
+    /// Take each turn whose id is in `ids` out of the path, as [`Chat::unregister_turn`] does,
+    /// skipping ids of no turn on the path. Returns the ids taken out.
     pub fn unregister_turns(&mut self, ids: &[&str]) -> Vec<String> {
         let mut deleted = Vec::new();
         for &id in ids {
-            if let Ok(index) = self.turn_index(id) {
-                self.delete_item(index);
+            if self.take_out_of_path(id).is_ok() {
                 deleted.push(id.to_owned());
             }
         }
         deleted
     }
 
-    /// Move the turn with `id` to `index`.
+    /// Move the turn with `id` to `index` of the path, as [`Chat::move_item`] does. The turn
+    /// must be on the path.
     pub fn move_turn(&mut self, id: &str, index: usize) -> Result<()> {
-        let from = self.turn_index(id)?;
+        let from = (self.path().iter())
+            .position(|turn| turn.id == id)
+            .ok_or(Error::TurnNotFound)?;
         if index >= self.item_count() {
             return Err(Error::InvalidTurnIndex);
         }
         self.move_item(from, index);
         Ok(())
+    }
+
+    /// Put the conversation on the turn with `id`, on any branch, or with none on the chat
+    /// itself, emptying the path; the next turn registered hangs from it. Changes nothing else.
+    pub fn switch_leaf(&mut self, id: Option<&str>) -> Result<()> {
+        if let Some(id) = id {
+            self.find_turn(id)?;
+        }
+        self.state.leaf = id.map(str::to_owned);
+        Ok(())
+    }
+
+    /// Label the turn with `id` with `label` trimmed, replacing any label it has; the label must
+    /// be non-empty, at most 80 characters, and one line without control characters.
+    pub fn label_turn(&mut self, id: &str, label: &str) -> Result<()> {
+        let label = label.trim();
+        check_label(label)?;
+        let label = label.to_owned();
+        self.change_turn(id, |turn| {
+            turn.label = Some(label);
+            turn.mark_modified();
+        })
+    }
+
+    /// A new chat holding the path down to the turn with `turn_id`, each turn as it stands, its
+    /// label and every alternate included, and this chat's name and settings, the turn its leaf.
+    /// Refused while a generation streams into this chat.
+    pub fn fork(&self, turn_id: &str) -> Result<Chat> {
+        self.check_streamable()?;
+        let mut turns = Vec::new();
+        let mut step = Some(turn_id);
+        while let Some(id) = step {
+            let turn = self.find_turn(id)?;
+            turns.push(turn.clone());
+            step = turn.parent.as_deref();
+        }
+        turns.reverse();
+        let mut chat = Chat::new(self.name.clone());
+        chat.state = State {
+            leaf: Some(turn_id.to_owned()),
+            ..self.state.clone()
+        };
+        chat.turns = turns;
+        Ok(chat)
     }
 
     /// Apply `change` to the turn with `id`, then mark the chat modified.
@@ -353,12 +607,14 @@ impl Chat {
     }
 
     /// Delete the message with `id`, forgetting its prompt snapshot. Deleting a turn's only
-    /// alternate unregisters the turn.
+    /// alternate unregisters the turn instead, as [`Chat::unregister_turn`] does, which a turn
+    /// off the path refuses.
     /// Returns whether the turn was unregistered.
     pub fn delete_message(&mut self, id: &str) -> Result<bool> {
         let (turn, message) = self.message_position(id)?;
         if self.turns[turn].item_count() == 1 {
-            self.delete_item(turn);
+            let id = self.turns[turn].id.clone();
+            self.take_out_of_path(&id)?;
             Ok(true)
         } else {
             self.turns[turn].delete_item(message);
@@ -376,7 +632,7 @@ impl Chat {
         cycle: fn(&mut Turn) -> bool,
     ) -> Result<Option<&Message>> {
         let (turn, _) = self.message_position(id)?;
-        if turn + 1 != self.item_count() {
+        if self.leaf() != Some(self.turns[turn].id.as_str()) {
             return Ok(None);
         }
         if cycle(&mut self.turns[turn]) {

@@ -121,13 +121,13 @@ impl Shared {
         });
     }
 
-    /// Send each turn of the open chat with `chat_id` holding a message whose id is in
-    /// `stamped` as updated, in the chat's order, all but the turn with `except`.
+    /// Send each turn of the open chat's path holding a message whose id is in `stamped` as
+    /// updated, in the path's order, all but the turn with `except`.
     fn publish_restamped(&mut self, chat_id: &str, except: &str, stamped: &HashSet<String>) {
         let Some(chat) = self.open_chat(chat_id) else {
             return;
         };
-        let turns: Vec<TurnView> = (chat.turns.iter().enumerate())
+        let turns: Vec<TurnView> = (chat.path().into_iter().enumerate())
             .filter(|(_, turn)| {
                 turn.id != except
                     && (turn.alternates.iter()).any(|message| stamped.contains(message.id()))
@@ -145,12 +145,9 @@ impl Shared {
 fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<TurnView> {
     let generated = Message::Model(message.clone());
     let (mut turn, index) = match target {
-        Target::New(turn) => (turn.clone(), chat.turns.len()),
+        Target::New(turn) => (turn.clone(), chat.index_under(turn.parent.as_deref())),
         Target::Swipe(id) | Target::Continue(id) => {
-            let index = (chat.turns.iter())
-                .position(|turn| turn.id == *id)
-                .ok_or(chat::Error::TurnNotFound)?;
-            (chat.turns[index].clone(), index)
+            (chat.find_turn(id)?.clone(), chat.turn_position(id)?)
         }
     };
     match target {
@@ -184,7 +181,8 @@ pub struct Generation {
 
 /// Where a generation's message goes once it finishes.
 enum Target {
-    /// Into a new turn, registered after the transcript.
+    /// Into a new turn, hanging from the leaf the request was built at, which it names as its
+    /// parent.
     New(Turn),
     /// Into the turn with this id, as its new active alternate.
     Swipe(String),
@@ -255,13 +253,16 @@ impl Runtime {
         let config = shared.config.clone();
         let chat = Runtime::streamable_chat(&mut shared, chat_id)?;
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
-        let sent = (!content.is_empty()).then(|| {
+        let sent = if content.is_empty() {
+            None
+        } else {
             let message = HumanMessage::new(chat, content);
             let id = message.id.clone();
-            chat.register_turn(Turn::new(Message::Human(message)));
-            let index = chat.turns.len() - 1;
-            (id, TurnView::new(&chat.turns[index], index))
-        });
+            let turn = Turn::new(Message::Human(message));
+            let turn_id = turn.id.clone();
+            chat.register_turn(turn);
+            Some((id, view_turn(chat, &turn_id)?))
+        };
         let sent = sent.map(|(id, turn)| {
             shared.publish_turn(TurnEvent::Append, chat_id, turn);
             id
@@ -408,7 +409,7 @@ impl Runtime {
         match target {
             Target::New(mut turn) => {
                 turn.alternates[0] = Message::Model(message);
-                chat.register_turn(turn);
+                chat.register_reply(turn);
             }
             Target::Swipe(turn_id) => chat.append_message(&turn_id, Message::Model(message))?,
             Target::Continue(_) => chat.change_message(&message_id, |live| {
@@ -466,7 +467,8 @@ impl<'a> Adapter<'a> {
                 let prepared =
                     self.prepare_stream_message(chat_id, RequestType::Completion, None)?;
                 let message = ModelMessage::new(&prepared.adapter.chat);
-                let turn = Turn::new(Message::Model(message.clone()));
+                let mut turn = Turn::new(Message::Model(message.clone()));
+                turn.parent = prepared.adapter.chat.leaf().map(str::to_owned);
                 self.stream_message(chat_id, prepared, message, Target::New(turn), None);
             }
             Intent::Swipe { message_id } => {
@@ -533,9 +535,8 @@ impl<'a> Adapter<'a> {
         }
         let mut shared = runtime.lock();
         let turn = shared.open_chat(chat_id).and_then(|chat| {
-            let index =
-                (chat.turns.iter()).position(|turn| turn.find_message(message_id).is_some())?;
-            Some(TurnView::new(&chat.turns[index], index))
+            let turn = (chat.turns.iter()).find(|turn| turn.find_message(message_id).is_some())?;
+            view_turn(chat, &turn.id).ok()
         });
         if let Some(turn) = turn {
             shared.publish_turn(TurnEvent::Update, chat_id, turn);

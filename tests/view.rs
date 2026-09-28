@@ -648,6 +648,8 @@ fn model(id: &str, content: &str) -> ModelMessage {
 fn turn(id: &str, messages: Vec<Message>) -> Turn {
     Turn {
         id: id.to_owned(),
+        parent: None,
+        label: None,
         enabled: true,
         time_created: ts("2026-08-02T10:01:00.000000Z"),
         time_modified: None,
@@ -656,7 +658,13 @@ fn turn(id: &str, messages: Vec<Message>) -> Turn {
     }
 }
 
-fn bundle(id: &str, turns: Vec<Turn>) -> Bundle {
+/// The bundle of a chat whose `turns` never branched: each hanging from the one before it, the
+/// last the leaf.
+fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
+    for index in 1..turns.len() {
+        turns[index].parent = Some(turns[index - 1].id.clone());
+    }
+    let leaf = turns.last().map(|turn| turn.id.clone());
     Bundle {
         meta: Meta {
             id: id.to_owned(),
@@ -687,6 +695,7 @@ fn bundle(id: &str, turns: Vec<Turn>) -> Bundle {
                 persona: participant("User"),
                 character: participant("Assistant"),
             },
+            leaf,
         },
         turns,
     }
@@ -755,6 +764,75 @@ fn a_chat_encodes_as_pinned() {
     assert!(matches!(
         runtime.turn_view("c1", "nope"),
         Err(Error::Chat(ashyo::chat::Error::TurnNotFound))
+    ));
+}
+
+#[test]
+fn the_tree_encodes_every_turn_on_every_branch_and_the_leaf_as_pinned() {
+    let (paths, runtime) = runtime("tree-view");
+    let mut empty = turn("t0", vec![human("m0", "unused")]);
+    empty.alternates.clear();
+    empty.active_message = None;
+    let turns = vec![
+        turn("t1", vec![human("m1", "Hello,\n\n  there.")]),
+        turn(
+            "t2",
+            vec![
+                Message::Model(model("m2", "Hi.")),
+                Message::Model(model("m3", "Hey.")),
+            ],
+        ),
+        turn("t3", vec![human("m4", "Tell me a story.")]),
+    ];
+    write(&paths, &bundle("c1", turns));
+    let runtime = {
+        drop(runtime);
+        Runtime::prepare(paths).unwrap()
+    };
+    runtime.open_chat("c1").unwrap();
+    runtime.switch_leaf("c1", Some("t1")).unwrap();
+    runtime
+        .with_chat("c1", |chat| {
+            chat.register_turn(turn("x1", vec![human("m5", "Something else.")]));
+            chat.register_turn(empty);
+        })
+        .unwrap();
+    runtime.label_turn("c1", "t2", "first reply").unwrap();
+    let fork = runtime.fork_chat("c1", "x1").unwrap();
+    runtime.label_turn(&fork, "x1", "the other way").unwrap();
+    assert_eq!(
+        to_json(&runtime.tree_view("c1").unwrap()),
+        json!({
+            "turns": [
+                {"id": "t1", "parent": null, "role": "user", "participant": "User",
+                 "content": "Hello, there.", "label": null},
+                {"id": "t2", "parent": "t1", "role": "assistant", "participant": "Assistant",
+                 "content": "Hey.", "label": "first reply"},
+                {"id": "t3", "parent": "t2", "role": "user", "participant": "User",
+                 "content": "Tell me a story.", "label": null},
+                {"id": "x1", "parent": "t1", "role": "user", "participant": "User",
+                 "content": "Something else.", "label": null},
+                {"id": "t0", "parent": "x1", "role": null, "participant": null,
+                 "content": "", "label": null}
+            ],
+            "leaf": "t0"
+        })
+    );
+    assert_eq!(
+        to_json(&runtime.tree_view(&fork).unwrap()),
+        json!({
+            "turns": [
+                {"id": "t1", "parent": null, "role": "user", "participant": "User",
+                 "content": "Hello, there.", "label": null},
+                {"id": "x1", "parent": "t1", "role": "user", "participant": "User",
+                 "content": "Something else.", "label": "the other way"}
+            ],
+            "leaf": "x1"
+        })
+    );
+    assert!(matches!(
+        runtime.tree_view("nope"),
+        Err(Error::ChatNotLoaded)
     ));
 }
 

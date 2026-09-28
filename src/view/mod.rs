@@ -9,7 +9,10 @@ mod sampler;
 mod settings;
 mod transport;
 
-pub use chat::{ChatView, ContextUsage, MessageDeletion, MessageView, ModelView, TurnView};
+pub use chat::{
+    ChatView, ContextUsage, MessageDeletion, MessageView, ModelView, TreeTurnView, TreeView,
+    TurnView,
+};
 pub use connection::{ChatValue, ConnectionField, ConnectionFields, LibraryValue};
 pub use field::{Control, Group, LabeledOption, NamedOption, Number};
 pub use library::{

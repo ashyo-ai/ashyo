@@ -166,11 +166,13 @@ impl Message {
 }
 
 impl Turn {
-    /// An enabled turn with a fresh random (version 4) uuid, created now, holding `message` as
-    /// its active alternate.
+    /// An enabled, unlabeled turn with a fresh random (version 4) uuid, created now, holding
+    /// `message` as its active alternate, hanging from nothing until its chat registers it.
     pub fn new(message: Message) -> Turn {
         let mut turn = Turn {
             id: Uuid::new_v4().to_string(),
+            parent: None,
+            label: None,
             enabled: true,
             time_created: Timestamp::now(),
             time_modified: None,
@@ -178,6 +180,21 @@ impl Turn {
             alternates: Vec::new(),
         };
         turn.append_item(message);
+        turn
+    }
+
+    /// A copy of the turn with a fresh random (version 4) uuid, each of its messages copied with
+    /// one of its own; its label, parent, and everything else as they are.
+    pub(super) fn copied(&self) -> Turn {
+        let mut turn = self.clone();
+        turn.id = Uuid::new_v4().to_string();
+        for message in &mut turn.alternates {
+            let id = match message {
+                Message::Human(message) => &mut message.id,
+                Message::Model(message) => &mut message.id,
+            };
+            *id = Uuid::new_v4().to_string();
+        }
         turn
     }
 

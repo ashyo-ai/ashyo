@@ -281,6 +281,35 @@ fn a_single_user_message_is_followed_by_the_generation_prefix() {
     );
 }
 
+#[test]
+fn the_history_is_built_from_the_path_after_a_switch() {
+    let mut config = config();
+    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, Some(SYSTEM_PROMPT));
+    populate_standard_transcript(&mut chat);
+    let story = render(&chat, &config, false);
+    let (first_reply, tail) = (chat.path()[1].id.clone(), chat.path()[3].id.clone());
+    chat.switch_leaf(Some(&first_reply)).unwrap();
+    add_user_turn(&mut chat, "Tell me about the moon instead.");
+
+    let mut branch = self::chat(&mut config, ProviderKey::Koboldcpp, Some(SYSTEM_PROMPT));
+    add_user_turn(&mut branch, "Hello there. How are you today?");
+    add_model_turn(
+        &mut branch,
+        "I'm doing well, thank you! How can I help?  \n",
+    );
+    add_user_turn(&mut branch, "Tell me about the moon instead.");
+    let rendered = render(&chat, &config, false);
+    assert_eq!(rendered, render(&branch, &config, false));
+    assert!(!rendered.contains("café"), "{rendered}");
+
+    chat.switch_leaf(Some(&tail)).unwrap();
+    assert_eq!(
+        render(&chat, &config, false),
+        story,
+        "the old branch is kept"
+    );
+}
+
 /// A chat on the default instruct template with a story-string suffix and the context
 /// template's `rows`.
 fn rows_chat(config: &mut Config, rows: Value) -> Chat {

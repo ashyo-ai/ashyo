@@ -44,6 +44,12 @@ pub enum Error {
     InvalidTurnIndex,
     /// A chat was renamed to a name that is blank once its whitespace is collapsed.
     NameRequired,
+    /// A turn was labeled with a label that is empty once trimmed.
+    LabelRequired,
+    /// A turn was labeled with a label of `length` characters, past the 80 a label holds.
+    LabelTooLong { length: usize },
+    /// A turn was labeled with a label holding a control character.
+    LabelNotOneLine { label: String },
     /// A settings change failed against the config.
     Config(config::Error),
     /// The operation needs the chat's connection to have a provider.
@@ -99,6 +105,9 @@ impl Error {
             | Error::MessageNotFound
             | Error::InvalidTurnIndex
             | Error::NameRequired
+            | Error::LabelRequired
+            | Error::LabelTooLong { .. }
+            | Error::LabelNotOneLine { .. }
             | Error::NoProvider
             | Error::NoOverrides { .. }
             | Error::NoSelection { .. }
@@ -132,6 +141,14 @@ impl fmt::Display for Error {
             Error::MessageNotFound => write!(f, "Message not found."),
             Error::InvalidTurnIndex => write!(f, "Invalid turn index."),
             Error::NameRequired => write!(f, "Chat name is required."),
+            Error::LabelRequired => write!(f, "Label must not be empty."),
+            Error::LabelTooLong { length } => {
+                write!(f, "Label is {length} characters; at most 80 are allowed.")
+            }
+            Error::LabelNotOneLine { label } => write!(
+                f,
+                "Label {label:?} must be one line without control characters."
+            ),
             Error::Config(error) => error.fmt(f),
             Error::NoProvider => write!(f, "Choose a connection provider first."),
             Error::NoOverrides { kind } => write!(f, "A chat keeps no {kind} overrides."),

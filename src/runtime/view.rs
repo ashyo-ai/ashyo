@@ -3,17 +3,19 @@
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
 use crate::view::{
-    self, ChatList, ChatQuery, ChatSettings, ChatView, LibraryItem, TransportView, TurnView,
+    self, ChatList, ChatQuery, ChatSettings, ChatView, LibraryItem, TransportView, TreeView,
+    TurnView,
 };
 
 use super::{Error, Result, Runtime};
 
-/// The turn with `turn_id` of `chat` as a frontend shows it.
+/// The turn with `turn_id` of `chat`, on any branch, as a frontend shows it, at its index on its
+/// branch.
 pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
-    let index = (chat.turns.iter())
-        .position(|turn| turn.id == turn_id)
-        .ok_or(chat::Error::TurnNotFound)?;
-    Ok(TurnView::new(&chat.turns[index], index))
+    Ok(TurnView::new(
+        chat.find_turn(turn_id)?,
+        chat.turn_position(turn_id)?,
+    ))
 }
 
 impl Runtime {
@@ -29,6 +31,11 @@ impl Runtime {
     /// The turn with `turn_id` of the open chat with `chat_id` as a frontend shows it.
     pub fn turn_view(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
         Ok(self.with_chat(chat_id, |chat| view_turn(chat, turn_id))??)
+    }
+
+    /// The turn tree of the open chat with `id` as a frontend draws it.
+    pub fn tree_view(&self, id: &str) -> Result<TreeView> {
+        self.with_chat(id, |chat| TreeView::new(chat))
     }
 
     /// The settings of the open chat with `id` as a frontend edits them.

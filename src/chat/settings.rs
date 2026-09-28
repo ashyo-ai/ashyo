@@ -697,13 +697,13 @@ impl Chat {
         Ok(())
     }
 
-    /// Seed a chat without turns with the selected character's non-blank greetings: one turn
-    /// holding each, in order, as an alternate, the first active. Each is a human message with
-    /// the `assistant` role stamped with the character's name, its content with `{{user}}`
-    /// replaced by the persona's name, then `{{char}}` by the character's, then formatted as the
-    /// context template sets. The items' own values are read, not the chat's overrides.
+    /// Seed a chat without turns on any branch with the selected character's non-blank
+    /// greetings: one turn, the first and the leaf, holding each, in order, as an alternate, the
+    /// first active. Each is a human message with the `assistant` role stamped with the
+    /// character's name, its content with `{{user}}` replaced by the persona's name, then
+    /// `{{char}}` by the character's, then formatted as the context template sets. The items' own values are read, not the chat's overrides.
     fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
-        if self.item_count() != 0 {
+        if !self.turns.is_empty() {
             return Ok(());
         }
         let character = self.character(config)?;

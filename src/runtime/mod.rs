@@ -181,7 +181,7 @@ fn create_parent(path: &Path) -> Result<()> {
     }
 }
 
-/// The id of the turn of `chat` holding the message with `message_id`.
+/// The id of the turn of `chat`, on any branch, holding the message with `message_id`.
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     (chat.turns.iter())
         .find(|turn| turn.find_message(message_id).is_some())
@@ -497,6 +497,56 @@ impl Runtime {
             },
             |_| true,
         )
+    }
+
+    /// [`Chat::switch_leaf`] on the open chat with `chat_id`, putting the conversation on the
+    /// turn with `turn_id`, or with none on the chat itself, then save it. A generation
+    /// streaming into the chat is stopped first, once the turn is known; its reply stays on the
+    /// branch it was generated for.
+    pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {
+        let streaming = self.with_chat(chat_id, |chat| {
+            turn_id.map(|id| chat.find_turn(id)).transpose()?;
+            Ok::<_, chat::Error>(chat.streaming)
+        })??;
+        if streaming {
+            match self.stop_streaming(chat_id) {
+                Err(Error::NotStreaming) => {}
+                result => result?,
+            }
+        }
+        self.change_chat(chat_id, |chat| chat.switch_leaf(turn_id), |_| true)
+    }
+
+    /// [`Chat::label_turn`] on the open chat with `chat_id`, then save it. Returns the label as
+    /// the turn now holds it.
+    pub fn label_turn(&self, chat_id: &str, turn_id: &str, label: &str) -> Result<String> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.label_turn(turn_id, label)?;
+                Ok(label.trim().to_owned())
+            },
+            |_| true,
+        )
+    }
+
+    /// Copy the path of the open chat with `chat_id` down to the turn with `turn_id` into a new
+    /// chat, as [`Chat::fork`] does, which is registered as open and saved; the original is left
+    /// as it was. Refused while a generation streams into the chat. Returns the new chat's id.
+    pub fn fork_chat(&self, chat_id: &str, turn_id: &str) -> Result<String> {
+        let mut shared = self.lock();
+        let shared = &mut *shared;
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        let fork = Chat {
+            context_item_index: Some(Default::default()),
+            ..chat.fork(turn_id)?
+        };
+        let id = fork.id.clone();
+        let fork = shared.opening(fork);
+        let fork = shared.registered_chats.entry(id.clone()).insert_entry(fork);
+        catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, fork.into_mut())?;
+        info!("Forked chat {chat_id} at turn {turn_id} into chat {id}");
+        Ok(id)
     }
 
     /// [`Chat::edit_message`] on the open chat with `chat_id`, leaving it for the snapshot task

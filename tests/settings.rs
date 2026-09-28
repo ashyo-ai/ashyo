@@ -899,6 +899,8 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
     update(&mut chat, &mut config, patch).unwrap();
     assert_eq!(chat.item_count(), 1);
     let turn = chat.tail_turn().unwrap();
+    assert_eq!(turn.parent, None, "the first turn");
+    assert_eq!(chat.leaf(), Some(turn.id.as_str()), "and the leaf");
     assert!(turn.enabled);
     assert_eq!(turn.active_message, Some(0));
     assert_eq!(
@@ -963,6 +965,9 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
     assert_eq!(contents(chat.tail_turn().unwrap()), ["Hello."]);
+    chat.switch_leaf(None).unwrap();
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    assert_eq!(chat.turns.len(), 1, "a chat on its root still holds turns");
 
     let mut chat = Chat::new(None);
     let patch = SettingsPatch {

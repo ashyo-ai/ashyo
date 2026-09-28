@@ -1,6 +1,5 @@
-//! Ordered items with an optional active index: the turns of a chat and the alternates of a
-//! turn. Each operation keeps the active index on the same item where one survives. The chat
-//! keeps no active index, so it passes a scratch `None` that never changes.
+//! Ordered items with an optional active index: the alternates of a turn. Each operation keeps
+//! the active index on the same item where one survives.
 
 /// Insert `item` at `index`, shifting later items up. Panics if `index` exceeds the length.
 pub(super) fn insert<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize, item: T) {

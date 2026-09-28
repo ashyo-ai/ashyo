@@ -1325,6 +1325,33 @@ fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
 }
 
 #[test]
+fn switching_the_leaf_stops_the_generation_and_keeps_its_reply_on_its_branch() {
+    let runtime = Arc::new(runtime("switch-streaming"));
+    stage(&runtime);
+    let (port, _requests) = koboldcpp_holding(&["Partial reply."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Earlier.");
+    let earlier = tail_turn(&runtime, &id).id;
+    let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
+    until_delta(&events);
+    let sent = tail_turn(&runtime, &id).id;
+    runtime.switch_leaf(&id, Some(&earlier)).unwrap();
+    worker.join().unwrap();
+    let received: Vec<StreamEvent> = events.try_iter().collect();
+    let reply = turn_of(&received, received.len() - 1, "stopped");
+    assert_eq!(reply.index, 2, "at its place on its own branch");
+    let chat = chat(&runtime, &id);
+    assert_eq!(chat.find_turn(&reply.id).unwrap().parent, Some(sent));
+    assert_eq!(
+        chat.leaf(),
+        Some(earlier.as_str()),
+        "the leaf where it was switched"
+    );
+    assert_eq!(chat.item_count(), 1);
+    assert_idle(&runtime, &id);
+}
+
+#[test]
 fn stopping_before_any_text_discards_the_reply() {
     let runtime = Arc::new(runtime("stop-empty"));
     stage(&runtime);

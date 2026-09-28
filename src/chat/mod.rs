@@ -5,7 +5,8 @@
 //! A bundle lives at `<chats dir>/<chat id>/` and holds `meta.json` (the catalog summary,
 //! compact on one line), `state.json` (the chat's config selections, pretty-printed), and
 //! `messages.jsonl` (one compact line per turn). A directory without `meta.json` is not a chat.
-//! Every field is always written, nulls included. References to config items are by name. The
+//! Every field is always written, nulls included, but for a turn's `parent` and `label` and the
+//! state's `leaf`, written only when set. References to config items are by name. The
 //! bundle's `context/` directory is the context store, which [`crate::context::Store`] reads and
 //! writes.
 
@@ -40,7 +41,7 @@ pub use write::{messages_to_string, meta_to_string, state_to_string};
 pub struct Bundle {
     pub meta: Meta,
     pub state: State,
-    /// The transcript, one element per line of `messages.jsonl`.
+    /// Every turn on every branch, one element per line of `messages.jsonl`.
     pub turns: Vec<Turn>,
 }
 
@@ -73,13 +74,18 @@ pub struct Meta {
 /// value set.
 pub type Overrides = Map<String, Value>;
 
-/// `state.json`: the chat's config selections and their overrides.
+/// `state.json`: the chat's config selections and their overrides, and the turn the
+/// conversation is on.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct State {
     pub connection: Selection,
     pub samplers: Samplers,
     pub prompt: Prompt,
     pub participants: Participants,
+    /// The id of the turn the conversation is on, the end of the path the transcript shows; none
+    /// while the path is empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaf: Option<String>,
 }
 
 /// An optional selected item, by name, with overrides.
@@ -134,11 +140,17 @@ pub struct ParticipantSelection {
     pub overrides: Overrides,
 }
 
-/// A line of `messages.jsonl`: a position in the transcript holding one or more alternate
+/// A line of `messages.jsonl`: a node of the chat's turn tree holding one or more alternate
 /// messages (swipes), one of them active.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Turn {
     pub id: String,
+    /// The id of the turn it hangs from; none for a turn hanging from the chat itself.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// A name the user gave the turn: trimmed, non-empty, at most 80 characters, one line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub enabled: bool,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,

@@ -263,14 +263,14 @@ fn collect_context_row_candidates(
     Ok(())
 }
 
-/// Collect the active message of each enabled turn but `skipped_turn`, with its turn as its
-/// parent.
+/// Collect the active message of each enabled turn of the path but `skipped_turn`, with its
+/// turn as its parent.
 fn collect_chat_message_candidates(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
     skipped_turn: Option<&str>,
 ) {
-    for turn in &chat.turns {
+    for turn in chat.path() {
         if !turn.enabled || skipped_turn == Some(turn.id.as_str()) {
             continue;
         }

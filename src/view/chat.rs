@@ -1,7 +1,7 @@
 
 use serde::Serialize;
 
-use crate::chat::{Chat, Message, Role, Timestamp, Turn};
+use crate::chat::{Chat, Message, Role, Timestamp, Turn, collapse_extra_whitespace};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -16,7 +16,33 @@ pub struct ChatView {
     pub temporary: bool,
     /// Whether its connection's protocol continues a message.
     pub can_continue: bool,
+    /// The turns of its path, root first: the transcript.
     pub turns: Vec<TurnView>,
+}
+
+/// A chat's turn tree as a frontend draws it: every turn on every branch, and the leaf.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TreeView {
+    /// Every turn, in the chat's file order.
+    pub turns: Vec<TreeTurnView>,
+    /// The id of the turn the conversation is on; none while the path is empty.
+    pub leaf: Option<String>,
+}
+
+/// A turn as the tree shows it: where it hangs, who speaks its active message, and what it says
+/// on one line.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TreeTurnView {
+    pub id: String,
+    /// The id of the turn it hangs from; none for a turn hanging from the chat.
+    pub parent: Option<String>,
+    /// The active message's role; none for a turn without messages.
+    pub role: Option<Role>,
+    /// The active message's participant; none for a turn without messages.
+    pub participant: Option<String>,
+    /// The active message's content with every run of whitespace collapsed to one space.
+    pub content: String,
+    pub label: Option<String>,
 }
 
 /// How much of its context a chat's prompts use, as a frontend's meter reads it.
@@ -33,7 +59,7 @@ pub struct ContextUsage {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TurnView {
     pub id: String,
-    /// Its position among the chat's turns, from 0.
+    /// Its position on its branch, from 0: on the path, its index in the transcript.
     pub index: usize,
     pub enabled: bool,
     pub active_message: Option<usize>,
@@ -157,7 +183,7 @@ impl MessageView {
 }
 
 impl TurnView {
-    /// `turn`, at `index` among its chat's turns, as a frontend shows it.
+    /// `turn`, at `index` on its branch, as a frontend shows it.
     pub(crate) fn new(turn: &Turn, index: usize) -> TurnView {
         TurnView {
             id: turn.id.clone(),
@@ -183,11 +209,36 @@ impl ChatView {
                 .protocol(config)
                 .is_some_and(|protocol| protocol.continues_message()),
             turns: chat
-                .turns
-                .iter()
+                .path()
+                .into_iter()
                 .enumerate()
                 .map(|(index, turn)| TurnView::new(turn, index))
                 .collect(),
+        }
+    }
+}
+
+impl TreeView {
+    /// `chat`'s turn tree as a frontend draws it.
+    pub(crate) fn new(chat: &Chat) -> TreeView {
+        let turns = (chat.turns.iter())
+            .map(|turn| {
+                let message = turn.active();
+                TreeTurnView {
+                    id: turn.id.clone(),
+                    parent: turn.parent.clone(),
+                    role: message.map(Message::role),
+                    participant: message.map(|message| message.participant().to_owned()),
+                    content: message
+                        .map(|message| collapse_extra_whitespace(message.content()))
+                        .unwrap_or_default(),
+                    label: turn.label.clone(),
+                }
+            })
+            .collect();
+        TreeView {
+            turns,
+            leaf: chat.leaf().map(str::to_owned),
         }
     }
 }

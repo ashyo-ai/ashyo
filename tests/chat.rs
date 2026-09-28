@@ -81,6 +81,7 @@ fn state() -> State {
                 overrides: overrides(json!({"description": "Kind."})),
             },
         },
+        leaf: None,
     }
 }
 
@@ -123,6 +124,8 @@ fn generated(content: &str) -> Message {
 fn turn(enabled: bool, active_message: Option<usize>, alternates: Vec<Message>) -> Turn {
     Turn {
         id: "a38c453f-749b-4fdd-9b10-1fc566c03e11".to_owned(),
+        parent: None,
+        label: None,
         enabled,
         time_created: ts("2026-08-02T10:04:15.291899Z"),
         time_modified: Some(ts("2026-08-02T10:04:15.292679Z")),
@@ -386,6 +389,118 @@ fn files_have_the_exact_wire_text() {
     assert_eq!(parse_meta(META_TEXT).unwrap(), bundle.meta);
     assert_eq!(parse_state(STATE_TEXT).unwrap(), bundle.state);
     assert_eq!(parse_messages(MESSAGES_TEXT).unwrap(), bundle.turns);
+}
+
+/// `small_turns` as a tree: the second, labeled, hanging from the first and the leaf.
+fn tree_bundle() -> Bundle {
+    let mut turns = small_turns();
+    turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
+    turns[1].parent = Some(turns[0].id.clone());
+    turns[1].label = Some("Kept — ✓".to_owned());
+    Bundle {
+        meta: meta(),
+        state: State {
+            leaf: Some(turns[1].id.clone()),
+            ..state()
+        },
+        turns,
+    }
+}
+
+#[test]
+fn a_parent_a_label_and_the_leaf_are_written_only_when_set() {
+    let bundle = tree_bundle();
+    round_trip("tree", &bundle);
+    let messages = messages_to_string(&bundle.turns);
+    let lines: Vec<&str> = messages.lines().collect();
+    assert!(
+        lines[0].starts_with(
+            r#"{"kind":"turn","id":"a38c453f-749b-4fdd-9b10-1fc566c03e10","enabled":true,"#
+        ),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].starts_with(concat!(
+            r#"{"kind":"turn","id":"a38c453f-749b-4fdd-9b10-1fc566c03e11","#,
+            r#""parent":"a38c453f-749b-4fdd-9b10-1fc566c03e10","label":"Kept — ✓","enabled":false,"#
+        )),
+        "{}",
+        lines[1]
+    );
+    let state = state_to_string(&bundle.state);
+    assert!(
+        state.ends_with(concat!(
+            "  },\n",
+            r#"  "leaf": "a38c453f-749b-4fdd-9b10-1fc566c03e11""#,
+            "\n}"
+        )),
+        "{state}"
+    );
+    assert!(!STATE_TEXT.contains("leaf") && !MESSAGES_TEXT.contains("parent"));
+    assert!(!MESSAGES_TEXT.contains("label"));
+    assert_eq!(parse_state(&state).unwrap(), bundle.state);
+    assert_eq!(parse_messages(&messages).unwrap(), bundle.turns);
+}
+
+#[test]
+fn a_parent_must_name_a_turn_of_the_file_and_never_lead_back_to_its_turn() {
+    for (parent, line) in [
+        (json!("zz"), 1),
+        (json!(null), 1),
+        (json!(5), 1),
+        (json!("a38c453f-749b-4fdd-9b10-1fc566c03e11"), 1),
+    ] {
+        let (error, path) = messages_error(|values| {
+            values[0]["id"] = json!("a38c453f-749b-4fdd-9b10-1fc566c03e10");
+            values[line]["parent"] = parent.clone();
+        });
+        assert!(matches!(error, Error::InvalidValue { .. }), "{parent}");
+        assert_eq!(path, format!("messages[{line}].parent"), "{parent}");
+    }
+    let (error, path) = messages_error(|values| {
+        values[0]["id"] = json!("a38c453f-749b-4fdd-9b10-1fc566c03e10");
+        values[0]["parent"] = json!("a38c453f-749b-4fdd-9b10-1fc566c03e11");
+        values[1]["parent"] = json!("a38c453f-749b-4fdd-9b10-1fc566c03e10");
+    });
+    assert!(matches!(error, Error::InvalidValue { .. }));
+    assert_eq!(path, "messages[0].parent", "a cycle");
+}
+
+#[test]
+fn a_written_label_must_be_one_a_turn_can_hold() {
+    for label in [
+        json!(""),
+        json!(" padded"),
+        json!("two\nlines"),
+        json!("é".repeat(81)),
+        json!(null),
+    ] {
+        let (error, path) = messages_error(|values| {
+            values[1]["label"] = label.clone();
+        });
+        assert!(matches!(error, Error::InvalidValue { .. }), "{label}");
+        assert_eq!(path, "messages[1].label", "{label}");
+    }
+    let mut values = messages_values();
+    values[1]["label"] = json!("é".repeat(80));
+    assert!(parse_messages(&messages_text(&values)).is_ok());
+}
+
+#[test]
+fn the_leaf_must_name_a_turn_of_the_chat() {
+    let mut state = state_value();
+    state["leaf"] = json!(null);
+    let error = parse_state(&state.to_string()).unwrap_err();
+    assert_eq!(error.path(), Some("state.leaf"));
+
+    let dir = scratch("stray-leaf");
+    let mut bundle = tree_bundle();
+    bundle.state.leaf = Some("zz".to_owned());
+    bundle.write(&dir).unwrap();
+    let error = Bundle::read(&dir).unwrap_err();
+    assert!(matches!(error, Error::InvalidValue { .. }));
+    assert_eq!(error.path(), Some("state.leaf"));
 }
 
 #[test]

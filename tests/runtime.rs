@@ -88,6 +88,7 @@ fn bundle(id: &str, name: Option<&str>) -> Bundle {
                 persona: participant("Ada"),
                 character: participant("Aria"),
             },
+            leaf: None,
         },
         turns: Vec::new(),
     }
@@ -300,6 +301,8 @@ fn message(id: &str) -> Message {
 fn turn(id: &str, messages: &[&str]) -> Turn {
     Turn {
         id: id.to_owned(),
+        parent: None,
+        label: None,
         enabled: true,
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
@@ -503,6 +506,136 @@ fn operations_that_save_write_the_chat() {
     let error = runtime.rename_chat("zz", "Tea").unwrap_err();
     assert!(matches!(error, Error::ChatNotLoaded));
     assert_eq!(error.to_string(), "Chat not loaded.");
+}
+
+/// An open chat holding the turns a → b → c, the leaf c, each turn one message `<id>1`.
+fn chat_of_three(runtime: &Runtime) -> String {
+    let id = runtime.create_chat(None);
+    runtime
+        .with_chat(&id, |chat| {
+            for turn_id in ["a", "b", "c"] {
+                chat.register_turn(turn(turn_id, &[&format!("{turn_id}1")]));
+            }
+        })
+        .unwrap();
+    id
+}
+
+fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<String> {
+    let view = runtime.chat_view(id).unwrap();
+    view.turns.into_iter().map(|turn| turn.id).collect()
+}
+
+#[test]
+fn switching_the_leaf_saves_only_where_the_conversation_is() {
+    let paths = scratch("switch-leaf");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = chat_of_three(&runtime);
+    let modified = runtime.open_chat(&id).unwrap().time_modified;
+    runtime.switch_leaf(&id, Some("a")).unwrap();
+    assert_eq!(transcript_ids(&runtime, &id), ["a"]);
+    let bundle = saved(&paths, &id);
+    assert_eq!(bundle.state.leaf.as_deref(), Some("a"));
+    assert_eq!(bundle.turns.len(), 3, "the branch left is kept");
+    assert_eq!(bundle.meta.time_modified, modified, "nothing but the leaf");
+    let entry = &runtime.catalog()[&id];
+    assert_eq!(entry.meta.turn_count, 1, "the catalog counts the path");
+    assert_eq!(entry.meta.last_message_excerpt, "a1 says hi");
+
+    runtime.switch_leaf(&id, None).unwrap();
+    assert!(transcript_ids(&runtime, &id).is_empty());
+    assert_eq!(saved(&paths, &id).state.leaf, None);
+    assert_eq!(runtime.catalog()[&id].meta.turn_count, 0);
+    assert_eq!(runtime.catalog()[&id].meta.last_message_excerpt, "");
+
+    runtime.switch_leaf(&id, Some("c")).unwrap();
+    assert_eq!(transcript_ids(&runtime, &id), ["a", "b", "c"]);
+    let entry = &runtime.catalog()[&id];
+    assert_eq!(entry.meta.turn_count, 3);
+    assert_eq!(entry.meta.last_message_excerpt, "c1 says hi");
+
+    let error = runtime.switch_leaf(&id, Some("zz")).unwrap_err();
+    assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
+    assert!(matches!(
+        runtime.switch_leaf("zz", None),
+        Err(Error::ChatNotLoaded)
+    ));
+}
+
+#[test]
+fn a_turn_registered_after_a_switch_starts_a_branch_the_transcript_shows() {
+    let runtime = Runtime::prepare(scratch("switch-branch")).unwrap();
+    let id = chat_of_three(&runtime);
+    runtime.switch_leaf(&id, Some("b")).unwrap();
+    runtime
+        .with_chat(&id, |chat| chat.register_turn(turn("x", &["x1"])))
+        .unwrap();
+    assert_eq!(transcript_ids(&runtime, &id), ["a", "b", "x"]);
+    let view = runtime.turn_view(&id, "x").unwrap();
+    assert_eq!(view.index, 2);
+    assert_eq!(
+        runtime.turn_view(&id, "c").unwrap().index,
+        2,
+        "on its own branch"
+    );
+    runtime.unregister_turn(&id, "b").unwrap();
+    assert_eq!(transcript_ids(&runtime, &id), ["a", "x"]);
+    let chat = runtime.open_chat(&id).unwrap();
+    assert_eq!(chat.turns.len(), 4, "b stays for the branch through c");
+    assert_eq!(chat.find_turn("c").unwrap().parent.as_deref(), Some("b"));
+}
+
+#[test]
+fn labeling_a_turn_saves_it() {
+    let paths = scratch("label-turn");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = chat_of_three(&runtime);
+    assert_eq!(runtime.label_turn(&id, "b", "  start ").unwrap(), "start");
+    assert_eq!(saved(&paths, &id).turns[1].label.as_deref(), Some("start"));
+    let error = runtime.label_turn(&id, "b", " ").unwrap_err();
+    assert_eq!(error.to_string(), "Label must not be empty.");
+    assert_eq!(saved(&paths, &id).turns[1].label.as_deref(), Some("start"));
+}
+
+#[test]
+fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
+    let paths = scratch("fork");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = chat_of_three(&runtime);
+    runtime.rename_chat(&id, "Tea").unwrap();
+    runtime.label_turn(&id, "a", "opening").unwrap();
+    let before = saved(&paths, &id);
+
+    let fork = runtime.fork_chat(&id, "b").unwrap();
+    assert_ne!(fork, id);
+    assert_eq!(transcript_ids(&runtime, &fork), ["a", "b"]);
+    let bundle = saved(&paths, &fork);
+    assert_eq!(bundle.state.leaf.as_deref(), Some("b"));
+    assert_eq!(bundle.turns.len(), 2);
+    assert_eq!(bundle.turns[0].label.as_deref(), Some("opening"));
+    assert_eq!(bundle.meta.name.as_deref(), Some("Tea"));
+    let entry = &runtime.catalog()[&fork];
+    assert_eq!(entry.meta.turn_count, 2);
+    assert_eq!(entry.meta.last_message_excerpt, "b1 says hi");
+    assert_eq!(saved(&paths, &id), before, "the original is left as it was");
+    assert_eq!(transcript_ids(&runtime, &id), ["a", "b", "c"]);
+
+    runtime
+        .with_chat(&id, |chat| chat.streaming = true)
+        .unwrap();
+    let error = runtime.fork_chat(&id, "b").unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Chat(chat::Error::StreamingInProgress)
+    ));
+    runtime
+        .with_chat(&id, |chat| chat.streaming = false)
+        .unwrap();
+    assert!(matches!(
+        runtime.fork_chat(&id, "zz"),
+        Err(Error::Chat(chat::Error::TurnNotFound))
+    ));
+    assert_eq!(runtime.catalog().len(), 2, "a refused fork makes no chat");
 }
 
 #[test]
