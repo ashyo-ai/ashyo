@@ -2,7 +2,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use ashyo::chat::Role;
-use ashyo::runtime::Runtime;
+use ashyo::runtime::{Direction, Runtime};
 use ashyo::view::{ChatView, MessageView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
@@ -117,13 +117,6 @@ impl Chat {
             .find(|message| message.id == id)
     }
 
-    /// The id of the turn showing the message with `id`.
-    pub fn turn_of(&self, id: &str) -> Option<String> {
-        (self.turns().iter())
-            .find(|turn| turn.message.as_ref().is_some_and(|m| m.id == id))
-            .map(|turn| turn.id.clone())
-    }
-
     /// Add a continue's delta to the active message of the turn with `turn_id`: its text and
     /// reasoning, and its durations so far.
     pub fn append_delta(
@@ -186,17 +179,17 @@ impl Chat {
 
     /// Swipe the footer's turn: to the previous alternate, or the next, generating a new one past
     /// the last.
-    fn swipe(&self, right: bool) -> Command {
+    fn swipe(&self, direction: Direction) -> Command {
         let Some(turn) = self.swipeable() else {
             return Command::None;
         };
         let last = turn
             .active_message
             .is_some_and(|active| active + 1 == turn.message_count);
-        if right && last {
+        if direction == Direction::Right && last {
             self.generate(Generate::Swipe(turn.id.clone()))
         } else {
-            Command::Do(Action::CycleTurn(turn.id.clone(), right))
+            Command::Do(Action::CycleTurn(turn.id.clone(), direction))
         }
     }
 
@@ -245,8 +238,11 @@ impl Chat {
                 }
                 self.generate(Generate::Send(self.composer.text().to_owned()))
             }
-            KeyCode::Left | KeyCode::Right if self.composer.text().is_empty() && !live => {
-                self.swipe(key.code == KeyCode::Right)
+            KeyCode::Left if self.composer.text().is_empty() && !live => {
+                self.swipe(Direction::Left)
+            }
+            KeyCode::Right if self.composer.text().is_empty() && !live => {
+                self.swipe(Direction::Right)
             }
             _ => {
                 self.composer.handle_key(key);
@@ -285,8 +281,8 @@ impl Chat {
             }
             _ if live => {}
             KeyCode::Char('v') => self.selection = Some(BTreeSet::new()),
-            KeyCode::Left | KeyCode::Char('h') => return self.swipe(false),
-            KeyCode::Right | KeyCode::Char('l') => return self.swipe(true),
+            KeyCode::Left | KeyCode::Char('h') => return self.swipe(Direction::Left),
+            KeyCode::Right | KeyCode::Char('l') => return self.swipe(Direction::Right),
             _ => return self.turn_key(key),
         }
         Command::None

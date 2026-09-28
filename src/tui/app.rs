@@ -8,9 +8,9 @@ use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use ashyo::chat::{Message, SettingsPatch};
+use ashyo::chat::SettingsPatch;
 use ashyo::config::{Kind, Protocol, ProviderKey};
-use ashyo::runtime::{Runtime, StreamEvent};
+use ashyo::runtime::{Direction, Runtime, StreamEvent};
 use ashyo::view::TurnView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use log::error;
@@ -179,7 +179,7 @@ pub enum Action {
     DeleteMessage(String),
     DeleteTurns(Vec<String>),
     MoveTurn(String, usize),
-    CycleTurn(String, bool),
+    CycleTurn(String, Direction),
     Itemization(String),
     OpenSettings,
     Set(Target, Value),
@@ -442,29 +442,16 @@ impl App {
                 self.put(turn);
             }
             Action::EditReasoning(message, reasoning) => {
-                let id = self.chat_id()?;
-                let turn = self.chat().and_then(|chat| chat.turn_of(&message));
-                runtime
-                    .with_chat(&id, |chat| {
-                        chat.change_message(&message, |message| {
-                            if let Message::Model(message) = message {
-                                message.edit_reasoning(reasoning);
-                            }
-                        })
-                    })
-                    .map_err(error)?
+                let turn = runtime
+                    .edit_reasoning(&self.chat_id()?, &message, &reasoning)
                     .map_err(error)?;
-                if let Some(turn) = turn {
-                    self.put(runtime.turn_view(&id, &turn).map_err(error)?);
-                }
+                self.put(turn);
             }
             Action::ToggleTurn(turn) => {
-                let id = self.chat_id()?;
-                runtime
-                    .with_chat(&id, |chat| chat.toggle_turn(&turn))
-                    .map_err(error)?
+                let turn = runtime
+                    .toggle_turn(&self.chat_id()?, &turn)
                     .map_err(error)?;
-                self.put(runtime.turn_view(&id, &turn).map_err(error)?);
+                self.put(turn);
             }
             Action::DeleteTurn(turn) => {
                 let turn = runtime
@@ -506,20 +493,11 @@ impl App {
                     chat.put(turn);
                 }
             }
-            Action::CycleTurn(turn, right) => {
-                let id = self.chat_id()?;
-                runtime
-                    .with_chat(&id, |chat| {
-                        chat.check_streamable()?;
-                        if right {
-                            chat.cycle_turn_right(&turn)
-                        } else {
-                            chat.cycle_turn_left(&turn)
-                        }
-                    })
-                    .map_err(error)?
+            Action::CycleTurn(turn, direction) => {
+                let turn = runtime
+                    .swipe_turn(&self.chat_id()?, &turn, direction)
                     .map_err(error)?;
-                self.put(runtime.turn_view(&id, &turn).map_err(error)?);
+                self.put(turn);
             }
             Action::Itemization(message) => {
                 let itemization = runtime

@@ -71,6 +71,8 @@ pub enum Error {
     ContinueNotModel,
     /// The message to continue holds only whitespace.
     NothingToContinue,
+    /// Only a model message has reasoning to edit.
+    ReasoningNotModel,
 }
 
 impl From<config::Error> for Error {
@@ -108,7 +110,8 @@ impl Error {
             | Error::ContinueNeedsTextCompletions
             | Error::ContinueNotNewest
             | Error::ContinueNotModel
-            | Error::NothingToContinue => None,
+            | Error::NothingToContinue
+            | Error::ReasoningNotModel => None,
         }
     }
 }
@@ -162,6 +165,7 @@ impl fmt::Display for Error {
             Error::ContinueNotNewest => write!(f, "Only the newest message can be continued."),
             Error::ContinueNotModel => write!(f, "Only a model message can be continued."),
             Error::NothingToContinue => write!(f, "There is nothing to continue."),
+            Error::ReasoningNotModel => write!(f, "Only a model message has reasoning."),
         }
     }
 }

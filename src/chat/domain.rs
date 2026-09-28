@@ -329,6 +329,20 @@ impl Chat {
         self.change_message(id, |message| message.edit(content))
     }
 
+    /// Replace the reasoning of the model message with `id` with `reasoning`, then mark it, its
+    /// turn, and the chat modified. A human message has no reasoning: it refuses, changing
+    /// nothing.
+    pub fn edit_reasoning(&mut self, id: &str, reasoning: String) -> Result<()> {
+        if !matches!(self.find_message(id)?, Message::Model(_)) {
+            return Err(Error::ReasoningNotModel);
+        }
+        self.change_message(id, |message| {
+            if let Message::Model(message) = message {
+                message.edit_reasoning(reasoning);
+            }
+        })
+    }
+
     /// Delete the message with `id`, forgetting its prompt snapshot. Deleting a turn's only
     /// alternate unregisters the turn.
     /// Returns whether the turn was unregistered.

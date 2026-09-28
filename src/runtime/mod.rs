@@ -52,6 +52,15 @@ use view::view_turn;
 /// How long the main loop sleeps after each pass over the tasks.
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The way a swipe moves through a turn's alternates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    /// To the previous alternate, wrapping from the first to the last.
+    Left,
+    /// To the next alternate, wrapping from the last to the first.
+    Right,
+}
+
 /// Where the runtime keeps its files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
@@ -153,6 +162,14 @@ fn create_parent(path: &Path) -> Result<()> {
         Some(dir) => create_dir(dir),
         None => Ok(()),
     }
+}
+
+/// The id of the turn of `chat` holding the message with `message_id`.
+fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
+    (chat.turns.iter())
+        .find(|turn| turn.find_message(message_id).is_some())
+        .map(|turn| turn.id.clone())
+        .ok_or(chat::Error::MessageNotFound)
 }
 
 /// Clears the running flag when dropped, so a loop that exits by any path, a panic included,
@@ -453,11 +470,61 @@ impl Runtime {
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.edit_message(&config, message_id, content)?;
-        let turn = (chat.turns.iter())
-            .find(|turn| turn.find_message(message_id).is_some())
-            .map(|turn| turn.id.clone())
-            .ok_or(chat::Error::MessageNotFound)?;
-        Ok(view_turn(chat, &turn)?)
+        Ok(view_turn(chat, &message_turn(chat, message_id)?)?)
+    }
+
+    /// [`Chat::edit_reasoning`] on the open chat with `chat_id`, leaving it for the snapshot task
+    /// to save. Returns the message's turn.
+    pub fn edit_reasoning(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        reasoning: &str,
+    ) -> Result<TurnView> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.edit_reasoning(message_id, reasoning.to_owned())?;
+                view_turn(chat, &message_turn(chat, message_id)?)
+            },
+            |_| false,
+        )
+    }
+
+    /// [`Chat::toggle_turn`] on the open chat with `chat_id`, leaving it for the snapshot task to
+    /// save. Returns the turn.
+    pub fn toggle_turn(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.toggle_turn(turn_id)?;
+                view_turn(chat, turn_id)
+            },
+            |_| false,
+        )
+    }
+
+    /// Make the alternate of the turn with `turn_id` that lies in `direction` active, in the open
+    /// chat with `chat_id`, leaving it for the snapshot task to save. Refuses while a generation
+    /// streams into the chat. Returns the turn.
+    pub fn swipe_turn(
+        &self,
+        chat_id: &str,
+        turn_id: &str,
+        direction: Direction,
+    ) -> Result<TurnView> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.check_streamable()?;
+                match direction {
+                    Direction::Left => chat.cycle_turn_left(turn_id)?,
+                    Direction::Right => chat.cycle_turn_right(turn_id)?,
+                }
+                view_turn(chat, turn_id)
+            },
+            |_| false,
+        )
     }
 
     /// [`Chat::delete_message`] on the open chat with `chat_id`, then save it. Returns the
@@ -466,10 +533,7 @@ impl Runtime {
         self.change_chat(
             chat_id,
             |chat| {
-                let turn = (chat.turns.iter())
-                    .find(|turn| turn.find_message(message_id).is_some())
-                    .map(|turn| turn.id.clone())
-                    .ok_or(chat::Error::MessageNotFound)?;
+                let turn = message_turn(chat, message_id)?;
                 let deleted = chat.delete_message(message_id)?;
                 let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;
                 Ok(MessageDeletion {

@@ -12,7 +12,7 @@ use ashyo::chat::{
 use ashyo::config::{Config, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
-use ashyo::runtime::{Error, Paths, Runtime};
+use ashyo::runtime::{Direction, Error, Paths, Runtime};
 use serde_json::{Map, Value};
 
 #[path = "support/log.rs"]
@@ -480,6 +480,109 @@ fn editing_a_message_formats_it_with_the_configs_context_template_without_saving
         runtime.edit_message("zz", "a1", "x"),
         Err(Error::ChatNotLoaded)
     ));
+}
+
+#[test]
+fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving() {
+    let paths = scratch("turn-operations");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_chat(None);
+    runtime
+        .with_chat(&id, |chat| {
+            chat.register_turn(turn("a", &["a1", "a2", "a3"]));
+            let mut model = ModelMessage::new(chat);
+            model.id = "b1".to_owned();
+            model.reasoning = "Hmm.".to_owned();
+            chat.register_turn(Turn::new(Message::Model(model)));
+        })
+        .unwrap();
+    runtime.rename_chat(&id, "Tea").unwrap();
+    let saved_before = saved(&paths, &id);
+    let active = |runtime: &Runtime| runtime.open_chat(&id).unwrap().turns[0].active_message;
+
+    let left = runtime.swipe_turn(&id, "a", Direction::Left).unwrap();
+    assert_eq!(left, runtime.turn_view(&id, "a").unwrap());
+    assert_eq!((left.active_message, active(&runtime)), (Some(2), Some(2)));
+    let right = runtime.swipe_turn(&id, "a", Direction::Right).unwrap();
+    assert_eq!(right, runtime.turn_view(&id, "a").unwrap());
+    assert_eq!(right.message.unwrap().id, "a1");
+
+    let toggled = runtime.toggle_turn(&id, "a").unwrap();
+    assert_eq!(toggled, runtime.turn_view(&id, "a").unwrap());
+    assert!(!toggled.enabled);
+    assert!(runtime.toggle_turn(&id, "a").unwrap().enabled);
+
+    let edited = runtime
+        .edit_reasoning(&id, "b1", "Thought it through.")
+        .unwrap();
+    assert_eq!(edited.id, runtime.open_chat(&id).unwrap().turns[1].id);
+    assert_eq!(edited, runtime.turn_view(&id, &edited.id).unwrap());
+    let model = edited.message.unwrap().model.unwrap();
+    assert_eq!(model.reasoning, "Thought it through.");
+
+    assert_eq!(saved(&paths, &id), saved_before);
+    let chat = runtime.open_chat(&id).unwrap();
+    assert!(
+        chat.time_modified > chat.time_saved,
+        "left for the snapshot task"
+    );
+
+    for error in [
+        runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err(),
+        runtime.toggle_turn(&id, "zz").unwrap_err(),
+    ] {
+        assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
+    }
+    assert!(matches!(
+        runtime.edit_reasoning(&id, "zz", "x"),
+        Err(Error::Chat(chat::Error::MessageNotFound))
+    ));
+    assert!(matches!(
+        runtime.swipe_turn("zz", "a", Direction::Right),
+        Err(Error::ChatNotLoaded)
+    ));
+}
+
+#[test]
+fn swiping_refuses_while_the_chat_streams() {
+    let runtime = Runtime::prepare(scratch("swipe-streaming")).unwrap();
+    let id = runtime.create_chat(None);
+    runtime
+        .with_chat(&id, |chat| {
+            chat.register_turn(turn("a", &["a1", "a2"]));
+            chat.streaming = true;
+        })
+        .unwrap();
+    let before = runtime.open_chat(&id).unwrap();
+    let error = runtime.swipe_turn(&id, "a", Direction::Right).unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Chat(chat::Error::StreamingInProgress)
+    ));
+    assert_eq!(error.to_string(), "Streaming in progress.");
+    assert_eq!(runtime.open_chat(&id).unwrap(), before);
+}
+
+#[test]
+fn editing_the_reasoning_of_a_human_message_refuses_and_changes_nothing() {
+    let runtime = Runtime::prepare(scratch("reasoning-human")).unwrap();
+    let id = runtime.create_chat(None);
+    runtime
+        .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
+        .unwrap();
+    let before = runtime.open_chat(&id).unwrap();
+    let error = runtime.edit_reasoning(&id, "a1", "Why.").unwrap_err();
+    assert!(matches!(error, Error::Chat(chat::Error::ReasoningNotModel)));
+    assert_eq!(error.to_string(), "Only a model message has reasoning.");
+    let after = runtime.open_chat(&id).unwrap();
+    assert_eq!(after.time_modified, before.time_modified);
+    assert_eq!(after.turns[0].time_modified, before.turns[0].time_modified);
+    let modified = |chat: &Chat| match &chat.turns[0].alternates[0] {
+        Message::Human(message) => message.time_modified,
+        Message::Model(_) => panic!("a human message"),
+    };
+    assert_eq!(modified(&after), modified(&before));
+    assert_eq!(after, before);
 }
 
 #[test]

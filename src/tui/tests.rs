@@ -334,6 +334,8 @@ fn transcript_shows_turns_and_swipes_through_alternates() {
     press(&mut app, &[KeyCode::Right]);
     assert_shows(&app, "  Hello.");
     assert_shows(&app, "‹ 2/2 ›");
+    let swiped = &app.chat().unwrap().view.turns[0];
+    assert_eq!(swiped, &app.runtime.turn_view(&id, &swiped.id).unwrap());
     press(&mut app, &[KeyCode::Right]);
     assert_eq!(error(&app), Some("Choose a connection provider first."));
     press(&mut app, &[KeyCode::Left]);
@@ -378,6 +380,9 @@ fn transcript_edits_toggles_moves_and_deletes_turns() {
     assert_shows(&app, "*");
     press(&mut app, &[KeyCode::Char('t')]);
     assert_shows(&app, "· Disabled");
+    let toggled = &app.chat().unwrap().view.turns[0];
+    assert!(!toggled.enabled);
+    assert_eq!(toggled, &app.runtime.turn_view(&id, &toggled.id).unwrap());
     press(&mut app, &[KeyCode::Char('t')]);
     assert_hides(&app, "· Disabled");
     press(&mut app, &[KeyCode::Char('J')]);
@@ -568,7 +573,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
 }
 
 #[test]
-fn editing_reasoning_patches_the_turn_from_its_read_back() {
+fn editing_reasoning_patches_the_turn_from_the_operations_return() {
     let (mut app, _events) = app("edit-reasoning");
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "Answer.", "Hmm.");
