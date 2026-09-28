@@ -63,3 +63,32 @@ pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> u
     }
     cursor.clamp(offset, (offset + visible - 1).min(total - 1))
 }
+
+pub fn nearest_row(
+    index: usize,
+    direction: isize,
+    total: usize,
+    selectable: impl Fn(usize) -> bool,
+) -> usize {
+    if total == 0 {
+        return 0;
+    }
+    let index = index.min(total - 1);
+    if selectable(index) {
+        return index;
+    }
+    let step: isize = if direction < 0 { -1 } else { 1 };
+    let walk = |from: usize, step: isize| {
+        let mut at = from.checked_add_signed(step);
+        while let Some(i) = at.filter(|&i| i < total) {
+            if selectable(i) {
+                return Some(i);
+            }
+            at = i.checked_add_signed(step);
+        }
+        None
+    };
+    walk(index, step)
+        .or_else(|| walk(index, -step))
+        .unwrap_or(index)
+}

@@ -107,6 +107,8 @@ pub struct Chat {
     pub selection: Option<BTreeSet<String>>,
     pub notes: Vec<Note>,
     pub status: Status,
+    /// The generation streaming into the chat.
+    pub live: Option<Live>,
 }
 
 /// Whether `text` holds nothing but whitespace.
@@ -142,6 +144,7 @@ impl Chat {
             selection: None,
             notes: Vec::new(),
             status: Status::default(),
+            live: None,
         };
         chat.refresh(runtime)?;
         Ok(chat)
@@ -319,9 +322,11 @@ impl Chat {
         Command::None
     }
 
-    /// A key the composer answers for the chat: Enter sends its `text`, ignored while `live`, and
-    /// Left and Right on an empty composer swipe. None for any other key, which edits.
-    pub fn composer_key(&self, key: KeyEvent, text: &str, live: bool) -> Option<Command> {
+    /// A key the composer answers for the chat: Enter sends its `text`, ignored while a
+    /// generation streams into the chat, and Left and Right on an empty composer swipe. None for
+    /// any other key, which edits.
+    pub fn composer_key(&self, key: KeyEvent, text: &str) -> Option<Command> {
+        let live = self.live.is_some();
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => Some(if live {
                 Command::None
@@ -339,7 +344,8 @@ impl Chat {
     }
 
     /// A key with the transcript focused.
-    pub fn transcript_key(&mut self, key: KeyEvent, live: bool) -> Command {
+    pub fn transcript_key(&mut self, key: KeyEvent) -> Command {
+        let live = self.live.is_some();
         let count = self.turns().len();
         match key.code {
             KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
@@ -359,13 +365,8 @@ impl Chat {
             KeyCode::Char('s') => return Command::Do(Action::OpenSettings),
             KeyCode::Char('q') => return Command::Do(Action::CloseChat),
             KeyCode::Char('n') if !self.view.temporary => {
-                let name = self.view.name.clone();
-                let submit = Submit::RenameChat(self.id.clone());
-                return Command::Modal(Modal::prompt(
-                    "Rename chat",
-                    name.unwrap_or_default(),
-                    submit,
-                ));
+                let name = self.view.name.clone().unwrap_or_default();
+                return Command::Modal(Modal::prompt("Rename chat", name, Submit::RenameChat));
             }
             _ if live => {}
             KeyCode::Char('v') => self.selection = Some(BTreeSet::new()),
@@ -455,7 +456,8 @@ impl Chat {
     /// The transcript's rows at `width` columns: the cards, one blank row between, a live send's
     /// card after them, and each note after the turn it followed; the selected turn's rows marked,
     /// its header reversed while `focused`.
-    pub fn rows(&self, live: Option<&Live>, width: usize, focused: bool) -> Rows {
+    pub fn rows(&self, width: usize, focused: bool) -> Rows {
+        let live = self.live.as_ref();
         let mut rows = Rows::default();
         let mut number = 0;
         let notes = |rows: &mut Rows, after: usize| {

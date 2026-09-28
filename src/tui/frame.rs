@@ -178,7 +178,7 @@ impl App {
         let prompt = self.quit_prompt.map(|_| (2, self.prompt_lines().len()));
         Layout::new(
             self.size.1,
-            self.live.is_some(),
+            self.live().is_some(),
             prompt,
             self.composer_text_rows(),
             dock,
@@ -262,23 +262,17 @@ impl App {
         frame.render_widget(Paragraph::new(lines), rect);
     }
 
-    /// The transcript's rows, or the chat list while no chat is open.
+    /// The shown chat's transcript; nothing while no chat is shown.
     fn render_transcript(&mut self, frame: &mut Frame) {
         let (w, _) = self.size;
         let visible = usize::from(self.layout.transcript);
         let region = Rect::new(0, 0, w, self.layout.transcript);
         let Some(chat) = &self.chat else {
-            self.home.render(
-                frame,
-                Rect {
-                    width: w - 1,
-                    ..region
-                },
-            );
+            self.transcript.rows = Default::default();
             return;
         };
         let focused = self.focus == Focus::Transcript;
-        let rows = chat.rows(self.live.as_ref(), self.text_width(), focused);
+        let rows = chat.rows(self.text_width(), focused);
         let total = rows.rows.len();
         let last = total.saturating_sub(visible);
         let text = self.text_width() as u16;
@@ -344,7 +338,7 @@ impl App {
     }
 
     fn render_activity(&self, frame: &mut Frame) {
-        let Some(live) = &self.live else {
+        let Some(live) = self.live() else {
             return;
         };
         let elapsed = self.now().saturating_duration_since(live.started);
@@ -473,24 +467,23 @@ impl App {
         let visible = usize::from(self.layout.dock);
         let text = usize::from(w.saturating_sub(4));
         let gap = 2;
-        let names = dock.rows.iter().map(|command| width(&command.name[1..]));
+        let names = dock.rows.iter().map(|row| width(row.label));
         let name_width = names.max().unwrap_or(0).min(text.max(1));
         let description_width = text.saturating_sub(name_width + gap);
         let buffer = frame.buffer_mut();
-        for (i, command) in dock.rows.iter().enumerate().skip(dock.offset).take(visible) {
+        for (i, row) in dock.rows.iter().enumerate().skip(dock.offset).take(visible) {
             let y = top + (i - dock.offset) as u16;
             let chosen = i == dock.cursor;
-            let name = truncate(&command.name[1..], name_width);
+            let name = truncate(row.label, name_width);
             let mut spans = vec![Span::raw(format!("{name:<name_width$}"))];
-            if description_width >= 12 {
-                let description = truncate(command.description, description_width);
+            if !row.description.is_empty() && description_width >= 12 {
+                let description = truncate(row.description, description_width);
                 let style = if chosen { Style::new() } else { fg(P.muted) };
                 spans.push(Span::raw(" ".repeat(gap)));
                 spans.push(Span::styled(description, style));
             }
             if chosen {
-                let row = Rect::new(0, y, w - 1, 1);
-                buffer.set_style(row, band());
+                buffer.set_style(Rect::new(0, y, w - 1, 1), band());
                 put(buffer, 0, y, &Line::styled("❯ ", bold(P.accent)), 2);
             }
             put(buffer, 2, y, &Line::from(spans), text as u16);
@@ -568,6 +561,10 @@ impl App {
             Surface::Itemization(itemization) => {
                 itemization.render(frame, inner);
                 "prompt itemization — esc: close"
+            }
+            Surface::Picker(picker) => {
+                picker.render(frame.buffer_mut(), window);
+                &picker.title(title.width.into())
             }
         };
         let heading = truncate(heading, title.width.into());

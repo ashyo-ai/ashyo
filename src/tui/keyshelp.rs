@@ -32,6 +32,15 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
             "move the focus to the pane above / below: transcript, docked prompt, composer; nothing at either end",
         ),
         entry(
+            "typing (picker open)",
+            "narrow the chat picker to the chats whose name holds it; enter opens the highlighted chat, or creates one named by it when none is left; backspace widens, esc clears",
+        ),
+        entry(
+            "tab (picker open)",
+            "cycle the highlighted chat's actions in the title row, details and delete; enter runs the one shown, esc backs out; delete asks first, where y deletes and n or esc keeps it",
+        ),
+        entry("ctrl+s", "open chat picker"),
+        entry(
             "pageup / pagedown",
             "scroll by a page: the completion dock, the composer once it holds more rows than it shows, or the focused pane",
         ),
@@ -136,24 +145,6 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
             "n / s / q (transcript focused)",
             "rename the chat / open its settings / close it",
         ),
-        entry(
-            "up / down, k / j, pageup / pagedown (chat list)",
-            "select a chat / page through the chats",
-        ),
-        entry(
-            "enter / n / t (chat list)",
-            "open the selected chat / a new chat / a temporary chat",
-        ),
-        entry(
-            "r / d (chat list)",
-            "rename / delete the selected chat",
-        ),
-        entry(
-            "/ / s / o (chat list)",
-            "search the chats / cycle the sort / flip its direction",
-        ),
-        entry("L (chat list)", "open the library"),
-        entry("q (chat list)", "quit ashyo"),
         entry(
             "tab / shift+tab, right / left (settings)",
             "the next / previous tab",

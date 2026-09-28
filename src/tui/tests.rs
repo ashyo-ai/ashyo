@@ -27,7 +27,7 @@ use serde_json::{Map, Value, json};
 
 use super::app::{Action, App, Command, Focus, Generate, Live, Modal, Report, Surface};
 use super::clipboard;
-use super::commands::{COMMANDS, Command as SlashCommand, argument_hint};
+use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
 use super::editor::Editor;
 use super::field::{Field, Target};
 use super::format::{wrap, wrap_ranges};
@@ -36,6 +36,7 @@ use super::input::NO_CHAT;
 use super::inspector::{Inspector, Itemization};
 use super::keyshelp;
 use super::library::Pane;
+use super::picker::{Mode, Row};
 use super::settings::Tab;
 use super::terminal;
 use super::theme::P;
@@ -68,9 +69,9 @@ fn runtime(name: &str) -> Arc<Runtime> {
     Arc::new(Runtime::prepare(paths).unwrap())
 }
 
-/// An application on a fresh runtime, and the sender of its stream events, its clock stopped at
-/// the time [`advance`] moves, and no clipboard tool.
-fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
+/// An application on a fresh runtime as it starts, on the chat picker, and the sender of its
+/// stream events, its clock stopped at the time [`advance`] moves, and no clipboard tool.
+fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
     let mut app = App::new(runtime(name), receiver);
     let now = Rc::new(Cell::new(Instant::now()));
@@ -79,6 +80,70 @@ fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
     app.read_clipboard = Box::new(|| Err("no tool".to_owned()));
     CLOCKS.with(|clocks| clocks.borrow_mut().push(now));
     (app, sender)
+}
+
+/// [`launch`], the picker it starts on closed.
+fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
+    let (mut app, events) = launch(name);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    (app, events)
+}
+
+/// Start a new chat and show it, as `/new` does.
+fn new_chat(app: &mut App) -> String {
+    command(app, "/new");
+    app.chat.as_ref().unwrap().id.clone()
+}
+
+/// Mark `generate` streaming into the shown chat, as its thread would run it.
+fn set_live(app: &mut App, generate: Generate) {
+    app.chat.as_mut().unwrap().live = Some(Live::new(generate));
+}
+
+/// The chat picker, the top box.
+fn picker(app: &mut App) -> &mut super::picker::Picker {
+    match app.boxes.last_mut() {
+        Some(Surface::Picker(picker)) => picker,
+        _ => panic!("the picker is open"),
+    }
+}
+
+/// The picker's rows as they read: each chat's name, a rule as `─`.
+fn picker_rows(app: &mut App) -> Vec<String> {
+    picker(app)
+        .rows()
+        .iter()
+        .map(|row| match row {
+            Row::Chat(entry) => entry.label.clone(),
+            Row::Rule => "─".to_owned(),
+        })
+        .collect()
+}
+
+/// The picker box's title row, and its window's rows, as drawn at 120 by 30.
+fn picker_box(app: &mut App) -> (String, Vec<String>) {
+    let buffer = draw(app, 120, 30);
+    let (_, title, window) = box_areas(buffer.area);
+    let title = cells(&buffer, title.y, title.x, title.right())
+        .trim_end()
+        .to_owned();
+    let rows = (window.y..window.bottom())
+        .map(|y| {
+            cells(&buffer, y, window.x, window.right() - 1)
+                .trim_end()
+                .to_owned()
+        })
+        .collect();
+    (title, rows)
+}
+
+/// A chat saved on disk named `name`, closed.
+fn saved_chat(app: &App, name: &str) -> String {
+    let id = app.runtime.create_chat(None);
+    app.runtime.rename_chat(&id, name).unwrap();
+    app.runtime.close_chat(&id).unwrap();
+    id
 }
 
 thread_local! {
@@ -228,7 +293,7 @@ fn library(app: &mut App) -> &mut super::library::Library {
 
 /// Open a new chat and seed it with the character's greetings through the settings box.
 fn chat_with_greetings(app: &mut App) -> String {
-    press(app, &[KeyCode::Char('n')]);
+    new_chat(app);
     command(app, "/settings");
     settings(app).tab = Tab::Participants;
     app.refresh();
@@ -468,11 +533,11 @@ fn below_24_by_12_the_resize_notice_is_drawn_and_input_held() {
             .join(" ")
             .contains("need at least 12 rows (have 8)")
     );
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert!(app.chat.is_none());
+    ctrl(&mut app, 's');
+    assert!(app.boxes.is_empty());
     draw(&mut app, 80, 24);
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert!(app.chat.is_some());
+    ctrl(&mut app, 's');
+    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
 }
 
 #[test]
@@ -524,7 +589,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     let buffer = draw(&mut app, 200, 120);
     assert_eq!(fg_at(&buffer, 0, 0), Color::Reset);
     command(&mut app, "/keys");
-    let buffer = draw(&mut app, 200, 120);
+    let buffer = draw(&mut app, 200, 160);
     let (_, title, window) = box_areas(buffer.area);
     let (border, _, _) = box_areas(buffer.area);
     let text = cells(&buffer, title.y, border.x, border.right());
@@ -539,15 +604,18 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
 #[test]
 fn the_wheel_scrolls_what_is_under_the_pointer() {
     let (mut app, _events) = start("wheel");
-    for n in 0..6 {
-        let id = app.runtime.create_chat(None);
-        app.runtime.rename_chat(&id, &format!("Chat {n}")).unwrap();
-        app.runtime.close_chat(&id).unwrap();
+    for n in 0..20 {
+        saved_chat(&app, &format!("Chat {n}"));
     }
-    app.refresh();
+    ctrl(&mut app, 's');
     draw(&mut app, 80, 24);
-    mouse(&mut app, MouseEventKind::ScrollDown, 5, 5);
-    assert_eq!(app.home.cursor, 3, "the chat list's highlight moves");
+    mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
+    assert_eq!(
+        (picker(&mut app).offset, picker(&mut app).cursor),
+        (3, 3),
+        "the picker scrolls wherever the pointer is, bringing its highlight"
+    );
+    press(&mut app, &[KeyCode::Esc]);
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     let bottom = app.transcript.offset;
@@ -590,7 +658,7 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     let open = app.dock.as_ref().unwrap();
     assert_eq!(
         (open.offset, open.cursor),
-        (1, 1),
+        (3, 3),
         "the dock scrolls, bringing the highlight"
     );
     press(&mut app, &[KeyCode::Esc]);
@@ -639,8 +707,7 @@ fn focus_moves_by_chord_and_by_click() {
         Focus::Transcript,
         "the status row focuses nothing"
     );
-    let id = app.chat.as_ref().unwrap().id.clone();
-    app.live = Some(Live::new(id, Generate::Send(String::new())));
+    set_live(&mut app, Generate::Send(String::new()));
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
     assert_eq!(app.focus, Focus::Prompt);
@@ -844,25 +911,37 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     type_text(&mut app, "/");
     let names = |app: &App| -> Vec<&str> {
         let dock = app.dock.as_ref().unwrap();
-        dock.rows.iter().map(|command| command.name).collect()
+        dock.rows.iter().map(|row| row.value).collect()
     };
-    assert_eq!(names(&app), ["/keys", "/library", "/quit", "/settings"]);
+    assert_eq!(
+        names(&app),
+        [
+            "/chat",
+            "/close",
+            "/keys",
+            "/library",
+            "/new",
+            "/quit",
+            "/rename",
+            "/settings"
+        ]
+    );
     let buffer = draw(&mut app, 80, 24);
     let top = app.layout.dock_top();
-    assert_eq!(app.layout.dock, 4);
-    assert_eq!(row(&buffer, top), "❯ keys      Show keyboard shortcuts");
-    assert_eq!(row(&buffer, top + 3), "  settings  Open the settings menu");
+    assert_eq!(app.layout.dock, 8);
+    assert_eq!(
+        row(&buffer, top),
+        "❯ chat      Open a chat, or start a temporary one"
+    );
+    assert_eq!(row(&buffer, top + 7), "  settings  Open the settings menu");
     assert_eq!(buffer[(0, top)].fg, P.accent);
     assert_eq!(buffer[(10, top)].bg, P.selected_bg);
     assert_eq!(fg_at(&buffer, 12, top + 1), P.muted);
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
-    press(
-        &mut app,
-        &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down],
-    );
+    press(&mut app, &[KeyCode::Down; 9]);
     assert_eq!(
         app.dock.as_ref().unwrap().cursor,
-        3,
+        7,
         "the highlight stops at the end"
     );
     type_text(&mut app, "l");
@@ -896,6 +975,37 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     type_text(&mut app, "hello /k");
     assert!(app.dock.is_none(), "a command starts the message");
+
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/chat ");
+    let dock = app.dock.as_ref().unwrap();
+    assert_eq!(names(&app), ["temp"], "an argument's values");
+    assert!(dock.untouched());
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, app.layout.dock_top()), "❯ temp");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        matches!(app.boxes.last(), Some(Surface::Picker(_))),
+        "enter on the values untouched sends the command as typed"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    type_text(&mut app, "/chat T");
+    assert_eq!(names(&app), ["temp"], "narrowed ignoring case");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(composer(&app), "/chat temp");
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/chat x");
+    assert!(app.dock.is_none());
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/rename ");
+    assert!(app.dock.is_none(), "free text offers nothing");
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "/chat te");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        app.chat.as_ref().unwrap().view.temporary,
+        "enter takes the value and sends"
+    );
 }
 
 #[test]
@@ -903,6 +1013,7 @@ fn a_commands_argument_hint_follows_its_name() {
     let table = [SlashCommand {
         name: "/rename",
         argument: Some("[<title>]"),
+        kind: ArgumentKind::Text,
         description: "Rename the chat",
     }];
     assert_eq!(
@@ -955,7 +1066,9 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "esc esc",
         "ctrl+c ctrl+c",
         "v (transcript focused)",
-        "L (chat list)",
+        "ctrl+s",
+        "typing (picker open)",
+        "tab (picker open)",
         "T / U / N (settings)",
     ] {
         assert!(shown.contains(keys), "{keys:?} not listed:\n{shown}");
@@ -992,8 +1105,8 @@ fn ctrl_c_twice_quits_asks_while_streaming_and_copies_a_selection() {
     assert!(app.quit);
 
     let (mut app, _events) = start("quit-prompt");
-    let id = chat_with_turns(&mut app, 1);
-    app.live = Some(Live::new(id.clone(), Generate::Send(String::new())));
+    chat_with_turns(&mut app, 1);
+    set_live(&mut app, Generate::Send(String::new()));
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
     assert!(!app.quit);
@@ -1014,7 +1127,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_and_copies_a_selection() {
     press(&mut app, &[KeyCode::Char('n')]);
     assert!(app.quit_prompt.is_none());
     assert_eq!(app.focus, Focus::Composer, "focus goes back");
-    assert!(app.live.is_some(), "the generation keeps running");
+    assert!(app.live().is_some(), "the generation keeps running");
     command(&mut app, "/quit");
     assert!(app.quit_prompt.is_some());
     press(&mut app, &[KeyCode::Esc]);
@@ -1040,7 +1153,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_and_copies_a_selection() {
 #[test]
 fn esc_closes_one_thing_a_press_in_order() {
     let (mut app, _events) = start("esc");
-    let id = chat_with_turns(&mut app, 1);
+    chat_with_turns(&mut app, 1);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/keys");
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
@@ -1056,7 +1169,7 @@ fn esc_closes_one_thing_a_press_in_order() {
     assert_eq!(composer(&app), "/keys");
     press(&mut app, &[KeyCode::Enter]);
     assert!(!app.boxes.is_empty());
-    app.live = Some(Live::new(id.clone(), Generate::Send(String::new())));
+    set_live(&mut app, Generate::Send(String::new()));
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then a box");
     assert_eq!(take_report(&mut app), None);
@@ -1066,7 +1179,7 @@ fn esc_closes_one_thing_a_press_in_order() {
         Some("Chat is not streaming."),
         "then the generation"
     );
-    app.live = None;
+    app.chat.as_mut().unwrap().live = None;
     press(&mut app, &[KeyCode::Esc]);
     advance(100);
     press(&mut app, &[KeyCode::Esc]);
@@ -1091,8 +1204,7 @@ fn esc_closes_one_thing_a_press_in_order() {
 #[test]
 fn the_status_line_reads_the_chat_its_model_and_its_context() {
     let (mut app, _events) = start("status");
-    press(&mut app, &[KeyCode::Char('n')]);
-    let id = app.chat.as_ref().unwrap().id.clone();
+    let id = new_chat(&mut app);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, 23), "User / Assistant");
     assert_eq!(fg_at(&buffer, 0, 23), P.user);
@@ -1178,7 +1290,7 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
     assert_eq!(fg_at(&buffer, bar_start, 23), P.error);
 
     let (mut app, _events) = start("status-temporary");
-    press(&mut app, &[KeyCode::Char('t')]);
+    command(&mut app, "/chat temp");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, 23), "User / Assistant (temp)");
     assert_eq!(fg_at(&buffer, 15, 23), P.user);
@@ -1218,11 +1330,14 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
     );
     command(&mut app, "/settings");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!(row(&buffer, 23), " No chat is open.");
-    assert_eq!(fg_at(&buffer, 1, 23), P.error);
+    assert_eq!(
+        row(&buffer, 23),
+        format!(" {NO_CHAT}"),
+        "a command needing a chat refused"
+    );
+    assert_eq!(fg_at(&buffer, 1, 23), P.muted);
 
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
     type_text(&mut app, "Hello there");
     press(&mut app, &[KeyCode::Enter]);
     let screen = rows(&draw(&mut app, 80, 24));
@@ -1289,11 +1404,12 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     assert_eq!(composer(&app), "from the tool, and the terminal");
     assert_eq!(clipboard::answer("52;c;"), Some(String::new()));
     assert_eq!(clipboard::answer("51;c;aGk="), None);
+    new_chat(&mut app);
     to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('/')]);
+    press(&mut app, &[KeyCode::Char('n')]);
     app.handle_input(Event::Paste("tea".to_owned()));
     let Some(Modal::Prompt { editor, .. }) = &app.modal else {
-        panic!("the search prompt is open");
+        panic!("the rename prompt is open");
     };
     assert_eq!(editor.text(), "tea", "a prompt takes the paste");
     press(&mut app, &[KeyCode::Esc]);
@@ -1352,78 +1468,7 @@ fn the_mouse_is_taken_and_released_on_the_normal_and_the_panic_path() {
     assert!(*reported.lock().unwrap());
 }
 
-// The chat list, the transcript, and the generation.
-
-#[test]
-fn home_lists_the_catalog_with_the_selected_chats_details() {
-    let (mut app, _events) = start("home-list");
-    let runtime = Arc::clone(&app.runtime);
-    let id = runtime.create_chat(None);
-    runtime.rename_chat(&id, "Tea party").unwrap();
-    runtime.close_chat(&id).unwrap();
-    app.refresh();
-    assert_eq!(app.focus, Focus::Transcript);
-    assert_shows(&mut app, "Showing all 1 chat");
-    assert_shows(&mut app, "Tea party");
-    assert_shows(&mut app, "Selected chat");
-    assert_shows(&mut app, "Character: Assistant");
-    assert_shows(&mut app, "No message excerpt.");
-    press(&mut app, &[KeyCode::Char('/')]);
-    type_text(&mut app, "nothing like it");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "No matching chats");
-    assert_shows(&mut app, "Select a chat to view details.");
-    press(&mut app, &[KeyCode::Char('/')]);
-    replace(&mut app, "tea");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "Showing all 1 matching chat");
-    press(&mut app, &[KeyCode::Char('s'), KeyCode::Char('o')]);
-    assert_shows(&mut app, "s Turns · o Ascending");
-}
-
-#[test]
-fn home_creates_opens_renames_and_deletes_chats() {
-    let (mut app, _events) = start("home-crud");
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert!(app.chat.is_some());
-    assert_eq!(app.focus, Focus::Composer);
-    assert_shows(&mut app, "No messages yet.");
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('q')]);
-    assert!(app.chat.is_none());
-    assert_eq!(app.focus, Focus::Transcript);
-    assert_shows(&mut app, "User / Assistant");
-    press(&mut app, &[KeyCode::Char('r')]);
-    type_text(&mut app, "Picnic");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(failure(&mut app), None);
-    assert_shows(&mut app, "Picnic");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic");
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('q'), KeyCode::Char('d')]);
-    assert!(matches!(app.modal, Some(Modal::Confirm { .. })));
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert_shows(&mut app, "Picnic");
-    press(&mut app, &[KeyCode::Char('d'), KeyCode::Char('y')]);
-    assert_shows(&mut app, "No chats");
-    press(&mut app, &[KeyCode::Char('r')]);
-    assert!(app.modal.is_none());
-    press(&mut app, &[KeyCode::Char('q')]);
-    assert!(app.quit, "the chat list's q quits");
-}
-
-#[test]
-fn temporary_chat_is_discarded_when_closed() {
-    let (mut app, _events) = start("temporary");
-    press(&mut app, &[KeyCode::Char('t')]);
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "User / Assistant (temp)");
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert!(app.modal.is_none(), "a temporary chat is not renamed");
-    press(&mut app, &[KeyCode::Char('q')]);
-    assert_shows(&mut app, "No chats");
-}
+// The transcript and the generation.
 
 #[test]
 fn transcript_shows_turns_and_swipes_through_alternates() {
@@ -1460,7 +1505,7 @@ fn transcript_shows_turns_and_swipes_through_alternates() {
 #[test]
 fn composer_sends_or_reports_why_it_cannot() {
     let (mut app, _events) = start("composer");
-    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
     type_text(&mut app, "Hello there");
     assert_shows(&mut app, "❯ Hello there");
     press(&mut app, &[KeyCode::Enter]);
@@ -1528,10 +1573,9 @@ fn transcript_edits_toggles_moves_and_deletes_turns() {
 #[test]
 fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
     let (mut app, events) = start("streaming");
-    press(&mut app, &[KeyCode::Char('n')]);
-    let chat_id = app.chat.as_ref().unwrap().id.clone();
-    app.live = Some(Live::new(chat_id.clone(), Generate::Send(String::new())));
-    app.live.as_mut().unwrap().started = app.now();
+    let chat_id = new_chat(&mut app);
+    set_live(&mut app, Generate::Send(String::new()));
+    app.chat.as_mut().unwrap().live.as_mut().unwrap().started = app.now();
     advance(1900);
     let buffer = draw(&mut app, 80, 24);
     let layout = app.layout;
@@ -1565,25 +1609,24 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
         })
         .unwrap();
     app.drain_events();
-    assert!(app.live.is_none());
+    assert!(app.live().is_none());
     assert_eq!(failure(&mut app).as_deref(), Some("API key is required."));
     assert_hides(&mut app, "Once upon a time");
     assert_hides(&mut app, "Generating");
-    app.live = Some(Live::new(chat_id.clone(), Generate::Send(String::new())));
+    set_live(&mut app, Generate::Send(String::new()));
     app.handle_event(StreamEvent::Discarded {
         chat_id: chat_id.clone(),
         turn: None,
     });
-    assert!(app.live.is_none());
+    assert!(app.live().is_none());
     assert_shows(&mut app, "No messages yet.");
 }
 
 #[test]
 fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     let (mut app, events) = start("send-events");
-    press(&mut app, &[KeyCode::Char('n')]);
-    let id = app.chat.as_ref().unwrap().id.clone();
-    app.live = Some(Live::new(id.clone(), Generate::Send("Hi.".to_owned())));
+    let id = new_chat(&mut app);
+    set_live(&mut app, Generate::Send("Hi.".to_owned()));
     let sent = add_user_turn(&app, &id, "Hi.");
     events
         .send(StreamEvent::Append {
@@ -1614,7 +1657,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
         chat_id: id.clone(),
         turn: reply,
     });
-    assert!(app.live.is_none());
+    assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
     assert_eq!(app.chat.as_ref().unwrap().view.turns[1].index, 1);
     assert_hides(&mut app, "Unseen.");
@@ -1629,7 +1672,7 @@ fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
     preview.message_count = 3;
     preview.active_message = Some(2);
     preview.message.as_mut().unwrap().content = String::new();
-    app.live = Some(Live::new(id.clone(), Generate::Swipe(greetings.id.clone())));
+    set_live(&mut app, Generate::Swipe(greetings.id.clone()));
     assert_shows(&mut app, "‹ 3/3 ›");
     app.handle_event(StreamEvent::Start {
         chat_id: id.clone(),
@@ -1643,10 +1686,10 @@ fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
         chat_id: id.clone(),
         turn: Some(greetings.clone()),
     });
-    assert!(app.live.is_none());
+    assert!(app.live().is_none());
     assert_shows(&mut app, "‹ 1/2 ›");
     assert_hides(&mut app, "Howdy.");
-    app.live = Some(Live::new(id.clone(), Generate::Swipe(greetings.id.clone())));
+    set_live(&mut app, Generate::Swipe(greetings.id.clone()));
     app.handle_event(StreamEvent::Start {
         chat_id: id.clone(),
         turn: preview.clone(),
@@ -1658,7 +1701,7 @@ fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
         chat_id: id.clone(),
         turn: kept,
     });
-    assert!(app.live.is_none());
+    assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Howdy."]);
     assert_shows(&mut app, "‹ 3/3 ›");
 }
@@ -1670,10 +1713,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     add_user_turn(&app, &id, "Go on.");
     let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
     app.perform(Action::OpenChat(id.clone()));
-    app.live = Some(Live::new(
-        id.clone(),
-        Generate::Continue(continued.id.clone()),
-    ));
+    set_live(&mut app, Generate::Continue(continued.id.clone()));
     let mut start = continued.clone();
     start.message.as_mut().unwrap().content = "It was late.".to_owned();
     app.handle_event(StreamEvent::Start {
@@ -1718,7 +1758,7 @@ fn editing_reasoning_patches_the_turn_from_the_operations_return() {
 #[test]
 fn settings_set_reset_and_save_values_through_the_patch() {
     let (mut app, _events) = start("settings");
-    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('s')]);
     assert!(matches!(app.boxes.last(), Some(Surface::Settings(_))));
@@ -1844,7 +1884,7 @@ fn settings_select_participants_and_override_their_descriptions() {
 #[test]
 fn prompt_tab_edits_the_system_prompt_and_the_template_in_the_library() {
     let (mut app, _events) = start("prompt");
-    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
     command(&mut app, "/settings");
     press(&mut app, &[KeyCode::Tab]);
     assert_shows(&mut app, "Context template");
@@ -1867,7 +1907,7 @@ fn prompt_tab_edits_the_system_prompt_and_the_template_in_the_library() {
 #[test]
 fn library_creates_edits_renames_and_deletes_items() {
     let (mut app, _events) = start("library");
-    press(&mut app, &[KeyCode::Char('L')]);
+    command(&mut app, "/library");
     assert_shows(&mut app, "library — esc: close");
     assert_shows(&mut app, "Connection presets");
     assert_shows(&mut app, "Local");
@@ -1957,7 +1997,7 @@ fn clear_prompt(app: &mut App) {
 #[test]
 fn the_model_provider_picker_appends_a_provider_in_the_settings() {
     let (mut app, _events) = start("model-provider-picker-settings");
-    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
     command(&mut app, "/settings");
     select_row(&mut app, "Provider", 0);
     press(&mut app, &[KeyCode::Enter]);
@@ -2016,10 +2056,8 @@ fn the_model_provider_picker_appends_a_provider_in_the_library() {
             values.as_object().unwrap(),
         )
         .unwrap();
-    press(
-        &mut app,
-        &[KeyCode::Char('L'), KeyCode::Right, KeyCode::Down],
-    );
+    command(&mut app, "/library");
+    press(&mut app, &[KeyCode::Right, KeyCode::Down]);
     press(&mut app, &[KeyCode::Right]);
     assert_shows(&mut app, "Model providers: Any provider");
     select_row(&mut app, "Model providers", 0);
@@ -2052,7 +2090,7 @@ fn the_model_provider_picker_appends_a_provider_in_the_library() {
 #[test]
 fn inspector_shows_the_prompt_until_it_is_sent_or_canceled() {
     let (mut app, _events) = start("inspector");
-    press(&mut app, &[KeyCode::Char('n')]);
+    new_chat(&mut app);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('p')]);
     assert!(app.chat.as_ref().unwrap().inspector);
@@ -2154,9 +2192,8 @@ fn itemization_reads_back_a_message_or_says_none_was_recorded() {
 #[test]
 fn quitting_closes_the_open_chat() {
     let (mut app, _events) = start("quit");
-    press(&mut app, &[KeyCode::Char('n')]);
+    let id = new_chat(&mut app);
     let runtime = Arc::clone(&app.runtime);
-    let id = app.chat.as_ref().unwrap().id.clone();
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
     assert!(app.quit);
@@ -2168,8 +2205,7 @@ fn quitting_closes_the_open_chat() {
 #[test]
 fn shutdown_returns_a_failure_to_close_the_chat_for_main_to_report() {
     let (mut app, _events) = start("shutdown-failure");
-    press(&mut app, &[KeyCode::Char('n')]);
-    let id = app.chat.as_ref().unwrap().id.clone();
+    let id = new_chat(&mut app);
     let chats =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/shutdown-failure/chats");
     fs::remove_dir_all(&chats).unwrap();
@@ -2183,8 +2219,8 @@ fn shutdown_returns_a_failure_to_close_the_chat_for_main_to_report() {
 #[test]
 fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
     let (mut app, _events) = start("activity-click");
-    let id = chat_with_turns(&mut app, 30);
-    app.live = Some(Live::new(id, Generate::Send(String::new())));
+    chat_with_turns(&mut app, 30);
+    set_live(&mut app, Generate::Send(String::new()));
     draw(&mut app, 80, 24);
     let layout = app.layout;
     assert_eq!(layout.activity, 2);
@@ -2217,18 +2253,484 @@ fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
     );
 }
 
+// The chat picker and the open chats.
+
 #[test]
-fn esc_on_the_chat_list_closes_nothing_and_q_quits() {
-    let (mut app, _events) = start("home-esc");
-    assert_eq!(app.focus, Focus::Transcript);
+fn the_picker_lists_the_open_chats_a_rule_and_the_chats_on_disk_and_narrows_by_typing() {
+    let (mut app, _events) = start("picker-rows");
+    for name in ["Tea party", "Picnic", "Garden tea"] {
+        saved_chat(&app, name);
+    }
+    ctrl(&mut app, 's');
+    assert_eq!(
+        picker_rows(&mut app),
+        ["Garden tea", "Picnic", "Tea party"],
+        "newest modified first"
+    );
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "chats — enter: open, tab: actions, esc: close");
+    assert_eq!(rows[..3], ["❯ Garden tea", "  Picnic", "  Tea party"]);
+    let buffer = draw(&mut app, 80, 24);
+    let (_, _, window) = box_areas(buffer.area);
+    assert_eq!(fg_at(&buffer, window.x, window.y), P.accent);
+    assert_eq!(buffer[(window.x + 4, window.y)].bg, P.selected_bg);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(app.chat.as_ref().unwrap().name(), "Garden tea");
+    assert!(app.boxes.is_empty(), "opening takes the picker down");
+    let temporary = {
+        command(&mut app, "/new");
+        command(&mut app, "/chat temp");
+        app.chat.as_ref().unwrap().id.clone()
+    };
+    command(&mut app, "/chat");
+    assert_eq!(
+        picker_rows(&mut app),
+        ["User / Assistant", "Garden tea", "─", "Picnic", "Tea party"],
+        "the open chats pinned, the one shown last first, a temporary chat never listed"
+    );
+    assert!(
+        picker(&mut app)
+            .rows()
+            .iter()
+            .all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary))
+    );
+    let (_, rows) = picker_box(&mut app);
+    assert_eq!(rows[2], format!("  {}", "─".repeat(80)));
+    let buffer = draw(&mut app, 80, 24);
+    let (_, _, window) = box_areas(buffer.area);
+    assert_eq!(fg_at(&buffer, window.x + 2, window.y + 2), P.border);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(picker(&mut app).cursor, 3, "the rule is stepped over");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(picker(&mut app).cursor, 1);
+    type_text(&mut app, "TEA");
+    assert_eq!(picker_rows(&mut app), ["Garden tea", "─", "Tea party"]);
+    assert_eq!(
+        picker(&mut app).chosen().unwrap().label,
+        "Garden tea",
+        "the highlight stays on its chat"
+    );
+    let (title, _) = picker_box(&mut app);
+    assert_eq!(title, "chats — search: TEA — enter: open, esc: clear");
+    type_text(&mut app, " x");
+    assert!(picker_rows(&mut app).is_empty());
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "chats — search: TEA x — enter: create, esc: clear");
+    assert_eq!(
+        rows[0],
+        "  (nothing here says \"TEA x\" — enter creates it, esc clears it)"
+    );
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
+    assert_eq!(
+        picker_rows(&mut app),
+        ["Garden tea", "─", "Tea party"],
+        "backspace widens"
+    );
     press(&mut app, &[KeyCode::Esc]);
-    assert!(!app.quit);
+    assert_eq!(picker(&mut app).text, "", "esc clears the text first");
+    assert_eq!(picker_rows(&mut app).len(), 5);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "then closes");
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 's');
+    assert!(app.boxes.is_empty(), "ctrl+s closes what it opened");
+}
+
+#[test]
+fn the_picker_opens_creates_by_name_and_does_nothing_with_nothing_and_chat_temp_is_temporary() {
+    let (mut app, _events) = launch("picker-open");
+    let (_, rows) = picker_box(&mut app);
+    assert_eq!(rows[0], "  (no known chats)");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        app.chat.is_none() && !app.boxes.is_empty(),
+        "nothing with nothing"
+    );
+    type_text(&mut app, "  ");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.chat.is_none(), "blanks name nothing");
+    press(&mut app, &[KeyCode::Esc]);
+    type_text(&mut app, "Book  club");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.boxes.is_empty());
+    let book = app.chat.as_ref().unwrap().id.clone();
+    assert_eq!(
+        app.runtime.chat_view(&book).unwrap().name.as_deref(),
+        Some("Book club")
+    );
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Book club");
+    let id = saved_chat(&app, "Picnic");
+    ctrl(&mut app, 's');
+    assert_eq!(picker_rows(&mut app), ["Book club", "─", "Picnic"]);
+    type_text(&mut app, "pic");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        app.chat.as_ref().unwrap().id,
+        id,
+        "enter opens the highlighted chat"
+    );
+    assert_eq!(app.focus, Focus::Composer);
+    assert_eq!(app.parked[0].0.id, book, "the other stays open");
+    command(&mut app, "/chat");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(app.chat.as_ref().unwrap().id, id, "the shown chat is shown");
+    assert!(app.boxes.is_empty());
+    command(&mut app, "/chat temp");
+    let chat = app.chat.as_ref().unwrap();
+    assert!(chat.view.temporary);
+    assert!(app.runtime.chat_view(&chat.id).unwrap().temporary);
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "User / Assistant (temp)");
+}
+
+#[test]
+fn details_and_delete_run_from_the_title_row() {
+    let (mut app, _events) = start("picker-actions");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Shall we  have\ntea?");
+    app.runtime.rename_chat(&id, "Tea party").unwrap();
+    app.runtime.close_chat(&id).unwrap();
+    new_chat(&mut app);
+    ctrl(&mut app, 's');
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(
+        picker(&mut app).mode,
+        Mode::Rows,
+        "a chat never saved has no actions"
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Tab]);
+    assert_eq!(
+        picker_box(&mut app).0,
+        "chats — Tea party: details — enter: show, tab: delete, esc: back"
+    );
+    type_text(&mut app, "x");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(picker(&mut app).text, "", "the title row owns the keys");
+    press(&mut app, &[KeyCode::Enter]);
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "chats — Tea party: details — esc: back");
+    let size = app.runtime.catalog()[&id].file_size;
+    assert_eq!(
+        rows[..10],
+        [
+            "Tea party".to_owned(),
+            "Shall we have tea?".to_owned(),
+            String::new(),
+            "Persona: User".to_owned(),
+            "Character: Assistant".to_owned(),
+            "Turns: 1".to_owned(),
+            format!("Size: {}", super::format::size(size)),
+            format!(
+                "Created: {}",
+                super::format::time(app.runtime.catalog()[&id].meta.time_created)
+            ),
+            format!(
+                "Modified: {}",
+                super::format::maybe_time(app.runtime.catalog()[&id].meta.time_modified)
+            ),
+            "Duration: —".to_owned(),
+        ]
+    );
+    assert_eq!(
+        super::format::duration(3903),
+        "     1h  5m  3s",
+        "duration"
+    );
+    assert_eq!(super::format::duration(42), "            42s");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows, "esc returns to the rows");
+    assert_eq!(picker(&mut app).chosen().unwrap().id, id);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    assert_eq!(
+        picker_box(&mut app).0,
+        "chats — Tea party: delete — enter: delete, tab: details, esc: back"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows, "esc backs out");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    assert_eq!(
+        picker_box(&mut app).0,
+        "chats — Tea party — Delete? [y/N] y: delete, n / esc: keep"
+    );
+    press(&mut app, &[KeyCode::Char('Y'), KeyCode::Char('n')]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows);
+    press(
+        &mut app,
+        &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Esc],
+    );
+    assert!(app.runtime.catalog().contains_key(&id), "kept");
+    press(
+        &mut app,
+        &[
+            KeyCode::Tab,
+            KeyCode::Tab,
+            KeyCode::Enter,
+            KeyCode::Char('y'),
+        ],
+    );
+    assert!(!app.runtime.catalog().contains_key(&id), "deleted");
+    assert_eq!(picker_rows(&mut app), ["User / Assistant"]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows);
+
+    press(&mut app, &[KeyCode::Esc]);
+    let id = saved_chat(&app, "Doomed");
+    let shown = app.chat.as_ref().unwrap().id.clone();
+    app.perform(Action::OpenChat(id.clone()));
+    ctrl(&mut app, 's');
+    press(
+        &mut app,
+        &[
+            KeyCode::Tab,
+            KeyCode::Tab,
+            KeyCode::Enter,
+            KeyCode::Char('y'),
+        ],
+    );
+    assert_eq!(
+        app.chat.as_ref().unwrap().id,
+        shown,
+        "the shown chat deleted, the one shown before it is shown"
+    );
+    assert!(
+        matches!(app.boxes.last(), Some(Surface::Picker(_))),
+        "the picker stays up"
+    );
+    assert!(matches!(
+        app.runtime.chat_view(&id),
+        Err(Error::ChatNotLoaded)
+    ));
+}
+
+#[test]
+fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
+    let (mut app, _events) = start("chat-commands");
+    for text in ["/close", "/rename Tea", "/settings"] {
+        command(&mut app, text);
+        assert_eq!(
+            app.notice,
+            Some(Report::Notice(NO_CHAT.to_owned())),
+            "{text}"
+        );
+        assert_eq!(composer(&app), "");
+    }
+    let first = new_chat(&mut app);
+    assert!(app.boxes.is_empty());
+    assert_eq!(app.chat.as_ref().unwrap().view.name, None, "unnamed");
+    command(&mut app, "/new now");
+    assert_eq!(
+        take_report(&mut app),
+        Some(Report::Notice("usage: /new".to_owned()))
+    );
+    command(&mut app, "/rename   Tea   time ");
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        app.chat.as_ref().unwrap().view.name.as_deref(),
+        Some("Tea time")
+    );
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
+    assert_eq!(
+        app.runtime.catalog()[&first].display_name,
+        "Tea time",
+        "saved"
+    );
+    for text in ["/rename", "/rename    "] {
+        command(&mut app, text);
+        assert_eq!(failure(&mut app).as_deref(), Some("Chat name is required."));
+    }
+    command(&mut app, "/close now");
+    assert_eq!(
+        take_report(&mut app),
+        Some(Report::Notice("usage: /close".to_owned()))
+    );
+    command(&mut app, "/chat nope");
+    assert_eq!(
+        take_report(&mut app),
+        Some(Report::Notice("usage: /chat [temp]".to_owned()))
+    );
+    let second = new_chat(&mut app);
+    assert_ne!(second, first);
+    assert_eq!(app.parked[0].0.id, first, "the first left as it is");
+    app.runtime
+        .with_chat(&second, |chat| chat.streaming = true)
+        .unwrap();
+    command(&mut app, "/close");
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("Cannot close chat while streaming is in progress.")
+    );
+    assert_eq!(app.chat.as_ref().unwrap().id, second);
+    app.runtime
+        .with_chat(&second, |chat| chat.streaming = false)
+        .unwrap();
+    command(&mut app, "/close");
+    assert_eq!(app.chat.as_ref().unwrap().id, first, "the one shown before");
+    assert!(matches!(
+        app.runtime.chat_view(&second),
+        Err(Error::ChatNotLoaded)
+    ));
+    assert!(
+        app.runtime.catalog().contains_key(&second),
+        "closed as closes: saved"
+    );
+    command(&mut app, "/chat temp");
+    draw(&mut app, 80, 24);
+    type_text(&mut app, "/");
+    let dock = app.dock.as_ref().unwrap();
+    assert!(
+        dock.rows.iter().all(|row| row.value != "/rename"),
+        "the dock leaves /rename out on a temporary chat"
+    );
+    type_text(&mut app, "re");
+    assert!(app.dock.is_none());
+    type_text(&mut app, "name Tea");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(composer(&app), "", "emptied as after any command");
+    assert_eq!(take_report(&mut app), None, "typed anyway it runs nothing");
+    let temporary = app.chat.as_ref().unwrap().id.clone();
+    assert_eq!(app.chat.as_ref().unwrap().view.name, None);
+    assert_eq!(app.runtime.chat_view(&temporary).unwrap().name, None);
+}
+
+#[test]
+fn switching_between_open_chats_keeps_each_with_its_state_and_its_generation() {
+    let (mut app, _events) = start("switching");
+    let first = chat_with_turns(&mut app, 30);
+    draw(&mut app, 80, 24);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
+    let offset = app.transcript.offset;
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('p')]);
+    set_live(&mut app, Generate::Send(String::new()));
+    let second = new_chat(&mut app);
+    assert!(app.live().is_none());
+    draw(&mut app, 80, 24);
+    assert_eq!(
+        app.layout.activity, 0,
+        "the activity row is the shown chat's"
+    );
+    let reply = add_model_turn(&app, &first, "", "");
+    app.handle_event(StreamEvent::Start {
+        chat_id: first.clone(),
+        turn: reply.clone(),
+    });
+    app.handle_event(delta(&first, &reply.id, "Once upon"));
+    let (parked, _) = &app.parked[0];
+    assert_eq!(
+        parked.live.as_ref().unwrap().content,
+        "Once upon",
+        "it goes on"
+    );
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(
+        !app.quit && app.quit_prompt.is_some(),
+        "a generation in any chat asks"
+    );
     press(&mut app, &[KeyCode::Char('n')]);
+    app.handle_event(StreamEvent::Failed {
+        chat_id: second.clone(),
+        error: Error::ApiKeyRequired,
+    });
+    ctrl(&mut app, 's');
+    assert_eq!(
+        picker_rows(&mut app),
+        ["User / Assistant", "User / Assistant"]
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(app.chat.as_ref().unwrap().id, first);
+    assert!(app.chat.as_ref().unwrap().inspector, "its state kept");
+    assert_eq!(app.transcript.offset, offset, "its window kept");
+    assert!(!app.transcript.pinned);
+    assert_shows(&mut app, "  Once upon");
+    assert_eq!(app.parked[0].0.id, second);
+    assert_eq!(
+        app.parked[0].0.notes.last().map(|note| &note.report),
+        Some(&Report::Failure("API key is required.".to_owned())),
+        "a failure in a parked chat is its transcript's row"
+    );
+    let mut kept = reply;
+    kept.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
+    app.handle_event(StreamEvent::Finished {
+        chat_id: first.clone(),
+        turn: kept,
+    });
+    assert!(app.live().is_none());
+    assert_eq!(transcript(&app).last().unwrap(), "Once upon a time.");
+}
+
+#[test]
+fn a_temporary_chat_is_deleted_on_close_and_on_switch() {
+    let (mut app, _events) = start("temporary");
+    command(&mut app, "/chat temp");
+    let temporary = app.chat.as_ref().unwrap().id.clone();
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert!(app.modal.is_none(), "a temporary chat is not renamed");
+    command(&mut app, "/close");
+    assert!(matches!(
+        app.runtime.chat_view(&temporary),
+        Err(Error::ChatNotLoaded)
+    ));
+    assert!(!app.runtime.catalog().contains_key(&temporary));
+    press(&mut app, &[KeyCode::Esc]);
+
+    command(&mut app, "/chat temp");
+    let temporary = app.chat.as_ref().unwrap().id.clone();
+    let id = new_chat(&mut app);
+    assert!(
+        matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded)),
+        "switching away deletes it"
+    );
+    assert!(app.parked.is_empty());
+    command(&mut app, "/chat temp");
+    let temporary = app.chat.as_ref().unwrap().id.clone();
+    ctrl(&mut app, 's');
+    assert_eq!(picker_rows(&mut app), ["User / Assistant"]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(app.chat.as_ref().unwrap().id, id);
+    assert!(matches!(
+        app.runtime.chat_view(&temporary),
+        Err(Error::ChatNotLoaded)
+    ));
+    assert!(app.parked.is_empty());
+}
+
+#[test]
+fn the_picker_is_up_at_start_and_after_the_last_close() {
+    let (mut app, _events) = launch("picker-start");
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]));
+    assert_eq!(app.focus, Focus::Composer);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, 23), "", "with no chat only messages");
+    assert!(
+        (0..3).all(|y| row(&buffer, y).is_empty()),
+        "the transcript's region empty"
+    );
+    type_text(&mut app, "q");
+    assert!(!app.quit, "the box owns the keys");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(
+        !app.quit && app.boxes.is_empty(),
+        "esc with nothing open closes nothing"
+    );
+    type_text(&mut app, "q");
+    assert_eq!(composer(&app), "q", "no letter is bound");
+    let first = new_chat(&mut app);
+    new_chat(&mut app);
+    command(&mut app, "/close");
+    assert_eq!(app.chat.as_ref().unwrap().id, first);
+    assert!(app.boxes.is_empty(), "another open chat is shown instead");
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Char('q')]);
     assert!(app.chat.is_none());
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(!app.quit, "after a close too");
-    press(&mut app, &[KeyCode::Char('q')]);
-    assert!(app.quit);
+    assert!(
+        matches!(app.boxes[..], [Surface::Picker(_)]),
+        "the last close opens it"
+    );
+    assert_eq!(app.focus, Focus::Composer);
+    assert_eq!(
+        picker_rows(&mut app),
+        ["User / Assistant", "User / Assistant"]
+    );
 }

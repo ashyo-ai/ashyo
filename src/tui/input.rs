@@ -8,7 +8,7 @@ use ratatui::layout::Rect;
 
 use super::app::{Action, App, Capture, Command, Drag, Focus, Modal, Report, Selection, Surface};
 use super::clipboard;
-use super::commands::{KEYS, LIBRARY, QUIT, SETTINGS};
+use super::commands::{CHAT, CLOSE, KEYS, LIBRARY, NEW, QUIT, RENAME, SETTINGS, TEMP};
 use super::completion::Dock;
 use super::editor::EditKind;
 use super::format::char_width;
@@ -118,6 +118,9 @@ impl App {
         }
         if control(&key, 'v') {
             return self.paste_key();
+        }
+        if control(&key, 's') {
+            return self.open_picker();
         }
         let chord = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
@@ -298,6 +301,7 @@ impl App {
             Some(Surface::Library(library)) => library.handle_key(key),
             Some(Surface::Inspector(inspector)) => inspector.handle_key(key),
             Some(Surface::Itemization(itemization)) => itemization.handle_key(key),
+            Some(Surface::Picker(picker)) => picker.handle_key(key, visible),
             None => Command::None,
         };
         self.run(command);
@@ -309,7 +313,8 @@ impl App {
     }
 
     /// A key the dock answers ahead of the composer: the arrows move, the page keys scroll, Tab
-    /// takes the highlighted command, Enter takes it and sends, and Esc closes the dock.
+    /// takes the highlighted row, Enter takes it and sends, an argument's values offered untouched
+    /// sending the command as typed, and Esc closes the dock.
     fn dock_key(&mut self, key: &KeyEvent) -> bool {
         let visible = usize::from(self.layout.dock).max(1);
         let Some(dock) = &mut self.dock else {
@@ -332,11 +337,13 @@ impl App {
                 self.derive_dock();
             }
             KeyCode::Enter => {
-                let text = dock.accepted();
-                self.composer.edit(EditKind::Other, |editor| {
-                    let end = text.len();
-                    editor.set(text, end);
-                });
+                if !dock.untouched() {
+                    let text = dock.accepted();
+                    self.composer.edit(EditKind::Other, |editor| {
+                        let end = text.len();
+                        editor.set(text, end);
+                    });
+                }
                 self.dock = None;
                 self.submit();
             }
@@ -349,7 +356,8 @@ impl App {
     /// The dock the composer's text calls for after an edit, opened only where there is room.
     fn derive_dock(&mut self) {
         let open = self.dock.is_some();
-        self.dock = Dock::derive(self.composer.text());
+        let temporary = self.chat.as_ref().is_some_and(|chat| chat.view.temporary);
+        self.dock = Dock::derive(self.composer.text(), temporary);
         if !open && self.dock_room() == 0 {
             self.dock = None;
         }
@@ -366,9 +374,9 @@ impl App {
         }
     }
 
-    /// Quit, or while a generation runs, dock the prompt asking first.
+    /// Quit, or while a generation runs in any open chat, dock the prompt asking first.
     fn request_quit(&mut self) {
-        if self.live.is_none() {
+        if !self.streaming() {
             self.quit = true;
             return;
         }
@@ -439,7 +447,7 @@ impl App {
             let command = chat.selection_key(KeyEvent::from(KeyCode::Esc));
             return self.run(command);
         }
-        if self.live.is_some() {
+        if self.live().is_some() {
             return self.perform(Action::Stop);
         }
         let now = self.now();
@@ -457,7 +465,7 @@ impl App {
     }
 
     /// PageUp or PageDown: the docked prompt focused scrolls it, the composer focused scrolls it
-    /// once it holds more than it shows, and anything else the transcript, or pages the chat list.
+    /// once it holds more than it shows, and anything else the transcript.
     fn page(&mut self, key: KeyEvent) {
         let up = key.code == KeyCode::PageUp;
         let rows = |visible: u16| {
@@ -468,10 +476,6 @@ impl App {
             Focus::Prompt => self.scroll_prompt(rows(self.layout.prompt_content)),
             Focus::Composer if self.composer_overflows() => {
                 self.scroll_composer(rows(self.layout.body));
-            }
-            _ if self.chat.is_none() => {
-                let command = self.home.handle_key(key);
-                self.run(command);
             }
             _ => self.scroll_transcript(rows(self.layout.transcript)),
         }
@@ -524,23 +528,22 @@ impl App {
         self.composer_offset = target;
     }
 
-    /// A key with the transcript focused: the chat's, or the chat list's while no chat is open.
+    /// A key with the transcript focused: the shown chat's.
     fn transcript_key(&mut self, key: KeyEvent) {
-        let live = self.live.is_some();
         let command = match &mut self.chat {
             Some(chat) => {
                 let cursor = chat.cursor;
                 let command = if chat.selection.is_some() {
                     chat.selection_key(key)
                 } else {
-                    chat.transcript_key(key, live)
+                    chat.transcript_key(key)
                 };
                 if chat.cursor != cursor {
                     self.transcript.follow = true;
                 }
                 command
             }
-            None => self.home.handle_key(key),
+            None => Command::None,
         };
         self.run(command);
     }
@@ -560,9 +563,8 @@ impl App {
             }
             return self.derive_dock();
         }
-        let live = self.live.is_some();
         if let Some(command) =
-            (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text(), live))
+            (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text()))
         {
             return self.run(command);
         }
@@ -596,19 +598,34 @@ impl App {
         if text.starts_with('/') {
             self.composer.take();
             let name = text.split_whitespace().next().unwrap_or_default();
+            let argument = text[name.len()..].trim();
+            let usage = |usage: &str| Report::Notice(format!("usage: {usage}"));
+            let (open, temporary) = match &self.chat {
+                Some(chat) => (true, chat.view.temporary),
+                None => (false, false),
+            };
             return match name {
+                RENAME | CLOSE | SETTINGS if !open => {
+                    self.show(Report::Notice(NO_CHAT.to_owned()));
+                }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
                 QUIT if text == QUIT => self.request_quit(),
                 SETTINGS if text == SETTINGS => self.perform(Action::OpenSettings),
                 LIBRARY if text == LIBRARY => self.perform(Action::OpenLibrary),
+                CHAT if argument.is_empty() => self.open_picker(),
+                CHAT if argument == TEMP => self.perform(Action::CreateTemporaryChat),
+                CHAT => self.show(usage("/chat [temp]")),
+                NEW if argument.is_empty() => self.perform(Action::CreateChat(None)),
+                NEW => self.show(usage(NEW)),
+                CLOSE if argument.is_empty() => self.perform(Action::CloseChat),
+                CLOSE => self.show(usage(CLOSE)),
+                RENAME if temporary => {}
+                RENAME => self.perform(Action::RenameChat(argument.to_owned())),
                 _ => self.show(Report::Notice(format!("unknown command {name}"))),
             };
         }
-        let live = self.live.is_some();
         let enter = KeyEvent::from(KeyCode::Enter);
-        match (self.chat.as_ref())
-            .and_then(|chat| chat.composer_key(enter, self.composer.text(), live))
-        {
+        match (self.chat.as_ref()).and_then(|chat| chat.composer_key(enter, self.composer.text())) {
             Some(command) => self.run(command),
             None if !text.is_empty() => {
                 self.composer.take();
@@ -644,9 +661,11 @@ impl App {
         if self.modal.is_some() {
             return;
         }
+        let visible = usize::from(box_areas(self.frame_area()).2.height);
         if let Some(surface) = self.boxes.last_mut() {
             match surface {
                 Surface::Keys(offset) => *offset = offset.saturating_add_signed(rows),
+                Surface::Picker(picker) => picker.scroll(rows, visible),
                 _ => {
                     let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
                     for _ in 0..rows.unsigned_abs() {
@@ -667,14 +686,6 @@ impl App {
         }
         if (layout.composer_top()..layout.dock_top()).contains(&y) {
             return self.scroll_composer(rows);
-        }
-        if self.chat.is_none() {
-            let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
-            for _ in 0..rows.unsigned_abs() {
-                let command = self.home.handle_key(KeyEvent::from(code));
-                self.run(command);
-            }
-            return;
         }
         self.scroll_transcript(rows);
     }

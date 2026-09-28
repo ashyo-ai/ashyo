@@ -39,19 +39,27 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// `seconds` as hours, minutes, and seconds, leading zero units left out; `—` for none.
 pub fn duration(seconds: u64) -> String {
     if seconds == 0 {
         return "—".to_owned();
     }
-    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
-    if hours > 0 {
-        format!("{hours}h {minutes}m {seconds}s")
-    } else if minutes > 0 {
-        format!("{minutes}m {seconds}s")
-    } else {
-        format!("{seconds}s")
-    }
+    let values = [
+        seconds / 86400,
+        seconds % 86400 / 3600,
+        seconds % 3600 / 60,
+        seconds % 60,
+    ];
+    let first = values.iter().position(|&value| value > 0).unwrap_or(3);
+    (values.iter().zip(['d', 'h', 'm', 's']).enumerate())
+        .map(|(i, (value, unit))| {
+            if i < first {
+                "   ".to_owned()
+            } else {
+                format!("{value:>2}{unit}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `count` and `noun`, plural unless one.

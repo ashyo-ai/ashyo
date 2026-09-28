@@ -1,38 +1,89 @@
 
-/// A command: the word typed, leading slash included; what follows it, none for a command taking
-/// nothing; and what it does, capitalized because it stands beside the name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    None,
+    Text,
+    Values(&'static [&'static str]),
+}
+
+/// A command: the word typed, leading slash included; the hint for what follows it, none for a
+/// command taking nothing; what that is; and what it does, capitalized because it stands beside
+/// the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command {
     pub name: &'static str,
     pub argument: Option<&'static str>,
+    pub kind: Kind,
     pub description: &'static str,
 }
 
+impl Command {
+    /// Whether taking the name from the dock leaves a space for an argument after it.
+    pub fn takes_argument(&self) -> bool {
+        self.kind != Kind::None
+    }
+}
+
+pub const RENAME: &str = "/rename";
+pub const NEW: &str = "/new";
+pub const CHAT: &str = "/chat";
+pub const CLOSE: &str = "/close";
 pub const KEYS: &str = "/keys";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
 pub const QUIT: &str = "/quit";
 
+/// The one value `/chat` takes: a temporary chat in place of the picker.
+pub const TEMP: &str = "temp";
+
 /// In the order they are listed.
 pub const COMMANDS: &[Command] = &[
     Command {
+        name: RENAME,
+        argument: Some("<title>"),
+        kind: Kind::Text,
+        description: "Rename the chat",
+    },
+    Command {
+        name: NEW,
+        argument: None,
+        kind: Kind::None,
+        description: "Start a new chat, leaving this one as it is",
+    },
+    Command {
+        name: CHAT,
+        argument: Some("[temp]"),
+        kind: Kind::Values(&[TEMP]),
+        description: "Open a chat, or start a temporary one",
+    },
+    Command {
+        name: CLOSE,
+        argument: None,
+        kind: Kind::None,
+        description: "Close this chat",
+    },
+    Command {
         name: KEYS,
         argument: None,
+        kind: Kind::None,
         description: "Show keyboard shortcuts",
     },
     Command {
         name: SETTINGS,
         argument: None,
+        kind: Kind::None,
         description: "Open the settings menu",
     },
     Command {
         name: LIBRARY,
         argument: None,
+        kind: Kind::None,
         description: "Open the library",
     },
     Command {
         name: QUIT,
         argument: None,
+        kind: Kind::None,
         description: "Exit the application",
     },
 ];
