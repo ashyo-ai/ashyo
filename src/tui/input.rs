@@ -10,7 +10,9 @@ use serde_json::Value;
 
 use super::app::{Action, App, Capture, Command, Drag, Focus, Modal, Report, Selection, Surface};
 use super::clipboard;
-use super::commands::{CHAT, CLOSE, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP};
+use super::commands::{
+    CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP,
+};
 use super::completion::{Dock, Source};
 use super::editor::EditKind;
 use super::field::Target;
@@ -89,8 +91,9 @@ impl App {
     }
 
     /// Take `key`: the terminal's answer to a paste first, then, unless the terminal is too
-    /// small, the modal, the quit prompt, a selection, the box, the dock, the global chords, and
-    /// the focused region, the first that takes it.
+    /// small, the modal, the quit prompt, a selection, the search prompt, the box, the dock, what
+    /// is docked while it has focus, an in-place edit while the transcript has it, the global
+    /// chords, and the focused region, the first that takes it.
     pub fn handle_key(&mut self, key: KeyEvent) {
         if self.capture_key(&key) || self.too_small() {
             return;
@@ -110,10 +113,19 @@ impl App {
         if self.selection_key(&key) {
             return;
         }
+        if self.search.is_some() {
+            return self.search_key(key);
+        }
         if !self.boxes.is_empty() {
             return self.box_key(key);
         }
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
+            return;
+        }
+        if self.focus == Focus::Prompt && self.docked.is_some() && self.docked_key(&key) {
+            return;
+        }
+        if self.focus == Focus::Transcript && self.edit_key(&key) {
             return;
         }
         if control(&key, 'c') {
@@ -131,13 +143,34 @@ impl App {
         if key.code == KeyCode::Char('h') && key.modifiers == KeyModifiers::ALT {
             return self.open_history_dock();
         }
+        if control(&key, 'o') {
+            if let Some(chat) = &mut self.chat {
+                chat.open = !chat.open;
+            }
+            return;
+        }
         let chord = key.modifiers == KeyModifiers::CONTROL;
+        let shift = key.modifiers == KeyModifiers::SHIFT;
         match key.code {
             KeyCode::Up if chord => return self.step_focus(-1),
             KeyCode::Down if chord => return self.step_focus(1),
             KeyCode::Esc if key.modifiers.is_empty() => return self.escape(),
             KeyCode::PageUp | KeyCode::PageDown if key.modifiers.is_empty() => {
                 return self.page(key);
+            }
+            KeyCode::Up | KeyCode::Down if shift && self.focus != Focus::Composer => {
+                if self.focus == Focus::Transcript {
+                    self.shift_mark(if key.code == KeyCode::Up { -1 } else { 1 });
+                }
+                return;
+            }
+            KeyCode::Home | KeyCode::End if chord => {
+                let first = key.code == KeyCode::Home;
+                if self.focus == Focus::Prompt && self.docked_prompt() {
+                    let rows = if first { isize::MIN } else { isize::MAX };
+                    return self.scroll_prompt(rows);
+                }
+                return self.jump_end(first);
             }
             _ => {}
         }
@@ -184,6 +217,13 @@ impl App {
             KeyCode::Char('y') if key.modifiers.is_empty() => self.quit = true,
             KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if let Some(back) = self.quit_prompt.take() {
+                    // What was docked under the question and resolved meanwhile has no focus to
+                    // go back to.
+                    let back = if back == Focus::Prompt && self.docked.is_none() {
+                        self.docked_return
+                    } else {
+                        back
+                    };
                     self.set_focus(back);
                 }
             }
@@ -275,7 +315,7 @@ impl App {
             }
             return false;
         }
-        if plain(key, KeyCode::Esc) {
+        if plain(key, KeyCode::Esc) && self.search.is_none() {
             self.clear_selection();
             return true;
         }
@@ -308,8 +348,8 @@ impl App {
             },
             Some(Surface::Settings(settings)) => settings.handle_key(key),
             Some(Surface::Library(library)) => library.handle_key(key),
-            Some(Surface::Inspector(inspector)) => inspector.handle_key(key),
-            Some(Surface::Itemization(itemization)) => itemization.handle_key(key),
+            Some(Surface::Inspector(inspector)) => inspector.handle_key(key, visible),
+            Some(Surface::Itemization(itemization)) => itemization.handle_key(key, visible),
             Some(Surface::Picker(picker)) => picker.handle_key(key, visible),
             None => Command::None,
         };
@@ -391,12 +431,13 @@ impl App {
     fn derive_dock(&mut self) {
         let open = self.dock.is_some();
         let temporary = self.chat.as_ref().is_some_and(|chat| chat.view.temporary);
+        let inspector = self.chat.as_ref().is_some_and(|chat| chat.inspector);
         let source = self.dock.take().map(|dock| dock.source);
         let text = self.composer.text();
         self.dock = match source {
             Some(Source::History) => Dock::history(&self.history, text, self.wall_now()),
             Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
-            _ => Dock::derive(text, temporary),
+            _ => Dock::derive(text, temporary, inspector),
         };
         if !open && self.dock_room() == 0 {
             self.dock = None;
@@ -535,7 +576,7 @@ impl App {
     }
 
     /// Ctrl-V: the clipboard tool's text into the composer, else ask the terminal for it.
-    fn paste_key(&mut self) {
+    pub fn paste_key(&mut self) {
         match (self.read_clipboard)() {
             Ok(text) => self.paste(&text),
             Err(_) => {
@@ -545,10 +586,15 @@ impl App {
         }
     }
 
-    /// Put `text` where typing goes: a prompt's editor while one is up, else the composer, in
-    /// place of its selection, the composer focused. Nothing lands while a box is up.
+    /// Put `text` where typing goes: a prompt's editor while one is up, the search prompt while
+    /// it is open, else the composer, in place of its selection, the composer focused. Nothing
+    /// lands while a box is up.
     pub fn paste(&mut self, text: &str) {
         if text.is_empty() || !self.boxes.is_empty() {
+            return;
+        }
+        if let Some(editor) = &mut self.search {
+            editor.insert_str(&text.replace(['\r', '\n'], " "));
             return;
         }
         if let Some(Modal::Prompt { editor, .. }) = &mut self.modal {
@@ -568,7 +614,7 @@ impl App {
     /// only while it is docked.
     fn step_focus(&mut self, delta: isize) {
         let mut order = vec![Focus::Transcript];
-        if self.quit_prompt.is_some() {
+        if self.docked_prompt() {
             order.push(Focus::Prompt);
         }
         order.push(Focus::Composer);
@@ -584,15 +630,20 @@ impl App {
         self.focus = focus;
     }
 
-    /// Esc, with nothing ahead of it to close: the transcript's selecting mode, then stopping the
-    /// generation; with nothing to stop, two presses within the window clear the composer.
+    /// Whether anything is docked between the transcript and the composer: the quit prompt, or
+    /// what a message docked.
+    pub fn docked_prompt(&self) -> bool {
+        self.quit_prompt.is_some() || self.docked.is_some()
+    }
+
+    /// Esc, with nothing ahead of it to close: the selection mode, then stopping the generation;
+    /// with nothing to stop, two presses within the window clear the composer.
     fn escape(&mut self) {
-        if self.focus == Focus::Transcript
-            && let Some(chat) = &mut self.chat
-            && chat.selection.is_some()
+        if let Some(chat) = &mut self.chat
+            && chat.selecting.is_some()
         {
-            let command = chat.selection_key(KeyEvent::from(KeyCode::Esc));
-            return self.run(command);
+            chat.selecting = None;
+            return;
         }
         if self.live().is_some() {
             return self.perform(Action::Stop);
@@ -628,7 +679,7 @@ impl App {
         }
     }
 
-    fn scroll_transcript(&mut self, rows: isize) {
+    pub fn scroll_transcript(&mut self, rows: isize) {
         let visible = usize::from(self.layout.transcript);
         let total = self.transcript.rows.rows.len();
         let view = &mut self.transcript;
@@ -636,7 +687,7 @@ impl App {
         view.pinned = view.offset >= total.saturating_sub(visible);
     }
 
-    fn scroll_prompt(&mut self, rows: isize) {
+    pub fn scroll_prompt(&mut self, rows: isize) {
         let visible = usize::from(self.layout.prompt_content);
         let total = self.prompt_lines().len();
         self.prompt_offset = moved(self.prompt_offset, rows, visible, total);
@@ -675,30 +726,17 @@ impl App {
         self.composer_offset = target;
     }
 
-    /// A key with the transcript focused: the shown chat's.
-    fn transcript_key(&mut self, key: KeyEvent) {
-        let command = match &mut self.chat {
-            Some(chat) => {
-                let cursor = chat.cursor;
-                let command = if chat.selection.is_some() {
-                    chat.selection_key(key)
-                } else {
-                    chat.transcript_key(key)
-                };
-                if chat.cursor != cursor {
-                    self.transcript.follow = true;
-                }
-                command
-            }
-            None => Command::None,
-        };
-        self.run(command);
-    }
-
     /// A key with the composer focused: Enter sends, Ctrl-U and Ctrl-R undo and redo, up and
     /// down walk the input history, the chat answers left and right on an empty composer, a
     /// word delete in a command stops at its slash, and every other key edits.
     fn composer_key(&mut self, key: KeyEvent) {
+        if self
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.selecting.is_some())
+        {
+            return;
+        }
         if plain(&key, KeyCode::Enter) {
             return self.submit();
         }
@@ -759,7 +797,7 @@ impl App {
                 None => (false, false),
             };
             return match name {
-                RENAME | CLOSE | SETTINGS | MODEL if !open => {
+                RENAME | CLOSE | SETTINGS | MODEL | DELETE | INSPECTOR if !open => {
                     self.show(Report::Notice(NO_CHAT.to_owned()));
                 }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
@@ -781,6 +819,14 @@ impl App {
                     let model = Value::String(argument.to_owned());
                     self.perform(Action::Set(Target::Connection("model"), model));
                 }
+                DELETE if argument.is_empty() => self.start_selecting(),
+                DELETE => self.show(usage(DELETE)),
+                INSPECTOR if argument.is_empty() => {
+                    if let Some(chat) = &mut self.chat {
+                        chat.inspector = !chat.inspector;
+                    }
+                }
+                INSPECTOR => self.show(usage(INSPECTOR)),
                 RENAME if temporary => {}
                 RENAME => self.perform(Action::RenameChat(argument.to_owned())),
                 _ => self.show(Report::Notice(format!("unknown command {name}"))),
@@ -843,7 +889,7 @@ impl App {
         {
             return dock.scroll(rows, usize::from(layout.dock));
         }
-        if self.quit_prompt.is_some() && (layout.prompt_top()..layout.composer_top()).contains(&y) {
+        if self.docked_prompt() && (layout.prompt_top()..layout.composer_top()).contains(&y) {
             return self.scroll_prompt(rows);
         }
         if (layout.composer_top()..layout.dock_top()).contains(&y) {

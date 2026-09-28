@@ -16,10 +16,7 @@ use super::theme::P;
 /// What `text` submitted by `submit` asks for; a value its field refuses is an error.
 fn submitted(submit: Submit, text: String) -> Result<Action, String> {
     Ok(match submit {
-        Submit::RenameChat => Action::RenameChat(text),
         Submit::Field(field) => Action::Set(field.target.clone(), field.parse(&text)?),
-        Submit::EditMessage(id) => Action::EditMessage(id, text),
-        Submit::EditReasoning(id) => Action::EditReasoning(id, text),
         Submit::SavePresetAs(kind) => Action::SavePresetAs(kind, text),
         Submit::RenamePreset(kind, name) => Action::RenamePreset(kind, name, text),
         Submit::NewItem(kind) => Action::NewItem(kind, text),

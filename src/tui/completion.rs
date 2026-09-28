@@ -3,7 +3,7 @@ use ashyo::provider::Model;
 use ashyo::runtime::HistoryEntry;
 use jiff::Timestamp;
 
-use super::commands::{COMMANDS, Command, Kind, RENAME, lookup};
+use super::commands::{COMMANDS, Command, Kind, RENAME, description, lookup};
 use super::scroll::{drag_row, follow_row, moved};
 
 pub const LIMIT: usize = 10;
@@ -132,7 +132,7 @@ impl Dock {
         matches!(self.source, Source::Models(..))
     }
 
-    pub fn derive(text: &str, temporary: bool) -> Option<Dock> {
+    pub fn derive(text: &str, temporary: bool, inspector: bool) -> Option<Dock> {
         let text = text.trim_start();
         if !text.starts_with('/') || text.contains('\n') {
             return None;
@@ -150,7 +150,7 @@ impl Dock {
                 .map(|command| Row {
                     value: command.name.to_owned(),
                     label: command.name[1..].to_owned(),
-                    description: command.description.to_owned(),
+                    description: description(command, inspector).to_owned(),
                     tail: String::new(),
                 })
                 .collect();

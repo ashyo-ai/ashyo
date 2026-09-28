@@ -84,14 +84,15 @@ pub struct Live {
 }
 
 impl Live {
-    pub fn new(generate: Generate) -> Live {
+    /// `generate`, begun at `started`.
+    pub fn new(generate: Generate, started: Instant) -> Live {
         Live {
             generate,
             content: String::new(),
             reasoning: String::new(),
             content_duration: 0.0,
             reasoning_duration: 0.0,
-            started: Instant::now(),
+            started,
             turn: None,
             received: false,
         }
@@ -101,10 +102,7 @@ impl Live {
 /// What a submitted prompt does with its text.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Submit {
-    RenameChat,
     Field(Field),
-    EditMessage(String),
-    EditReasoning(String),
     SavePresetAs(Kind),
     RenamePreset(Kind, String),
     NewItem(Kind),
@@ -226,17 +224,23 @@ pub enum Command {
     Back,
 }
 
-/// Where the transcript's window is, and what it last drew.
+/// Where the transcript's window is, what it last drew, and what its search found there.
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
     /// The first row in the window.
     pub offset: usize,
     /// Whether the window stays on the last row as rows come.
     pub pinned: bool,
-    /// Whether the window is to bring the selected turn into view on the next draw.
+    /// Whether the window is to bring the marked message, or an in-place edit's cursor, into
+    /// view on the next draw.
     pub follow: bool,
     /// The rows last drawn.
     pub rows: Rows,
+    /// The search committed last; empty for none.
+    pub query: String,
+    /// The rows saying it, as last drawn, and which of them the search is on.
+    pub matches: Vec<usize>,
+    pub current: usize,
 }
 
 impl Transcript {
@@ -247,6 +251,14 @@ impl Transcript {
             ..Transcript::default()
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Docked {
+    /// The actions of the message of the turn with this id, the highlighted one.
+    Actions { turn: String, cursor: usize },
+    /// "Delete?" before this deletion.
+    Delete(Action),
 }
 
 /// Text selected with the mouse on the transcript: from the anchor to the head, each a row of
@@ -302,6 +314,11 @@ pub struct App {
     pub drag: Option<Drag>,
     /// The focus the quit prompt returns to, while it is docked.
     pub quit_prompt: Option<Focus>,
+    /// What is docked, and the focus it returns to once it closes.
+    pub docked: Option<Docked>,
+    pub docked_return: Focus,
+    /// The transcript's search prompt, on the status row while it is open.
+    pub search: Option<Editor>,
     /// The docked prompt's window: its first row.
     pub prompt_offset: usize,
     /// When the unpartnered Ctrl-C, and the unpartnered Esc, arrived.
@@ -365,6 +382,9 @@ impl App {
             selection: Selection::default(),
             drag: None,
             quit_prompt: None,
+            docked: None,
+            docked_return: Focus::Composer,
+            search: None,
             prompt_offset: 0,
             quit_armed: None,
             esc_armed: None,
@@ -512,6 +532,11 @@ impl App {
                 failure.get_or_insert(message);
             }
         }
+        if let Some(Docked::Actions { turn, .. }) = &self.docked
+            && self.docked_actions(turn).is_empty()
+        {
+            self.close_docked();
+        }
         if let Some(message) = failure {
             self.fail(message);
         }
@@ -649,13 +674,13 @@ impl App {
                 let turn = runtime
                     .edit_message(&self.chat_id()?, &message, &content)
                     .map_err(error)?;
-                self.put(turn);
+                self.put_edited(turn);
             }
             Action::EditReasoning(message, reasoning) => {
                 let turn = runtime
                     .edit_reasoning(&self.chat_id()?, &message, &reasoning)
                     .map_err(error)?;
-                self.put(turn);
+                self.put_edited(turn);
             }
             Action::ToggleTurn(turn) => {
                 let turn = runtime
@@ -691,7 +716,7 @@ impl App {
                     for turn in &deleted {
                         chat.remove(turn);
                     }
-                    chat.end_selection();
+                    chat.selecting = None;
                 }
             }
             Action::MoveTurn(turn, index) => {
@@ -699,8 +724,9 @@ impl App {
                     .move_turn(&self.chat_id()?, &turn, index)
                     .map_err(error)?;
                 if let Some(chat) = &mut self.chat {
-                    chat.cursor = turn.index;
+                    let index = turn.index;
                     chat.put(turn);
+                    chat.set_mark(index);
                 }
                 self.transcript.follow = true;
             }
@@ -853,6 +879,7 @@ impl App {
         self.chat = Some(chat);
         self.transcript = transcript;
         self.selection = Selection::default();
+        self.docked = None;
         self.close_picker();
         self.set_focus(Focus::Composer);
     }
@@ -877,6 +904,7 @@ impl App {
     /// not up.
     fn show_next(&mut self) {
         self.selection = Selection::default();
+        self.docked = None;
         self.transcript = Transcript::default();
         self.set_focus(Focus::Composer);
         if !self.parked.is_empty() {
@@ -891,6 +919,14 @@ impl App {
     /// Put `turn` in the open chat's transcript.
     fn put(&mut self, turn: TurnView) {
         if let Some(chat) = &mut self.chat {
+            chat.put(turn);
+        }
+    }
+
+    /// Put `turn`, edited in its card, in the open chat's transcript, the edit saved.
+    fn put_edited(&mut self, turn: TurnView) {
+        if let Some(chat) = &mut self.chat {
+            chat.edit = None;
             chat.put(turn);
         }
     }
@@ -1022,8 +1058,11 @@ impl App {
             self.composer.take();
             self.dock = None;
         }
+        self.close_docked();
+        let started = self.now();
         if let Some(chat) = &mut self.chat {
-            chat.live = Some(Live::new(generate));
+            chat.edit = None;
+            chat.live = Some(Live::new(generate, started));
         }
         let runtime = Arc::clone(&self.runtime);
         let stream = thread::Builder::new()

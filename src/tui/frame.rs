@@ -7,12 +7,13 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, Focus, Surface};
+use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, NO_MODELS};
 use super::format::{truncate, width, wrap_words};
 use super::scroll::{follow_row, scrollbar};
 use super::theme::{P, band, bold, fg};
+use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
 use super::{keyshelp, modal, status};
 
 /// The smallest terminal the frame is drawn on.
@@ -160,9 +161,40 @@ impl App {
         usize::from(self.size.0.saturating_sub(2 + COMPOSER_GUTTER))
     }
 
-    /// The docked prompt's content, wrapped to its width.
+    /// The docked prompt's content, wrapped to its width: the quit prompt's question over
+    /// whatever else is docked, the deletion's question, and nothing for the actions, which are
+    /// all rows.
     pub fn prompt_lines(&self) -> Vec<String> {
-        wrap_words(QUIT_QUESTION, usize::from(self.size.0.saturating_sub(2)))
+        let question = match &self.docked {
+            _ if self.quit_prompt.is_some() => QUIT_QUESTION,
+            Some(Docked::Delete(_)) => DELETE_QUESTION,
+            _ => return Vec::new(),
+        };
+        wrap_words(question, usize::from(self.size.0.saturating_sub(2)))
+    }
+
+    /// The docked prompt's rows under its content: its keys, or one row an action.
+    fn prompt_footer(&self) -> Vec<Line<'static>> {
+        let keys = match &self.docked {
+            _ if self.quit_prompt.is_some() => QUIT_KEYS,
+            Some(Docked::Delete(_)) => DELETE_KEYS,
+            Some(Docked::Actions { turn, cursor }) => {
+                return (self.docked_actions(turn).iter().enumerate())
+                    .map(|(i, action)| {
+                        if i == *cursor {
+                            Line::from(vec![
+                                Span::styled("❯ ", bold(P.accent)),
+                                Span::raw(action.label()),
+                            ])
+                        } else {
+                            Line::raw(format!("  {}", action.label()))
+                        }
+                    })
+                    .collect();
+            }
+            None => return Vec::new(),
+        };
+        vec![Line::raw(keys)]
     }
 
     /// The rows the composer takes: its text's, or the two rows selecting turns reads.
@@ -175,7 +207,10 @@ impl App {
 
     /// The layout of the frame as it stands, the dock given `dock` rows.
     fn layout_with(&self, dock: usize) -> Layout {
-        let prompt = self.quit_prompt.map(|_| (2, self.prompt_lines().len()));
+        let prompt = self.docked_prompt().then(|| {
+            let chrome = 1 + self.prompt_footer().len() as u16;
+            (chrome, self.prompt_lines().len())
+        });
         Layout::new(
             self.size.1,
             self.live().is_some(),
@@ -224,7 +259,15 @@ impl App {
         self.render_prompt(frame);
         self.render_composer(frame);
         self.render_dock(frame);
-        let status = status::line(self.chat.as_ref(), self.notice.as_ref(), area.width.into());
+        let status = match &self.search {
+            Some(editor) => {
+                let mut line = editor.row(0..editor.text().len(), true);
+                line.spans
+                    .splice(0..0, [Span::styled("find", fg(P.accent)), Span::raw(" / ")]);
+                line
+            }
+            None => status::line(self.chat.as_ref(), self.notice.as_ref(), area.width.into()),
+        };
         put(
             frame.buffer_mut(),
             0,
@@ -272,7 +315,7 @@ impl App {
             return;
         };
         let focused = self.focus == Focus::Transcript;
-        let rows = chat.rows(self.text_width(), focused);
+        let rows = chat.rows(self.text_width(), focused, self.now());
         let total = rows.rows.len();
         let last = total.saturating_sub(visible);
         let text = self.text_width() as u16;
@@ -281,7 +324,10 @@ impl App {
         if view.follow {
             view.follow = false;
             let marked = rows.rows.iter().position(|row| row.marked);
-            if let Some(start) = marked {
+            if let Some(cursor) = rows.cursor {
+                view.offset = follow_row(view.offset, cursor, visible, total);
+                view.pinned = view.offset >= last;
+            } else if let Some(start) = marked {
                 let end = start
                     + rows.rows[start..]
                         .iter()
@@ -299,6 +345,11 @@ impl App {
             view.offset = last;
         }
         view.offset = view.offset.min(last);
+        view.matches = super::transcript::find(&rows, &view.query);
+        if view.current >= view.matches.len() {
+            view.current = 0;
+        }
+        let current = view.matches.get(view.current).copied();
         let buffer = frame.buffer_mut();
         for (i, row) in rows.rows.iter().skip(view.offset).take(visible).enumerate() {
             let y = i as u16;
@@ -307,6 +358,21 @@ impl App {
             }
             put(buffer, TRANSCRIPT_GUTTER, y, &row.line, text);
             let index = view.offset + i;
+            let shown = line_text(&row.line);
+            for (n, found) in matches(&shown, &view.query).into_iter().enumerate() {
+                let from = width(&shown[..found.start]).min(usize::from(text)) as u16;
+                let to = width(&shown[..found.end]).min(usize::from(text)) as u16;
+                let style = if n == 0 && current == Some(index) {
+                    Style::new()
+                        .bg(P.selected_bg)
+                        .fg(P.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().bg(P.selected_bg).fg(P.text)
+                };
+                let cells = Rect::new(TRANSCRIPT_GUTTER + from, y, to - from, 1);
+                buffer.set_style(cells, style);
+            }
             if self.selection.on && row.source.is_some() && (start.0..=end.0).contains(&index) {
                 let row_width = width(&row.line.to_string());
                 let from = if index == start.0 { start.1 } else { 0 };
@@ -364,9 +430,10 @@ impl App {
         put(buffer, 0, y, &rule, self.size.0);
     }
 
-    /// The docked prompt: a bare rule, the question in its window, and its keys.
+    /// The docked prompt: a bare rule, the question in its window, and its keys; or the rule and
+    /// the actions, one a row, the highlighted one behind the `❯` on the band.
     fn render_prompt(&mut self, frame: &mut Frame) {
-        if self.quit_prompt.is_none() {
+        if !self.docked_prompt() {
             return;
         }
         let (w, _) = self.size;
@@ -392,8 +459,18 @@ impl App {
         }
         let window = Rect::new(0, top + 1, w, self.layout.prompt_content);
         scrollbar(buffer, window, self.prompt_offset, lines.len());
-        let keys = top + 1 + self.layout.prompt_content;
-        put(buffer, 0, keys, &Line::raw(QUIT_KEYS), w);
+        let footer = top + 1 + self.layout.prompt_content;
+        let chosen = match &self.docked {
+            Some(Docked::Actions { cursor, .. }) if self.quit_prompt.is_none() => Some(*cursor),
+            _ => None,
+        };
+        for (i, line) in self.prompt_footer().iter().enumerate() {
+            let y = footer + i as u16;
+            if chosen == Some(i) {
+                buffer.set_style(Rect::new(0, y, w, 1), band());
+            }
+            put(buffer, 0, y, line, w);
+        }
     }
 
     /// The composer: its text between two rules behind the `❯` gutter, the argument hint after
@@ -525,6 +602,7 @@ impl App {
         let screen = frame.area();
         let (border, title, window) = box_areas(screen);
         let enhanced = self.keyboard_enhanced;
+        let inspector = self.chat.as_ref().is_some_and(|chat| chat.inspector);
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
@@ -549,7 +627,8 @@ impl App {
         };
         let heading = match surface {
             Surface::Keys(offset) => {
-                let lines = keyshelp::lines(usize::from(window.width.saturating_sub(2)), enhanced);
+                let width = usize::from(window.width.saturating_sub(2));
+                let lines = keyshelp::lines(width, enhanced, inspector);
                 let visible = usize::from(window.height);
                 *offset = (*offset).min(lines.len().saturating_sub(visible));
                 let buffer = frame.buffer_mut();
@@ -579,12 +658,12 @@ impl App {
                 "library — esc: close"
             }
             Surface::Inspector(inspector) => {
-                inspector.render(frame, inner);
-                "prompt inspector — enter: send, esc: close"
+                inspector.render(frame.buffer_mut(), window);
+                &inspector.title(title.width.into())
             }
             Surface::Itemization(itemization) => {
-                itemization.render(frame, inner);
-                "prompt itemization — esc: close"
+                itemization.render(frame.buffer_mut(), window);
+                &itemization.title(title.width.into())
             }
             Surface::Picker(picker) => {
                 picker.render(frame.buffer_mut(), window);

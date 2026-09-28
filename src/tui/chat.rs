@@ -1,17 +1,26 @@
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::ops::Range;
+use std::time::Instant;
 
 use ashyo::chat::Role;
 use ashyo::runtime::{Direction, Runtime};
 use ashyo::view::{ChatSettings, ChatView, ContextUsage, MessageView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::style::{Modifier, Style, Stylize};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::app::{Action, Command, Generate, Live, Modal, Report, Submit};
+use super::app::{Action, Command, Generate, Live, Report};
+use super::editor::Editor;
 use super::format::{self, wrap_ranges};
 use super::theme::{P, bold, fg};
+
+/// What an in-place edit says under its field.
+pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
+
+/// A ticked message's mark in the selection mode, and an unticked one's blank.
+const TICK: &str = "✔ ";
+const TICK_BLANK: &str = "  ";
 
 /// A row of the transcript as drawn, with where its text came from, which is what a selection
 /// over it copies.
@@ -21,7 +30,7 @@ pub struct Row {
     /// The text the row shows, none for a row nothing is copied from: a header, a footer, a
     /// blank between cards.
     pub source: Option<Source>,
-    /// Whether the row is the selected turn's, down which the transcript draws its mark.
+    /// Whether the row is the marked message's, down which the transcript draws its mark.
     pub marked: bool,
 }
 
@@ -36,11 +45,14 @@ pub struct Source {
     pub indent: usize,
 }
 
-/// The transcript as drawn: its rows, and the texts they show slices of.
+/// The transcript as drawn: its rows, the texts they show slices of, the rows each turn's card
+/// takes, in the turns' order, and the row an in-place edit's cursor is on.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rows {
     pub rows: Vec<Row>,
     pub texts: Vec<String>,
+    pub spans: Vec<Range<usize>>,
+    pub cursor: Option<usize>,
 }
 
 impl Rows {
@@ -70,6 +82,24 @@ impl Rows {
         }
         self.texts.push(text);
     }
+
+    /// `edit`'s field wrapped to `width` less `indent`, its cursor drawn if `cursor`, then the
+    /// muted line saying what Enter and Esc do; nothing in it is copied.
+    fn field(&mut self, edit: &Edit, indent: usize, width: usize, cursor: bool) {
+        let editor = &edit.editor;
+        let columns = width.saturating_sub(indent).max(1);
+        let at = editor.cursor_row(columns);
+        for (row, range) in editor.layout(columns).into_iter().enumerate() {
+            if row == at {
+                self.cursor = Some(self.rows.len());
+            }
+            let mut line = editor.row(range, cursor);
+            line.spans.insert(0, Span::raw(" ".repeat(indent)));
+            self.push(line);
+        }
+        let hint = format!("{}{EDIT_HINT}", " ".repeat(indent));
+        self.push(Line::styled(hint, fg(P.muted)));
+    }
 }
 
 /// A failure or a notice reported while the chat was open, after the turn it followed.
@@ -91,20 +121,81 @@ pub struct Status {
     pub usage: Option<ContextUsage>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageAction {
+    /// Enable or disable the turn, as it is enabled or not.
+    Toggle(bool),
+    Delete,
+    MoveUp,
+    MoveDown,
+    Edit,
+    EditReasoning,
+    Itemization,
+    DeleteSwipe,
+    PreviousSwipe,
+    NextSwipe,
+    Continue,
+}
+
+impl MessageAction {
+    /// Its name.
+    pub fn label(self) -> &'static str {
+        match self {
+            MessageAction::Toggle(true) => "Disable",
+            MessageAction::Toggle(false) => "Enable",
+            MessageAction::Delete => "Delete",
+            MessageAction::MoveUp => "Move up",
+            MessageAction::MoveDown => "Move down",
+            MessageAction::Edit => "Edit",
+            MessageAction::EditReasoning => "Edit reasoning",
+            MessageAction::Itemization => "Itemization",
+            MessageAction::DeleteSwipe => "Delete swipe",
+            MessageAction::PreviousSwipe => "Previous swipe",
+            MessageAction::NextSwipe => "Next swipe",
+            MessageAction::Continue => "Continue",
+        }
+    }
+}
+
+/// A message's content, or its reasoning, being edited in its card.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    pub turn: String,
+    pub message: String,
+    pub reasoning: bool,
+    pub editor: Editor,
+}
+
+impl Edit {
+    /// The columns its field is drawn after in the card: the content's, or the reasoning's.
+    pub fn indent(&self) -> usize {
+        if self.reasoning { 4 } else { 2 }
+    }
+}
+
+/// The messages ticked for deletion, and the one ticked last, which a range is taken from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Selecting {
+    pub ticked: BTreeSet<String>,
+    pub anchor: Option<String>,
+}
+
 pub struct Chat {
     pub id: String,
     /// The chat as read when it opened, patched since.
     pub view: ChatView,
     /// The character a reply is stamped with.
     pub character: String,
-    /// The selected turn's index.
-    pub cursor: usize,
+    /// The index of the message a jump marked; none while the mark follows the newest.
+    pub mark: Option<usize>,
     /// Whether a send, a swipe that generates, and a continue show their prompt first.
     pub inspector: bool,
-    /// The turns whose reasoning is shown.
-    pub expanded: HashSet<String>,
-    /// The turns selected for deletion, while selecting.
-    pub selection: Option<BTreeSet<String>>,
+    /// Whether every reasoning block is open.
+    pub open: bool,
+    /// The messages ticked for deletion, while selecting.
+    pub selecting: Option<Selecting>,
+    /// The message being edited in its card.
+    pub edit: Option<Edit>,
     pub notes: Vec<Note>,
     pub status: Status,
     /// The generation streaming into the chat.
@@ -138,10 +229,11 @@ impl Chat {
             id,
             view,
             character: String::new(),
-            cursor: 0,
+            mark: None,
             inspector: false,
-            expanded: HashSet::new(),
-            selection: None,
+            open: false,
+            selecting: None,
+            edit: None,
             notes: Vec::new(),
             status: Status::default(),
             live: None,
@@ -174,7 +266,7 @@ impl Chat {
             .unwrap_or(&self.status.participants)
     }
 
-    fn turns(&self) -> &[TurnView] {
+    pub fn turns(&self) -> &[TurnView] {
         &self.view.turns
     }
 
@@ -197,18 +289,43 @@ impl Chat {
         }
     }
 
-    /// Take the turn with `id` out of the transcript.
+    /// Take the turn with `id` out of the transcript, and its edit and its tick with it.
     pub fn remove(&mut self, id: &str) {
         self.view.turns.retain(|turn| turn.id != id);
+        if self.edit.as_ref().is_some_and(|edit| edit.turn == id) {
+            self.edit = None;
+        }
+        if let Some(selecting) = &mut self.selecting {
+            selecting.ticked.remove(id);
+            if selecting.anchor.as_deref() == Some(id) {
+                selecting.anchor = None;
+            }
+        }
         self.reindex();
     }
 
-    /// Number the turns by their place, and keep the cursor on one.
+    /// Number the turns by their place.
     fn reindex(&mut self) {
         for (index, turn) in self.view.turns.iter_mut().enumerate() {
             turn.index = index;
         }
-        self.cursor = self.cursor.min(self.view.turns.len().saturating_sub(1));
+    }
+
+    /// The index of the marked message: the one a jump marked while there is one, else the
+    /// newest; none on an empty transcript.
+    pub fn marked(&self) -> Option<usize> {
+        let last = self.turns().len().checked_sub(1)?;
+        Some(self.mark.filter(|&mark| mark < last).unwrap_or(last))
+    }
+
+    pub fn marked_turn(&self) -> Option<&TurnView> {
+        self.turns().get(self.marked()?)
+    }
+
+    /// Mark the message at `index`, the newest followed rather than indexed, so the mark stays on
+    /// whatever is said last.
+    pub fn set_mark(&mut self, index: usize) {
+        self.mark = (index + 1 < self.turns().len()).then_some(index);
     }
 
     /// The shown message with `id`.
@@ -239,14 +356,6 @@ impl Chat {
             model.content_duration = content_duration;
             model.reasoning_duration = reasoning_duration;
         }
-    }
-
-    fn selected(&self) -> Option<&TurnView> {
-        self.turns().get(self.cursor)
-    }
-
-    pub fn end_selection(&mut self) {
-        self.selection = None;
     }
 
     /// The tail turn, if its active message is the assistant's: the turn the swipe footer is on.
@@ -294,32 +403,187 @@ impl Chat {
         }
     }
 
-    /// A key while selecting turns for deletion: Esc stops, the arrows move, Space ticks, and
-    /// Enter deletes the ticked turns.
-    pub fn selection_key(&mut self, key: KeyEvent) -> Command {
-        let count = self.view.turns.len();
-        let Some(selection) = &mut self.selection else {
+    pub fn actions(&self, turn_id: &str) -> Vec<MessageAction> {
+        let Some(turn) = self.turns().iter().find(|turn| turn.id == turn_id) else {
+            return Vec::new();
+        };
+        if self.live.is_some() || self.selecting.is_some() {
+            return Vec::new();
+        }
+        let mut actions = vec![MessageAction::Toggle(turn.enabled), MessageAction::Delete];
+        if turn.index > 0 {
+            actions.push(MessageAction::MoveUp);
+        }
+        if turn.index + 1 < self.turns().len() {
+            actions.push(MessageAction::MoveDown);
+        }
+        let Some(message) = &turn.message else {
+            return actions;
+        };
+        actions.push(MessageAction::Edit);
+        if message.model.is_some() {
+            actions.push(MessageAction::EditReasoning);
+        }
+        if message.role == Role::Assistant {
+            actions.push(MessageAction::Itemization);
+        }
+        if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
+            if turn.message_count > 1 {
+                actions.push(MessageAction::DeleteSwipe);
+            }
+            actions.extend([MessageAction::PreviousSwipe, MessageAction::NextSwipe]);
+            if self.continuable(turn) {
+                actions.push(MessageAction::Continue);
+            }
+        }
+        actions
+    }
+
+    /// Run `action` on the message of the turn with `turn_id`, but a deletion, which asks first:
+    /// an edit opens in the card, the rest ask the runtime.
+    pub fn act(&mut self, turn_id: &str, action: MessageAction) -> Command {
+        let Some(turn) = self.turns().iter().find(|turn| turn.id == turn_id) else {
             return Command::None;
         };
-        match key.code {
-            KeyCode::Esc => self.selection = None,
-            KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.cursor = (self.cursor + 1).min(count.saturating_sub(1));
+        let (id, index) = (turn.id.clone(), turn.index);
+        let message = turn.message.as_ref().map(|message| message.id.clone());
+        match action {
+            MessageAction::Toggle(_) => Command::Do(Action::ToggleTurn(id)),
+            MessageAction::MoveUp => Command::Do(Action::MoveTurn(id, index.saturating_sub(1))),
+            MessageAction::MoveDown => Command::Do(Action::MoveTurn(id, index + 1)),
+            MessageAction::Edit => {
+                self.start_edit(&id, false);
+                Command::None
             }
-            KeyCode::Char(' ') => {
-                if let Some(turn) = self.view.turns.get(self.cursor)
-                    && !selection.remove(&turn.id)
-                {
-                    selection.insert(turn.id.clone());
-                }
+            MessageAction::EditReasoning => {
+                self.start_edit(&id, true);
+                Command::None
             }
-            KeyCode::Enter if !selection.is_empty() => {
-                return Command::Do(Action::DeleteTurns(selection.iter().cloned().collect()));
-            }
-            _ => {}
+            MessageAction::Itemization => match message {
+                Some(message) => Command::Do(Action::Itemization(message)),
+                None => Command::None,
+            },
+            MessageAction::PreviousSwipe => self.swipe(Direction::Left),
+            MessageAction::NextSwipe => self.swipe(Direction::Right),
+            MessageAction::Continue => self.generate(Generate::Continue(id)),
+            MessageAction::Delete | MessageAction::DeleteSwipe => Command::None,
         }
-        Command::None
+    }
+
+    /// What deleting as `action` asks the runtime for: the turn, or the swipe shown.
+    pub fn deletion(&self, turn_id: &str, action: MessageAction) -> Option<Action> {
+        let turn = self.turns().iter().find(|turn| turn.id == turn_id)?;
+        match action {
+            MessageAction::Delete => Some(Action::DeleteTurn(turn.id.clone())),
+            MessageAction::DeleteSwipe => {
+                (turn.message.as_ref()).map(|message| Action::DeleteMessage(message.id.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn start_edit(&mut self, turn_id: &str, reasoning: bool) {
+        let Some(message) = (self.turns().iter())
+            .find(|turn| turn.id == turn_id)
+            .and_then(|turn| turn.message.as_ref())
+        else {
+            return;
+        };
+        let text = if reasoning {
+            message
+                .model
+                .as_ref()
+                .map_or_else(String::new, |model| model.reasoning.clone())
+        } else {
+            message.content.clone()
+        };
+        self.edit = Some(Edit {
+            turn: turn_id.to_owned(),
+            message: message.id.clone(),
+            reasoning,
+            editor: Editor::new(text),
+        });
+    }
+
+    pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {
+        let edit = self.edit.as_mut()?;
+        let plain = key.modifiers.is_empty();
+        match key.code {
+            KeyCode::Enter if plain => {
+                let text = edit.editor.text().to_owned();
+                let message = edit.message.clone();
+                Some(Command::Do(if edit.reasoning {
+                    Action::EditReasoning(message, text)
+                } else {
+                    Action::EditMessage(message, text)
+                }))
+            }
+            KeyCode::Esc if plain => {
+                self.edit = None;
+                Some(Command::None)
+            }
+            KeyCode::Tab | KeyCode::BackTab => Some(Command::None),
+            _ => edit.editor.handle_key(key).map(|_| Command::None),
+        }
+    }
+
+    /// Start selecting messages for deletion, nothing ticked, any edit put back.
+    pub fn start_selecting(&mut self) {
+        self.edit = None;
+        self.selecting = Some(Selecting::default());
+    }
+
+    fn selectable(&self) -> Vec<String> {
+        (self.turns().iter())
+            .filter(|turn| turn.message.is_some())
+            .map(|turn| turn.id.clone())
+            .collect()
+    }
+
+    /// Tick the marked message, or untick it, and make it the anchor.
+    pub fn tick(&mut self) {
+        let Some(id) = self.marked_turn().map(|turn| turn.id.clone()) else {
+            return;
+        };
+        if !self.selectable().contains(&id) {
+            return;
+        }
+        let Some(selecting) = &mut self.selecting else {
+            return;
+        };
+        if !selecting.ticked.remove(&id) {
+            selecting.ticked.insert(id.clone());
+        }
+        selecting.anchor = Some(id);
+    }
+
+    pub fn tick_range(&mut self) {
+        let ids = self.selectable();
+        let marked = self.marked_turn().map(|turn| turn.id.clone());
+        let Some(selecting) = &mut self.selecting else {
+            return;
+        };
+        let at = |id: &Option<String>| ids.iter().position(|each| Some(each) == id.as_ref());
+        let (Some(anchor), Some(target)) = (at(&selecting.anchor), at(&marked)) else {
+            return;
+        };
+        for id in &ids[anchor.min(target)..=anchor.max(target)] {
+            selecting.ticked.insert(id.clone());
+        }
+    }
+
+    /// Delete the ticked messages, when any is.
+    pub fn delete_ticked(&self) -> Command {
+        match &self.selecting {
+            Some(selecting) if !selecting.ticked.is_empty() => {
+                let ids = (self.turns().iter())
+                    .filter(|turn| selecting.ticked.contains(&turn.id))
+                    .map(|turn| turn.id.clone())
+                    .collect();
+                Command::Do(Action::DeleteTurns(ids))
+            }
+            _ => Command::None,
+        }
     }
 
     /// A key the composer answers for the chat: Enter sends its `text`, ignored while a
@@ -343,109 +607,13 @@ impl Chat {
         }
     }
 
-    /// A key with the transcript focused.
-    pub fn transcript_key(&mut self, key: KeyEvent) -> Command {
-        let live = self.live.is_some();
-        let count = self.turns().len();
-        match key.code {
-            KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => {
-                self.cursor = (self.cursor + 1).min(count.saturating_sub(1));
-            }
-            KeyCode::Home | KeyCode::Char('g') => self.cursor = 0,
-            KeyCode::End | KeyCode::Char('G') => self.cursor = count.saturating_sub(1),
-            KeyCode::Char('z') => {
-                if let Some(turn) = self.selected().map(|turn| turn.id.clone())
-                    && !self.expanded.remove(&turn)
-                {
-                    self.expanded.insert(turn);
-                }
-            }
-            KeyCode::Char('p') => self.inspector = !self.inspector,
-            KeyCode::Char('s') => return Command::Do(Action::OpenSettings),
-            KeyCode::Char('q') => return Command::Do(Action::CloseChat),
-            KeyCode::Char('n') if !self.view.temporary => {
-                let name = self.view.name.clone().unwrap_or_default();
-                return Command::Modal(Modal::prompt("Rename chat", name, Submit::RenameChat));
-            }
-            _ if live => {}
-            KeyCode::Char('v') => self.selection = Some(BTreeSet::new()),
-            KeyCode::Left | KeyCode::Char('h') => return self.swipe(Direction::Left),
-            KeyCode::Right | KeyCode::Char('l') => return self.swipe(Direction::Right),
-            _ => return self.turn_key(key),
-        }
-        Command::None
-    }
-
-    /// A key acting on the selected turn.
-    fn turn_key(&self, key: KeyEvent) -> Command {
-        let Some(turn) = self.selected() else {
-            return Command::None;
-        };
-        let message = turn.message.as_ref();
-        let footer = self.swipeable().is_some_and(|tail| tail.id == turn.id);
-        match key.code {
-            KeyCode::Char('t') => Command::Do(Action::ToggleTurn(turn.id.clone())),
-            KeyCode::Char('d') => Command::Modal(Modal::Confirm {
-                text: "Delete?".to_owned(),
-                detail: Some("The whole turn, every swipe.".to_owned()),
-                action: Action::DeleteTurn(turn.id.clone()),
-            }),
-            KeyCode::Char('x') if footer && turn.message_count > 1 => {
-                let Some(message) = message else {
-                    return Command::None;
-                };
-                Command::Modal(Modal::Confirm {
-                    text: "Delete?".to_owned(),
-                    detail: Some("This swipe.".to_owned()),
-                    action: Action::DeleteMessage(message.id.clone()),
-                })
-            }
-            KeyCode::Char('K') if self.cursor > 0 => {
-                Command::Do(Action::MoveTurn(turn.id.clone(), self.cursor - 1))
-            }
-            KeyCode::Char('J') if self.cursor + 1 < self.turns().len() => {
-                Command::Do(Action::MoveTurn(turn.id.clone(), self.cursor + 1))
-            }
-            KeyCode::Char('e') => match message {
-                Some(message) => Command::Modal(Modal::prompt(
-                    "Edit message",
-                    message.content.clone(),
-                    Submit::EditMessage(message.id.clone()),
-                )),
-                None => Command::None,
-            },
-            KeyCode::Char('R') => {
-                match message.and_then(|m| m.model.as_ref().map(|model| (m, model))) {
-                    Some((message, model)) => Command::Modal(Modal::prompt(
-                        "Edit reasoning",
-                        model.reasoning.clone(),
-                        Submit::EditReasoning(message.id.clone()),
-                    )),
-                    None => Command::None,
-                }
-            }
-            KeyCode::Char('c') if self.continuable(turn) => {
-                self.generate(Generate::Continue(turn.id.clone()))
-            }
-            KeyCode::Char('i') => match message.filter(|m| m.role == Role::Assistant) {
-                Some(message) => Command::Do(Action::Itemization(message.id.clone())),
-                None => Command::None,
-            },
-            _ => Command::None,
-        }
-    }
-
-    /// What the composer's place reads while selecting turns for deletion.
     pub fn selection_lines(&self) -> Option<[Line<'static>; 2]> {
-        let count = self.selection.as_ref()?.len();
+        let count = self.selecting.as_ref()?.ticked.len();
         Some([
-            Line::from(format!(
-                "{count} selected. Space toggles the selected message."
-            )),
+            Line::from(format!("{count} selected.")),
             Line::styled(
                 format!(
-                    "Enter Delete {} · Esc Cancel",
+                    "enter: Delete {}   esc: Cancel",
                     format::count(count, "message")
                 ),
                 fg(P.muted),
@@ -453,11 +621,12 @@ impl Chat {
         ])
     }
 
-    /// The transcript's rows at `width` columns: the cards, one blank row between, a live send's
-    /// card after them, and each note after the turn it followed; the selected turn's rows marked,
-    /// its header reversed while `focused`.
-    pub fn rows(&self, width: usize, focused: bool) -> Rows {
+    /// The transcript's rows at `width` columns at `now`: the cards, one blank row between, a
+    /// live send's card after them, and each note after the turn it followed; the marked message's
+    /// rows marked, an in-place edit's cursor drawn while `focused`.
+    pub fn rows(&self, width: usize, focused: bool, now: Instant) -> Rows {
         let live = self.live.as_ref();
+        let marked = self.marked();
         let mut rows = Rows::default();
         let mut number = 0;
         let notes = |rows: &mut Rows, after: usize| {
@@ -478,25 +647,44 @@ impl Chat {
             let start = rows.rows.len();
             let swiping = live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
             let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
-            self.card(&mut rows, shown, number, swiping, width, focused);
-            if index == self.cursor {
+            let card = Card {
+                turn: shown,
+                number,
+                swiping,
+                width,
+                focused,
+                now,
+            };
+            self.card(&mut rows, &card);
+            if marked == Some(index) {
                 for row in &mut rows.rows[start..] {
                     row.marked = true;
                 }
             }
+            rows.spans.push(start..rows.rows.len());
             rows.push(Line::default());
             notes(&mut rows, index + 1);
         }
         if let Some(live) = live.filter(|live| matches!(live.generate, Generate::Send(_))) {
             number += 1;
             match &live.turn {
-                Some(turn) => self.card(&mut rows, turn, number, Some(live), width, focused),
+                Some(turn) => {
+                    let card = Card {
+                        turn,
+                        number,
+                        swiping: Some(live),
+                        width,
+                        focused,
+                        now,
+                    };
+                    self.card(&mut rows, &card);
+                }
                 None => {
                     rows.push(Line::from(vec![
                         Span::styled(format!("#{number} "), fg(P.muted)),
                         Span::styled(self.character.clone(), bold(P.assistant)),
                     ]));
-                    body(&mut rows, live_text(live), width);
+                    body(&mut rows, live_text(live, now), width);
                 }
             }
         }
@@ -506,37 +694,32 @@ impl Chat {
         rows
     }
 
-    /// The card of `turn`, the `number`th with a message, its reply from `swiping` while that
-    /// generates it: a swipe's preview, or a sent reply's new turn, once the generation started.
-    fn card(
-        &self,
-        rows: &mut Rows,
-        turn: &TurnView,
-        number: usize,
-        swiping: Option<&Live>,
-        width: usize,
-        focused: bool,
-    ) {
-        let focused = focused || self.selection.is_some();
-        let selected = focused && self.selected().is_some_and(|t| t.id == turn.id);
-        let marked = self.selection.as_ref().map(|selection| {
-            if selection.contains(&turn.id) {
-                "[x] "
-            } else {
-                "[ ] "
-            }
-        });
+    /// The card of `card`'s turn.
+    fn card(&self, rows: &mut Rows, card: &Card) {
+        let Card {
+            turn,
+            number,
+            swiping,
+            width,
+            focused,
+            now,
+        } = *card;
         let Some(message) = &turn.message else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
             return;
         };
+        let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let role_style = match message.role {
             Role::User => bold(P.user),
             Role::Assistant => bold(P.assistant),
         };
         let mut header = vec![];
-        if let Some(marked) = marked {
-            header.push(Span::raw(marked));
+        if let Some(selecting) = &self.selecting {
+            header.push(if selecting.ticked.contains(&turn.id) {
+                Span::styled(TICK, fg(P.success))
+            } else {
+                Span::raw(TICK_BLANK)
+            });
         }
         header.push(Span::styled(format!("#{number} "), fg(P.muted)));
         if !message.participant.is_empty() {
@@ -557,14 +740,10 @@ impl Chat {
         if !turn.enabled {
             header.push(Span::styled(" · Disabled", fg(P.warning)));
         }
-        let mut header = Line::from(header);
-        if selected {
-            header = header.reversed();
-        }
-        rows.push(header);
+        rows.push(Line::from(header));
         let (content, reasoning, durations) = match swiping {
             Some(live) => (
-                live_text(live),
+                live_text(live, now),
                 live.reasoning.clone(),
                 (live.content_duration, live.reasoning_duration),
             ),
@@ -577,6 +756,7 @@ impl Chat {
                 )
             }
         };
+        let editing_reasoning = edit.filter(|edit| edit.reasoning);
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
             let summary = if swiping.is_some() && blank(&content) {
@@ -589,42 +769,53 @@ impl Chat {
             } else {
                 "Thinking...".to_owned()
             };
-            let open = self.expanded.contains(&turn.id);
+            let open = self.open || editing_reasoning.is_some();
             let toggle = if open { "▾" } else { "▸" };
             rows.push(Line::styled(
                 format!("  {toggle} {summary}"),
                 fg(P.muted).add_modifier(Modifier::ITALIC),
             ));
-            if open {
+            if open && editing_reasoning.is_none() {
                 rows.text(reasoning, 4, width, fg(P.muted));
             }
         }
-        body(rows, content, width);
-        if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selection.is_none() {
+        if let Some(edit) = editing_reasoning {
+            rows.field(edit, edit.indent(), width, focused);
+        }
+        match edit.filter(|edit| !edit.reasoning) {
+            Some(edit) => rows.field(edit, edit.indent(), width, focused),
+            None => body(rows, content, width),
+        }
+        if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
             let (active, count) = match swiping {
                 Some(live) if live.turn.is_none() => {
                     (turn.message_count + 1, turn.message_count + 1)
                 }
                 _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),
             };
-            let mut footer = format!("  ‹ {active}/{count} ›");
-            if count > 1 && swiping.is_none() {
-                footer.push_str(" · x Delete swipe");
-            }
-            if swiping.is_none() && self.continuable(turn) {
-                footer.push_str(" · c Continue");
-            }
-            rows.push(Line::styled(footer, fg(P.muted)));
+            rows.push(Line::styled(format!("  ‹ {active}/{count} ›"), fg(P.muted)));
         }
     }
 }
 
-/// What a live generation shows: its text, or while nothing has come, how long it has waited.
-fn live_text(live: &Live) -> String {
+/// A card to draw: its turn, the `number`th with a message, its reply from `swiping` while that
+/// generates it (a swipe's preview, or a sent reply's new turn, once the generation started), at
+/// `width` columns and `now`, the edit's cursor drawn while `focused`.
+#[derive(Clone, Copy)]
+struct Card<'a> {
+    turn: &'a TurnView,
+    number: usize,
+    swiping: Option<&'a Live>,
+    width: usize,
+    focused: bool,
+    now: Instant,
+}
+
+fn live_text(live: &Live, now: Instant) -> String {
     if live.received {
         return live.content.clone();
     }
-    let seconds = live.started.elapsed().as_secs();
+    let seconds = now.saturating_duration_since(live.started).as_secs();
     match seconds {
         0..3 => String::new(),
         3..8 => format!("Waiting for model... ({seconds}s)"),

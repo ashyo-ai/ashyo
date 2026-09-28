@@ -1,18 +1,20 @@
 
 use ashyo::chat::Timestamp;
-use ashyo::config::{Protocol, ProviderKey};
 use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Style, Stylize};
-use ratatui::text::{Line, Text};
-use ratatui::widgets::{Block, Gauge, Paragraph, Tabs, Wrap};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use super::app::{Action, Command, Generate};
-use super::field::{self, truncate};
-use super::format;
-use super::theme::P;
+use super::format::{self, fitting, wrap};
+use super::scroll::{follow_row, scrollbar};
+use super::status::bar;
+use super::theme::{P, band, bold, fg};
+
+/// The cells the itemization's budget bar takes at most.
+const BAR_CELLS: usize = 24;
 
 /// `value`'s text: a string as itself, else its JSON.
 fn text(value: &Value) -> String {
@@ -27,17 +29,45 @@ fn parse(json: &str) -> Result<Value, String> {
     serde_json::from_str(json).map_err(|error| error.to_string())
 }
 
-/// Scroll `scroll` by `key`, returning whether it moved.
-fn scroll_key(scroll: &mut u16, key: KeyEvent) -> bool {
-    match key.code {
-        KeyCode::Up | KeyCode::Char('k') => *scroll = scroll.saturating_sub(1),
-        KeyCode::Down | KeyCode::Char('j') => *scroll = scroll.saturating_add(1),
-        KeyCode::PageUp => *scroll = scroll.saturating_sub(10),
-        KeyCode::PageDown => *scroll = scroll.saturating_add(10),
-        KeyCode::Home => *scroll = 0,
-        _ => return false,
+/// `text` wrapped to `width`, a line a row.
+fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
+    (wrap(text, width).into_iter())
+        .map(|line| Line::styled(line, style))
+        .collect()
+}
+
+/// Draw `lines` in `window` from `offset`, clamped so the window stays on them, the bar in its
+/// last column; returns the offset drawn at.
+fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
+    let visible = usize::from(window.height);
+    let offset = offset.min(lines.len().saturating_sub(visible));
+    let text = window.width.saturating_sub(2);
+    for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
+        buffer.set_line(window.x, window.y + i as u16, line, text);
     }
-    true
+    scrollbar(buffer, window, offset, lines.len());
+    offset
+}
+
+/// The columns a box's window gives its text: the window less the blank and the bar.
+fn text_width(window: Rect) -> usize {
+    usize::from(window.width.saturating_sub(2)).max(1)
+}
+
+/// A scroll key for a window of `visible` rows: up and down a row, the pages a window, Home and
+/// End the whole way; none for any other key.
+fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
+    let page = visible.max(1) as isize;
+    let rows = match key.code {
+        KeyCode::Up => -1,
+        KeyCode::Down => 1,
+        KeyCode::PageUp => -page,
+        KeyCode::PageDown => page,
+        KeyCode::Home => return Some(0),
+        KeyCode::End => return Some(usize::MAX),
+        _ => return None,
+    };
+    Some(offset.saturating_add_signed(rows))
 }
 
 /// A prompt a generation would send, held until it is sent or canceled.
@@ -46,74 +76,94 @@ pub struct Inspector {
     pub subtitle: String,
     pub artifact: String,
     pub generate: Generate,
-    pub scroll: u16,
+    /// The window's first row.
+    pub offset: usize,
 }
 
 impl Inspector {
     /// The inspection `json` of the prompt `generate` would send.
     pub fn new(json: &str, generate: Generate) -> Result<Inspector, String> {
         let inspection = parse(json)?;
-        let title = match serde_json::from_value::<Protocol>(inspection["protocol"].clone()) {
-            Ok(protocol) => format!("Prompt inspector: {}", protocol.label()),
-            Err(_) => "Prompt inspector".to_owned(),
+        let title = match inspection["kind"].as_str() {
+            Some("chat_completions_messages") => "Prompt inspector: Chat Completions",
+            Some("text_completions_prompt") => "Prompt inspector: Text Completions",
+            _ => "Prompt inspector",
         };
-        let provider = serde_json::from_value::<ProviderKey>(inspection["provider"].clone())
-            .map_or_else(|_| text(&inspection["provider"]), |p| p.label().to_owned());
-        let subtitle = [provider, text(&inspection["model"])]
+        let subtitle = [text(&inspection["provider"]), text(&inspection["model"])]
             .into_iter()
             .filter(|part| !part.is_empty())
             .collect::<Vec<_>>()
             .join(" · ");
         Ok(Inspector {
-            title,
+            title: title.to_owned(),
             subtitle,
             artifact: text(&inspection["artifact"]),
             generate,
-            scroll: 0,
+            offset: 0,
         })
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> Command {
+    pub fn title(&self, columns: usize) -> String {
+        let keys = "enter: send, esc: cancel";
+        let mut candidates = Vec::new();
+        if self.subtitle.is_empty() {
+            candidates.push(format!("{} — {keys}", self.title));
+        } else {
+            candidates.push(format!("{} — {} — {keys}", self.title, self.subtitle));
+            candidates.push(format!("{} — {keys}", self.subtitle));
+        }
+        candidates.push(keys.to_owned());
+        fitting(columns, &candidates)
+    }
+
+    /// Enter sends the prompt, Esc cancels the generation, and the scroll keys scroll a window
+    /// of `visible` rows.
+    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Enter => Command::Do(Action::Generate(self.generate.clone())),
-            KeyCode::Esc | KeyCode::Char('q') => Command::Back,
+            KeyCode::Esc => Command::Back,
             _ => {
-                scroll_key(&mut self.scroll, key);
+                if let Some(offset) = scrolled(self.offset, key, visible) {
+                    self.offset = offset;
+                }
                 Command::None
             }
         }
     }
 
-    pub fn render(&self, frame: &mut Frame, area: Rect) {
-        let block = Block::bordered()
-            .title(format!(" {} ", self.title))
-            .title(Line::from(format!(" {} ", self.subtitle)).right_aligned())
-            .title_bottom(" Enter Send prompt · Esc Cancel generation ");
-        frame.render_widget(
-            Paragraph::new(self.artifact.as_str())
-                .block(block)
-                .wrap(Wrap { trim: false })
-                .scroll((self.scroll, 0)),
-            area,
-        );
+    /// The artifact wrapped in `window`, scrolled.
+    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let lines = wrapped(&self.artifact, text_width(window), Style::new());
+        self.offset = draw_lines(buffer, window, &lines, self.offset);
     }
 }
 
-/// The tabs of an itemization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ItemizationTab {
+pub enum View {
     Overview,
     Breakdown,
     Prompt,
 }
 
+impl View {
+    fn name(self) -> &'static str {
+        match self {
+            View::Overview => "Overview",
+            View::Breakdown => "Breakdown",
+            View::Prompt => "Prompt as sent",
+        }
+    }
+}
+
 /// A generated message's itemization.
 pub struct Itemization {
     pub itemization: Value,
-    pub tab: ItemizationTab,
-    pub scroll: u16,
-    /// The selected item of the breakdown.
+    pub view: View,
+    /// The window's first row.
+    pub offset: usize,
+    /// The highlighted item of the breakdown, and whether the window is to bring it into view.
     pub cursor: usize,
+    follow: bool,
     /// The items of the breakdown shown in full.
     pub expanded: Vec<bool>,
 }
@@ -124,9 +174,10 @@ impl Itemization {
         let count = itemization["items"].as_array().map_or(0, Vec::len);
         Ok(Itemization {
             itemization,
-            tab: ItemizationTab::Overview,
-            scroll: 0,
+            view: View::Overview,
+            offset: 0,
             cursor: 0,
+            follow: false,
             expanded: vec![false; count],
         })
     }
@@ -137,107 +188,122 @@ impl Itemization {
             .map_or(&[], Vec::as_slice)
     }
 
-    fn has_artifact(&self) -> bool {
-        !text(&self.itemization["artifact"]).is_empty()
-    }
-
-    fn tabs(&self) -> Vec<(ItemizationTab, &'static str)> {
-        let mut tabs = vec![
-            (ItemizationTab::Overview, "Overview"),
-            (ItemizationTab::Breakdown, "Breakdown"),
-        ];
-        if self.has_artifact() {
-            tabs.push((ItemizationTab::Prompt, "Prompt as sent"));
+    fn views(&self) -> Vec<View> {
+        if self.items().is_empty() {
+            return Vec::new();
         }
-        tabs
+        let mut views = vec![View::Overview, View::Breakdown];
+        if !text(&self.itemization["artifact"]).is_empty() {
+            views.push(View::Prompt);
+        }
+        views
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> Command {
+    pub fn title(&self, columns: usize) -> String {
+        let keys = match self.view {
+            View::Breakdown => "enter: open, esc: close",
+            _ => "esc: close",
+        };
+        if self.views().is_empty() {
+            return fitting(
+                columns,
+                &[format!("Prompt itemization — {keys}"), keys.to_owned()],
+            );
+        }
+        let view = self.view.name();
+        fitting(
+            columns,
+            &[
+                format!("Prompt itemization — {view} — {keys}"),
+                format!("{view} — {keys}"),
+            ],
+        )
+    }
+
+    /// Tab shows the next view, Esc closes; in the breakdown up and down move the highlight and
+    /// Enter opens its item or folds it; the scroll keys scroll a window of `visible` rows.
+    pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        let views = self.views();
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => return Command::Back,
-            KeyCode::Tab | KeyCode::BackTab | KeyCode::Left | KeyCode::Right => {
-                let tabs = self.tabs();
-                let index = tabs
+            KeyCode::Esc => return Command::Back,
+            KeyCode::Tab if !views.is_empty() => {
+                let at = views
                     .iter()
-                    .position(|(tab, _)| *tab == self.tab)
+                    .position(|view| *view == self.view)
                     .unwrap_or(0);
-                let forward = matches!(key.code, KeyCode::Tab | KeyCode::Right);
-                let next = if forward {
-                    index + 1
-                } else {
-                    index + tabs.len() - 1
-                };
-                self.tab = tabs[next % tabs.len()].0;
-                self.scroll = 0;
+                self.view = views[(at + 1) % views.len()];
+                self.offset = 0;
             }
-            _ if self.tab == ItemizationTab::Breakdown => match key.code {
-                KeyCode::Up | KeyCode::Char('k') => self.cursor = self.cursor.saturating_sub(1),
-                KeyCode::Down | KeyCode::Char('j') => {
-                    self.cursor = (self.cursor + 1).min(self.items().len().saturating_sub(1));
+            KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
+                let last = self.items().len().saturating_sub(1);
+                self.cursor = if key.code == KeyCode::Up {
+                    self.cursor.saturating_sub(1)
+                } else {
+                    (self.cursor + 1).min(last)
+                };
+                self.follow = true;
+            }
+            KeyCode::Enter if self.view == View::Breakdown => {
+                if let Some(open) = self.expanded.get_mut(self.cursor) {
+                    *open = !*open;
                 }
-                KeyCode::Enter | KeyCode::Char(' ') => {
-                    if let Some(open) = self.expanded.get_mut(self.cursor) {
-                        *open = !*open;
-                    }
-                }
-                _ => {}
-            },
+            }
             _ => {
-                scroll_key(&mut self.scroll, key);
+                if let Some(offset) = scrolled(self.offset, key, visible) {
+                    self.offset = offset;
+                }
             }
         }
         Command::None
     }
 
-    pub fn render(&self, frame: &mut Frame, area: Rect) {
+    /// Its status over the view shown, wrapped to `width`, and the row the breakdown's
+    /// highlighted item starts on.
+    fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let it = &self.itemization;
-        let block = Block::bordered()
-            .title(" Prompt itemization ")
-            .title_bottom(" Tab switch tab · Esc Close ");
-        let inner = block.inner(area);
-        frame.render_widget(block, area);
-        let [status, tabs_area, body] = Layout::vertical([
-            Constraint::Length(2),
-            Constraint::Length(1),
-            Constraint::Fill(1),
-        ])
-        .areas(inner);
-        frame.render_widget(
-            Paragraph::new(Text::from(vec![
-                Line::from(text(&it["status_label"])).bold(),
-                Line::from(text(&it["status_description"])).fg(P.muted),
-            ]))
-            .wrap(Wrap { trim: false }),
-            status,
-        );
-        if self.items().is_empty() {
-            frame.render_widget(Line::from("Nothing to show for this message."), tabs_area);
-            return;
+        let mut lines = wrapped(&text(&it["status_label"]), width, bold(P.text));
+        lines.extend(wrapped(
+            &text(&it["status_description"]),
+            width,
+            fg(P.muted),
+        ));
+        lines.push(Line::default());
+        if self.views().is_empty() {
+            lines.push(Line::raw("Nothing to show for this message."));
+            return (lines, None);
         }
-        let tabs = self.tabs();
-        let selected = tabs.iter().position(|(tab, _)| *tab == self.tab);
-        frame.render_widget(
-            Tabs::new(tabs.iter().map(|(_, title)| *title))
-                .select(selected)
-                .highlight_style(Style::new().reversed()),
-            tabs_area,
-        );
-        match self.tab {
-            ItemizationTab::Overview => self.render_overview(frame, body),
-            ItemizationTab::Breakdown => self.render_breakdown(frame, body),
-            ItemizationTab::Prompt => frame.render_widget(
-                Paragraph::new(text(&it["artifact"]))
-                    .wrap(Wrap { trim: false })
-                    .scroll((self.scroll, 0)),
-                body,
-            ),
+        let mut cursor = None;
+        match self.view {
+            View::Overview => lines.extend(self.overview(width)),
+            View::Breakdown => {
+                let (breakdown, at) = self.breakdown(width);
+                cursor = Some(lines.len() + at);
+                lines.extend(breakdown);
+            }
+            View::Prompt => lines.extend(wrapped(&text(&it["artifact"]), width, Style::new())),
         }
+        (lines, cursor)
     }
 
-    fn render_overview(&self, frame: &mut Frame, area: Rect) {
+    /// The view in `window`, scrolled, the breakdown's highlight brought into view after it
+    /// moved.
+    pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let (lines, cursor) = self.lines(text_width(window));
+        if let Some(cursor) = cursor.filter(|_| self.follow) {
+            let visible = usize::from(window.height);
+            self.offset = follow_row(self.offset, cursor, visible, lines.len());
+        }
+        self.follow = false;
+        self.offset = draw_lines(buffer, window, &lines, self.offset);
+    }
+
+    fn overview(&self, width: usize) -> Vec<Line<'static>> {
         let it = &self.itemization;
         let row = |label: &str, value: String| {
-            Line::from(vec![format!("{label}: ").fg(P.muted), value.into()])
+            Line::from(vec![
+                Span::styled(format!("{label}: "), fg(P.muted)),
+                Span::raw(value),
+            ])
         };
         let mut lines = Vec::new();
         let model = text(&it["model"]);
@@ -303,23 +369,32 @@ impl Itemization {
             .find(|row| row["key"] == "effective")
             .and_then(|row| row["value"].as_f64())
             .unwrap_or(0.0);
-        let gauge_height = if effective > 0.0 { 1 } else { 0 };
         lines.push(Line::default());
-        lines.push(Line::from("Budget").bold());
-        lines.push(row(&text(&overview["label"]), thousands(total)).bold());
+        lines.push(Line::styled("Budget", bold(P.text)));
+        if effective > 0.0 {
+            let used = budget["used"].as_f64().unwrap_or(total);
+            let percent = used / effective * 100.0;
+            let label = format!(" Used: {} tokens ({percent:.0}%)", thousands(used));
+            let cells = width.saturating_sub(format::width(&label)).min(BAR_CELLS);
+            let mut spans = bar(percent, cells);
+            spans.push(Span::raw(label));
+            lines.push(Line::from(spans));
+        }
+        let bolded = |line: Line<'static>| line.style(Style::new().add_modifier(Modifier::BOLD));
+        lines.push(bolded(row(&text(&overview["label"]), thousands(total))));
         for budget_row in rows {
             let line = row(
                 &text(&budget_row["label"]),
                 thousands(budget_row["value"].as_f64().unwrap_or(0.0)),
             );
             lines.push(if budget_row["key"] == "remaining" {
-                line.bold()
+                bolded(line)
             } else {
                 line
             });
         }
         if budget["over"].as_bool() == Some(true) {
-            lines.push(Line::from("Over budget").fg(P.error).bold());
+            lines.push(Line::styled("Over budget", bold(P.error)));
         }
         for rejection in it["rejected"].as_array().into_iter().flatten() {
             let label = format!(
@@ -329,78 +404,55 @@ impl Itemization {
             );
             let tokens = rejection["estimate_sum"].as_f64().unwrap_or(0.0);
             lines.push(row(&label, format!("{} tokens", thousands(tokens))));
-            lines.push(Line::from(format!("  {}", text(&rejection["policy_label"]))).fg(P.muted));
+            lines.push(Line::styled(
+                format!("  {}", text(&rejection["policy_label"])),
+                fg(P.muted),
+            ));
         }
-        let [gauge_area, lines_area] =
-            Layout::vertical([Constraint::Length(gauge_height), Constraint::Fill(1)]).areas(area);
-        if effective > 0.0 {
-            let used = budget["used"].as_f64().unwrap_or(total);
-            let ratio = (used / effective).clamp(0.0, 1.0);
-            let style = if budget["over"].as_bool() == Some(true) {
-                Style::new().fg(P.error)
-            } else {
-                Style::new().fg(P.success)
-            };
-            frame.render_widget(
-                Gauge::default()
-                    .ratio(ratio)
-                    .gauge_style(style)
-                    .label(format!(
-                        "Used: {} tokens ({:.0}%)",
-                        thousands(used),
-                        used / effective * 100.0
-                    )),
-                gauge_area,
-            );
-        }
-        frame.render_widget(
-            Paragraph::new(Text::from(lines)).scroll((self.scroll, 0)),
-            lines_area,
-        );
+        lines
     }
 
-    fn render_breakdown(&self, frame: &mut Frame, area: Rect) {
-        let width = area.width as usize;
-        let entries = (self.items().iter().enumerate())
-            .map(|(index, item)| {
-                let open = self.expanded.get(index).copied().unwrap_or(false);
-                let estimate = match item["estimate"]["value"].as_f64() {
-                    Some(value) => {
-                        let value = value.round() as usize;
-                        format::count(value, "token")
-                    }
-                    None => "—".to_owned(),
-                };
-                let content = text(&item["content"]);
-                let toggle = if open { "▾" } else { "▸" };
-                let mut header = Line::from(vec![
-                    format!("{toggle} {} ", text(&item["header"])).bold(),
-                    truncate(&content).fg(P.muted),
-                    format!(" · {estimate}").into(),
-                ]);
-                if index == self.cursor {
-                    header = header.reversed();
+    fn breakdown(&self, width: usize) -> (Vec<Line<'static>>, usize) {
+        let mut lines = Vec::new();
+        let mut cursor = 0;
+        for (index, item) in self.items().iter().enumerate() {
+            let open = self.expanded.get(index).copied().unwrap_or(false);
+            let estimate = match item["estimate"]["value"].as_f64() {
+                Some(value) => format::count(value.round() as usize, "token"),
+                None => "—".to_owned(),
+            };
+            let content = text(&item["content"]);
+            let toggle = if open { "▾" } else { "▸" };
+            let mut header = vec![Span::styled(
+                format!("{toggle} {} ", text(&item["header"])),
+                Style::new().add_modifier(Modifier::BOLD),
+            )];
+            if !open {
+                let preview = format::truncate(&content.replace('\n', " "), 80);
+                header.push(Span::styled(preview, fg(P.muted)));
+            }
+            header.push(Span::raw(format!(" · {estimate}")));
+            let mut header = Line::from(header);
+            if index == self.cursor {
+                cursor = lines.len();
+                header = header.style(band());
+            }
+            lines.push(header);
+            if open {
+                lines.push(Line::styled(
+                    format!(
+                        "  {} · {}",
+                        text(&item["origin_label"]),
+                        text(&item["eviction_label"])
+                    ),
+                    fg(P.muted),
+                ));
+                for line in wrap(&content, width.saturating_sub(2)) {
+                    lines.push(Line::raw(format!("  {line}")));
                 }
-                let mut lines = vec![header];
-                if open {
-                    lines.push(
-                        Line::from(format!(
-                            "  {} · {}",
-                            text(&item["origin_label"]),
-                            text(&item["eviction_label"])
-                        ))
-                        .fg(P.muted),
-                    );
-                    lines.extend(
-                        format::wrap(&content, width.saturating_sub(2))
-                            .into_iter()
-                            .map(|line| Line::from(format!("  {line}"))),
-                    );
-                }
-                lines
-            })
-            .collect();
-        field::render_entries(frame, area, entries, Some(self.cursor), Block::new());
+            }
+        }
+        (lines, cursor)
     }
 }
 

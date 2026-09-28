@@ -1,13 +1,14 @@
 
-use super::commands::{COMMANDS, label};
+use super::commands::{COMMANDS, description, label};
 use super::format::{width, wrap_words};
 
 /// Below it the descriptions read as one word per line, so each key goes on a line of its own.
 const MIN_DESCRIPTION_WIDTH: usize = 16;
 
 /// Every binding, and every command where the composer's keys are listed, each its keys and what
-/// they do; the newline row worded by whether the terminal tells Shift-Enter from Enter.
-pub fn entries(enhanced: bool) -> Vec<(String, String)> {
+/// they do; the newline row worded by whether the terminal tells Shift-Enter from Enter, and
+/// `/inspector` by whether the prompt inspector is on.
+pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
     let mut newline = "insert newline in composer".to_owned();
     if !enhanced {
         newline.push_str(" (a shift+enter this terminal does not distinguish sends instead)");
@@ -36,7 +37,7 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
     entries.extend(
         COMMANDS
             .iter()
-            .map(|command| (label(command), command.description.to_owned())),
+            .map(|command| (label(command), description(command, inspector).to_owned())),
     );
     entries.extend([
         entry(
@@ -102,8 +103,60 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
             "paste the system clipboard into the composer from any pane: through the clipboard tool where there is one, otherwise by asking the terminal, which not every terminal allows; the terminal's own paste key always works",
         ),
         entry(
+            "shift+up / shift+down",
+            "with the transcript focused, jump to the previous / next message and mark it; nothing elsewhere",
+        ),
+        entry(
+            "ctrl+home / ctrl+end",
+            "jump the transcript to its first / newest message and mark it, from the composer too; the docked pane to its top / bottom",
+        ),
+        entry(
+            "up / down (transcript focused)",
+            "scroll the transcript a row",
+        ),
+        entry(
+            "g / G, home / end (transcript focused)",
+            "jump to transcript top / bottom",
+        ),
+        entry(
+            "/ (transcript focused)",
+            "search the transcript: enter highlights every match and brings the window to the first; a search for nothing clears the highlights",
+        ),
+        entry(
+            "n / N (transcript focused)",
+            "next / previous search match, the one the search is on highlighted in the accent",
+        ),
+        entry(
+            "ctrl+o",
+            "open every reasoning block, and fold them again",
+        ),
+        entry(
+            "left / right (transcript focused)",
+            "swipe the last reply to its previous / next alternate, generating a new one past the last",
+        ),
+        entry(
+            "tab (transcript focused)",
+            "dock the marked message's actions under the transcript: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe, previous or next swipe, and continue",
+        ),
+        entry(
+            "up / down (actions docked)",
+            "move the highlight between the docked actions",
+        ),
+        entry(
+            "tab / enter / esc (actions docked)",
+            "highlight the next action / run the highlighted one / close them; a delete asks first, where y deletes and n or esc keeps it",
+        ),
+        entry(
+            "enter / esc (editing a message)",
+            "save the message edited in its card / put its text back; the composer's keys edit it",
+        ),
+        entry(
+            "space / shift+up / shift+down / enter (deleting messages)",
+            "tick the marked message, or untick it / move the mark and tick every message from the one ticked last to it / delete the ticked messages",
+        ),
+        entry(
             "esc",
-            "take down a selection, dismiss the completion dock, close a box, otherwise stop the generation",
+            "close the search, take down a selection, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation",
         ),
         entry(
             "esc esc",
@@ -112,50 +165,6 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
         entry(
             "left / right (empty composer)",
             "swipe the last reply to its previous / next alternate, generating a new one past the last",
-        ),
-        entry(
-            "up / down, k / j (transcript focused)",
-            "select the previous / next message",
-        ),
-        entry(
-            "home / end, g / G (transcript focused)",
-            "select the first / last message",
-        ),
-        entry(
-            "left / right, h / l (transcript focused)",
-            "swipe the last reply to its previous / next alternate",
-        ),
-        entry(
-            "e / R (transcript focused)",
-            "edit the selected message / its reasoning",
-        ),
-        entry(
-            "z / t (transcript focused)",
-            "show or hide the selected message's reasoning / enable or disable its turn",
-        ),
-        entry(
-            "d / x (transcript focused)",
-            "delete the selected turn / the last reply's alternate shown",
-        ),
-        entry(
-            "K / J (transcript focused)",
-            "move the selected turn up / down",
-        ),
-        entry(
-            "c / i (transcript focused)",
-            "continue the last reply / itemize the selected reply's prompt",
-        ),
-        entry(
-            "v (transcript focused)",
-            "select messages to delete: space ticks the selected one, enter deletes the ticked ones, esc stops",
-        ),
-        entry(
-            "p (transcript focused)",
-            "turn the prompt inspector on or off: a send, a swipe, and a continue show their prompt first",
-        ),
-        entry(
-            "n / s / q (transcript focused)",
-            "rename the chat / open its settings / close it",
         ),
         entry(
             "tab / shift+tab, right / left (settings)",
@@ -191,21 +200,18 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
             "new item / import a character card / rename the item / delete it",
         ),
         entry(
-            "enter (prompt inspector)",
-            "send the prompt shown",
+            "enter / esc (prompt inspector)",
+            "send the prompt shown / cancel the generation",
         ),
         entry(
-            "tab / shift+tab, right / left (prompt itemization)",
-            "the next / previous tab; up / down and enter move through and open the breakdown's items",
+            "tab (prompt itemization)",
+            "the next view: overview, breakdown, prompt as sent; up / down and enter move through and open the breakdown's items",
         ),
         entry(
-            "up / down, pageup / pagedown, home (prompt inspector, prompt itemization)",
-            "scroll",
+            "up / down, home / end (prompt inspector, prompt itemization)",
+            "scroll a row / to the top or the bottom",
         ),
-        entry(
-            "q / esc (settings, library, prompt inspector, prompt itemization)",
-            "close the box",
-        ),
+        entry("q / esc (settings, library)", "close the box"),
         entry(
             "enter / esc (text prompt)",
             "save the text / cancel; typing narrows a list of options, up / down select one",
@@ -222,9 +228,9 @@ pub fn entries(enhanced: bool) -> Vec<(String, String)> {
 /// The key help's lines at `width` columns: the keys in a column as wide as the widest label and
 /// each description wrapped beside them, or each label on a line of its own over its description
 /// indented two when that leaves the descriptions too narrow.
-pub fn lines(width: usize, enhanced: bool) -> Vec<String> {
+pub fn lines(width: usize, enhanced: bool, inspector: bool) -> Vec<String> {
     let width = width.max(1);
-    let entries = entries(enhanced);
+    let entries = entries(enhanced, inspector);
     let key_width = entries.iter().map(|(keys, _)| self::width(keys)).max();
     let key_width = key_width.unwrap_or(0);
     let gap = 2;

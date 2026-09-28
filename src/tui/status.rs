@@ -47,7 +47,7 @@ fn aligned(tokens: i64) -> String {
 
 /// The bar of `cells` cells filled `percent`: full cells, an eighth for the part cell, then the
 /// rail, the part cell and the rail over the band.
-fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
+pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     if cells == 0 {
         return Vec::new();
     }

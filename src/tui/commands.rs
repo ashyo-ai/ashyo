@@ -29,6 +29,8 @@ pub const RENAME: &str = "/rename";
 pub const NEW: &str = "/new";
 pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
+pub const DELETE: &str = "/delete";
+pub const INSPECTOR: &str = "/inspector";
 pub const KEYS: &str = "/keys";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
@@ -70,6 +72,18 @@ pub const COMMANDS: &[Command] = &[
         description: "Close this chat",
     },
     Command {
+        name: DELETE,
+        argument: None,
+        kind: Kind::None,
+        description: "Delete messages",
+    },
+    Command {
+        name: INSPECTOR,
+        argument: None,
+        kind: Kind::None,
+        description: INSPECTOR_OFF,
+    },
+    Command {
         name: KEYS,
         argument: None,
         kind: Kind::None,
@@ -94,6 +108,18 @@ pub const COMMANDS: &[Command] = &[
         description: "Exit the application",
     },
 ];
+
+/// What `/inspector` reads with the prompt inspector off, and on.
+const INSPECTOR_OFF: &str = "Inspector: off";
+const INSPECTOR_ON: &str = "Inspector: on";
+
+pub fn description(command: &Command, inspector: bool) -> &'static str {
+    if command.name == INSPECTOR && inspector {
+        INSPECTOR_ON
+    } else {
+        command.description
+    }
+}
 
 /// The command of `commands` named `name`.
 pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {

@@ -6,7 +6,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{self, truncate, wrap_words};
+use super::format::{self, fitting, truncate, wrap_words};
 use super::scroll::{drag_row, follow_row, moved, nearest_row, scrollbar};
 use super::theme::{P, band, bold, fg};
 
@@ -75,13 +75,6 @@ fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> 
     let (open, disk) = (matching(open), matching(disk));
     let rule = (!open.is_empty() && !disk.is_empty()).then_some(Row::Rule);
     open.into_iter().chain(rule).chain(disk).collect()
-}
-
-fn fitting(width: usize, candidates: &[String]) -> String {
-    (candidates.iter())
-        .find(|candidate| format::width(candidate) <= width)
-        .unwrap_or(&candidates[candidates.len() - 1])
-        .clone()
 }
 
 impl Picker {

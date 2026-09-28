@@ -22,6 +22,7 @@ pub mod terminal;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod transcript;
 
 use std::io::{self, Write};
 use std::time::Duration;
