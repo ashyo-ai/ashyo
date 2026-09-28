@@ -394,6 +394,57 @@ fn opening_normalizes_the_chat_against_the_config() {
 }
 
 #[test]
+fn opening_an_open_chat_normalizes_it_and_writes_its_state() {
+    let paths = scratch("reopen-normalizes");
+    write(&paths, &openable(bundle("a", None)));
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    runtime.open_chat("a").unwrap();
+    runtime
+        .with_chat("a", |chat| {
+            chat.state.participants.persona.preset = "Nobody".to_owned();
+            chat.state.prompt.system_prompt.preset = Some("Missing".to_owned());
+        })
+        .unwrap();
+    let chat = runtime.open_chat("a").unwrap();
+    assert_eq!(chat.state.participants.persona.preset, "User");
+    assert_eq!(
+        chat.state.prompt.system_prompt.preset.as_deref(),
+        Some("Default")
+    );
+    assert_eq!(saved(&paths, "a").state, chat.state);
+
+    let id = runtime.create_chat(None);
+    runtime.open_chat(&id).unwrap();
+    assert!(!paths.chats_dir.join(&id).exists());
+    runtime
+        .with_chat(&id, |chat| {
+            chat.state.participants.character.preset = "Nobody".to_owned();
+        })
+        .unwrap();
+    let chat = runtime.open_chat(&id).unwrap();
+    assert_eq!(chat.state.participants.character.preset, "Assistant");
+    let state = fs::read_to_string(paths.chats_dir.join(&id).join("state.json")).unwrap();
+    assert_eq!(chat::parse_state(&state).unwrap(), chat.state);
+    assert!(!runtime.catalog().contains_key(&id));
+}
+
+#[test]
+fn opening_the_open_temporary_chat_normalizes_it_in_memory_only() {
+    let paths = scratch("reopen-temporary");
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let id = runtime.create_temporary_chat(None);
+    runtime
+        .with_chat(&id, |chat| {
+            chat.state.participants.persona.preset = "Nobody".to_owned();
+        })
+        .unwrap();
+    let chat = runtime.open_chat(&id).unwrap();
+    assert_eq!(chat.state.participants.persona.preset, "User");
+    assert!(!paths.chats_dir.join(&id).exists());
+    assert!(fs::read_dir(&paths.chats_dir).unwrap().next().is_none());
+}
+
+#[test]
 fn operations_that_save_write_the_chat() {
     let paths = scratch("saving-operations");
     let runtime = Runtime::prepare(paths.clone()).unwrap();

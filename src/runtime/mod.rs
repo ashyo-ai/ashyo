@@ -313,11 +313,15 @@ impl Runtime {
     /// A copy of the open chat with `id`, opening it first if it is not open: its bundle is
     /// loaded and normalized against the config, re-cataloged, and registered, then what its
     /// connection reports is refreshed, as [`Runtime::refresh_chat_connection_metadata`] does.
+    /// A chat already open is normalized against the config instead, as
+    /// [`Runtime::delete_preset`] normalizes it.
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
         {
             let mut shared = self.lock();
             let shared = &mut *shared;
-            if let Some(chat) = shared.open_chat(id) {
+            if shared.open_chat(id).is_some() {
+                self.normalize_open_chat(shared, id)?;
+                let chat = shared.open_chat(id).expect("the chat is open");
                 return Ok(chat.clone());
             }
             let chats_dir = &self.paths.chats_dir;
@@ -637,8 +641,9 @@ impl Runtime {
     }
 
     /// Delete the item of `kind` named `name`, save the config, and normalize every open chat
-    /// against it, normalizing the `state.json` of a saved one that changed as well; the
-    /// temporary chat only in memory. A closed chat is normalized when it is next opened.
+    /// against it, writing the state of each that changed from memory to its `state.json`, even
+    /// one never saved; the temporary chat only in memory. A closed chat is normalized when it
+    /// is next opened.
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
@@ -647,16 +652,27 @@ impl Runtime {
         config.save(&self.paths.config_file)?;
         shared.config = config;
         info!("Deleted library item {kind:?} {name:?}");
-        let config = &shared.config;
-        if let Some(chat) = &mut shared.temporary_chat {
-            chat.state.normalize(config);
+        let ids: Vec<String> = (shared.temporary_chat.iter())
+            .chain(shared.registered_chats.values())
+            .map(|chat| chat.id.clone())
+            .collect();
+        for id in ids {
+            self.normalize_open_chat(shared, &id)?;
         }
-        for chat in shared.registered_chats.values_mut() {
-            if chat.state.normalize(config) && chat.time_saved.is_some() {
-                chat::rewrite_state(&self.paths.chats_dir.join(&chat.id), |state| {
-                    state.normalize(config)
-                })?;
-            }
+        Ok(())
+    }
+
+    /// Normalize the state of the open chat with `id` against the config, writing it from memory
+    /// to the chat's `state.json` if that changed anything, creating the chat's directory if it
+    /// has none yet; the temporary chat's only in memory.
+    fn normalize_open_chat(&self, shared: &mut Shared, id: &str) -> Result<()> {
+        let config = &shared.config;
+        if let Some(chat) = shared.temporary_chat.as_mut().filter(|chat| chat.id == id) {
+            chat.state.normalize(config);
+        } else if let Some(chat) = shared.registered_chats.get_mut(id)
+            && chat.normalize_state(&self.paths.chats_dir.join(id), config)?
+        {
+            info!("Wrote chat {id}'s normalized state");
         }
         Ok(())
     }

@@ -1613,6 +1613,33 @@ fn deleting_a_preset_normalizes_the_open_chats() {
     assert!(persona.overrides.is_empty());
     assert_eq!(saved_state(&paths, &id).participants.persona, persona);
 
+    runtime
+        .with_chat(&id, |chat| {
+            chat.state.participants.character.preset = "Aria".to_owned();
+            chat.state.prompt.system_prompt.preset = name("Neutral");
+        })
+        .unwrap();
+    let unsaved = runtime.create_chat(None);
+    runtime
+        .with_chat(&unsaved, |chat| {
+            chat.state.prompt.system_prompt.preset = name("Neutral");
+        })
+        .unwrap();
+    runtime
+        .delete_preset(Kind::SystemPrompt, "Neutral")
+        .unwrap();
+    let state = open(&runtime, &id).state;
+    assert_eq!(state.participants.character.preset, "Aria");
+    assert_eq!(
+        state.prompt.system_prompt.preset.as_deref(),
+        Some(builtin::DEFAULT_SYSTEM_PROMPT)
+    );
+    assert_eq!(saved_state(&paths, &id), state);
+    let state = open(&runtime, &unsaved).state;
+    assert_eq!(saved_state(&paths, &unsaved), state);
+    assert!(!paths.chats_dir.join(&unsaved).join("meta.json").exists());
+    assert!(!runtime.catalog().contains_key(&unsaved));
+
     let error = runtime
         .delete_preset(Kind::Persona, builtin::DEFAULT_PERSONA)
         .unwrap_err();

@@ -176,13 +176,28 @@ impl Chat {
     /// store and cache the index of the store's item log.
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
-        if chat.state.normalize(config) {
-            write_file(&dir.join("state.json"), &state_to_string(&chat.state))?;
-        }
+        chat.normalize_state(dir, config)?;
         let store = Store::new(dir);
         sweep_chat_context_records(&store, &chat)?;
         chat.context_item_index = Some(index_context_item_log(&store)?);
         Ok(chat)
+    }
+}
+
+impl Chat {
+    /// Normalize the chat's state against `config` and, if that changed anything, write it from
+    /// memory to `state.json` in `dir`, creating `dir` if it does not exist. Returns whether it
+    /// changed.
+    pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
+        let changed = self.state.normalize(config);
+        if changed {
+            fs::create_dir_all(dir).map_err(|source| Error::Io {
+                path: dir.to_owned(),
+                source,
+            })?;
+            write_file(&dir.join("state.json"), &state_to_string(&self.state))?;
+        }
+        Ok(changed)
     }
 }
 
