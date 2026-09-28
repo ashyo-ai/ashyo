@@ -4,6 +4,7 @@ use std::mem;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -21,6 +22,9 @@ use ashyo::runtime::{Adapter, Paths, Runtime};
 use ashyo::tokenizer::{ModelSlugs, canonicalize_model_name, select_tokenizer_vocabulary};
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
+
+#[path = "support/log.rs"]
+mod logs;
 
 const SYSTEM_PROMPT: &str =
     "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
@@ -1740,6 +1744,36 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
         .join(&id)
         .join("state.json");
     assert!(!fs::read_to_string(state).unwrap().contains("context_size"));
+}
+
+#[test]
+fn a_chat_closed_and_reopened_while_its_metadata_is_fetched_learns_nothing() {
+    let runtime = Arc::new(runtime("retrieval-reopened"));
+    let chat_id: Arc<std::sync::OnceLock<String>> = Arc::default();
+    let fetches = AtomicUsize::new(0);
+    let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));
+    let (port, _requests) = serve(move |_, _| {
+        if fetches.fetch_add(1, Ordering::SeqCst) > 0 {
+            return (200, r#"{"value":8192}"#.to_owned());
+        }
+        let id = id_cell.get().unwrap();
+        reopener.close_chat(id).unwrap();
+        reopener.open_chat(id).unwrap();
+        (200, r#"{"value":13312}"#.to_owned())
+    });
+    let id = koboldcpp_chat(&runtime, port, None);
+    chat_id.set(id.clone()).unwrap();
+    let mark = logs::mark();
+    runtime.refresh_chat_connection_metadata(&id).unwrap();
+    let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
+    let size = chat
+        .setting(&runtime.config(), Kind::Connection, "context_size")
+        .unwrap();
+    assert_eq!(size.value, json!(8192));
+    let reports = logs::reports_since(mark, &id);
+    assert_eq!(reports.len(), 1);
+    assert!(reports[0].starts_with("WARN "));
+    assert!(reports[0].contains("learned nothing"));
 }
 
 // Inspection.

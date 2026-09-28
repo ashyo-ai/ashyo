@@ -92,6 +92,9 @@ struct Shared {
     registered_chats: HashMap<String, Chat>,
     /// The open temporary chat, if any.
     temporary_chat: Option<Chat>,
+    /// The number of the latest opening, the registration of a chat, loaded, created, or
+    /// temporary; never repeating within the process.
+    openings: u64,
     endpoints: transport::Endpoints,
     /// When the context-gc task last swept.
     context_gc_last_run: Option<Instant>,
@@ -101,6 +104,13 @@ struct Shared {
 }
 
 impl Shared {
+    /// `chat` numbered as a new opening, ready to register.
+    fn opening(&mut self, mut chat: Chat) -> Chat {
+        self.openings += 1;
+        chat.opening = self.openings;
+        chat
+    }
+
     /// The open chat with `id`: the temporary chat, else a registered one.
     fn open_chat(&mut self, id: &str) -> Option<&mut Chat> {
         match &mut self.temporary_chat {
@@ -210,6 +220,7 @@ impl Runtime {
                     catalog,
                     registered_chats: HashMap::new(),
                     temporary_chat: None,
+                    openings: 0,
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
@@ -276,7 +287,10 @@ impl Runtime {
             ..Chat::new(name)
         };
         let id = chat.id.clone();
-        self.lock().registered_chats.insert(id.clone(), chat);
+        let mut shared = self.lock();
+        let chat = shared.opening(chat);
+        shared.registered_chats.insert(id.clone(), chat);
+        drop(shared);
         info!("Created chat {id}");
         id
     }
@@ -286,7 +300,9 @@ impl Runtime {
     pub fn create_temporary_chat(&self, name: Option<String>) -> String {
         let chat = Chat::new(name);
         let id = chat.id.clone();
-        self.lock().temporary_chat = Some(chat);
+        let mut shared = self.lock();
+        shared.temporary_chat = Some(shared.opening(chat));
+        drop(shared);
         info!("Created temporary chat {id}");
         id
     }
@@ -330,6 +346,7 @@ impl Runtime {
                 result => result?,
             };
             catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
+            let chat = shared.opening(chat);
             shared.registered_chats.insert(id.to_owned(), chat);
             info!("Opened chat {id}");
         }

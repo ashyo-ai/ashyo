@@ -660,13 +660,15 @@ impl Runtime {
     /// Learn what the connection of the open chat with `chat_id` has to report: the context
     /// size its provider reports, set on the chat when it has none or updates it automatically,
     /// and the names of the providers its provider routes to, until they are known; both only
-    /// while the chat is still open once they are fetched. A failed fetch learns nothing; a chat
+    /// while the chat is still open as the same opening once they are fetched, a chat closed,
+    /// reopened, or replaced meanwhile learning nothing. A failed fetch learns nothing; a chat
     /// without a provider has nothing to learn.
     pub fn refresh_chat_connection_metadata(&self, chat_id: &str) -> Result<()> {
         let adapter = match self.adapter(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(()),
             adapter => adapter?,
         };
+        let opening = adapter.chat.opening;
         let size = fetch_chat_connection_context_size(&adapter.chat, &adapter.config, &adapter);
         let providers = if self.model_provider_names_missing() {
             let fetched = self.fetch_model_provider_list(adapter.config.provider(adapter.provider));
@@ -676,8 +678,17 @@ impl Runtime {
         };
         let mut shared = self.lock();
         let shared = &mut *shared;
-        let Some(chat) = shared.open_chat(chat_id) else {
-            return Ok(());
+        let chat = match shared.open_chat(chat_id) {
+            Some(chat) if chat.opening == opening => chat,
+            _ => {
+                if size.is_some() || providers.is_some() {
+                    warn!(
+                        "Fetching chat {chat_id}'s connection metadata learned nothing: the chat \
+                         was closed or reopened while it was fetched"
+                    );
+                }
+                return Ok(());
+            }
         };
         if let Some(size) = size {
             let config = &adapter.config;
@@ -713,5 +724,122 @@ impl Runtime {
         };
         chat.update_settings(&mut config.clone(), &patch)?;
         Adapter::new(self, &chat, &config)?.list_models()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, OnceLock};
+    use std::thread;
+
+    use super::*;
+    use crate::runtime::Paths;
+
+    const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
+
+    /// A runtime on a fresh data directory named `name`, OpenRouter reached over plain HTTP on
+    /// the loopback `port`. Providers are code-owned, so no config file can point one there.
+    fn loopback_runtime(name: &str, port: u16) -> Runtime {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target/tmp/provider")
+            .join(name);
+        let _ = fs::remove_dir_all(&root);
+        let runtime = Runtime::prepare(Paths {
+            config_file: root.join("config").join("ashyo.json"),
+            chats_dir: root.join("chats"),
+            shipped_tokenizers_dir: crate::tokenizer::shipped_tokenizers_dir(),
+        })
+        .unwrap();
+        let mut shared = runtime.lock();
+        let provider = (shared.config.providers.iter_mut())
+            .find(|provider| provider.key == ProviderKey::Openrouter)
+            .unwrap();
+        provider.address = "127.0.0.1".to_owned();
+        provider.port = Some(port.into());
+        provider.ssl = false;
+        drop(shared);
+        runtime
+    }
+
+    /// A saved OpenRouter chat, open.
+    fn openrouter_chat(runtime: &Runtime) -> String {
+        let id = runtime.create_chat(None);
+        let patch = SettingsPatch {
+            connection_provider: Some(Some(ProviderKey::Openrouter)),
+            connection_overrides: Map::from_iter([("model".to_owned(), json!("test/model-1"))]),
+            ..Default::default()
+        };
+        runtime.update_chat_settings(&id, &patch).unwrap();
+        id
+    }
+
+    /// Listen on a loopback port, answering each request with the status and body `handler`
+    /// gives for its path.
+    fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handler = Arc::new(handler);
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let handler = Arc::clone(&handler);
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+                    let mut header = String::new();
+                    while reader.read_line(&mut header).unwrap() > 0 && header != "\r\n" {
+                        header.clear();
+                    }
+                    let (status, body) = handler(&path);
+                    let head = format!(
+                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(body.as_bytes());
+                });
+            }
+        });
+        port
+    }
+
+    #[test]
+    fn a_chat_reopened_while_its_metadata_is_fetched_records_no_provider_names() {
+        let runtime: Arc<OnceLock<Runtime>> = Arc::default();
+        let chat_id: Arc<OnceLock<String>> = Arc::default();
+        let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));
+        let reopened = AtomicBool::new(false);
+        let reopening = AtomicBool::new(false);
+        let port = serve(move |path| {
+            if path != "/api/v1/providers" || reopening.load(Ordering::SeqCst) {
+                return (500, String::new());
+            }
+            if !reopened.swap(true, Ordering::SeqCst) {
+                let (runtime, id) = (reopener.get().unwrap(), id_cell.get().unwrap());
+                reopening.store(true, Ordering::SeqCst);
+                runtime.close_chat(id).unwrap();
+                runtime.open_chat(id).unwrap();
+                reopening.store(false, Ordering::SeqCst);
+            }
+            (200, PROVIDERS.to_owned())
+        });
+        let runtime = runtime.get_or_init(|| loopback_runtime("names-reopened", port));
+        let id = openrouter_chat(runtime);
+        chat_id.set(id.clone()).unwrap();
+        runtime.refresh_chat_connection_metadata(&id).unwrap();
+        assert!(runtime.model_provider_names_missing());
+        runtime.refresh_chat_connection_metadata(&id).unwrap();
+        let names = runtime.lock().providers.model_provider_names.clone();
+        assert_eq!(
+            names,
+            HashMap::from([("chutes".to_owned(), "Chutes".to_owned())])
+        );
     }
 }

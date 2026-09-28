@@ -42,6 +42,9 @@ pub struct Chat {
     /// The prompt snapshot of each message generated while the chat was open, by message id,
     /// held in memory only until the message leaves the chat; never saved.
     pub prompt_snapshots: HashMap<String, Snapshot>,
+    /// The number the runtime gave the opening that registered the chat, distinct for every
+    /// registration within the process; zero until registered, and never saved.
+    pub opening: u64,
 }
 
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
@@ -115,6 +118,7 @@ impl Chat {
             streaming: false,
             active_request: None,
             prompt_snapshots: HashMap::new(),
+            opening: 0,
         }
     }
 
