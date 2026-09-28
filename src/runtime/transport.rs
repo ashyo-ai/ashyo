@@ -10,7 +10,7 @@ use std::io::{self, BufReader};
 use std::panic;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{PoisonError, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -20,15 +20,12 @@ use ureq::BodyReader;
 
 use crate::transport::{
     self, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request, Result,
-    TransportStatus, now_ms,
+    TransportStatus, WAIT_INTERVAL, now_ms,
 };
 
 use crate::report::Chain;
 
 use super::{Runtime, State};
-
-/// How long a gate or a call's wait sleeps between checks.
-const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 
 /// An endpoint and the channel ordering its supervisor to run a probe.
 struct Entry {
@@ -151,19 +148,29 @@ impl fmt::Debug for Response {
     }
 }
 
-/// A call running on its own thread, handing its results back over a channel. Dropping it
-/// abandons the thread, which ends once its pending I/O returns and it finds no one listening.
+/// A request's call running on its own thread, handing its results back over a channel.
+/// Dropping it abandons the thread, which ends once its pending I/O returns and it finds no one
+/// listening: within the wait interval once the request is cancelled, since the thread's calls
+/// watch the request's cancellation.
 struct Worker<T> {
     results: Receiver<T>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl<T: Send + 'static> Worker<T> {
-    fn start(name: &str, work: impl FnOnce(Sender<T>) + Send + 'static) -> Worker<T> {
+    fn start(
+        name: &str,
+        request: &Request,
+        work: impl FnOnce(Sender<T>) + Send + 'static,
+    ) -> Worker<T> {
         let (sender, results) = mpsc::channel();
+        let cancel = Arc::clone(&request.stop);
         let thread = thread::Builder::new()
             .name(name.to_owned())
-            .spawn(move || work(sender))
+            .spawn(move || {
+                transport::cancel_calls_on_this_thread(cancel);
+                work(sender);
+            })
             .expect("the OS starts a thread");
         Worker {
             results,
@@ -300,7 +307,7 @@ impl Runtime {
         let api_key = request.api_key.clone();
         let prompt = request.prompt.clone();
         let read_timeout = request.read_timeout;
-        let mut worker = Worker::start("ashyo-request", move |results| {
+        let mut worker = Worker::start("ashyo-request", request, move |results| {
             let reply = transport::post_stream(&agent, &url, &api_key, &prompt, read_timeout);
             let _ = results.send(reply);
         });
@@ -328,7 +335,7 @@ impl Runtime {
             return Ok(());
         }
         let Response { body, claim } = response;
-        let mut worker = Worker::start("ashyo-request-read", move |events| {
+        let mut worker = Worker::start("ashyo-request-read", request, move |events| {
             let mut body = BufReader::new(body);
             loop {
                 let event = transport::read_event(&mut body);
@@ -373,7 +380,9 @@ impl Runtime {
     }
 
     /// Wait for `worker`'s next result, checking every 100 ms whether `request` was cancelled.
-    /// None if it was; a stall if the read timeout passes first, which marks the endpoint.
+    /// None if it was, a result that arrives once it was included, since a cancel fails the
+    /// worker's I/O and the failure is no one's to report; a stall if the read timeout passes
+    /// first, which marks the endpoint.
     fn wait_for_worker<T: Send + 'static>(
         &self,
         worker: &mut Worker<T>,
@@ -386,6 +395,7 @@ impl Runtime {
                 return Ok(None);
             }
             match worker.results.recv_timeout(WAIT_INTERVAL) {
+                Ok(_) if request.stop_requested() => return Ok(None),
                 Ok(result) => return Ok(Some(result)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {

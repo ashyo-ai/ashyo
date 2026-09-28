@@ -18,6 +18,6 @@ pub use error::{Error, Result};
 pub use request::Request;
 pub use stream::Delta;
 
-pub(crate) use endpoint::{GateStep, IMMEDIATE_GATE, address, now_ms, run_probe};
-pub(crate) use http::{Reply, agent, get, post, post_stream};
+pub(crate) use endpoint::{GateStep, IMMEDIATE_GATE, WAIT_INTERVAL, address, now_ms, run_probe};
+pub(crate) use http::{Reply, agent, cancel_calls_on_this_thread, get, post, post_stream};
 pub(crate) use stream::{Event, decode, read_event};

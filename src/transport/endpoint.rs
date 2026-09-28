@@ -30,6 +30,10 @@ pub(crate) const IMMEDIATE_GATE: Duration = Duration::from_secs(3);
 /// The connect timeout of a gated call, and of a probe.
 pub(crate) const GATED_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a gate or a call's wait sleeps between checks, and the longest slice a cancellable
+/// call's socket read waits before it checks whether its request was cancelled.
+pub(crate) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
+
 /// How long after its last use a polled endpoint is still probed, in milliseconds.
 const POLL_INTEREST: u64 = 600_000;
 

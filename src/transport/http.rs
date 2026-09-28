@@ -3,7 +3,10 @@
 //! status, and duration at `debug`, and its request and response bodies at `trace`; never its
 //! headers, which carry the API key.
 
+use std::cell::RefCell;
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use log::{debug, trace};
@@ -16,7 +19,7 @@ use ureq::unversioned::transport::{
 };
 use ureq::{Agent, Body, BodyReader, RequestBuilder};
 
-use super::endpoint::GATED_CONNECT_TIMEOUT;
+use super::endpoint::{GATED_CONNECT_TIMEOUT, WAIT_INTERVAL};
 
 /// The outcome of a call.
 pub(crate) enum Reply<T> {
@@ -32,9 +35,38 @@ pub(crate) enum Reply<T> {
     Broken(ureq::Error),
 }
 
+thread_local! {
+    /// The cancellation of the request whose calls this thread makes, if it makes a request's.
+    static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Make `cancel` the cancellation of every call this thread makes from now on: once it is set,
+/// the call's pending socket read gives up within the wait interval and its next socket write
+/// fails, both with a connection-aborted I/O error. ureq performs a call's I/O on the thread
+/// that makes it, so a request's worker sets this before it calls ureq, and the shared agent
+/// reads it at each read and write, never at connect, since a pooled connection outlives the
+/// call that opened it.
+pub(crate) fn cancel_calls_on_this_thread(cancel: Arc<AtomicBool>) {
+    CANCEL.set(Some(cancel));
+}
+
+/// This thread's call cancellation, if it has one.
+fn cancellation() -> Option<Arc<AtomicBool>> {
+    CANCEL.with_borrow(Clone::clone)
+}
+
+fn cancelled_error() -> ureq::Error {
+    ureq::Error::Io(io::Error::new(
+        io::ErrorKind::ConnectionAborted,
+        "the request was cancelled",
+    ))
+}
+
 /// Bounds every socket read of a connection by the receive-response timeout of the request that
 /// opened it: ureq bounds only whole phases, and a streamed body has no phase bound, so without
-/// this a silent server would hold a read, its thread, and its socket for good.
+/// this a silent server would hold a read, its thread, and its socket for good. On a thread whose
+/// calls are cancellable it also ends a cancelled call's I/O: see
+/// [`cancel_calls_on_this_thread`].
 #[derive(Debug)]
 struct ReadBound;
 
@@ -51,11 +83,50 @@ impl<In: Transport> Connector<In> for ReadBound {
     }
 }
 
-/// A transport whose every read waits at most `bound`, or less if its phase ends sooner.
+/// A transport whose every read waits at most `bound`, or less if its phase ends sooner. On a
+/// thread whose calls are cancellable, a read waits in slices of at most the wait interval,
+/// giving up between them once the call is cancelled, and a cancelled call's write sends
+/// nothing.
 #[derive(Debug)]
 struct BoundedReads<T> {
     inner: T,
     bound: Option<Duration>,
+}
+
+impl<T: Transport> BoundedReads<T> {
+    /// Wait for input as `timeout` bounds it, in slices of at most the wait interval, failing
+    /// between slices once `cancel` is set. A slice timing out is no failure until `timeout`
+    /// passes, when it fails as a single wait of `timeout` would.
+    fn await_input_sliced(
+        &mut self,
+        timeout: NextTimeout,
+        cancel: &AtomicBool,
+    ) -> Result<bool, ureq::Error> {
+        let deadline = timeout
+            .not_zero()
+            .and_then(|limit| Instant::now().checked_add(*limit));
+        loop {
+            if cancel.load(Ordering::SeqCst) {
+                return Err(cancelled_error());
+            }
+            let slice = deadline.map_or(WAIT_INTERVAL, |deadline| {
+                deadline
+                    .saturating_duration_since(Instant::now())
+                    .min(WAIT_INTERVAL)
+            });
+            if slice.is_zero() {
+                return Err(ureq::Error::Timeout(timeout.reason));
+            }
+            let slice = NextTimeout {
+                after: slice.into(),
+                reason: timeout.reason,
+            };
+            match self.inner.await_input(slice) {
+                Err(ureq::Error::Timeout(_)) => {}
+                result => return result,
+            }
+        }
+    }
 }
 
 impl<T: Transport> Transport for BoundedReads<T> {
@@ -64,6 +135,9 @@ impl<T: Transport> Transport for BoundedReads<T> {
     }
 
     fn transmit_output(&mut self, amount: usize, timeout: NextTimeout) -> Result<(), ureq::Error> {
+        if cancellation().is_some_and(|cancel| cancel.load(Ordering::SeqCst)) {
+            return Err(cancelled_error());
+        }
         self.inner.transmit_output(amount, timeout)
     }
 
@@ -75,7 +149,10 @@ impl<T: Transport> Transport for BoundedReads<T> {
             },
             _ => timeout,
         };
-        self.inner.await_input(timeout)
+        match cancellation() {
+            Some(cancel) => self.await_input_sliced(timeout, &cancel),
+            None => self.inner.await_input(timeout),
+        }
     }
 
     fn is_open(&mut self) -> bool {

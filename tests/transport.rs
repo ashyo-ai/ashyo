@@ -632,17 +632,80 @@ fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
     assert!(elapsed < Duration::from_secs(3));
 }
 
+/// Serve one request by writing `head`, then telling the test through `ready` and reading
+/// until end of file, for at most 5 s: `closes` gets whether the read found end of file and when.
+fn silent_after(
+    head: &'static str,
+    ready: mpsc::Sender<()>,
+    closes: mpsc::Sender<(bool, Instant)>,
+) -> impl Fn(&mut TcpStream) + Send + 'static {
+    move |stream| {
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.flush().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let _ = ready.send(());
+        let eof = matches!(stream.read(&mut [0; 1]), Ok(0));
+        let _ = closes.send((eof, Instant::now()));
+    }
+}
+
+/// Cancel a stream once its backend has sent `head` and gone silent, with a read timeout of
+/// 300 s, and assert the backend's side of the socket reads end of file within 1 s of the
+/// cancel, the stream ending as a cancel does, handing back nothing.
+fn assert_cancel_releases_connection(name: &str, head: &'static str) {
+    let runtime = runtime(name, None);
+    let (ready, readies) = mpsc::channel();
+    let (closed, closes) = mpsc::channel();
+    let (port, _requests) = serve(silent_after(head, ready, closed));
+    let request = request(port, 300);
+    let mut deltas = 0;
+    let (result, cancelled) = thread::scope(|scope| {
+        let stream = scope.spawn(|| runtime.run_request_stream(&request, |_| deltas += 1));
+        readies.recv_timeout(Duration::from_secs(5)).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        let cancelled = Instant::now();
+        request.cancel();
+        (stream.join().unwrap(), cancelled)
+    });
+    result.unwrap();
+    assert_eq!(deltas, 0);
+    let (eof, at) = closes.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(eof);
+    let elapsed = at.saturating_duration_since(cancelled);
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+}
+
+#[test]
+fn a_cancelled_stream_releases_its_connection_at_once() {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+    assert_cancel_releases_connection("cancel-releases-stream", head);
+}
+
+/// The backend is still processing the prompt: it sent no response yet.
+#[test]
+fn a_cancelled_send_releases_its_connection_at_once() {
+    assert_cancel_releases_connection("cancel-releases-send", "");
+}
+
 /// A loopback listener whose accept queue is full, so a connect to it gets no answer, and the
 /// connections filling it.
 fn unanswering_listener() -> (TcpListener, Vec<TcpStream>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let filling = fill_accept_queue(&listener);
+    (listener, filling)
+}
+
+/// Connect to `listener` until its accept queue is full, returning the connections filling it.
+fn fill_accept_queue(listener: &TcpListener) -> Vec<TcpStream> {
     let address = listener.local_addr().unwrap();
     let mut filling = Vec::new();
     while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
         filling.push(stream);
         assert!(filling.len() < 10_000, "the accept queue never filled");
     }
-    (listener, filling)
+    filling
 }
 
 #[test]
@@ -661,4 +724,54 @@ fn stop_ends_a_waiting_gate_without_re_creating_its_endpoint() {
     assert!(matches!(result, Err(Error::EndpointUnavailable { .. })));
     assert!(elapsed < Duration::from_secs(1));
     assert!(runtime.transport_status().endpoints.is_empty());
+}
+
+/// A request cancelled while its backend holds the connect, its accept queue full, sends
+/// nothing once the backend accepts the connection.
+#[test]
+fn a_request_cancelled_while_connecting_sends_nothing_once_connected() {
+    let runtime = runtime("cancel-while-connecting", None);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    runtime.claim_endpoint(&url(port), Gate::Immediate).unwrap();
+    // The probe the gate ran is the first connection queued.
+    let _probe = listener.accept().unwrap();
+    let filling = fill_accept_queue(&listener);
+    let fillers: Vec<_> = filling
+        .iter()
+        .map(|stream| stream.local_addr().unwrap())
+        .collect();
+    let request = request(port, 300);
+    let (result, elapsed) = thread::scope(|scope| {
+        let send = scope.spawn(|| timed(|| runtime.send_request(&request)));
+        thread::sleep(Duration::from_millis(300));
+        request.cancel();
+        send.join().unwrap()
+    });
+    assert!(result.unwrap().is_none());
+    assert!(elapsed < Duration::from_secs(1), "{elapsed:?}");
+    listener.set_nonblocking(true).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut drained = Vec::new();
+    let mut connection = loop {
+        assert!(
+            Instant::now() < deadline,
+            "the cancelled request never connected"
+        );
+        match listener.accept() {
+            Ok((stream, peer)) if fillers.contains(&peer) => drained.push(stream),
+            Ok((stream, _)) => break stream,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    };
+    connection.set_nonblocking(false).unwrap();
+    connection
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    let mut sent = Vec::new();
+    connection.read_to_end(&mut sent).unwrap();
+    assert_eq!(String::from_utf8_lossy(&sent), "");
 }

@@ -1,6 +1,7 @@
 //! A completion request: what a send posts, and whether it was asked to stop.
 
 use std::fmt;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -21,7 +22,8 @@ pub struct Request {
     pub(crate) prompt: String,
     /// The provider's message for a JSON error body.
     pub(crate) parse_error: fn(&Value) -> String,
-    pub(crate) stop: AtomicBool,
+    /// Set by a cancel; shared with the call's worker threads, whose transport reads it.
+    pub(crate) stop: Arc<AtomicBool>,
 }
 
 impl fmt::Debug for Request {
@@ -60,12 +62,13 @@ impl Request {
             read_timeout: Duration::from_secs(backend.read_timeout.unsigned_abs()),
             prompt,
             parse_error,
-            stop: AtomicBool::new(false),
+            stop: Arc::new(AtomicBool::new(false)),
         }
     }
 
     /// Ask the request to stop: a gate or wait it is in returns within 100 ms, abandoning the
-    /// call.
+    /// call, and the call's pending socket read gives up within 100 ms too, closing its
+    /// connection; a call still connecting sends nothing once connected.
     pub fn cancel(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }
