@@ -1,14 +1,11 @@
-//! A field list as the settings box and the library lay it out: rows built from the view specs,
-//! each a heading or a field with its label, value, and the note on it, and what editing a field
-//! sets.
+//! A field list as the settings and the library lay it out in their box: rows built from the
+//! view specs, each a heading or a field with its label, value, and the note on it, and what
+//! editing a field sets.
 
 use ashyo::config::Kind;
 use ashyo::view::{Control, Number};
-use ratatui::style::{Color, Modifier, Style, Stylize};
-use ratatui::text::{Line, Span};
+use ratatui::style::Color;
 use serde_json::Value;
-
-use super::theme::P;
 
 /// Where an edited value goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +27,8 @@ pub enum Target {
     Participant(Kind, &'static str),
     /// A field of the config item of the kind with the name, saved through the library.
     Item(Kind, String, String),
+    /// The library's item of the kind shown, by name.
+    Shown(Kind),
     /// Whether the sampler group with the title is hidden for the chat.
     HiddenGroup(&'static str),
     /// The appearance preference with the key.
@@ -135,7 +134,7 @@ pub struct Row {
     pub note: Option<String>,
     /// Whether the chat overrides the value.
     pub overridden: bool,
-    /// The kind of item whose preset actions the row offers.
+    /// The kind of item whose actions the row offers.
     pub kind: Option<Kind>,
     pub field: Option<Field>,
     pub color: Option<Color>,
@@ -198,35 +197,6 @@ impl Row {
     pub fn is_heading(&self) -> bool {
         self.value.is_none()
     }
-
-    /// The row as lines: a heading bold; a field's label, its value, and its note dimmed under
-    /// it, an overridden value marked `*` and highlighted; `selected` reversed.
-    pub fn lines(&self, selected: bool) -> Vec<Line<'_>> {
-        let style = if selected {
-            Style::new().add_modifier(Modifier::REVERSED)
-        } else {
-            Style::new()
-        };
-        let Some(value) = &self.value else {
-            return vec![Line::from(Span::styled(self.label.as_str(), style.bold()))];
-        };
-        let marker = if self.overridden { "* " } else { "  " };
-        let value_style = if self.overridden {
-            Style::new().fg(P.warning)
-        } else {
-            Style::new()
-        };
-        let mut first = value.lines();
-        let mut lines = vec![Line::from(vec![
-            Span::styled(format!("{marker}{}: ", self.label), style),
-            Span::styled(first.next().unwrap_or_default().to_owned(), value_style),
-        ])];
-        lines.extend(first.map(|line| Line::from(format!("    {line}")).style(value_style)));
-        if let Some(note) = &self.note {
-            lines.push(Line::from(format!("    {note}")).fg(P.muted));
-        }
-        lines
-    }
 }
 
 /// `value` as a row shows it, in full: a string as itself, null as `None`, a list of strings one
@@ -258,21 +228,6 @@ pub fn show_field(control: Control, value: &Value) -> String {
 
 /// What an empty list of model providers routes to.
 pub const ANY_PROVIDER: &str = "Any provider";
-
-/// The note of a model-provider field: `m` adds a listed provider, the typed edit reorders and
-/// removes them.
-pub const MODEL_PROVIDER_HINT: &str = "m Add provider · Enter edits one per line";
-
-/// What the key picking a value for `field` from its connection's provider asks for: a model
-/// for a model field, a provider to add for a model-provider field; nothing for another field.
-pub fn pick(field: &Field) -> super::app::Command {
-    use super::app::{Action, Command};
-    match field.control {
-        Control::ModelPicker => Command::Do(Action::PickModel(field.target.clone())),
-        Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(field.clone())),
-        _ => Command::None,
-    }
-}
 
 /// `text` cut to 80 characters, as a summary line shows a value.
 pub fn truncate(text: &str) -> String {
@@ -306,53 +261,6 @@ pub fn named_options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<(Valu
         .collect()
 }
 
-/// Draw `rows` in `area` inside `block`, `cursor`'s row selected and scrolled into view.
-pub fn render_rows(
-    frame: &mut ratatui::Frame,
-    area: ratatui::layout::Rect,
-    rows: &[Row],
-    cursor: Option<usize>,
-    block: ratatui::widgets::Block,
-) {
-    let entries = (rows.iter().enumerate())
-        .map(|(index, row)| row.lines(cursor == Some(index)))
-        .collect();
-    render_entries(frame, area, entries, cursor, block);
-}
-
-/// Draw `entries`, each some lines, in `area` inside `block`, scrolled so that `cursor`'s entry
-/// is in view.
-pub fn render_entries(
-    frame: &mut ratatui::Frame,
-    area: ratatui::layout::Rect,
-    entries: Vec<Vec<Line>>,
-    cursor: Option<usize>,
-    block: ratatui::widgets::Block,
-) {
-    let height = block.inner(area).height as usize;
-    let mut lines = Vec::new();
-    let mut selected = (0, 0);
-    for (index, entry) in entries.into_iter().enumerate() {
-        let start = lines.len();
-        lines.extend(entry);
-        if cursor == Some(index) {
-            selected = (start, lines.len());
-        }
-    }
-    let (start, end) = selected;
-    let scroll = if end - start > height {
-        start
-    } else {
-        end.saturating_sub(height).min(start)
-    };
-    frame.render_widget(
-        ratatui::widgets::Paragraph::new(lines)
-            .block(block)
-            .scroll((scroll as u16, 0)),
-        area,
-    );
-}
-
 /// The row after `cursor` in `direction` that is not a heading, if any.
 pub fn step(rows: &[Row], cursor: usize, forward: bool) -> usize {
     let found = if forward {
@@ -366,28 +274,4 @@ pub fn step(rows: &[Row], cursor: usize, forward: bool) -> usize {
 /// The first row that is not a heading, or 0.
 pub fn first(rows: &[Row]) -> usize {
     rows.iter().position(|row| !row.is_heading()).unwrap_or(0)
-}
-
-/// What the key editing `field` asks for: a boolean flips, a value with options is picked, and
-/// anything else is typed.
-pub fn edit(label: &str, field: &Field) -> super::app::Command {
-    use super::app::{Action, Command, Modal, Submit};
-    if field.control == Control::Boolean {
-        let flipped = !field.value.as_bool().unwrap_or(false);
-        return Command::Do(Action::Set(field.target.clone(), Value::Bool(flipped)));
-    }
-    if field.picks() {
-        let mut modal = Modal::pick(label, field.options.clone(), field.target.clone());
-        if let Modal::Pick { cursor, .. } = &mut modal {
-            *cursor = (field.options.iter())
-                .position(|(value, _)| *value == field.value)
-                .unwrap_or(0);
-        }
-        return Command::Modal(modal);
-    }
-    Command::Modal(Modal::prompt(
-        label,
-        field.text(),
-        Submit::Field(field.clone()),
-    ))
 }

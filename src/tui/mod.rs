@@ -1,5 +1,6 @@
 
 mod app;
+mod board;
 mod chat;
 mod clipboard;
 mod commands;
@@ -13,7 +14,6 @@ mod input;
 mod inspector;
 mod keyshelp;
 mod library;
-mod modal;
 mod picker;
 mod scroll;
 mod settings;

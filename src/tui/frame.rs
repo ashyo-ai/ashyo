@@ -14,7 +14,7 @@ use super::format::{truncate, width, wrap_words};
 use super::scroll::{follow_row, scrollbar};
 use super::theme::{P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
-use super::{keyshelp, modal, status};
+use super::{keyshelp, status};
 
 /// The smallest terminal the frame is drawn on.
 pub const MIN_WIDTH: u16 = 24;
@@ -276,9 +276,6 @@ impl App {
             area.width,
         );
         self.render_box(frame);
-        if let Some(modal) = &self.modal {
-            modal::render(frame, area, modal);
-        }
     }
 
     /// A notice naming each dimension that is short, centered both ways.
@@ -621,10 +618,6 @@ impl App {
                 .border_style(fg(P.border_accent)),
             border,
         );
-        let inner = Rect {
-            width: window.width.saturating_sub(1),
-            ..window
-        };
         let heading = match surface {
             Surface::Keys(offset) => {
                 let width = usize::from(window.width.saturating_sub(2));
@@ -654,8 +647,8 @@ impl App {
                 &settings.title(title.width.into())
             }
             Surface::Library(library) => {
-                library.render(frame, inner);
-                "library — esc: close"
+                library.render(frame.buffer_mut(), window);
+                &library.title(title.width.into())
             }
             Surface::Inspector(inspector) => {
                 inspector.render(frame.buffer_mut(), window);

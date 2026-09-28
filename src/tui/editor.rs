@@ -3,7 +3,7 @@ use std::ops::Range;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::{Line, Span, Text};
+use ratatui::text::{Line, Span};
 
 use super::format::{char_width, width, wrap_ranges};
 use super::theme::P;
@@ -314,23 +314,6 @@ impl Editor {
             _ => return None,
         }
         Some(EditKind::Other)
-    }
-
-    /// The text as lines, the cell under the cursor reversed, its character or a space at the
-    /// end of a line, and the selection in the selection role; each character a bullet if
-    /// `masked`.
-    pub fn view(&self, masked: bool) -> Text<'static> {
-        if masked {
-            return self.masked().view(false);
-        }
-        let mut lines = Vec::new();
-        let mut start = 0;
-        for line in self.text.split('\n') {
-            let end = start + line.len();
-            lines.push(self.row(start..end, true));
-            start = end + 1;
-        }
-        Text::from(lines)
     }
 
     /// The editor as a secret is drawn: each character a bullet, the cursor and the selection on

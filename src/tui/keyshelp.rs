@@ -79,11 +79,11 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         entry("ctrl+s", "open chat picker"),
         entry(
             "pageup / pagedown",
-            "scroll by a page: the completion dock, the focused settings list, the composer once it holds more rows than it shows, or the focused pane",
+            "scroll by a page: the completion dock, the focused settings or library list, the composer once it holds more rows than it shows, or the focused pane",
         ),
         entry(
             "mouse wheel",
-            "scroll whatever is under the pointer: transcript, docked prompt, composer, box, settings list, or completion dock",
+            "scroll whatever is under the pointer: transcript, docked prompt, composer, box, settings or library list, or completion dock",
         ),
         entry(
             "mouse click",
@@ -191,11 +191,11 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "swipe the last reply to its previous / next alternate, generating a new one past the last",
         ),
         entry(
-            "left / right (settings open)",
+            "left / right (settings or library open)",
             "move the focus between the categories and the highlighted category's rows",
         ),
         entry(
-            "up / down, pageup / pagedown (settings open)",
+            "up / down, pageup / pagedown (settings or library open)",
             "move the highlight in the focused list / scroll it by a window, the highlight left where it is",
         ),
         entry(
@@ -210,20 +210,15 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "tab / enter / esc (unsaved changes)",
             "switching a preset holding unsaved changes asks first: tab cycles discard and switch, save then switch, and cancel; enter answers, esc cancels",
         ),
-        entry("esc (settings open)", "close the settings"),
-        entry("up / down, k / j (library)", "select the previous / next row"),
         entry(
-            "left / right, h / l, tab / shift+tab (library)",
-            "move between the kinds, the items, and the fields",
+            "enter (library open)",
+            "on the item row, list the kind's items in place, up / down moving, enter showing one, esc going back; on a field, change it as in the settings, each change saved to the item; on an empty kind's new item, ask for the new item's name",
         ),
         entry(
-            "enter / m (library)",
-            "open the selected kind or item, or edit the selected field / pick its model or add a model provider",
+            "tab (library open)",
+            "cycle the item row's actions in the title row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; enter runs the one shown, esc backs out; new and rename ask for the name and import card for the card's path, enter giving it and esc cancelling; delete asks first, where y deletes and n or esc keeps it",
         ),
-        entry(
-            "n / i / r / x (library)",
-            "new item / import a character card / rename the item / delete it",
-        ),
+        entry("esc (settings or library open)", "close the box"),
         entry(
             "enter / esc (prompt inspector)",
             "send the prompt shown / cancel the generation",
@@ -236,12 +231,6 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "up / down, home / end (prompt inspector, prompt itemization)",
             "scroll a row / to the top or the bottom",
         ),
-        entry("q / esc (library)", "close the box"),
-        entry(
-            "enter / esc (text prompt)",
-            "save the text / cancel; typing narrows a list of options, up / down select one",
-        ),
-        entry("y / n (question)", "yes / no"),
         entry(
             "ctrl+c ctrl+c",
             "quit ashyo, twice within 500ms; with a generation running a docked prompt asks first, where y quits and n or esc keeps it running",

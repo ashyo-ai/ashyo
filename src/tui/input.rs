@@ -8,7 +8,7 @@ use crossterm::event::{
 use ratatui::layout::Rect;
 use serde_json::Value;
 
-use super::app::{Action, App, Capture, Command, Drag, Focus, Modal, Report, Selection, Surface};
+use super::app::{Action, App, Capture, Command, Drag, Focus, Listing, Report, Selection, Surface};
 use super::clipboard;
 use super::commands::{
     CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE,
@@ -91,7 +91,7 @@ impl App {
     }
 
     /// Take `key`: the terminal's answer to a paste first, then, unless the terminal is too
-    /// small, the modal, the quit prompt, a selection, the search prompt, the box, the dock, what
+    /// small, the quit prompt, a selection, the search prompt, the box, the dock, what
     /// is docked while it has focus, an in-place edit while the transcript has it, the global
     /// chords, and the focused region, the first that takes it.
     pub fn handle_key(&mut self, key: KeyEvent) {
@@ -99,14 +99,6 @@ impl App {
             return;
         }
         self.notice = None;
-        if let Some(modal) = self.modal.take() {
-            let (modal, action) = super::modal::handle_key(modal, key);
-            self.modal = modal;
-            if let Some(action) = action {
-                self.perform(action);
-            }
-            return;
-        }
         if self.quit_prompt.is_some() {
             return self.quit_prompt_key(key);
         }
@@ -117,7 +109,7 @@ impl App {
             return self.search_key(key);
         }
         if !self.boxes.is_empty() {
-            if control(&key, 'v') && self.settings_take_text() {
+            if control(&key, 'v') && self.box_takes_text() {
                 return self.paste_key();
             }
             return self.box_key(key);
@@ -350,7 +342,7 @@ impl App {
                 _ => Command::None,
             },
             Some(Surface::Settings(settings)) => settings.handle_key(key, visible),
-            Some(Surface::Library(library)) => library.handle_key(key),
+            Some(Surface::Library(library)) => library.handle_key(key, visible),
             Some(Surface::Inspector(inspector)) => inspector.handle_key(key, visible),
             Some(Surface::Itemization(itemization)) => itemization.handle_key(key, visible),
             Some(Surface::Picker(picker)) => picker.handle_key(key, visible),
@@ -483,7 +475,7 @@ impl App {
             return self.show(Report::Notice(NO_CHAT.to_owned()));
         };
         let (id, current) = (chat.id.clone(), chat.status.model.clone());
-        let models = match (self.list_models)(&self.runtime, Some(&id)) {
+        let models = match (self.list_models)(&self.runtime, Listing::Chat(&id)) {
             Ok(models) => models,
             Err(e) => return self.fail(e.to_string()),
         };
@@ -590,35 +582,34 @@ impl App {
         }
     }
 
-    /// Whether the settings box is up taking text: a value edited in its row, a name it asks
-    /// for, or the models' filter.
-    fn settings_take_text(&self) -> bool {
-        matches!(self.boxes.last(), Some(Surface::Settings(settings)) if settings.takes_text())
+    /// Whether the settings or the library box is up taking text: a value edited in its row, a
+    /// name or a path it asks for, or the models' filter.
+    fn box_takes_text(&self) -> bool {
+        match self.boxes.last() {
+            Some(Surface::Settings(settings)) => settings.takes_text(),
+            Some(Surface::Library(library)) => library.takes_text(),
+            _ => false,
+        }
     }
 
-    /// Put `text` where typing goes: a prompt's editor while one is up, what the settings box
-    /// takes text in, the search prompt while it is open, else the composer, in place of its
-    /// selection, the composer focused. Nothing else lands while a box is up.
+    /// Put `text` where typing goes: what the settings or the library box takes text in, the
+    /// search prompt while it is open, else the composer, in place of its selection, the
+    /// composer focused. Nothing else lands while a box is up.
     pub fn paste(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
-            settings.paste(text);
-            return;
-        }
-        if !self.boxes.is_empty() {
-            return;
+        match self.boxes.last_mut() {
+            Some(Surface::Settings(settings)) => return settings.paste(text),
+            Some(Surface::Library(library)) => return library.paste(text),
+            Some(_) => return,
+            None => {}
         }
         if let Some(editor) = &mut self.search {
             editor.insert_str(&text.replace(['\r', '\n'], " "));
             return;
         }
-        if let Some(Modal::Prompt { editor, .. }) = &mut self.modal {
-            editor.insert_str(text);
-            return;
-        }
-        if self.modal.is_some() || self.quit_prompt.is_some() {
+        if self.quit_prompt.is_some() {
             return;
         }
         self.set_focus(Focus::Composer);
@@ -891,15 +882,13 @@ impl App {
     /// under it; else the dock, the docked prompt, the composer, or anything else the
     /// transcript, by the region under it.
     fn wheel(&mut self, x: u16, y: u16, rows: isize) {
-        if self.modal.is_some() {
-            return;
-        }
         let window = box_areas(self.frame_area()).2;
         let visible = usize::from(window.height);
         if let Some(surface) = self.boxes.last_mut() {
             match surface {
                 Surface::Keys(offset) => *offset = offset.saturating_add_signed(rows),
                 Surface::Settings(settings) => settings.wheel(x, y, rows, window),
+                Surface::Library(library) => library.wheel(x, y, rows, window),
                 Surface::Picker(picker) => picker.scroll(rows, visible),
                 Surface::Tree(tree) => tree.scroll(rows, visible),
                 _ => {
@@ -946,10 +935,9 @@ impl App {
 
     /// A left click at `x`, `y`: it takes any selection down and focuses the region under it,
     /// starting a selection on the transcript's drawn rows or the composer's text; the activity
-    /// row focuses the transcript and selects nothing. Nothing while a box or the
-    /// modal is up.
+    /// row focuses the transcript and selects nothing. Nothing while a box is up.
     fn click(&mut self, x: u16, y: u16) {
-        if self.modal.is_some() || !self.boxes.is_empty() {
+        if !self.boxes.is_empty() {
             return;
         }
         self.clear_selection();

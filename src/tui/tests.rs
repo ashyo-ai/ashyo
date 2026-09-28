@@ -26,8 +26,9 @@ use ratatui::style::{Color, Modifier};
 use serde_json::{Map, Value, json};
 
 use super::app::{
-    Action, App, Command, Docked, Focus, Generate, ListModels, Live, Modal, Report, Submit, Surface,
+    Action, App, Docked, Focus, Generate, ListModels, Listing, Live, Report, Surface,
 };
+use super::board::{Board, List, Mode as BoardMode, NOTHING_TO_ADD};
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
 use super::editor::Editor;
@@ -37,9 +38,9 @@ use super::frame::{Layout, QUIT_QUESTION, box_areas};
 use super::input::NO_CHAT;
 use super::inspector::Itemization;
 use super::keyshelp;
-use super::library::Pane;
+use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
-use super::settings::{CATEGORIES, Category, List, Mode as SettingsMode};
+use super::settings::{CATEGORIES, Category, Settings};
 use super::terminal;
 use super::theme::P;
 use super::tree::Tree;
@@ -288,14 +289,14 @@ fn failure(app: &mut App) -> Option<String> {
     }
 }
 
-fn settings(app: &mut App) -> &mut super::settings::Settings {
+fn settings(app: &mut App) -> &mut Board<Settings> {
     match app.boxes.last_mut() {
         Some(Surface::Settings(settings)) => settings,
         _ => panic!("the settings are open"),
     }
 }
 
-fn library(app: &mut App) -> &mut super::library::Library {
+fn library(app: &mut App) -> &mut Board<Library> {
     match app.boxes.last_mut() {
         Some(Surface::Library(library)) => library,
         _ => panic!("the library is open"),
@@ -315,15 +316,30 @@ fn chat_with_greetings(app: &mut App) -> String {
     app.chat.as_ref().unwrap().id.clone()
 }
 
-/// Put the settings or library cursor on the `nth` row labeled `label`, from 0, the settings'
-/// rows focused.
+/// The category highlighted in the settings box.
+fn settings_category(app: &mut App) -> Category {
+    CATEGORIES[settings(app).category]
+}
+
+/// How many values the highlighted chat category's selections differ by, as its status row
+/// counts them; none for Appearance.
+fn unsaved(app: &mut App) -> Option<usize> {
+    let category = settings_category(app);
+    settings(app).content.changes_in(category)
+}
+
+/// Put the settings or library cursor on the `nth` row labeled `label`, from 0, the rows
+/// focused.
 fn select_row(app: &mut App, label: &str, nth: usize) {
     let (rows, cursor) = match app.boxes.last_mut().unwrap() {
         Surface::Settings(settings) => {
             settings.on_rows = true;
             (&settings.rows, &mut settings.cursor)
         }
-        Surface::Library(library) => (&library.rows, &mut library.cursor),
+        Surface::Library(library) => {
+            library.on_rows = true;
+            (&library.rows, &mut library.cursor)
+        }
         _ => panic!("no rows"),
     };
     let found = (rows.iter().enumerate())
@@ -341,12 +357,12 @@ fn open_category(app: &mut App, category: Category) {
         press(app, &[KeyCode::Up]);
     }
     for _ in CATEGORIES {
-        if settings(app).category() == category {
+        if settings_category(app) == category {
             break;
         }
         press(app, &[KeyCode::Down]);
     }
-    assert_eq!(settings(app).category(), category);
+    assert_eq!(settings_category(app), category);
     press(app, &[KeyCode::Right]);
 }
 
@@ -360,17 +376,26 @@ fn value_of(app: &mut App, label: &str, nth: usize) -> (String, bool) {
     (row.value.clone().unwrap_or_default(), row.overridden)
 }
 
-/// The list up in place of the settings rows.
-fn settings_list(app: &mut App) -> &mut List {
-    match &mut settings(app).mode {
-        SettingsMode::List(list) => list,
+/// What the settings or the library box is doing.
+fn board_mode(app: &mut App) -> &mut BoardMode {
+    match app.boxes.last_mut() {
+        Some(Surface::Settings(settings)) => &mut settings.mode,
+        Some(Surface::Library(library)) => &mut library.mode,
+        _ => panic!("neither the settings nor the library is open"),
+    }
+}
+
+/// The list up in place of the settings or the library rows.
+fn box_list(app: &mut App) -> &mut List {
+    match board_mode(app) {
+        BoardMode::List(list) => list,
         _ => panic!("no list is up"),
     }
 }
 
-/// The labels the list up in place of the settings rows shows.
+/// The labels the list up in place of the rows shows.
 fn list_labels(app: &mut App) -> Vec<String> {
-    let list = settings_list(app);
+    let list = box_list(app);
     list.shown()
         .iter()
         .map(|choice| choice.label.clone())
@@ -382,8 +407,8 @@ fn choose(app: &mut App, label: &str) {
     let labels = list_labels(app);
     let at = (labels.iter().position(|shown| shown == label))
         .unwrap_or_else(|| panic!("no {label:?} in {labels:?}"));
-    while settings_list(app).cursor != at {
-        let code = if settings_list(app).cursor < at {
+    while box_list(app).cursor != at {
+        let code = if box_list(app).cursor < at {
             KeyCode::Down
         } else {
             KeyCode::Up
@@ -393,8 +418,8 @@ fn choose(app: &mut App, label: &str) {
     press(app, &[KeyCode::Enter]);
 }
 
-/// The settings box's title row.
-fn settings_title(app: &mut App) -> String {
+/// The top box's title row.
+fn box_title(app: &mut App) -> String {
     picker_box(app).0
 }
 
@@ -498,8 +523,8 @@ fn editor_edits_by_key() {
     assert_eq!(editor.cursor(), 0);
     assert_eq!(editor.take(), "hll\n!");
     assert_eq!(editor.text(), "");
-    let masked = Editor::new("key").view(true);
-    assert_eq!(masked.lines[0].to_string(), "••• ");
+    let masked = Editor::new("key").masked();
+    assert_eq!(masked.row(0..masked.text().len(), true).to_string(), "••• ");
 }
 
 #[test]
@@ -1176,10 +1201,13 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "ctrl+f (tree open)",
         "left / right (tree open)",
         "home / end (tree open)",
-        "left / right (settings open)",
+        "left / right (settings or library open)",
         "enter (settings open)",
         "tab (settings open)",
         "tab / enter / esc (unsaved changes)",
+        "enter (library open)",
+        "tab (library open)",
+        "esc (settings or library open)",
     ] {
         assert!(shown.contains(keys), "{keys:?} not listed:\n{shown}");
     }
@@ -1192,6 +1220,12 @@ fn the_key_help_lists_every_binding_and_every_command() {
                 "{keys:?} binds a letter the transcript no longer takes: {description}"
             );
         }
+    }
+    for gone in ["(library)", "n / i / r / x", "(text prompt)", "(question)"] {
+        assert!(
+            (keyshelp::entries(true, false).iter()).all(|(keys, _)| !keys.contains(gone)),
+            "{gone:?} went with the library screen and its modals"
+        );
     }
     assert!(!shown.contains("Inspector: on"));
     press(&mut app, &[KeyCode::Esc]);
@@ -1555,13 +1589,15 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     );
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.search.is_none());
-    app.modal = Some(Modal::prompt("Import", "", Submit::ImportCard));
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Character);
+    run_act(&mut app, "Import card");
     app.handle_input(Event::Paste("card.png".to_owned()));
-    let Some(Modal::Prompt { editor, .. }) = &app.modal else {
-        panic!("the prompt is open");
+    let BoardMode::Name { text, .. } = board_mode(&mut app) else {
+        panic!("the card's path is asked for");
     };
-    assert_eq!(editor.text(), "card.png", "a prompt takes the paste");
-    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(text, "card.png", "the library's question takes the paste");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     command(&mut app, "/keys");
     app.handle_input(Event::Paste("lost".to_owned()));
     press(&mut app, &[KeyCode::Esc]);
@@ -2678,7 +2714,6 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
     to_transcript(&mut app);
     for c in "etdxKJvpiczRsqhlkjru".chars() {
         press(&mut app, &[KeyCode::Char(c)]);
-        assert!(app.modal.is_none(), "{c} opens no prompt");
         assert!(app.boxes.is_empty(), "{c} opens no box");
         assert!(app.docked.is_none(), "{c} asks nothing");
     }
@@ -2722,22 +2757,23 @@ fn chat_setting(app: &App, kind: Kind, key: &str) -> Value {
 fn run_act(app: &mut App, act: &str) {
     press(app, &[KeyCode::Tab]);
     for _ in 0..10 {
-        if settings_title(app).contains(&format!(": {act} — ")) {
+        if box_title(app).contains(&format!(": {act} — ")) {
             press(app, &[KeyCode::Enter]);
             return;
         }
         press(app, &[KeyCode::Tab]);
     }
-    panic!("no action {act:?}: {}", settings_title(app));
+    panic!("no action {act:?}: {}", box_title(app));
 }
 
-/// The actions the highlighted settings row offers, as their labels.
+/// The actions the highlighted settings or library row offers, as their labels.
 fn acts(app: &mut App) -> Vec<String> {
-    settings(app)
-        .actions()
-        .iter()
-        .map(|act| act.label())
-        .collect()
+    let acts = match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.actions(),
+        Some(Surface::Library(library)) => library.actions(),
+        _ => panic!("neither the settings nor the library is open"),
+    };
+    acts.iter().map(|act| act.label()).collect()
 }
 
 #[test]
@@ -2769,12 +2805,12 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     );
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(
-        settings(&mut app).category(),
+        settings_category(&mut app),
         Category::Prompt,
         "the highlight steps over the inert Samplers"
     );
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!(settings(&mut app).category(), Category::Connection);
+    assert_eq!(settings_category(&mut app), Category::Connection);
     let (_, rows) = picker_box(&mut app);
     assert!(rows[0].contains("│  No unsaved changes."), "{:?}", rows[0]);
     assert!(rows[1].contains("│  Preset"), "the heading: {:?}", rows[1]);
@@ -2861,10 +2897,10 @@ fn settings_set_reset_and_save_values_through_the_patch() {
         ["None", "Local · KoboldCPP · Text Completions"],
         "the options in place of the rows"
     );
-    assert_eq!(settings_list(&mut app).cursor, 0, "on the current one");
+    assert_eq!(box_list(&mut app).cursor, 0, "on the current one");
     choose(&mut app, "Local · KoboldCPP · Text Completions");
     assert_eq!(failure(&mut app), None);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Local");
     assert_eq!(value_of(&mut app, "Provider", 0).0, "KoboldCPP");
     assert_eq!(value_of(&mut app, "Protocol", 0).0, "Text Completions");
@@ -2902,20 +2938,20 @@ fn settings_set_reset_and_save_values_through_the_patch() {
         Some("\"abc\" is not a number."),
         "refused in the field"
     );
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Edit(_)));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Edit(_)));
     replace(&mut app, "9");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         failure(&mut app).as_deref(),
         Some("Temperature must be between 0.0 and 2.0.")
     );
-    let SettingsMode::Edit(editor) = &settings(&mut app).mode else {
+    let BoardMode::Edit(editor) = &settings(&mut app).mode else {
         panic!("the refused value stays in the field");
     };
     assert_eq!(editor.text(), "9");
     replace(&mut app, "0.7");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     assert_eq!(
         value_of(&mut app, "Temperature", 0),
         ("0.7".to_owned(), true)
@@ -2929,7 +2965,7 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     );
     run_act(&mut app, "Save as");
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — save as: Untitled — enter: save, esc: cancel"
     );
     for _ in 0.."Untitled".len() {
@@ -2937,14 +2973,14 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     }
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
     assert_eq!(failure(&mut app).as_deref(), Some("Name is required."));
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Name { .. }));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Name { .. }));
     type_text(&mut app, "Warm");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         app.notice,
         Some(Report::Notice("Saved as Warm.".to_owned()))
     );
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warm");
     assert_eq!(
         value_of(&mut app, "Temperature", 0),
@@ -2969,12 +3005,12 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "None");
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "Unsaved changes: Discard and switch — enter: answer, tab: next, esc: cancel",
         "the noun dropped to fit"
     );
     press(&mut app, &[KeyCode::Tab]);
-    assert!(settings_title(&mut app).contains("Unsaved changes: Save then switch"));
+    assert!(box_title(&mut app).contains("Unsaved changes: Save then switch"));
     let rule = picker_box(&mut app)
         .1
         .iter()
@@ -2997,7 +3033,7 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     choose(&mut app, "Warm");
     run_act(&mut app, "Rename");
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — rename: Warm — enter: rename, esc: cancel"
     );
     type_text(&mut app, "er");
@@ -3005,7 +3041,7 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
     run_act(&mut app, "Delete");
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — Delete preset? [y/N] — y: delete, n / esc: keep"
     );
     press(&mut app, &[KeyCode::Char('n')]);
@@ -3040,12 +3076,12 @@ fn each_control_edits_its_value_as_the_does() {
     select_row(&mut app, "Address", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — Address: editing — enter: save, esc: cancel"
     );
     replace(&mut app, "10.0.0.2");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     assert_eq!(
         chat_setting(&app, Kind::Connection, "address"),
         json!("127.0.0.1"),
@@ -3086,7 +3122,7 @@ fn each_control_edits_its_value_as_the_does() {
         "an enum's options"
     );
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
 
     open_category(&mut app, Category::Samplers);
     select_row(&mut app, "Banned tokens/strings", 0);
@@ -3132,7 +3168,7 @@ fn each_control_edits_its_value_as_the_does() {
     );
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
-        settings(&mut app).settings.system_prompt.as_deref(),
+        settings(&mut app).content.settings.system_prompt.as_deref(),
         Some("Be terse.\nBe kind.")
     );
 
@@ -3149,18 +3185,14 @@ fn each_control_edits_its_value_as_the_does() {
         ["Unset", "none", "minimal", "low", "medium", "high", "xhigh"],
         "a nullable sampler's options, Unset first"
     );
-    assert_eq!(settings_list(&mut app).cursor, 0);
+    assert_eq!(box_list(&mut app).cursor, 0);
     choose(&mut app, "high");
     assert_eq!(
         chat_setting(&app, Kind::ChatCompletions, "reasoning_effort"),
         json!("high")
     );
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(
-        settings_list(&mut app).cursor,
-        5,
-        "the highlight on the value"
-    );
+    assert_eq!(box_list(&mut app).cursor, 5, "the highlight on the value");
     choose(&mut app, "Unset");
     assert_eq!(
         chat_setting(&app, Kind::ChatCompletions, "reasoning_effort"),
@@ -3188,7 +3220,7 @@ fn the_participants_are_chosen_and_their_descriptions_overridden() {
     assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"]);
     run_act(&mut app, "Delete");
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — Delete Aria? [y/N] — y: delete, n / esc: keep"
     );
     assert_shows(
@@ -3196,7 +3228,7 @@ fn the_participants_are_chosen_and_their_descriptions_overridden() {
         "Chats using this character will switch to Assistant.",
     );
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     select_row(&mut app, "Preset", 0);
     assert_eq!(
         acts(&mut app),
@@ -3269,7 +3301,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert!(!value_of(&mut app, "Temperature", 0).1, "reset all");
     assert_shows(&mut app, "No unsaved changes.");
     run_act(&mut app, "Neutralize");
-    let changes = settings(&mut app).status().unwrap();
+    let changes = unsaved(&mut app).unwrap();
     assert!(changes > 0, "every sampler set to its default");
     assert_eq!(
         value_of(&mut app, "Temperature", 0),
@@ -3280,7 +3312,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     replace(&mut app, "0.5");
     press(&mut app, &[KeyCode::Enter]);
     let changes = changes + 1;
-    assert_eq!(settings(&mut app).status(), Some(changes));
+    assert_eq!(unsaved(&mut app), Some(changes));
     assert!(changes > 1);
     let status = format!("{changes} unsaved changes.");
     let buffer = draw(&mut app, 120, 30);
@@ -3296,7 +3328,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Save");
     assert_eq!(app.notice, Some(Report::Notice("Saved.".to_owned())));
-    assert_eq!(settings(&mut app).status(), Some(0));
+    assert_eq!(unsaved(&mut app), Some(0));
     assert_eq!(
         value_of(&mut app, "Temperature", 0),
         ("1.0".to_owned(), false)
@@ -3326,7 +3358,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
         .find(|&x| cells(&buffer, at, x, window.right()).starts_with("Disconnected"))
         .unwrap();
     assert_eq!(fg_at(&buffer, x, at), P.error, "red");
-    settings(&mut app).connected = true;
+    settings(&mut app).content.connected = true;
     app.refresh();
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
     let row = (settings(&mut app).rows.iter())
@@ -3351,7 +3383,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
         ["Model One", "Auto Router", "Model Three •"],
         "as the model picker lists them"
     );
-    assert_eq!(settings_list(&mut app).cursor, 2, "on the chat's");
+    assert_eq!(box_list(&mut app).cursor, 2, "on the chat's");
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "settings — Model — enter: set, esc: back");
     assert!(
@@ -3363,7 +3395,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     type_text(&mut app, "AUTO");
     assert_eq!(list_labels(&mut app), ["Auto Router"], "typing narrows");
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — Model — search: AUTO — enter: set, esc: clear"
     );
     type_text(&mut app, "x");
@@ -3380,11 +3412,11 @@ fn the_model_and_model_provider_rows_list_in_place() {
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(list_labels(&mut app).len(), 3, "esc clears the text first");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     app.list_models = loopback_models(serve(500, String::new()));
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app).as_deref(), Some("Model listing failed."));
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
 
     select_row(&mut app, "Model providers", 0);
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
@@ -3392,7 +3424,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["AtlasCloud", "Chutes", "nameless"]);
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — Model providers — enter: add, esc: back"
     );
     choose(&mut app, "Chutes");
@@ -3454,20 +3486,20 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, &selected);
     assert!(
-        matches!(settings(&mut app).mode, SettingsMode::Rows),
+        matches!(settings(&mut app).mode, BoardMode::Rows),
         "the selection again asks nothing"
     );
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Terse");
-    assert!(settings_title(&mut app).contains("Unsaved changes: Discard and switch"));
+    assert!(box_title(&mut app).contains("Unsaved changes: Discard and switch"));
     assert_eq!(
         description(&mut app),
         " Switching to Terse will discard the current changes unless you save them first."
     );
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert!(settings_title(&mut app).contains("Unsaved changes: Cancel"));
+    assert!(box_title(&mut app).contains("Unsaved changes: Cancel"));
     press(&mut app, &[KeyCode::Enter]);
-    assert!(matches!(settings(&mut app).mode, SettingsMode::Rows));
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
     assert_eq!(
         value_of(&mut app, "Preset", 0).0,
         selected,
@@ -3477,7 +3509,7 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
     choose(&mut app, "Terse");
     press(&mut app, &[KeyCode::Esc]);
     assert!(
-        matches!(settings(&mut app).mode, SettingsMode::Rows),
+        matches!(settings(&mut app).mode, BoardMode::Rows),
         "esc cancels"
     );
     assert_eq!(value_of(&mut app, "Preset", 0).0, selected);
@@ -3486,7 +3518,7 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Terse");
     assert_eq!(
-        settings(&mut app).settings.system_prompt,
+        settings(&mut app).content.settings.system_prompt,
         None,
         "discard and switch"
     );
@@ -3524,7 +3556,7 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
     );
     press(&mut app, &[KeyCode::Tab]);
     assert!(
-        settings_title(&mut app).contains("Unsaved changes: Cancel"),
+        box_title(&mut app).contains("Unsaved changes: Cancel"),
         "so no Save then switch"
     );
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
@@ -3540,7 +3572,7 @@ fn with_no_chat_open_the_settings_read_and_write_the_chat_defaults() {
     let (mut app, _events) = start("settings-defaults");
     command(&mut app, "/settings");
     assert!(matches!(app.boxes.last(), Some(Surface::Settings(_))));
-    assert_eq!(settings(&mut app).chat_id, None);
+    assert_eq!(settings(&mut app).content.chat_id, None);
     open_category(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
     press(&mut app, &[KeyCode::Enter]);
@@ -3594,7 +3626,7 @@ fn with_no_chat_open_the_settings_read_and_write_the_chat_defaults() {
     let id = app.chat.as_ref().map(|chat| chat.id.clone());
     command(&mut app, "/settings");
     assert_eq!(
-        settings(&mut app).chat_id,
+        settings(&mut app).content.chat_id,
         id,
         "with a chat shown, the chat's own"
     );
@@ -3654,7 +3686,7 @@ fn the_appearance_rows_write_the_preferences() {
             "Code block syntax highlighting",
         ]
     );
-    assert!(settings(&mut app).status().is_none(), "no status row");
+    assert!(unsaved(&mut app).is_none(), "no status row");
     select_row(&mut app, "Show message timestamps", 0);
     assert_eq!(
         value_of(&mut app, "Show message timestamps", 0).0,
@@ -3672,7 +3704,7 @@ fn the_appearance_rows_write_the_preferences() {
         list_labels(&mut app),
         ["Always expanded", "Always collapsed", "Only last expanded"]
     );
-    assert_eq!(settings_list(&mut app).cursor, 1);
+    assert_eq!(box_list(&mut app).cursor, 1);
     choose(&mut app, "Only last expanded");
     assert_eq!(
         app.runtime.config().ui.values()["reasoning_display"],
@@ -3699,7 +3731,7 @@ fn the_color_scheme_list_previews_as_its_highlight_moves() {
         "the list opens on the scheme in force"
     );
     assert_eq!(
-        settings_title(&mut app),
+        box_title(&mut app),
         "settings — Theme colors — ↑↓: preview, enter: choose, esc: cancel"
     );
     press(&mut app, &[KeyCode::Down]);
@@ -3776,56 +3808,505 @@ fn the_endpoints_under_the_test_row_refresh_each_tick() {
 
 // The library, in its box.
 
+/// Highlight the library's kind `kind` by its keys, and focus its rows.
+fn highlight_kind(app: &mut App, kind: Kind) {
+    let highlighted = |app: &mut App| {
+        let library = library(app);
+        library.content.kinds[library.category].key
+    };
+    press(app, &[KeyCode::Left]);
+    for _ in 0..8 {
+        press(app, &[KeyCode::Up]);
+    }
+    for _ in 0..8 {
+        if highlighted(app) == kind {
+            break;
+        }
+        press(app, &[KeyCode::Down]);
+    }
+    assert_eq!(highlighted(app), kind);
+    press(app, &[KeyCode::Right]);
+}
+
+/// The name of the item the library shows of the kind highlighted.
+fn shown(app: &mut App) -> String {
+    let library = library(app);
+    let shown = library.content.shown[library.category].clone();
+    shown.unwrap_or_default()
+}
+
+/// The item of `kind` named `name` as the config holds it, each field in its JSON form.
+fn item(app: &App, kind: Kind, name: &str) -> Map<String, Value> {
+    app.runtime
+        .config()
+        .current_fields(kind, Some(name))
+        .unwrap()
+}
+
+/// The description rows' first line, as the box draws it at 120 by 30.
+fn description_row(app: &mut App) -> String {
+    let (_, rows) = picker_box(app);
+    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
+    rows[rule + 1].clone()
+}
+
 #[test]
-fn library_creates_edits_renames_and_deletes_items() {
-    let (mut app, _events) = start("library");
+fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
+    let (mut app, _events) = start("library-box");
     command(&mut app, "/library");
-    assert_shows(&mut app, "library — esc: close");
-    assert_shows(&mut app, "Connection presets");
-    assert_shows(&mut app, "Local");
-    library(&mut app).kind = 6;
-    app.refresh();
-    assert_shows(&mut app, "Personas");
-    press(&mut app, &[KeyCode::Char('n')]);
-    type_text(&mut app, "Bob");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(library(&mut app).name().map(String::as_str), Some("Bob"));
-    press(&mut app, &[KeyCode::Right, KeyCode::Right]);
-    select_row(&mut app, "Description", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    replace(&mut app, "A builder.");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "Description: A builder.");
-    press(&mut app, &[KeyCode::Char('r')]);
-    replace(&mut app, "Robert");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_shows(&mut app, "Robert");
-    press(&mut app, &[KeyCode::Char('x')]);
-    assert_shows(&mut app, "Delete this item?");
-    press(&mut app, &[KeyCode::Char('y')]);
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!(title, "library — ← →: switch pane, esc: close");
+    let kinds: Vec<&str> = (rows.iter().take(8))
+        .map(|row| row.split('│').next().unwrap())
+        .map(|kind| kind.trim_start_matches('❯').trim())
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            "Connection presets",
+            "Sampler presets (chat)",
+            "Sampler presets (text)",
+            "System prompts",
+            "Context templates",
+            "Instruct templates",
+            "Personas",
+            "Characters",
+        ],
+        "the kinds in order"
+    );
+    let item = rows[0].split('│').nth(1).unwrap().trim_end();
     assert!(
-        !app.runtime
-            .config()
-            .item_names(Kind::Persona)
-            .contains(&"Robert".to_owned())
+        item.starts_with("    Connection preset ") && item.ends_with(" Local"),
+        "the row naming the item shown: {item:?}"
+    );
+    assert!(
+        (rows.iter()).any(|row| row.contains("  Provider ") && row.ends_with(" KoboldCPP")),
+        "the item's fields, each its display text:\n{}",
+        rows.join("\n")
+    );
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(
+        box_title(&mut app),
+        "library — enter: change, tab: actions, esc: close"
+    );
+    select_row(&mut app, "Port", 0);
+    assert!(
+        description_row(&mut app).starts_with(" min 1 · max 65535"),
+        "the field's note in the description rows"
+    );
+    let before = (library(&mut app).category, library(&mut app).cursor);
+    for c in "qhjklnirxm".chars() {
+        press(&mut app, &[KeyCode::Char(c)]);
+        assert!(
+            matches!(board_mode(&mut app), BoardMode::Rows),
+            "{c} asks nothing"
+        );
+    }
+    assert!(
+        matches!(app.boxes.last(), Some(Surface::Library(_))),
+        "q closes nothing"
     );
     let library = library(&mut app);
-    assert_eq!(library.pane, Pane::Fields);
-    library.kind = 7;
-    library.pane = Pane::Items;
-    app.refresh();
-    press(&mut app, &[KeyCode::Char('i')]);
-    type_text(&mut app, "/nonexistent/card.png");
-    press(&mut app, &[KeyCode::Enter]);
-    assert!(
-        failure(&mut app)
-            .unwrap()
-            .starts_with("/nonexistent/card.png: ")
+    assert_eq!(
+        (library.category, library.cursor),
+        before,
+        "no letter moves"
     );
+    assert_eq!(app.runtime.config().item_names(Kind::Connection), ["Local"]);
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
+}
+
+#[test]
+fn the_item_row_lists_the_kind_s_items_in_place_and_shows_the_one_chosen() {
+    let (mut app, _events) = start("library-items");
+    let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
+    (app.runtime)
+        .save_library_object(
+            Kind::Connection,
+            None,
+            "Router",
+            values.as_object().unwrap(),
+        )
+        .unwrap();
     command(&mut app, "/library");
-    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))));
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(
+        library(&mut app).current().unwrap().label,
+        "Connection preset"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Local", "Router"]);
+    assert_eq!(box_list(&mut app).cursor, 0, "on the item shown");
+    assert_eq!(
+        box_title(&mut app),
+        "library — Connection preset — enter: choose, esc: back"
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert_eq!(shown(&mut app), "Local", "esc chooses nothing");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Router");
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert_eq!(shown(&mut app), "Router");
+    assert_eq!(failure(&mut app), None);
+    assert!(
+        (library(&mut app).rows.iter()).any(|row| row.label == "Model"),
+        "the chosen item's fields"
+    );
+    press(
+        &mut app,
+        &[KeyCode::Left, KeyCode::Down, KeyCode::Up, KeyCode::Right],
+    );
+    assert_eq!(
+        shown(&mut app),
+        "Router",
+        "each kind keeps the item it shows"
+    );
+}
+
+#[test]
+fn the_title_row_runs_the_toolbar() {
+    let (mut app, _events) = start("library-toolbar");
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Persona);
+    assert_eq!(
+        acts(&mut app),
+        ["New", "Rename", "Delete"],
+        "no Import card but on the characters"
+    );
+    run_act(&mut app, "New");
+    assert!(
+        box_title(&mut app).starts_with("library — new persona: "),
+        "{}",
+        box_title(&mut app)
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app).as_deref(), Some("Name is required."));
+    assert!(matches!(board_mode(&mut app), BoardMode::Name { .. }));
+    type_text(&mut app, "Ada");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app).as_deref(), Some("Name already exists."));
+    assert!(
+        matches!(board_mode(&mut app), BoardMode::Name { .. }),
+        "the question stays until a name is taken"
+    );
+    press(&mut app, &[KeyCode::Backspace; 4]);
+    type_text(&mut app, "Bob");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert_eq!(shown(&mut app), "Bob", "the new item shown");
+    let names = |app: &App, kind| app.runtime.config().item_names(kind);
+    assert!(names(&app, Kind::Persona).contains(&"Bob".to_owned()));
+
+    run_act(&mut app, "Rename");
+    assert_eq!(box_title(&mut app), "library — rename: Bob — enter: rename, esc: cancel", "the name to change");
+    press(&mut app, &[KeyCode::Backspace; 3]);
+    type_text(&mut app, "Robert");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(shown(&mut app), "Robert");
+    assert!(!names(&app, Kind::Persona).contains(&"Bob".to_owned()));
+
+    run_act(&mut app, "Delete");
+    assert_eq!(
+        box_title(&mut app),
+        format!("library — {DELETE_ITEM} [y/N] — y: delete, n / esc: keep")
+    );
+    assert_eq!(description_row(&mut app), " Robert");
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert!(names(&app, Kind::Persona).contains(&"Robert".to_owned()));
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert_eq!(failure(&mut app), None);
+    assert!(!names(&app, Kind::Persona).contains(&"Robert".to_owned()));
+    assert_eq!(
+        shown(&mut app),
+        names(&app, Kind::Persona)[0],
+        "the first item shown"
+    );
+
+    highlight_kind(&mut app, Kind::Character);
+    assert_eq!(acts(&mut app), ["New", "Import card", "Rename", "Delete"]);
+    run_act(&mut app, "Import card");
+    assert!(box_title(&mut app).starts_with("library — import card: "));
+    assert_eq!(description_row(&mut app), " Path to a .json or .png file.");
+    type_text(&mut app, "/nonexistent/card.png");
+    press(&mut app, &[KeyCode::Enter]);
+    let refusal = failure(&mut app).unwrap();
+    assert!(refusal.starts_with("/nonexistent/card.png: "), "{refusal}");
+    assert!(matches!(board_mode(&mut app), BoardMode::Name { .. }));
+    press(&mut app, &[KeyCode::Esc]);
+    run_act(&mut app, "Import card");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        matches!(board_mode(&mut app), BoardMode::Rows) && take_report(&mut app).is_none(),
+        "no path imports nothing, as dialog closed with no file"
+    );
+    let card =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/library-toolbar/card.json");
+    fs::write(&card, r#"{"name": "Nova", "description": "A star."}"#).unwrap();
+    run_act(&mut app, "Import card");
+    type_text(&mut app, card.to_str().unwrap());
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(take_report(&mut app), None, "no success is reported");
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert_eq!(shown(&mut app), "Nova", "the imported card shown");
+    assert_eq!(
+        item(&app, Kind::Character, "Nova")["description"],
+        "A star."
+    );
+}
+
+#[test]
+fn an_empty_kind_reads_two_lines_over_its_new_item() {
+    let (mut app, _events) = start("library-empty");
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::ChatCompletions);
+    let (_, rows) = picker_box(&mut app);
+    let right: Vec<&str> = (rows.iter().take(3))
+        .map(|row| row.split('│').nth(1).unwrap().trim())
+        .collect();
+    assert_eq!(
+        right,
+        [
+            "No sampler presets (chat)",
+            EMPTY,
+            &format!("❯   {NEW_ITEM}")
+        ]
+    );
+    assert_eq!(acts(&mut app), ["New"]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(box_title(&mut app).starts_with("library — new sampler preset: "));
+    type_text(&mut app, "Warm");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(shown(&mut app), "Warm");
+    assert_eq!(
+        library(&mut app).current().unwrap().label,
+        "Sampler preset",
+        "the item row, the highlight kept on the first row"
+    );
+    assert_hides(&mut app, EMPTY);
+}
+
+#[test]
+fn the_library_edits_a_field_of_each_control_in_its_row_and_saves_it_to_the_item() {
+    let (mut app, _events) = start("library-controls");
+    (app.runtime)
+        .save_library_object(Kind::TextCompletions, None, "Cold", &Map::new())
+        .unwrap();
+    command(&mut app, "/library");
+
+    highlight_kind(&mut app, Kind::Character);
+    let character = shown(&mut app);
+    select_row(&mut app, "Description", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        box_title(&mut app),
+        "library — Description: editing — enter: save, esc: cancel"
+    );
+    replace(&mut app, "A pilot.");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert_ne!(
+        item(&app, Kind::Character, &character)["description"],
+        "A pilot."
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "A pilot.");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(board_mode(&mut app), BoardMode::Rows));
+    assert_eq!(
+        item(&app, Kind::Character, &character)["description"],
+        "A pilot.",
+        "a text area"
+    );
+    select_row(&mut app, "Greetings", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "Hi.");
+    chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    type_text(&mut app, "Hey.");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        item(&app, Kind::Character, &character)["greetings"],
+        json!(["Hi.", "Hey."]),
+        "a list, one entry a line"
+    );
+    assert_shows(&mut app, "Greeting 1: Hi. Greeting 2: Hey.");
+
+    highlight_kind(&mut app, Kind::ContextTemplate);
+    let template = shown(&mut app);
+    let fields = |app: &App| item(app, Kind::ContextTemplate, &template);
+    let trim = fields(&app)["trim_spaces"].clone();
+    select_row(&mut app, "Trim spaces", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        fields(&app)["trim_spaces"],
+        json!(!trim.as_bool().unwrap()),
+        "a boolean flips"
+    );
+    select_row(&mut app, "Prompt post-processing", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        [
+            "None",
+            "Merge consecutive",
+            "Semi-strict",
+            "Strict",
+            "Single user message"
+        ],
+        "an enum's options, in place"
+    );
+    choose(&mut app, "Strict");
+    assert_eq!(fields(&app)["prompt_post_processing"], "strict");
+    select_row(&mut app, "Example separator", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "***");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(fields(&app)["example_separator"], "***", "a text");
+    select_row(&mut app, "Rows", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "[");
+    press(&mut app, &[KeyCode::Enter]);
+    let refusal = failure(&mut app).unwrap();
+    assert!(refusal.starts_with("Invalid JSON: "), "{refusal}");
+    assert!(
+        matches!(board_mode(&mut app), BoardMode::Edit(_)),
+        "a refused value stays in its field"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+
+    highlight_kind(&mut app, Kind::TextCompletions);
+    select_row(&mut app, "Temperature", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "warm");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("\"warm\" is not a number.")
+    );
+    replace(&mut app, "0.25");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        item(&app, Kind::TextCompletions, "Cold")["temperature"],
+        json!(0.25),
+        "a number"
+    );
+
+    highlight_kind(&mut app, Kind::Connection);
+    select_row(&mut app, "Port", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "5003");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(item(&app, Kind::Connection, "Local")["port"], json!(5003));
+    select_row(&mut app, "API key", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "sk");
+    let (_, rows) = picker_box(&mut app);
+    assert!(
+        rows.iter().any(|row| row.contains("API key  ••")),
+        "a secret masked"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        library(&mut app).current().unwrap().value.as_deref(),
+        Some("Saved key"),
+        "a secret saved"
+    );
+}
+
+#[test]
+fn the_library_lists_a_connection_s_models_and_providers_in_place() {
+    let (mut app, _events) = start("library-models");
+    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    app.list_model_providers = Box::new(|_, _| Ok(listed_providers()));
+    let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
+    (app.runtime)
+        .save_library_object(
+            Kind::Connection,
+            None,
+            "Router",
+            values.as_object().unwrap(),
+        )
+        .unwrap();
+    command(&mut app, "/library");
+    press(&mut app, &[KeyCode::Right, KeyCode::Enter]);
+    choose(&mut app, "Router");
+    let listed = |app: &App| item(app, Kind::Connection, "Router")["model_providers"].clone();
+
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["Model One", "Auto Router", "Model Three"],
+        "the preset's models, in place"
+    );
+    type_text(&mut app, "three");
+    assert_eq!(list_labels(&mut app), ["Model Three"], "typing narrows");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        item(&app, Kind::Connection, "Router")["model"],
+        "test/model-3"
+    );
+
+    select_row(&mut app, "Model providers", 0);
+    assert_eq!(
+        library(&mut app).current().unwrap().value.as_deref(),
+        Some("Any provider")
+    );
+    assert_eq!(acts(&mut app), Vec::<String>::new());
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["AtlasCloud", "Chutes", "nameless"]);
+    choose(&mut app, "Chutes");
+    assert_eq!(listed(&app), json!(["chutes"]));
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "AtlasCloud");
+    assert_eq!(listed(&app), json!(["chutes", "atlas-cloud"]));
+    assert_eq!(
+        acts(&mut app),
+        ["Remove chutes", "Remove atlas-cloud"],
+        "each provider's removal, as chips"
+    );
+    run_act(&mut app, "Remove chutes");
+    assert_eq!(listed(&app), json!(["atlas-cloud"]));
+    select_row(&mut app, "Model providers", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Chutes");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "nameless");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), Vec::<String>::new());
+    assert!(
+        picker_box(&mut app)
+            .1
+            .iter()
+            .any(|row| row.contains(NOTHING_TO_ADD)),
+        "words when every provider is listed"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+
+    select_row(&mut app, "Model quantizations", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "fp8");
+    chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
+    type_text(&mut app, "bf16");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        item(&app, Kind::Connection, "Router")["model_quantizations"],
+        json!(["fp8", "bf16"]),
+        "a multi-select, one a line"
+    );
 }
 
 /// The providers a model-provider listing returns, as `Runtime::list_model_providers` decodes
@@ -3842,60 +4323,6 @@ fn listed_providers() -> Vec<ModelProvider> {
         name: name.to_owned(),
     })
     .collect()
-}
-
-/// Press `m` on the selected row of the library, as the application does, and open the picker
-/// it asks for over `providers` in place of the listing, which needs the network.
-fn pick_model_provider(app: &mut App, providers: Vec<ModelProvider>) {
-    let m = key(KeyCode::Char('m'));
-    let command = library(app).handle_key(m);
-    let Command::Do(Action::PickModelProvider(field)) = command else {
-        panic!("m does not pick a model provider");
-    };
-    app.modal = Some(super::app::model_provider_picker(field, providers).unwrap());
-}
-
-#[test]
-fn the_model_provider_picker_appends_a_provider_in_the_library() {
-    let (mut app, _events) = start("model-provider-picker-library");
-    let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
-    app.runtime
-        .save_library_object(
-            Kind::Connection,
-            None,
-            "Router",
-            values.as_object().unwrap(),
-        )
-        .unwrap();
-    command(&mut app, "/library");
-    press(&mut app, &[KeyCode::Right, KeyCode::Down]);
-    press(&mut app, &[KeyCode::Right]);
-    assert_shows(&mut app, "Model providers: Any provider");
-    select_row(&mut app, "Model providers", 0);
-    pick_model_provider(&mut app, listed_providers());
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_eq!(failure(&mut app), None);
-    let listed = |app: &App| {
-        let config = app.runtime.config();
-        let preset = (config.connection_presets.iter())
-            .find(|preset| preset.name == "Router")
-            .unwrap();
-        preset.model_providers.clone()
-    };
-    assert_eq!(listed(&app), ["chutes"]);
-    assert_shows(&mut app, "Model providers: chutes");
-    pick_model_provider(&mut app, listed_providers());
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(listed(&app), ["chutes", "atlas-cloud"]);
-    let field = Field::new(
-        Target::Connection("model_providers"),
-        Control::ModelProviderPicker,
-        json!(["atlas-cloud", "chutes", "nameless"]),
-    );
-    let Err(message) = super::app::model_provider_picker(field, listed_providers()) else {
-        panic!("a full list offers a provider to add");
-    };
-    assert_eq!(message, "Nothing left to add.");
 }
 
 #[test]
@@ -4738,10 +5165,11 @@ fn serve(status: u16, body: String) -> u16 {
     port
 }
 
-/// The models of the chat, or of the chat defaults, listed by OpenRouter at the loopback
-/// `port`, the provider being code-owned and so out of any config file's reach.
+/// The models of the chat, of the chat defaults, or of a connection preset, listed by
+/// OpenRouter at the loopback `port`, the provider being code-owned and so out of any config
+/// file's reach.
 fn loopback_models(port: u16) -> ListModels {
-    Box::new(move |runtime, id| {
+    Box::new(move |runtime, listing| {
         let mut config = runtime.config();
         let provider = (config.providers.iter_mut())
             .find(|provider| provider.key == ProviderKey::Openrouter)
@@ -4749,11 +5177,20 @@ fn loopback_models(port: u16) -> ListModels {
         provider.address = "127.0.0.1".to_owned();
         provider.port = Some(port.into());
         provider.ssl = false;
-        let chat = match id {
-            Some(id) => runtime.with_chat(id, |chat| chat.clone())?,
-            None => {
+        let chat = match listing {
+            Listing::Chat(id) => runtime.with_chat(id, |chat| chat.clone())?,
+            Listing::Defaults => {
                 let mut chat = ashyo::chat::Chat::new(None);
                 chat.state = config.defaults.clone();
+                chat
+            }
+            Listing::Preset(name) => {
+                let mut chat = ashyo::chat::Chat::new(None);
+                let patch = SettingsPatch {
+                    connection_preset: Some(Some(name.to_owned())),
+                    ..SettingsPatch::default()
+                };
+                chat.update_settings(&mut config.clone(), &patch)?;
                 chat
             }
         };

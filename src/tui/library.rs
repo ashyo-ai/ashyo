@@ -2,261 +2,197 @@
 use ashyo::config::Kind;
 use ashyo::runtime::Runtime;
 use ashyo::view::{Control, LibraryItem, LibraryKind, library_kinds};
-use crossterm::event::{KeyCode, KeyEvent};
-use ratatui::Frame;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Style, Stylize};
-use ratatui::text::{Line, Text};
-use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
+use ratatui::text::Line;
 use serde_json::{Value, json};
 
-use super::app::{Action, Command, Modal, Submit};
-use super::field::{self, Field, Row, Target, limits, notes};
+use super::app::Action;
+use super::board::{Act, Ask, Board, Content, Mode, Run, removal, removals};
+use super::field::{self, Field, Row, Target, limits};
 use super::theme::P;
 
-/// The pane the arrows move in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Pane {
-    Kinds,
-    Items,
-    Fields,
-}
+pub const DELETE_ITEM: &str = "Delete this item?";
 
+/// The line under an empty kind's name.
+pub const EMPTY: &str = "This collection is empty.";
+
+pub const NEW_ITEM: &str = "New item";
+
+/// The library: each kind's items, the one shown, and its rows.
 pub struct Library {
     pub kinds: Vec<LibraryKind>,
-    pub kind: usize,
-    pub names: Vec<String>,
-    pub item: usize,
-    pub rows: Vec<Row>,
-    pub cursor: usize,
-    pub pane: Pane,
-    /// Why the selected item could not be read.
-    pub error: Option<String>,
-    /// The item to select once the names are re-read.
-    follow: Option<String>,
+    /// Each kind's items by name, in the config's order.
+    pub names: Vec<Vec<String>>,
+    pub shown: Vec<Option<String>>,
+    /// The rows of each kind's item shown.
+    items: Vec<Vec<Row>>,
 }
 
-impl Library {
-    pub fn new(runtime: &Runtime) -> Library {
+impl Board<Library> {
+    /// The library as the box opens on it: the connection presets highlighted, their first
+    /// item shown. A failure to read an item leaves its rows empty, and is reported by the
+    /// refresh that follows the box opening.
+    pub fn library(runtime: &Runtime) -> Self {
+        let kinds = library_kinds();
+        let count = kinds.len();
         let mut library = Library {
-            kinds: library_kinds(),
-            kind: 0,
-            names: Vec::new(),
-            item: 0,
-            rows: Vec::new(),
-            cursor: 0,
-            pane: Pane::Kinds,
-            error: None,
-            follow: None,
+            kinds,
+            names: vec![Vec::new(); count],
+            shown: vec![None; count],
+            items: vec![Vec::new(); count],
         };
-        library.load(runtime);
-        library
-    }
-
-    pub fn kind(&self) -> &LibraryKind {
-        &self.kinds[self.kind]
-    }
-
-    pub fn name(&self) -> Option<&String> {
-        self.names.get(self.item)
-    }
-
-    /// Select the item named `name` once the names are re-read.
-    pub fn follow(&mut self, name: String) {
-        self.follow = Some(name);
+        let _ = library.load(runtime);
+        Board::new(library)
     }
 
     pub fn refresh(&mut self, runtime: &Runtime) -> Result<(), String> {
-        self.load(runtime);
-        match self.error.take() {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
+        let loaded = self.content.load(runtime);
+        self.rebuild();
+        loaded
     }
 
-    fn load(&mut self, runtime: &Runtime) {
-        let kind = self.kind().key;
-        self.names = runtime.config().item_names(kind);
-        if let Some(name) = self.follow.take() {
-            self.item = self
-                .names
-                .iter()
-                .position(|n| *n == name)
-                .unwrap_or(self.item);
-        }
-        self.item = self.item.min(self.names.len().saturating_sub(1));
-        self.rows = match self.name() {
-            None => Vec::new(),
-            Some(name) => match runtime.library_item(kind, Some(name), None, None) {
-                Ok(item) => item_rows(kind, name, &item),
-                Err(error) => {
-                    self.error = Some(error.to_string());
-                    Vec::new()
-                }
-            },
-        };
-        if self.rows.get(self.cursor).is_none_or(Row::is_heading) {
-            self.cursor = field::first(&self.rows);
+    /// Show the item of `kind` named `name` once the items are re-read, the highlight on the
+    /// row naming it.
+    pub fn show(&mut self, kind: Kind, name: String) {
+        if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
+            self.content.shown[index] = Some(name);
+            self.cursor = 0;
         }
     }
+}
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> Command {
-        let kind = self.kind();
-        let row = self
-            .rows
-            .get(self.cursor)
-            .filter(|_| self.pane == Pane::Fields);
-        match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => return Command::Back,
-            KeyCode::Left | KeyCode::Char('h') | KeyCode::BackTab => {
-                self.pane = match self.pane {
-                    Pane::Fields => Pane::Items,
-                    _ => Pane::Kinds,
-                };
-            }
-            KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
-                self.pane = match self.pane {
-                    Pane::Kinds => Pane::Items,
-                    _ => Pane::Fields,
-                };
-            }
-            KeyCode::Up | KeyCode::Char('k') => return self.step(false),
-            KeyCode::Down | KeyCode::Char('j') => return self.step(true),
-            KeyCode::Enter => match (self.pane, row) {
-                (Pane::Fields, Some(row)) => {
-                    if let Some(field) = &row.field {
-                        return field::edit(&row.label, field);
+impl Library {
+    /// Re-read every kind's items and the rows of the one each shows, the first failure to
+    /// read one returned.
+    fn load(&mut self, runtime: &Runtime) -> Result<(), String> {
+        let config = runtime.config();
+        let mut failure = None;
+        for (index, kind) in self.kinds.iter().enumerate() {
+            let names = config.item_names(kind.key);
+            let shown = (self.shown[index].take())
+                .filter(|name| names.contains(name))
+                .or_else(|| names.first().cloned());
+            self.items[index] = match &shown {
+                None => Vec::new(),
+                Some(name) => match runtime.library_item(kind.key, Some(name), None, None) {
+                    Ok(item) => item_rows(kind.key, name, &item),
+                    Err(error) => {
+                        failure.get_or_insert(error.to_string());
+                        Vec::new()
                     }
-                }
-                (Pane::Kinds, _) => self.pane = Pane::Items,
-                _ => self.pane = Pane::Fields,
-            },
-            KeyCode::Char('m') => {
-                if let Some(field) = row.and_then(|row| row.field.as_ref()) {
-                    return field::pick(field);
-                }
-            }
-            KeyCode::Char('n') => {
-                let title = format!("New {}", kind.singular.to_lowercase());
-                return Command::Modal(Modal::prompt(title, "", Submit::NewItem(kind.key)));
-            }
-            KeyCode::Char('i') if kind.key == Kind::Character => {
-                return Command::Modal(Modal::prompt(
-                    "Import card: path to a .json or .png file",
-                    "",
-                    Submit::ImportCard,
-                ));
-            }
-            KeyCode::Char('r') => {
-                if let Some(name) = self.name() {
-                    let submit = Submit::RenamePreset(kind.key, name.clone());
-                    return Command::Modal(Modal::prompt("Rename", name.clone(), submit));
-                }
-            }
-            KeyCode::Char('x') => {
-                if let Some(name) = self.name() {
-                    return Command::Modal(Modal::Confirm {
-                        text: "Delete this item?".to_owned(),
-                        detail: Some(name.clone()),
-                        action: Action::DeletePreset(kind.key, name.clone()),
-                    });
-                }
-            }
-            _ => {}
+                },
+            };
+            self.names[index] = names;
+            self.shown[index] = shown;
         }
-        Command::None
+        failure.map_or(Ok(()), Err)
     }
 
-    /// Move in the pane, re-reading what the move selects.
-    fn step(&mut self, forward: bool) -> Command {
-        let next = |index: usize, count: usize| {
-            if forward {
-                (index + 1).min(count.saturating_sub(1))
-            } else {
-                index.saturating_sub(1)
-            }
-        };
-        match self.pane {
-            Pane::Kinds => {
-                self.kind = next(self.kind, self.kinds.len());
-                self.item = 0;
-                Command::Refresh
-            }
-            Pane::Items => {
-                self.item = next(self.item, self.names.len());
-                Command::Refresh
-            }
-            Pane::Fields => {
-                self.cursor = field::step(&self.rows, self.cursor, forward);
-                Command::None
-            }
-        }
+    /// The singular of `kind`'s items.
+    fn singular(&self, kind: Kind) -> &'static str {
+        (self.kinds.iter())
+            .find(|k| k.key == kind)
+            .map_or("item", |k| k.singular)
+    }
+}
+
+/// The item `row` shows, when it is the row naming the item of its kind: its kind and name.
+fn naming(row: &Row) -> Option<(Kind, String)> {
+    let field = row.field.as_ref()?;
+    match (&field.target, &field.value) {
+        (Target::Shown(kind), Value::String(name)) => Some((*kind, name.clone())),
+        _ => None,
+    }
+}
+
+impl Content for Library {
+    const NAME: &'static str = "library";
+
+    fn categories(&self) -> Vec<&'static str> {
+        self.kinds.iter().map(|kind| kind.label).collect()
     }
 
-    pub fn render(&self, frame: &mut Frame, area: Rect) {
-        let [kinds_area, items_area, preview_area] = Layout::horizontal([
-            Constraint::Length(26),
-            Constraint::Length(30),
-            Constraint::Fill(1),
-        ])
-        .areas(area);
-        let focused = |pane: Pane| {
-            if self.pane == pane {
-                Style::new().bold()
-            } else {
-                Style::new().fg(P.muted)
-            }
+    fn offered(&self, _: usize) -> bool {
+        true
+    }
+
+    fn rows(&self, index: usize) -> Vec<Row> {
+        let kind = &self.kinds[index];
+        let Some(name) = &self.shown[index] else {
+            return vec![
+                Row::heading(format!("No {}", kind.label.to_lowercase())),
+                Row::heading(EMPTY).color(P.muted),
+                Row::info(NEW_ITEM, "").kind(kind.key),
+            ];
         };
-        let kinds: Vec<ListItem> = (self.kinds.iter())
-            .map(|kind| ListItem::new(kind.label))
+        let options = (self.names[index].iter())
+            .map(|name| (Value::String(name.clone()), name.clone()))
             .collect();
-        frame.render_stateful_widget(
-            List::new(kinds)
-                .block(
-                    Block::bordered()
-                        .title("Library")
-                        .border_style(focused(Pane::Kinds)),
+        let item = Row::field(
+            kind.singular,
+            name.clone(),
+            Field {
+                options,
+                ..Field::new(
+                    Target::Shown(kind.key),
+                    Control::Enum,
+                    Value::String(name.clone()),
                 )
-                .highlight_style(Style::new().reversed()),
-            kinds_area,
-            &mut ListState::default().with_selected(Some(self.kind)),
-        );
-        let kind = self.kind();
-        let items_block = Block::bordered()
-            .title(kind.label)
-            .title_bottom(if kind.key == Kind::Character {
-                " n New · i Import card "
-            } else {
-                " n New "
-            })
-            .border_style(focused(Pane::Items));
-        if self.names.is_empty() {
-            let text = Text::from(vec![
-                Line::from(format!("No {}", kind.label.to_lowercase())).bold(),
-                Line::from("This collection is empty."),
-                Line::from("n New item").fg(P.muted),
-            ]);
-            frame.render_widget(Paragraph::new(text).block(items_block), items_area);
-        } else {
-            let names: Vec<ListItem> = self
-                .names
-                .iter()
-                .map(|n| ListItem::new(n.as_str()))
-                .collect();
-            frame.render_stateful_widget(
-                List::new(names)
-                    .block(items_block)
-                    .highlight_style(Style::new().reversed()),
-                items_area,
-                &mut ListState::default().with_selected(Some(self.item)),
-            );
+            },
+        )
+        .kind(kind.key);
+        let mut rows = vec![item];
+        rows.extend(self.items[index].iter().cloned());
+        rows
+    }
+
+    fn status(&self, _: usize) -> Option<Line<'static>> {
+        None
+    }
+
+    fn actions(&self, row: &Row) -> Vec<Act> {
+        match (row.kind, &row.field) {
+            (Some(kind), Some(_)) => {
+                let mut acts = vec![Act::New];
+                if kind == Kind::Character {
+                    acts.push(Act::ImportCard);
+                }
+                acts.extend([Act::Rename, Act::Delete]);
+                acts
+            }
+            (Some(_), None) => vec![Act::New],
+            (None, Some(field)) => removals(field),
+            (None, None) => Vec::new(),
         }
-        let preview = Block::bordered()
-            .title(self.name().map_or("", String::as_str))
-            .title_bottom(" Enter edit · r Rename · x Delete ")
-            .border_style(focused(Pane::Fields));
-        let cursor = (self.pane == Pane::Fields).then_some(self.cursor);
-        field::render_rows(frame, preview_area, &self.rows, cursor, preview);
+    }
+
+    fn run(&self, row: &Row, act: Act) -> Option<Run> {
+        let name = |ask, text| Some(Run::Ask(Mode::Name { ask, text }));
+        match act {
+            Act::New => name(Ask::New(self.singular(row.kind?)), String::new()),
+            Act::ImportCard => name(Ask::Import, String::new()),
+            Act::Rename => name(Ask::Rename, naming(row)?.1),
+            Act::Delete => Some(Run::Ask(Mode::Delete)),
+            Act::Remove(id) => Some(Run::Do(removal(row.field.as_ref()?, &id))),
+            _ => None,
+        }
+    }
+
+    fn named(&self, row: &Row, ask: Ask, text: String) -> Option<Action> {
+        match ask {
+            Ask::New(_) => Some(Action::NewItem(row.kind?, text)),
+            Ask::Rename => {
+                let (kind, name) = naming(row)?;
+                Some(Action::RenamePreset(kind, name, text))
+            }
+            Ask::Import => Some(Action::ImportCard(text)),
+            Ask::SaveAs => None,
+        }
+    }
+
+    fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)> {
+        let (kind, name) = naming(row)?;
+        let action = Action::DeletePreset(kind, name.clone());
+        Some((DELETE_ITEM.to_owned(), Some(name), action))
     }
 }
 
@@ -388,24 +324,16 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                         options,
                         ..Field::new(target(field.key), field.control, field.value.value.clone())
                     };
-                    let (shown, hint) = match field.control {
-                        Control::ModelPicker => (
-                            field.value.display.clone(),
-                            Some("m Select model".to_owned()),
-                        ),
-                        Control::ModelProviderPicker => {
-                            let empty = field.value.value.as_array().is_none_or(Vec::is_empty);
-                            let shown = if empty {
-                                field::ANY_PROVIDER.to_owned()
-                            } else {
-                                field.value.display.clone()
-                            };
-                            (shown, Some(field::MODEL_PROVIDER_HINT.to_owned()))
+                    let shown = match field.control {
+                        Control::ModelProviderPicker
+                            if field.value.value.as_array().is_none_or(Vec::is_empty) =>
+                        {
+                            field::ANY_PROVIDER.to_owned()
                         }
-                        _ => (field.value.display.clone(), None),
+                        _ => field.value.display.clone(),
                     };
                     let mut row = Row::field(field.label, shown, edit);
-                    if let Some(note) = notes([limits(field.min, field.max, field.step), hint]) {
+                    if let Some(note) = limits(field.min, field.max, field.step) {
                         row = row.note(note);
                     }
                     rows.push(row);
