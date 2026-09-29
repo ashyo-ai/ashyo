@@ -174,6 +174,16 @@ fn update(runtime: &Runtime, id: &str, patch: SettingsPatch) {
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
+/// The estimates of every candidate of the snapshot's plan, summed, each one estimated.
+fn estimated_candidates(snapshot: &Snapshot) -> i64 {
+    snapshot
+        .plan
+        .candidates
+        .iter()
+        .map(|item| item.estimate.value.unwrap())
+        .sum()
+}
+
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
     let adapter = runtime.adapter(id).unwrap();
     adapter
@@ -1021,12 +1031,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat);
     let mut sample = |snapshot: &mut Snapshot, overhead: i64| {
-        let items: i64 = snapshot
-            .plan
-            .candidates
-            .iter()
-            .map(|item| item.estimate.value.unwrap())
-            .sum();
+        let items = estimated_candidates(snapshot);
         snapshot.backend_count = Some(items + overhead);
         snapshot.served_provider = Some("DeepInfra".to_owned());
         adapter.finalize_request(&mut message, 0, snapshot).unwrap();
@@ -1059,12 +1064,7 @@ fn openrouter_usage_calibrates_the_envelope() {
             (Some(10), Method::Calibrated)
         ]
     );
-    let items: i64 = snapshot
-        .plan
-        .candidates
-        .iter()
-        .map(|item| item.estimate.value.unwrap())
-        .sum();
+    let items = estimated_candidates(&snapshot);
     assert_eq!(
         snapshot.measured_count,
         Some(Estimate::measured(items + 30, Method::Tokenizer))
@@ -1081,12 +1081,7 @@ fn sample_alpha_envelope(runtime: &Runtime) {
     let mut message = ModelMessage::new(&chat);
     let sample = |message: &mut ModelMessage, overhead: i64| {
         let mut snapshot = freeze(runtime, &id);
-        let items: i64 = snapshot
-            .plan
-            .candidates
-            .iter()
-            .map(|item| item.estimate.value.unwrap())
-            .sum();
+        let items = estimated_candidates(&snapshot);
         snapshot.backend_count = Some(items + overhead);
         snapshot.served_provider = Some("Alpha".to_owned());
         let adapter = runtime.adapter(&id).unwrap();
