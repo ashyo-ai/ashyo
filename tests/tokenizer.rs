@@ -295,7 +295,7 @@ fn check_shipped(vocabularies: &Vocabularies, name: &str) -> Result<(), String> 
     Ok(())
 }
 
-/// The shipped set is exactly `SHIPPED`, each loaded once for every check.
+/// The shipped set is exactly `SHIPPED`, each loaded once for every check, all of them in parallel.
 #[test]
 fn every_shipped_vocabulary_loads_with_its_declared_added_tokens_and_encodes_its_golden() {
     let vocabularies = vocabularies();
@@ -307,6 +307,10 @@ fn every_shipped_vocabulary_loads_with_its_declared_added_tokens_and_encodes_its
         .collect();
     names.sort_unstable();
     assert_eq!(names, SHIPPED);
-    let failures: Vec<String> = SHIPPED.iter().filter_map(|&name| check_shipped(vocabularies, name).err()).collect();
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let checks: Vec<_> =
+            SHIPPED.iter().map(|&name| scope.spawn(move || check_shipped(vocabularies, name))).collect();
+        checks.into_iter().filter_map(|check| check.join().unwrap().err()).collect()
+    });
     assert!(failures.is_empty(), "{failures:#?}");
 }
