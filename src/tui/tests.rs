@@ -406,8 +406,7 @@ fn library(app: &mut App) -> &mut Board<Library> {
 /// Open a new chat and seed it with the character's greetings through the settings box.
 fn chat_with_greetings(app: &mut App) -> String {
     new_chat(app);
-    command(app, "/settings");
-    open_category(app, Category::Participants);
+    open_settings(app, Category::Participants);
     pick(app, "Preset", 1, "Aria");
     press(app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
@@ -463,6 +462,12 @@ fn pick(app: &mut App, label: &str, nth: usize, choice: &str) {
     select_row(app, label, nth);
     press(app, &[KeyCode::Enter]);
     choose(app, choice);
+}
+
+/// Open the settings box on `category`, its rows focused.
+fn open_settings(app: &mut App, category: Category) {
+    command(app, "/settings");
+    open_category(app, category);
 }
 
 /// Highlight `category` in the settings box by its keys, and focus its rows.
@@ -1634,8 +1639,7 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
         "not on the status row"
     );
     assert_eq!(composer(&app), "Hello there");
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
@@ -2920,8 +2924,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
 fn settings_set_reset_and_save_values_through_the_patch() {
     let (mut app, _events) = start("settings");
     new_chat(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Provider", 0).0, "No provider selected");
     select_row(&mut app, "Preset", 0);
     press(&mut app, &[KeyCode::Enter]);
@@ -3075,8 +3078,7 @@ fn settings_set_reset_and_save_values_through_the_patch() {
 fn each_control_edits_its_value_as_the_does() {
     let (mut app, _events) = start("settings-controls");
     new_chat(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     pick(
         &mut app,
         "Preset",
@@ -3219,8 +3221,7 @@ fn each_control_edits_its_value_as_the_does() {
 fn the_participants_are_chosen_and_their_descriptions_overridden() {
     let (mut app, _events) = start("participants");
     chat_with_greetings(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Participants);
+    open_settings(&mut app, Category::Participants);
     assert_eq!(value_of(&mut app, "Preset", 1).0, "Aria");
     set_field(&mut app, "Description", 1, "Her, today.");
     assert_eq!(
@@ -3253,8 +3254,7 @@ fn the_participants_are_chosen_and_their_descriptions_overridden() {
 fn the_prompt_edits_the_system_prompt_and_the_template_in_the_library() {
     let (mut app, _events) = start("prompt");
     new_chat(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Prompt);
+    open_settings(&mut app, Category::Prompt);
     assert_shows(&mut app, "Context template");
     assert_hides(&mut app, "Instruct template");
     set_field(&mut app, "System prompt", 0, "Be terse.");
@@ -3287,8 +3287,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
         .unwrap();
     new_chat(&mut app);
     on_chat_completions(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Samplers);
+    open_settings(&mut app, Category::Samplers);
     select_row(&mut app, "Preset", 0);
     assert_eq!(
         acts(&mut app),
@@ -3375,8 +3374,7 @@ fn a_passing_connection_test_that_learns_the_context_size_reads_connected() {
     let (mut app, _events) = start("settings-test-learns-size");
     new_chat(&mut app);
     on_koboldcpp(&mut app, serve_paths(koboldcpp_backend));
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Test connection");
     assert_eq!(failure(&mut app), None);
@@ -3459,8 +3457,7 @@ fn the_settings_lists_open_loading_and_the_listings_answer_them() {
     });
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Model", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert!(held.holding());
@@ -3489,8 +3486,7 @@ fn the_test_row_reads_testing_until_the_test_answers_off_the_input_thread() {
     let held = serve_held(koboldcpp_backend);
     new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Test connection");
     assert!(
@@ -3780,8 +3776,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Model", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
@@ -3873,8 +3868,7 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
         .save_library_object(Kind::SystemPrompt, None, "Terse", &Map::new())
         .unwrap();
     new_chat(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Prompt);
+    open_settings(&mut app, Category::Prompt);
     let edit = |app: &mut App, text: &str| {
         set_field(app, "System prompt", 0, text);
         select_row(app, "Preset", 0);
@@ -4030,8 +4024,7 @@ fn with_no_chat_open_the_settings_read_and_write_the_chat_defaults() {
 fn with_no_chat_open_the_model_row_and_the_test_read_the_chat_defaults() {
     let (mut app, _events) = start("settings-defaults-model");
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Test connection");
     assert_eq!(
@@ -4169,8 +4162,7 @@ fn the_color_scheme_list_previews_as_its_highlight_moves() {
 fn the_endpoints_under_the_test_row_refresh_each_tick() {
     let (mut app, _events) = start("settings-endpoints");
     new_chat(&mut app);
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Connection);
+    open_settings(&mut app, Category::Connection);
     let listed = |app: &mut App| {
         (settings(app).rows.iter())
             .filter(|row| row.label.starts_with("127.0.0.1:"))
@@ -6749,8 +6741,7 @@ fn an_appearance_change_renders_the_transcript_again() {
     let (mut app, _events) = start("markdown-appearance");
     reply_chat(&mut app, "A [link](https://example.com).");
     assert_shows(&mut app, "  A link (https://example.com).");
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Appearance);
+    open_settings(&mut app, Category::Appearance);
     select_row(&mut app, "Render markdown", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert!(!app.runtime.config().ui.render_markdown);
@@ -7165,8 +7156,7 @@ fn the_reasoning_blocks_open_by_the_display_ctrl_o_toggles_them_and_a_new_displa
     };
     assert_eq!(open(&app), [0usize; 0], "always collapsed by default");
     let display = |app: &mut App, label: &str| {
-        command(app, "/settings");
-        open_category(app, Category::Appearance);
+        open_settings(app, Category::Appearance);
         pick(app, "Reasoning display", 0, label);
         press(app, &[KeyCode::Esc]);
         assert!(app.boxes.is_empty());
@@ -7212,8 +7202,7 @@ fn an_appearance_change_redraws_the_cards() {
     figured_chat(&mut app, figures);
     let (name, time) = participant_and_time(&app);
     assert_shows(&mut app, &format!("#1 {name} · {time} · koboldcpp - m"));
-    command(&mut app, "/settings");
-    open_category(&mut app, Category::Appearance);
+    open_settings(&mut app, Category::Appearance);
     for label in [
         "Show message indices",
         "Show message token count",
