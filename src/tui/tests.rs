@@ -357,6 +357,15 @@ fn take_report(app: &mut App) -> Option<Report> {
         .map(|note| note.report)
 }
 
+/// Take the last report, a notice's message.
+fn notice(app: &mut App) -> Option<String> {
+    match take_report(app) {
+        Some(Report::Notice(message)) => Some(message),
+        Some(Report::Failure(message)) => panic!("a failure, {message:?}, where a notice was"),
+        None => None,
+    }
+}
+
 /// Take the last report, a failure's message.
 fn failure(app: &mut App) -> Option<String> {
     match take_report(app) {
@@ -1187,10 +1196,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     type_text(&mut app, "/nope");
     assert!(app.dock.is_none());
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("unknown command /nope".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("unknown command /nope"));
     type_text(&mut app, "hello /k");
     assert!(app.dock.is_none(), "a command starts the message");
 
@@ -2487,16 +2493,10 @@ fn left_and_right_swipe_the_tail_turn_from_an_empty_composer_and_the_transcript(
 fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     let (mut app, _events) = start("selecting");
     command(&mut app, "/delete");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice(NO_CHAT.to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
     let id = chat_with_turns(&mut app, 5);
     command(&mut app, "/delete now");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("usage: /delete".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("usage: /delete"));
     command(&mut app, "/delete");
     assert_eq!(app.focus, Focus::Transcript);
     let buffer = draw(&mut app, 80, 24);
@@ -5032,10 +5032,7 @@ fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
     assert!(app.boxes.is_empty());
     assert_eq!(app.chat.as_ref().unwrap().view.name, None, "unnamed");
     command(&mut app, "/new now");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("usage: /new".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("usage: /new"));
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(failure(&mut app), None);
     assert_eq!(
@@ -5053,15 +5050,9 @@ fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
         assert_eq!(failure(&mut app).as_deref(), Some("Chat name is required."));
     }
     command(&mut app, "/close now");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("usage: /close".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("usage: /close"));
     command(&mut app, "/chat nope");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("usage: /chat [temp]".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("usage: /chat [temp]"));
     let second = new_chat(&mut app);
     assert_ne!(second, first);
     assert_eq!(app.parked[0].0.id, first, "the first left as it is");
@@ -5819,16 +5810,10 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
 fn the_model_picker_is_refused() {
     let (mut app, _events) = start("model-picker-refusals");
     ctrl(&mut app, 'p');
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice(NO_CHAT.to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
     for text in ["/model", "/model test/model-1"] {
         command(&mut app, text);
-        assert_eq!(
-            take_report(&mut app),
-            Some(Report::Notice(NO_CHAT.to_owned()))
-        );
+        assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
     }
     let id = new_chat(&mut app);
     ctrl(&mut app, 'p');
@@ -5869,10 +5854,7 @@ fn a_model_named_after_model_is_set_outright() {
         "User / Assistant · openrouter/some/unlisted-model"
     );
     command(&mut app, "/model two words");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("usage: /model <id>".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("usage: /model <id>"));
     assert_eq!(
         app.chat.as_ref().unwrap().status.model.as_deref(),
         Some("some/unlisted-model")
@@ -6344,18 +6326,12 @@ fn a_fork_from_the_tree_opens_the_copy_and_is_refused_on_the_root() {
 fn the_tree_opens_by_command_and_esc_and_closes_by_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     command(&mut app, "/tree");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice(NO_CHAT.to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     forked_chat(&mut app);
     command(&mut app, "/tree now");
-    assert_eq!(
-        take_report(&mut app),
-        Some(Report::Notice("usage: /tree".to_owned()))
-    );
+    assert_eq!(notice(&mut app).as_deref(), Some("usage: /tree"));
     type_text(&mut app, "draft");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "not with text in the composer");
