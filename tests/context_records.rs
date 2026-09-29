@@ -70,6 +70,17 @@ fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     chat
 }
 
+/// `snapshot` estimated through the shipped vocabularies and planned as a generation does,
+/// `provider` counting.
+fn planned(mut snapshot: Snapshot, provider: &dyn ProviderCounts) -> Snapshot {
+    let estimator = estimator(provider);
+    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimator
+        .plan_prompt_snapshot(&mut snapshot, false)
+        .unwrap();
+    snapshot
+}
+
 /// A snapshot of `chat` frozen, estimated, and planned as a generation does.
 fn freeze(
     chat: &Chat,
@@ -78,24 +89,24 @@ fn freeze(
     skipped_turn: Option<&str>,
 ) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    let mut snapshot =
-        Snapshot::new(chat, config, inputs, None, request_type, skipped_turn).unwrap();
-    let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
-    estimator
-        .plan_prompt_snapshot(&mut snapshot, false)
-        .unwrap();
-    snapshot
+    let snapshot = Snapshot::new(chat, config, inputs, None, request_type, skipped_turn);
+    planned(snapshot.unwrap(), &NoCounts)
+}
+
+/// Add a new turn of a reply holding `content`, and record it as generated from `snapshot`; the
+/// reply's id.
+fn record_reply(store: &Store, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> String {
+    let message = model_message(chat, content);
+    let id = message.id.clone();
+    chat.register_turn(Turn::new(Message::Model(message)));
+    persist_context_record(store, chat, &id, snapshot).unwrap();
+    id
 }
 
 /// Generate a reply holding `content` in a new turn and record it; the reply's id.
 fn generate(store: &Store, config: &Config, chat: &mut Chat, content: &str) -> String {
     let snapshot = freeze(chat, config, RequestType::Completion, None);
-    let message = model_message(chat, content);
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    persist_context_record(store, chat, &id, &snapshot).unwrap();
-    id
+    record_reply(store, chat, content, &snapshot)
 }
 
 /// Generate another alternate of the last turn holding `content` and record it; its id.
@@ -538,10 +549,7 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     snapshot.backend_count = Some(42);
     snapshot.served_model = Some("served".to_owned());
     snapshot.overflow_retry = Some("The prompt is too long.".to_owned());
-    let message = model_message(&chat, "Well met.");
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    persist_context_record(&store, &mut chat, &id, &snapshot).unwrap();
+    let id = record_reply(&store, &mut chat, "Well met.", &snapshot);
     let record = read_record(&store, &id);
     assert_eq!(record["snapshot_id"], snapshot.id.as_str());
     assert_eq!(
@@ -602,24 +610,16 @@ fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
         &ashyo::context::ParityDeltas::default(),
     )
     .unwrap();
-    let mut snapshot = Snapshot::new(
+    let snapshot = Snapshot::new(
         &chat,
         &config,
         inputs,
         budget,
         RequestType::Completion,
         None,
-    )
-    .unwrap();
-    let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
-    estimator
-        .plan_prompt_snapshot(&mut snapshot, false)
-        .unwrap();
-    let message = model_message(&chat, "Done.");
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    persist_context_record(store, &mut chat, &id, &snapshot).unwrap();
+    );
+    let snapshot = planned(snapshot.unwrap(), &NoCounts);
+    let id = record_reply(store, &mut chat, "Done.", &snapshot);
     (chat, id, snapshot)
 }
 
@@ -1142,14 +1142,8 @@ fn freeze_priced(
     budget: Option<Budget>,
 ) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    let mut snapshot =
-        Snapshot::new(chat, config, inputs, budget, RequestType::Completion, None).unwrap();
-    let estimator = estimator(provider);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
-    estimator
-        .plan_prompt_snapshot(&mut snapshot, false)
-        .unwrap();
-    snapshot
+    let snapshot = Snapshot::new(chat, config, inputs, budget, RequestType::Completion, None);
+    planned(snapshot.unwrap(), provider)
 }
 
 /// Generate a reply holding `content` from a snapshot frozen as [`freeze_priced`] freezes it,
@@ -1163,11 +1157,7 @@ fn generate_priced(
     budget: Option<Budget>,
 ) -> (String, Snapshot) {
     let snapshot = freeze_priced(chat, config, provider, budget);
-    let message = model_message(chat, content);
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    persist_context_record(store, chat, &id, &snapshot).unwrap();
-    (id, snapshot)
+    (record_reply(store, chat, content, &snapshot), snapshot)
 }
 
 /// The total of the snapshot's prompt as it was estimated.
