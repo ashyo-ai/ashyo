@@ -198,6 +198,20 @@ pub struct List {
 }
 
 impl List {
+    /// The list choosing `choosing` from `choices`, the highlight on the one at `cursor`, the
+    /// narrowing text empty and nothing loading.
+    fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
+        List {
+            field,
+            choosing,
+            choices,
+            text: String::new(),
+            cursor,
+            offset: 0,
+            loading: None,
+        }
+    }
+
     /// The options of `field`, the highlight on its value.
     fn options(field: Field) -> List {
         let choices = (field.options.iter())
@@ -211,27 +225,14 @@ impl List {
         let cursor = (field.options.iter())
             .position(|(value, _)| *value == field.value)
             .unwrap_or(0);
-        List {
-            field,
-            choosing: Choosing::Options,
-            choices,
-            text: String::new(),
-            cursor,
-            offset: 0,
-            loading: None,
-        }
+        List::new(field, Choosing::Options, choices, cursor)
     }
 
     /// The list of `choosing` for `field` waiting for the listing numbered `request`.
     fn loading(field: Field, choosing: Choosing, request: u64) -> List {
         List {
-            field,
-            choosing,
-            choices: Vec::new(),
-            text: String::new(),
-            cursor: 0,
-            offset: 0,
             loading: Some(request),
+            ..List::new(field, choosing, Vec::new(), 0)
         }
     }
 
@@ -259,15 +260,7 @@ impl List {
         let cursor = (choices.iter().take(MODEL_ROWS))
             .position(|choice| choice.value == Value::String(current.clone()))
             .unwrap_or(0);
-        List {
-            field,
-            choosing: Choosing::Models,
-            choices,
-            text: String::new(),
-            cursor,
-            offset: 0,
-            loading: None,
-        }
+        List::new(field, Choosing::Models, choices, cursor)
     }
 
     fn providers(field: Field, providers: Vec<ModelProvider>) -> List {
@@ -290,15 +283,7 @@ impl List {
                 }
             })
             .collect();
-        List {
-            field,
-            choosing: Choosing::Providers,
-            choices,
-            text: String::new(),
-            cursor: 0,
-            offset: 0,
-            loading: None,
-        }
+        List::new(field, Choosing::Providers, choices, 0)
     }
 
     pub fn shown(&self) -> Vec<&Choice> {
