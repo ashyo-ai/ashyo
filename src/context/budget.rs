@@ -1,4 +1,3 @@
-
 use std::collections::HashMap;
 
 use serde_json::json;
@@ -9,25 +8,20 @@ use crate::prompt::Inputs;
 
 use super::{PromptEstimate, ProviderCounts, Snapshot};
 
-/// The margin an estimate is assumed to fall short of the backend's count by, until a parity
-/// delta is learned.
+/// Assumed shortfall of an estimate against the backend's count until a parity delta is learned.
 pub const COLD_START_ESTIMATOR_MARGIN: i64 = 500;
 
-/// A generation's token budget, frozen once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Budget {
     pub context_size: i64,
-    /// The tokens held back for the reply: the samplers' `max_tokens`.
+    /// The samplers' `max_tokens`.
     pub generation_reserve: i64,
-    /// The tokens held back for the estimate falling short of the backend's count.
     pub margin: i64,
-    /// What the prompt may use: the context size less the reserve and the margin; negative when
-    /// they exceed it.
+    /// Negative when the reserve and margin exceed the context size.
     pub effective: i64,
 }
 
 impl Budget {
-    /// The budget of `context_size` less `generation_reserve` and `margin`.
     pub fn new(context_size: i64, generation_reserve: i64, margin: i64) -> Budget {
         Budget {
             context_size,
@@ -38,19 +32,17 @@ impl Budget {
     }
 }
 
-/// A priced prompt's use of its budget.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PromptBudget {
     pub budget: Budget,
-    /// The prompt's tokens: its measured count, else its estimate's total.
+    /// Its measured count, else its estimate's total.
     pub used: i64,
-    /// The effective budget less what the prompt uses; negative when it is over.
+    /// Negative when it is over.
     pub remaining: i64,
-    /// Whether the prompt uses more than the effective budget.
     pub over: bool,
 }
 
-/// The connection's context size, through the chat's overrides; none when it has none.
+/// Through the chat's overrides.
 pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64>> {
     Ok(chat
         .setting(config, Kind::Connection, "context_size")?
@@ -58,8 +50,7 @@ pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64
         .as_i64())
 }
 
-/// The context size `provider` reports for the connection, when the connection has none or
-/// updates it automatically and the provider reports a positive one.
+/// Only when the connection has none or updates it automatically, and the report is positive.
 pub fn fetch_chat_connection_context_size(
     chat: &Chat,
     config: &Config,
@@ -78,7 +69,6 @@ pub fn fetch_chat_connection_context_size(
     }
 }
 
-/// Override the connection's context size with the one `provider` reports, when it is fetched.
 pub fn update_chat_connection_context_size(
     chat: &mut Chat,
     config: &Config,
@@ -90,8 +80,7 @@ pub fn update_chat_connection_context_size(
     Ok(())
 }
 
-/// Give the connection a context size: when it has none, the one `provider` reports; an error
-/// when there is still none.
+/// An error when there is still none after asking `provider`.
 pub fn ensure_chat_context_size(
     chat: &mut Chat,
     config: &Config,
@@ -106,9 +95,7 @@ pub fn ensure_chat_context_size(
     Ok(())
 }
 
-/// The margin an estimate for `provider` over `protocol` is assumed to fall short by: none for
-/// koboldcpp's text completions, whose backend counts the exact prompt; else the cold-start
-/// margin.
+/// None for koboldcpp's text completions, whose backend counts the exact prompt.
 pub fn estimator_margin(provider: ProviderKey, protocol: Protocol) -> i64 {
     match (provider, protocol) {
         (ProviderKey::Koboldcpp, Protocol::TextCompletions) => 0,
@@ -116,18 +103,16 @@ pub fn estimator_margin(provider: ProviderKey, protocol: Protocol) -> i64 {
     }
 }
 
-/// The shape of a prompt a parity delta is learned for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ParityKey {
     pub provider: ProviderKey,
     pub protocol: Protocol,
     pub model: Option<String>,
-    /// The instruct template's name, for text completions only.
+    /// For text completions only.
     pub instruct_template: Option<String>,
 }
 
 impl ParityKey {
-    /// The shape of the prompt the frozen `inputs` render.
     pub fn of(inputs: &Inputs) -> ParityKey {
         ParityKey {
             provider: inputs.provider,
@@ -138,26 +123,21 @@ impl ParityKey {
     }
 }
 
-/// How far the backend's count of a prompt came out from the count measured for it, the latest
-/// per prompt shape.
+/// The backend's count less the measured count, the latest per prompt shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParityDeltas {
     deltas: HashMap<ParityKey, i64>,
 }
 
 impl ParityDeltas {
-    /// The latest delta learned for the shape of the prompt `inputs` render.
     pub fn delta(&self, inputs: &Inputs) -> Option<i64> {
         self.deltas.get(&ParityKey::of(inputs)).copied()
     }
 
-    /// Learn `delta` for the shape of the prompt `inputs` render, replacing the one before.
     pub fn record(&mut self, inputs: &Inputs, delta: i64) {
         self.deltas.insert(ParityKey::of(inputs), delta);
     }
 
-    /// Learn the snapshot's delta: the backend's count less the measured count, when it has
-    /// both.
     pub fn reconcile_prompt_parity(&mut self, snapshot: &Snapshot) {
         if let (Some(expected), Some(actual)) = (
             snapshot.measured_count.and_then(|count| count.value),
@@ -167,8 +147,7 @@ impl ParityDeltas {
         }
     }
 
-    /// The margin of a budget for the prompt `inputs` render: its learned delta, else the
-    /// estimator margin of its provider and protocol; never below none.
+    /// The learned delta, else the provider's estimator margin; never below zero.
     fn margin(&self, inputs: &Inputs) -> i64 {
         self.delta(inputs)
             .unwrap_or_else(|| estimator_margin(inputs.provider, inputs.protocol))
@@ -176,9 +155,7 @@ impl ParityDeltas {
     }
 }
 
-/// Freeze the budget of a generation in `chat` from the frozen `inputs`: the connection's
-/// context size less the samplers' `max_tokens` and the margin `parity` gives the prompt; none
-/// when the connection has no context size.
+/// None when the connection has no context size.
 pub fn freeze_context_budget(
     chat: &Chat,
     config: &Config,
@@ -200,7 +177,6 @@ pub fn freeze_context_budget(
     )))
 }
 
-/// The snapshot's use of its budget, priced as `estimate`; none without a budget.
 pub fn build_prompt_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Option<PromptBudget> {
     let budget = snapshot.budget?;
     let used = match &snapshot.measured_count {

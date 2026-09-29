@@ -1,9 +1,9 @@
+//! Copy via OSC 52 (works over SSH); paste tries a clipboard tool, then the terminal.
 
 use std::io::ErrorKind;
 use std::process::Command;
 
-/// The clipboard tools, each the command reading the clipboard to its output, in the order they
-/// are looked for.
+/// Each reads the clipboard to its output, in the order they are tried.
 fn tools() -> Vec<&'static [&'static str]> {
     let mut tools: Vec<&'static [&'static str]> = Vec::new();
     if cfg!(target_os = "macos") {
@@ -18,8 +18,7 @@ fn tools() -> Vec<&'static [&'static str]> {
     tools
 }
 
-/// The clipboard's text as the first clipboard tool installed reads it; an error when none is,
-/// or it fails.
+/// An error when no tool is installed, or it fails.
 pub fn read_tool() -> Result<String, String> {
     for tool in tools() {
         match Command::new(tool[0]).args(&tool[1..]).output() {
@@ -68,7 +67,7 @@ fn decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The escape putting `text` on the clipboard through the terminal.
+/// The OSC 52 escape putting `text` on the clipboard.
 pub fn copy(text: &str) -> String {
     format!("\x1b]52;c;{}\x07", encode(text.as_bytes()))
 }
@@ -76,8 +75,7 @@ pub fn copy(text: &str) -> String {
 /// The escape asking the terminal for the clipboard.
 pub const QUERY: &str = "\x1b]52;c;?\x07";
 
-/// The clipboard's text in the terminal's answer to [`QUERY`] once it arrived whole: what
-/// follows `52;`, the selection it names, and `;`.
+/// Once the answer arrived whole: what follows `52;`, the selection it names, and `;`.
 pub fn answer(reply: &str) -> Option<String> {
     let (_, data) = reply.strip_prefix("52;")?.split_once(';')?;
     String::from_utf8(decode(data)?).ok()

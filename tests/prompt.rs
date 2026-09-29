@@ -18,8 +18,7 @@ fn map(value: Value) -> Map<String, Value> {
     value.as_object().unwrap().clone()
 }
 
-/// The shipped config with the default context template rendering only the system prompt row,
-/// untrimmed, and adding no persona stop string.
+/// The default context template rendering only the system prompt row, untrimmed, no persona stop.
 fn config() -> Config {
     let mut config = Config::default();
     let values = json!({
@@ -33,7 +32,6 @@ fn config() -> Config {
     config
 }
 
-/// Set `values` on the default context template.
 fn stage_context(config: &mut Config, values: Value) {
     config
         .update_item(Kind::ContextTemplate, "Default", &map(values))
@@ -121,7 +119,6 @@ fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
         .unwrap();
 }
 
-/// The prompt candidates of `chat`, all of them.
 fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
     let inputs = Inputs::freeze(chat, config).unwrap();
     collect_context_candidates(chat, config, &inputs, None).unwrap()
@@ -160,8 +157,7 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("raw-role-labels", "Raw role labels"),
 ];
 
-/// Render the case `case` for each of `templates` on a text-completions chat set up by `setup`
-/// and compare it with its golden, naming every mismatch.
+/// Compares each template's render of `case` with its golden, naming every mismatch.
 fn check_goldens(
     templates: &[(&str, &str)],
     case: &str,
@@ -310,8 +306,7 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     );
 }
 
-/// A chat on the default instruct template with a story-string suffix and the context
-/// template's `rows`.
+/// The default instruct template with a story-string suffix and the context template's `rows`.
 fn rows_chat(config: &mut Config, rows: Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     config
@@ -504,8 +499,7 @@ fn freezing_needs_a_provider() {
     ));
 }
 
-/// The frozen samplers as one object. Values are in the settings' canonical JSON, an integral
-/// real written as an integer.
+/// In the settings' canonical JSON: an integral real written as an integer.
 fn sampler_pairs(inputs: &Inputs) -> Value {
     let mut object = Map::new();
     for (name, value) in &inputs.samplers {
@@ -591,8 +585,7 @@ fn roles(messages: &[ChatMessage]) -> Vec<Role> {
     messages.iter().map(|message| message.role).collect()
 }
 
-/// A chat-completions chat with the system prompt `Be brief.` on a context template with
-/// `rows`.
+/// A chat-completions chat with the system prompt `Be brief.` and the context template's `rows`.
 fn messages_chat(config: &mut Config, rows: Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     chat(config, ProviderKey::Openrouter, Some("Be brief."))

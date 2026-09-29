@@ -1,8 +1,4 @@
-//! The transport's calls: the endpoint table behind the runtime's lock, each endpoint's
-//! supervisor, the gate every call claims its endpoint through, and the calls themselves.
-//!
-//! A stall is logged at `warn`, with the read error behind it and its sources when there is one;
-//! each stream event and delta at `trace`. An error a call returns is its caller's to report.
+//! Stalls log at `warn` with their read error; stream events at `trace`; callers report errors.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -27,7 +23,6 @@ use crate::report::Chain;
 
 use super::{Runtime, State};
 
-/// An endpoint and the channel ordering its supervisor to run a probe.
 struct Entry {
     id: u64,
     endpoint: Endpoint,
@@ -42,17 +37,14 @@ impl Entry {
     }
 }
 
-/// Every endpoint, keyed by host and port.
 #[derive(Default)]
 pub(super) struct Endpoints {
     entries: HashMap<(String, u16), Entry>,
-    /// The id the next endpoint gets; never reused, so a call or probe outliving a teardown
-    /// never touches the endpoint that replaced its own.
+    /// Never reused, so a call or probe outliving a teardown never touches its replacement.
     next_id: u64,
 }
 
 impl Endpoints {
-    /// The endpoint for `host` and `port`, created with its supervisor if there is none.
     fn ensure(&mut self, state: Weak<State>, host: &str, port: u16) -> &mut Entry {
         let id = &mut self.next_id;
         self.entries
@@ -74,22 +66,19 @@ impl Endpoints {
             })
     }
 
-    /// The claimed endpoint, unless it was retired.
     fn claimed(&mut self, claim: &Claim) -> Option<&mut Entry> {
         self.entries
             .get_mut(&(claim.host.clone(), claim.port))
             .filter(|entry| entry.id == claim.id)
     }
 
-    /// Retire every endpoint: dropping each order channel ends its supervisor after any probe
-    /// it is running.
+    /// Dropping each order channel ends its supervisor after any probe it is running.
     pub(super) fn clear(&mut self) {
         self.entries.clear();
     }
 }
 
-/// An endpoint's supervisor: run each ordered probe off the lock, then apply its verdict to the
-/// endpoint if it still exists, until the endpoint is retired or the runtime is gone.
+/// Probes off the lock, then applies the verdict if the endpoint still exists.
 fn supervise(state: Weak<State>, (host, port, id): (String, u16, u64), orders: Receiver<u64>) {
     while let Ok(token) = orders.recv() {
         let verdict = transport::run_probe(&host, port);
@@ -110,7 +99,6 @@ fn supervise(state: Weak<State>, (host, port, id): (String, u16, u64), orders: R
     }
 }
 
-/// An endpoint a call claimed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Claim {
     host: String,
@@ -134,7 +122,7 @@ pub enum Gate<'a> {
     Wait(Duration, &'a AtomicBool),
 }
 
-/// A sent request's response, its body unread; dropping it closes the connection.
+/// Its body unread; dropping it closes the connection.
 pub struct Response {
     body: BodyReader<'static>,
     claim: Claim,
@@ -148,10 +136,7 @@ impl fmt::Debug for Response {
     }
 }
 
-/// A request's call running on its own thread, handing its results back over a channel.
-/// Dropping it abandons the thread, which ends once its pending I/O returns and it finds no one
-/// listening: within the wait interval once the request is cancelled, since the thread's calls
-/// watch the request's cancellation.
+/// Dropping it abandons the thread, which ends once its I/O sees the request's cancellation.
 struct Worker<T> {
     results: Receiver<T>,
     thread: Option<JoinHandle<()>>,
@@ -179,8 +164,7 @@ impl<T: Send + 'static> Worker<T> {
     }
 }
 
-/// Whether reading a body failed because a read waited out its bound: the server sent nothing
-/// for the read timeout, as when the wait for the next event gives up.
+/// Whether a body read waited out the read timeout with nothing sent by the server.
 fn timed_out(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::TimedOut
         || error
@@ -189,8 +173,7 @@ fn timed_out(error: &io::Error) -> bool {
             .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
-/// The error message of a rejected send: the provider's message from a JSON body, the body
-/// itself if it is not JSON, or empty.
+/// The provider's message from a JSON body, the body itself if not JSON, or empty.
 fn error_message(body: &str, parse_error: fn(&Value) -> String) -> String {
     if body.is_empty() {
         return String::new();
@@ -202,10 +185,7 @@ fn error_message(body: &str, parse_error: fn(&Value) -> String) -> String {
 }
 
 impl Runtime {
-    /// Claim the endpoint of `url` through `gate`: pass once it connected within the last 10 s,
-    /// probing it as needed; fail at once if a probe refused it within 10 s before the gate
-    /// started, and at the deadline if it never connected, or as at the deadline once
-    /// [`Runtime::stop`] retires it. None if the gate was cancelled.
+    /// Passes if connected in the last 10 s; fails fast if refused within 10 s; None if cancelled.
     pub fn claim_endpoint(&self, url: &str, gate: Gate) -> Result<Option<Claim>> {
         let (host, port) = transport::address(url)?;
         let (wait, cancel, hard_fail_only) = match gate {
@@ -249,9 +229,7 @@ impl Runtime {
         }
     }
 
-    /// Every endpoint's report, sorted by label, and the time they were taken. An endpoint
-    /// neither connected nor probing, and used within the last 10 minutes, is probed once its
-    /// backoff has passed.
+    /// Probes an idle endpoint used in the last 10 minutes once its backoff has passed.
     pub fn transport_status(&self) -> TransportStatus {
         let now = now_ms();
         let mut shared = self.lock();
@@ -269,8 +247,7 @@ impl Runtime {
         TransportStatus { now, endpoints }
     }
 
-    /// GET `url` with `api_key` once its endpoint passes the immediate gate, returning the body.
-    /// A rejection fails with `error_message` and the status.
+    /// Passes the immediate gate first; a rejection fails with `error_message` and the status.
     pub fn http_get(&self, url: &str, api_key: &str, error_message: &str) -> Result<String> {
         let read_timeout = self.read_timeout();
         let claim = self.claim_immediate(url)?;
@@ -278,8 +255,7 @@ impl Runtime {
         self.settle(&claim, reply, |_| error_message.to_owned())
     }
 
-    /// POST `content` to `url` with `api_key` once its endpoint passes the immediate gate,
-    /// returning the body. A rejection fails with `error_message` and the status.
+    /// Passes the immediate gate first; a rejection fails with `error_message` and the status.
     pub fn http_post(
         &self,
         url: &str,
@@ -293,10 +269,7 @@ impl Runtime {
         self.settle(&claim, reply, |_| error_message.to_owned())
     }
 
-    /// Send `request` once its endpoint passes a gate of the connect timeout, on a thread of its
-    /// own, returning the response once it arrives. None if the request was cancelled first. A
-    /// response that takes longer than the read timeout abandons the call and marks the endpoint
-    /// stalled.
+    /// On its own thread; a response slower than the read timeout abandons it and marks a stall.
     pub fn send_request(&self, request: &Request) -> Result<Option<Response>> {
         let gate = Gate::Wait(request.connect_timeout, &request.stop);
         let Some(claim) = self.claim_endpoint(&request.url, gate)? else {
@@ -319,10 +292,7 @@ impl Runtime {
         Ok(Some(Response { body, claim }))
     }
 
-    /// Send `request` and hand each delta of its streamed response to `on_delta` until the
-    /// stream ends, fails, or the request is cancelled. The body is read on a thread of its own;
-    /// an event that takes longer than the read timeout abandons it and marks the endpoint
-    /// stalled.
+    /// Reads off-thread; an event slower than the read timeout abandons it and marks a stall.
     pub fn run_request_stream(
         &self,
         request: &Request,
@@ -379,10 +349,7 @@ impl Runtime {
         }
     }
 
-    /// Wait for `worker`'s next result, checking every 100 ms whether `request` was cancelled.
-    /// None if it was, a result that arrives once it was included, since a cancel fails the
-    /// worker's I/O and the failure is no one's to report; a stall if the read timeout passes
-    /// first, which marks the endpoint.
+    /// Polls cancellation every 100 ms; None once cancelled, since a cancel fails the worker I/O.
     fn wait_for_worker<T: Send + 'static>(
         &self,
         worker: &mut Worker<T>,
@@ -418,8 +385,7 @@ impl Runtime {
         }
     }
 
-    /// Apply a call's reply to its endpoint: an answer, a rejection included, records a
-    /// connect; a timeout or connection failure puts it in doubt and probes it.
+    /// An answer, a rejection included, records a connect; a timeout or failure probes it.
     fn settle<T>(
         &self,
         claim: &Claim,
@@ -458,7 +424,7 @@ impl Runtime {
         Ok(claim.expect("an immediate gate is never cancelled"))
     }
 
-    /// Run `f` on the claimed endpoint, if it still exists, and wake every gate.
+    /// Wakes every gate afterward.
     fn with_endpoint(&self, claim: &Claim, f: impl FnOnce(&mut Endpoint)) {
         if let Some(entry) = self.lock().endpoints.claimed(claim) {
             f(&mut entry.endpoint);
@@ -488,7 +454,6 @@ mod tests {
     use crate::config::Backend;
     use crate::runtime::Paths;
 
-    /// A runtime on a fresh data directory named `name`.
     fn runtime(name: &str) -> Runtime {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("target/tmp/transport")

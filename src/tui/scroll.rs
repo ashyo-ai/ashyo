@@ -1,14 +1,13 @@
+//! Scrolling: an accent `█` thumb on a `│` border track.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::theme::{P, fg};
 
-/// The rows one wheel tick moves over every surface.
 pub const WHEEL_STEP: isize = 3;
 
-/// The bar's cell on `row` of a window of `visible` rows at `offset` into `total`: the thumb's
-/// or the track's.
+/// Whether the bar's cell on `row` is the thumb's rather than the track's.
 fn thumb(row: usize, offset: usize, visible: usize, total: usize) -> bool {
     let length = (visible * visible / total).max(1);
     let start = if total > visible {
@@ -19,8 +18,7 @@ fn thumb(row: usize, offset: usize, visible: usize, total: usize) -> bool {
     (start..start + length).contains(&row)
 }
 
-/// Draw the bar of a window of `area.height` rows at `offset` into `total` in the last column of
-/// `area`; nothing when it all fits.
+/// Drawn in the last column of `area`; nothing when it all fits.
 pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
     let visible = area.height as usize;
     if visible == 0 || total <= visible || area.width == 0 {
@@ -39,15 +37,13 @@ pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
     }
 }
 
-/// `offset` moved by `rows`, kept inside the content.
 pub fn moved(offset: usize, rows: isize, visible: usize, total: usize) -> usize {
     offset
         .saturating_add_signed(rows)
         .min(total.saturating_sub(visible))
 }
 
-/// The offset already held while `cursor` is inside the window, else the nearest bringing it back
-/// to an edge.
+/// Keeps `offset` while `cursor` is in the window, else the nearest bringing it to an edge.
 pub fn follow_row(offset: usize, cursor: usize, visible: usize, total: usize) -> usize {
     if visible == 0 {
         return 0;
@@ -56,7 +52,7 @@ pub fn follow_row(offset: usize, cursor: usize, visible: usize, total: usize) ->
     offset.min(total.saturating_sub(visible))
 }
 
-/// A highlight brought along by a window the user scrolled, so it is never left off screen.
+/// Drags the highlight along with a user-scrolled window so it never goes off screen.
 pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> usize {
     if visible == 0 || total == 0 {
         return cursor;
@@ -64,6 +60,7 @@ pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> u
     cursor.clamp(offset, (offset + visible - 1).min(total - 1))
 }
 
+/// Looks the way the move went first (`direction` < 0 is up).
 pub fn nearest_row(
     index: usize,
     direction: isize,

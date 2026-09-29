@@ -1,5 +1,3 @@
-//! A completion request: what a send posts, and whether it was asked to stop.
-
 use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,20 +7,18 @@ use serde_json::Value;
 
 use crate::config::Backend;
 
-/// A completion request, shared with whoever may cancel it. Its debug form leaves out the API
-/// key, so no log entry can show it.
+/// Its debug form leaves out the API key, so no log entry can show it.
 pub struct Request {
     pub(crate) url: String,
     pub(crate) api_key: String,
     /// How long the send's gate waits for the endpoint.
     pub(crate) connect_timeout: Duration,
-    /// How long the send waits for the response, and a stream for each event.
+    /// Also bounds a stream's wait for each event.
     pub(crate) read_timeout: Duration,
-    /// The encoded body.
     pub(crate) prompt: String,
     /// The provider's message for a JSON error body.
     pub(crate) parse_error: fn(&Value) -> String,
-    /// Set by a cancel; shared with the call's worker threads, whose transport reads it.
+    /// Shared with the call's worker threads, whose transport reads it.
     pub(crate) stop: Arc<AtomicBool>,
 }
 
@@ -38,7 +34,7 @@ impl fmt::Debug for Request {
     }
 }
 
-/// A request is equal only to itself: each is one send, shared with whoever may cancel it.
+/// Each request is one send, shared with whoever may cancel it.
 impl PartialEq for Request {
     fn eq(&self, other: &Request) -> bool {
         std::ptr::eq(self, other)
@@ -46,8 +42,7 @@ impl PartialEq for Request {
 }
 
 impl Request {
-    /// A request posting `prompt` to `url` with `api_key`, bounded by `backend`'s connect and read
-    /// timeouts. A JSON error body reads as the message `parse_error` finds in it.
+    /// Bounded by `backend`'s timeouts; a JSON error body reads as the message `parse_error` finds.
     pub fn new(
         backend: &Backend,
         url: &str,
@@ -66,9 +61,7 @@ impl Request {
         }
     }
 
-    /// Ask the request to stop: a gate or wait it is in returns within 100 ms, abandoning the
-    /// call, and the call's pending socket read gives up within 100 ms too, closing its
-    /// connection; a call still connecting sends nothing once connected.
+    /// Gates, waits, and socket reads give up within 100 ms; a call still connecting sends nothing.
     pub fn cancel(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }

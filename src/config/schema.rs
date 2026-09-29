@@ -1,5 +1,3 @@
-//! The typed config model.
-
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -8,7 +6,6 @@ use serde_json::Value;
 use super::node::{node, node_default};
 use super::value::{self as v, serde_scalar};
 
-/// Which completion API a connection preset speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
@@ -51,7 +48,6 @@ pub enum EndpointIntent {
     MaxContext,
 }
 
-/// A shipped provider.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKey {
@@ -99,7 +95,6 @@ pub enum Verbosity {
     High,
 }
 
-/// The palette the interface is painted in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ColorScheme {
@@ -130,7 +125,6 @@ pub enum MessageTimingDisplay {
     UnderHeader,
 }
 
-/// An instruct template's stop sequence: one string or several.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StopSequence {
@@ -180,14 +174,13 @@ node! {
     }
 }
 
-/// One endpoint of a provider.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderEndpoint {
     pub intent: EndpointIntent,
     pub path: String,
 }
 
-/// A shipped provider. Code-owned: never in the config file.
+/// Code-owned: never in the config file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub key: ProviderKey,
@@ -199,8 +192,7 @@ pub struct Provider {
 }
 
 node! {
-    /// A saved connection to a provider. Only the universal fields and those of the provider's
-    /// category and provider-specific field set are read from or written to the file.
+    /// Only universal, category, and provider-specific fields are read from or written to the file.
     pub struct ConnectionPreset {
         scalar name: String;
         scalar provider: ProviderKey;
@@ -225,7 +217,6 @@ node! {
 }
 
 node! {
-    /// Text-completions sampler values.
     pub struct TextCompletionsSamplers {
         scalar adaptive_decay: f64 = 0.9 => v::unit_interval;
         scalar adaptive_target: f64 = -0.01;
@@ -285,7 +276,6 @@ node! {
 }
 
 node! {
-    /// Chat-completions sampler values.
     pub struct ChatCompletionsSamplers {
         scalar frequency_penalty: f64 = 0.0 => v::openai_penalty;
         scalar logit_bias: Option<BTreeMap<String, f64>> = None => v::logit_bias;
@@ -335,7 +325,6 @@ node! {
     }
 }
 
-/// The sampler presets per protocol.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SamplerPresets {
     pub text_completions: Vec<TextCompletionsPreset>,
@@ -343,7 +332,6 @@ pub struct SamplerPresets {
 }
 
 node! {
-    /// One section of a context template's story string.
     pub struct ContextRow {
         scalar section: ContextSection;
         scalar prefix: String = String::new();
@@ -395,7 +383,6 @@ node! {
 }
 
 node! {
-    /// A system prompt.
     pub struct SystemPrompt {
         scalar name: String;
         scalar content: String = String::new();
@@ -403,7 +390,6 @@ node! {
 }
 
 node! {
-    /// The user's persona.
     pub struct Persona {
         scalar name: String;
         scalar description: String;
@@ -411,7 +397,6 @@ node! {
 }
 
 node! {
-    /// A character card.
     pub struct Character {
         scalar name: String;
         scalar description: String;
@@ -451,7 +436,6 @@ impl ProviderKey {
 }
 
 impl ConnectionPreset {
-    /// Whether `key` is a connection-preset field that applies to every provider.
     pub fn is_universal_field(key: &str) -> bool {
         <Self as super::node::Node>::is_known(key)
             && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS, OPENROUTER_FIELDS]

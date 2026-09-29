@@ -1,6 +1,4 @@
-//! The text-completions prompt: the story string the context-template rows render, wrapped in
-//! the instruct template's story-string sequences, then the messages in the instruct template's
-//! turn sequences, then the generation prefix. Each prompt rendered is logged at `trace`.
+//! The story string, the messages, then the generation prefix; each prompt is logged at `trace`.
 
 use log::trace;
 
@@ -8,15 +6,14 @@ use super::format::{expand_participant_names, trim_whitespace};
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::config::{ContextSection, IncludeNames};
 
-/// What a row renders: the candidate at `index`, its prefix, and its content, each with the
-/// persona and character tokens expanded.
+/// Prefix and content have the persona and character tokens expanded.
 pub(super) struct RowUnit {
     pub index: usize,
     pub prefix: String,
     pub content: String,
 }
 
-/// The candidate kinds a row of `section` renders, in order.
+/// In order.
 fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
     match section {
         ContextSection::SystemPrompt => &[CandidateKind::SystemPrompt],
@@ -30,8 +27,7 @@ fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
     }
 }
 
-/// What a message renders from: a candidate's kind, role, participant, and content, or the
-/// filler message's.
+/// A candidate's, or the filler message's.
 #[derive(Clone, Copy)]
 struct Speech<'a> {
     kind: CandidateKind,
@@ -51,7 +47,6 @@ impl<'a> From<&'a Candidate> for Speech<'a> {
     }
 }
 
-/// The instruct sequence a message prefix or suffix is.
 #[derive(Clone, Copy)]
 enum Sequence {
     User,
@@ -60,15 +55,12 @@ enum Sequence {
 }
 
 impl Inputs {
-    /// `text` with `{{user}}` replaced by the persona's name, then `{{char}}` by the
-    /// character's.
+    /// `{{user}}` is replaced first, then `{{char}}`.
     fn expand_row_text(&self, text: &str) -> String {
         expand_participant_names(text, &self.persona, &self.character)
     }
 
-    /// What the rows render from `items`: for each enabled row whose section no earlier enabled
-    /// row has, the first candidate of each of its section's kinds, the row's prefix before the
-    /// first of them only.
+    /// Per enabled row with a new section, its kinds' first candidates, prefixed once.
     pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit> {
         let mut units = Vec::new();
         let mut seen = Vec::new();
@@ -93,7 +85,7 @@ impl Inputs {
         units
     }
 
-    /// The story string's content: each row unit's prefix and content, a line feed between.
+    /// A line feed between row units.
     fn render_rows(&self, items: &[Candidate]) -> String {
         self.row_units(items)
             .iter()
@@ -102,8 +94,7 @@ impl Inputs {
             .join("\n")
     }
 
-    /// What the rows render of the candidate at `index` in `items`: its row prefix and content,
-    /// and the line feed after it unless it is the last row unit. None when no row renders it.
+    /// With the line feed after it unless it is the last row unit; none when no row renders it.
     pub fn render_context_row_item(&self, items: &[Candidate], index: usize) -> Option<String> {
         let units = self.row_units(items);
         let position = units.iter().position(|unit| unit.index == index)?;
@@ -112,8 +103,7 @@ impl Inputs {
         Some(format!("{}{}{newline}", unit.prefix, unit.content))
     }
 
-    /// The name shown for a speaker with `role`: the candidate's participant, else the persona's
-    /// name for `user`, the character's for `assistant`, and `System` for `system`.
+    /// The participant, else the persona for `user`, the character for `assistant`, else `System`.
     fn speaker_name<'a>(&'a self, role: Role, item: Option<Speech<'a>>) -> &'a str {
         match item.and_then(|item| item.participant) {
             Some(name) => name,
@@ -125,8 +115,7 @@ impl Inputs {
         }
     }
 
-    /// Whether the candidate's participant differs from the selected persona, for a `user`
-    /// candidate, or else from the selected character.
+    /// Against the persona for a `user` candidate, else against the character.
     fn past_participant(&self, item: Speech) -> bool {
         let current = match item.role {
             Role::User => &self.persona,
@@ -136,7 +125,6 @@ impl Inputs {
             .is_some_and(|participant| participant != current)
     }
 
-    /// Whether a `user` or `assistant` candidate is prefixed with its speaker's name.
     fn include_speaker_name(&self, instruct: &InstructValues, item: Speech) -> bool {
         matches!(item.role, Role::User | Role::Assistant)
             && match instruct.include_names {
@@ -148,7 +136,7 @@ impl Inputs {
 }
 
 impl InstructValues {
-    /// The line feed between a sequence and what follows it, when sequences are wrapped.
+    /// Only when sequences are wrapped.
     fn separator(&self) -> &'static str {
         if self.wrap_sequences_with_newlines {
             "\n"
@@ -157,9 +145,7 @@ impl InstructValues {
         }
     }
 
-    /// The sequence the candidate's prefix is: the user prefix for `user` and the filler
-    /// message, the assistant prefix for `assistant`, and for `system` the user prefix when the
-    /// system uses the user format, else the system prefix.
+    /// `system` takes the user prefix when the system uses the user format; the filler is `user`.
     fn prefix_sequence(&self, item: Speech) -> Sequence {
         match item.role {
             Role::User => Sequence::User,
@@ -170,7 +156,7 @@ impl InstructValues {
         }
     }
 
-    /// The sequence the candidate's suffix is, by its role as for the prefix.
+    /// By role, as for the prefix.
     fn suffix_sequence(&self, item: Speech) -> Sequence {
         match item.role {
             Role::User => Sequence::User,
@@ -196,9 +182,7 @@ impl InstructValues {
         }
     }
 
-    /// The story string: its prefix and the rows' content, then its suffix, or a line feed for
-    /// an empty suffix when sequences are wrapped. Nothing without a prefix or any content
-    /// beyond whitespace.
+    /// An empty suffix is a line feed when wrapped; nothing without a prefix or non-blank content.
     fn write_story_string(&self, out: &mut String, context: &str) {
         let prefix = &self.story_string_prefix;
         let suffix = &self.story_string_suffix;
@@ -217,9 +201,7 @@ impl InstructValues {
         }
     }
 
-    /// The text before and after a message's content: its prefix sequence and, as the template
-    /// includes names, the speaker's name; its suffix sequence, a line feed for an empty suffix
-    /// when sequences are wrapped, or nothing when the message is left open.
+    /// An empty suffix is a line feed when wrapped; an open message has no suffix.
     fn message_parts(&self, inputs: &Inputs, item: Speech, open: bool) -> (String, String) {
         let name = inputs.speaker_name(item.role, Some(item));
         let prefix_sequence = self.prefix(self.prefix_sequence(item));
@@ -243,7 +225,7 @@ impl InstructValues {
         (prefix, suffix.to_owned())
     }
 
-    /// A message: its prefix, its content, whitespace-trimmed for `assistant`, and its suffix.
+    /// Content whitespace-trimmed for `assistant`.
     fn write_message(&self, out: &mut String, inputs: &Inputs, item: Speech, open: bool) {
         let (prefix, suffix) = self.message_parts(inputs, item, open);
         out.push_str(&prefix);
@@ -255,7 +237,7 @@ impl InstructValues {
         out.push_str(&suffix);
     }
 
-    /// The user filler message as a `user` message, if the template has one.
+    /// If the template has one.
     fn write_filler_message(&self, out: &mut String, inputs: &Inputs) {
         if !self.user_filler_message.is_empty() {
             let filler = Speech {
@@ -268,10 +250,7 @@ impl InstructValues {
         }
     }
 
-    /// The messages: the example separator before each example block, the chat start before
-    /// the first chat message, the filler message before a first chat message not from `user`
-    /// or at the end when there is no chat message, and the last message left open when
-    /// `open_tail`.
+    /// The filler goes before a first message not from `user`, or at the end when there is none.
     fn write_messages(
         &self,
         out: &mut String,
@@ -309,10 +288,7 @@ impl InstructValues {
         }
     }
 
-    /// The generation prefix: the turn-end assistant prefix, else the assistant prefix; a line
-    /// feed when sequences are wrapped; an empty reasoning block when the template emits one;
-    /// and, when names are always included, the character's name, after a space when the
-    /// sequence does not end in whitespace and sequences are not wrapped.
+    /// The turn-end assistant prefix, else the assistant one; any empty reasoning block; the name.
     fn write_generation_prefix(&self, out: &mut String, inputs: &Inputs) {
         let name = inputs.speaker_name(Role::Assistant, None);
         let sequence = if self.turn_end_assistant_prefix.is_empty() {
@@ -340,28 +316,23 @@ impl InstructValues {
 }
 
 impl InstructValues {
-    /// The story string of the `selected` candidates: its prefix, the content the rows render
-    /// from them, and its suffix.
     pub fn render_story_string(&self, inputs: &Inputs, selected: &[Candidate]) -> String {
         let mut out = String::new();
         self.write_story_string(&mut out, &inputs.render_rows(selected));
         out
     }
 
-    /// The text around the candidate's content as a closed message: its prefix, and its suffix.
     pub fn render_message_parts(&self, inputs: &Inputs, item: &Candidate) -> (String, String) {
         self.message_parts(inputs, item.into(), false)
     }
 
-    /// The candidate as a closed message: its prefix, content, and suffix.
     pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
         let mut out = String::new();
         self.write_message(&mut out, inputs, item.into(), false);
         out
     }
 
-    /// The messages of `items`, which hold no candidate a row renders, with the separators and
-    /// the filler message; `open_tail` leaves the last message open.
+    /// `items` hold no candidate a row renders; `open_tail` leaves the last message open.
     pub fn render_messages(
         &self,
         inputs: &Inputs,
@@ -373,7 +344,6 @@ impl InstructValues {
         out
     }
 
-    /// The generation prefix.
     pub fn render_generation_prefix(&self, inputs: &Inputs) -> String {
         let mut out = String::new();
         self.write_generation_prefix(&mut out, inputs);
@@ -382,10 +352,7 @@ impl InstructValues {
 }
 
 impl Inputs {
-    /// The text-completions prompt for the `selected` candidates: the story string the rows
-    /// render from them, the rest as messages, then the generation prefix. `continuing` leaves
-    /// the last message open for the model to continue, without a generation prefix. None when
-    /// the inputs were frozen for chat completions, which have no instruct template.
+    /// `continuing` leaves the last message open, with no generation prefix; none for chat inputs.
     pub fn render_text_completions_prompt(
         &self,
         selected: &[Candidate],

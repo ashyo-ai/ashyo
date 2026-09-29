@@ -1,8 +1,4 @@
-//! Ashyo's terminal interface: the runtime prepared from the XDG locations and its pass loop run
-//! on a thread of its own, the interface on the main thread; on quit, even by a panic, the open
-//! chat is closed, the terminal restored, and the runtime stopped. A panic on any other thread
-//! leaves the terminal alone and is logged, see [`logging::install_panic_hook`]. Log entries go where
-//! [`logging`] says, configured before the runtime is prepared.
+//! On quit, even by a panic, the chat closes, the terminal restores, and the runtime stops.
 
 mod logging;
 mod tui;

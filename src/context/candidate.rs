@@ -1,3 +1,4 @@
+//! Collecting a chat's prompt candidates.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -9,19 +10,14 @@ use crate::prompt::{
     trim_whitespace,
 };
 
-/// The priority of the system prompt.
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
 
-/// The priority of what a context row renders.
 const CONTEXT_ROW_PRIORITY: i32 = 900;
 
-/// The priority of an example message.
 const EXAMPLE_MESSAGE_PRIORITY: i32 = -100;
 
-/// The priority of a chat message.
 const CHAT_MESSAGE_PRIORITY: i32 = 0;
 
-/// What collected a candidate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Collector {
@@ -32,12 +28,10 @@ pub enum Collector {
     CharacterExampleMessages,
     Scenario,
     Transcript,
-    /// The connection test's message.
     ConnectionTest,
 }
 
-/// What brought a candidate into the prompt, written as an object of its `kind` and the kind's
-/// own fields beside it.
+/// Serialized as an object of its `kind` with the kind's own fields beside it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
@@ -46,20 +40,16 @@ pub enum Trigger {
     Always,
 }
 
-/// Where a candidate came from.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Provenance {
     pub collector: Collector,
     pub trigger: Trigger,
-    /// The name of the tier it was injected at, if any.
     pub tier: Option<String>,
-    /// The ids of the candidates it depends on.
     pub dependencies: Vec<String>,
 }
 
 impl Provenance {
-    /// The provenance of a candidate `collector` collected: always included, with no tier and
-    /// no dependencies.
+    /// Always included, with no tier and no dependencies.
     pub fn new(collector: Collector) -> Provenance {
         Provenance {
             collector,
@@ -70,14 +60,13 @@ impl Provenance {
     }
 }
 
-/// The text setting `key` of `kind` the chat reads; empty when it is not text.
+/// Empty when it is not text.
 fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<String> {
     let value = chat.setting(config, kind, key)?.value;
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
-/// Collect `content`, formatted as `template` sets, as a `system` candidate collected from
-/// `source_id` unless that leaves it empty.
+/// Formatted as `template` sets, collected from `source_id`, skipped when that leaves it empty.
 fn collect_system_candidate(
     candidates: &mut Vec<Candidate>,
     template: &ContextTemplate,
@@ -96,10 +85,7 @@ fn collect_system_candidate(
     }
 }
 
-/// The messages of an example block: from each line opening with the persona's `Name:` or the
-/// character's, the lines up to the next such line, as a `user` or `assistant` message with
-/// the marker cut, joined by line feeds and whitespace-trimmed; lines before the first marker
-/// and messages left empty are dropped.
+/// A persona or character `Name:` line opens a message; leading unmarked lines and empties drop.
 fn parse_example_message_block(block: &str, persona: &str, character: &str) -> Vec<(Role, String)> {
     let user_marker = format!("{persona}:");
     let assistant_marker = format!("{character}:");
@@ -136,9 +122,7 @@ fn parse_example_message_block(block: &str, persona: &str, character: &str) -> V
     messages
 }
 
-/// Collect the character's example messages: each block, its `{{user}}` and `{{char}}` tokens
-/// expanded and formatted as `template` sets, parsed into messages spoken by the persona or the
-/// character, or, when it parses into none and is not blank, as one `system` message.
+/// `{{user}}`/`{{char}}` expanded; a non-blank block parsing into no messages is one `system`.
 fn collect_example_message_candidates(
     candidates: &mut Vec<Candidate>,
     template: &ContextTemplate,
@@ -186,9 +170,7 @@ fn collect_example_message_candidates(
     }
 }
 
-/// Collect what the rows render: for each enabled row of a section no earlier enabled row has,
-/// the persona's description; the character's description, personality, and example messages;
-/// or its scenario.
+/// Per enabled row of a section no earlier row has.
 fn collect_context_row_candidates(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
@@ -263,8 +245,7 @@ fn collect_context_row_candidates(
     Ok(())
 }
 
-/// Collect the active message of each enabled turn of the path but `skipped_turn`, with its
-/// turn as its parent.
+/// Each enabled turn's active message but `skipped_turn`'s, parented to its turn.
 fn collect_chat_message_candidates(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
@@ -292,8 +273,7 @@ fn collect_chat_message_candidates(
     }
 }
 
-/// Collect the system prompt, read through the chat's overrides and formatted as its context
-/// template sets, as a candidate sourced from the chat, unless that leaves it empty.
+/// Read through the chat's overrides, formatted by its context template, skipped when empty.
 pub(crate) fn collect_system_prompt_candidate(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
@@ -312,11 +292,7 @@ pub(crate) fn collect_system_prompt_candidate(
     Ok(())
 }
 
-/// The prompt candidates of `chat` under the frozen `inputs`, in prompt order: the system
-/// prompt, sourced from the chat; what the rows render, sourced from the persona or character;
-/// then the transcript, each sourced from its message, leaving out `skipped_turn`. The system
-/// prompt and what the rows render are read through the chat's overrides, formatted as its
-/// context template sets, and left out when that leaves them empty.
+/// In prompt order; system prompt and rows skip when their formatted text is empty.
 pub fn collect_context_candidates(
     chat: &Chat,
     config: &Config,

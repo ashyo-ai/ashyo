@@ -1,3 +1,4 @@
+//! The frame in `ratatui` over `crossterm` input, runtime stream events drained between.
 
 mod app;
 mod board;
@@ -36,7 +37,6 @@ pub use app::App;
 /// How long a wait for input lasts before the stream events are drained and the screen redrawn.
 const TICK: Duration = Duration::from_millis(50);
 
-/// Draw `app` and feed it input and stream events until it quits.
 pub fn run(screen: &mut terminal::Screen, app: &mut App) -> io::Result<()> {
     while !app.quit {
         app.tick();

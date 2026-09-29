@@ -1,9 +1,10 @@
+//! Transport status and how an endpoint displays.
 
 use serde::Serialize;
 
 use crate::transport::{EndpointReport, Status, TransportStatus};
 
-/// Whether an endpoint's detail counts the seconds since its anchor or until it.
+/// Whether the detail counts the seconds since its anchor or until it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
@@ -11,16 +12,14 @@ pub enum Direction {
     Until,
 }
 
-/// Every endpoint as a frontend shows it, and when the reports were taken, in milliseconds since
-/// the Unix epoch.
+/// `now` is in milliseconds since the Unix epoch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TransportView {
     pub now: u64,
     pub endpoints: Vec<EndpointView>,
 }
 
-/// An endpoint as a frontend shows it. Its detail is `detail_template` with `{seconds}` counting
-/// from `now` toward `detail_anchor` in `detail_direction`, all three null when it has none.
+/// `{seconds}` in `detail_template` counts from `now` to `detail_anchor`; all three null if none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EndpointView {
     pub label: String,

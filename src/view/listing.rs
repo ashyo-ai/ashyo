@@ -1,3 +1,4 @@
+//! Chat metadata, listed.
 
 use std::cmp::Ordering;
 
@@ -5,7 +6,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::runtime::{Catalog, CatalogEntry};
 
-/// What a chat list is sorted by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatSort {
@@ -18,8 +18,7 @@ pub enum ChatSort {
     FileSize,
 }
 
-/// Which chats to list: those matching `query`, sorted by `sort_by`, descending unless
-/// `ascending`, the `page`th run of `page_size`, from 1.
+/// Descending unless `ascending`; `page` counts runs of `page_size` from 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatQuery {
     pub page: usize,
@@ -29,16 +28,14 @@ pub struct ChatQuery {
     pub query: String,
 }
 
-/// A page of the chat list and how many chats the query matched. A page past the end has no
-/// items.
+/// A page past the end has no items.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatList {
     pub items: Option<Vec<CatalogEntry>>,
     pub total: usize,
 }
 
-/// Whether `entry` matches `query`, a lowercase needle: its display name, excerpt, persona,
-/// character, or a participant name of its transcript holds it, ignoring case.
+/// `query` is a lowercase needle, matched against names, excerpt, and participants, any case.
 fn matches(entry: &CatalogEntry, query: &str) -> bool {
     let meta = &entry.meta;
     [
@@ -53,7 +50,6 @@ fn matches(entry: &CatalogEntry, query: &str) -> bool {
     .any(|text| text.to_lowercase().contains(query))
 }
 
-/// `a` against `b` by `sort`, ascending.
 fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
     let (a_meta, b_meta) = (&a.meta, &b.meta);
     match sort {
@@ -70,8 +66,7 @@ fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
     }
 }
 
-/// The page of `catalog` that `query` asks for. The query's whitespace is collapsed first; an
-/// empty one matches every chat. Chats sorting equal keep the order of their ids.
+/// Whitespace in the query collapses; an empty one matches all; equal sorts keep id order.
 pub(crate) fn list_chats(catalog: &Catalog, query: &ChatQuery) -> ChatList {
     let needle = crate::chat::collapse_extra_whitespace(&query.query).to_lowercase();
     let mut matching: Vec<&CatalogEntry> = catalog

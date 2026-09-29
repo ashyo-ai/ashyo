@@ -11,7 +11,6 @@ use ashyo::tokenizer::{
 };
 use serde_json::Value;
 
-/// A fresh, empty directory under a scratch root.
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("tokenizer")
@@ -21,8 +20,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// A fresh directory standing in for the shipped vocabularies, holding a copy of each shipped
-/// vocabulary in `names`.
 fn staged(test: &str, names: &[&str]) -> PathBuf {
     let dir = scratch(test);
     for name in names {
@@ -32,7 +29,7 @@ fn staged(test: &str, names: &[&str]) -> PathBuf {
     dir
 }
 
-/// The shipped vocabularies, shared by every test that reads them, so each loads once.
+/// Shared by every test that reads them, so each loads once.
 fn shipped() -> &'static Vocabularies {
     static SHIPPED_VOCABULARIES: LazyLock<Vocabularies> =
         LazyLock::new(|| Vocabularies::new(shipped_tokenizers_dir()));
@@ -426,8 +423,7 @@ fn every_shipped_vocabulary_loads() {
     }
 }
 
-/// The texts each shipped vocabulary's golden encodes, one line each, before the added-token
-/// case.
+/// One line per text, before the added-token case.
 const GOLDEN_CORPUS: &[&str] = &[
     "",
     " ",

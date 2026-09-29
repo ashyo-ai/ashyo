@@ -1,22 +1,16 @@
-//! Streamed response bodies: server-sent events, and the delta each one carries.
-
 use std::io::{self, BufRead};
 
 use serde_json::Value;
 
 use super::{Error, Result};
 
-/// What a stream event carries.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Event {
-    /// The stream ended.
     Done,
-    /// The provider reported an error.
     Failed(String),
     Delta(Delta),
 }
 
-/// The text and usage one stream event adds.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Delta {
     pub content: String,
@@ -25,15 +19,11 @@ pub struct Delta {
     pub completion_tokens: u64,
     pub reasoning_tokens: u64,
     pub prompt_tokens: u64,
-    /// The model that served the request.
     pub model: Option<String>,
-    /// The provider that served the request.
     pub provider: Option<String>,
 }
 
-/// Read the next event: the `data:` lines up to a blank line, each stripped of the prefix and
-/// leading spaces and joined by newlines. Blank lines before any data and other lines are
-/// skipped. None at the end of the body.
+/// `data:` lines to a blank line, prefix and leading spaces stripped, joined by newlines.
 pub(crate) fn read_event(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     let mut data: Vec<String> = Vec::new();
     let mut line = String::new();
@@ -55,7 +45,7 @@ pub(crate) fn read_event(reader: &mut impl BufRead) -> io::Result<Option<String>
     Ok((!data.is_empty()).then(|| data.join("\n")))
 }
 
-/// `data`'s `key`, absent when null or false.
+/// Absent when null or false.
 fn value<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
     data.get(key)
         .filter(|value| !matches!(value, Value::Null | Value::Bool(false)))
@@ -75,8 +65,7 @@ fn non_empty(value: Option<&Value>) -> Option<&str> {
         .filter(|text| !text.is_empty())
 }
 
-/// The message of a stream event's error: its message and code, either alone, or a generic
-/// message; a string error is its own message.
+/// Its message and code, either alone, or a generic message; a string error is its own message.
 fn error_message(error: &Value) -> String {
     match error {
         Value::Object(_) => {
@@ -97,10 +86,7 @@ fn error_message(error: &Value) -> String {
     }
 }
 
-/// Decode an event: none, or `[DONE]`, ends the stream, as does one with neither a token nor a
-/// choice. An `error` fails it. A `token` is text-completions content; otherwise the first
-/// choice's text or delta carries the content, its delta the reasoning, and the event's usage
-/// the token counts.
+/// No event, `[DONE]`, or one with neither token nor choice ends it; `token` is text completions.
 pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
     let Some(event) = event.filter(|event| *event != "[DONE]") else {
         return Ok(Event::Done);

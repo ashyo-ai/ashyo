@@ -1,3 +1,4 @@
+//! Input history: one JSONL file shared by every Ashyo, uncached.
 
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
@@ -9,19 +10,18 @@ use serde::{Deserialize, Serialize};
 
 use super::{Error, Result};
 
-/// The file's name in the data directory.
 pub const FILE: &str = "history.jsonl";
 
+/// The most entries kept.
 pub const LIMIT: usize = 1000;
 
-/// A text as it was sent, line breaks and all, and when.
+/// Line breaks and all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub text: String,
     pub at: Timestamp,
 }
 
-/// A line of the file.
 #[derive(Serialize, Deserialize)]
 struct Line {
     text: String,
@@ -38,12 +38,13 @@ impl Line {
     }
 }
 
-/// The history file at a path; the first append creates it, so making one touches nothing.
+/// The first append creates the file, so making one touches nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct History {
     path: PathBuf,
 }
 
+/// Readable by its owner alone.
 fn open_append(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.append(true).create(true).read(true);
@@ -52,8 +53,7 @@ fn open_append(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// The newline to write ahead of a line appended to `file`: one when its last byte is not a
-/// newline, the file having been cut short, so the line stays off the remains.
+/// One when its last byte is not a newline, the file cut short, so the line stays off the remains.
 fn line_opener(file: &mut File) -> io::Result<&'static str> {
     let size = file.metadata()?.len();
     if size == 0 {
@@ -82,9 +82,7 @@ impl History {
         Ok(self.read_lines()?.0)
     }
 
-    /// Append `text` sent at `at`, then read back as [`History::read`] does, the newest `limit`
-    /// kept (at least one), rewriting the file once it holds more lines than that. Blank text
-    /// records nothing.
+    /// Keeps the newest `limit` (at least one), rewriting past that; blank text records nothing.
     pub fn append(&self, text: &str, at: Timestamp, limit: usize) -> Result<Vec<Entry>> {
         if text.trim().is_empty() {
             return self.read();
@@ -106,16 +104,14 @@ impl History {
         write().map_err(|e| self.error(e))?;
         let (mut entries, lines) = self.read_lines()?;
         entries.truncate(limit);
-        // Rewritten on lines, not entries: a text sent a thousand times is one entry and a
-        // thousand lines.
+        // Rewritten on lines, not entries: a text sent often is one entry but many lines.
         if lines > limit {
             self.rewrite(&entries)?;
         }
         Ok(entries)
     }
 
-    /// The entries and the count of lines holding anything; a line that does not parse, torn by
-    /// a cut, is skipped rather than failing the read.
+    /// A line that does not parse, torn by a cut, is skipped rather than failing the read.
     fn read_lines(&self) -> Result<(Vec<Entry>, usize)> {
         let data = match fs::read_to_string(&self.path) {
             Ok(data) => data,
@@ -143,8 +139,7 @@ impl History {
         Ok((entries, lines))
     }
 
-    /// Write `entries` oldest first through a temporary file beside the history, renamed into
-    /// place, so a concurrent reader sees one whole file.
+    /// Oldest first, through a temporary file renamed into place, so a reader sees one whole file.
     fn rewrite(&self, entries: &[Entry]) -> Result<()> {
         let text: String = (entries.iter().rev())
             .map(|entry| Line::encode(entry) + "\n")

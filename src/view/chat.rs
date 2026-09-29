@@ -1,3 +1,4 @@
+//! Chats and turns as the TUI reads them.
 
 use serde::Serialize;
 
@@ -5,14 +6,12 @@ use crate::chat::{Chat, Message, Role, Timestamp, Turn, collapse_extra_whitespac
 use crate::config::Config;
 use crate::context::hash_context_content;
 
-/// A chat as a frontend shows it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatView {
     pub id: String,
     pub name: Option<String>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    /// Whether it is the temporary chat, never saved.
     pub temporary: bool,
     /// Whether its connection's protocol continues a message.
     pub can_continue: bool,
@@ -20,7 +19,6 @@ pub struct ChatView {
     pub turns: Vec<TurnView>,
 }
 
-/// A chat's turn tree as a frontend draws it: every turn on every branch, and the leaf.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TreeView {
     /// Every turn, in the chat's file order.
@@ -29,8 +27,6 @@ pub struct TreeView {
     pub leaf: Option<String>,
 }
 
-/// A turn as the tree shows it: where it hangs, who speaks its active message, and what it says
-/// on one line.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TreeTurnView {
     pub id: String,
@@ -45,17 +41,14 @@ pub struct TreeTurnView {
     pub label: Option<String>,
 }
 
-/// How much of its context a chat's prompts use, as a frontend's meter reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct ContextUsage {
-    /// The total tokens of the last prompt built for the chat this session, as its itemization
-    /// totals them; none before one was.
+    /// As the last prompt's itemization totals them; none before one this session.
     pub used: Option<i64>,
     /// The connection's context size, through the chat's overrides; none when it has none.
     pub size: Option<i64>,
 }
 
-/// A turn as a frontend shows it: its place, and its active message.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TurnView {
     pub id: String,
@@ -70,7 +63,6 @@ pub struct TurnView {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MessageDeletion {
-    /// The id of the message's turn.
     pub id: String,
     /// Whether the turn was unregistered, the message having been its only alternate.
     pub deleted: bool,
@@ -79,12 +71,9 @@ pub struct MessageDeletion {
     pub turn: Option<TurnView>,
 }
 
-/// What a settings patch did to a chat's greetings: a patch picking another character takes out
-/// a greetings turn that was the chat's only turn, and seeds a chat left without turns with the
-/// new character's greetings.
+/// Another character removes a lone greetings turn and seeds an empty chat with its greetings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct GreetingChange {
-    /// The id of the greetings turn taken out.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub removed: Option<String>,
     /// The greetings turn seeded, the chat's first.
@@ -92,7 +81,7 @@ pub struct GreetingChange {
     pub seeded: Option<TurnView>,
 }
 
-/// A message as a frontend shows it. A count is null once the text it counted was edited.
+/// A count is null once the text it counted was edited.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct MessageView {
     pub id: String,
@@ -109,7 +98,6 @@ pub struct MessageView {
     pub model: Option<ModelView>,
 }
 
-/// What a generated message adds.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelView {
     pub provider: Option<String>,
@@ -126,20 +114,17 @@ pub struct ModelView {
     pub finish_reason: Option<String>,
 }
 
-/// Whether a count stamped with `hash` still counts `text`: it has no hash, or the hash is
-/// `text`'s.
+/// A count with no hash is taken as current.
 fn count_current(hash: Option<&str>, text: &str) -> bool {
     hash.is_none_or(|hash| hash == hash_context_content(text))
 }
 
-/// `count` unless the text it counted is no longer the text.
 fn current(count: Option<u64>, current: bool) -> Option<u64> {
     count.filter(|_| current)
 }
 
 impl MessageView {
-    /// `message` as a frontend shows it: the content and completion counts null once the
-    /// content was edited, the reasoning count once the reasoning was.
+    /// The reasoning count goes null on a reasoning edit, the others on a content edit.
     pub(crate) fn new(message: &Message) -> MessageView {
         let (content_tokens, content_hash) = message.content_tokens();
         let content_current = count_current(content_hash, message.content());
@@ -196,7 +181,6 @@ impl MessageView {
 }
 
 impl TurnView {
-    /// `turn`, at `index` on its branch, as a frontend shows it.
     pub(crate) fn new(turn: &Turn, index: usize) -> TurnView {
         TurnView {
             id: turn.id.clone(),
@@ -210,7 +194,6 @@ impl TurnView {
 }
 
 impl ChatView {
-    /// `chat` as a frontend shows it, `temporary` if it is the temporary chat.
     pub(crate) fn new(chat: &Chat, config: &Config, temporary: bool) -> ChatView {
         ChatView {
             id: chat.id.clone(),
@@ -232,7 +215,6 @@ impl ChatView {
 }
 
 impl TreeView {
-    /// `chat`'s turn tree as a frontend draws it.
     pub(crate) fn new(chat: &Chat) -> TreeView {
         let turns = (chat.turns.iter())
             .map(|turn| {

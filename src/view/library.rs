@@ -1,3 +1,4 @@
+//! The library; unloadable template rows log at `warn`.
 
 use log::warn;
 use serde::Serialize;
@@ -11,7 +12,6 @@ use crate::config::node::load_vec;
 use crate::config::value::Scalar;
 use crate::config::{Config, ContextRow, ContextSection, Kind, Protocol, Provider, ProviderKey};
 
-/// A kind of item the library holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LibraryKind {
     pub key: Kind,
@@ -19,11 +19,10 @@ pub struct LibraryKind {
     pub label: &'static str,
     /// One item of the kind.
     pub singular: &'static str,
-    /// Whether its items are sampler presets.
     pub sampler: bool,
 }
 
-/// The kinds, in the order the library lists them.
+/// In the order the library lists them.
 pub fn library_kinds() -> Vec<LibraryKind> {
     let kind = |key, label, singular, sampler| LibraryKind {
         key,
@@ -69,7 +68,6 @@ pub fn library_kinds() -> Vec<LibraryKind> {
 }
 
 impl ContextSection {
-    /// The section's name as a frontend shows it.
     pub fn label(self) -> &'static str {
         match self {
             ContextSection::SystemPrompt => "System prompt",
@@ -87,7 +85,6 @@ impl ContextSection {
     }
 }
 
-/// A context-template row with its section's label and whether it is locked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ContextRowView {
     pub section: ContextSection,
@@ -97,7 +94,6 @@ pub struct ContextRowView {
     pub locked: bool,
 }
 
-/// A template's rows, each with its section's label and whether it is locked.
 pub(super) fn context_rows(rows: &[ContextRow]) -> Vec<ContextRowView> {
     rows.iter()
         .map(|row| ContextRowView {
@@ -110,7 +106,6 @@ pub(super) fn context_rows(rows: &[ContextRow]) -> Vec<ContextRowView> {
         .collect()
 }
 
-/// A field of a library item and, as `V`, its value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryField<V> {
     pub key: &'static str,
@@ -119,10 +114,8 @@ pub struct LibraryField<V> {
     /// What one entry of a text list is called.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entry_label: Option<&'static str>,
-    /// Whether it applies to text completions alone.
     #[serde(skip_serializing_if = "is_false")]
     pub text_only: bool,
-    /// Whether it applies to chat completions alone.
     #[serde(skip_serializing_if = "is_false")]
     pub chat_only: bool,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
@@ -131,7 +124,6 @@ pub struct LibraryField<V> {
     pub value: V,
 }
 
-/// A library item field's value and its display text.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ItemValue {
     pub value: Value,
@@ -190,8 +182,7 @@ const INCLUDE_NAMES: &[LabeledOption] = &[
     option("past_participants", "Past participants"),
 ];
 
-/// The fields of `kind` the library edits field by field; none for a connection or sampler
-/// preset, which have their own specs.
+/// None for a connection or sampler preset, which have their own specs.
 pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     use Control::{Boolean, Enum, Text, TextArea};
     match kind {
@@ -284,7 +275,6 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
 }
 
 impl LibraryField<()> {
-    /// The field with `value`.
     fn with_value<V>(self, value: V) -> LibraryField<V> {
         LibraryField {
             key: self.key,
@@ -299,8 +289,7 @@ impl LibraryField<()> {
     }
 }
 
-/// The value of `field` in an item's `fields`: the rows of a context template, shown as how many
-/// are enabled, or else the value as a library row shows it.
+/// A context template's rows show as how many are enabled.
 fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     if field.control == Control::ContextRows {
@@ -321,8 +310,7 @@ fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValu
     }
 }
 
-/// A connection preset as the library edits it: its provider and protocol with their labels,
-/// the providers and the provider's protocols to choose from, and the fields the provider takes.
+/// Also the providers and protocols to choose from, and the fields the provider takes.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryConnection {
     pub name: Option<String>,
@@ -336,7 +324,6 @@ pub struct LibraryConnection {
     pub fields: ConnectionFields<LibraryValue>,
 }
 
-/// A sampler preset as the library edits it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibrarySamplers {
     pub name: Option<String>,
@@ -344,14 +331,12 @@ pub struct LibrarySamplers {
     pub fields: SamplerFields<SamplerLibraryValue>,
 }
 
-/// An item of any other kind as the library edits it, field by field.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryFields {
     pub name: Option<String>,
     pub fields: Vec<LibraryField<ItemValue>>,
 }
 
-/// An item as the library edits it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum LibraryItem {
@@ -360,7 +345,6 @@ pub enum LibraryItem {
     Fields(LibraryFields),
 }
 
-/// A connection preset's choices: every provider, by label.
 pub(super) fn provider_options(config: &Config) -> Vec<NamedOption<ProviderKey>> {
     config
         .providers
@@ -372,7 +356,6 @@ pub(super) fn provider_options(config: &Config) -> Vec<NamedOption<ProviderKey>>
         .collect()
 }
 
-/// A connection preset's choices of protocol: those `provider` speaks, by label.
 pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<Protocol>> {
     provider
         .map(Provider::protocols)
@@ -385,9 +368,7 @@ pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<P
         .collect()
 }
 
-/// The item of `kind` named `name`, or the kind's default without one, as the library edits it.
-/// A connection preset shows the fields of `provider` in place of its own, none when that is
-/// none, and speaks `protocol` if that provider does.
+/// Without `name`, the kind's default; a connection preset shows `provider`'s fields instead.
 pub(crate) fn library_item(
     config: &Config,
     kind: Kind,

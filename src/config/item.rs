@@ -1,4 +1,3 @@
-
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -7,7 +6,6 @@ use serde_json::{Map, Value};
 use super::node::{Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Protocol, Result, builtin};
 
-/// A kind of config item a chat selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
@@ -22,7 +20,6 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// The sampler-preset kind of `protocol`.
     pub fn samplers(protocol: Protocol) -> Kind {
         match protocol {
             Protocol::ChatCompletions => Kind::ChatCompletions,
@@ -30,8 +27,7 @@ impl Kind {
         }
     }
 
-    /// The name of the shipped item that is the kind's default; a connection or sampler preset
-    /// has none, its default being the schema defaults.
+    /// Connection and sampler presets have none; their default is the schema defaults.
     pub fn default_name(self) -> Option<&'static str> {
         match self {
             Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => None,
@@ -43,7 +39,7 @@ impl Kind {
         }
     }
 
-    /// Whether the kind ships an item named `name`, which every load seeds if missing.
+    /// Every load seeds a missing built-in.
     fn is_builtin(self, name: &str) -> bool {
         fn named<T: Item>(items: Vec<T>, name: &str) -> bool {
             items.iter().any(|item| item.name() == name)
@@ -58,7 +54,6 @@ impl Kind {
         }
     }
 
-    /// The config path of the kind's vector.
     fn path(self) -> &'static str {
         match self {
             Kind::Connection => "config.connection_presets",
@@ -88,8 +83,7 @@ impl fmt::Display for Kind {
     }
 }
 
-/// Evaluate `$body` with `$items` bound to the vector of `$kind`'s items in `$config`, by
-/// reference (`&items`) or mutably (`&mut items`).
+/// Binds `$items` to `$kind`'s vector by reference (`&items`) or mutably (`&mut items`).
 macro_rules! with_items {
     ($config:expr, $kind:expr, &mut $items:ident => $body:expr) => {
         with_items!(@ $config, $kind, $items, [mut], $body)
@@ -139,8 +133,7 @@ fn position<T: Item>(items: &[T], name: &str) -> Option<usize> {
     items.iter().position(|item| item.name() == name)
 }
 
-/// Every field of the item named `name`, or else of the kind's default: the shipped item named
-/// `default`, or the schema defaults when there is none.
+/// Falls back to the shipped item named `default`, else the schema defaults.
 fn current_fields<T: Item>(
     items: &[T],
     kind: Kind,
@@ -187,8 +180,7 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
     }
 }
 
-/// `name` with surrounding whitespace trimmed, which must leave it non-empty and used by no item
-/// other than the one at `allowed`.
+/// Trimmed; must be non-empty and used by no item other than the one at `allowed`.
 fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Result<String> {
     let name = name.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
     if name.is_empty() {
@@ -206,7 +198,7 @@ fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Re
     Ok(name.to_owned())
 }
 
-/// Decode each of `values` for a field of the items, rejecting `name`.
+/// Rejects `name`.
 fn decode_values<T: Node>(
     items: &[T],
     values: &Map<String, Value>,
@@ -285,25 +277,21 @@ fn delete<T: Item>(items: &mut Vec<T>, kind: Kind, name: &str) -> Result<()> {
 }
 
 impl Config {
-    /// Whether an item of `kind` is named `name`.
     pub fn item_exists(&self, kind: Kind, name: &str) -> bool {
         with_items!(self, kind, &items => position(items, name).is_some())
     }
 
-    /// The names of the items of `kind`, in the order the config keeps them: by name.
+    /// In the order the config keeps them: by name.
     pub fn item_names(&self, kind: Kind) -> Vec<String> {
         with_items!(self, kind, &items => items.iter().map(|item| item.name().to_owned()).collect())
     }
 
-    /// Every field, in JSON form, of the item of `kind` named `name`, or, when there is no such
-    /// item, of the kind's default: its shipped default item, or else the schema defaults with
-    /// null for each field without one.
+    /// Falls back to the kind's default: its shipped item, else schema defaults with nulls.
     pub fn current_fields(&self, kind: Kind, name: Option<&str>) -> Result<Map<String, Value>> {
         with_items!(self, kind, &items => current_fields(items, kind, name, kind.default_name()))
     }
 
-    /// Decode `value` for the field `key` of an item of `kind`, validated as a load validates it,
-    /// and return it in its JSON form. `name` is not settable this way.
+    /// Validated as a load validates it; `name` is not settable this way.
     pub(crate) fn decode_field(
         &self,
         kind: Kind,
@@ -314,15 +302,12 @@ impl Config {
         with_items!(self, kind, &items => decode_field(items, key, value, path))
     }
 
-    /// Check that `key` is a field of an item of `kind` settable through
-    /// [`Config::decode_field`].
+    /// Settable through [`Config::decode_field`].
     pub(crate) fn check_field(&self, kind: Kind, key: &str, path: &str) -> Result<()> {
         with_items!(self, kind, &items => check_field(items, key, path))
     }
 
-    /// Add an item of `kind` named `name`, trimmed, which must be non-empty and unused: a copy of
-    /// the item named `source`, or of the kind's default when `source` is none or names no item,
-    /// with each field in `values` set. Returns the name.
+    /// Copies `source`, or the kind's default when none or missing; trimmed `name` must be unused.
     pub fn create_item(
         &mut self,
         kind: Kind,
@@ -334,14 +319,11 @@ impl Config {
         with_items!(self, kind, &mut items => create(items, fields, name, values, kind.path()))
     }
 
-    /// Rename the item of `kind` named `name` to `new_name`, trimmed, which must be non-empty and
-    /// used by no other item. A built-in item keeps its name, as every load seeds a built-in
-    /// missing by name. Returns the new name.
+    /// A built-in keeps its name, as every load reseeds a missing built-in.
     pub fn rename_item(&mut self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         with_items!(self, kind, &mut items => rename(items, kind, name, new_name))
     }
 
-    /// Set each field in `values` on the item of `kind` named `name`.
     pub fn update_item(
         &mut self,
         kind: Kind,
@@ -351,7 +333,7 @@ impl Config {
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))
     }
 
-    /// Remove the item of `kind` named `name`; the kind's shipped default cannot be removed.
+    /// The kind's shipped default cannot be removed.
     pub fn delete_item(&mut self, kind: Kind, name: &str) -> Result<()> {
         with_items!(self, kind, &mut items => delete(items, kind, name))
     }

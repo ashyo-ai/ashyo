@@ -1,3 +1,4 @@
+//! Terminal setup, released on the way out whether the interface quits or panics.
 
 use std::io::{self, Stdout, Write};
 use std::panic::{self, PanicHookInfo};
@@ -14,15 +15,12 @@ use crossterm::{cursor, execute};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-/// Mouse reporting in cell-motion mode, a drag reported with its button and bare motion not, in
-/// SGR's encoding.
+/// Cell-motion mode (drags report their button, bare motion does not), SGR encoding.
 pub const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 
 pub type Screen = Terminal<CrosstermBackend<Stdout>>;
 
-/// Take the screen: the alternate screen and the mouse to `out`, the paste bracketed, and the
-/// keys disambiguated if `enhanced`.
 pub fn enter(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     execute!(
         out,
@@ -38,7 +36,6 @@ pub fn enter(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     out.flush()
 }
 
-/// Give the screen back: everything [`enter`] took, in reverse.
 pub fn leave(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     out.write_all(MOUSE_OFF.as_bytes())?;
     if enhanced {
@@ -52,8 +49,7 @@ pub fn leave(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     )
 }
 
-/// The hook running `release`, then `previous`, for a panic: the terminal is given back before
-/// the panic is reported, so the report is readable.
+/// Gives the terminal back before the panic is reported, so the report is readable.
 pub fn release_on_panic(
     release: impl Fn() + Send + Sync + 'static,
     previous: Box<dyn Fn(&PanicHookInfo) + Send + Sync>,
@@ -64,13 +60,10 @@ pub fn release_on_panic(
     })
 }
 
-/// Whether the terminal disambiguates keys, which [`enter`] asks of it when it does.
 pub fn enhanced() -> bool {
     supports_keyboard_enhancement().unwrap_or(false)
 }
 
-/// Take the terminal in raw mode, and give it back if a panic comes first. Returns the screen,
-/// and whether its keys are disambiguated.
 pub fn init() -> io::Result<(Screen, bool)> {
     enable_raw_mode()?;
     let enhanced = enhanced();
@@ -86,7 +79,7 @@ pub fn init() -> io::Result<(Screen, bool)> {
     Ok((screen?, enhanced))
 }
 
-/// Give the terminal back, as it was before [`init`]; a failure is past mending.
+/// A failure here is past mending, so it is ignored.
 pub fn restore(enhanced: bool) {
     let _ = leave(&mut io::stdout(), enhanced);
     let _ = disable_raw_mode();

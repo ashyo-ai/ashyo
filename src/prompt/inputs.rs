@@ -1,5 +1,3 @@
-//! The inputs a generation freezes once from a chat's effective settings.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -9,7 +7,6 @@ use crate::config::{
     ProviderKey, sampler_active,
 };
 
-/// The instruct template values text-completions rendering reads.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstructValues {
     pub include_names: IncludeNames,
@@ -53,24 +50,19 @@ impl From<&InstructTemplate> for InstructValues {
     }
 }
 
-/// What one generation renders its prompt from, frozen from the chat's effective settings so
-/// that nothing changing afterwards alters it.
+/// Frozen so that nothing changing afterwards alters it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inputs {
-    /// The connection's provider.
     pub provider: ProviderKey,
-    /// The connection's model, if it names one.
     pub model: Option<String>,
     pub protocol: Protocol,
-    /// The active samplers the provider takes, in schema order, each under the name the provider
-    /// takes it with its value.
+    /// Active samplers the provider takes, in schema order, under the provider's names.
     pub samplers: Vec<(String, Value)>,
-    /// The provider routing the request asks for, each entry as it is sent; only OpenRouter
-    /// routes.
+    /// Each entry as it is sent; only OpenRouter routes.
     pub routing: Vec<(String, Value)>,
-    /// The instruct template's name, for text completions only.
+    /// For text completions only.
     pub instruct_template: Option<String>,
-    /// The instruct template's values, for text completions only.
+    /// For text completions only.
     pub instruct: Option<InstructValues>,
     /// The context template's rows.
     pub rows: Vec<ContextRow>,
@@ -79,15 +71,11 @@ pub struct Inputs {
     pub squash_system_messages: bool,
     /// The context template's, for chat completions; none for text completions.
     pub prompt_post_processing: PromptPostProcessing,
-    /// The selected persona's name.
     pub persona: String,
-    /// The selected character's name.
     pub character: String,
 }
 
-/// The active samplers of `protocol` that `provider` takes, read through the chat's overrides.
-/// For text completions the banned tokens follow the global ones, and the stop strings are the
-/// chat's text-completions stop sequences.
+/// Text completions follow the global banned tokens and use the chat's stop sequences.
 fn samplers(
     chat: &Chat,
     config: &Config,
@@ -125,8 +113,7 @@ fn samplers(
 }
 
 impl Inputs {
-    /// Freeze the inputs of a generation in `chat` from its effective settings in `config`. The
-    /// connection needs a provider.
+    /// The connection needs a provider.
     pub fn freeze(chat: &Chat, config: &Config) -> Result<Inputs> {
         let provider = chat.provider(config).ok_or(Error::NoProvider)?;
         let protocol = chat.protocol(config).ok_or(Error::NoProvider)?;

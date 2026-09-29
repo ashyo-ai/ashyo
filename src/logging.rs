@@ -1,8 +1,4 @@
-//! Where the binary's log entries go: the outputs `ASHYO_LOG_OUTPUT` names, comma-separated
-//! among `file`, `stdout`, and `stderr`, `file` when unset, the file being `ashyo.log` in the
-//! data directory, appended; at the level `ASHYO_LOG` names among `off`, `error`, `warn`, `info`,
-//! `debug`, and `trace`, `info` when unset. Other crates' entries pass at `warn` at most, so no
-//! dependency's debug output, which may show a request's headers, reaches a log.
+//! Other crates log at `warn` at most, so no dependency's debug output leaks request headers.
 
 use std::env;
 use std::fmt;
@@ -14,16 +10,12 @@ use std::thread::{self, ThreadId};
 
 use log::{LevelFilter, Record};
 
-/// The variable naming the level.
 const LEVEL_VARIABLE: &str = "ASHYO_LOG";
 
-/// The variable naming the outputs.
 const OUTPUT_VARIABLE: &str = "ASHYO_LOG_OUTPUT";
 
-/// The log file's name in the data directory.
 const LOG_FILE: &str = "ashyo.log";
 
-/// Where entries go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Output {
     File,
@@ -31,7 +23,7 @@ enum Output {
     Stderr,
 }
 
-/// `name`'s value; none when unset or empty, an error when it is not Unicode.
+/// None when unset or empty; an error when it is not Unicode.
 fn variable(name: &str) -> Result<Option<String>, String> {
     match env::var(name) {
         Ok(value) if value.trim().is_empty() => Ok(None),
@@ -41,7 +33,7 @@ fn variable(name: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// The level `value` names, case aside; `info` when there is none.
+/// Case-insensitive; `info` when there is none.
 fn parse_level(value: Option<&str>) -> Result<LevelFilter, String> {
     let Some(value) = value else {
         return Ok(LevelFilter::Info);
@@ -53,8 +45,7 @@ fn parse_level(value: Option<&str>) -> Result<LevelFilter, String> {
     })
 }
 
-/// The outputs `value` names, comma-separated, case and surrounding space aside, each once in
-/// the order first named; `file` when there is none.
+/// Case- and space-insensitive, deduplicated in first-named order; `file` when there is none.
 fn parse_outputs(value: Option<&str>) -> Result<Vec<Output>, String> {
     let Some(value) = value else {
         return Ok(vec![Output::File]);
@@ -82,7 +73,7 @@ fn parse_outputs(value: Option<&str>) -> Result<Vec<Output>, String> {
     Ok(outputs)
 }
 
-/// A log line: the time in RFC 3339 UTC, the level, the target, and the message.
+/// The time is RFC 3339 UTC.
 fn write_line(
     out: fern::FormatCallback,
     time: jiff::Timestamp,
@@ -96,8 +87,7 @@ fn write_line(
     ));
 }
 
-/// Send every log entry where the environment says, the file under `data_dir`, created with it
-/// if need be. Nothing is configured at `off`.
+/// Nothing is configured at `off`.
 pub fn configure(data_dir: &Path) -> Result<(), String> {
     let level = parse_level(variable(LEVEL_VARIABLE)?.as_deref())?;
     let outputs = parse_outputs(variable(OUTPUT_VARIABLE)?.as_deref())?;
@@ -124,17 +114,13 @@ pub fn configure(data_dir: &Path) -> Result<(), String> {
     dispatch.apply().map_err(|error| error.to_string())
 }
 
-/// Wrap the panic hook installed so far, the terminal's once it is taken: a panic on
-/// the calling thread, the main one, runs it as before; a panic on any other thread leaves the
-/// terminal alone and is logged instead, see [`on_panic`].
+/// A panic off the main thread leaves the terminal alone and is logged instead; see [`on_panic`].
 pub fn install_panic_hook() {
     let main = thread::current().id();
     let previous = panic::take_hook();
     panic::set_hook(Box::new(move |info| on_panic(info, main, &*previous)));
 }
 
-/// Run `previous` for a panic on the `main` thread; log any other at `error` with its thread's
-/// name, location, and message, writing nothing to the terminal.
 fn on_panic(info: &PanicHookInfo, main: ThreadId, previous: &dyn Fn(&PanicHookInfo)) {
     let thread = thread::current();
     if thread.id() == main {
@@ -158,7 +144,7 @@ mod tests {
 
     use super::*;
 
-    /// Every entry logged in this test binary, as `<LEVEL> <message>`.
+    /// Formatted as `<LEVEL> <message>`.
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     struct Capture;
@@ -184,10 +170,7 @@ mod tests {
         });
     }
 
-    /// Panic with `message` on a thread named `name`, under a hook that runs [`on_panic`] for it
-    /// with a previous hook recording that it ran, the main thread being the panicking one when
-    /// `main` is set, else this one; every other thread's panic goes to the hook in place.
-    /// Returns whether the previous hook ran. Probes take turns, each restoring the hook it found.
+    /// Returns whether the previous hook ran; probes take turns, each restoring the hook it found.
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
         let _hook = crate::PANIC_HOOK
             .lock()

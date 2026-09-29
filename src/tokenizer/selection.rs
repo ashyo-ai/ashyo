@@ -3,8 +3,7 @@ use std::collections::HashMap;
 
 use crate::config::ProviderKey;
 
-/// Each canonical model name and the shipped vocabulary that tokenizes it. Closed: a name absent
-/// here has no vocabulary.
+/// Closed: a canonical name absent here has no vocabulary.
 const CANONICAL_VOCABULARIES: &[(&str, &str)] = &[
     ("codestral", "mistral-tekken"),
     ("command-a", "command-a"),
@@ -62,8 +61,7 @@ const CANONICAL_VOCABULARIES: &[(&str, &str)] = &[
     ("voxtral", "mistral-tekken"),
 ];
 
-/// OpenRouter models whose ids name no generation, each with the canonical name of the model it
-/// was inspected to be.
+/// OpenRouter ids naming no generation, mapped to the model each was inspected to be.
 const OPENROUTER_MODEL_EXCEPTIONS: &[(&str, &str)] = &[
     ("anthracite-org/magnum-v4-72b", "qwen-2.5"),
     (
@@ -144,20 +142,17 @@ const OPENROUTER_MODEL_FRAGMENTS: &[(&str, &str)] = &[
     ("voxtral", "voxtral"),
 ];
 
-/// The canonical slug OpenRouter's model list gives each model id, recorded as the list is
-/// fetched, so that an alias resolves to the model it names.
+/// Recorded from OpenRouter's model list as it is fetched, so an alias resolves to its model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelSlugs {
     slugs: HashMap<String, String>,
 }
 
 impl ModelSlugs {
-    /// Record `slug` as the canonical slug of the model `id`, replacing the one before.
     pub fn record(&mut self, id: &str, slug: &str) {
         self.slugs.insert(id.to_owned(), slug.to_owned());
     }
 
-    /// The canonical slug recorded for `model`, unless it is `model` itself.
     pub fn resolve(&self, model: &str) -> Option<&str> {
         self.slugs
             .get(model)
@@ -166,14 +161,11 @@ impl ModelSlugs {
     }
 }
 
-/// The shipped vocabulary for the canonical model name `name`, if the table has one.
 pub fn find_canonical_vocabulary(name: &str) -> Option<&'static str> {
     lookup(CANONICAL_VOCABULARIES, name)
 }
 
-/// The canonical model name of `model` as `provider` names it, if it has one, an alias
-/// resolved through `slugs`. Only OpenRouter canonicalizes; a koboldcpp model has no canonical
-/// name.
+/// Only OpenRouter canonicalizes; a koboldcpp model has no canonical name.
 pub fn canonicalize_model_name(
     provider: ProviderKey,
     model: &str,
@@ -185,8 +177,6 @@ pub fn canonicalize_model_name(
     }
 }
 
-/// The shipped vocabulary that tokenizes `model` as `provider` names it, an alias resolved
-/// through `slugs`: its canonical model name's, if it has one.
 pub fn select_tokenizer_vocabulary(
     provider: ProviderKey,
     model: &str,
@@ -202,15 +192,11 @@ fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
         .map(|&(_, value)| value)
 }
 
-/// `model` without its `:variant` suffix.
 fn strip_openrouter_model_variant(model: &str) -> &str {
     model.split(':').next().unwrap_or_default()
 }
 
-/// Lowercased and stripped of its `:variant` suffix, an OpenRouter model id is replaced by the
-/// canonical slug `slugs` records for it, stripped of its variant too, then canonicalized by its
-/// exception, else by the longest fragment it contains, the earliest listed among equals. An
-/// empty id, or an alias (`~`-prefixed) the slugs do not resolve, has no canonical name.
+/// Exceptions win, else the longest fragment contained, the earliest listed among equals.
 fn canonicalize_openrouter_model_name(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
     let model = model.to_lowercase();
     let model = strip_openrouter_model_variant(&model);

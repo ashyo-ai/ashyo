@@ -1,3 +1,4 @@
+//! The twelve roles and the warning, from each scheme's colors; the only place colors live.
 
 use std::cell::Cell;
 use std::ops::Deref;
@@ -34,11 +35,11 @@ struct Source {
     success: u32,
 }
 
-/// `color` as a 24-bit color.
 const fn rgb(color: u32) -> Color {
     Color::Rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
 }
 
+/// CSS's `color-mix(in srgb, …)`, rounded half up, which the graphite and mist schemes' mixes need.
 const fn mix(color: u32, percent: u32, base: u32) -> Color {
     const fn channel(color: u32, percent: u32, base: u32, shift: u32) -> u8 {
         let (a, b) = ((color >> shift) & 0xff, (base >> shift) & 0xff);
@@ -52,7 +53,6 @@ const fn mix(color: u32, percent: u32, base: u32) -> Color {
 }
 
 impl Source {
-    /// The roles as the scheme fills them.
     const fn palette(&self) -> Palette {
         Palette {
             base: rgb(self.base),
@@ -119,7 +119,6 @@ static VIOLET_MIST: Palette = mist(VIOLET);
 static GRAPHITE: Palette = graphite(NEUTRAL);
 static MIST: Palette = mist(NEUTRAL);
 
-/// The palette `scheme` fills.
 pub const fn palette(scheme: ColorScheme) -> &'static Palette {
     match scheme {
         ColorScheme::BlueGraphite => &BLUE_GRAPHITE,
@@ -152,12 +151,10 @@ impl Deref for Shown {
 /// The palette the screen is drawn in: the scheme's [`show`] last chose on this thread.
 pub static P: Shown = Shown;
 
-/// Draw in `scheme`'s palette from now on.
 pub fn show(scheme: ColorScheme) {
     SHOWN.with(|shown| shown.set(scheme));
 }
 
-/// The scheme the screen is drawn in.
 pub fn shown() -> ColorScheme {
     SHOWN.with(Cell::get)
 }
@@ -167,12 +164,10 @@ pub fn screen() -> Style {
     Style::new().bg(P.base).fg(P.text)
 }
 
-/// Text in `color`.
 pub fn fg(color: Color) -> Style {
     Style::new().fg(color)
 }
 
-/// Text in `color`, bold.
 pub fn bold(color: Color) -> Style {
     fg(color).add_modifier(Modifier::BOLD)
 }

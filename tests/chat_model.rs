@@ -81,7 +81,6 @@ fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
     }
 }
 
-/// A turn of alternates with the given ids, the one at `active` active.
 fn alternates(ids: &[&str], active: usize) -> Turn {
     turn("t", ids.iter().map(|id| user(id)).collect(), active)
 }
@@ -106,7 +105,6 @@ fn chat(turns: Vec<Turn>) -> Chat {
     chat
 }
 
-/// A chat of single-message turns with the given ids.
 fn chat_of(ids: &[&str]) -> Chat {
     chat(
         ids.iter()
@@ -620,12 +618,10 @@ fn path_ids(chat: &Chat) -> Vec<&str> {
         .collect()
 }
 
-/// The id of the turn with `id`'s parent.
 fn parent<'a>(chat: &'a Chat, id: &str) -> Option<&'a str> {
     chat.find_turn(id).unwrap().parent.as_deref()
 }
 
-/// A single-message turn with `id` hanging from `parent`.
 fn child(id: &str, parent: Option<&str>) -> Turn {
     Turn {
         parent: parent.map(str::to_owned),
@@ -643,8 +639,7 @@ fn tree(tree: &[(&str, Option<&str>)], leaf: &str) -> Chat {
     chat
 }
 
-/// a → b → c, with b's branch x → y beside c: `a`, `b`, and `x` in the transcript when the leaf
-/// is `y`.
+/// a → b → c, with b's branch x → y beside c.
 fn forked(leaf: &str) -> Chat {
     tree(
         &[
@@ -1181,8 +1176,7 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     bundle
 }
 
-/// The files of a bundle written into `dir` in a form no rewrite produces: `state.json`
-/// compact, and every line of `messages.jsonl` with a trailing space.
+/// Written as no rewrite would: compact `state.json`, trailing spaces in `messages.jsonl`.
 struct Written {
     state: String,
     messages: String,

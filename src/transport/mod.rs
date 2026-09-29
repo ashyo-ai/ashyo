@@ -1,9 +1,4 @@
-//! The supervised transport: every remote address the backend dials is an [`Endpoint`], refused
-//! until a connect is observed, and every call claims its endpoint through a gate first.
-//!
-//! The endpoints live in the runtime, behind its lock, which no call holds across I/O: each
-//! endpoint's supervisor thread runs its probes, each call runs on its own thread, and results
-//! and stream events come back over channels. The runtime's transport methods are the calls.
+//! Endpoints are refused until a connect is observed; no call holds the runtime lock across I/O.
 
 mod endpoint;
 mod error;

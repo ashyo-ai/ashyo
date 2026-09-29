@@ -1,3 +1,4 @@
+//! The status line: overflow drops the right part, then left pieces, not the report.
 
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -35,7 +36,7 @@ pub fn count(tokens: i64) -> String {
     }
 }
 
-/// A count read from a window, right-aligned in six cells, so what follows stands in one column.
+/// Right-aligned in six cells, so what follows stands in one column.
 fn aligned(tokens: i64) -> String {
     let count = if tokens <= 0 {
         "0".to_owned()
@@ -45,8 +46,7 @@ fn aligned(tokens: i64) -> String {
     format!("{count:>6}")
 }
 
-/// The bar of `cells` cells filled `percent`: full cells, an eighth for the part cell, then the
-/// rail, the part cell and the rail over the band.
+/// Full cells, an eighth-step part cell, then the rail.
 pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     if cells == 0 {
         return Vec::new();
@@ -75,7 +75,6 @@ pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     spans
 }
 
-/// The line drawn on the status row, `columns` wide, for `chat` and `report`.
 pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Line<'static> {
     let base = fg(P.dim);
     let suffix = report.map(|report| match report {

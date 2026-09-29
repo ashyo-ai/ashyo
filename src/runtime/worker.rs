@@ -1,7 +1,4 @@
-//! Provider requests run off their caller's thread, so a frontend's input thread never waits on
-//! the network: each runs on a worker thread of its own, and what it answers reaches the
-//! receiver [`Runtime::stream_events`] handed out as a [`StreamEvent`]. A worker's panic is
-//! caught and logged at `error` as a task's is, and sends nothing.
+//! Provider requests on worker threads, so a frontend's input thread never waits on the network.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::thread;
@@ -14,24 +11,19 @@ use crate::provider::{Model, ModelProvider};
 use super::tasks::panic_message;
 use super::{Adapter, Error, Result, Runtime, StreamEvent};
 
-/// What a provider request run off its caller's thread answered.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
-    /// The models a connection lists.
     Models(Vec<Model>),
     /// The providers a provider routes to.
     ModelProviders(Vec<ModelProvider>),
-    /// The connection test passed.
     ConnectionTested,
-    /// The inspection of the prompt a generation would send, as JSON.
+    /// As JSON.
     Inspection(String),
 }
 
 impl Runtime {
-    /// Run `work` on a worker thread named after `name` with a handle on this runtime, then
-    /// `done` with what it returned, none when it panicked. A panic is logged at `error` and
-    /// ends only `work`; a lock it poisoned is taken by the next holder as it is, as a task's is.
+    /// A panic is logged and ends only `work`; a lock it poisoned is taken by the next as is.
     fn spawn_worker<T>(
         &self,
         name: &'static str,
@@ -56,10 +48,7 @@ impl Runtime {
             .expect("the OS starts a thread");
     }
 
-    /// Run the provider request `request`, named `name`, on a worker thread and return its
-    /// number at once; what it answers is sent as [`StreamEvent::Answered`], or its failure as
-    /// [`StreamEvent::Refused`], each with that number, a panic failing as
-    /// [`Error::Panicked`].
+    /// Returns its number at once; a panic fails as [`Error::Panicked`].
     pub fn start_request(
         &self,
         name: &'static str,
@@ -86,11 +75,7 @@ impl Runtime {
         number
     }
 
-    /// Refresh what the connection of the open chat with `chat_id` reports, as
-    /// [`Runtime::refresh_chat_connection_metadata`] does, on a worker thread, for the chat as
-    /// it is open now: once applied it is sent as [`StreamEvent::Refreshed`], and a failure as
-    /// [`StreamEvent::RefreshFailed`]; nothing is sent for a chat without a provider, nor for
-    /// one closed, reopened, or replaced since. Nothing is done for a chat that is not open.
+    /// Sends nothing for a chat without a provider, or one closed, reopened, or replaced since.
     pub fn start_connection_metadata_refresh(&self, chat_id: &str) {
         let Some(opening) = self.lock().open_chat(chat_id).map(|chat| chat.opening) else {
             return;
@@ -110,8 +95,7 @@ impl Runtime {
         });
     }
 
-    /// Ask `adapter`'s backend to stop generating, as [`Adapter::abort_generation`] does, on a
-    /// worker thread, its failure ignored as it is there.
+    /// Its failure ignored, as [`Adapter::abort_generation`] ignores it.
     pub(super) fn start_abort(&self, adapter: &Adapter) {
         let (chat, config) = (adapter.chat.clone(), adapter.config.clone());
         let abort = move |runtime: &Runtime| {

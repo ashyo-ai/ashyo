@@ -1,3 +1,4 @@
+//! Samplers and their definitions.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -6,8 +7,7 @@ use super::field::{Control, Group, Number, Spec, display};
 use crate::chat::{Result, State};
 use crate::config::{Config, Kind, Protocol, request_sampler_value};
 
-/// A field of another spec a sampler field is shown with, and the settings patch key that sets
-/// it.
+/// A field of another spec a sampler field is shown with, and the patch key that sets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Related {
     pub scope: &'static str,
@@ -17,7 +17,7 @@ pub struct Related {
     pub control: Control,
 }
 
-/// The global banned tokens, shown with a text-completions preset's own.
+/// Shown with a text-completions preset's own.
 const GLOBAL_BANNED_TOKENS: Related = Related {
     scope: "samplers.global",
     settings_key: "global_banned_tokens",
@@ -26,12 +26,10 @@ const GLOBAL_BANNED_TOKENS: Related = Related {
     control: Control::BannedTokens,
 };
 
-/// A sampler field and, as `V`, its value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SamplerField<V> {
     pub key: &'static str,
     pub label: String,
-    /// The label where space is short.
     pub short_label: String,
     pub control: Control,
     pub integer: bool,
@@ -44,7 +42,7 @@ pub struct SamplerField<V> {
     pub step: Option<Number>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub options: &'static [&'static str],
-    /// The labels of the entries an orderable field orders, each entry its index here.
+    /// Each entry is its index here.
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub order: &'static [&'static str],
     #[serde(skip)]
@@ -53,36 +51,31 @@ pub struct SamplerField<V> {
     pub value: V,
 }
 
-/// A sampler's value as a chat reads it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SamplerChatValue {
     /// The chat's override, else the preset's value.
     pub value: Value,
-    /// The sampler's default.
     pub default_value: Value,
-    /// The chat's override, null when there is none.
+    /// Null when there is none.
     pub override_value: Value,
     pub overridden: bool,
-    /// The fields of other specs shown with the sampler.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<Related>,
 }
 
-/// A sampler's value as a library preset holds it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SamplerLibraryValue {
     pub value: Value,
     pub display: String,
 }
 
-/// A protocol's samplers, in their groups.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SamplerFields<V> {
     pub sampler_groups: Vec<Group>,
     pub sampler_fields: Vec<SamplerField<V>>,
 }
 
-/// What a spec entry sets; the rest follows from it.
+/// The rest follows from it.
 #[derive(Default)]
 struct Draft {
     label: Option<&'static str>,
@@ -96,7 +89,7 @@ struct Draft {
     related: Option<Related>,
 }
 
-/// `key` as a label: its words spaced, the first capitalized.
+/// Its words spaced, the first capitalized.
 fn key_label(key: &str) -> String {
     let text = key.replace('_', " ");
     let mut chars = text.chars();
@@ -106,10 +99,7 @@ fn key_label(key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The field `key` of `draft`: labeled from its key unless labeled, its short label its label
-/// unless given; an integer when a limit is; stepping by 1 as an integer, else by 0.01 with a
-/// real limit; a number when it has a limit, else an enum when it has options, unless its
-/// control is given.
+/// Integer when a limit is (step 1), else step 0.01; number with a limit, else enum with options.
 fn sampler(key: &'static str, draft: Draft) -> SamplerField<()> {
     let label = draft.label.map_or_else(|| key_label(key), str::to_owned);
     let short_label = draft
@@ -154,7 +144,6 @@ fn real(value: f64) -> Option<Number> {
     Some(Number::Real(value))
 }
 
-/// A field between `min` and `max`.
 fn range(min: Option<Number>, max: Option<Number>) -> Draft {
     Draft {
         min,
@@ -163,7 +152,6 @@ fn range(min: Option<Number>, max: Option<Number>) -> Draft {
     }
 }
 
-/// A field with `control`.
 fn control(control: Control) -> Draft {
     Draft {
         control: Some(control),
@@ -171,7 +159,6 @@ fn control(control: Control) -> Draft {
     }
 }
 
-/// `draft` labeled `label`.
 fn labeled(label: &'static str, draft: Draft) -> Draft {
     Draft {
         label: Some(label),
@@ -179,7 +166,6 @@ fn labeled(label: &'static str, draft: Draft) -> Draft {
     }
 }
 
-/// `draft` labeled `short_label` where space is short.
 fn short(short_label: &'static str, draft: Draft) -> Draft {
     Draft {
         short_label: Some(short_label),
@@ -529,7 +515,6 @@ fn spec(protocol: Protocol) -> Spec<SamplerField<()>> {
     }
 }
 
-/// The sampler `key` of `protocol`'s spec.
 pub(crate) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerField<()>> {
     spec(protocol)
         .into_iter()
@@ -538,7 +523,6 @@ pub(crate) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerFiel
 }
 
 impl SamplerField<()> {
-    /// The field with `value`.
     fn with_value<V>(self, value: V) -> SamplerField<V> {
         SamplerField {
             key: self.key,
@@ -558,7 +542,6 @@ impl SamplerField<()> {
     }
 }
 
-/// `protocol`'s samplers, in their groups, each with its value from `value`.
 pub(super) fn sampler_fields<V>(
     protocol: Protocol,
     mut value: impl FnMut(&SamplerField<()>) -> Result<V>,
@@ -582,8 +565,7 @@ pub(super) fn sampler_fields<V>(
     })
 }
 
-/// `value` of an orderable `field` as the entries it orders: each index in range once, in its
-/// order, then each index it leaves out, ascending. Any other value is itself.
+/// Each in-range index once in its order, then each left out, ascending; other values as is.
 fn resolve_order(field: &SamplerField<()>, value: Value) -> Value {
     let (false, Value::Array(ids)) = (field.order.is_empty(), &value) else {
         return value;
@@ -599,8 +581,7 @@ fn resolve_order(field: &SamplerField<()>, value: Value) -> Value {
     Value::from(result)
 }
 
-/// The value `state`, a chat's or the chat defaults, reads for the sampler `field` of
-/// `protocol`, a real keeping its fractional part, beside `defaults`, the samplers' defaults.
+/// A real keeps its fractional part; `defaults` are the samplers' defaults.
 pub(super) fn chat_value(
     state: &State,
     config: &Config,
@@ -623,8 +604,7 @@ pub(super) fn chat_value(
     })
 }
 
-/// The value of the sampler `field` of `protocol` in a preset's `fields`, a real keeping its
-/// fractional part.
+/// A real keeps its fractional part.
 pub(super) fn library_value(
     protocol: Protocol,
     fields: &Map<String, Value>,
@@ -638,7 +618,7 @@ pub(super) fn library_value(
     }
 }
 
-/// Why `value` was refused for the sampler `field`, in its label's terms.
+/// In its label's terms.
 pub(crate) fn check_sampler_value(field: &SamplerField<()>, value: &Value) -> String {
     let label = &field.label;
     if value.is_null() {

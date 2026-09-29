@@ -1,3 +1,4 @@
+//! Message rendering, streamed a block at a time through `mdstream`.
 
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -16,10 +17,10 @@ use syntect::util::LinesWithEndings;
 use super::format;
 use super::theme::{self, P, fg};
 
+/// The default set's nearest to the atom-one-dark theme.
 pub const CODE_THEME: &str = "base16-ocean.dark";
 
-/// The syntaxes `syntect` knows and the theme fences are highlighted in, loaded on the first
-/// fence highlighted.
+/// Loaded on the first fence highlighted.
 static CODE: LazyLock<(SyntaxSet, Theme)> = LazyLock::new(|| {
     let mut themes = ThemeSet::load_defaults();
     let theme = (themes.themes.remove(CODE_THEME)).expect("the theme is bundled");
@@ -28,11 +29,10 @@ static CODE: LazyLock<(SyntaxSet, Theme)> = LazyLock::new(|| {
 
 #[cfg(test)]
 thread_local! {
-    /// How many blocks this thread turned into lines, which the tests count re-parses by.
+    /// Counted by the tests to catch re-parses.
     pub static RENDERED_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The four appearance preferences a rendering follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flags {
     /// `render_markdown`.
@@ -41,7 +41,7 @@ pub struct Flags {
     pub dialogue: bool,
     /// `highlight_code_syntax`.
     pub code: bool,
-    /// The scheme the rendering's colors are drawn in: `color_scheme`, or the one previewed.
+    /// `color_scheme`, or the one previewed.
     pub scheme: ColorScheme,
 }
 
@@ -56,40 +56,31 @@ impl Flags {
     }
 }
 
-/// A rendered line, before wrapping: what it says and what is drawn around it.
+/// Before wrapping.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Line {
-    /// Drawn before its first row, never copied: a list's marker, a quote's bar, a heading's
-    /// marks, a fence's padding.
+    /// Drawn before its first row, never copied: a list's marker, a quote's bar, a fence's padding.
     pub lead: Vec<Span<'static>>,
     /// Drawn before each row it wraps onto, as wide as `lead`.
     pub hang: Vec<Span<'static>>,
-    /// What it says, which a selection copies.
+    /// What a selection copies.
     pub spans: Vec<Span<'static>>,
-    /// The background its rows are painted in to the width: a fence's.
+    /// Painted to the width: a fence's background.
     pub fill: Option<Color>,
-    /// Whether it is a rule, drawn across the width.
     pub rule: bool,
-    /// The bytes of the text it was rendered from, which a selection over it copies: the whole
-    /// lines of the text it came from; none for a line with no text of its own (a blank, a rule,
-    /// a table's border).
+    /// Whole source lines a selection copies; none for a blank, a rule, or a table's border.
     pub source: Option<Range<usize>>,
-    /// For each character it says, the byte of the text it was rendered from; none for one
-    /// drawn but not said there (a link's address, a table's padding) or changed by parsing (an
-    /// escape, an entity).
+    /// Source byte per character; none for drawn-only text or text changed by parsing (an escape).
     pub map: Vec<At>,
 }
 
-/// Where a rendered character begins in the text it was rendered from, if it was said there.
 pub type At = Option<usize>;
 
-/// `count` characters said nowhere in the text.
 fn nowhere(count: usize) -> Vec<At> {
     vec![None; count]
 }
 
 impl Line {
-    /// What it says.
     pub fn text(&self) -> String {
         self.spans
             .iter()
@@ -97,7 +88,6 @@ impl Line {
             .collect()
     }
 
-    /// The columns its lead takes.
     pub fn lead_width(&self) -> usize {
         self.lead
             .iter()
@@ -106,7 +96,6 @@ impl Line {
     }
 }
 
-/// The blank line between two blocks.
 static BLANK: Line = Line {
     lead: Vec::new(),
     hang: Vec::new(),
@@ -117,14 +106,13 @@ static BLANK: Line = Line {
     map: Vec::new(),
 };
 
-/// A text's rendering, kept while the text only grows and the flags hold.
+/// Kept while the text only grows and the flags hold.
 pub struct Rendering {
     flags: Flags,
-    /// The style the text is drawn in before markdown styles it.
+    /// Drawn before markdown styles it.
     base: Style,
-    /// The text rendered so far.
     text: String,
-    /// Whether the text was settled, so nothing more can be fed.
+    /// Settled, so nothing more can be fed.
     finished: bool,
     body: Body,
 }
@@ -135,32 +123,26 @@ enum Body {
     Markdown(Box<Markdown>),
 }
 
-/// The stream a markdown text is fed to, its adapter, the bytes of the text and the lines of
-/// each of its committed blocks, its pending block's lines, and where the committed blocks end
-/// in the text.
 struct Markdown {
     stream: MdStream,
     adapter: PulldownAdapter,
-    /// The text fed so far with its line endings as the stream normalizes them, which the
-    /// blocks are found in; their ranges are its bytes, their lines' the text's own.
+    /// Line endings as the stream normalizes them; ranges are its bytes, lines' the text's own.
     normal: Normal,
     blocks: Vec<(BlockId, Range<usize>, Vec<Line>)>,
     pending: Vec<Line>,
     end: usize,
 }
 
-/// A text with `\r\n` and a lone `\r` turned into `\n`, as `mdstream` turns them, and the byte of
-/// the text each of its bytes came from.
+/// `\r\n` and lone `\r` turned into `\n` as `mdstream` does, with each byte's source byte.
 #[derive(Default)]
 struct Normal {
     text: String,
     origin: Vec<usize>,
-    /// The byte of a `\r` the text ended in, which the next text decides.
+    /// A trailing `\r`, which the next text decides.
     cr: Option<usize>,
 }
 
 impl Normal {
-    /// Add `rest`, the text's bytes `at` on.
     fn feed(&mut self, rest: &str, at: usize) {
         for (i, c) in rest.char_indices() {
             if let Some(cr) = self.cr.take() {
@@ -177,7 +159,7 @@ impl Normal {
         }
     }
 
-    /// End the text: a `\r` it ended in is a line ending.
+    /// A `\r` the text ended in is a line ending.
     fn finish(&mut self) {
         if let Some(cr) = self.cr.take() {
             self.push('\n', cr);
@@ -189,13 +171,11 @@ impl Normal {
         self.origin.extend((0..c.len_utf8()).map(|i| at + i));
     }
 
-    /// The byte of the text the byte `at` of this one came from; the text's end, `end`, past
-    /// the last.
+    /// `end` for a byte past the last.
     fn place(&self, at: usize, end: usize) -> usize {
         self.origin.get(at).copied().unwrap_or(end)
     }
 
-    /// `lines`, whose bytes are this text's, with the text's own.
     fn place_lines(&self, mut lines: Vec<Line>, end: usize) -> Vec<Line> {
         for line in &mut lines {
             if let Some(source) = &mut line.source {
@@ -208,8 +188,7 @@ impl Normal {
         lines
     }
 
-    /// Where `raw`, a block's text, is in this one from `from`: the bytes after `from` it is
-    /// found at, else as many bytes from `from` as there are, cut back to a character's end.
+    /// Found after `from`, else as many bytes from `from` as there are, cut to a character's end.
     fn find(&self, from: usize, raw: &str) -> Range<usize> {
         let text = &self.text;
         let start = from + text[from..].find(raw).unwrap_or(0);
@@ -240,11 +219,7 @@ impl Markdown {
         }
     }
 
-    /// Take in what `update` brought: its committed blocks parsed once, the blocks a late
-    /// reference definition changed parsed again, and the pending block drawn from its display
-    /// unless the text is `settling`, when the finish commits it next; each block found in the
-    /// normalized text after the blocks before it, its lines placed in the text fed so far, whose
-    /// end is `end`.
+    /// Committed blocks parse once, ones a late reference changed again; pending unless `settling`.
     fn apply(&mut self, update: &Update, end: usize, settling: bool, look: (Flags, Style)) {
         if update.reset {
             self.blocks.clear();
@@ -280,7 +255,6 @@ impl Markdown {
 }
 
 impl Rendering {
-    /// Nothing rendered yet of a text drawn in `base`, under `flags`.
     pub fn new(flags: Flags, base: Style) -> Rendering {
         Rendering {
             flags,
@@ -295,10 +269,7 @@ impl Rendering {
         }
     }
 
-    /// Bring the rendering to `text` drawn in `base` under `flags`: what `text` adds to the text
-    /// rendered fed to the stream while it is `streaming`, and the stream finished once it is
-    /// not; anything else, a text that is not the rendered one grown, another base, or other
-    /// flags, rendered afresh.
+    /// Feeds what `text` adds while `streaming`; any other change renders afresh.
     pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) {
         let grown = text.starts_with(self.text.as_str()) && !(self.finished && text != self.text);
         if flags != self.flags || base != self.base || !grown {
@@ -330,7 +301,7 @@ impl Rendering {
         }
     }
 
-    /// Its lines in order, a blank line between two blocks.
+    /// A blank line between two blocks.
     pub fn lines(&self) -> Vec<&Line> {
         let blocks: Vec<&[Line]> = match &self.body {
             Body::Plain(lines) => vec![lines],
@@ -350,7 +321,7 @@ impl Rendering {
     }
 }
 
-/// How markdown's elements are drawn: patches over the style of the text they are in.
+/// Patches over the style of the text they are in.
 mod look {
     use super::*;
 
@@ -375,33 +346,34 @@ mod look {
     pub fn quote() -> Style {
         fg(P.dim)
     }
-    /// A table's header row.
     pub fn header() -> Style {
         Style::new().add_modifier(Modifier::BOLD)
     }
+    /// The accent.
     pub fn dialogue() -> Style {
         fg(P.accent).remove_modifier(Modifier::DIM)
     }
+    /// Italic and dimmed, standing in for text at 62% opacity.
     pub fn action() -> Style {
         Style::new().add_modifier(Modifier::ITALIC | Modifier::DIM)
     }
-    /// Emphasis inside dialogue: italic in the dialogue's color.
+    /// Italic in the dialogue's color.
     pub fn dialogue_emphasis() -> Style {
         dialogue().add_modifier(Modifier::ITALIC)
     }
-    /// What is drawn around the text: markers, bars, a link's address.
+    /// Markers, bars, a link's address.
     pub fn mark() -> Style {
         fg(P.muted)
     }
-    /// A fence's background when it is not highlighted.
+    /// When it is not highlighted.
     pub fn fence() -> Color {
         P.selected_bg
     }
 }
 
+/// Inline content as the parser walks it.
 #[derive(Debug, Clone)]
 enum Inline {
-    /// Text, with where each of its characters was said.
     Text(String, Vec<At>),
     Emphasis(Vec<Inline>),
     Strong(Vec<Inline>),
@@ -410,7 +382,7 @@ enum Inline {
     Break,
 }
 
-/// The text `inlines` say, breaks aside.
+/// Breaks aside.
 fn said(inlines: &[Inline]) -> String {
     let mut out = String::new();
     for inline in inlines {
@@ -425,10 +397,9 @@ fn said(inlines: &[Inline]) -> String {
     out
 }
 
-/// Spans, and where each of their characters was said.
+/// Where each character was said.
 type Spans = (Vec<Span<'static>>, Vec<At>);
 
-/// Spans broken into lines.
 struct Lines(Vec<Spans>);
 
 impl Lines {
@@ -449,7 +420,6 @@ impl Lines {
     }
 }
 
-/// `inlines` drawn as markdown styles them, in `style`.
 fn flatten(inlines: &[Inline], style: Style, out: &mut Lines) {
     for inline in inlines {
         match inline {
@@ -462,17 +432,17 @@ fn flatten(inlines: &[Inline], style: Style, out: &mut Lines) {
     }
 }
 
-/// What a literal `*` opened: an action outside dialogue, emphasis inside it.
+/// An action outside dialogue, emphasis inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Italic {
     Action,
     Emphasis,
 }
 
+/// A quote or `*` opens only when its closer follows.
 struct Walk {
-    /// The container's text, which the closers are looked for in.
+    /// Where the closers are looked for.
     source: Vec<char>,
-    /// The character of `source` the walk is at.
     position: usize,
     dialogue: bool,
     italic: Option<Italic>,
@@ -492,12 +462,11 @@ impl Walk {
         }
     }
 
-    /// Whether `c` follows the walk's position in the container's text.
     fn follows(&self, c: char) -> bool {
         (self.source.iter().skip(self.position + 1)).any(|&each| each == c)
     }
 
-    /// The patch the text buffered is drawn in: its italics', else dialogue's.
+    /// Its italics', else dialogue's.
     fn mode(&self) -> Style {
         match self.italic {
             Some(Italic::Action) => look::action(),
@@ -590,6 +559,7 @@ impl Walk {
     }
 }
 
+/// Through the dialogue parser when `dialogue`.
 fn inline_lines(inlines: &[Inline], style: Style, dialogue: bool) -> Vec<Spans> {
     let mut out = Lines::new();
     if dialogue {
@@ -602,6 +572,7 @@ fn inline_lines(inlines: &[Inline], style: Style, dialogue: bool) -> Vec<Spans> 
     out.0
 }
 
+/// Plain mode: paragraphs split on blank lines, a single newline a line break.
 fn plain(text: &str, flags: Flags, base: Style) -> Vec<Line> {
     let mut lines = Vec::new();
     for paragraph in paragraphs(text) {
@@ -634,6 +605,7 @@ fn plain(text: &str, flags: Flags, base: Style) -> Vec<Line> {
     lines
 }
 
+/// Split on `\r?\n\r?\n+`, the empty pieces dropped.
 fn paragraphs(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let newline = |at: usize| -> Option<usize> {
@@ -664,7 +636,6 @@ fn paragraphs(text: &str) -> Vec<&str> {
     pieces
 }
 
-/// A container a block sits in.
 enum Container {
     Quote,
     Item {
@@ -675,12 +646,11 @@ enum Container {
     },
 }
 
-/// A list being drawn: its next item's number, none for bullets.
+/// Its next item's number, none for bullets.
 struct List {
     next: Option<u64>,
 }
 
-/// An inline element being gathered.
 enum Frame {
     Emphasis,
     Strong,
@@ -689,8 +659,7 @@ enum Frame {
     Image(String),
 }
 
-/// A table being gathered: its columns' alignments, its header's cells, and its rows', each
-/// row's with the line of the text it came from.
+/// Each row with the line of the text it came from.
 struct Table {
     alignments: Vec<Alignment>,
     head: Vec<Spans>,
@@ -700,20 +669,17 @@ struct Table {
     row: Vec<Spans>,
 }
 
-/// A fence being gathered: its language and its text.
 struct Fence {
     language: String,
     text: String,
     at: Vec<At>,
 }
 
-/// What renders a block's events into lines.
 struct Renderer<'a> {
-    /// The block's text, the whole text's bytes `offset` on.
+    /// The whole text's bytes `offset` on.
     raw: &'a str,
     offset: usize,
-    /// Where in `raw` the next text looked for is looked for from, and the bytes of `raw` the
-    /// texts found since the last line was drawn span.
+    /// Where the next text is looked for from, and the bytes found since the last line was drawn.
     cursor: usize,
     span: Option<Range<usize>>,
     flags: Flags,
@@ -723,17 +689,15 @@ struct Renderer<'a> {
     lists: Vec<List>,
     frames: Vec<(Frame, Vec<Inline>)>,
     inlines: Vec<Inline>,
-    /// A heading's level while one is gathered.
     heading: Option<usize>,
     table: Option<Table>,
     fence: Option<Fence>,
     html: bool,
-    /// Whether a block ended, so the next one begins after a blank line.
+    /// So the next block begins after a blank line.
     gap: bool,
 }
 
-/// `events`, a block's, as lines drawn in `base` under `flags`, each mapped back to the lines of
-/// `text` it came from, the block being its bytes `range`.
+/// Each line mapped back to the lines of `text` it came from; the block is its bytes `range`.
 fn render(
     events: &[Event<'static>],
     (text, range): (&str, Range<usize>),
@@ -767,10 +731,7 @@ fn render(
 }
 
 impl Renderer<'_> {
-    /// Find `said`, an event's text, in the block's text after the texts found before it, and
-    /// add where it is to the span of the line being gathered; a text changed by parsing, an
-    /// escape or an entity, is not found and adds nothing. Returns where each of its characters
-    /// was said.
+    /// Text changed by parsing (an escape, an entity) is not found and adds nothing.
     fn locate(&mut self, said: &str) -> Vec<At> {
         let Some(at) = self.raw[self.cursor..]
             .find(said)
@@ -788,9 +749,7 @@ impl Renderer<'_> {
         said.char_indices().map(|(i, _)| Some(start + i)).collect()
     }
 
-    /// The bytes of the whole text each of `count` lines came from, given the `span` of the
-    /// block's text its texts were found in: the lines of the text the span touches, one each
-    /// when there are as many as the lines, else all of them for each; none without a span.
+    /// One source line each when counts match, else all touched ones each; none without a span.
     fn source_lines(&self, span: Option<Range<usize>>, count: usize) -> Vec<Option<Range<usize>>> {
         let Some(span) = span else {
             return vec![None; count];
@@ -814,7 +773,6 @@ impl Renderer<'_> {
         }
     }
 
-    /// The style the text of the innermost container is drawn in.
     fn style(&self) -> Style {
         let quoted =
             (self.containers.iter()).any(|container| matches!(container, Container::Quote));
@@ -825,8 +783,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// What the containers draw before a line: the first line of an item its marker, else its
-    /// indent; and before the rows it wraps onto.
+    /// An item's marker on its first line, else its indent; and before the rows it wraps onto.
     fn leads(&mut self, first: bool) -> (Vec<Span<'static>>, Vec<Span<'static>>) {
         let mut lead = Vec::new();
         let mut hang = Vec::new();
@@ -854,8 +811,7 @@ impl Renderer<'_> {
         (lead, hang)
     }
 
-    /// Add a line saying `spans`, rendered from the bytes `source` of the text, with `before`
-    /// after the containers' lead and hang.
+    /// `before` comes after the containers' lead and hang.
     fn line(
         &mut self,
         (spans, map): Spans,
@@ -881,7 +837,7 @@ impl Renderer<'_> {
         });
     }
 
-    /// Begin a block: after a blank line if one ended before it.
+    /// After a blank line if one ended before it.
     fn begin_block(&mut self) {
         self.flush_inline();
         if std::mem::take(&mut self.gap) {
@@ -899,7 +855,6 @@ impl Renderer<'_> {
         self.gap = true;
     }
 
-    /// Put an inline in the innermost element being gathered.
     fn push(&mut self, inline: Inline) {
         if matches!(&inline, Inline::Text(text, _) if text.is_empty()) {
             return;
@@ -917,8 +872,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// Draw the inline content gathered: a heading's, else a paragraph's, a list item's, or an
-    /// HTML block's, which dialogue is highlighted over.
+    /// A heading's, else a paragraph's, list item's, or HTML block's, with dialogue highlighted.
     fn flush_inline(&mut self) {
         let mut inlines = std::mem::take(&mut self.inlines);
         let span = self.span.take();
@@ -1046,7 +1000,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// An inline event: text, code, HTML as its text, a break.
+    /// HTML as its text.
     fn inline_event(&mut self, event: &Event<'static>) {
         match event {
             Event::Text(text)
@@ -1090,8 +1044,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// Close the innermost inline element gathered: a link, or an image as its link, drawn with
-    /// its address after it when that is not what it says.
+    /// An image drawn as its link; the address after it when that is not what it says.
     fn end_frame(&mut self) {
         let Some((frame, children)) = self.frames.pop() else {
             return;
@@ -1234,8 +1187,7 @@ impl Renderer<'_> {
         (self.containers.iter()).any(|container| matches!(container, Container::Item { .. }))
     }
 
-    /// A fence's lines: highlighted on its theme's background when the flags highlight code and
-    /// `syntect` knows its language, else plain on the fence's own.
+    /// Highlighted when the flags say and `syntect` knows the language, else plain.
     fn fence_lines(&mut self, fence: &Fence) {
         let text = fence.text.strip_suffix('\n').unwrap_or(&fence.text);
         let highlighted = (self.flags.code && !fence.language.is_empty())
@@ -1265,8 +1217,7 @@ impl Renderer<'_> {
         }
     }
 
-    /// A table's lines: its cells padded to their columns' widths as the columns align them,
-    /// `│` between them, the header bold over a rule.
+    /// `│` between cells, the header bold over a rule.
     fn table_lines(&mut self, table: Table) {
         let width = |cell: &Spans| -> usize {
             (cell.0.iter())
@@ -1338,8 +1289,7 @@ impl Renderer<'_> {
     }
 }
 
-/// `text` highlighted as `language` in the bundled theme, a line of spans a line, and the
-/// theme's background; none when `syntect` does not know the language or fails on it.
+/// None when `syntect` does not know the language or fails on it.
 fn highlight(text: &str, language: &str) -> Option<(Vec<Vec<Span<'static>>>, Color)> {
     let (syntaxes, theme) = &*CODE;
     let syntax = syntaxes.find_syntax_by_token(language)?;

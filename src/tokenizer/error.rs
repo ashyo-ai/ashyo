@@ -1,14 +1,16 @@
-//! Tokenizer errors.
-
 use std::fmt;
 
-/// An error raised while loading a vocabulary or encoding with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
-    /// The vocabulary is unusable: its file is missing, unreadable, or refused by the crate.
-    Rejected { vocabulary: String, reason: String },
-    /// The vocabulary failed to encode a text.
-    Encode { vocabulary: String, reason: String },
+    /// Its file is missing, unreadable, or refused by the crate.
+    Rejected {
+        vocabulary: String,
+        reason: String,
+    },
+    Encode {
+        vocabulary: String,
+        reason: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -32,5 +34,4 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The tokenizer result type.
 pub type Result<T, E = Error> = std::result::Result<T, E>;

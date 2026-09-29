@@ -1,3 +1,4 @@
+//! Undo and redo: typing coalesced by word, deletions by run.
 
 use crossterm::event::KeyEvent;
 
@@ -27,8 +28,7 @@ impl Composer {
         (self.editor.text().to_owned(), self.editor.cursor())
     }
 
-    /// Record the change from `before` made by an edit of `kind`, if the text changed: a new step
-    /// unless it continues the run; a move that changed nothing ends the run.
+    /// A new step unless it continues the run; a move that changed nothing ends the run.
     fn record(&mut self, before: State, kind: EditKind) {
         if before.0 == self.editor.text() {
             if before.1 != self.editor.cursor() {
@@ -59,8 +59,7 @@ impl Composer {
         true
     }
 
-    /// Change the text by `edit`, recorded as an edit of `kind`: a paste, a cut, a completion,
-    /// or a clear is a step of its own.
+    /// A paste, a cut, a completion, or a clear is a step of its own.
     pub fn edit(&mut self, kind: EditKind, edit: impl FnOnce(&mut Editor)) {
         let before = self.state();
         edit(&mut self.editor);
@@ -75,12 +74,10 @@ impl Composer {
         self.editor.take()
     }
 
-    /// Take back the last step, if there is one.
     pub fn undo(&mut self) {
         self.step(false);
     }
 
-    /// Put back the last step taken back, if there is one.
     pub fn redo(&mut self) {
         self.step(true);
     }

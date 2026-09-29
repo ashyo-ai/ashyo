@@ -10,8 +10,7 @@ use super::node::{Item, allow_all, save_node};
 use super::schema::*;
 use super::{Config, Error, Result, builtin, defaults};
 
-/// Each item against the built-in sharing its name, or else the schema defaults. A built-in with
-/// nothing but its name to write is omitted.
+/// Diffed against the same-named built-in, else schema defaults; a name-only built-in is omitted.
 fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
     items
         .iter()
@@ -37,14 +36,12 @@ fn connection_presets(presets: &[ConnectionPreset]) -> Vec<Value> {
         .collect()
 }
 
-/// Insert `key` unless there is nothing to write under it.
 fn insert_object(out: &mut Map<String, Value>, key: &str, object: Map<String, Value>) {
     if !object.is_empty() {
         out.insert(key.to_owned(), Value::Object(object));
     }
 }
 
-/// Insert `key` unless the vector is empty.
 fn insert_array(out: &mut Map<String, Value>, key: &str, array: Vec<Value>) {
     if !array.is_empty() {
         out.insert(key.to_owned(), Value::Array(array));
@@ -52,7 +49,7 @@ fn insert_array(out: &mut Map<String, Value>, key: &str, array: Vec<Value>) {
 }
 
 impl Config {
-    /// The sparse form of the config file: `version`, then only what differs from the defaults.
+    /// `version`, then only what differs from the defaults.
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
         out.insert("version".to_owned(), Value::from(self.version));
@@ -113,13 +110,12 @@ impl Config {
         Value::Object(out)
     }
 
-    /// The sparse form as file text, with two-space indentation.
+    /// Two-space indentation.
     pub fn to_json_string(&self) -> String {
         serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes")
     }
 
-    /// Write the sparse form to `path`, creating its directory, through a temporary file beside
-    /// it with the extension `tmp`, renamed into place.
+    /// Atomic: writes a `tmp` file beside `path`, then renames it into place.
     pub fn save(&self, path: &Path) -> Result<()> {
         let error = |source| Error::Io {
             path: path.to_owned(),

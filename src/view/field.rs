@@ -1,10 +1,10 @@
+//! Field specs, fields, and library values' display form.
 
 use std::fmt;
 
 use serde::Serialize;
 use serde_json::Value;
 
-/// How a frontend edits a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Control {
@@ -24,7 +24,7 @@ pub enum Control {
     TextList,
 }
 
-/// A numeric limit or step: an integer, or a real written with its fractional part.
+/// A real is written with its fractional part.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum Number {
@@ -48,22 +48,20 @@ impl fmt::Display for Number {
     }
 }
 
-/// An option named by `name`: a provider, a protocol, or a vocabulary entry.
+/// A provider, a protocol, or a vocabulary entry.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct NamedOption<T> {
     pub value: T,
     pub name: &'static str,
 }
 
-/// An option of an enum field, shown as `label`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct LabeledOption {
     pub value: &'static str,
     pub label: &'static str,
 }
 
-/// A group of a grouped spec: its title, how many columns it takes when shown compactly, and
-/// the keys of its fields, which follow in the same order.
+/// The size is the columns taken when shown compactly; the keys follow in field order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Group {
     pub title: &'static str,
@@ -72,26 +70,23 @@ pub struct Group {
     pub keys: Vec<&'static str>,
 }
 
-/// A grouped spec: each group's title and compact size, and its fields.
 pub(super) type Spec<F> = Vec<(&'static str, Option<u32>, Vec<F>)>;
 
 pub(super) fn is_false(value: &bool) -> bool {
     !value
 }
 
-/// Whether `text` is empty once spaces, tabs, line feeds, carriage returns, and form feeds are
-/// trimmed from both ends.
+/// Trims only spaces, tabs, line feeds, carriage returns, and form feeds.
 pub(super) fn is_blank(text: &str) -> bool {
     text.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
         .is_empty()
 }
 
-/// Whether `value` is a string holding more than whitespace.
 pub(super) fn secret_present(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !is_blank(text))
 }
 
-/// A value as its own text: a string as itself, anything else as its JSON.
+/// A string as itself, anything else as its JSON.
 fn plain(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -99,11 +94,7 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// `value` as a library row shows it, edited by `control` with `options`: an enum's option
-/// label; `Yes` or `No` for a boolean; `Saved key` or `No key` for a secret; the entry count of
-/// a text list; `None` for null and for an empty string, list, or text list; a string escaped as
-/// JSON writes it, without its quotes; a list's elements joined by commas; anything else as its
-/// JSON.
+/// Enum label, Yes/No, Saved key/No key, text-list count, `None` if empty, else JSON-ish text.
 pub(super) fn display(
     value: &Value,
     control: Option<Control>,

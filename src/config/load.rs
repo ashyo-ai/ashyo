@@ -1,5 +1,3 @@
-//! Loading: parse, fill defaults, seed missing built-ins, validate.
-
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -37,8 +35,7 @@ fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<
     }
 }
 
-/// Load a vector of items: each file element against the built-in sharing its name, then the
-/// built-ins missing from the file, then a sort by name.
+/// Each element loads against the built-in sharing its name; missing built-ins are seeded.
 fn items<T: Item>(
     value: Option<&Value>,
     path: &str,
@@ -122,8 +119,7 @@ fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
 }
 
 impl Config {
-    /// Load the config file at `path`. A missing file yields the defaults and writes nothing;
-    /// the file is never rewritten.
+    /// A missing file yields the defaults and writes nothing; the file is never rewritten.
     pub fn load(path: &Path) -> Result<Config> {
         match fs::read_to_string(path) {
             Ok(text) => Config::parse(&text),
@@ -135,13 +131,11 @@ impl Config {
         }
     }
 
-    /// Load a config from the text of a config file.
     pub fn parse(text: &str) -> Result<Config> {
         let value: Value = serde_json::from_str(text).map_err(Error::Parse)?;
         Config::from_value(&value)
     }
 
-    /// Load a config from a parsed config file.
     pub fn from_value(value: &Value) -> Result<Config> {
         let root = as_object(value, "config")?;
         check_keys(root, "config", |key| TOP_LEVEL_KEYS.contains(&key))?;

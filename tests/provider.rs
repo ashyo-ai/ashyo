@@ -41,7 +41,6 @@ fn map(value: Value) -> Map<String, Value> {
     value.as_object().unwrap().clone()
 }
 
-/// A prepared runtime under a fresh scratch root.
 fn runtime(name: &str) -> Runtime {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("provider")
@@ -76,9 +75,7 @@ fn golden(name: &str) -> String {
 
 // A loopback backend.
 
-/// A loopback port nothing listens on, held for the rest of the run so that no listener or
-/// connection a parallel test opens can take it: a socket bound to it and never listening, which
-/// refuses connections as a closed port does.
+/// Bound but never listening and held for the run, so no parallel test takes it; it refuses.
 fn closed_port() -> u16 {
     let mut address = libc::sockaddr_in {
         sin_family: libc::AF_INET as libc::sa_family_t,
@@ -89,8 +86,7 @@ fn closed_port() -> u16 {
         sin_zero: [0; 8],
     };
     let mut length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    // SAFETY: `address` is a valid sockaddr_in of `length` bytes for both calls; the socket is
-    // deliberately never closed.
+    // SAFETY: `address` is a valid sockaddr_in of `length` bytes; the socket is never closed.
     unsafe {
         let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
         assert!(socket >= 0);
@@ -141,8 +137,7 @@ fn read_request(stream: &TcpStream) -> Option<(String, String)> {
 
 type Handler = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
 
-/// Listen on a loopback port, answering each request with the status and body `handler` gives
-/// for its path and body, and hand each request to the test.
+/// Answers each request with what `handler` gives for its path and body, and hands it to the test.
 fn serve(
     handler: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static,
 ) -> (u16, Receiver<(String, String)>) {
@@ -172,8 +167,7 @@ fn serve(
     (port, requests)
 }
 
-/// Wait for the refresh of the connection metadata of the chat with `id` started off the caller's
-/// thread to be applied.
+/// Waits until the off-thread connection metadata refresh of chat `id` is applied.
 fn refreshed(events: &Receiver<StreamEvent>, id: &str) {
     loop {
         match events.recv_timeout(std::time::Duration::from_secs(10)) {
@@ -184,19 +178,16 @@ fn refreshed(events: &Receiver<StreamEvent>, id: &str) {
     }
 }
 
-/// Every request received so far.
 fn received(requests: &Receiver<(String, String)>) -> Vec<(String, String)> {
     requests.try_iter().collect()
 }
 
-/// The prompt of a token-count request body.
 fn counted_prompt(body: &str) -> String {
     let body: Value = serde_json::from_str(body).unwrap();
     body["prompt"].as_str().unwrap().to_owned()
 }
 
-/// A koboldcpp token counter counting one token per `per` characters, rounded up, and refusing
-/// empty text, so that only whole prompts are counted.
+/// One token per `per` characters, rounded up; refuses empty text so only whole prompts count.
 fn prompt_counter(per: usize) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static {
     move |path, body| {
         let prompt = counted_prompt(body);
@@ -208,8 +199,7 @@ fn prompt_counter(per: usize) -> impl Fn(&str, &str) -> (u16, String) + Send + S
     }
 }
 
-/// A koboldcpp token counter counting one token per character plus one for any text, empty
-/// text included.
+/// One token per character, plus one for any text, empty text included.
 fn character_counter(path: &str, body: &str) -> (u16, String) {
     if !path.ends_with("tokencount") {
         return (404, String::new());
@@ -280,7 +270,6 @@ fn stage_mistral(runtime: &Runtime) {
     );
 }
 
-/// An open chat on `provider` with `system_prompt`, its connection overridden by `connection`.
 fn open_chat(
     runtime: &Runtime,
     provider: ProviderKey,
@@ -302,14 +291,12 @@ fn open_chat(
     id
 }
 
-/// An open koboldcpp chat reaching its backend on the loopback `port`.
 fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> String {
     let connection = json!({"address": "127.0.0.1", "port": port});
     open_chat(runtime, ProviderKey::Koboldcpp, system_prompt, connection)
 }
 
-/// An open OpenRouter chat on the model `test/model-1`, its connection further overridden by
-/// `connection`.
+/// Pinned to the model `test/model-1`.
 fn openrouter_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
     let mut values = map(json!({"model": "test/model-1"}));
     values.extend(map(connection));
@@ -420,7 +407,6 @@ fn encode(runtime: &Runtime, id: &str) -> String {
     encode_request(&freeze(runtime, id))
 }
 
-/// The id of the chat's last turn.
 fn tail_turn_id(runtime: &Runtime, id: &str) -> String {
     let chat = runtime.open_chat(id).unwrap();
     chat.turns.last().unwrap().id.clone()
@@ -458,7 +444,6 @@ fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
     config
 }
 
-/// A chat on OpenRouter under `config`, its connection overridden by `connection`.
 fn loopback_openrouter_chat(config: &Config, connection: Value) -> Chat {
     let mut chat = Chat::new(None);
     let patch = SettingsPatch {
@@ -1034,7 +1019,6 @@ fn each_provider_reads_its_error_message() {
     );
 }
 
-/// A backend answering every request with `status` and `body`.
 fn rejecting(
     status: u16,
     body: &'static str,
@@ -1042,7 +1026,6 @@ fn rejecting(
     move |_, _| (status, body.to_owned())
 }
 
-/// The message a send of the adapter's completion request fails with.
 fn send_failure_message(runtime: &Runtime, adapter: &Adapter) -> String {
     let (request, _) = adapter
         .build_provider_request(RequestType::Completion, None, false)
@@ -1336,9 +1319,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     );
 }
 
-/// Sample `LLAMA`'s envelope as served by the provider `Alpha`, from a chat of its own: 20
-/// tokens beyond the items of a two-message prompt and 30 beyond those of a four-message one,
-/// a fixed 10 and 5 per message.
+/// `LLAMA` via provider `Alpha`: a fixed 10 plus 5 per message beyond a prompt's items.
 fn sample_alpha_envelope(runtime: &Runtime) {
     let id = openrouter_chat(runtime, Some("Be brief."), json!({"model": LLAMA}));
     add_user_turn(runtime, &id, "Hello there.");
@@ -1376,7 +1357,6 @@ fn pinned_alpha_chat(runtime: &Runtime) -> String {
     id
 }
 
-/// The overhead of the open chat `id`'s prompt as its adapter prices it.
 fn priced_overhead(runtime: &Runtime, id: &str) -> Vec<(Overhead, Option<i64>, Method)> {
     let adapter = runtime.adapter(id).unwrap();
     let snapshot = freeze(runtime, id);
@@ -1494,7 +1474,6 @@ fn koboldcpp_resolves_its_max_context_endpoint() {
     );
 }
 
-/// A koboldcpp backend reporting `body` for its context window.
 fn max_context(body: &'static str) -> (u16, Receiver<(String, String)>) {
     serve(move |_, _| (200, body.to_owned()))
 }
@@ -2105,7 +2084,6 @@ fn inspect(runtime: &Runtime, id: &str) -> Value {
     decode(&runtime.inspect_chat_send(id, "").unwrap())
 }
 
-/// The value of the budget row `key` of an inspection.
 fn budget_value(inspection: &Value, key: &str) -> i64 {
     let rows = inspection["budget"]["rows"].as_array().unwrap();
     let row = rows.iter().find(|row| row["key"] == key).unwrap();

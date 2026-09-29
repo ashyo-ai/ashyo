@@ -1,9 +1,4 @@
-//! The application: the runtime it drives, the chats it holds open, the frame it lays out (the
-//! shown chat's transcript over the composer and the status line), the boxes over it, and the generations streaming, one in each chat at most; every key, mouse event, and
-//! stream event goes through it, and every change it asks of the runtime. A request to a provider
-//! is never made on its thread: the runtime runs it on a worker and its answer arrives among the
-//! stream events, applied where it belongs while that is still up and dropped otherwise. A failure
-//! it reports is logged at `error` as well, except a generation's, which the runtime logged.
+//! Provider requests run on runtime workers; answers arrive as stream events, dropped once stale.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -33,7 +28,6 @@ use super::tree::Tree;
 
 /// A box over the frame, taking every key until it closes.
 pub enum Surface {
-    /// The key help, scrolled `offset` rows.
     Keys(usize),
     Settings(Box<Board<Settings>>),
     Library(Box<Board<Library>>),
@@ -43,35 +37,27 @@ pub enum Surface {
     Tree(Tree),
 }
 
-/// What an action reported: a failure, or a notice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Report {
     Failure(String),
     Notice(String),
 }
 
-/// The region of the frame the keys go to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
-    /// The shown chat's transcript.
     Transcript,
-    /// The docked prompt.
     Prompt,
     Composer,
 }
 
-/// What a generation does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Generate {
     /// Send the text, or reply to the transcript as it is when it is empty.
     Send(String),
-    /// Generate another alternate of the turn with this id.
     Swipe(String),
-    /// Continue the active message of the turn with this id.
     Continue(String),
 }
 
-/// A generation streaming into its chat, and what its events brought so far.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Live {
     pub generate: Generate,
@@ -79,21 +65,17 @@ pub struct Live {
     pub reasoning: String,
     pub content_duration: f64,
     pub reasoning_duration: f64,
-    /// When its reply was received, as the last delta said.
+    /// As the last delta said.
     pub reply_received_time: Option<Timestamp>,
     pub started: Instant,
-    /// The turn the generation began, once it started: a sent reply's new turn, a swipe's
-    /// preview, the continued turn.
+    /// A sent reply's new turn, a swipe's preview, or the continued turn; set once it started.
     pub turn: Option<TurnView>,
-    /// Whether a delta arrived.
     pub received: bool,
-    /// Whether the chat's leaf was switched while it ran, so its outcome re-reads the transcript
-    /// rather than being put in it.
+    /// Set when the leaf switched mid-run, so the outcome re-reads the transcript, not patches it.
     pub switched: bool,
 }
 
 impl Live {
-    /// `generate`, begun at `started`.
     pub fn new(generate: Generate, started: Instant) -> Live {
         Live {
             generate,
@@ -110,23 +92,17 @@ impl Live {
     }
 }
 
-/// What a key asks of the application.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// Report a failure or a notice.
     Report(Report),
-    /// Show the chat with this id, opening it first if it is not open.
+    /// Opens the chat first if it is not open.
     OpenChat(String),
-    /// Create a chat, named so or unnamed, and show it.
     CreateChat(Option<String>),
     CreateTemporaryChat,
-    /// Rename the shown chat.
     RenameChat(String),
     DeleteChat(String),
-    /// Close the shown chat.
     CloseChat,
     Generate(Generate),
-    /// Inspect the prompt a generation would send before sending it.
     Inspect(Generate),
     Stop,
     EditMessage(String, String),
@@ -138,18 +114,14 @@ pub enum Action {
     MoveTurn(String, usize),
     CycleTurn(String, Direction),
     Itemization(String),
-    /// Put the shown chat's conversation on the turn with this id, or with none on the chat
-    /// itself, and show the path it leaves.
+    /// `None` puts it on the chat itself.
     SwitchLeaf(Option<String>),
-    /// Label the turn with this id of the shown chat.
     LabelTurn(String, String),
-    /// Fork the shown chat at the turn with this id into a chat of its own and show it.
     ForkChat(String),
     OpenSettings,
     Set(Target, Value),
     Reset(Target),
-    /// Select the item of the kind named so, or none, discarding the kind's unsaved changes if
-    /// asked.
+    /// The `bool` discards the kind's unsaved changes.
     Select(Kind, Option<String>, bool),
     SaveThenSelect(Kind, Option<String>),
     SavePreset(Kind),
@@ -167,27 +139,21 @@ pub enum Action {
     ImportCard(String),
 }
 
-/// What a surface's key asks for.
 pub enum Command {
     None,
     Do(Action),
-    /// Close the box.
     Back,
 }
 
-/// Where the transcript's window is, what it last drew, and what its search found there.
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
-    /// The first row in the window.
     pub offset: usize,
     /// Whether the window stays on the last row as rows come.
     pub pinned: bool,
-    /// Whether the window is to bring the marked message, or an in-place edit's cursor, into
-    /// view on the next draw.
+    /// Bring the marked message, or an in-place edit's cursor, into view on the next draw.
     pub follow: bool,
-    /// The rows last drawn.
     pub rows: Rows,
-    /// The search committed last; empty for none.
+    /// Empty for none.
     pub query: String,
     /// The rows saying it, as last drawn, and which of them the search is on.
     pub matches: Vec<usize>,
@@ -195,7 +161,6 @@ pub struct Transcript {
 }
 
 impl Transcript {
-    /// The window of a chat just opened: on its last row, and staying there as rows come.
     fn bottom() -> Transcript {
         Transcript {
             pinned: true,
@@ -204,119 +169,105 @@ impl Transcript {
     }
 }
 
+/// Where an interaction docks, between the transcript and the composer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Docked {
-    /// The actions of the message of the turn with this id, the highlighted one.
-    Actions { turn: String, cursor: usize },
+    Actions {
+        turn: String,
+        cursor: usize,
+    },
     /// "Delete?" before this deletion.
     Delete(Action),
 }
 
-/// Text selected with the mouse on the transcript: from the anchor to the head, each a row of
-/// the whole transcript and a column past its gutter.
+/// Anchor and head are each a whole-transcript row and a column past its gutter.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Selection {
     pub anchor: (usize, usize),
     pub head: (usize, usize),
-    /// Whether it stands: a release that moved nothing takes it back.
+    /// A release that moved nothing takes it back.
     pub on: bool,
 }
 
-/// Where a drag with the button down is selecting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drag {
     Transcript,
     Composer,
 }
 
-/// Where the reply to a Ctrl-V the clipboard tool could not serve is in its arrival: asked of
-/// the terminal, or its text arriving.
+/// For a Ctrl-V the clipboard tool could not serve: asked of the terminal, or text arriving.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Capture {
     Asked,
     Arriving(String),
 }
 
-/// The application.
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
     /// The appearance preferences as last read, which the transcript renders by.
     pub ui: Ui,
-    /// The chat shown.
     pub chat: Option<Chat>,
-    /// The other open chats, each with its transcript's window, the one shown last first.
+    /// The one shown last first.
     pub parked: Vec<(Chat, Transcript)>,
-    /// The thread each generation streams on, by its chat's id.
     streams: HashMap<String, JoinHandle<()>>,
     pub boxes: Vec<Surface>,
     pub composer: Composer,
-    /// The composer's window: its first row.
     pub composer_offset: usize,
     pub focus: Focus,
     pub dock: Option<Dock>,
-    /// The input history as last read, newest first.
+    /// Newest first.
     pub history: Vec<HistoryEntry>,
-    /// Where the composer's text was recalled from in the history, and the text recalled.
     pub recall: Option<(usize, String)>,
-    /// Whether the history failed to read or write, which is reported once.
+    /// Reported once.
     pub history_failed: bool,
     pub transcript: Transcript,
     pub selection: Selection,
     pub drag: Option<Drag>,
     /// The focus the quit prompt returns to, while it is docked.
     pub quit_prompt: Option<Focus>,
-    /// What is docked, and the focus it returns to once it closes.
     pub docked: Option<Docked>,
     pub docked_return: Focus,
-    /// The transcript's search prompt, on the status row while it is open.
+    /// On the status row while it is open.
     pub search: Option<Editor>,
-    /// The docked prompt's window: its first row.
     pub prompt_offset: usize,
     /// When the unpartnered Ctrl-C, and the unpartnered Esc, arrived.
     pub quit_armed: Option<Instant>,
     pub esc_armed: Option<Instant>,
-    /// What the status row carries until the next action.
     pub notice: Option<Report>,
     pub quit: bool,
-    /// The time, which the tests move.
+    /// The tests move it.
     pub clock: Box<dyn Fn() -> Instant>,
-    /// The wall-clock time the clock's start was at, which the history's times are read from.
+    /// The wall-clock time at the clock's start, which the history's times are read from.
     started: (jiff::Timestamp, Instant),
-    /// The models a connection lists, which the tests stand in for.
+    /// The tests stand in for it.
     pub list_models: ListModels,
-    /// The providers a provider routes to, which the tests stand in for.
+    /// The tests stand in for it.
     pub list_model_providers: ListModelProviders,
-    /// The clipboard as its tool reads it, which the tests stand in for.
+    /// The tests stand in for it.
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
     pub capture: Option<Capture>,
-    /// What is to be written to the terminal: the clipboard's escapes.
+    /// The clipboard's escapes.
     pub output: Vec<String>,
     /// Whether the terminal tells Shift-Enter from Enter, which the key help words.
     pub keyboard_enhanced: bool,
-    /// The terminal's size and the rows as last laid out, which the mouse reads.
+    /// The rows as last laid out, which the mouse reads.
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
 }
 
 type Outcome = Result<(), String>;
 
-/// Whose connection's models are listed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listing {
-    /// The open chat's with this id.
     Chat(String),
-    /// The chat defaults'.
     Defaults,
-    /// The connection preset's with this name.
     Preset(String),
 }
 
-/// How a connection's models are listed, on a worker thread.
 pub type ListModels =
     Arc<dyn Fn(&Runtime, &Listing) -> ashyo::runtime::Result<Vec<Model>> + Send + Sync>;
 
-/// How the providers a provider routes to are listed, on a worker thread.
 pub type ListModelProviders =
     Arc<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>> + Send + Sync>;
 
@@ -324,14 +275,12 @@ fn error(error: impl ToString) -> String {
     error.to_string()
 }
 
-/// `value` as a `T`, or a message saying it is none.
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(error)
 }
 
 impl App {
-    /// The application over `runtime`, following its generations by `events`, on the chat
-    /// picker.
+    /// Opens on the chat picker.
     pub fn new(runtime: Arc<Runtime>, events: Receiver<StreamEvent>) -> App {
         let ui = runtime.config().ui;
         let mut app = App {
@@ -388,15 +337,13 @@ impl App {
         app
     }
 
-    /// The wall-clock time now, as the clock moves it.
     pub fn wall_now(&self) -> jiff::Timestamp {
         let (wall, instant) = self.started;
         let elapsed = self.now().saturating_duration_since(instant);
         wall.checked_add(elapsed).unwrap_or(wall)
     }
 
-    /// Report the history failing, the first time only: a history that cannot be read or
-    /// written costs only the recall.
+    /// A history that cannot be read or written costs only the recall, so it is reported once.
     pub fn history_failure(&mut self, message: String) {
         error!("input history: {message}");
         if !self.history_failed {
@@ -407,24 +354,20 @@ impl App {
         }
     }
 
-    /// The generation streaming into the shown chat.
     pub fn live(&self) -> Option<&Live> {
         self.chat.as_ref()?.live.as_ref()
     }
 
-    /// Whether a generation streams into any open chat.
     pub fn streaming(&self) -> bool {
         self.open_chats().any(|chat| chat.live.is_some())
     }
 
-    /// Every open chat, the shown one first.
     fn open_chats(&self) -> impl Iterator<Item = &Chat> {
         self.chat
             .iter()
             .chain(self.parked.iter().map(|(chat, _)| chat))
     }
 
-    /// The open chat with `id`, shown or parked.
     fn open_chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
         match &mut self.chat {
             Some(chat) if chat.id == id => Some(chat),
@@ -434,8 +377,7 @@ impl App {
         }
     }
 
-    /// What the chat picker lists: the open chats but a temporary one, and the chats on disk
-    /// that are not open, newest modified first.
+    /// The open chats but a temporary one, and the unopened chats on disk, newest modified first.
     fn picker_entries(&self) -> (Vec<Entry>, Vec<Entry>) {
         let catalog = self.runtime.catalog();
         let open: Vec<Entry> = (self.open_chats())
@@ -464,13 +406,12 @@ impl App {
         (open, disk)
     }
 
-    /// Open the chat picker over the frame.
     pub fn open_picker(&mut self) {
         let (open, disk) = self.picker_entries();
         self.boxes.push(Surface::Picker(Picker::new(open, disk)));
     }
 
-    /// Open the turn tree of the shown chat over the frame; nothing with no chat shown.
+    /// Nothing with no chat shown.
     pub fn open_tree(&mut self) {
         let Some(chat) = &self.chat else {
             return;
@@ -481,16 +422,12 @@ impl App {
         }
     }
 
-    /// Take the turn tree down.
     fn close_tree(&mut self) {
         self.boxes
             .retain(|surface| !matches!(surface, Surface::Tree(_)));
     }
 
-    /// Show the shown chat's path afresh, as its leaf now makes it, the window at its bottom: the
-    /// mark on the newest, an edit put back, the selecting of messages and the dock closed, and
-    /// each report kept, at most after the last turn. A generation running into it is marked
-    /// switched, so its outcome shows the path afresh too.
+    /// A generation running into it is marked switched, so its outcome shows the path afresh too.
     fn reproject(&mut self) -> Outcome {
         let Some(chat) = &mut self.chat else {
             return Ok(());
@@ -509,7 +446,6 @@ impl App {
         Ok(())
     }
 
-    /// Take the chat picker down.
     fn close_picker(&mut self) {
         self.boxes
             .retain(|surface| !matches!(surface, Surface::Picker(_)));
@@ -522,8 +458,7 @@ impl App {
             .ok_or_else(|| super::input::NO_CHAT.to_owned())
     }
 
-    /// Re-read every view but the transcript, which is patched instead, reporting the first
-    /// failure.
+    /// The transcript is patched instead; reports the first failure.
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
         let entries = self
@@ -567,14 +502,12 @@ impl App {
         }
     }
 
-    /// Report `message` as a failure, and log it.
     pub fn fail(&mut self, message: String) {
         error!("{message}");
         self.show(Report::Failure(message));
     }
 
-    /// Show `report`: as a row of the transcript while a chat is open and no box is up, else on
-    /// the status row until the next action.
+    /// A transcript row while a chat is open and no box is up, else on the status row.
     pub fn show(&mut self, report: Report) {
         match &mut self.chat {
             Some(chat) if self.boxes.is_empty() => {
@@ -585,7 +518,6 @@ impl App {
         }
     }
 
-    /// Keep what changes on its own current: the transport status the settings show.
     pub fn tick(&mut self) {
         let runtime = Arc::clone(&self.runtime);
         if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
@@ -593,12 +525,10 @@ impl App {
         }
     }
 
-    /// The time now.
     pub fn now(&self) -> Instant {
         (self.clock)()
     }
 
-    /// Do what `command` asks.
     pub fn run(&mut self, command: Command) {
         match command {
             Command::None => {}
@@ -610,8 +540,7 @@ impl App {
         }
     }
 
-    /// Do `action`, patching the transcript with what it returns, then re-read the other views; a
-    /// failure is reported.
+    /// Patches the transcript with what it returns, then re-reads the other views.
     pub fn perform(&mut self, action: Action) {
         match self.act(action) {
             Ok(()) => self.refresh(),
@@ -938,8 +867,6 @@ impl App {
         Ok(())
     }
 
-    /// Show `chat`, open, with its transcript's window, the picker taken down, the composer
-    /// focused.
     fn show_chat(&mut self, chat: Chat, transcript: Transcript) {
         self.chat = Some(chat);
         self.transcript = transcript;
@@ -949,8 +876,7 @@ impl App {
         self.set_focus(Focus::Composer);
     }
 
-    /// Take the shown chat off the screen: parked with its window, first, or a temporary one
-    /// deleted, its generation stopped first.
+    /// Parks it with its window first, or deletes a temporary one, stopping its generation first.
     fn leave_chat(&mut self) {
         let Some(chat) = self.chat.take() else {
             return;
@@ -965,8 +891,7 @@ impl App {
         }
     }
 
-    /// With the shown chat gone, show the open chat shown last, else open the picker if it is
-    /// not up.
+    /// Else opens the picker if it is not up.
     fn show_next(&mut self) {
         self.selection = Selection::default();
         self.docked = None;
@@ -981,14 +906,12 @@ impl App {
         }
     }
 
-    /// Put `turn` in the open chat's transcript.
     fn put(&mut self, turn: TurnView) {
         if let Some(chat) = &mut self.chat {
             chat.put(turn);
         }
     }
 
-    /// Put `turn`, edited in its card, in the open chat's transcript, the edit saved.
     fn put_edited(&mut self, turn: TurnView) {
         if let Some(chat) = &mut self.chat {
             chat.edit = None;
@@ -996,8 +919,7 @@ impl App {
         }
     }
 
-    /// Whose settings a change goes to: while the settings box is up, the chat it edits, or
-    /// none for the chat defaults; else the shown chat.
+    /// The settings box's chat, or none for the chat defaults, while it is up; else the shown chat.
     fn subject(&self) -> Result<Option<String>, String> {
         match self.boxes.last() {
             Some(Surface::Settings(settings)) => Ok(settings.content.chat_id.clone()),
@@ -1005,8 +927,6 @@ impl App {
         }
     }
 
-    /// The top box's question or field, when `asking` says it is up, answered: the box goes
-    /// back to its rows.
     fn answered(&mut self, asking: impl Fn(&Mode) -> bool) {
         let mode = match self.boxes.last_mut() {
             Some(Surface::Settings(settings)) => &mut settings.mode,
@@ -1018,9 +938,7 @@ impl App {
         }
     }
 
-    /// Apply `patch` to the settings a change goes to: a chat's, taking the greetings it took
-    /// out of the shown chat's transcript and putting the greetings it seeded in it, then
-    /// refreshing what its connection reports off this thread; or the chat defaults.
+    /// Moves a chat's greetings in or out of the transcript; refreshes its connection off-thread.
     fn patch(&mut self, patch: SettingsPatch) -> Outcome {
         let Some(id) = self.subject()? else {
             return self.runtime.update_defaults(&patch).map_err(error);
@@ -1042,7 +960,6 @@ impl App {
         Ok(())
     }
 
-    /// Set the value `target` edits to `value`.
     fn set(&mut self, target: Target, value: Value) -> Outcome {
         let one = |key: &str, value: Value| Map::from_iter([(key.to_owned(), value)]);
         let patch = match target {
@@ -1112,6 +1029,7 @@ impl App {
                 let display = self.ui.reasoning_display;
                 self.ui = self.runtime.config().ui;
                 if self.ui.reasoning_display != display {
+                    // A new display re-syncs every block's open state.
                     let parked = self.parked.iter_mut().map(|(chat, _)| chat);
                     for chat in self.chat.iter_mut().chain(parked) {
                         chat.open = None;
@@ -1123,7 +1041,6 @@ impl App {
         self.patch(patch)
     }
 
-    /// Remove the chat's override of the value `target` edits.
     fn reset(&mut self, target: Target) -> Outcome {
         let keys = |key: &str| vec![key.to_owned()];
         let patch = match target {
@@ -1160,8 +1077,6 @@ impl App {
         self.patch(patch)
     }
 
-    /// List the models of `listing`'s connection on a worker thread, returning the listing's
-    /// number.
     pub fn start_listing(&self, listing: Listing) -> u64 {
         let list = Arc::clone(&self.list_models);
         self.runtime.start_request("model listing", move |runtime| {
@@ -1169,7 +1084,6 @@ impl App {
         })
     }
 
-    /// Accept `generate` in the open chat and stream it on a thread of its own.
     fn generate(&mut self, generate: Generate) -> Outcome {
         let id = self.chat_id()?;
         let runtime = &self.runtime;
@@ -1198,18 +1112,13 @@ impl App {
         Ok(())
     }
 
-    /// Apply every stream event that arrived.
     pub fn drain_events(&mut self) {
         while let Ok(event) = self.events.try_recv() {
             self.handle_event(event);
         }
     }
 
-    /// Apply `event` to the open chat it is for, shown or parked: a turn event patches the
-    /// transcript or begins the live generation's turn, a delta adds to the live generation, or to
-    /// the continued message, and an outcome puts its turn in place and ends it. A provider
-    /// request's answer goes where it was asked for, and a refreshed connection re-reads what
-    /// its chat shows.
+    /// Goes to the open chat it is for, shown or parked.
     pub fn handle_event(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::Start { chat_id, turn } => {
@@ -1295,8 +1204,7 @@ impl App {
         }
     }
 
-    /// Report the failure `message` on the open chat with `chat_id`: as a row of its transcript
-    /// when it is parked, else as [`App::show`] shows it.
+    /// A transcript row when parked, else as [`App::show`] shows it.
     fn report_on(&mut self, chat_id: &str, message: String) {
         let report = Report::Failure(message);
         let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
@@ -1309,12 +1217,7 @@ impl App {
         }
     }
 
-    /// Apply the answer of the provider request numbered `request` where it was asked for, if
-    /// that is still up: the models to the model picker, the models or providers to the list in
-    /// place of a box's rows, the inspection to the inspector, the verdict to the settings' Test
-    /// row, the views re-read first so what the test learned does not take it back. A refusal
-    /// takes the picker, the list, or the inspector down, or reads Disconnected, and is
-    /// reported. An answer nothing waits for is dropped.
+    /// Tests re-read views first so what they learned stands; refusals report; stale answers drop.
     pub fn answer(&mut self, request: u64, answer: Result<Answer, String>) {
         if let Some(Dock {
             source: Source::Loading(awaited, current),
@@ -1389,8 +1292,7 @@ impl App {
         }
     }
 
-    /// Put a generation's outcome, `turn`, in the transcript of the open chat with `chat_id`, or
-    /// show its path afresh when its leaf was switched while it ran.
+    /// Shows its path afresh instead when its leaf was switched while it ran.
     fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
         let runtime = Arc::clone(&self.runtime);
         let Some(chat) = self.open_chat_mut(chat_id) else {
@@ -1405,8 +1307,7 @@ impl App {
         }
     }
 
-    /// End the live generation in the chat with `chat_id` and wait for its thread, then re-read
-    /// the views the generation may have changed, the transcript not among them.
+    /// Re-reads the views the generation may have changed, but not the transcript.
     fn finish(&mut self, chat_id: &str) {
         if let Some(chat) = self.open_chat_mut(chat_id) {
             chat.live = None;
@@ -1418,8 +1319,6 @@ impl App {
     }
 }
 
-/// The patch selecting the item of `kind` named `name`, or none, discarding its unsaved changes
-/// if `discard`.
 fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, String> {
     let patch = SettingsPatch::default();
     Ok(match kind {
@@ -1457,9 +1356,7 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 }
 
 impl App {
-    /// Stop every generation streaming, wait for each to end, and close every open chat; the
-    /// first failure to close one is returned for `main` to report once the terminal is
-    /// restored. Nothing is left to do after.
+    /// The first close failure is returned for `main` to report once the terminal is restored.
     pub fn shutdown(&mut self) -> Result<(), String> {
         let chats: Vec<Chat> = (self.chat.take().into_iter())
             .chain(self.parked.drain(..).map(|(chat, _)| chat))
@@ -1483,8 +1380,7 @@ impl App {
 }
 
 impl Drop for App {
-    /// Shut down if a panic left it undone; by then the panic hook restored the terminal, so a
-    /// failure is printed, and logged.
+    /// The panic hook has restored the terminal by then, so a failure is printed as well as logged.
     fn drop(&mut self) {
         if let Err(message) = self.shutdown() {
             eprintln!("ashyo: {message}");

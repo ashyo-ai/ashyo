@@ -1,4 +1,4 @@
-//! Writing: each file in its wire form, atomically.
+//! Each file in its wire form, atomically.
 
 use std::fs;
 use std::path::Path;
@@ -9,7 +9,6 @@ use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn,
 };
 
-/// A file's top-level object: its `kind` discriminator, then its fields.
 #[derive(Serialize)]
 struct Tagged<'a, T> {
     kind: &'static str,
@@ -17,7 +16,6 @@ struct Tagged<'a, T> {
     body: &'a T,
 }
 
-/// The fields every message writes, ending with `generated`.
 #[derive(Serialize)]
 struct AuthoredWire<'a> {
     id: &'a str,
@@ -47,7 +45,6 @@ impl HumanMessage {
     }
 }
 
-/// A model message's wire form: the authored fields, then its own.
 #[derive(Serialize)]
 struct ModelWire<'a> {
     #[serde(flatten)]
@@ -101,7 +98,7 @@ impl Serialize for Message {
     }
 }
 
-/// The text of `meta.json`: compact, on one line, without a trailing newline.
+/// Compact, on one line, without a trailing newline.
 pub fn meta_to_string(meta: &Meta) -> String {
     serde_json::to_string(&Tagged {
         kind: "meta",
@@ -110,7 +107,7 @@ pub fn meta_to_string(meta: &Meta) -> String {
     .expect("meta serializes")
 }
 
-/// The text of `state.json`: two-space indentation, without a trailing newline.
+/// Two-space indentation, without a trailing newline.
 pub fn state_to_string(state: &State) -> String {
     serde_json::to_string_pretty(&Tagged {
         kind: "state",
@@ -119,7 +116,6 @@ pub fn state_to_string(state: &State) -> String {
     .expect("state serializes")
 }
 
-/// The text of `messages.jsonl`: each turn compact on its own newline-terminated line.
 pub fn messages_to_string(turns: &[Turn]) -> String {
     turns
         .iter()
@@ -134,8 +130,7 @@ pub fn messages_to_string(turns: &[Turn]) -> String {
         .collect()
 }
 
-/// Write `text` to `path` through a temporary file beside it with the extension `tmp`, renamed
-/// into place.
+/// Written to a `tmp` file beside `path`, then renamed into place.
 pub(crate) fn write_file(path: &Path, text: &str) -> Result<()> {
     let temp = path.with_extension("tmp");
     let result = fs::write(&temp, text).and_then(|()| fs::rename(&temp, path));
@@ -149,8 +144,7 @@ pub(crate) fn write_file(path: &Path, text: &str) -> Result<()> {
 }
 
 impl Bundle {
-    /// Write the bundle into `dir`, creating it. `meta.json` is written last, so a directory
-    /// that first gains it already holds the other two files.
+    /// `meta.json` is written last, so a directory that first gains it already holds the other two.
     pub fn write(&self, dir: &Path) -> Result<()> {
         fs::create_dir_all(dir).map_err(|source| Error::Io {
             path: dir.to_owned(),

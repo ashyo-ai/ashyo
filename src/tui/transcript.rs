@@ -1,3 +1,4 @@
+//! Transcript mechanics: jumps, search, keys, the dock, and in-place edits.
 
 use std::ops::Range;
 
@@ -12,8 +13,7 @@ use super::editor::Editor;
 pub const DELETE_QUESTION: &str = "Delete? [y/N]";
 pub const DELETE_KEYS: &str = "  y: delete   n / esc: keep";
 
-/// `text` lowered character by character for a search that ignores case, with the byte of `text`
-/// each byte of it came from, and the end of `text` after them.
+/// Case-folded `text`, with the source byte of each folded byte, then `text`'s end.
 fn fold(text: &str) -> (String, Vec<usize>) {
     let mut folded = String::with_capacity(text.len());
     let mut origins = Vec::with_capacity(text.len() + 1);
@@ -27,8 +27,7 @@ fn fold(text: &str) -> (String, Vec<usize>) {
     (folded, origins)
 }
 
-/// Where `text` says `query`, whatever the case of either: byte ranges of `text`, left to right
-/// and never overlapping; none for an empty query, which says nothing.
+/// Case-insensitive, non-overlapping byte ranges, left to right; none for an empty query.
 pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     let (needle, _) = fold(query);
     if needle.is_empty() {
@@ -46,7 +45,6 @@ pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
-/// The text `line` shows.
 pub fn line_text(line: &Line) -> String {
     line.spans
         .iter()
@@ -54,7 +52,6 @@ pub fn line_text(line: &Line) -> String {
         .collect()
 }
 
-/// The rows of `rows` saying `query`, in order.
 pub fn find(rows: &Rows, query: &str) -> Vec<usize> {
     (rows.rows.iter().enumerate())
         .filter(|(_, row)| !matches(&line_text(&row.line), query).is_empty())
@@ -68,7 +65,6 @@ fn plain(key: &KeyEvent) -> bool {
 }
 
 impl App {
-    /// The shown chat's transcript as it would draw now.
     pub fn transcript_rows(&self) -> Rows {
         match &self.chat {
             Some(chat) => chat.rows(
@@ -81,7 +77,7 @@ impl App {
         }
     }
 
-    /// The window over `rows` from `offset`, kept inside them, pinned when that is the bottom.
+    /// Kept inside `rows`, pinned when that is the bottom.
     fn place_window(&mut self, rows: Rows, offset: usize) {
         let visible = usize::from(self.layout.transcript);
         let last = rows.rows.len().saturating_sub(visible);
@@ -90,6 +86,7 @@ impl App {
         self.transcript.rows = rows;
     }
 
+    /// Counts from the window's top when the mark is off screen.
     pub fn jump_message(&mut self, delta: isize) {
         let rows = self.transcript_rows();
         let top = self.transcript.offset;
@@ -121,6 +118,7 @@ impl App {
         self.place_window(rows, offset);
     }
 
+    /// Mark the first message at the top, or follow the newest.
     pub fn jump_end(&mut self, first: bool) {
         let Some(chat) = &mut self.chat else {
             return;
@@ -135,7 +133,7 @@ impl App {
         }
     }
 
-    /// The window at the transcript's top, or its bottom, the mark left where it is.
+    /// The mark stays where it is.
     fn scroll_end(&mut self, top: bool) {
         if top {
             let rows = self.transcript_rows();
@@ -145,10 +143,7 @@ impl App {
         }
     }
 
-    /// A key with the transcript focused: up and down scroll a row, g and Home, G and End the
-    /// whole way; `/` opens the search and n and N step through its matches; left and right swipe
-    /// the tail turn; Tab opens the marked message's actions. While selecting, Space ticks the
-    /// marked message and Enter deletes the ticked ones.
+    /// Scroll, search, swipe, Tab for actions; while selecting, Space ticks and Enter deletes.
     pub fn transcript_key(&mut self, key: KeyEvent) {
         let Some(chat) = &mut self.chat else {
             return;
@@ -182,8 +177,7 @@ impl App {
         self.run(command);
     }
 
-    /// Shift-Up or Shift-Down with the transcript focused: the mark a message up or down, and
-    /// while selecting every message between the anchor and it ticked.
+    /// Move the mark; while selecting, tick every message between the anchor and it.
     pub fn shift_mark(&mut self, delta: isize) {
         self.jump_message(delta);
         if let Some(chat) = &mut self.chat
@@ -193,9 +187,7 @@ impl App {
         }
     }
 
-    /// A key for the search prompt, which owns every key while it is open: Esc closes it, Enter
-    /// commits the search, Ctrl-V pastes, and the composer's keys edit it, but for its newline
-    /// chords, the prompt being one line.
+    /// Owns every key while open; the composer's keys edit it except newline chords.
     pub fn search_key(&mut self, key: KeyEvent) {
         let Some(editor) = &mut self.search else {
             return;
@@ -212,8 +204,7 @@ impl App {
         }
     }
 
-    /// Search for what the prompt holds: every row saying it is a match, the window brought to
-    /// the first; a search for nothing clears the highlights.
+    /// Every row saying it is a match; a search for nothing clears the highlights.
     fn commit_search(&mut self) {
         let query = (self.search.take())
             .map(|editor| editor.text().to_owned())
@@ -228,7 +219,7 @@ impl App {
         }
     }
 
-    /// Step `delta` matches through the search's, wrapping, the window brought to the match.
+    /// Wraps, bringing the window to the match.
     fn jump_match(&mut self, delta: isize) {
         let count = self.transcript.matches.len();
         if count == 0 {
@@ -243,12 +234,11 @@ impl App {
         }
     }
 
-    /// The actions the message of the turn with `turn` offers now.
     pub fn docked_actions(&self, turn: &str) -> Vec<MessageAction> {
         (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.actions(turn))
     }
 
-    /// Dock `docked`, taking focus as it docks, the focus it came from kept to return to.
+    /// Keeps the focus it came from to return to.
     fn dock_up(&mut self, docked: Docked) {
         if self.docked.is_none() && self.focus != Focus::Prompt {
             self.docked_return = self.focus;
@@ -258,8 +248,7 @@ impl App {
         self.set_focus(Focus::Prompt);
     }
 
-    /// Take what is docked down, focus going back where it came from unless the user moved it,
-    /// or the quit prompt holds it.
+    /// Focus returns where it came from unless the user moved it or the quit prompt holds it.
     pub fn close_docked(&mut self) {
         if self.docked.take().is_some() && self.focus == Focus::Prompt && self.quit_prompt.is_none()
         {
@@ -267,8 +256,7 @@ impl App {
         }
     }
 
-    /// Tab on the marked message: its actions docked, the first highlighted; nothing when it
-    /// offers none.
+    /// Nothing when the message offers no actions.
     fn open_actions(&mut self) {
         let Some(chat) = &self.chat else {
             return;
@@ -282,6 +270,7 @@ impl App {
         self.dock_up(Docked::Actions { turn, cursor: 0 });
     }
 
+    /// Cycles wrapping through the option rows; returns whether it took the key.
     pub fn docked_key(&mut self, key: &KeyEvent) -> bool {
         let plain = key.modifiers.is_empty();
         match self.docked.clone() {
@@ -324,9 +313,7 @@ impl App {
         }
     }
 
-    /// Run `action` on the message of the turn with `turn`: a deletion asks first in the dock's
-    /// place; anything else closes the dock and runs, an edit opening in the card with the
-    /// transcript focused.
+    /// A deletion asks first in the dock's place; an edit opens in the card.
     fn run_action(&mut self, turn: &str, action: MessageAction) {
         let Some(chat) = &mut self.chat else {
             return;
@@ -347,9 +334,7 @@ impl App {
         self.run(command);
     }
 
-    /// A key for an in-place edit, with the transcript focused: Enter saves, Esc puts the text
-    /// back, and the composer's keys edit, the window following the cursor. Returns whether it
-    /// took the key.
+    /// Enter saves, Esc puts the text back; returns whether it took the key.
     pub fn edit_key(&mut self, key: &KeyEvent) -> bool {
         let width = self.text_width();
         let Some(chat) = &mut self.chat else {
@@ -370,6 +355,7 @@ impl App {
         }
     }
 
+    /// `/delete`: the selection mode; refused while a generation streams.
     pub fn start_selecting(&mut self) {
         let Some(chat) = &mut self.chat else {
             return;

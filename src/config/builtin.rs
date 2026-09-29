@@ -2,15 +2,10 @@
 
 use super::schema::*;
 
-/// The name of the shipped context template a chat selects by default.
 pub const DEFAULT_CONTEXT_TEMPLATE: &str = "Default";
-/// The name of the shipped instruct template a chat selects by default.
 pub const DEFAULT_INSTRUCT_TEMPLATE: &str = "Raw role labels";
-/// The name of the shipped system prompt a chat selects by default.
 pub const DEFAULT_SYSTEM_PROMPT: &str = "Default";
-/// The name of the shipped persona a chat selects by default.
 pub const DEFAULT_PERSONA: &str = "User";
-/// The name of the shipped character a chat selects by default.
 pub const DEFAULT_CHARACTER: &str = "Assistant";
 
 const FILLER: &str =
@@ -27,7 +22,7 @@ fn endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
     }
 }
 
-/// The shipped providers, in schema order.
+/// In schema order.
 pub fn providers() -> Vec<Provider> {
     use EndpointIntent::*;
     vec![
@@ -60,7 +55,6 @@ pub fn providers() -> Vec<Provider> {
     ]
 }
 
-/// The shipped provider with `key`.
 pub fn provider(key: ProviderKey) -> Provider {
     providers()
         .into_iter()
@@ -76,7 +70,7 @@ fn row(section: ContextSection) -> ContextRow {
     }
 }
 
-/// The shipped context templates, in schema order.
+/// In schema order.
 pub fn context_templates() -> Vec<ContextTemplate> {
     use ContextSection::*;
     vec![ContextTemplate {
@@ -101,7 +95,6 @@ pub fn context_templates() -> Vec<ContextTemplate> {
     }]
 }
 
-/// An instruct template holding the schema defaults.
 fn instruct(name: &str) -> InstructTemplate {
     InstructTemplate {
         name: s(name),
@@ -131,7 +124,7 @@ fn stop(text: &str) -> Option<StopSequence> {
     Some(StopSequence::Text(s(text)))
 }
 
-/// The shipped instruct templates, in schema order.
+/// In schema order.
 pub fn instruct_templates() -> Vec<InstructTemplate> {
     vec![
         InstructTemplate {
@@ -310,7 +303,7 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
     ]
 }
 
-/// The shipped system prompts, in schema order.
+/// In schema order.
 pub fn system_prompts() -> Vec<SystemPrompt> {
     vec![SystemPrompt {
         name: s(DEFAULT_SYSTEM_PROMPT),
@@ -318,7 +311,7 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
     }]
 }
 
-/// The shipped personas, in schema order.
+/// In schema order.
 pub fn personas() -> Vec<Persona> {
     vec![Persona {
         name: s(DEFAULT_PERSONA),
@@ -326,7 +319,7 @@ pub fn personas() -> Vec<Persona> {
     }]
 }
 
-/// The shipped characters, in schema order.
+/// In schema order.
 pub fn characters() -> Vec<Character> {
     vec![Character {
         name: s(DEFAULT_CHARACTER),

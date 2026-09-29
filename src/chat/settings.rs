@@ -1,3 +1,4 @@
+//! Chat settings and participants.
 
 use log::debug;
 use serde_json::{Map, Value};
@@ -12,47 +13,38 @@ use crate::config::{
 use crate::prompt::{apply_context_formatting, expand_participant_names};
 use crate::view;
 
-/// A field of a chat's selected item.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setting {
     /// What the chat reads: its override, else the item's value.
     pub value: Value,
-    /// The item's value.
     pub base: Value,
 }
 
-/// A change to a chat's settings. Each part left at its default changes nothing; the parts apply
-/// in field order, the sampler parts to the protocol the connection has once its parts applied.
+/// Parts left at their default change nothing; parts apply in field order, samplers last.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SettingsPatch {
     /// Replace the banned tokens applied under every text-completions sampler preset.
     pub global_banned_tokens: Option<Vec<String>>,
-    /// Select a connection preset, or none, clearing the connection overrides.
+    /// Select a connection preset, or none; either clears the connection overrides.
     pub connection_preset: Option<Option<String>>,
-    /// Clear the connection overrides and override the provider, or with none also deselect the
-    /// connection preset.
+    /// Clear the connection overrides and override the provider; none also deselects the preset.
     pub connection_provider: Option<Option<ProviderKey>>,
     /// Override the protocol; a provider that does not speak it gets its first protocol.
     pub connection_protocol: Option<Protocol>,
-    /// Connection fields whose overrides to remove.
     pub connection_resets: Vec<String>,
-    /// Connection fields to override.
     pub connection_overrides: Overrides,
     /// Select a sampler preset, or none, keeping the sampler overrides.
     pub sampler_preset: Option<Option<String>>,
     /// Clear the sampler overrides, when the sampler preset is left alone or changes.
     pub discard_sampler_overrides: bool,
-    /// Sampler fields whose overrides to remove.
     pub sampler_resets: Vec<String>,
     /// Override every sampler with its schema default wherever the preset differs from it.
     pub use_sampler_defaults: bool,
-    /// Sampler fields to override.
     pub sampler_overrides: Overrides,
     /// Replace the names of the sampler groups hidden for this chat; ignored without a protocol.
     pub sampler_hidden_groups: Option<Vec<String>>,
     /// Select a system prompt, or none for the shipped default, keeping its override.
     pub system_prompt_preset: Option<Option<String>>,
-    /// Remove the system prompt's content override.
     pub discard_system_prompt_override: bool,
     /// Override the system prompt's content, or with none remove its override.
     pub system_prompt: Option<Option<String>>,
@@ -62,20 +54,14 @@ pub struct SettingsPatch {
     pub instruct_template: Option<Option<String>>,
     /// Select a persona, clearing its overrides if it differs from the selected one.
     pub persona: Option<String>,
-    /// Select a character, clearing its overrides if it differs from the selected one, and seed a
-    /// chat without turns with its greetings.
+    /// Select a character, clearing its overrides if it changes; seeds a turnless chat's greetings.
     pub character: Option<String>,
-    /// Persona fields whose overrides to remove.
     pub persona_resets: Vec<String>,
-    /// Character fields whose overrides to remove.
     pub character_resets: Vec<String>,
-    /// Persona fields to override.
     pub persona_overrides: Overrides,
-    /// Character fields to override.
     pub character_overrides: Overrides,
 }
 
-/// What a log entry shows in place of an API key.
 const REDACTED: &str = "[redacted]";
 
 impl SettingsPatch {
@@ -150,8 +136,7 @@ fn current<'a, T: Item>(
         })
 }
 
-/// Whether `text` is empty once spaces, tabs, line feeds, carriage returns, and form feeds are
-/// trimmed from both ends.
+/// Blank once spaces, tabs, line feeds, carriage returns, and form feeds are trimmed.
 fn is_blank(text: &str) -> bool {
     text.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
         .is_empty()
@@ -178,7 +163,6 @@ fn collect_stop_value(strings: &mut Vec<String>, value: &Value) {
 }
 
 impl State {
-    /// The name of the item of `kind` selected, if any.
     pub fn selection(&self, kind: Kind) -> Option<&str> {
         match kind {
             Kind::Connection => self.connection.preset.as_deref(),
@@ -192,8 +176,7 @@ impl State {
         }
     }
 
-    /// Select the item of `kind` named `name`; none selects a persona's or character's shipped
-    /// default, as a persona or character is always selected.
+    /// None selects a persona's or character's shipped default, as one is always selected.
     fn select(&mut self, kind: Kind, name: Option<String>) {
         let participant = |name: Option<String>| {
             name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned())
@@ -235,9 +218,7 @@ impl State {
         }
     }
 
-    /// Refuse, with its path under `root`, a selection naming no item of its kind or an override
-    /// the item's field refuses, as a load refuses a config value; keep each override in the
-    /// form a field decodes it to.
+    /// Refuse, pathed under `root`, a dangling selection or refused override; keeps them decoded.
     pub(crate) fn validate(&mut self, config: &Config, root: &str) -> config::Result<()> {
         for kind in KINDS {
             let path = format!("{root}.{}", selection_path(kind));
@@ -266,8 +247,7 @@ impl State {
         Ok(())
     }
 
-    /// Point the selection of `kind` naming `name` at `new_name` instead. Returns whether it
-    /// changed.
+    /// Point the selection of `kind` naming `name` at `new_name`; returns whether it changed.
     pub(crate) fn rename_selection(&mut self, kind: Kind, name: &str, new_name: &str) -> bool {
         let renamed = name != new_name && self.selection(kind) == Some(name);
         if renamed {
@@ -308,16 +288,14 @@ impl State {
         Option::<ProviderKey>::decode(&self.provider_value(config)).flatten()
     }
 
-    /// The connection's protocol: the one it names if its provider speaks it, else the
-    /// provider's first; none without a provider.
+    /// The protocol it names if the provider speaks it, else the provider's first.
     pub fn protocol(&self, config: &Config) -> Option<Protocol> {
         let provider = config.provider(self.provider(config)?);
         let value = self.value(config, Kind::Connection, "protocol").ok()?;
         provider.protocol(Option::<Protocol>::decode(&value).flatten())
     }
 
-    /// The value of `key` in the selected item of `kind`, or its default. A connection field
-    /// that is null takes the provider's value for it.
+    /// The selected item's `key`, or its default; a null connection field takes the provider's.
     fn base_value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {
         let mut fields = config.current_fields(kind, self.selection(kind))?;
         let value = fields.remove(key).ok_or_else(|| unknown_key(kind, key))?;
@@ -330,8 +308,7 @@ impl State {
         Ok(value)
     }
 
-    /// The field `key` of `kind`: the override, else the base value, and the base value. A
-    /// connection field the preset leaves null takes the provider's value.
+    /// The override else base, and the base; a connection field left null takes the provider's.
     pub fn setting(&self, config: &Config, kind: Kind, key: &str) -> Result<Setting> {
         let base = self.base_value(config, kind, key)?;
         let value = self
@@ -342,13 +319,11 @@ impl State {
         Ok(Setting { value, base })
     }
 
-    /// The value of `key` the chat reads for `kind`: its override, else the base value.
     fn value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {
         Ok(self.setting(config, kind, key)?.value)
     }
 
-    /// Override `key` of `kind` with `value`, decoded and validated; a value equal to the base
-    /// value removes the override instead. Returns the decoded value.
+    /// A value equal to the base value removes the override instead; returns the decoded value.
     fn set_value(
         &mut self,
         config: &Config,
@@ -368,7 +343,6 @@ impl State {
         Ok(decoded)
     }
 
-    /// Remove the override of `key` of `kind`.
     fn reset_value(&mut self, config: &Config, kind: Kind, key: &str) -> Result<()> {
         self.overrides_mut(kind)?;
         config.check_field(kind, key, &overrides_path(kind))?;
@@ -396,8 +370,7 @@ impl State {
         }
     }
 
-    /// With a provider, override the protocol with the one the connection derives, so that it
-    /// names one the provider speaks. A provider value naming no provider is an error.
+    /// Override the protocol with one the provider speaks; a provider naming no provider errs.
     pub(super) fn refresh_connection(&mut self, config: &Config) -> Result<()> {
         let provider =
             Option::<ProviderKey>::decode(&self.provider_value(config)).ok_or_else(|| {
@@ -444,7 +417,6 @@ impl State {
         Ok(())
     }
 
-    /// Check that each of `keys` is a sampler of `protocol`.
     fn check_sampler_keys<'a>(
         config: &Config,
         protocol: Protocol,
@@ -457,8 +429,7 @@ impl State {
         }
     }
 
-    /// Override the sampler `key` of `protocol` with `value`, as [`State::set_value`] does; a
-    /// value its spec field refuses is an error saying why in the field's label's terms.
+    /// As [`State::set_value`]; a refused value errors in the field's label's terms.
     fn set_sampler_value(
         &mut self,
         config: &Config,
@@ -550,8 +521,7 @@ impl State {
         Ok(())
     }
 
-    /// Select the persona or character named `name`, which must exist, clearing the overrides
-    /// if it is not the one selected.
+    /// Select an existing persona or character, clearing the overrides if it changes.
     fn select_participant(&mut self, config: &Config, kind: Kind, name: &str) -> Result<()> {
         let changed = self.selection(kind) != Some(name);
         self.select_existing(config, kind, Some(name.to_owned()))?;
@@ -569,9 +539,7 @@ impl State {
         self.set_values(config, Kind::Character, &patch.character_overrides)
     }
 
-    /// The URL of `endpoint` of `provider`: its scheme, address, and port, with each of the
-    /// address and port the connection's value when it is in the provider's connection fields,
-    /// else the provider's.
+    /// Address and port come from the connection when among the provider's connection fields.
     fn connection_url(
         &self,
         config: &Config,
@@ -619,8 +587,7 @@ impl State {
         self.current(&config.characters, Kind::Character)
     }
 
-    /// Apply `patch`, and its global banned tokens to `config`: all [`Chat::update_settings`]
-    /// does but seed greetings and mark a chat modified.
+    /// All [`Chat::update_settings`] does but seed greetings and mark a chat modified.
     pub(crate) fn update_settings(
         &mut self,
         config: &mut Config,
@@ -665,9 +632,7 @@ impl State {
         Ok(())
     }
 
-    /// Add an item of `kind` named `name`: the selected item, or the kind's default, with the
-    /// overrides of `kind` written into it. Select it and clear the overrides. Returns the name,
-    /// trimmed.
+    /// Add the selected item (or default) plus the overrides as `name`, select it, clear overrides.
     pub(crate) fn save_preset_as(
         &mut self,
         config: &mut Config,
@@ -684,16 +649,12 @@ impl State {
 }
 
 impl Chat {
-    /// The field `key` of the item of `kind` the chat selects, or of the kind's default when it
-    /// selects none: the value the chat reads, its override shadowing the item's, and the item's.
-    /// A connection field the preset leaves null takes the provider's value.
+    /// Of the selected item or the kind's default; a null connection field takes the provider's.
     pub fn setting(&self, config: &Config, kind: Kind, key: &str) -> Result<Setting> {
         self.state.setting(config, kind, key)
     }
 
-    /// Override the field `key` of `kind` with `value`, decoded and validated as the config
-    /// validates it; a value equal to the item's removes the override instead. Returns the
-    /// decoded value.
+    /// Validated as the config does; a value equal to the item's removes the override instead.
     pub fn set_setting(
         &mut self,
         config: &Config,
@@ -704,7 +665,6 @@ impl Chat {
         self.state.set_value(config, kind, key, value)
     }
 
-    /// Remove the override of the field `key` of `kind`.
     pub fn reset_setting(&mut self, config: &Config, kind: Kind, key: &str) -> Result<()> {
         self.state.reset_value(config, kind, key)
     }
@@ -714,14 +674,12 @@ impl Chat {
         self.state.provider(config)
     }
 
-    /// The connection's protocol: the one it names if its provider speaks it, else the
-    /// provider's first; none without a provider.
+    /// The protocol it names if the provider speaks it, else the provider's first.
     pub fn protocol(&self, config: &Config) -> Option<Protocol> {
         self.state.protocol(config)
     }
 
-    /// The URL of the connection's provider endpoint with `intent`, or none when the provider
-    /// has no such endpoint.
+    /// None when the provider has no endpoint with `intent`.
     pub fn endpoint_url(&self, config: &Config, intent: EndpointIntent) -> Result<Option<String>> {
         let provider = config.provider(self.provider(config).ok_or(Error::NoProvider)?);
         provider
@@ -750,11 +708,7 @@ impl Chat {
         self.state.character(config)
     }
 
-    /// The text-completions stop sequences: the `stop` sampler's strings; the instruct
-    /// template's stop sequence and, when it uses its sequences as stop strings, each line of its
-    /// user, assistant, turn-end assistant, and system prefixes; then, as the context template
-    /// sets, the persona's name after a newline and a colon, and its chat start and example
-    /// separator after a newline. Blank strings and repeats are skipped.
+    /// The `stop` strings, instruct stops and prefix lines, then context-template ones; deduped.
     pub fn text_completions_stop_sequences(&self, config: &Config) -> Result<Vec<String>> {
         let state = &self.state;
         let mut strings = Vec::new();
@@ -796,17 +750,13 @@ impl Chat {
         Ok(strings)
     }
 
-    /// Whether the chat's only turn holds greetings alone: every alternate a human message with
-    /// the assistant role, which only a greeting is.
+    /// Every alternate a human message with the assistant role, which only a greeting is.
     fn holds_only_greetings(&self) -> bool {
         let greeting = |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
         matches!(self.turns.as_slice(), [turn] if turn.alternates.iter().all(greeting))
     }
 
-    /// Apply `patch` to the chat, and its global banned tokens to `config`, then mark the chat
-    /// modified. A patch picking another character than the one selected takes out a greetings
-    /// turn that is the chat's only turn, and a chat left without turns is seeded with the
-    /// selected character's greetings. The patch is logged at `debug`, without an API key it sets.
+    /// Changing character drops a lone greetings turn and reseeds; logged without the API key.
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
         debug!(
             "Patching the settings of chat {}: {:?}",
@@ -827,12 +777,7 @@ impl Chat {
         Ok(())
     }
 
-    /// Seed a chat without turns on any branch with the selected character's non-blank
-    /// greetings: one turn, the first and the leaf, holding each, in order, as an alternate, the
-    /// first active. Each is a human message with the `assistant` role stamped with the
-    /// character's name, its content with `{{user}}` replaced by the persona's name, then
-    /// `{{char}}` by the character's, then formatted as the context template sets. The items' own
-    /// values are read, not the chat's overrides.
+    /// One turn of the character's greetings as alternates; reads items' values, not overrides.
     pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
         if !self.turns.is_empty() {
             return Ok(());
@@ -865,17 +810,14 @@ impl Chat {
         Ok(())
     }
 
-    /// Write the overrides of `kind` into the selected item and clear them, then mark the chat
-    /// modified.
+    /// Write the overrides into the selected item, clear them, and mark the chat modified.
     pub fn save_preset(&mut self, config: &mut Config, kind: Kind) -> Result<()> {
         self.state.save_preset(config, kind)?;
         self.mark_modified();
         Ok(())
     }
 
-    /// Add an item of `kind` named `name`: the selected item, or the kind's default, with the
-    /// overrides of `kind` written into it. Select it, clear the overrides, and mark the chat
-    /// modified. Returns the name, trimmed.
+    /// Add the selected item plus the overrides as `name`, select it, and mark the chat modified.
     pub fn save_preset_as(
         &mut self,
         config: &mut Config,
