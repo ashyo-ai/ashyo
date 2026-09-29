@@ -1,3 +1,4 @@
+//! The library in the [`super::board`] box: kinds as categories, items saved as edited.
 
 use ashyo::config::Kind;
 use ashyo::runtime::Runtime;
@@ -17,20 +18,17 @@ pub const EMPTY: &str = "This collection is empty.";
 
 pub const NEW_ITEM: &str = "New item";
 
-/// The library: each kind's items, the one shown, and its rows.
 pub struct Library {
     pub kinds: Vec<LibraryKind>,
-    /// Each kind's items by name, in the config's order.
+    /// In the config's order.
     pub names: Vec<Vec<String>>,
+    /// The first when none or gone.
     pub shown: Vec<Option<String>>,
-    /// The rows of each kind's item shown.
     items: Vec<Vec<Row>>,
 }
 
 impl Board<Library> {
-    /// The library as the box opens on it: the connection presets highlighted, their first
-    /// item shown. A failure to read an item leaves its rows empty, and is reported by the
-    /// refresh that follows the box opening.
+    /// Opens on the connection presets; a failed item read is reported by the refresh that follows.
     pub fn library(runtime: &Runtime) -> Self {
         let kinds = library_kinds();
         let count = kinds.len();
@@ -50,8 +48,7 @@ impl Board<Library> {
         loaded
     }
 
-    /// Show the item of `kind` named `name` once the items are re-read, the highlight on the
-    /// row naming it.
+    /// Applied once the items are re-read, the highlight on the row naming it.
     pub fn show(&mut self, kind: Kind, name: String) {
         if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
             self.content.shown[index] = Some(name);
@@ -61,8 +58,7 @@ impl Board<Library> {
 }
 
 impl Library {
-    /// Re-read every kind's items and the rows of the one each shows, the first failure to
-    /// read one returned.
+    /// Returns the first failure to read one.
     fn load(&mut self, runtime: &Runtime) -> Result<(), String> {
         let config = runtime.config();
         let mut failure = None;
@@ -87,7 +83,6 @@ impl Library {
         failure.map_or(Ok(()), Err)
     }
 
-    /// The singular of `kind`'s items.
     fn singular(&self, kind: Kind) -> &'static str {
         (self.kinds.iter())
             .find(|k| k.key == kind)
@@ -95,7 +90,7 @@ impl Library {
     }
 }
 
-/// The item `row` shows, when it is the row naming the item of its kind: its kind and name.
+/// Only for the row naming the item of its kind.
 fn naming(row: &Row) -> Option<(Kind, String)> {
     let field = row.field.as_ref()?;
     match (&field.target, &field.value) {
@@ -147,6 +142,7 @@ impl Content for Library {
         None
     }
 
+    /// The toolbar: New, Import card on characters, Rename, Delete; New on an empty kind.
     fn actions(&self, row: &Row) -> Vec<Act> {
         match (row.kind, &row.field) {
             (Some(kind), Some(_)) => {
@@ -163,6 +159,7 @@ impl Content for Library {
         }
     }
 
+    /// New and Rename ask for the name; Delete asks first.
     fn run(&self, row: &Row, act: Act) -> Option<Run> {
         let name = |ask, text| Some(Run::Ask(Mode::Name { ask, text }));
         match act {
@@ -194,7 +191,6 @@ impl Content for Library {
     }
 }
 
-/// The rows of `item`, the item of `kind` named `name`.
 fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
     let target = |key: &str| Target::Item(kind, name.to_owned(), key.to_owned());
     let mut rows = Vec::new();

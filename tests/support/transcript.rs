@@ -1,3 +1,4 @@
+//! The standard conversations are the ones the prompt goldens render.
 
 #![allow(dead_code)]
 
@@ -6,14 +7,12 @@ use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Turn};
 pub const SYSTEM_PROMPT: &str =
     "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
 
-/// A model message of `chat` holding `content`.
 pub fn model_message(chat: &Chat, content: &str) -> ModelMessage {
     let mut message = ModelMessage::new(chat);
     message.content = content.to_owned();
     message
 }
 
-/// Add a turn of the one message `message` makes for the chat; the message's id.
 pub fn add_turn(chat: &mut Chat, message: impl FnOnce(&Chat) -> Message) -> String {
     let message = message(chat);
     let id = message.id().to_owned();
@@ -33,7 +32,6 @@ pub fn add_model_turn(chat: &mut Chat, content: &str) -> String {
     add_turn(chat, |chat| Message::Model(model_message(chat, content)))
 }
 
-/// The id of the chat's last turn.
 pub fn tail_turn_id(chat: &Chat) -> String {
     chat.turns.last().unwrap().id.clone()
 }

@@ -1,4 +1,6 @@
+//! The slash commands, one table the dock, help, and send share.
 
+/// What a command's argument is; a set's values are offered once the name and a space are typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     None,
@@ -6,9 +8,7 @@ pub enum Kind {
     Values(&'static [&'static str]),
 }
 
-/// A command: the word typed, leading slash included; the hint for what follows it, none for a
-/// command taking nothing; what that is; and what it does, capitalized because it stands beside
-/// the name.
+/// The name includes the leading slash; the description is capitalized, standing beside the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command {
     pub name: &'static str,
@@ -18,7 +18,6 @@ pub struct Command {
 }
 
 impl Command {
-    /// The command `name` taking nothing, doing what `description` says.
     const fn bare(name: &'static str, description: &'static str) -> Command {
         Command {
             name,
@@ -47,7 +46,7 @@ pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
 pub const QUIT: &str = "/quit";
 
-/// The one value `/chat` takes: a temporary chat in place of the picker.
+/// A temporary chat in place of the picker.
 pub const TEMP: &str = "temp";
 
 /// In the order they are listed.
@@ -81,10 +80,10 @@ pub const COMMANDS: &[Command] = &[
     Command::bare(QUIT, "Exit the application"),
 ];
 
-/// What `/inspector` reads with the prompt inspector off, and on.
 const INSPECTOR_OFF: &str = "Inspector: off";
 const INSPECTOR_ON: &str = "Inspector: on";
 
+/// State-carrying commands read their state.
 pub fn description(command: &Command, inspector: bool) -> &'static str {
     if command.name == INSPECTOR && inspector {
         INSPECTOR_ON
@@ -93,12 +92,11 @@ pub fn description(command: &Command, inspector: bool) -> &'static str {
     }
 }
 
-/// The command of `commands` named `name`.
 pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {
     commands.iter().find(|command| command.name == name)
 }
 
-/// The word typed and the hint for what follows, as the key help lists a command.
+/// As the key help lists a command.
 pub fn label(command: &Command) -> String {
     match command.argument {
         Some(argument) => format!("{} {argument}", command.name),
@@ -106,9 +104,7 @@ pub fn label(command: &Command) -> String {
     }
 }
 
-/// What the composer draws after its cursor while it holds `text` with the cursor at its end: a
-/// command of `commands` taking an argument, named, and one space, gives its argument's hint,
-/// the brackets that mark it optional dropped.
+/// For a named argument-taking command and one space at the cursor; optional brackets dropped.
 pub fn argument_hint(commands: &[Command], text: &str) -> Option<String> {
     if text.contains('\n') {
         return None;

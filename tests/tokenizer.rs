@@ -18,15 +18,12 @@ mod scratch;
 
 use estimate::vocabularies;
 
-/// A fresh, empty directory under a scratch root.
 fn scratch(name: &str) -> PathBuf {
     let dir = scratch::dir(name);
     fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-/// A fresh directory standing in for the shipped vocabularies, holding a copy of each shipped
-/// vocabulary in `names`.
 fn staged(test: &str, names: &[&str]) -> PathBuf {
     let dir = scratch(test);
     for name in names {
@@ -423,8 +420,7 @@ fn every_shipped_vocabulary_loads() {
     }
 }
 
-/// The texts each shipped vocabulary's golden encodes, one line each, before the added-token
-/// case.
+/// One line per text, before the added-token case.
 const GOLDEN_CORPUS: &[&str] = &[
     "",
     " ",

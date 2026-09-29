@@ -1,3 +1,4 @@
+//! The screen; below 24 by 12, the resize notice.
 
 use ashyo::config::ColorScheme;
 use ratatui::Frame;
@@ -17,7 +18,6 @@ use super::theme::{self, P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
 use super::{keyshelp, status};
 
-/// The smallest terminal the frame is drawn on.
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
 
@@ -27,39 +27,32 @@ const MIN_TRANSCRIPT_ROWS: i32 = 5;
 const PROMPT_CAP: f64 = 0.40;
 /// The rows the composer's text takes at most before it scrolls.
 const COMPOSER_MAX_ROWS: i32 = 5;
-/// The composer's two rules.
 const COMPOSER_CHROME: i32 = 2;
 /// The columns left of the composer's text: the `❯` on its first row, blanks after.
 const COMPOSER_GUTTER: u16 = 2;
 /// The columns left of the transcript's text: its mark, and a blank.
 const TRANSCRIPT_GUTTER: u16 = 2;
 
-/// What the quit prompt asks, and its keys.
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
 const QUIT_KEYS: &str = "  y: quit   n / esc: keep working";
 
 /// The spinner the activity row turns, a frame every 120 milliseconds.
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-/// The rows each part of the frame takes, top to bottom.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Layout {
     pub transcript: u16,
     /// The activity row and the blank over it, while a generation runs.
     pub activity: u16,
-    /// The docked prompt: its rule, its content, and its keys.
+    /// Its rule, its content, and its keys.
     pub prompt: u16,
     pub prompt_content: u16,
-    /// The composer's text rows, between its rules.
     pub body: u16,
     pub dock: u16,
 }
 
 impl Layout {
-    /// Lay out a terminal of `height` rows: the status row, the activity row's two while
-    /// `active`, a docked prompt of `prompt` chrome and content rows capped at 40% and never
-    /// taking the transcript's five, the composer's `text` rows up to five, and the dock's `rows`
-    /// up to its limit in what is left.
+    /// The prompt is capped at 40% and never takes the transcript's five rows; the composer's five.
     pub fn new(
         height: u16,
         active: bool,
@@ -116,10 +109,7 @@ impl Layout {
     }
 }
 
-/// The box a surface is drawn in: three quarters of the screen, centered, never smaller than a
-/// title and a row need nor larger than the screen. Returns its border's rectangle, one column
-/// in from each side, and within it, one column of padding in, its title row and its window,
-/// under the title and a blank row.
+/// Three quarters of the screen, centered; returns the border, the title row, and the window.
 pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let (w, h) = (screen.width, screen.height);
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
@@ -145,14 +135,12 @@ pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     (border, title, window)
 }
 
-/// `line` put at `x`, `y`, cut to `columns`.
 fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
     buffer.set_line(x, y, line, columns);
 }
 
 impl App {
-    /// The scheme the screen is drawn in: the one the color scheme list highlights while it is
-    /// up, else the preferences'.
+    /// The one the color scheme list highlights while it is up, else the preferences'.
     pub fn scheme(&self) -> ColorScheme {
         let previewed = match self.boxes.last() {
             Some(Surface::Settings(settings)) => settings.previewed_scheme(),
@@ -166,15 +154,12 @@ impl App {
         self.size.0 < MIN_WIDTH || self.size.1 < MIN_HEIGHT
     }
 
-    /// The columns the transcript's and the composer's text take: the width less the scrollbar,
-    /// the blank before it, and the gutter.
+    /// The width less the scrollbar, the blank before it, and the gutter.
     pub fn text_width(&self) -> usize {
         usize::from(self.size.0.saturating_sub(2 + COMPOSER_GUTTER))
     }
 
-    /// The docked prompt's content, wrapped to its width: the quit prompt's question over
-    /// whatever else is docked, the deletion's question, and nothing for the actions, which are
-    /// all rows.
+    /// The quit question over whatever else is docked, the deletion's question; none for actions.
     pub fn prompt_lines(&self) -> Vec<String> {
         let question = match &self.docked {
             _ if self.quit_prompt.is_some() => QUIT_QUESTION,
@@ -216,7 +201,6 @@ impl App {
         }
     }
 
-    /// The layout of the frame as it stands, the dock given `dock` rows.
     fn layout_with(&self, dock: usize) -> Layout {
         let prompt = self.docked_prompt().then(|| {
             let chrome = 1 + self.prompt_footer().len() as u16;
@@ -254,8 +238,7 @@ impl App {
         }
     }
 
-    /// Draw the frame on `frame`, laid out for its size, in the scheme shown, every cell
-    /// painted in its base first.
+    /// Every cell is painted in the scheme's base first.
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         theme::show(self.scheme());
@@ -316,7 +299,6 @@ impl App {
         frame.render_widget(Paragraph::new(lines), rect);
     }
 
-    /// The shown chat's transcript; nothing while no chat is shown.
     fn render_transcript(&mut self, frame: &mut Frame) {
         let (w, _) = self.size;
         let visible = usize::from(self.layout.transcript);
@@ -414,6 +396,7 @@ impl App {
         if b < a { (b, a) } else { (a, b) }
     }
 
+    /// The activity row, under a blank: the spinner, what the generation does, and how long.
     fn render_activity(&self, frame: &mut Frame) {
         let Some(live) = self.live() else {
             return;
@@ -435,14 +418,12 @@ impl App {
         put(frame.buffer_mut(), 0, y, &line, self.size.0);
     }
 
-    /// A rule the width of the screen at row `y`.
     fn rule(&self, buffer: &mut Buffer, y: u16) {
         let rule = Line::styled("─".repeat(self.size.0.into()), fg(P.border));
         put(buffer, 0, y, &rule, self.size.0);
     }
 
-    /// The docked prompt: a bare rule, the question in its window, and its keys; or the rule and
-    /// the actions, one a row, the highlighted one behind the `❯` on the band.
+    /// A bare rule, the question, and its keys; or the rule and the actions behind the `❯` band.
     fn render_prompt(&mut self, frame: &mut Frame) {
         if !self.docked_prompt() {
             return;
@@ -469,8 +450,7 @@ impl App {
         }
     }
 
-    /// The composer: its text between two rules behind the `❯` gutter, the argument hint after
-    /// the cursor, and its bar once the text is taller than its window.
+    /// Text between rules behind the `❯` gutter, the argument hint, and a bar once it overflows.
     fn render_composer(&mut self, frame: &mut Frame) {
         let (w, _) = self.size;
         let top = self.layout.composer_top();
@@ -529,10 +509,7 @@ impl App {
         scrollbar(buffer, window, self.composer_offset, rows.len());
     }
 
-    /// The dock under the composer: each row's label, its description beside it, muted but on
-    /// the highlighted row, and its tail right-aligned at the end in a column as wide as the
-    /// widest, muted on every row; the highlighted row behind the `❯` on the band. A model
-    /// picker listing nothing says so, muted, and one still loading says that.
+    /// Label, description muted but on the highlighted row, tail right-aligned in a shared column.
     fn render_dock(&self, frame: &mut Frame) {
         let Some(dock) = &self.dock else {
             return;
@@ -590,7 +567,6 @@ impl App {
         );
     }
 
-    /// The top box: its rounded border, its bold title, and the surface in its window.
     fn render_box(&mut self, frame: &mut Frame) {
         let screen = frame.area();
         let (border, title, window) = box_areas(screen);

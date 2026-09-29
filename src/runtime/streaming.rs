@@ -1,3 +1,4 @@
+//! A send, swipe, or continue is built off the lock.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -21,93 +22,72 @@ use super::generation::GenerationState;
 use super::provider::stored_count;
 use super::{Adapter, Answer, Error, Result, Runtime, Shared, view_turn};
 
-/// What a frontend follows a generation by: the turns it touches and the text it adds, so a
-/// frontend that read the chat once patches it from these and never reads it again; and what
-/// answers the provider requests the runtime ran off their caller's thread. Each is
-/// sent once the chat has been updated under the runtime's lock. A send goes `Append`, `Update`
-/// once its message is counted, `Start`, an `Update` per earlier turn recounted while its prompt
-/// was estimated, the deltas, and the outcome; a swipe and a continue from `Start`. In JSON,
-/// `event` names the variant beside its fields, a turn's fields among them, and a failure's
-/// error is its `message`.
+/// Sent after the chat is updated under the lock, so a frontend patches its copy and never rereads.
 #[derive(Debug, Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum StreamEvent {
-    /// The turn the generation begins: for a sent reply its new turn, not yet in the chat, at
-    /// the index it takes when kept; for a swipe the swiped turn with the new alternate active,
-    /// a preview the chat holds only once it finishes; for a continue the continued turn, its
-    /// message trimmed.
+    /// A sent reply's turn is not yet in the chat; a swipe's is a preview until it finishes.
     Start {
         chat_id: String,
         #[serde(flatten)]
         turn: TurnView,
     },
-    /// The turn a send registered, holding the sent message.
     Append {
         chat_id: String,
         #[serde(flatten)]
         turn: TurnView,
     },
-    /// A turn whose message's content count was stamped: the sent turn once counted, and each
-    /// earlier turn recounted while the prompt was estimated.
+    /// The sent turn once counted, and each earlier turn recounted while the prompt was estimated.
     Update {
         chat_id: String,
         #[serde(flatten)]
         turn: TurnView,
     },
-    /// Text the generation added to its message. A sent reply or a swipe joins its chat only
-    /// once it finishes; a continued message holds the text in its chat already, as the shown
-    /// message does once the delta is appended to it.
+    /// A sent reply or swipe joins its chat only once finished; a continue's text is in it already.
     Delta {
         chat_id: String,
-        /// The turn the message goes to: its own new turn for a sent reply.
+        /// A sent reply's own new turn.
         turn_id: String,
         content: String,
         reasoning: String,
-        /// The message's seconds spent on content so far.
         content_duration: f64,
-        /// The message's seconds spent on reasoning so far.
         reasoning_duration: f64,
         reply_received_time: Option<Timestamp>,
     },
-    /// The message was kept in the turn, as it now stands.
     Finished {
         chat_id: String,
         #[serde(flatten)]
         turn: TurnView,
     },
-    /// The generation was stopped and what it had generated was kept in the turn, as it now
-    /// stands, its finish reason `stop`.
+    /// Its finish reason is `stop`.
     Stopped {
         chat_id: String,
         #[serde(flatten)]
         turn: TurnView,
     },
-    /// Nothing was generated, so nothing was kept: the swiped or continued turn as it stands,
-    /// none for a sent reply, whose turn never joined the chat.
+    /// No turn for a sent reply, whose turn never joined the chat.
     Discarded {
         chat_id: String,
         #[serde(flatten)]
         turn: Option<TurnView>,
     },
-    /// The generation failed, keeping nothing.
     Failed {
         chat_id: String,
         #[serde(rename = "message", serialize_with = "error_message")]
         error: Error,
     },
-    /// The provider request [`Runtime::start_request`] numbered `request` answered.
-    Answered { request: u64, answer: Answer },
-    /// The provider request [`Runtime::start_request`] numbered `request` failed.
+    Answered {
+        request: u64,
+        answer: Answer,
+    },
     Refused {
         request: u64,
         #[serde(rename = "message", serialize_with = "error_message")]
         error: Error,
     },
-    /// What the connection of the open chat with `chat_id` reports was refreshed, as
-    /// [`Runtime::start_connection_metadata_refresh`] refreshes it, for the opening it was
-    /// started for.
-    Refreshed { chat_id: String },
-    /// Refreshing what the connection of the open chat with `chat_id` reports failed.
+    Refreshed {
+        chat_id: String,
+    },
     RefreshFailed {
         chat_id: String,
         #[serde(rename = "message", serialize_with = "error_message")]
@@ -115,12 +95,10 @@ pub enum StreamEvent {
     },
 }
 
-/// A failure's error as the message a frontend shows: `Error: ` and the error.
 fn error_message<S: Serializer>(error: &Error, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_str(&format_args!("Error: {error}"))
 }
 
-/// A turn event, sent with the turn it names.
 #[derive(Debug, Clone, Copy)]
 enum TurnEvent {
     Start,
@@ -129,7 +107,6 @@ enum TurnEvent {
 }
 
 impl Shared {
-    /// Send `turn` of the chat with `chat_id` as the turn event `kind`.
     fn publish_turn(&self, kind: TurnEvent, chat_id: &str, turn: TurnView) {
         trace!("Turn event {kind:?} in chat {chat_id}: turn {}", turn.id);
         let chat_id = chat_id.to_owned();
@@ -140,8 +117,7 @@ impl Shared {
         });
     }
 
-    /// Send each turn of the open chat's path holding a message whose id is in `stamped` as
-    /// updated, in the path's order, all but the turn with `except`.
+    /// All but the turn with `except`, in the path's order.
     fn publish_restamped(&mut self, chat_id: &str, except: &str, stamped: &HashSet<String>) {
         let Some(chat) = self.open_chat(chat_id) else {
             return;
@@ -159,8 +135,6 @@ impl Shared {
     }
 }
 
-/// The turn a generation of `message` into `target` begins in `chat`, as its start event shows
-/// it.
 fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<TurnView> {
     let generated = Message::Model(message.clone());
     let (mut turn, index) = match target {
@@ -180,32 +154,23 @@ fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<Tu
     Ok(TurnView::new(&turn, index))
 }
 
-/// What a generation does.
 #[derive(Debug)]
 enum Intent {
-    /// Reply after the message with this id, sent with it, or after the transcript as it is.
     Send { sent: Option<String> },
-    /// Generate another alternate of the turn of the message with this id.
     Swipe { message_id: String },
-    /// Continue the model message with this id.
     Continue { message_id: String },
 }
 
-/// A generation its chat accepted, which [`Runtime::stream`] runs.
 #[derive(Debug)]
 pub struct Generation {
     chat_id: String,
     intent: Intent,
 }
 
-/// Where a generation's message goes once it finishes.
 enum Target {
-    /// Into a new turn, hanging from the leaf the request was built at, which it names as its
-    /// parent.
+    /// Hangs from the leaf the request was built at, which it names as its parent.
     New(Turn),
-    /// Into the turn with this id, as its new active alternate.
     Swipe(String),
-    /// Back into the turn with this id, in place.
     Continue(String),
 }
 
@@ -218,27 +183,22 @@ impl Target {
     }
 }
 
-/// A generation's request, built and marked streaming.
 struct Prepared<'a> {
-    /// An adapter for the chat as the request was built from it.
     adapter: Adapter<'a>,
     request: Arc<Request>,
     snapshot: Snapshot,
     state: GenerationState,
 }
 
-/// The message with `id` in `chat`, reached without marking anything modified.
 impl Runtime {
-    /// A receiver of every generation's [`StreamEvent`]s from now on. Handing out another
-    /// disconnects this one.
+    /// Handing out another disconnects this one.
     pub fn stream_events(&self) -> Receiver<StreamEvent> {
         let (sender, receiver) = mpsc::channel();
         self.lock().stream_events = Some(sender);
         receiver
     }
 
-    /// The open chat with `chat_id`, which must accept a generation: none may be streaming into
-    /// it, and its connection needs a provider.
+    /// None may be streaming into it, and its connection needs a provider.
     pub(super) fn streamable_chat<'a>(
         shared: &'a mut Shared,
         chat_id: &str,
@@ -256,10 +216,7 @@ impl Runtime {
         Ok(chat)
     }
 
-    /// Accept a reply to `content` in the open chat with `chat_id`: `content` is formatted as
-    /// the chat's context template sets and, unless that leaves it empty, registered as a new
-    /// user turn at once, which is sent as appended; with nothing to send, the reply follows the
-    /// transcript as it is.
+    /// Empty `content` after formatting registers no turn; the reply follows the transcript as is.
     pub fn prepare_chat_send(&self, chat_id: &str, content: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let config = shared.config.clone();
@@ -285,8 +242,6 @@ impl Runtime {
         })
     }
 
-    /// The active message of the turn with `turn_id` in the open chat with `chat_id`, which
-    /// must accept a generation.
     pub(super) fn active_message<'a>(
         shared: &'a mut Shared,
         chat_id: &str,
@@ -299,9 +254,7 @@ impl Runtime {
         Ok((chat, turn, message))
     }
 
-    /// Accept another alternate of the turn with `turn_id` in the open chat with `chat_id`,
-    /// generated in place of its active message. Only the tail turn's active message is swiped
-    /// once the generation runs; another finishes at once.
+    /// Only the tail turn's active message is swiped once run; any other finishes at once.
     pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let (_, _, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
@@ -313,8 +266,6 @@ impl Runtime {
         })
     }
 
-    /// Accept continuing the active message of the turn with `turn_id` in the open chat with
-    /// `chat_id`, as [`Chat::check_continuable`] allows.
     pub fn prepare_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let config = shared.config.clone();
@@ -328,8 +279,6 @@ impl Runtime {
         })
     }
 
-    /// Run `generation` on this thread through the connection of its chat, as
-    /// [`Adapter::stream`] does.
     pub fn stream(&self, generation: Generation) {
         match self.adapter(&generation.chat_id) {
             Ok(adapter) => adapter.stream(generation),
@@ -337,16 +286,12 @@ impl Runtime {
         }
     }
 
-    /// Log the failure of the generation in the chat with `chat_id`, reported on the caller's
-    /// behalf, and send its event.
     fn publish_failure(&self, chat_id: String, error: Error) {
         error!("Generation in chat {chat_id} failed: {}", Chain(&error));
         self.lock().publish(StreamEvent::Failed { chat_id, error });
     }
 
-    /// Stop the generation streaming into the open chat with `chat_id`: cancel its request,
-    /// ending the stream within 100 ms with what it generated so far, and ask the provider to
-    /// abort on a worker thread, returning without waiting for it. Fails when none is streaming.
+    /// The stream ends within 100 ms; the provider abort runs on a worker thread without waiting.
     pub fn stop_streaming(&self, chat_id: &str) -> Result<()> {
         {
             let mut shared = self.lock();
@@ -362,8 +307,7 @@ impl Runtime {
         Ok(())
     }
 
-    /// Apply the text a generation added to `message`, and send its delta event: a continued
-    /// message's text goes into its chat first.
+    /// A continued message's text goes into its chat first.
     fn publish_delta(
         &self,
         chat_id: &str,
@@ -389,10 +333,7 @@ impl Runtime {
         });
     }
 
-    /// Keep the finished `message` in its chat as `target` says, then record the prompt it was
-    /// generated from, and hold it in the chat's memory for the session; a failure to record is
-    /// logged and kept nothing from failing. Returns the generation's outcome with the turn as it
-    /// then stands: stopped or finished, or discarded when `message` holds no text.
+    /// A failure to record is logged and fails nothing; empty `message` is discarded.
     fn keep_message(
         &self,
         shared: &mut Shared,
@@ -447,16 +388,7 @@ impl Runtime {
 }
 
 impl<'a> Adapter<'a> {
-    /// Run `generation` on this thread, reaching the backend through this adapter's config, and
-    /// send its events. A sent message is counted first. The request is built off the lock
-    /// from the chat as it is then: its context size fetched when it has none, and the names of
-    /// the providers it routes to when it lists some and none are known. Deltas stream into a
-    /// new message, or into the continued one, the reasoning split from the content and both
-    /// timed. A refusal the provider may recover from with a smaller prompt, unless stopped, is
-    /// retried once, planned again within one margin less. The message is then settled: its
-    /// usage, its content formatted as model output, counted and hashed, its reasoning hashed
-    /// when counted, then kept and its prompt recorded, or discarded when empty. Whatever the
-    /// outcome, the chat stops streaming before its terminal event.
+    /// A recoverable overflow is retried once, one margin smaller, unless stopped.
     pub fn stream(&self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
         info!(
@@ -468,8 +400,6 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    /// Prepare the generation and stream it, sending its events; an error is one before it
-    /// streamed.
     fn start(&self, chat_id: &str, intent: Intent) -> Result<()> {
         match intent {
             Intent::Send { sent } => {
@@ -516,18 +446,14 @@ impl<'a> Adapter<'a> {
         Ok(())
     }
 
-    /// The live chat with `chat_id`, copied.
     fn live_chat(&self, chat_id: &str) -> Result<Chat> {
         self.runtime.with_chat(chat_id, |chat| chat.clone())
     }
 
-    /// An adapter under this one's config for the chat with `chat_id` as it is now.
     fn refreshed(&self, chat_id: &str) -> Result<Adapter<'a>> {
         Adapter::new(self.runtime, &self.live_chat(chat_id)?, &self.config)
     }
 
-    /// Count the sent message with `message_id` and cache the count on it, when the provider
-    /// counts, sending its turn as updated.
     fn count_sent_message(&self, chat_id: &str, message_id: &str) {
         let content = self.runtime.with_chat(chat_id, |chat| {
             chat.find_message(message_id)
@@ -555,8 +481,7 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    /// The turn of the message with `message_id`, the message's role, and whether it can be
-    /// swiped: it is the active message of the tail turn.
+    /// Swipeable means it is the active message of the tail turn.
     fn swiped(&self, chat_id: &str, message_id: &str) -> Result<(String, Role, bool)> {
         self.runtime.with_chat(chat_id, |chat| {
             let tail = chat.tail_turn().map(|turn| turn.id.as_str());
@@ -571,8 +496,6 @@ impl<'a> Adapter<'a> {
         })?
     }
 
-    /// Trim the whitespace around the content of the model message with `message_id`, in
-    /// place, returning its turn's id and a copy of it.
     fn trim_continued(&self, chat_id: &str, message_id: &str) -> Result<(String, ModelMessage)> {
         self.runtime.with_chat(chat_id, |chat| {
             let turn_id = chat.message_turn(message_id)?.id.clone();
@@ -586,8 +509,6 @@ impl<'a> Adapter<'a> {
         })?
     }
 
-    /// Give the chat with `chat_id` a context size, fetching the one its provider reports when
-    /// it has none.
     fn ensure_context_size(&self, chat_id: &str) -> Result<()> {
         let adapter = self.refreshed(chat_id)?;
         let config = &self.config;
@@ -603,8 +524,7 @@ impl<'a> Adapter<'a> {
         Ok(())
     }
 
-    /// Learn the names of the providers the connection routes to, while none are known and it
-    /// lists some to route to; a failed fetch learns nothing.
+    /// A failed fetch learns nothing.
     fn ensure_model_provider_names(&self) {
         let listed = self
             .chat
@@ -623,8 +543,7 @@ impl<'a> Adapter<'a> {
         }
     }
 
-    /// Build the request of a generation of `request_type`, leaving out `source_turn` for a
-    /// swipe, from the chat with `chat_id` as it is then, and mark the chat streaming it.
+    /// Leaves out `source_turn` for a swipe.
     fn prepare_stream_message(
         &self,
         chat_id: &str,
@@ -651,8 +570,6 @@ impl<'a> Adapter<'a> {
         })
     }
 
-    /// Stream the prepared generation into `message`, settle it into `target`, and stop the
-    /// chat streaming; then send the terminal event.
     fn stream_message(
         &self,
         chat_id: &str,
@@ -734,8 +651,6 @@ impl<'a> Adapter<'a> {
         shared.publish(event);
     }
 
-    /// Stream the request into `message`, retrying a recoverable overflow once, then settle its
-    /// usage, times, content, counts, and hashes off the lock.
     fn generate(
         &self,
         chat_id: &str,
@@ -797,8 +712,7 @@ impl<'a> Adapter<'a> {
         Ok(())
     }
 
-    /// Stream `request`, applying each delta to `message` and `snapshot` and sending it, then
-    /// the text the reasoning split held back once the stream ended.
+    /// The text the reasoning split held back is sent once the stream ends.
     fn stream_phase(
         &self,
         chat_id: &str,

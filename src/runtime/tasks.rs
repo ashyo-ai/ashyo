@@ -1,5 +1,3 @@
-//! The tasks the main loop runs on every pass.
-
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::time::{Duration, Instant};
@@ -12,21 +10,16 @@ use crate::report::Chain;
 use super::catalog::save_chat;
 use super::{Result, Runtime};
 
-/// How often the context-gc task sweeps.
 const CONTEXT_GC_INTERVAL: Duration = Duration::from_secs(300);
 
-/// A named task.
 pub(super) type Task = (&'static str, fn(&Runtime) -> Result<()>);
 
-/// Every task, in the order each pass runs them.
 pub(super) const TASKS: &[Task] = &[
     ("snapshot-chats", snapshot_chats),
     ("context-gc", context_gc),
 ];
 
-/// Run a task; a failure or a panic is logged at `error` and does not propagate. A lock the
-/// panic poisoned is taken by the next holder as it is, see `State::lock`, so unwinding past the
-/// runtime is sound.
+/// Failures and panics are logged, not propagated; `State::lock` takes poisoned locks as-is.
 pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
     match panic::catch_unwind(AssertUnwindSafe(|| task(runtime))) {
         Ok(Ok(())) => {}
@@ -38,8 +31,7 @@ pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
     }
 }
 
-/// The text of a panic's payload: the message of a `panic!` with a `&str` or a `String`, else
-/// `Box<dyn Any>`, as the standard panic hook prints it.
+/// Falls back to `Box<dyn Any>` for other payloads, as the standard panic hook prints it.
 pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
@@ -48,7 +40,6 @@ pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("Box<dyn Any>")
 }
 
-/// Save every open chat modified since it was last saved.
 fn snapshot_chats(runtime: &Runtime) -> Result<()> {
     let mut shared = runtime.lock();
     let shared = &mut *shared;
@@ -62,8 +53,7 @@ fn snapshot_chats(runtime: &Runtime) -> Result<()> {
     Ok(())
 }
 
-/// Every five minutes, from the first pass on, delete the records of messages each open chat no
-/// longer holds.
+/// Sweeps from the first pass on, then every `CONTEXT_GC_INTERVAL`.
 fn context_gc(runtime: &Runtime) -> Result<()> {
     let mut shared = runtime.lock();
     let now = Instant::now();
@@ -93,7 +83,7 @@ mod tests {
     use super::*;
     use crate::runtime::test_runtime;
 
-    /// Every entry logged in this test binary, as `<LEVEL> <message>`.
+    /// Formatted as `<LEVEL> <message>`.
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     struct Capture;
@@ -119,12 +109,10 @@ mod tests {
         });
     }
 
-    /// A runtime on a fresh data directory named `name`.
     fn runtime(name: &str) -> Runtime {
         test_runtime("tasks", name)
     }
 
-    /// Panics while holding the runtime's lock, poisoning it.
     fn panic_holding_lock(runtime: &Runtime) -> Result<()> {
         let _shared = runtime.lock();
         panic!("a task panicked on purpose");

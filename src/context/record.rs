@@ -1,3 +1,4 @@
+//! Records share item log entries across overlapping prompts.
 
 use std::collections::HashMap;
 
@@ -13,20 +14,16 @@ use super::{
     RejectionKind, Snapshot, Store, hash_context_content,
 };
 
-/// The version every record and frozen inputs blob is written with.
 const CONTEXT_RECORD_VERSION: u64 = 0;
 
-/// The item log's entries by their text, less the opening brace and sequence number, with the
-/// sequence number the next entry takes.
+/// Entries keyed by their text less the opening brace and sequence number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemIndex {
-    /// Each entry's sequence number, keyed by its text after the sequence number.
     pub seqs: HashMap<String, u64>,
     pub next_seq: u64,
 }
 
 impl Default for ItemIndex {
-    /// The index of an empty item log.
     fn default() -> Self {
         ItemIndex {
             seqs: HashMap::new(),
@@ -35,12 +32,11 @@ impl Default for ItemIndex {
     }
 }
 
-/// The item log line of `tuple` as entry `seq`.
 fn make_item_log_line(seq: u64, tuple: &str) -> String {
     format!("{{\"seq\":{seq},{}", &tuple[1..])
 }
 
-/// The sequence number of an item log line: the digits after its first colon.
+/// The digits after its first colon.
 fn item_log_line_seq(line: &str) -> Option<u64> {
     let rest = &line[line.find(':')? + 1..];
     let digits = rest
@@ -49,12 +45,12 @@ fn item_log_line_seq(line: &str) -> Option<u64> {
     rest[..digits].parse().ok()
 }
 
-/// The key of an item log line: its text after its first comma.
+/// Its text after its first comma.
 fn item_log_line_key(line: &str) -> &str {
     line.find(',').map_or("", |comma| &line[comma + 1..])
 }
 
-/// Index the store's item log, the next sequence number following the greatest.
+/// The next sequence number follows the greatest.
 pub fn index_context_item_log(store: &Store) -> Result<ItemIndex> {
     let mut index = ItemIndex::default();
     for line in store.read_item_log_lines()? {
@@ -66,9 +62,7 @@ pub fn index_context_item_log(store: &Store) -> Result<ItemIndex> {
     Ok(index)
 }
 
-/// The item log sequence number of each of `tuples`, appending those the log lacks. `cache`, the
-/// chat's index, is used and kept current when present, and is otherwise left absent with the
-/// log scanned; it is absent while the log is written, so a failed append leaves it absent.
+/// `cache` is absent while the log is written, so a failed append leaves it absent.
 fn resolve_context_item_seqs(
     store: &Store,
     cache: &mut Option<ItemIndex>,
@@ -105,8 +99,7 @@ fn resolve_context_item_seqs(
     Ok(seqs)
 }
 
-/// `provenance` as an item log entry writes it: its collector, tier (null when absent),
-/// trigger, and dependencies.
+/// A null tier when absent.
 fn encode_context_provenance(provenance: &Provenance) -> Value {
     json!({
         "collector": provenance.collector,
@@ -116,8 +109,6 @@ fn encode_context_provenance(provenance: &Provenance) -> Value {
     })
 }
 
-/// `estimate` as a record and an item log entry write it: its unit, value, method, and
-/// confidence.
 fn encode_context_estimate(estimate: &Estimate) -> Value {
     json!({
         "unit": estimate.unit,
@@ -127,8 +118,7 @@ fn encode_context_estimate(estimate: &Estimate) -> Value {
     })
 }
 
-/// The item tuple of `item` whose content is the blob with `content_hash`: an item log entry
-/// without its sequence number.
+/// An item log entry without its sequence number.
 fn encode_context_item_tuple(item: &Candidate, content_hash: &str) -> String {
     json!({
         "kind": item.kind,
@@ -144,7 +134,6 @@ fn encode_context_item_tuple(item: &Candidate, content_hash: &str) -> String {
     .to_string()
 }
 
-/// The tuple of each item the snapshot's prompt holds, writing its content as a blob.
 fn collect_context_item_tuples(store: &Store, snapshot: &Snapshot) -> Result<Vec<String>> {
     snapshot
         .plan
@@ -159,7 +148,6 @@ fn collect_context_item_tuples(store: &Store, snapshot: &Snapshot) -> Result<Vec
         .collect()
 }
 
-/// `seqs` as ranges of consecutive sequence numbers, in order.
 fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
     let mut ranges: Vec<(u64, u64)> = Vec::new();
     for &seq in seqs {
@@ -171,7 +159,7 @@ fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
     ranges
 }
 
-/// The frozen inputs blob: what the prompt was rendered from but its items.
+/// What the prompt was rendered from but its items.
 fn encode_serialization_inputs(inputs: &Inputs) -> String {
     let rows: Vec<Value> = inputs
         .rows
@@ -201,8 +189,6 @@ fn encode_serialization_inputs(inputs: &Inputs) -> String {
     .to_string()
 }
 
-/// The record of the message with `message_id` in the turn with `turn_id`, generated from
-/// `snapshot`, its inputs the blob with `inputs_hash` and its items `ranges` of the item log.
 fn encode_context_record(
     message_id: &str,
     turn_id: &str,
@@ -273,10 +259,7 @@ fn encode_context_record(
     record.to_string()
 }
 
-/// Write the record of the message with `message_id`, generated in `chat` from `snapshot`: each
-/// item its prompt held appended to the item log unless an identical one is there, its content
-/// and the frozen inputs written as blobs, and the record naming the entries as ranges. A message
-/// in no turn of the chat is not recorded. The chat's cached item index is used and kept current.
+/// A message in no turn of the chat is not recorded; the chat's item index is kept current.
 pub fn persist_context_record(
     store: &Store,
     chat: &mut Chat,
@@ -300,23 +283,20 @@ pub fn persist_context_record(
     store.write_record(message_id, &record)
 }
 
-/// What an item whose content blob is gone reads back as.
 const UNAVAILABLE_CONTENT: &str = "[content unavailable]";
 
-/// What a chat message whose content blob is gone reads back as once the message is deleted.
 const DELETED_CONTENT: &str = "[content unavailable: message deleted]";
 
-/// What a chat message whose content blob is gone reads back as once the message was edited.
 const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later edit]";
 
-/// `data`'s `key` decoded as `T`; none when absent, null, or not a `T`.
+/// None when absent, null, or not a `T`.
 fn field<T: DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
     data.get(key)
         .filter(|value| !value.is_null())
         .and_then(|value| T::deserialize(value).ok())
 }
 
-/// `data`'s `key`, an object, as its entries in order; none when it is not an object.
+/// None when it is not an object.
 fn entries(data: &Value, key: &str) -> Vec<(String, Value)> {
     data.get(key)
         .and_then(Value::as_object)
@@ -329,9 +309,7 @@ fn entries(data: &Value, key: &str) -> Vec<(String, Value)> {
         .unwrap_or_default()
 }
 
-/// The content of the item log `entry` whose content hashed to `hash`: its blob; when the blob
-/// is gone, a chat message reads as deleted when the chat no longer holds it, superseded when
-/// its content has changed since, and unavailable otherwise, as does any other item.
+/// A missing blob reads as deleted if the chat lost it, superseded if edited, else unavailable.
 fn resolve_context_item_content(
     store: &Store,
     chat: &Chat,
@@ -353,8 +331,7 @@ fn resolve_context_item_content(
     .to_owned())
 }
 
-/// The estimate `data` holds, not yet estimated where it holds none, in tokens unless it says
-/// otherwise.
+/// Not yet estimated where it holds none, in tokens unless it says otherwise.
 fn decode_context_estimate(data: &Value) -> Estimate {
     Estimate {
         unit: field(data, "unit").unwrap_or_default(),
@@ -364,8 +341,7 @@ fn decode_context_estimate(data: &Value) -> Estimate {
     }
 }
 
-/// The provenance `data` holds; none when its collector, trigger, or dependencies do not
-/// decode, or its tier is absent or neither null nor a name.
+/// None when a field fails to decode, or its tier is absent or neither null nor a name.
 fn decode_context_provenance(data: &Value) -> Option<Provenance> {
     let tier = match data.get("tier")? {
         Value::Null => None,
@@ -380,8 +356,7 @@ fn decode_context_provenance(data: &Value) -> Option<Provenance> {
     })
 }
 
-/// The item the item log `entry` holds, its content resolved in `chat`; none when its kind,
-/// role, or provenance does not decode.
+/// None when its kind, role, or provenance does not decode.
 fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Option<Candidate>> {
     let (Some(kind), Some(role), Some(provenance)) = (
         field(entry, "kind"),
@@ -412,8 +387,7 @@ fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Opti
     }))
 }
 
-/// The items `record` names, in order: each sequence number of its ranges whose item log entry
-/// is present and decodes.
+/// Skips sequence numbers whose entry is absent or does not decode.
 fn resolve_context_record_items(
     store: &Store,
     chat: &Chat,
@@ -437,8 +411,6 @@ fn resolve_context_record_items(
     Ok(items)
 }
 
-/// The inputs the frozen inputs blob `data` holds; none when its protocol, provider, or
-/// instruct values do not decode.
 fn decode_serialization_inputs(data: &Value) -> Option<Inputs> {
     let instruct = match data.get("instruct_values") {
         Some(Value::Object(values)) if !values.is_empty() => Some(field(data, "instruct_values")?),
@@ -476,7 +448,6 @@ fn decode_serialization_inputs(data: &Value) -> Option<Inputs> {
     })
 }
 
-/// The budget `data` holds, if it holds all of it.
 fn decode_context_budget(data: &Value) -> Option<Budget> {
     Some(Budget {
         context_size: field(data, "context_size")?,
@@ -486,8 +457,7 @@ fn decode_context_budget(data: &Value) -> Option<Budget> {
     })
 }
 
-/// The eviction run `data` holds, of the one rejection kind, for the budget and oldest first
-/// unless it says otherwise.
+/// Defaults to the one rejection kind, for the budget, oldest first.
 fn decode_context_eviction(data: &Value) -> EvictionRun {
     EvictionRun {
         first_source_id: field(data, "first_source_id"),
@@ -499,10 +469,7 @@ fn decode_context_eviction(data: &Value) -> EvictionRun {
     }
 }
 
-/// The snapshot `record` of `chat` was generated from, read back from the store: its frozen
-/// inputs, its items with every one selected, and what it recorded of its budget, evictions,
-/// counts, and request. None unless the record is version 0 and its inputs blob, identity,
-/// request, and time read back.
+/// Every item comes back selected; none unless version 0 with inputs, identity, request, time.
 pub fn decode_context_record(
     store: &Store,
     chat: &Chat,

@@ -58,7 +58,6 @@ fn png_chunk(kind: &[u8; 4], data: &[u8]) -> Vec<u8> {
     chunk
 }
 
-/// A PNG with a `tEXt` chunk for each keyword and text of `chunks`.
 fn png_with_text(chunks: &[(&str, &[u8])]) -> Vec<u8> {
     let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
     png.extend(png_chunk(b"IHDR", &[0; 13]));
@@ -72,7 +71,7 @@ fn png_with_text(chunks: &[(&str, &[u8])]) -> Vec<u8> {
     png
 }
 
-/// A PNG carrying each keyword's card JSON base64-encoded.
+/// Each keyword's card JSON base64-encoded.
 fn png_card(cards: &[(&str, &[u8])]) -> Vec<u8> {
     let encoded: Vec<(&str, String)> = cards
         .iter()

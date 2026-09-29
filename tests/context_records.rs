@@ -32,7 +32,6 @@ const UNICODE_CONTENT: &str = "A naïve café — with an émoji 😀.\nSecond l
 
 const NO_GRACE: Duration = Duration::ZERO;
 
-/// A fresh chat directory under a scratch root, and its store.
 fn scratch(name: &str) -> (PathBuf, Store) {
     let dir = scratch::dir(name);
     let store = Store::new(&dir);
@@ -52,14 +51,12 @@ fn config() -> Config {
     config
 }
 
-/// Set `values` on the default instruct template.
 fn stage_instruct(config: &mut Config, values: Value) {
     config
         .update_item(Kind::InstructTemplate, "Raw role labels", &map(values))
         .unwrap();
 }
 
-/// A koboldcpp chat with the system prompt overridden to `system_prompt`.
 fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
@@ -70,8 +67,7 @@ fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     chat
 }
 
-/// `snapshot` estimated through the shipped vocabularies and planned as a generation does,
-/// `provider` counting.
+/// Estimated through the shipped vocabularies and planned as a generation does.
 fn planned(mut snapshot: Snapshot, provider: &dyn ProviderCounts) -> Snapshot {
     let estimator = estimator(provider);
     estimator.estimate_prompt_snapshot(&mut snapshot);
@@ -93,8 +89,7 @@ fn freeze(
     planned(snapshot.unwrap(), &NoCounts)
 }
 
-/// Add a new turn of a reply holding `content`, and record it as generated from `snapshot`; the
-/// reply's id.
+/// Records the new reply as generated from `snapshot`; returns its id.
 fn record_reply(store: &Store, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> String {
     let message = model_message(chat, content);
     let id = message.id.clone();
@@ -178,7 +173,6 @@ fn record_item_field(store: &Store, record: &Value, key: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Rewrite each item log entry as `rewrite` changes it.
 fn rewrite_item_log(store: &Store, rewrite: impl Fn(&mut Map<String, Value>)) {
     let text: String = store
         .read_item_log()
@@ -589,8 +583,7 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     );
 }
 
-/// A chat of six long user turns over a 1300-token context, and the record of a model message
-/// generated from its planned snapshot, which evicted a run.
+/// Six long user turns over a 1300-token context, so the planned snapshot evicts a run.
 fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
     let mut config = config();
     let mut chat = chat(&mut config, "Be brief.");
@@ -623,7 +616,6 @@ fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
     (chat, id, snapshot)
 }
 
-/// Rewrite the record of the message with `message_id` as `rewrite` changes it.
 fn rewrite_record(store: &Store, message_id: &str, rewrite: impl Fn(&mut Map<String, Value>)) {
     let mut record = read_record(store, message_id);
     rewrite(record.as_object_mut().unwrap());
@@ -1124,7 +1116,6 @@ fn gc_empty_store_sweeps_cleanly() {
 
 // Itemization.
 
-/// A provider counting every prompt as `tokens` by `method`.
 struct Counts(i64, Method);
 
 impl ProviderCounts for Counts {
@@ -1133,8 +1124,7 @@ impl ProviderCounts for Counts {
     }
 }
 
-/// A snapshot of `chat` under `budget` frozen, estimated through the shipped vocabularies, and
-/// planned, `provider` counting.
+/// Estimated through the shipped vocabularies, `provider` counting.
 fn freeze_priced(
     chat: &Chat,
     config: &Config,
@@ -1146,8 +1136,7 @@ fn freeze_priced(
     planned(snapshot.unwrap(), provider)
 }
 
-/// Generate a reply holding `content` from a snapshot frozen as [`freeze_priced`] freezes it,
-/// and record it; the reply's id and the snapshot.
+/// Frozen as [`freeze_priced`] freezes it; returns the reply's id and the snapshot.
 fn generate_priced(
     store: &Store,
     config: &Config,
@@ -1160,14 +1149,12 @@ fn generate_priced(
     (record_reply(store, chat, content, &snapshot), snapshot)
 }
 
-/// The total of the snapshot's prompt as it was estimated.
 fn estimate_total(snapshot: &Snapshot) -> i64 {
     let estimator = estimator(&NoCounts);
     estimator.build_prompt_estimate(snapshot).total
 }
 
-/// The prompt a request sent from `snapshot`: the text-completions prompt, or the
-/// chat-completions messages.
+/// The text-completions prompt, or the chat-completions messages.
 fn request_prompt(snapshot: &Snapshot) -> Value {
     let body: Value = serde_json::from_str(&encode_request(snapshot)).unwrap();
     match body.get("prompt") {
@@ -1246,8 +1233,6 @@ fn budget_row(payload: &Value, key: &str) -> i64 {
     row["value"].as_i64().unwrap()
 }
 
-/// An OpenRouter chat on the model `model` with the system prompt overridden to
-/// `system_prompt`.
 fn openrouter_chat(config: &mut Config, model: &str, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
@@ -1490,8 +1475,7 @@ fn itemization_falls_back_to_memory_when_the_record_does_not_read_back() {
     assert_eq!(itemize(&store, &chat, &message)["status"], "unavailable");
 }
 
-/// A chat of a user turn and a model turn of two alternates, each alternate's prompt snapshot
-/// held in memory; the model turn's id and its alternates' ids.
+/// Each alternate's prompt snapshot is held in memory; returns the turn's and alternates' ids.
 fn chat_holding_snapshots(config: &mut Config) -> (Chat, String, [String; 2]) {
     let mut chat = chat(config, "You are a concise storyteller.");
     add_user_turn(&mut chat, "Hello there.");
@@ -2135,8 +2119,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
     );
 }
 
-/// A provider counting every prompt as one token per `per` characters of its text-completions
-/// rendering, rounded up.
+/// One token per `per` characters of the text-completions rendering, rounded up.
 struct PromptCounter(usize);
 
 impl ProviderCounts for PromptCounter {

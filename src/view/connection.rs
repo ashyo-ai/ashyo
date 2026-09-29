@@ -9,7 +9,6 @@ use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
 use crate::provider::MODEL_QUANTIZATIONS;
 
-/// A connection-preset field and, as `V`, its value.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionField<V> {
     pub key: &'static str,
@@ -30,22 +29,20 @@ pub struct ConnectionField<V> {
     pub value: V,
 }
 
-/// A connection field's value as a chat reads it. A secret shows only whether it is set.
+/// A secret shows only whether it is set.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatValue {
     /// The chat's override, else the preset's value.
     pub value: Value,
-    /// The preset's value.
     pub inherited_value: Value,
-    /// The chat's override, null when there is none.
+    /// Null when there is none.
     pub override_value: Value,
     pub overridden: bool,
     pub secret_present: bool,
     pub inherited_secret_present: bool,
 }
 
-/// A connection field's value as a library preset holds it. A secret shows only whether it is
-/// set.
+/// A secret shows only whether it is set.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LibraryValue {
     pub value: Value,
@@ -53,7 +50,6 @@ pub struct LibraryValue {
     pub display: String,
 }
 
-/// The connection fields a provider takes, in their groups.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionFields<V> {
     pub connection_groups: Vec<Group>,
@@ -75,7 +71,6 @@ fn field(key: &'static str, label: &'static str, control: Control) -> Connection
     }
 }
 
-/// A nullable integer field between `min` and, if given, `max`.
 fn integer(
     key: &'static str,
     label: &'static str,
@@ -92,7 +87,6 @@ fn integer(
     }
 }
 
-/// The spec.
 fn spec() -> Spec<ConnectionField<()>> {
     let quantizations = MODEL_QUANTIZATIONS
         .iter()
@@ -159,8 +153,7 @@ fn spec() -> Spec<ConnectionField<()>> {
     ]
 }
 
-/// The connection fields `provider` takes, in their groups, each with its value from `value`;
-/// none without a provider. A group left without fields is left out.
+/// None without a provider; a group left without fields is left out.
 pub(super) fn connection_fields<V>(
     provider: Option<&Provider>,
     value: impl FnMut(&ConnectionField<()>) -> Result<V>,
@@ -177,7 +170,6 @@ pub(super) fn connection_fields<V>(
 
 valued! { ConnectionField { key, label, control, nullable, integer, min, max, step, options } }
 
-/// The value `state`, a chat's or the chat defaults, reads for `field` of its connection.
 pub(super) fn chat_value(
     state: &State,
     config: &Config,
@@ -207,8 +199,7 @@ pub(super) fn chat_value(
     })
 }
 
-/// The value of `field` in a preset's `fields`, a null address or port taking the value of
-/// `provider`, the preset's own.
+/// A null address or port takes the value of `provider`, the preset's own.
 pub(super) fn library_value(
     fields: &Map<String, Value>,
     provider: Option<&Provider>,

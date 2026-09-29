@@ -1,3 +1,4 @@
+//! Vocabularies over the `tokenizers` crate.
 
 use std::fs;
 use std::path::Path;
@@ -19,7 +20,6 @@ pub struct AddedToken {
     pub single_word: bool,
 }
 
-/// A loaded vocabulary.
 #[derive(Debug)]
 pub struct Vocabulary {
     name: String,
@@ -35,7 +35,7 @@ fn reject(name: &str, reason: impl Into<String>) -> Error {
     }
 }
 
-/// The post-processors `value` declares, a sequence flattened in order.
+/// A sequence is flattened in order.
 fn post_processors(value: Value) -> Vec<Value> {
     match value {
         Value::Object(mut object) if object.get("type") == Some(&"Sequence".into()) => match object
@@ -48,8 +48,7 @@ fn post_processors(value: Value) -> Vec<Value> {
     }
 }
 
-/// The ids the single-sequence templates of `post_processors` add around a text: each special
-/// token's declared ids, in order.
+/// Each single-sequence template special token's declared ids, in order.
 fn template_overhead_ids(post_processors: &[Value]) -> Vec<u32> {
     post_processors
         .iter()
@@ -69,8 +68,6 @@ fn template_overhead_ids(post_processors: &[Value]) -> Vec<u32> {
 }
 
 impl Vocabulary {
-    /// Load the vocabulary `name` from `file`. A missing file, or one that cannot be read or the
-    /// crate refuses, rejects it.
     pub(super) fn load(name: &str, file: Option<&Path>) -> Result<Vocabulary> {
         let file = file.ok_or_else(|| reject(name, "No vocabulary file found."))?;
         let unreadable = |error: &dyn std::fmt::Display| {
@@ -107,12 +104,12 @@ impl Vocabulary {
         })
     }
 
-    /// The vocabulary's name, its file's stem.
+    /// The file's stem.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The ids `text` encodes to, without the ids a template adds around it.
+    /// Leaves out the ids a template adds around the text.
     pub fn encode(&self, text: &str) -> Result<Vec<u32>> {
         self.tokenizer
             .encode_fast(text, false)
@@ -123,18 +120,14 @@ impl Vocabulary {
             })
     }
 
-    /// How many tokens `text` encodes to.
     pub fn count(&self, text: &str) -> Result<usize> {
         self.encode(text).map(|ids| ids.len())
     }
 
-    /// The added tokens, by id.
     pub fn added_tokens(&self) -> &[AddedToken] {
         &self.added_tokens
     }
 
-    /// The ids the vocabulary's templates add around a single text, which
-    /// [`Vocabulary::encode`] leaves out.
     pub fn template_overhead_ids(&self) -> &[u32] {
         &self.template_overhead_ids
     }

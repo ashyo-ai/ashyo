@@ -1,3 +1,4 @@
+//! A vocabulary failure falls back and logs `warn`.
 
 use std::sync::Arc;
 
@@ -15,7 +16,6 @@ use super::{
     measure_token_weight, sum_context_estimates,
 };
 
-/// A part of the prompt around its items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Overhead {
@@ -23,19 +23,14 @@ pub enum Overhead {
     StoryString,
     /// The messages' sequences, separators, and filler message around their content.
     FillerMessage,
-    /// The generation prefix.
     GenerationPrefix,
-    /// The chat-completions envelope of each message.
     MessageEnvelope,
-    /// The fixed overhead of a chat-completions request, beyond its messages.
+    /// Beyond the request's messages.
     RequestOverhead,
 }
 
-/// What a provider counts itself: the first rung of each ladder, which a provider fills where
-/// its backend can count, and the context size its backend reports. Each count defaults to
-/// none.
+/// The ladder's first rung, filled where a provider's backend can count; each defaults to none.
 pub trait ProviderCounts {
-    /// The tokens the context window of the connection's model holds.
     fn max_context_size(&self) -> Option<i64> {
         None
     }
@@ -56,7 +51,6 @@ pub trait ProviderCounts {
     }
 }
 
-/// A snapshot's pricing: its selected items' estimates with its overhead.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PromptEstimate {
     /// The items' and overhead's combined method.
@@ -69,17 +63,14 @@ pub struct PromptEstimate {
     pub overhead: Vec<(Overhead, Estimate)>,
 }
 
-/// What a node of a prompt tree totals.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TreeNodeKind {
-    /// The whole prompt; with a measured count, the description of how it reconciles with the
-    /// itemized entries.
+    /// With a measured count, carries how it reconciles with the itemized entries.
     Root {
         description: Option<String>,
     },
-    /// The selected items.
     Items,
-    /// The selected item at `index`, labeled with its participant or else its kind's label.
+    /// Labeled with its participant, else its kind's label.
     Item {
         index: usize,
         label: String,
@@ -89,7 +80,6 @@ pub enum TreeNodeKind {
     Remainder,
 }
 
-/// A node of a prompt's token tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeNode {
     pub kind: TreeNodeKind,
@@ -100,15 +90,13 @@ pub struct TreeNode {
     pub children: Vec<TreeNode>,
 }
 
-/// What an overview category totals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OverviewKey {
-    /// The overhead, and with a measured count whatever the categories leave of it.
+    /// With a measured count, also whatever the categories leave of it.
     TemplateScaffolding,
     Category(Category),
 }
 
-/// A prompt's tokens by category.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Overview {
     pub total: i64,
@@ -117,7 +105,6 @@ pub struct Overview {
     pub categories: Vec<OverviewCategory>,
 }
 
-/// An overview category's total.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverviewCategory {
     pub key: OverviewKey,
@@ -129,15 +116,13 @@ pub struct OverviewCategory {
     pub children: Vec<OverviewChild>,
 }
 
-/// An overview category's total for one kind.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverviewChild {
     pub kind: crate::prompt::CandidateKind,
     pub total: i64,
 }
 
-/// The weight of what the rows render of the candidate at `index` in `items`; none when no row
-/// renders it.
+/// None when no row renders it.
 pub fn measure_context_row_item_weight(
     inputs: &Inputs,
     items: &[Candidate],
@@ -148,10 +133,7 @@ pub fn measure_context_row_item_weight(
         .map_or_else(TokenWeight::default, |text| measure_token_weight(&text))
 }
 
-/// The text the prompt renders for the candidate at `index` in `items`. For text completions,
-/// whose inputs hold the instruct template, a message is its prefix, content, and suffix, and
-/// a candidate a row renders is what its row renders, none if no row does; for chat
-/// completions, the message content.
+/// Text completions render prefix, content, suffix, or the row's text; chat, the content.
 fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<String> {
     let item = &items[index];
     match &inputs.instruct {
@@ -161,9 +143,7 @@ fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<Str
     }
 }
 
-/// Prices a prompt down the ladder: `provider`'s counts, then the shipped vocabulary the
-/// provider's model selects from `vocabularies`, an alias resolved through `slugs`, then the
-/// byte-class heuristic.
+/// Prices a prompt down the ladder: `provider`, then a shipped vocabulary, then byte classes.
 pub struct Estimator<'a> {
     pub provider: &'a dyn ProviderCounts,
     pub vocabularies: &'a Vocabularies,
@@ -186,7 +166,6 @@ impl Estimator<'_> {
             .ok()
     }
 
-    /// The tokens `vocabulary` encodes `text` to, if it can encode it.
     fn count_text(vocabulary: Option<&Vocabulary>, text: &str) -> Option<i64> {
         let vocabulary = vocabulary?;
         let count = vocabulary
@@ -202,9 +181,7 @@ impl Estimator<'_> {
         i64::try_from(count).ok()
     }
 
-    /// The estimate of the candidate at `index` in `items` as the prompt renders it: the
-    /// provider's count; else the vocabulary's count of its rendered text; else that text's
-    /// byte-class weight, none for a candidate no row renders.
+    /// The provider's count, else the vocabulary's, else byte-class weight; none if no row renders.
     pub fn estimate_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Estimate {
         if let Some(count) = self.provider.count_item(inputs, items, index) {
             return Estimate::measured(count, Method::TokenCount);
@@ -231,10 +208,7 @@ impl Estimator<'_> {
         }
     }
 
-    /// The overhead of the snapshot's prompt: the provider's pricing, else for text completions
-    /// the story string's, the messages', and, unless continuing, the generation prefix's
-    /// byte-class weight beyond their items', and for chat completions a fixed envelope per
-    /// message.
+    /// Provider's pricing; else byte-class weight beyond items, or chat's per-message envelope.
     pub fn estimate_overhead(&self, snapshot: &Snapshot) -> Vec<(Overhead, Estimate)> {
         if let Some(overhead) = self.provider.estimate_overhead(snapshot) {
             return overhead;
@@ -284,8 +258,7 @@ impl Estimator<'_> {
         overhead
     }
 
-    /// Set the snapshot's measured count to the provider's count of the whole prompt, or none
-    /// when it cannot count it.
+    /// None when the provider cannot count the whole prompt.
     pub fn measure_prompt_snapshot(&self, snapshot: &mut Snapshot) {
         snapshot.measured_count = self
             .provider
@@ -293,7 +266,6 @@ impl Estimator<'_> {
             .map(|(tokens, method)| Estimate::measured(tokens, method));
     }
 
-    /// The snapshot's pricing: its selected items' estimates and its overhead.
     pub fn build_prompt_estimate(&self, snapshot: &Snapshot) -> PromptEstimate {
         let overhead = self.estimate_overhead(snapshot);
         let items: Vec<Estimate> = selected_estimates(snapshot);
@@ -335,9 +307,7 @@ fn sum_tree_children(children: &[TreeNode]) -> i64 {
     children.iter().map(|child| child.total).sum()
 }
 
-/// The token tree of the snapshot's prompt priced as `estimate`: the items, each selected item
-/// under them, and each overhead part; with a measured count, a remainder reconciling the
-/// entries to it, which is then the total.
+/// With a measured count, a remainder reconciles the entries to it, and it is the total.
 pub fn build_prompt_tree(snapshot: &Snapshot, estimate: &PromptEstimate) -> TreeNode {
     let plan = &snapshot.plan;
     let estimates = selected_estimates(snapshot);
@@ -405,10 +375,7 @@ pub fn build_prompt_tree(snapshot: &Snapshot, estimate: &PromptEstimate) -> Tree
     }
 }
 
-/// The tokens of the snapshot's prompt priced as `estimate`, by category: template scaffolding,
-/// the overhead, then each item category with its count and its totals by kind; with a
-/// measured count, scaffolding takes whatever the categories leave of it, which is then the
-/// total.
+/// With a measured count, scaffolding takes whatever the categories leave, and it is the total.
 pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> Overview {
     let overhead: Vec<Estimate> = estimate.overhead.iter().map(|&(_, e)| e).collect();
     let plan = &snapshot.plan;

@@ -1,3 +1,4 @@
+//! The composer's keys and word wrap; readline's chords bound to nothing.
 
 use std::ops::Range;
 
@@ -8,37 +9,33 @@ use ratatui::text::{Line, Span};
 use super::format::{char_width, width, wrap_ranges};
 use super::theme::P;
 
-/// How a key changed the text, as the composer's undo coalesces it.
+/// As the composer's undo coalesces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EditKind {
-    /// A typed character that is not a space.
     Word,
     /// A typed space or a newline, which belongs to the word before it.
     Space,
-    /// A deletion, by character or word.
     Delete,
     /// Anything else: a move, a selection, a paste, a cut, a reset.
     Other,
 }
 
-/// Text being edited, the byte offset of the cursor in it, always on a character boundary, and
-/// the other end of the selection while there is one.
+/// The cursor is a byte offset always on a character boundary.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Editor {
     text: String,
     cursor: usize,
     anchor: Option<usize>,
-    /// The width the text wraps to, which the up and down keys move through; none moves by line.
+    /// The up and down keys move through wrapped rows; none moves by line.
     width: Option<usize>,
 }
 
-/// Whether `c` separates words.
 fn space(c: char) -> bool {
     c.is_whitespace()
 }
 
 impl Editor {
-    /// An editor holding `text`, the cursor at its end.
+    /// The cursor at its end.
     pub fn new(text: impl Into<String>) -> Editor {
         let text = text.into();
         Editor {
@@ -56,26 +53,22 @@ impl Editor {
         self.cursor
     }
 
-    /// Take the text, leaving the editor empty.
     pub fn take(&mut self) -> String {
         self.cursor = 0;
         self.anchor = None;
         std::mem::take(&mut self.text)
     }
 
-    /// Hold `text` with the cursor at `cursor`, nothing selected.
     pub fn set(&mut self, text: String, cursor: usize) {
         self.cursor = cursor.min(text.len());
         self.text = text;
         self.anchor = None;
     }
 
-    /// Wrap to `width` columns, which the up and down keys move through.
     pub fn set_width(&mut self, width: usize) {
         self.width = Some(width.max(1));
     }
 
-    /// The selected bytes, while something is.
     pub fn selection(&self) -> Option<Range<usize>> {
         let anchor = self.anchor.filter(|&anchor| anchor != self.cursor)?;
         Some(anchor.min(self.cursor)..anchor.max(self.cursor))
@@ -89,7 +82,6 @@ impl Editor {
         self.anchor = None;
     }
 
-    /// Delete the selection, returning whether there was one.
     pub fn delete_selection(&mut self) -> bool {
         let Some(range) = self.selection() else {
             return false;
@@ -100,7 +92,7 @@ impl Editor {
         true
     }
 
-    /// Put `text` at the cursor, in place of the selection.
+    /// In place of the selection.
     pub fn insert_str(&mut self, text: &str) {
         self.delete_selection();
         self.text.insert_str(self.cursor, text);
@@ -108,13 +100,11 @@ impl Editor {
         self.anchor = None;
     }
 
-    /// Start a selection at `at`, the cursor there.
     pub fn begin_selection(&mut self, at: usize) {
         self.cursor = at.min(self.text.len());
         self.anchor = Some(self.cursor);
     }
 
-    /// Take the selection's moving end, and the cursor, to `at`.
     pub fn extend_selection(&mut self, at: usize) {
         if self.anchor.is_none() {
             self.anchor = Some(self.cursor);
@@ -133,7 +123,7 @@ impl Editor {
             .map_or(at, |c| at + c.len_utf8())
     }
 
-    /// Where a word move from `at` lands going forward: past the spaces, then past the word.
+    /// Past the spaces, then past the word.
     fn word_forward(&self, at: usize) -> usize {
         let rest = &self.text[at..];
         let word = rest.find(|c| !space(c)).unwrap_or(rest.len());
@@ -143,7 +133,7 @@ impl Editor {
         at + end
     }
 
-    /// Where a word move from `at` lands going back: before the spaces, then to the word's start.
+    /// Before the spaces, then to the word's start.
     fn word_backward(&self, at: usize) -> usize {
         let before = &self.text[..at];
         let word = before.trim_end_matches(space);
@@ -152,17 +142,14 @@ impl Editor {
         })
     }
 
-    /// The display rows of the text wrapped to `width` columns, each a byte range of it.
     pub fn layout(&self, width: usize) -> Vec<Range<usize>> {
         wrap_ranges(&self.text, width)
     }
 
-    /// How many rows the text takes once wrapped to `width` columns.
     pub fn rows(&self, width: usize) -> usize {
         self.layout(width).len()
     }
 
-    /// The row and column the byte `at` is drawn in once the text is wrapped to `width` columns.
     pub fn place(&self, width: usize, at: usize) -> (usize, usize) {
         let rows = self.layout(width);
         let row = rows
@@ -174,13 +161,12 @@ impl Editor {
         (row, self::width(&self.text[range.start..end]))
     }
 
-    /// The row the cursor is on once the text is wrapped to `width` columns, from 0.
+    /// From 0.
     pub fn cursor_row(&self, width: usize) -> usize {
         self.place(width, self.cursor).0
     }
 
-    /// The byte drawn at `column` of `row` once the text is wrapped to `width` columns, the end
-    /// of the row past its last character, and of the text past its last row.
+    /// The row's end past its last character, and the text's past its last row.
     pub fn position(&self, width: usize, row: usize, column: usize) -> usize {
         let rows = self.layout(width);
         let Some(range) = rows.get(row) else {
@@ -199,7 +185,7 @@ impl Editor {
         at
     }
 
-    /// The cursor moved a row up or down, keeping its column.
+    /// Keeping its column.
     fn vertical(&self, down: bool) -> usize {
         let width = self.width.unwrap_or(usize::MAX);
         let (row, column) = self.place(width, self.cursor);
@@ -212,7 +198,6 @@ impl Editor {
         }
     }
 
-    /// Where the cursor's line starts and ends.
     fn line_bounds(&self) -> (usize, usize) {
         let start = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
         let end = self.text[self.cursor..]
@@ -221,7 +206,7 @@ impl Editor {
         (start, end)
     }
 
-    /// Move the cursor to `to`, extending the selection if `select`, else taking it down.
+    /// Extending the selection if `select`, else taking it down.
     fn go(&mut self, to: usize, select: bool) {
         if select {
             self.anchor.get_or_insert(self.cursor);
@@ -231,7 +216,7 @@ impl Editor {
         self.cursor = to;
     }
 
-    /// Delete from `from` to the cursor, or the selection when there is one.
+    /// The selection instead when there is one.
     fn delete_to(&mut self, to: usize) {
         if self.delete_selection() {
             return;
@@ -242,6 +227,7 @@ impl Editor {
         self.anchor = None;
     }
 
+    /// The composer's edit for `key`; none for a key bound to nothing.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<EditKind> {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -316,8 +302,7 @@ impl Editor {
         Some(EditKind::Other)
     }
 
-    /// The editor as a secret is drawn: each character a bullet, the cursor and the selection on
-    /// the same characters.
+    /// Each character a bullet, the cursor and the selection on the same characters.
     pub fn masked(&self) -> Editor {
         let bullets = |at: usize| self.text[..at].chars().count() * '•'.len_utf8();
         Editor {
@@ -328,8 +313,7 @@ impl Editor {
         }
     }
 
-    /// The row of the text in `range`, the selection in the selection role and, if `cursor`,
-    /// the cell under the cursor reversed when it is in the row.
+    /// The cell under the cursor reversed if `cursor` and it is in the row.
     pub fn row(&self, range: Range<usize>, cursor: bool) -> Line<'static> {
         let selection = self.selection().unwrap_or(0..0);
         let reversed = Style::new().add_modifier(Modifier::REVERSED);
@@ -353,8 +337,7 @@ impl Editor {
         Line::from(spans)
     }
 
-    /// Whether `at`, where a row ends, is also where the next row starts, so the cursor there is
-    /// drawn on the next row.
+    /// So the cursor there is drawn on the next row.
     fn cursor_starts_next(&self, at: usize) -> bool {
         let width = self.width.unwrap_or(usize::MAX);
         let rows = self.layout(width);

@@ -1,6 +1,4 @@
-//! The application at its seam: its state, keys, and mouse against a runtime prepared on a
-//! temporary data directory, and its drawing through `ratatui`'s test backend. No terminal and
-//! no network: a generation's events are fed to the application as the runtime sends them.
+//! No terminal and no network: a generation's events are fed to the application directly.
 
 use std::cell::Cell;
 use std::fs;
@@ -57,12 +55,10 @@ fn config() -> Value {
     })
 }
 
-/// A runtime on a fresh data directory named `name`.
 fn runtime(name: &str) -> Arc<Runtime> {
     runtime_with(name, config())
 }
 
-/// A runtime on a fresh data directory named `name`, its config file holding `config`.
 fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target")
@@ -80,13 +76,12 @@ fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
     Arc::new(Runtime::prepare(paths).unwrap())
 }
 
-/// An application on a fresh runtime as it starts, on the chat picker, and the sender of its
-/// stream events, its clock stopped at the time [`advance`] moves, and no clipboard tool.
+/// On the chat picker, its clock stopped at the time [`advance`] moves, and no clipboard tool.
 fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
     launch_on(runtime(name))
 }
 
-/// [`launch`] on `runtime`, the events the runtime sends forwarded to the application too.
+/// The runtime's events are forwarded to the application too.
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
     let from_runtime = runtime.stream_events();
@@ -121,12 +116,10 @@ fn new_chat(app: &mut App) -> String {
     shown_chat(app).id.clone()
 }
 
-/// The chat the application shows.
 fn shown_chat(app: &App) -> &super::chat::Chat {
     app.chat.as_ref().expect("a chat is shown")
 }
 
-/// The chat the application shows, to change behind its back.
 fn shown_chat_mut(app: &mut App) -> &mut super::chat::Chat {
     app.chat.as_mut().expect("a chat is shown")
 }
@@ -137,7 +130,6 @@ fn set_live(app: &mut App, generate: Generate) {
     shown_chat_mut(app).live = Some(Live::new(generate, started));
 }
 
-/// The chat picker, the top box.
 fn picker(app: &mut App) -> &mut super::picker::Picker {
     match app.boxes.last_mut() {
         Some(Surface::Picker(picker)) => picker,
@@ -162,8 +154,7 @@ fn picker_box(app: &mut App) -> (String, Vec<String>) {
     box_at(app, 120, 30)
 }
 
-/// The top box's title row, and its window's rows less the bar column, trailing blanks trimmed,
-/// as drawn at `width` by `height`.
+/// Title row, then the window's rows less the bar column, trailing blanks trimmed.
 fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
     let buffer = draw(app, width, height);
     let (_, title, window) = box_areas(buffer.area);
@@ -193,7 +184,6 @@ thread_local! {
     static CLOCKS: std::cell::RefCell<Vec<Rc<Cell<Instant>>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// Move the clock of the application made last on this thread by `millis`.
 fn advance(millis: u64) {
     CLOCKS.with(|clocks| {
         let clocks = clocks.borrow();
@@ -234,7 +224,6 @@ fn replace(app: &mut App, text: &str) {
     type_text(app, text);
 }
 
-/// Move the focus to the transcript.
 fn to_transcript(app: &mut App) {
     chord(app, KeyCode::Up, KeyModifiers::CONTROL);
 }
@@ -260,20 +249,18 @@ fn click(app: &mut App, x: u16, y: u16) {
     mouse(app, MouseEventKind::Up(MouseButton::Left), x, y);
 }
 
-/// The text [`drag`] selects.
 fn drag_select(app: &mut App, from: (u16, u16), to: (u16, u16)) -> String {
     drag(app, from, to);
     app.selected_text().unwrap()
 }
 
-/// Press the left button at `from`, drag to `to`, and release it there.
+/// Presses the left button at `from` and releases it at `to`.
 fn drag(app: &mut App, from: (u16, u16), to: (u16, u16)) {
     mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
     mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
     mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
 }
 
-/// The buffer `app` draws on a terminal of `width` by `height` cells.
 fn draw(app: &mut App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| app.render(frame)).unwrap();
@@ -293,14 +280,13 @@ fn cells(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
     (from..to).map(|x| buffer[(x, y)].symbol()).collect()
 }
 
-/// The first row of `buffer` holding `text`.
 fn row_of(buffer: &Buffer, text: &str) -> u16 {
     (0..buffer.area.height)
         .find(|&y| row(buffer, y).contains(text))
         .unwrap_or_else(|| panic!("no row holds {text:?}"))
 }
 
-/// The column where `text` starts in `line`, a row as drawn, one cell a character.
+/// Counts one cell per character.
 fn column_of(line: &str, text: &str) -> u16 {
     let at = (line.find(text)).unwrap_or_else(|| panic!("no {text:?} in {line:?}"));
     line[..at].chars().count() as u16
@@ -332,8 +318,7 @@ fn assert_hides(app: &mut App, text: &str) {
     assert!(!screen.contains(text), "{text:?} on screen:\n{screen}");
 }
 
-/// Whether the application waits for a provider request's answer: the model picker loading, a
-/// box's list loading, a connection test running, or the inspector loading.
+/// The model picker, a box's list, a connection test, or the inspector loading.
 fn awaiting(app: &App) -> bool {
     let picker = (app.dock.as_ref()).is_some_and(|dock| matches!(dock.source, Source::Loading(..)));
     let boxes = app.boxes.iter().any(|surface| match surface {
@@ -363,13 +348,11 @@ fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {
     }
 }
 
-/// Apply the answers of the provider requests the application waits for, as they arrive.
 fn settle(app: &mut App) {
     wait_until(app, |app| !awaiting(app));
 }
 
-/// Take the last report, the answers awaited arrived: the status row's, or the open chat's last
-/// note.
+/// Once awaited answers arrive: the status row's report, or the open chat's last note.
 fn take_report(app: &mut App) -> Option<Report> {
     settle(app);
     if let Some(report) = app.notice.take() {
@@ -381,7 +364,7 @@ fn take_report(app: &mut App) -> Option<Report> {
         .map(|note| note.report)
 }
 
-/// Take the last report, a notice's message.
+/// Consumes the last report.
 fn notice(app: &mut App) -> Option<String> {
     match take_report(app) {
         Some(Report::Notice(message)) => Some(message),
@@ -390,7 +373,7 @@ fn notice(app: &mut App) -> Option<String> {
     }
 }
 
-/// Take the last report, a failure's message.
+/// Consumes the last report.
 fn failure(app: &mut App) -> Option<String> {
     match take_report(app) {
         Some(Report::Failure(message)) => Some(message),
@@ -423,20 +406,17 @@ fn chat_with_greetings(app: &mut App) -> String {
     shown_chat(app).id.clone()
 }
 
-/// The category highlighted in the settings box.
 fn settings_category(app: &mut App) -> Category {
     CATEGORIES[settings(app).category]
 }
 
-/// How many values the highlighted chat category's selections differ by, as its status row
-/// counts them; none for Appearance.
+/// As the status row counts them; none for Appearance.
 fn unsaved(app: &mut App) -> Option<usize> {
     let category = settings_category(app);
     settings(app).content.changes_in(category)
 }
 
-/// Put the settings or library cursor on the `nth` row labeled `label`, from 0, the rows
-/// focused.
+/// `nth` counts from 0; the rows end up focused.
 fn select_row(app: &mut App, label: &str, nth: usize) {
     let (rows, cursor) = match app.boxes.last_mut().unwrap() {
         Surface::Settings(settings) => {
@@ -457,8 +437,7 @@ fn select_row(app: &mut App, label: &str, nth: usize) {
     *cursor = found;
 }
 
-/// Edit the `nth` settings or library row labeled `label`, from 0, to hold `text`, as typed
-/// over its value and saved.
+/// `nth` counts from 0; typed over the value and saved.
 fn set_field(app: &mut App, label: &str, nth: usize, text: &str) {
     select_row(app, label, nth);
     press(app, &[KeyCode::Enter]);
@@ -466,15 +445,14 @@ fn set_field(app: &mut App, label: &str, nth: usize, text: &str) {
     press(app, &[KeyCode::Enter]);
 }
 
-/// Choose `choice` from the list the `nth` settings or library row labeled `label` opens, from
-/// 0.
+/// `nth` counts from 0.
 fn pick(app: &mut App, label: &str, nth: usize, choice: &str) {
     select_row(app, label, nth);
     press(app, &[KeyCode::Enter]);
     choose(app, choice);
 }
 
-/// Open the settings box on `category`, its rows focused.
+/// Leaves its rows focused.
 fn open_settings(app: &mut App, category: Category) {
     command(app, "/settings");
     open_category(app, category);
@@ -496,8 +474,7 @@ fn open_category(app: &mut App, category: Category) {
     press(app, &[KeyCode::Right]);
 }
 
-/// The value the `nth` settings row labeled `label` shows, from 0, and whether it is
-/// overridden.
+/// `nth` counts from 0; also whether it is overridden.
 fn value_of(app: &mut App, label: &str, nth: usize) -> (String, bool) {
     let row = (settings(app).rows.iter())
         .filter(|row| row.label == label && !row.is_heading())
@@ -506,7 +483,6 @@ fn value_of(app: &mut App, label: &str, nth: usize) -> (String, bool) {
     (row.value.clone().unwrap_or_default(), row.overridden)
 }
 
-/// What the settings or the library box is doing.
 fn board_mode(app: &mut App) -> &mut BoardMode {
     match app.boxes.last_mut() {
         Some(Surface::Settings(settings)) => &mut settings.mode,
@@ -515,7 +491,6 @@ fn board_mode(app: &mut App) -> &mut BoardMode {
     }
 }
 
-/// The list up in place of the settings or the library rows.
 fn box_list(app: &mut App) -> &mut List {
     settle(app);
     match board_mode(app) {
@@ -524,7 +499,6 @@ fn box_list(app: &mut App) -> &mut List {
     }
 }
 
-/// The labels the list up in place of the rows shows.
 fn list_labels(app: &mut App) -> Vec<String> {
     let list = box_list(app);
     list.shown()
@@ -549,7 +523,6 @@ fn choose(app: &mut App, label: &str) {
     press(app, &[KeyCode::Enter]);
 }
 
-/// The top box's title row.
 fn box_title(app: &mut App) -> String {
     picker_box(app).0
 }
@@ -561,8 +534,7 @@ fn description_row(app: &mut App) -> String {
     rows[rule + 1].clone()
 }
 
-/// Register a turn holding what `message` makes in the chat `id` behind the application's back,
-/// returning the turn as the runtime shows it.
+/// Behind the application's back; returns the turn as the runtime shows it.
 fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
     let turn = app
         .runtime
@@ -591,7 +563,6 @@ fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnVi
     })
 }
 
-/// The `StreamEvent` variant `$variant` carrying `turn` for the chat `chat_id`.
 macro_rules! turn_event {
     ($variant:ident, $chat_id:expr, $turn:expr) => {
         StreamEvent::$variant {
@@ -601,7 +572,6 @@ macro_rules! turn_event {
     };
 }
 
-/// A delta of `content` into the turn `turn_id` of the chat `chat_id`.
 fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
     StreamEvent::Delta {
         chat_id: chat_id.to_owned(),
@@ -614,7 +584,6 @@ fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
     }
 }
 
-/// Assert the shown chat's turns are the runtime's.
 fn assert_synced(app: &App) {
     let chat = shown_chat(app);
     assert_eq!(
@@ -623,7 +592,6 @@ fn assert_synced(app: &App) {
     );
 }
 
-/// The contents of the transcript's active messages, in order.
 fn transcript(app: &App) -> Vec<String> {
     let turns = &shown_chat(app).view.turns;
     turns
@@ -646,12 +614,10 @@ fn chat_with_turns(app: &mut App, count: usize) -> String {
     id
 }
 
-/// The composer's text.
 fn composer(app: &App) -> &str {
     app.composer.text()
 }
 
-/// The foreground of the cell at `x`, `y`.
 fn fg_at(buffer: &Buffer, x: u16, y: u16) -> Color {
     buffer[(x, y)].fg
 }
@@ -1927,12 +1893,10 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     assert_eq!(shown.message.unwrap().content, "  It was late.  ");
 }
 
-/// Mark the message at `index` in the shown chat.
 fn mark(app: &mut App, index: usize) {
     shown_chat_mut(app).set_mark(index);
 }
 
-/// The label of the action highlighted in the dock.
 fn highlighted(app: &App) -> Option<String> {
     match &app.docked {
         Some(Docked::Actions { turn, cursor }) => {
@@ -1951,7 +1915,6 @@ fn docked(app: &mut App) -> Vec<String> {
         .collect()
 }
 
-/// The actions the marked message offers, as the dock lists them.
 fn offered(app: &mut App) -> Vec<String> {
     app.focus = Focus::Transcript;
     press(app, &[KeyCode::Tab]);
@@ -1962,8 +1925,7 @@ fn offered(app: &mut App) -> Vec<String> {
         .collect()
 }
 
-/// Dock the marked message's actions from the transcript and run the one labeled `label`,
-/// reached by Tab.
+/// Docks from the transcript and reaches the action labeled `label` by Tab.
 fn act(app: &mut App, label: &str) {
     app.focus = Focus::Transcript;
     press(app, &[KeyCode::Tab]);
@@ -1981,8 +1943,7 @@ fn act(app: &mut App, label: &str) {
     press(app, &[KeyCode::Enter]);
 }
 
-/// Connect the chat `id` to the Local koboldcpp preset on a port nothing listens on, so its
-/// prompts are built and its generations fail at once.
+/// On a port nothing listens on, so its prompts build and its generations fail at once.
 fn connect(app: &mut App, id: &str) {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -1997,7 +1958,6 @@ fn connect(app: &mut App, id: &str) {
     app.refresh();
 }
 
-/// The index of the first drawn row of the transcript that says `text`.
 fn transcript_row(app: &App, text: &str) -> usize {
     (app.transcript.rows.rows.iter())
         .position(|row| row.line.to_string().contains(text))
@@ -2751,7 +2711,6 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
 
 // The settings box.
 
-/// Put the shown chat on OpenRouter speaking Chat Completions.
 fn on_chat_completions(app: &mut App) {
     let id = shown_chat(app).id.clone();
     let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Openrouter)));
@@ -2759,7 +2718,6 @@ fn on_chat_completions(app: &mut App) {
     app.refresh();
 }
 
-/// The shown chat's setting `key` of `kind`, as the chat reads it.
 fn chat_setting(app: &App, kind: Kind, key: &str) -> Value {
     let id = shown_chat(app).id.clone();
     let config = app.runtime.config();
@@ -2781,7 +2739,6 @@ fn run_act(app: &mut App, act: &str) {
     panic!("no action {act:?}: {}", box_title(app));
 }
 
-/// The actions the highlighted settings or library row offers, as their labels.
 fn acts(app: &mut App) -> Vec<String> {
     let acts = match app.boxes.last() {
         Some(Surface::Settings(settings)) => settings.actions(),
@@ -4175,7 +4132,6 @@ fn the_endpoints_under_the_test_row_refresh_each_tick() {
 
 // The library, in its box.
 
-/// Highlight the library's kind `kind` by its keys, and focus its rows.
 fn highlight_kind(app: &mut App, kind: Kind) {
     let highlighted = |app: &mut App| {
         let library = library(app);
@@ -4195,7 +4151,6 @@ fn highlight_kind(app: &mut App, kind: Kind) {
     press(app, &[KeyCode::Right]);
 }
 
-/// The name of the item the library shows of the kind highlighted.
 fn shown(app: &mut App) -> String {
     let library = library(app);
     let shown = library.content.shown[library.category].clone();
@@ -4655,8 +4610,7 @@ fn the_library_lists_a_connection_s_models_and_providers_in_place() {
     );
 }
 
-/// The providers a model-provider listing returns, as `Runtime::list_model_providers` decodes
-/// them.
+/// As `Runtime::list_model_providers` decodes them.
 fn listed_providers() -> Vec<ModelProvider> {
     [
         ("atlas-cloud", "AtlasCloud"),
@@ -5178,12 +5132,10 @@ fn the_picker_is_up_at_start_and_after_the_last_close() {
 
 // Input history and the model picker.
 
-/// The time `seconds` before the application's wall clock.
 fn ago(app: &App, seconds: i64) -> jiff::Timestamp {
     app.wall_now() - jiff::SignedDuration::from_secs(seconds)
 }
 
-/// Send each of `texts` from the composer, in order.
 fn send_all(app: &mut App, texts: &[&str]) {
     for text in texts {
         command(app, text);
@@ -5204,7 +5156,6 @@ fn dock_rows(app: &mut App) -> Vec<String> {
         .collect()
 }
 
-/// The dock's rows' values.
 fn dock_values(app: &mut App) -> Vec<String> {
     settle(app);
     let dock = app.dock.as_ref().expect("the dock is up");
@@ -5453,7 +5404,6 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
     );
 }
 
-/// Listen on a loopback port, answering every request with `status` and `body`.
 fn serve(status: u16, body: String) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -5477,8 +5427,7 @@ fn serve(status: u16, body: String) -> u16 {
     port
 }
 
-/// Listen on a loopback port, answering each request, its body read, with the status and body
-/// `answer` gives for its path.
+/// Reads each request's body, answering with what `answer` gives for its path.
 fn serve_paths(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -5541,8 +5490,7 @@ impl Gate {
     }
 }
 
-/// A provider on a loopback port answering each request as `answer` does for its path only
-/// once the test releases it, telling the test each path as it arrives.
+/// Answers as `answer` does only once released, telling the test each path as it arrives.
 struct Held {
     port: u16,
     gate: Gate,
@@ -5552,15 +5500,13 @@ struct Held {
 }
 
 impl Held {
-    /// The path of the next request to arrive, waiting for it.
     fn arrived(&self) -> String {
         self.arrivals
             .recv_timeout(Duration::from_secs(10))
             .expect("a request arrives")
     }
 
-    /// Whether every request so far is still held: none answered for want of a release, which
-    /// a caller waiting on its answer would have forced.
+    /// Whether no request was answered for want of a release, as a waiting caller would force.
     fn holding(&self) -> bool {
         !self.waited_out.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -5604,7 +5550,6 @@ fn koboldcpp_backend(path: &str) -> (u16, String) {
     }
 }
 
-/// Put the shown chat on the Local koboldcpp preset, reached on the loopback `port`.
 fn on_koboldcpp(app: &mut App, port: u16) {
     let id = shown_chat(app).id.clone();
     let connection = json!({"address": "127.0.0.1", "port": port});
@@ -5616,9 +5561,7 @@ fn on_koboldcpp(app: &mut App, port: u16) {
     app.refresh();
 }
 
-/// The models of the chat, of the chat defaults, or of a connection preset, listed by
-/// OpenRouter at the loopback `port`, the provider being code-owned and so out of any config
-/// file's reach.
+/// Via OpenRouter on the loopback `port`; the provider is code-owned, out of any config's reach.
 fn loopback_models(port: u16) -> ListModels {
     Arc::new(move |runtime, listing| {
         let mut config = runtime.config();
@@ -5646,14 +5589,12 @@ fn loopback_models(port: u16) -> ListModels {
     })
 }
 
-/// The OpenRouter listing the picker is tested over.
 const MODELS: &str = r#"{"data":[
     {"id":"test/model-1","name":"Model One","context_length":1000000,"top_provider":{"context_length":262144}},
     {"id":"openrouter/auto","name":"Auto Router"},
     {"id":"test/model-3","name":"Model Three","context_length":8192}
 ]}"#;
 
-/// Put the shown chat on OpenRouter with `model`.
 fn on_openrouter(app: &mut App, model: &str) {
     let id = shown_chat(app).id.clone();
     let connection = json!({"model": model}).as_object().unwrap().clone();
@@ -5800,7 +5741,6 @@ fn a_model_named_after_model_is_set_outright() {
 
 // The turn tree.
 
-/// The turn tree, the top box.
 fn tree(app: &mut App) -> &mut Tree {
     match app.boxes.last_mut() {
         Some(Surface::Tree(tree)) => tree,
@@ -5808,8 +5748,7 @@ fn tree(app: &mut App) -> &mut Tree {
     }
 }
 
-/// The turn tree box's title row, and its window's rows up to the last drawn, as drawn at 120
-/// by 30.
+/// Rows up to the last drawn, as drawn at 120 by 30.
 fn tree_box(app: &mut App) -> (String, Vec<String>) {
     let (title, mut rows) = box_at(app, 120, 30);
     while rows.last().is_some_and(String::is_empty) {
@@ -5818,16 +5757,12 @@ fn tree_box(app: &mut App) -> (String, Vec<String>) {
     (title, rows)
 }
 
-/// The shown chat's leaf as the runtime holds it.
 fn leaf(app: &App) -> Option<String> {
     let id = &shown_chat(app).id;
     app.runtime.tree_view(id).unwrap().leaf
 }
 
-/// A chat forked twice, opened on its newest branch: a first question and answer, then the
-/// second question with two answers, the older answer's branch left, then the other question
-/// and its answer, where the conversation is. Returns the chat's id and its turns' ids, in the
-/// order they were made.
+/// Q&A, a second question with two answers (older branch left), then another Q&A; ids in order.
 fn forked_chat(app: &mut App) -> (String, Vec<String>) {
     let id = app.runtime.create_chat(None);
     let mut turns = Vec::new();
@@ -6153,8 +6088,7 @@ fn a_switch_from_the_tree_shows_the_path_it_leaves() {
         "the runtime holds the same path"
     );
 
-    // A switch while a generation runs stops it, and its outcome shows the path afresh rather
-    // than putting its turn in the transcript.
+    // A switch mid-generation stops it; its outcome redraws the path instead of adding its turn.
     set_live(&mut app, Generate::Send(String::new()));
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
@@ -6296,7 +6230,6 @@ fn the_tree_opens_by_command_and_esc_and_closes_by_esc_and_switch() {
 
 // Markdown rendering.
 
-/// A chat showing one assistant message saying `content`, opened, and its id.
 fn reply_chat(app: &mut App, content: &str) -> String {
     let id = app.runtime.create_chat(None);
     add_model_turn(app, &id, content, "");
@@ -6304,8 +6237,7 @@ fn reply_chat(app: &mut App, content: &str) -> String {
     id
 }
 
-/// The transcript's rows as they would draw now, less the card's header, its footer, and the
-/// blank after it.
+/// Less the card's header, its footer, and the blank after it.
 fn rendered(app: &App) -> Vec<String> {
     let rows = app.transcript_rows().rows;
     let texts: Vec<String> = (rows.iter())
@@ -6704,7 +6636,6 @@ fn a_rendering_is_cached_until_its_text_or_a_flag_changes() {
     assert_shows(&mut app, "    Thinks more.");
 }
 
-/// Draw the application at 80 by 24.
 fn draw_default(app: &mut App) {
     draw(app, 80, 24);
 }
@@ -6838,13 +6769,11 @@ struct Figures {
     received: Option<f64>,
 }
 
-/// When every message these tests add was queued.
 fn queued() -> ashyo::chat::Timestamp {
     ashyo::chat::Timestamp("2026-03-04T09:05:07Z".parse().unwrap())
 }
 
-/// Register a model message saying `content` and thinking `reasoning` in the chat `id`, from
-/// `koboldcpp - m`, queued at [`queued`], holding `figures`.
+/// From `koboldcpp - m`, queued at [`queued`], holding `figures`.
 fn add_figured_turn(app: &App, id: &str, content: &str, reasoning: &str, figures: Figures) {
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat);
@@ -6866,7 +6795,6 @@ fn add_figured_turn(app: &App, id: &str, content: &str, reasoning: &str, figures
     });
 }
 
-/// A chat holding one model message with `figures`, opened.
 fn figured_chat(app: &mut App, figures: Figures) -> String {
     let id = app.runtime.create_chat(None);
     add_figured_turn(app, &id, "Answer.", "", figures);
@@ -6874,19 +6802,16 @@ fn figured_chat(app: &mut App, figures: Figures) -> String {
     id
 }
 
-/// Every transcript row's text, as it would draw now.
 fn card_rows(app: &App) -> Vec<String> {
     (app.transcript_rows().rows.iter())
         .map(|row| super::transcript::line_text(&row.line))
         .collect()
 }
 
-/// The first card's header.
 fn header(app: &App) -> String {
     card_rows(app)[0].clone()
 }
 
-/// The first card's participant and time as its header writes them.
 fn participant_and_time(app: &App) -> (String, String) {
     let message = shown_chat(app).view.turns[0].message.clone();
     let message = message.unwrap();
@@ -7054,8 +6979,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Generation queued");
     assert_eq!(fg_at(&buffer, 4, y), P.dim, "dimmed");
-    // No reply time, no reasoning, no generation tokens: `unknown`, `0s`, and no rate; a
-    // duration on a tie rounded up, as `toFixed` rounds it.
+    // Nothing measured: `unknown`, `0s`, no rate; a duration tie rounds up, as `toFixed` does.
     let sparse = Figures {
         content_tokens: Some(12),
         content_duration: 0.125,
@@ -7248,8 +7172,7 @@ const SCHEMES: [(ColorScheme, Color, Color, Color); 8] = {
     ]
 };
 
-/// The cell at the top left of `app`'s window, where nothing is drawn with no chat shown: the
-/// base.
+/// Nothing is drawn at the top left with no chat shown, so it is the base.
 fn base_of(buffer: &Buffer) -> Color {
     buffer[(0, 0)].bg
 }

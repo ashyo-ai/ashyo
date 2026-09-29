@@ -1,3 +1,4 @@
+//! The settings and library box.
 
 use ashyo::config::{ColorScheme, Kind};
 use ashyo::provider::{Model, ModelProvider};
@@ -17,13 +18,16 @@ use super::format::{self, fitting, width, wrap_words};
 use super::scroll::{LIST_CHROME, draw_list, follow_row, nearest_row};
 use super::theme::{P, band, bold, fg};
 
+/// The two rows describing the highlighted row.
 const DESCRIPTION_ROWS: u16 = 2;
 
-/// The window's rows neither list takes: the rule over the description rows, and those.
+/// The rule over the description rows, and those.
 const CHROME: u16 = 1 + DESCRIPTION_ROWS;
 
+/// When every provider is listed already.
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
 
+/// While the providers are listed.
 pub const LOADING: &str = "Loading...";
 
 pub const NAME_REQUIRED: &str = "Name is required.";
@@ -33,43 +37,37 @@ pub const CARD_PATH: &str = "Path to a .json or .png file.";
 /// The appearance preference whose list previews each scheme as its highlight moves.
 const COLOR_SCHEME: &str = "color_scheme";
 
-/// What a box holds: its categories, each category's rows, and what a row offers on Tab.
 pub trait Content {
-    /// The box's name, first in its title.
     const NAME: &'static str;
 
-    /// The categories' names, in the order they are listed.
     fn categories(&self) -> Vec<&'static str>;
 
     /// Whether the category at `index` can be highlighted.
     fn offered(&self, index: usize) -> bool;
 
-    /// The rows of the category at `index`.
     fn rows(&self, index: usize) -> Vec<Row>;
 
     /// The line over the rows of the category at `index`, if any.
     fn status(&self, index: usize) -> Option<Line<'static>>;
 
-    /// What `row` offers on Tab, in the order Tab cycles it.
+    /// In the order Tab cycles it.
     fn actions(&self, row: &Row) -> Vec<Act>;
 
-    /// What running `act` on `row` does: asks something in the title row, or asks the application.
     fn run(&self, row: &Row, act: Act) -> Option<Run>;
 
-    /// What `text`, not blank, given for `ask` on `row` asks the application.
+    /// `text` is never blank.
     fn named(&self, row: &Row, ask: Ask, text: String) -> Option<Action>;
 
-    /// The question deleting what `row` names asks, the line under it, and the deletion.
+    /// The question, the line under it, and the deletion.
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)>;
 }
 
-/// What running an action does.
 pub enum Run {
-    /// Ask this in the title row.
     Ask(Mode),
     Do(Action),
 }
 
+/// In Tab's cycling order; a selection's preset actions appear only where they apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     Save,
@@ -82,7 +80,7 @@ pub enum Act {
     Reset,
     New,
     ImportCard,
-    /// Take the model provider with this id out of the list.
+    /// The model provider id to take out of the list.
     Remove(String),
 }
 
@@ -113,21 +111,18 @@ pub fn removals(field: &Field) -> Vec<Act> {
     ids.map(|id| Act::Remove(id.to_owned())).collect()
 }
 
-/// Setting `field` to its list less the model provider with `id`.
+/// Sets `field` to its list less the model provider with `id`.
 pub fn removal(field: &Field, id: &str) -> Action {
     let mut listed = field.value.as_array().cloned().unwrap_or_default();
     listed.retain(|value| value.as_str() != Some(id));
     Action::Set(field.target.clone(), Value::Array(listed))
 }
 
-/// What a name or a path is asked for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ask {
-    /// The name to save the settings selection as.
     SaveAs,
-    /// The name to rename the selection, or the library item, to.
     Rename,
-    /// The name of a new library item of the kind with this singular.
+    /// A new library item of the kind with this singular.
     New(&'static str),
     /// The path of a character card to import.
     Import,
@@ -162,19 +157,16 @@ impl Answer {
     }
 }
 
-/// What a list in place of the rows chooses from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choosing {
-    /// A value's options.
     Options,
-    /// The connection's models, narrowed by what is typed, as the model picker lists them.
+    /// Narrowed by what is typed, as the model picker lists them.
     Models,
     /// The model providers not yet listed.
     Providers,
 }
 
-/// A row of a list in place of the rows: the value choosing it sets, what it shows, the muted
-/// words beside that, and the muted words at its end.
+/// `description` is muted beside the label, `tail` muted at the end.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     pub value: Value,
@@ -183,9 +175,7 @@ pub struct Choice {
     pub tail: String,
 }
 
-/// A list in place of the rows: the field it sets, its choices, what was typed, the highlighted
-/// row of those shown, and the first in the window; and the number of the listing it waits for,
-/// its choices empty meanwhile.
+/// `loading` is the number of the listing awaited, `choices` empty meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct List {
     pub field: Field,
@@ -198,8 +188,7 @@ pub struct List {
 }
 
 impl List {
-    /// The list choosing `choosing` from `choices`, the highlight on the one at `cursor`, the
-    /// narrowing text empty and nothing loading.
+    /// The narrowing text empty and nothing loading.
     fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
         List {
             field,
@@ -212,7 +201,7 @@ impl List {
         }
     }
 
-    /// The options of `field`, the highlight on its value.
+    /// The highlight on the field's value.
     fn options(field: Field) -> List {
         let choices = (field.options.iter())
             .map(|(value, label)| Choice {
@@ -228,7 +217,6 @@ impl List {
         List::new(field, Choosing::Options, choices, cursor)
     }
 
-    /// The list of `choosing` for `field` waiting for the listing numbered `request`.
     fn loading(field: Field, choosing: Choosing, request: u64) -> List {
         List {
             loading: Some(request),
@@ -236,8 +224,7 @@ impl List {
         }
     }
 
-    /// `models` for the model `field`: each its name, marked when it is the field's, its id, and
-    /// its context length when known; the highlight on the field's.
+    /// Each marked when it is the field's, with its id and its context length when known.
     fn models(field: Field, models: Vec<Model>) -> List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice> = (models.into_iter())
@@ -286,6 +273,7 @@ impl List {
         List::new(field, Choosing::Providers, choices, 0)
     }
 
+    /// Models matching the trimmed text by name or id, ignoring case, at most a hundred.
     pub fn shown(&self) -> Vec<&Choice> {
         if self.choosing != Choosing::Models {
             return self.choices.iter().collect();
@@ -305,6 +293,7 @@ impl List {
         self.field.target == Target::Ui(COLOR_SCHEME)
     }
 
+    /// With the highlighted line; with no choice, why not, the loading row while waiting.
     fn lines(&self, columns: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let shown = self.shown();
         if shown.is_empty() {
@@ -341,41 +330,34 @@ impl List {
     }
 }
 
-/// What the box is doing.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
-    /// Listing the rows.
     Rows,
-    /// Showing the highlighted row's action at this index of its actions in the title row.
+    /// Showing the highlighted row's action at this index in the title row.
     Act(usize),
-    /// Asking in the title row for a name or a path.
-    Name { ask: Ask, text: String },
-    /// Asking in the title row whether to delete what the highlighted row names.
+    /// Asking for a name or a path in the title row.
+    Name {
+        ask: Ask,
+        text: String,
+    },
     Delete,
-    /// Asking in the title row what to do with the unsaved changes of the item of `kind` before
-    /// switching to the one named `name`, or none: the answer at this index of `answers`.
+    /// Asking what to do with unsaved changes of `kind` before switching to `name`, if any.
     Switch {
         kind: Kind,
         name: Option<String>,
         answers: Vec<Answer>,
         answer: usize,
     },
-    /// Listing what the highlighted row's value is chosen from in place of the rows.
     List(List),
-    /// Editing the highlighted row's value in the row.
     Edit(Editor),
 }
 
-/// The box over `content`.
 pub struct Board<C> {
     pub content: C,
-    /// The highlighted category, and the first in its window.
     pub category: usize,
     pub category_offset: usize,
-    /// Whether the rows have the focus rather than the categories.
     pub on_rows: bool,
     pub rows: Vec<Row>,
-    /// The highlighted row, and the first line of the rows' window.
     pub cursor: usize,
     pub offset: usize,
     /// Whether the next draw brings the focused list's highlight into its window.
@@ -383,7 +365,6 @@ pub struct Board<C> {
     pub mode: Mode,
 }
 
-/// The rows the lists take in a window of `height` rows.
 fn body(height: usize) -> usize {
     height.saturating_sub(usize::from(CHROME)).max(1)
 }
@@ -415,8 +396,6 @@ fn row_line(row: &Row, columns: usize) -> Line<'static> {
 }
 
 impl<C: Content> Board<C> {
-    /// The box over `content`: its first category highlighted, that category's first row too,
-    /// the categories focused.
     pub fn new(content: C) -> Board<C> {
         let mut this = Board {
             content,
@@ -434,8 +413,7 @@ impl<C: Content> Board<C> {
         this
     }
 
-    /// Build the highlighted category's rows afresh from the content, the highlight kept on its
-    /// row, or the nearest one before it that can take it.
+    /// The highlight stays on its row, or the nearest one before it that can take it.
     pub fn rebuild(&mut self) {
         self.rows = self.content.rows(self.category);
         if self.rows.get(self.cursor).is_none_or(Row::is_heading) {
@@ -447,7 +425,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Highlight the category at `index`, its rows shown from the first.
     pub fn highlight(&mut self, index: usize) {
         self.category = index;
         self.cursor = 0;
@@ -461,18 +438,14 @@ impl<C: Content> Board<C> {
         field::first(&self.rows)
     }
 
-    /// The highlighted row.
     pub fn current(&self) -> Option<&Row> {
         self.rows.get(self.cursor).filter(|row| !row.is_heading())
     }
 
-    /// What the highlighted row offers on Tab.
     pub fn actions(&self) -> Vec<Act> {
         (self.current()).map_or_else(Vec::new, |row| self.content.actions(row))
     }
 
-    /// Put the list of `choosing` for the highlighted row in place of the rows, waiting for the
-    /// listing numbered `request`.
     pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
         if let Some(field) = self.current().and_then(|row| row.field.clone()) {
             self.mode = Mode::List(List::loading(field, choosing, request));
@@ -480,13 +453,11 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Whether a list up in place of the rows waits for the listing numbered `request`.
     pub fn awaits(&self, request: u64) -> bool {
         matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
     }
 
-    /// Fill the list waiting for its listing with `answer`: the models, or the providers the
-    /// row does not list, what was typed kept; a refusal takes the list down and is returned.
+    /// Keeps what was typed; a refusal takes the list down and is returned.
     pub fn answer(&mut self, answer: Result<runtime::Answer, String>) -> Result<(), String> {
         let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
             return Ok(());
@@ -505,8 +476,7 @@ impl<C: Content> Board<C> {
         Ok(())
     }
 
-    /// The color scheme the Theme colors list highlights while it is up, which the frame is
-    /// drawn in until the list closes.
+    /// The frame is drawn in the Theme colors list's highlighted scheme until the list closes.
     pub fn previewed_scheme(&self) -> Option<ColorScheme> {
         let Mode::List(list) = &self.mode else {
             return None;
@@ -518,8 +488,6 @@ impl<C: Content> Board<C> {
         serde_json::from_value(choice.value.clone()).ok()
     }
 
-    /// Whether typing goes to the box as text: to the row's field, the name or path asked for,
-    /// or the models' filter.
     pub fn takes_text(&self) -> bool {
         match &self.mode {
             Mode::Edit(_) | Mode::Name { .. } => true,
@@ -528,8 +496,7 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Put `text` where typing goes: in the row's field, or on one line in the name or path
-    /// asked for or the models' filter.
+    /// One line only in the name or path asked for or the models' filter.
     pub fn paste(&mut self, text: &str) {
         let line = text.replace(['\r', '\n'], " ");
         match &mut self.mode {
@@ -544,8 +511,7 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// A key, with a window of `height` rows. The box owns every key; what it asks owns every key
-    /// while it asks.
+    /// The box owns every key; what it asks owns every key while it asks.
     pub fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
         let visible = body(height);
         match std::mem::replace(&mut self.mode, Mode::Rows) {
@@ -564,9 +530,7 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// A key while the rows are listed: Esc closes; ← and → move the focus between the lists,
-    /// ↑ and ↓ the highlight within the focused one; the pages move its window, leaving its
-    /// highlight; Enter changes the highlighted row and Tab shows what it offers.
+    /// Esc closes; ← → move focus, ↑ ↓ the highlight, pages the window; Enter changes, Tab offers.
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Esc => return Command::Back,
@@ -587,8 +551,7 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Move the focused list's highlight by `delta` onto a row it can take, stopping at either
-    /// end; a new category shows its rows from the first.
+    /// Skips rows that cannot take the highlight and stops at either end.
     fn step(&mut self, delta: isize) {
         self.follow = true;
         if self.on_rows {
@@ -608,6 +571,7 @@ impl<C: Content> Board<C> {
         }
     }
 
+    /// Leaves the highlight in place; the draw clamps the window.
     fn page(&mut self, rows: isize) {
         let offset = match &mut self.mode {
             Mode::List(list) => &mut list.offset,
@@ -617,8 +581,7 @@ impl<C: Content> Board<C> {
         *offset = offset.saturating_add_signed(rows);
     }
 
-    /// The wheel at `x`, `y` in the box's `window`: the list under the pointer scrolls by
-    /// `rows`, its highlight left where it is; nothing under the lists.
+    /// Scrolls the list under the pointer, its highlight left in place; nothing under the lists.
     pub fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) {
         let lists = body(usize::from(window.height)) as u16;
         if !(window.y..window.y + lists).contains(&y) {
@@ -633,10 +596,7 @@ impl<C: Content> Board<C> {
         *offset = offset.saturating_add_signed(rows);
     }
 
-    /// Enter on the highlighted row: a boolean flips; a model lists the connection's models, a
-    /// model-provider list the providers it does not list; a value with options lists them in
-    /// place of the rows; anything else is typed in the row. A row with no value runs its first
-    /// action.
+    /// Booleans flip; models, providers, and options list; others edit; no value runs an action.
     fn change(&mut self) -> Command {
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return match self.actions().into_iter().next() {
@@ -664,8 +624,7 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// A key while the title row shows the action at `at`: Tab shows the next, Enter runs it,
-    /// Esc backs out; every other key is ignored.
+    /// Tab shows the next, Enter runs it, Esc backs out; every other key is ignored.
     fn act_key(&mut self, key: KeyEvent, at: usize) -> Command {
         let acts = self.actions();
         if acts.is_empty() {
@@ -683,7 +642,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Run `act` on the highlighted row: what it asks goes in the title row.
     fn run(&mut self, act: Act) -> Command {
         let Some(row) = self.current() else {
             return Command::None;
@@ -696,6 +654,7 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
+    /// A blank name is refused; a blank path drops it.
     fn name_key(&mut self, key: KeyEvent, ask: Ask, mut text: String) -> Command {
         let Some(row) = self.current() else {
             return Command::None;
@@ -725,8 +684,7 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// A key while the title row asks whether to delete what the highlighted row names: `y`
-    /// deletes it, `n` and Esc keep it.
+    /// `y` deletes, `n` and Esc keep.
     fn delete_key(&mut self, key: KeyEvent) -> Command {
         let plain = key.modifiers.is_empty();
         match key.code {
@@ -743,8 +701,7 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// A key while the title row asks what to do with the unsaved changes: Tab shows the next
-    /// answer, Enter gives the one shown, Esc cancels.
+    /// Tab shows the next answer, Enter gives the one shown, Esc cancels.
     fn switch_key(
         &mut self,
         key: KeyEvent,
@@ -782,9 +739,7 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// A key while a list is up in place of the rows: ↑ and ↓ move the highlight, the pages the
-    /// window; Enter chooses the highlighted row, and Esc returns to the rows, the models' filter
-    /// cleared first; typing narrows the models, Backspace widening.
+    /// Esc clears the models' filter before returning to the rows; typing narrows the models.
     fn list_key(&mut self, key: KeyEvent, mut list: List, visible: usize) -> Command {
         let shown = list.shown().len();
         let narrows = list.choosing == Choosing::Models;
@@ -829,9 +784,7 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// A key while the highlighted row's value is edited in the row: Enter saves it, the field
-    /// staying until the value is taken and a value it refuses reported; Esc puts the value
-    /// back; Tab does nothing; the composer's keys edit.
+    /// Enter saves, the field staying until the value is taken; Esc restores; Tab does nothing.
     fn edit_key(&mut self, key: KeyEvent, mut editor: Editor) -> Command {
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return Command::None;
@@ -856,14 +809,14 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
+    /// The longest name and its list's chrome.
     fn category_width(&self, columns: u16) -> u16 {
         let longest = self.content.categories().into_iter().map(width).max();
         let wanted = longest.unwrap_or(0) as u16 + LIST_CHROME;
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    /// The title row at `columns` wide: the keys the box answers, the action shown, or what it
-    /// asks, the box's name dropped first, then the topic.
+    /// The box's name is dropped first when it does not fit, then the topic.
     pub fn title(&self, columns: usize) -> String {
         let label = self.current().map_or("", |row| row.label.as_str());
         let (topic, keys) = match &self.mode {
@@ -949,6 +902,7 @@ impl<C: Content> Board<C> {
         fitting(columns, &candidates)
     }
 
+    /// The previewed scheme, a question, or the note.
     pub fn description(&self) -> String {
         match &self.mode {
             Mode::List(list) if self.previewed_scheme().is_some() => {
@@ -985,9 +939,7 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// The rows' lines at `columns` wide: the content's status line, then each row, the one
-    /// edited as its field; with the first line of the highlighted row, and the line its window
-    /// follows, the field's cursor's while it is edited.
+    /// Also the highlighted row's first line and the line the window follows, the edit cursor's.
     fn row_lines(&mut self, columns: usize) -> (Vec<Line<'static>>, usize, usize) {
         let mut lines: Vec<Line<'static>> =
             self.content.status(self.category).into_iter().collect();
@@ -1036,8 +988,6 @@ impl<C: Content> Board<C> {
         (lines, marked, followed)
     }
 
-    /// Draw the box's window, `window`: the categories, a divider, and the rows or the list in
-    /// their place, over a rule and the description rows.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let lists = body(usize::from(window.height)) as u16;
         let category_width = self.category_width(window.width);
@@ -1114,6 +1064,7 @@ impl<C: Content> Board<C> {
     }
 }
 
+/// Choosing a selection's current item does nothing, but the character's, which is chosen again.
 fn choose(field: Field, value: Value) -> Command {
     if let Target::Select(kind) = field.target
         && value == field.value

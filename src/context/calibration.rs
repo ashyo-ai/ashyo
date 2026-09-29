@@ -1,3 +1,4 @@
+//! Fits reported prompt overhead as fixed plus per-message envelope.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -5,10 +6,9 @@ use std::ops::{Add, Div, Mul, Sub};
 
 use super::{Method, Snapshot};
 
-/// The most samples kept per model and provider, the newest.
 const ENVELOPE_SAMPLE_LIMIT: usize = 32;
 
-/// An exact rational number, in lowest terms with a positive denominator.
+/// Kept in lowest terms with a positive denominator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ratio {
     numerator: i128,
@@ -24,7 +24,7 @@ fn gcd(a: i128, b: i128) -> i128 {
 }
 
 impl Ratio {
-    /// `numerator / denominator`, which must not be zero.
+    /// `denominator` must not be zero.
     fn new(numerator: i128, denominator: i128) -> Ratio {
         let divisor = gcd(numerator, denominator) * denominator.signum();
         Ratio {
@@ -40,7 +40,6 @@ impl Ratio {
         }
     }
 
-    /// The least integer not below it.
     pub fn ceil(self) -> i64 {
         (-(-self.numerator).div_euclid(self.denominator)) as i64
     }
@@ -111,16 +110,13 @@ impl PartialOrd for Ratio {
     }
 }
 
-/// The overhead a backend reported beyond the tokenized items of a prompt of `messages`
-/// messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Sample {
     pub messages: i64,
     pub overhead: i64,
 }
 
-/// A least-squares line through samples: `fixed` plus `envelope` per message, with the largest
-/// distance of a sample from it.
+/// A least-squares line through samples, with the largest distance of a sample from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fit {
     pub fixed: Ratio,
@@ -129,13 +125,12 @@ pub struct Fit {
 }
 
 impl Fit {
-    /// The overhead the fit predicts for `messages` messages.
     pub fn predict(&self, messages: i64) -> Ratio {
         self.fixed + self.envelope * Ratio::from(messages)
     }
 }
 
-/// The samples of a model and provider, newest first, and their fit.
+/// Samples are newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
     pub samples: Vec<Sample>,
@@ -143,7 +138,6 @@ pub struct Envelope {
     pub fit: Option<Fit>,
 }
 
-/// The least-squares fit of `samples`, if they hold two distinct message counts.
 fn fit_envelope_samples(samples: &[Sample]) -> Option<Fit> {
     let first = samples.first()?.messages;
     if samples.iter().all(|sample| sample.messages == first) {
@@ -175,7 +169,6 @@ fn fit_envelope_samples(samples: &[Sample]) -> Option<Fit> {
     Some(Fit { residual, ..fit })
 }
 
-/// Whether the snapshot selects items and a vocabulary counted every one of them.
 fn all_tokenized_context_items(snapshot: &Snapshot) -> bool {
     let plan = &snapshot.plan;
     !plan.selected.is_empty()
@@ -185,7 +178,6 @@ fn all_tokenized_context_items(snapshot: &Snapshot) -> bool {
             .all(|&index| plan.candidates[index].estimate.method == Method::Tokenizer)
 }
 
-/// The tokens of the snapshot's selected items.
 pub fn sum_tokenized_context_items(snapshot: &Snapshot) -> i64 {
     let plan = &snapshot.plan;
     plan.selected
@@ -194,20 +186,17 @@ pub fn sum_tokenized_context_items(snapshot: &Snapshot) -> i64 {
         .sum()
 }
 
-/// The envelopes sampled so far, by model and provider.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Calibration {
     envelopes: BTreeMap<(String, String), Envelope>,
 }
 
 impl Calibration {
-    /// The envelope of `model` served by `provider`, once sampled.
     pub fn envelope(&self, model: &str, provider: &str) -> Option<&Envelope> {
         self.envelopes.get(&(model.to_owned(), provider.to_owned()))
     }
 
-    /// Add a sample of `overhead` for `messages` messages to the envelope of `model` served by
-    /// `provider`, keeping the newest samples, and refit it.
+    /// Keeps only the newest samples and refits.
     pub fn record_envelope_sample(
         &mut self,
         model: &str,
@@ -227,8 +216,7 @@ impl Calibration {
         envelope.fit = fit_envelope_samples(&envelope.samples);
     }
 
-    /// Of the fits of `model`, those of `providers` only unless there are none, the one
-    /// predicting the most overhead for `messages` messages; the first found among equals.
+    /// Prefers `providers`' fits unless none; the largest prediction wins, the first among equals.
     pub fn select_envelope_fit(
         &self,
         model: &str,
@@ -250,8 +238,7 @@ impl Calibration {
         best
     }
 
-    /// The fit for the snapshot's model among `providers`, when a vocabulary counted every
-    /// selected item: the one predicting the most overhead for the selected items.
+    /// Only when a vocabulary counted every selected item.
     pub fn select_prompt_envelope_fit(
         &self,
         snapshot: &Snapshot,
@@ -264,10 +251,7 @@ impl Calibration {
         self.select_envelope_fit(model, providers, snapshot.plan.selected.len() as i64)
     }
 
-    /// Sample the snapshot's overhead: the backend's count less the tokenized items, for the
-    /// selected items' count, under its model and the provider that served it. Only when the
-    /// backend reported a count and a provider, served the model asked for or named none, and a
-    /// vocabulary counted every selected item.
+    /// Needs a backend count, a provider serving the asked model, and every item tokenized.
     pub fn record_prompt_envelope_sample(&mut self, snapshot: &Snapshot) {
         let (Some(backend), Some(provider), Some(model)) = (
             snapshot.backend_count,

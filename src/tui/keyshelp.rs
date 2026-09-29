@@ -1,3 +1,4 @@
+//! The key help, opened by `/keys`.
 
 use super::commands::{COMMANDS, description, label};
 use super::format::{width, wrap_words};
@@ -5,9 +6,7 @@ use super::format::{width, wrap_words};
 /// Below it the descriptions read as one word per line, so each key goes on a line of its own.
 const MIN_DESCRIPTION_WIDTH: usize = 16;
 
-/// Every binding, and every command where the composer's keys are listed, each its keys and what
-/// they do; the newline row worded by whether the terminal tells Shift-Enter from Enter, and
-/// `/inspector` by whether the prompt inspector is on.
+/// Newline row worded by Shift-Enter support; `/inspector` by whether the inspector is on.
 pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
     let mut newline = "insert newline in composer".to_owned();
     if !enhanced {
@@ -239,9 +238,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
     entries
 }
 
-/// The key help's lines at `width` columns: the keys in a column as wide as the widest label and
-/// each description wrapped beside them, or each label on a line of its own over its description
-/// indented two when that leaves the descriptions too narrow.
+/// Falls back to each label on its own line over its description when the column is too narrow.
 pub fn lines(width: usize, enhanced: bool, inspector: bool) -> Vec<String> {
     let width = width.max(1);
     let entries = entries(enhanced, inspector);

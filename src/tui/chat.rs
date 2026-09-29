@@ -1,3 +1,4 @@
+//! The transcript, laid out and moved through.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -25,15 +26,12 @@ pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 const TICK: &str = "✔ ";
 const TICK_BLANK: &str = "  ";
 
-/// A row of the transcript as drawn, with where its text came from, which is what a selection
-/// over it copies.
+/// A transcript row as drawn, with the source a selection over it copies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub line: Line<'static>,
-    /// The text the row shows, none for a row nothing is copied from: a header, a footer, a
-    /// blank between cards.
+    /// None for a row nothing is copied from: a header, a footer, a blank between cards.
     pub source: Option<Source>,
-    /// Whether the row is the marked message's, down which the transcript draws its mark.
     pub marked: bool,
 }
 
@@ -42,29 +40,23 @@ pub struct Row {
 pub struct Source {
     /// Which of the transcript's texts.
     pub text: usize,
-    /// The bytes of it the row shows; for a rendered row, from where a selection beginning
-    /// before the row's text begins to where one ending past it ends.
+    /// For a rendered row, from where a selection before its text begins to where one past it ends.
     pub range: Range<usize>,
-    /// The columns the row draws before them.
     pub indent: usize,
-    /// For a row rendered from the text, where each character it draws was said.
     pub rendered: Option<Rendered>,
 }
 
 /// Where the characters a rendered row draws were said in its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
-    /// Each character, its width and the bytes of the text it was rendered from; none for one
-    /// not said there as it is drawn.
+    /// Each character's width and source bytes; none for one not said there as it is drawn.
     pub cells: Vec<(usize, Option<Range<usize>>)>,
-    /// The whole lines of the text the row's line came from, which a character said nowhere
-    /// stands for.
+    /// The whole source lines, which a character said nowhere stands for.
     pub line: Range<usize>,
 }
 
 impl Rendered {
-    /// The bytes of the text the character drawn at `column` of the row's text came from: its
-    /// own, or its whole lines for one said nowhere; none past the row's last character.
+    /// Source bytes at `column`: its own, or its whole lines if said nowhere; none past the end.
     pub fn at(&self, column: usize) -> Option<Range<usize>> {
         let mut x = 0;
         for (width, said) in &self.cells {
@@ -77,8 +69,7 @@ impl Rendered {
     }
 }
 
-/// The transcript as drawn: its rows, the texts they show slices of, the rows each turn's card
-/// takes, in the turns' order, and the row an in-place edit's cursor is on.
+/// The transcript as drawn, with each turn's card rows and the in-place edit cursor's row.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rows {
     pub rows: Vec<Row>,
@@ -96,8 +87,7 @@ impl Rows {
         });
     }
 
-    /// `text` wrapped to `width` less `indent`, each row indented by `indent` columns and drawn in
-    /// `style`, every row copying its slice of it.
+    /// Every row copies its slice of `text`.
     fn text(&mut self, text: String, indent: usize, width: usize, style: Style) {
         let index = self.texts.len();
         for range in wrap_ranges(&text, width.saturating_sub(indent)) {
@@ -116,11 +106,7 @@ impl Rows {
         self.texts.push(text);
     }
 
-    /// Rendered `lines` of `text` wrapped to `width` less `indent` and each line's lead, each
-    /// row indented by `indent` columns and its line's lead or hang; a rule drawn across the
-    /// width, a fence's rows painted in its background to the width. Every row knows where in
-    /// `text` each character it draws was said, so a selection copies the text between the
-    /// first selected character and the last; a row whose line came from none copies nothing.
+    /// Each row maps drawn characters to `text` bytes, so a selection copies what lies between.
     fn lines(&mut self, text: &str, lines: &[&markdown::Line], indent: usize, width: usize) {
         let index = self.texts.len();
         for line in lines {
@@ -195,8 +181,7 @@ impl Rows {
         self.texts.push(text.to_owned());
     }
 
-    /// `edit`'s field wrapped to `width` less `indent`, its cursor drawn if `cursor`, then the
-    /// muted line saying what Enter and Esc do; nothing in it is copied.
+    /// Draws the edit field then the Enter/Esc hint; nothing in it is copied.
     fn field(&mut self, edit: &Edit, indent: usize, width: usize, cursor: bool) {
         let editor = &edit.editor;
         let columns = width.saturating_sub(indent).max(1);
@@ -232,8 +217,7 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
     out
 }
 
-/// Which text a rendering is of: the content or the reasoning (`true`) of the message with an id,
-/// or with none of the generation streaming into the chat.
+/// The message id (none for the live generation) and whether it is the reasoning.
 type Which = (Option<String>, bool);
 
 /// A failure or a notice reported while the chat was open, after the turn it followed.
@@ -244,7 +228,6 @@ pub struct Note {
     pub report: Report,
 }
 
-/// What the status line reads of the chat.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
     /// Its persona and character, which name an unnamed chat.
@@ -255,6 +238,7 @@ pub struct Status {
     pub usage: Option<ContextUsage>,
 }
 
+/// A message card's actions, Move up and Move down standing in for a drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAction {
     /// Enable or disable the turn, as it is enabled or not.
@@ -301,7 +285,6 @@ pub struct Edit {
 }
 
 impl Edit {
-    /// The columns its field is drawn after in the card: the content's, or the reasoning's.
     pub fn indent(&self) -> usize {
         if self.reasoning { 4 } else { 2 }
     }
@@ -324,22 +307,17 @@ pub struct Chat {
     pub mark: Option<usize>,
     /// Whether a send, a swipe that generates, and a continue show their prompt first.
     pub inspector: bool,
-    /// Whether Ctrl-O opened every reasoning block, or folded every one; none while each opens
-    /// as the reasoning display has it.
+    /// Whether Ctrl-O opened or folded every reasoning block; none defers to the reasoning display.
     pub open: Option<bool>,
-    /// The messages ticked for deletion, while selecting.
     pub selecting: Option<Selecting>,
-    /// The message being edited in its card.
     pub edit: Option<Edit>,
     pub notes: Vec<Note>,
     pub status: Status,
-    /// The generation streaming into the chat.
     pub live: Option<Live>,
     /// The messages' contents and reasoning as last rendered, before wrapping.
     renders: RefCell<HashMap<Which, Rendering>>,
 }
 
-/// Whether `text` holds nothing but whitespace.
 fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
@@ -380,8 +358,7 @@ impl Chat {
         Ok(chat)
     }
 
-    /// Re-read what the settings decide: the character a reply is stamped with, whether a
-    /// message can be continued, and what the status line reads. The transcript is not re-read.
+    /// Re-reads the reply character, continuability, and status line; not the transcript.
     pub fn refresh(&mut self, runtime: &Runtime) -> Result<(), String> {
         let settings = runtime.chat_settings(&self.id).map_err(|e| e.to_string())?;
         let (provider, model) = connection(&settings);
@@ -396,7 +373,7 @@ impl Chat {
         Ok(())
     }
 
-    /// The chat's name as the status line reads it: its own, else its persona and character.
+    /// Its own name, else its persona and character.
     pub fn name(&self) -> &str {
         self.view
             .name
@@ -418,8 +395,7 @@ impl Chat {
         &self.view.turns
     }
 
-    /// Put `turn` in the transcript at its index, in place of the turn with its id, shifting the
-    /// turns after it.
+    /// Put `turn` at its index in place of the turn with its id, shifting the turns after it.
     pub fn put(&mut self, turn: TurnView) {
         let turns = &mut self.view.turns;
         if let Some(at) = turns.iter().position(|t| t.id == turn.id) {
@@ -452,15 +428,13 @@ impl Chat {
         self.reindex();
     }
 
-    /// Number the turns by their place.
     fn reindex(&mut self) {
         for (index, turn) in self.view.turns.iter_mut().enumerate() {
             turn.index = index;
         }
     }
 
-    /// The index of the marked message: the one a jump marked while there is one, else the
-    /// newest; none on an empty transcript.
+    /// The one a jump marked, else the newest; none on an empty transcript.
     pub fn marked(&self) -> Option<usize> {
         let last = self.turns().len().checked_sub(1)?;
         Some(self.mark.filter(|&mark| mark < last).unwrap_or(last))
@@ -470,21 +444,18 @@ impl Chat {
         self.turns().get(self.marked()?)
     }
 
-    /// Mark the message at `index`, the newest followed rather than indexed, so the mark stays on
-    /// whatever is said last.
+    /// Marking the newest follows it, so the mark stays on whatever is said last.
     pub fn set_mark(&mut self, index: usize) {
         self.mark = (index + 1 < self.turns().len()).then_some(index);
     }
 
-    /// The shown message with `id`.
     fn message_mut(&mut self, id: &str) -> Option<&mut MessageView> {
         (self.view.turns.iter_mut())
             .filter_map(|turn| turn.message.as_mut())
             .find(|message| message.id == id)
     }
 
-    /// Add a continue's delta to the active message of the turn with `turn_id`: its text and
-    /// reasoning, its durations so far, and when its reply was received.
+    /// Adds a continue's delta: text, reasoning, durations so far, and reply time.
     pub fn append_delta(
         &mut self,
         turn_id: &str,
@@ -508,15 +479,13 @@ impl Chat {
         }
     }
 
-    /// Open every reasoning block, or fold every one: the opposite of what Ctrl-O last did, or
-    /// of `display`'s blocks when it did nothing since the display last changed, opened unless
-    /// they are all expanded.
+    /// Flips what Ctrl-O last did, else `display`'s blocks: opened unless all expanded.
     pub fn toggle_reasoning(&mut self, display: ReasoningDisplay) {
         let open = (self.open).unwrap_or(display == ReasoningDisplay::AlwaysExpanded);
         self.open = Some(!open);
     }
 
-    /// The tail turn, if its active message is the assistant's: the turn the swipe footer is on.
+    /// The tail turn if its active message is the assistant's: the swipe footer's turn.
     fn swipeable(&self) -> Option<&TurnView> {
         self.turns().last().filter(|turn| {
             turn.message
@@ -525,8 +494,7 @@ impl Chat {
         })
     }
 
-    /// Whether the continue the footer offers applies to `turn`: the connection continues a
-    /// message, the tail turn's active message was generated, and it holds more than whitespace.
+    /// The connection continues, the tail message was generated, and it is not blank.
     fn continuable(&self, turn: &TurnView) -> bool {
         self.view.can_continue
             && self.turns().last().is_some_and(|last| last.id == turn.id)
@@ -545,8 +513,7 @@ impl Chat {
         })
     }
 
-    /// Swipe the footer's turn: to the previous alternate, or the next, generating a new one past
-    /// the last.
+    /// Swipe to the previous or next alternate, generating a new one past the last.
     pub fn swipe(&self, direction: Direction) -> Command {
         let Some(turn) = self.swipeable() else {
             return Command::None;
@@ -561,6 +528,7 @@ impl Chat {
         }
     }
 
+    /// The turn's actions, in order and where they apply; none while streaming or selecting.
     pub fn actions(&self, turn_id: &str) -> Vec<MessageAction> {
         let Some(turn) = self.turns().iter().find(|turn| turn.id == turn_id) else {
             return Vec::new();
@@ -597,8 +565,7 @@ impl Chat {
         actions
     }
 
-    /// Run `action` on the message of the turn with `turn_id`, but a deletion, which asks first:
-    /// an edit opens in the card, the rest ask the runtime.
+    /// A deletion asks first; an edit opens in the card; the rest ask the runtime.
     pub fn act(&mut self, turn_id: &str, action: MessageAction) -> Command {
         let Some(turn) = self.turns().iter().find(|turn| turn.id == turn_id) else {
             return Command::None;
@@ -640,6 +607,7 @@ impl Chat {
         }
     }
 
+    /// Opens the field in the card, cursor at the end.
     fn start_edit(&mut self, turn_id: &str, reasoning: bool) {
         let Some(message) = (self.turns().iter())
             .find(|turn| turn.id == turn_id)
@@ -663,6 +631,7 @@ impl Chat {
         });
     }
 
+    /// Enter saves, Esc reverts, Tab swallowed; None for bindings.
     pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {
         let edit = self.edit.as_mut()?;
         let plain = key.modifiers.is_empty();
@@ -691,6 +660,7 @@ impl Chat {
         self.selecting = Some(Selecting::default());
     }
 
+    /// Turns with a message.
     fn selectable(&self) -> Vec<String> {
         (self.turns().iter())
             .filter(|turn| turn.message.is_some())
@@ -715,6 +685,7 @@ impl Chat {
         selecting.anchor = Some(id);
     }
 
+    /// Ticks anchor to marked, adding to the ticks and keeping the anchor.
     pub fn tick_range(&mut self) {
         let ids = self.selectable();
         let marked = self.marked_turn().map(|turn| turn.id.clone());
@@ -744,9 +715,7 @@ impl Chat {
         }
     }
 
-    /// A key the composer answers for the chat: Enter sends its `text`, ignored while a
-    /// generation streams into the chat, and Left and Right on an empty composer swipe. None for
-    /// any other key, which edits.
+    /// Enter sends (not while streaming); Left/Right on an empty composer swipe; None edits.
     pub fn composer_key(&self, key: KeyEvent, text: &str) -> Option<Command> {
         let live = self.live.is_some();
         match key.code {
@@ -765,6 +734,7 @@ impl Chat {
         }
     }
 
+    /// The ticked count and two buttons by their keys, in the composer's place while selecting.
     pub fn selection_lines(&self) -> Option<[Line<'static>; 2]> {
         let count = self.selecting.as_ref()?.ticked.len();
         Some([
@@ -779,11 +749,7 @@ impl Chat {
         ])
     }
 
-    /// The transcript's rows at `width` columns at `now`, the cards drawn as the appearance
-    /// preferences `ui` have them: the cards, one blank row between, a live send's card after
-    /// them, and each note after the turn it followed; the marked message's rows marked, an
-    /// in-place edit's cursor drawn while `focused`. The renderings of messages no longer shown
-    /// are dropped.
+    /// Cards a blank row apart, live card last, notes after their turns; stale renderings dropped.
     pub fn rows(&self, width: usize, focused: bool, now: Instant, ui: &Ui) -> Rows {
         let live = self.live.as_ref();
         let flags = Flags::new(ui);
@@ -792,6 +758,7 @@ impl Chat {
             |turn: &TurnView| live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
         let sending =
             live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
+        // The last card with reasoning: a send's new turn last.
         let last = match sending {
             Some(live) if !live.reasoning.is_empty() => Some(self.turns().len()),
             _ => (self.turns().iter()).rposition(|turn| match swiping(turn) {
@@ -888,8 +855,7 @@ impl Chat {
         rows
     }
 
-    /// Add `said`'s rows to `rows`, rendered under `flags` and wrapped to `width` after `indent`
-    /// columns, its rendering kept, and fed only what it adds while it streams.
+    /// Keeps the rendering, fed only what it adds while it streams.
     fn render(&self, rows: &mut Rows, said: Said, indent: usize, width: usize, flags: Flags) {
         let mut renders = self.renders.borrow_mut();
         let rendering =
@@ -898,8 +864,7 @@ impl Chat {
         rows.lines(said.text, &rendering.lines(), indent, width);
     }
 
-    /// Add a message's content to `rows`, as [`Chat::render`] renders it, at the card's indent;
-    /// nothing when it is blank, and a waiting label, which is not the message's, as it is.
+    /// Nothing when blank; a waiting label, not the message's, is drawn as is.
     fn body(&self, rows: &mut Rows, said: Said, width: usize, flags: Flags) {
         if blank(said.text) {
             return;
@@ -911,7 +876,6 @@ impl Chat {
         self.render(rows, said, 2, width, flags);
     }
 
-    /// The card of `card`'s turn.
     fn card(&self, rows: &mut Rows, card: &Card) {
         let Card {
             turn,
@@ -1017,8 +981,7 @@ impl Chat {
                 rows.push(Line::styled(format!("  {line}"), fg(P.dim)));
             }
         }
-        // The texts a generation streams into: a swipe's preview, a send's reply, or the message
-        // a continue appends to.
+        // Where a generation streams: a swipe's preview, a send's reply, or a continued message.
         let continued = Generate::Continue(turn.id.clone());
         let streaming = match swiping {
             Some(live) => live.received,
@@ -1089,10 +1052,7 @@ impl Chat {
     }
 }
 
-/// A card to draw: its turn, the `number`th with a message, its reply from `swiping` while that
-/// generates it (a swipe's preview, or a sent reply's new turn, once the generation started), at
-/// `width` columns and `now`, the edit's cursor drawn while `focused`, drawn as the appearance
-/// preferences `ui` have it, `last` if it is the last card with reasoning.
+/// `swiping` is set once its generation starts; `last` marks the last card with reasoning.
 #[derive(Clone, Copy)]
 struct Card<'a> {
     turn: &'a TurnView,
@@ -1110,17 +1070,20 @@ fn positive(seconds: f64) -> Option<f64> {
     (seconds > 0.0).then_some(seconds)
 }
 
+/// Content and reasoning durations, each above zero, summed; none when zero.
 fn measured((content, reasoning): (f64, f64)) -> Option<f64> {
     let total = positive(content).unwrap_or(0.0) + positive(reasoning).unwrap_or(0.0);
     positive(total)
 }
 
+/// Completion plus reasoning tokens; none unless completion tokens are above zero.
 fn generation_tokens(model: Option<&ModelView>) -> Option<u64> {
     let model = model?;
     let completion = model.completion_tokens.filter(|&tokens| tokens > 0)?;
     Some(completion + model.reasoning_tokens.unwrap_or(0))
 }
 
+/// Content plus reasoning tokens, else the generation's; none unless above zero.
 fn token_count(message: &MessageView) -> Option<u64> {
     let model = message.model.as_ref();
     match message.content_tokens.filter(|&tokens| tokens > 0) {
@@ -1129,8 +1092,6 @@ fn token_count(message: &MessageView) -> Option<u64> {
     }
 }
 
-/// What a message's timing lines read: when it was queued and its reply received, its content's
-/// and reasoning's durations, and the tokens its generation produced.
 struct Timing {
     queued: Timestamp,
     received: Option<Timestamp>,
@@ -1139,6 +1100,7 @@ struct Timing {
 }
 
 impl Timing {
+    /// The timing lines; the token rate only when tokens and seconds are both above zero.
     fn lines(&self) -> Vec<String> {
         let (content, reasoning) = self.durations;
         let first_token = (self.received)
@@ -1162,8 +1124,7 @@ impl Timing {
     }
 }
 
-/// A text to render: which it is, what it says so far, whether a generation is streaming into
-/// it, and the style it is drawn in before markdown styles it.
+/// A text to render; its style is the base markdown styles over.
 struct Said<'a> {
     which: Which,
     text: &'a str,
@@ -1171,6 +1132,7 @@ struct Said<'a> {
     base: Style,
 }
 
+/// Its text, or while nothing has come, how long it has waited.
 fn live_text(live: &Live, now: Instant) -> String {
     if live.received {
         return live.content.clone();
@@ -1184,6 +1146,7 @@ fn live_text(live: &Live, now: Instant) -> String {
     }
 }
 
+/// A failure as an `error:` row, a notice as an `ashyo` line, under a muted rule.
 fn note_rows(rows: &mut Rows, report: &Report, width: usize) {
     match report {
         Report::Failure(message) => {

@@ -1,7 +1,3 @@
-//! A field list as the settings and the library lay it out in their box: rows built from the
-//! view specs, each a heading or a field with its label, value, and the note on it, and what
-//! editing a field sets.
-
 use ashyo::config::Kind;
 use ashyo::view::{Control, LabeledOption, NamedOption, Number, SamplerField};
 use ratatui::style::Color;
@@ -43,7 +39,6 @@ pub struct Field {
     pub control: Control,
     pub value: Value,
     pub integer: bool,
-    /// The values to choose from, each with its label.
     pub options: Vec<(Value, String)>,
 }
 
@@ -58,12 +53,10 @@ impl Field {
         }
     }
 
-    /// The field choosing its value from `options`, each with its label.
     pub fn options(self, options: Vec<(Value, String)>) -> Field {
         Field { options, ..self }
     }
 
-    /// The field taking only whole numbers, if `integer`.
     pub fn integer(self, integer: bool) -> Field {
         Field { integer, ..self }
     }
@@ -73,8 +66,7 @@ impl Field {
         !self.options.is_empty() && self.control != Control::MultiSelect
     }
 
-    /// The value as the editor starts with it: a string as itself, a list of strings one per
-    /// line, nothing for null, a secret empty, and anything else as its JSON.
+    /// A list of strings one per line, null as nothing, a secret empty, anything else as JSON.
     pub fn text(&self) -> String {
         if self.control == Control::Secret {
             return String::new();
@@ -94,8 +86,7 @@ impl Field {
         }
     }
 
-    /// The value `text` edits the field to: a number, null when blank; the non-blank lines of a
-    /// list; the JSON of a structured value; a string otherwise.
+    /// A number (null when blank), a list's non-blank lines, structured JSON, else a string.
     pub fn parse(&self, text: &str) -> Result<Value, String> {
         match self.control {
             Control::Number => {
@@ -135,7 +126,6 @@ fn lines(control: Control) -> bool {
     )
 }
 
-/// A row of a field list.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub label: String,
@@ -143,11 +133,11 @@ pub struct Row {
     pub value: Option<String>,
     /// What the row notes beside the value: limits, the value inherited, an option list.
     pub note: Option<String>,
-    /// Whether the chat overrides the value.
     pub overridden: bool,
     /// The kind of item whose actions the row offers.
     pub kind: Option<Kind>,
     pub field: Option<Field>,
+    /// The value's role, such as a status's, or a heading's; none for the text's or bold.
     pub color: Option<Color>,
 }
 
@@ -172,7 +162,6 @@ impl Row {
         }
     }
 
-    /// A row editing `field`, showing `value`.
     pub fn field(label: impl Into<String>, value: impl Into<String>, field: Field) -> Row {
         Row {
             field: Some(field),
@@ -187,7 +176,6 @@ impl Row {
         }
     }
 
-    /// The row noted `note`, if there is one.
     pub fn note_if(self, note: Option<String>) -> Row {
         match note {
             Some(note) => self.note(note),
@@ -218,8 +206,7 @@ impl Row {
     }
 }
 
-/// `value` as a row shows it, in full: a string as itself, null as `None`, a list of strings one
-/// per line, anything else as its JSON.
+/// In full: a string as itself, null as `None`, a list of strings one per line, else JSON.
 pub fn show(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),
@@ -266,7 +253,6 @@ pub fn limits(min: Option<Number>, max: Option<Number>, step: Option<Number>) ->
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-/// Join the notes present with ` · `.
 pub fn notes<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     (!parts.is_empty()).then(|| parts.join(" · "))
@@ -280,7 +266,6 @@ pub fn named_options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<(Valu
         .collect()
 }
 
-/// An option of a view's enum field, as a field's value and its label.
 pub trait Choice {
     fn choice(&self) -> (Value, String);
 }
@@ -297,14 +282,13 @@ impl Choice for LabeledOption {
     }
 }
 
-/// The `options` of a view's enum field as a field's options.
 pub fn choices<'a, C: Choice + 'a>(
     options: impl IntoIterator<Item = &'a C>,
 ) -> Vec<(Value, String)> {
     options.into_iter().map(Choice::choice).collect()
 }
 
-/// A sampler field's options, led by `Unset` when it is nullable; none when it has none.
+/// Led by `Unset` when the field is nullable.
 pub fn sampler_options<V>(field: &SamplerField<V>) -> Vec<(Value, String)> {
     if field.options.is_empty() {
         return Vec::new();

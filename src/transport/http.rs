@@ -1,7 +1,4 @@
-//! HTTP calls over `ureq`: the request each call sends, and how its outcome reads. What an
-//! outcome does to the endpoint is the caller's to apply. Each call logs its method, URL,
-//! status, and duration at `debug`, and its request and response bodies at `trace`; never its
-//! headers, which carry the API key.
+//! Logs method, URL, status, duration at `debug`, bodies at `trace`; never headers (API key).
 
 use std::cell::RefCell;
 use std::io;
@@ -21,17 +18,15 @@ use ureq::{Agent, Body, BodyReader, RequestBuilder};
 
 use super::endpoint::{GATED_CONNECT_TIMEOUT, WAIT_INTERVAL};
 
-/// The outcome of a call.
 pub(crate) enum Reply<T> {
-    /// The server answered with a success.
     Ok(T),
     /// The server answered with a 4xx or 5xx status and this body.
-    Rejected { status: u16, body: String },
-    /// Connecting or receiving hit a timeout.
+    Rejected {
+        status: u16,
+        body: String,
+    },
     TimedOut,
-    /// The connection failed.
     Failed(String),
-    /// The client failed otherwise.
     Broken(ureq::Error),
 }
 
@@ -40,17 +35,11 @@ thread_local! {
     static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
 }
 
-/// Make `cancel` the cancellation of every call this thread makes from now on: once it is set,
-/// the call's pending socket read gives up within the wait interval and its next socket write
-/// fails, both with a connection-aborted I/O error. ureq performs a call's I/O on the thread
-/// that makes it, so a request's worker sets this before it calls ureq, and the shared agent
-/// reads it at each read and write, never at connect, since a pooled connection outlives the
-/// call that opened it.
+/// A cancelled call's pending read gives up within the wait interval and its next write fails.
 pub(crate) fn cancel_calls_on_this_thread(cancel: Arc<AtomicBool>) {
     CANCEL.set(Some(cancel));
 }
 
-/// This thread's call cancellation, if it has one.
 fn cancellation() -> Option<Arc<AtomicBool>> {
     CANCEL.with_borrow(Clone::clone)
 }
@@ -62,11 +51,7 @@ fn cancelled_error() -> ureq::Error {
     ))
 }
 
-/// Bounds every socket read of a connection by the receive-response timeout of the request that
-/// opened it: ureq bounds only whole phases, and a streamed body has no phase bound, so without
-/// this a silent server would hold a read, its thread, and its socket for good. On a thread whose
-/// calls are cancellable it also ends a cancelled call's I/O: see
-/// [`cancel_calls_on_this_thread`].
+/// Bounds each socket read: ureq bounds only phases, so a silent stream would hold a read forever.
 #[derive(Debug)]
 struct ReadBound;
 
@@ -83,10 +68,7 @@ impl<In: Transport> Connector<In> for ReadBound {
     }
 }
 
-/// A transport whose every read waits at most `bound`, or less if its phase ends sooner. On a
-/// thread whose calls are cancellable, a read waits in slices of at most the wait interval,
-/// giving up between them once the call is cancelled, and a cancelled call's write sends
-/// nothing.
+/// A read waits in wait-interval slices on a cancellable thread; a cancelled call writes nothing.
 #[derive(Debug)]
 struct BoundedReads<T> {
     inner: T,
@@ -94,9 +76,7 @@ struct BoundedReads<T> {
 }
 
 impl<T: Transport> BoundedReads<T> {
-    /// Wait for input as `timeout` bounds it, in slices of at most the wait interval, failing
-    /// between slices once `cancel` is set. A slice timing out is no failure until `timeout`
-    /// passes, when it fails as a single wait of `timeout` would.
+    /// A timed-out slice is no failure until `timeout` passes, then fails as one wait of it would.
     fn await_input_sliced(
         &mut self,
         timeout: NextTimeout,
@@ -164,10 +144,7 @@ impl<T: Transport> Transport for BoundedReads<T> {
     }
 }
 
-/// The agent every call goes through: a status is an answer rather than an error, a connect
-/// times out after 10 s, and each read after the request's read timeout. Its connectors are
-/// ureq's default chain for a CONNECT proxy, TCP, and rustls, with the read bound between TCP and
-/// TLS.
+/// Statuses are answers, not errors; connects time out after 10 s; the read bound sits under TLS.
 pub(crate) fn agent() -> Agent {
     let config = Agent::config_builder()
         .http_status_as_error(false)
@@ -202,7 +179,6 @@ fn classify<T>(error: ureq::Error) -> Reply<T> {
     }
 }
 
-/// A call as its log entries name it: its method and URL, and when it started.
 struct Call<'a> {
     method: &'static str,
     url: &'a str,
@@ -255,7 +231,6 @@ fn finish<T>(
     }
 }
 
-/// Read the whole body, logging it.
 fn read_logged(call: &Call, body: Body) -> Result<String, ureq::Error> {
     let body = read_all(body)?;
     trace!("{} {} answered with body: {body}", call.method, call.url);
@@ -266,8 +241,7 @@ fn read_all(body: Body) -> Result<String, ureq::Error> {
     body.into_with_config().limit(u64::MAX).read_to_string()
 }
 
-/// GET `url`, reading the whole body; receiving the response and its body each time out after
-/// `read_timeout`.
+/// Receiving the response and its body each time out after `read_timeout`.
 pub(crate) fn get(
     agent: &Agent,
     url: &str,
@@ -283,8 +257,7 @@ pub(crate) fn get(
     finish(&call, request.call(), |body| read_logged(&call, body))
 }
 
-/// POST `content` to `url`, reading the whole body; receiving the response and its body each
-/// time out after `read_timeout`.
+/// Receiving the response and its body each time out after `read_timeout`.
 pub(crate) fn post(
     agent: &Agent,
     url: &str,
@@ -304,9 +277,7 @@ pub(crate) fn post(
     })
 }
 
-/// POST `content` to `url`, returning the body unread; receiving the response times out after
-/// `read_timeout`, and the body, which streams for as long as the server generates, only per
-/// read, after `read_timeout` without data.
+/// The streamed body times out only per read, after `read_timeout` without data.
 pub(crate) fn post_stream(
     agent: &Agent,
     url: &str,

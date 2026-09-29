@@ -1,6 +1,3 @@
-//! Converting between a [`Chat`] and its bundle, and loading a chat with normalization against
-//! the config.
-
 use std::fs;
 use std::path::Path;
 
@@ -11,12 +8,7 @@ use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
 use crate::files::{io_error, write_atomic};
 
 impl State {
-    /// Point every selection naming a config item that no longer exists elsewhere: a connection
-    /// preset to none; a sampler preset to none, clearing its overrides; a system prompt,
-    /// persona, or character to the shipped default, clearing its overrides; a context or
-    /// instruct template to the shipped default. Then refresh the connection, overriding its
-    /// protocol with one its provider speaks; a provider value naming no provider clears the
-    /// connection's overrides and preset. Returns whether anything changed.
+    /// Repoint dangling selections to none or the shipped default, then refresh the connection.
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
         let before = self.clone();
         for kind in KINDS {
@@ -38,8 +30,7 @@ impl State {
     }
 }
 
-/// The distinct participant names of the messages with `role` across every alternate of
-/// `turns`, in first-appearance order.
+/// Distinct, across every alternate, in first-appearance order.
 fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for message in turns.iter().flat_map(|turn| &turn.alternates) {
@@ -52,9 +43,7 @@ fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
 }
 
 impl Chat {
-    /// The chat a bundle holds: the id, name, and times of its `meta.json`, its state, and its
-    /// turns. A system prompt, context template, or instruct template selection of none becomes
-    /// the shipped default.
+    /// A none system prompt, context, or instruct template selection becomes the shipped default.
     pub fn from_bundle(bundle: Bundle) -> Chat {
         let Bundle {
             meta,
@@ -86,7 +75,7 @@ impl Chat {
         }
     }
 
-    /// The chat as a bundle, its `meta.json` summary derived from the chat.
+    /// The `meta.json` summary is derived from the chat.
     pub fn to_bundle(&self) -> Bundle {
         Bundle {
             meta: Meta {
@@ -108,9 +97,7 @@ impl Chat {
         }
     }
 
-    /// Read the chat in `dir` and normalize it against `config`, rewriting `state.json` if that
-    /// changed anything; then delete the records of messages it no longer holds from its context
-    /// store and cache the index of the store's item log.
+    /// Rewrites `state.json` if normalizing changed it; prunes dropped messages' context records.
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
         chat.normalize_state(dir, config)?;
@@ -122,9 +109,7 @@ impl Chat {
 }
 
 impl Chat {
-    /// Normalize the chat's state against `config` and, if that changed anything, write it from
-    /// memory to `state.json` in `dir`, creating `dir` if it does not exist. Returns whether it
-    /// changed.
+    /// Writes `state.json` only if normalizing changed anything, creating `dir` if missing.
     pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
         let changed = self.state.normalize(config);
         if changed {
@@ -135,7 +120,6 @@ impl Chat {
     }
 }
 
-/// Rewrite the `state.json` of the chat in `dir` if `change` reports changing its state.
 pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<()> {
     let path = dir.join("state.json");
     let text = fs::read_to_string(&path).map_err(io_error(&path))?;

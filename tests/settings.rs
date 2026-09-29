@@ -61,7 +61,6 @@ fn error_path(error: chat::Error) -> String {
     error.path().expect("an error with a path").to_owned()
 }
 
-/// A chat on `config` whose connection is the `Local` preset.
 fn local_chat(config: &mut Config) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(connection_preset: Some(name("Local")));
@@ -555,7 +554,7 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     );
 }
 
-/// The message and path a sampler override of `values` fails with.
+/// The message and path the override fails with.
 fn refused_sampler(chat: &mut Chat, config: &mut Config, values: Value) -> (String, String) {
     let patch = settings_patch!(sampler_overrides: map(values));
     let error = update(chat, config, patch).unwrap_err();
@@ -773,8 +772,7 @@ fn selecting_another_participant_clears_its_overrides() {
 
 // Greetings.
 
-/// `config` with the character `Nyx`, whose greetings include a blank one and the persona and
-/// character tokens.
+/// Nyx's greetings include a blank one and the persona and character tokens.
 fn add_nyx(config: &mut Config) {
     let values = map(json!({
         "description": "Cat.",

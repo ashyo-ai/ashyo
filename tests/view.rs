@@ -53,7 +53,6 @@ fn to_json(value: &impl Serialize) -> Value {
     serde_json::to_value(value).unwrap()
 }
 
-/// A chat whose connection is the preset named `preset`.
 fn chat(runtime: &Runtime, preset: &str) -> String {
     let id = runtime.create_chat(None);
     let patch = settings_patch!(connection_preset: Some(Some(preset.to_owned())));
@@ -61,7 +60,6 @@ fn chat(runtime: &Runtime, preset: &str) -> String {
     id
 }
 
-/// The field with `key` in `payload`'s array `array`.
 fn field<'a>(payload: &'a Value, array: &str, key: &str) -> &'a Value {
     payload[array]
         .as_array()
@@ -90,7 +88,7 @@ fn group_keys(payload: &Value, array: &str) -> Vec<String> {
         .collect()
 }
 
-/// A field's keys, besides those of its value.
+/// Besides those of its value.
 fn structure_keys(field: &Value, value_keys: &[&str]) -> Vec<String> {
     let mut keys: Vec<String> = field
         .as_object()
@@ -691,8 +689,7 @@ fn turn(id: &str, messages: Vec<Message>) -> Turn {
     }
 }
 
-/// The bundle of a chat whose `turns` never branched: each hanging from the one before it, the
-/// last the leaf.
+/// Each turn hanging from the one before it, the last the leaf.
 fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
     for index in 1..turns.len() {
         turns[index].parent = Some(turns[index - 1].id.clone());

@@ -5,10 +5,8 @@ use serde_json::Value;
 
 use crate::text::is_blank;
 
-/// A field type stored as one JSON value: decoded on load, encoded on save, compared by value
-/// for the sparse write rule.
+/// Compared by value for the sparse write rule.
 pub(crate) trait Scalar: Clone + PartialEq {
-    /// Decode `value`, or `None` if it has the wrong JSON type.
     fn decode(value: &Value) -> Option<Self>;
     fn encode(&self) -> Value;
 

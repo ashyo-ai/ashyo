@@ -385,7 +385,7 @@ fn files_have_the_exact_wire_text() {
     assert_eq!(parse_messages(MESSAGES_TEXT).unwrap(), bundle.turns);
 }
 
-/// `small_turns` as a tree: the second, labeled, hanging from the first and the leaf.
+/// The second, labeled, hanging from the first and the leaf.
 fn tree_bundle() -> Bundle {
     let mut turns = small_turns();
     turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
@@ -548,7 +548,6 @@ fn messages_text(values: &[Value]) -> String {
     values.iter().map(|value| format!("{value}\n")).collect()
 }
 
-/// The error and its path from parsing the messages after `edit`.
 fn messages_error(edit: impl FnOnce(&mut Vec<Value>)) -> (Error, String) {
     let mut values = messages_values();
     edit(&mut values);

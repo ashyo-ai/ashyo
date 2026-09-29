@@ -1,3 +1,4 @@
+//! Scrolling: an accent `█` thumb on a `│` border track.
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -7,18 +8,15 @@ use ratatui::text::Line;
 use super::format::wrap_words;
 use super::theme::{P, bold, fg};
 
-/// The chevron before a list's chosen row, and the columns it takes on every row.
 pub const MARKER: &str = "❯ ";
 pub const MARKER_WIDTH: u16 = 2;
 
-/// The columns a list keeps besides its text: the marker's, the blank before the bar, the bar's.
+/// The marker's columns, the blank before the bar, and the bar's.
 pub const LIST_CHROME: u16 = MARKER_WIDTH + 2;
 
-/// The rows one wheel tick moves over every surface.
 pub const WHEEL_STEP: isize = 3;
 
-/// The bar's cell on `row` of a window of `visible` rows at `offset` into `total`: the thumb's
-/// or the track's.
+/// Whether the bar's cell on `row` is the thumb's rather than the track's.
 fn thumb(row: usize, offset: usize, visible: usize, total: usize) -> bool {
     let length = (visible * visible / total).max(1);
     let start = if total > visible {
@@ -29,8 +27,7 @@ fn thumb(row: usize, offset: usize, visible: usize, total: usize) -> bool {
     (start..start + length).contains(&row)
 }
 
-/// Draw the bar of a window of `area.height` rows at `offset` into `total` in the last column of
-/// `area`; nothing when it all fits.
+/// Drawn in the last column of `area`; nothing when it all fits.
 pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
     let visible = area.height as usize;
     if visible == 0 || total <= visible || area.width == 0 {
@@ -74,7 +71,7 @@ pub fn draw_list(
     scrollbar(buffer, area, offset, lines.len());
 }
 
-/// Draw why a list in `area` has no row, `why`, muted and wrapped where its rows' text goes.
+/// Muted and wrapped where the rows' text goes.
 pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
     let text = area.width.saturating_sub(LIST_CHROME);
     let lines = wrap_words(why, usize::from(text));
@@ -84,8 +81,7 @@ pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
     }
 }
 
-/// Draw `lines` in `window` from `offset`, clamped so the window stays on them, the bar in its
-/// last column; returns the offset drawn at.
+/// Clamped so the window stays on them, the bar last; returns the offset drawn at.
 pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
     let visible = usize::from(window.height);
     let offset = offset.min(lines.len().saturating_sub(visible));
@@ -97,15 +93,13 @@ pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usi
     offset
 }
 
-/// `offset` moved by `rows`, kept inside the content.
 pub fn moved(offset: usize, rows: isize, visible: usize, total: usize) -> usize {
     offset
         .saturating_add_signed(rows)
         .min(total.saturating_sub(visible))
 }
 
-/// The offset already held while `cursor` is inside the window, else the nearest bringing it back
-/// to an edge.
+/// Keeps `offset` while `cursor` is in the window, else the nearest bringing it to an edge.
 pub fn follow_row(offset: usize, cursor: usize, visible: usize, total: usize) -> usize {
     if visible == 0 {
         return 0;
@@ -114,7 +108,7 @@ pub fn follow_row(offset: usize, cursor: usize, visible: usize, total: usize) ->
     offset.min(total.saturating_sub(visible))
 }
 
-/// A highlight brought along by a window the user scrolled, so it is never left off screen.
+/// Drags the highlight along with a user-scrolled window so it never goes off screen.
 pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> usize {
     if visible == 0 || total == 0 {
         return cursor;
@@ -122,6 +116,7 @@ pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> u
     cursor.clamp(offset, (offset + visible - 1).min(total - 1))
 }
 
+/// Looks the way the move went first (`direction` < 0 is up).
 pub fn nearest_row(
     index: usize,
     direction: isize,

@@ -1,15 +1,11 @@
-//! The context template's content formatting and the persona and character name tokens.
-
 use crate::config::ContextTemplate;
 use crate::text::trim_whitespace;
 
-/// The characters that end a sentence.
 const SENTENCE_ENDS: [char; 4] = ['.', '!', '?', '…'];
 
-/// The characters that may close a sentence after its end.
 const SENTENCE_CLOSERS: [char; 8] = ['"', '\'', '’', '”', '*', ')', ']', '»'];
 
-/// `text` without the line feeds after the second of each run, whitespace trimmed.
+/// Keeps at most two line feeds per run.
 fn normalize_whitespace(text: &str) -> String {
     let mut run = 0;
     let mut normalized = String::with_capacity(text.len());
@@ -26,8 +22,7 @@ fn normalize_whitespace(text: &str) -> String {
     trim_whitespace(&normalized).to_owned()
 }
 
-/// `text` up to its last sentence end and the closing quotes, asterisks, and brackets after it;
-/// all of `text` when it has no sentence end.
+/// Keeps closing quotes, asterisks, and brackets after the last sentence end; all without one.
 fn trim_incomplete_sentence(text: &str) -> &str {
     let Some(end) = text.rfind(SENTENCE_ENDS) else {
         return text;
@@ -39,8 +34,7 @@ fn trim_incomplete_sentence(text: &str) -> &str {
     &text[..cut]
 }
 
-/// `text` formatted as `template` sets: whitespace normalized, then, for model output, an
-/// incomplete trailing sentence trimmed, then whitespace trimmed.
+/// Model output also loses an incomplete trailing sentence.
 pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: bool) -> String {
     let text = if template.normalize_whitespace {
         normalize_whitespace(text)
@@ -59,7 +53,6 @@ pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: 
     }
 }
 
-/// `text` with `{{user}}` replaced by `persona`, then `{{char}}` by `character`.
 pub fn expand_participant_names(text: &str, persona: &str, character: &str) -> String {
     text.replace("{{user}}", persona)
         .replace("{{char}}", character)

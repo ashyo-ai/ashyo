@@ -1,6 +1,3 @@
-//! Pieces of the chat bundles the tests build: timestamps, the state of a chat selecting only its
-//! participants, and writing a bundle where a runtime finds it.
-
 #![allow(dead_code)]
 
 use ashyo::chat::{
@@ -10,12 +7,11 @@ use ashyo::chat::{
 use ashyo::runtime::Paths;
 use serde_json::Map;
 
-/// The timestamp `text` in RFC 3339.
+/// `text` in RFC 3339.
 pub fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
 }
 
-/// A selection of no preset and no overrides.
 pub fn selection() -> Selection {
     Selection {
         preset: None,
@@ -23,7 +19,6 @@ pub fn selection() -> Selection {
     }
 }
 
-/// A sampler selection of no preset, no overrides, and no hidden groups.
 pub fn sampler_selection() -> SamplerSelection {
     SamplerSelection {
         preset: None,
@@ -32,7 +27,6 @@ pub fn sampler_selection() -> SamplerSelection {
     }
 }
 
-/// A selection of the participant `name` with no overrides.
 pub fn participant(name: &str) -> ParticipantSelection {
     ParticipantSelection {
         preset: name.to_owned(),
@@ -40,7 +34,7 @@ pub fn participant(name: &str) -> ParticipantSelection {
     }
 }
 
-/// The state of a chat selecting `persona` and `character` and nothing else, with no leaf.
+/// Selects nothing else, and has no leaf.
 pub fn participants_state(persona: &str, character: &str) -> State {
     State {
         connection: selection(),
@@ -61,7 +55,6 @@ pub fn participants_state(persona: &str, character: &str) -> State {
     }
 }
 
-/// Write `bundle` into the chats directory of `paths`.
 pub fn write(paths: &Paths, bundle: &Bundle) {
     bundle
         .write(&paths.chats_dir.join(&bundle.meta.id))

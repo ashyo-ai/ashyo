@@ -1,6 +1,3 @@
-//! OpenRouter: chat completions with provider routing, its model and provider lists, its error
-//! bodies, and the overflow it refuses a prompt for.
-
 use std::collections::HashMap;
 
 use serde::Serialize;
@@ -25,17 +22,15 @@ pub const MODEL_QUANTIZATIONS: &[&str] = &[
     "unknown",
 ];
 
-/// A model OpenRouter lists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Model {
     pub id: String,
     /// Its name, else its id.
     pub name: String,
-    /// The tokens its context window holds: its top provider's, else its own.
+    /// Its top provider's, else its own.
     pub context_length: Option<i64>,
 }
 
-/// A provider OpenRouter routes to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ModelProvider {
     /// Its slug.
@@ -44,9 +39,7 @@ pub struct ModelProvider {
     pub name: String,
 }
 
-/// The message of an error body: a string `error` itself; else its `message` and, on the next
-/// line, the `error` of its metadata's `raw` body when that is JSON with a string error, or else
-/// the raw body; else its `message`; else nothing.
+/// A string `error`; else `message` plus the `raw` metadata's error or body; else `message`.
 pub(super) fn parse_error(json: &Value) -> String {
     let error = value(json, "error");
     if let Some(Value::String(error)) = error {
@@ -74,8 +67,7 @@ pub(super) fn parse_error(json: &Value) -> String {
     }
 }
 
-/// The chat-completions request: streamed, the model, the samplers, the routing when there is
-/// any, context compression turned off, then the messages.
+/// Streamed; routing only when there is any; context compression turned off.
 pub(super) fn encode_chat_request(snapshot: &Snapshot) -> String {
     let inputs = &snapshot.inputs;
     let mut body = Map::new();
@@ -99,8 +91,7 @@ pub(super) fn encode_chat_request(snapshot: &Snapshot) -> String {
     Value::Object(body).to_string()
 }
 
-/// The routing of the connection of `chat`: only its model providers, if it names any; no
-/// fallbacks, unless it allows them; and its quantizations, if it names any.
+/// Only its model providers if named, no fallbacks unless allowed, its quantizations if named.
 pub(super) fn assemble_routing(chat: &Chat, config: &Config) -> Result<Vec<(String, Value)>> {
     let setting = |key| -> Result<Value> { Ok(chat.setting(config, Kind::Connection, key)?.value) };
     let listed = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
@@ -119,14 +110,12 @@ pub(super) fn assemble_routing(chat: &Chat, config: &Config) -> Result<Vec<(Stri
     Ok(routing)
 }
 
-/// Whether the model `id` is an alias (`~`-prefixed) whose canonical `slug` names no other
-/// model, so that it cannot be resolved.
+/// A `~`-prefixed alias whose canonical `slug` names no other model cannot be resolved.
 fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
     id.starts_with('~') && slug.is_none_or(|slug| slug.is_empty() || slug == id)
 }
 
-/// The models a model-list answer holds, those without an id and the unresolvable aliases left
-/// out, recording each listed model's canonical slug in `slugs`.
+/// Drops models without an id and unresolvable aliases, recording canonical slugs in `slugs`.
 pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
     let body = parse_answer(body);
     let mut models = Vec::new();
@@ -175,8 +164,7 @@ pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
         .collect()
 }
 
-/// The chat-completions prompt of the snapshot's selected candidates as the proxy template a
-/// vocabulary counts it in: each message as a ChatML turn, then an open assistant turn.
+/// The ChatML proxy template a vocabulary counts it in, ending with an open assistant turn.
 pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
     let messages = snapshot
         .inputs
@@ -198,8 +186,7 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
     prompt
 }
 
-/// The providers an envelope fit for the prompt of `inputs` may come from: the names, as
-/// `names` gives them for each slug, of those the routing is restricted to; none when it is not.
+/// The names of the providers the routing is restricted to; none when it is not.
 pub(crate) fn envelope_candidate_providers(
     inputs: &Inputs,
     names: &HashMap<String, String>,
@@ -216,8 +203,7 @@ pub(crate) fn envelope_candidate_providers(
         .collect()
 }
 
-/// Whether `error` refuses the prompt of `snapshot` as a 400 for a model other than a pseudo
-/// model.
+/// A 400 overflow for a model other than a pseudo model.
 pub(super) fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
     let refused = matches!(error, Error::RequestFailed { status: 400, .. });
     refused

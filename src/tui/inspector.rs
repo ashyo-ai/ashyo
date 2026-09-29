@@ -1,3 +1,4 @@
+//! The prompt inspector and itemization in a box, scrolled as the key help scrolls.
 
 use ashyo::chat::Timestamp;
 use crossterm::event::{KeyCode, KeyEvent};
@@ -14,10 +15,9 @@ use super::scroll::{draw_lines, follow_row};
 use super::status::bar;
 use super::theme::{P, band, bold, fg};
 
-/// The cells the itemization's budget bar takes at most.
 const BAR_CELLS: usize = 24;
 
-/// `value`'s text: a string as itself, else its JSON.
+/// A string as itself, else its JSON.
 fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
@@ -30,20 +30,18 @@ fn parse(json: &str) -> Result<Value, String> {
     serde_json::from_str(json).map_err(|error| error.to_string())
 }
 
-/// `text` wrapped to `width`, a line a row.
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter())
         .map(|line| Line::styled(line, style))
         .collect()
 }
 
-/// The columns a box's window gives its text: the window less the blank and the bar.
+/// The window less the blank and the bar.
 fn text_width(window: Rect) -> usize {
     usize::from(window.width.saturating_sub(2)).max(1)
 }
 
-/// A scroll key for a window of `visible` rows: up and down a row, the pages a window, Home and
-/// End the whole way; none for any other key.
+/// Up and down a row, pages a window, Home and End the whole way; none for any other key.
 fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
     let page = visible.max(1) as isize;
     let rows = match key.code {
@@ -58,21 +56,18 @@ fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
     Some(offset.saturating_add_signed(rows))
 }
 
-/// A prompt a generation would send, held until it is sent or canceled; while `loading`, the
-/// number of the inspection it waits for, its title and artifact empty.
+/// Held until sent or canceled; `loading` is the inspection awaited, title and artifact empty.
 pub struct Inspector {
+    /// The subtitle is the provider and the model.
     pub title: String,
     pub subtitle: String,
     pub artifact: String,
     pub generate: Generate,
-    /// The window's first row.
     pub offset: usize,
     pub loading: Option<u64>,
 }
 
 impl Inspector {
-    /// The inspector of the prompt `generate` would send, waiting for the inspection numbered
-    /// `request`.
     pub fn loading(generate: Generate, request: u64) -> Inspector {
         Inspector {
             title: "Prompt inspector".to_owned(),
@@ -84,7 +79,6 @@ impl Inspector {
         }
     }
 
-    /// The inspection `json` of the prompt `generate` would send.
     pub fn new(json: &str, generate: Generate) -> Result<Inspector, String> {
         let inspection = parse(json)?;
         let title = match inspection["kind"].as_str() {
@@ -107,6 +101,7 @@ impl Inspector {
         })
     }
 
+    /// The title dropped first when it does not fit, then the subtitle.
     pub fn title(&self, columns: usize) -> String {
         let keys = if self.loading.is_some() {
             "esc: cancel"
@@ -124,8 +119,7 @@ impl Inspector {
         fitting(columns, &candidates)
     }
 
-    /// Enter sends the prompt once it is there, Esc cancels the generation, and the scroll keys
-    /// scroll a window of `visible` rows.
+    /// Enter sends the prompt once it is there, Esc cancels the generation.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Enter if self.loading.is_some() => Command::None,
@@ -140,6 +134,7 @@ impl Inspector {
         }
     }
 
+    /// The loading row, muted, until the artifact is there.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         if self.loading.is_some() {
             buffer.set_line(
@@ -172,16 +167,13 @@ impl View {
     }
 }
 
-/// A generated message's itemization.
 pub struct Itemization {
     pub itemization: Value,
     pub view: View,
-    /// The window's first row.
     pub offset: usize,
-    /// The highlighted item of the breakdown, and whether the window is to bring it into view.
+    /// With `follow`, whether the window is to bring it into view.
     pub cursor: usize,
     follow: bool,
-    /// The items of the breakdown shown in full.
     pub expanded: Vec<bool>,
 }
 
@@ -205,6 +197,7 @@ impl Itemization {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// In tab order; none when it itemizes nothing, Prompt as sent only when it holds the prompt.
     fn views(&self) -> Vec<View> {
         if self.items().is_empty() {
             return Vec::new();
@@ -216,6 +209,7 @@ impl Itemization {
         views
     }
 
+    /// The title dropped first when it does not fit.
     pub fn title(&self, columns: usize) -> String {
         let keys = match self.view {
             View::Breakdown => "enter: open, esc: close",
@@ -237,8 +231,7 @@ impl Itemization {
         )
     }
 
-    /// Tab shows the next view, Esc closes; in the breakdown up and down move the highlight and
-    /// Enter opens its item or folds it; the scroll keys scroll a window of `visible` rows.
+    /// Tab cycles views, Esc closes; in the breakdown ↑ ↓ move and Enter opens or folds the item.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let views = self.views();
         match key.code {
@@ -274,8 +267,7 @@ impl Itemization {
         Command::None
     }
 
-    /// Its status over the view shown, wrapped to `width`, and the row the breakdown's
-    /// highlighted item starts on.
+    /// Also the row the breakdown's highlighted item starts on.
     fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let it = &self.itemization;
         let mut lines = wrapped(&text(&it["status_label"]), width, bold(P.text));
@@ -302,8 +294,7 @@ impl Itemization {
         (lines, cursor)
     }
 
-    /// The view in `window`, scrolled, the breakdown's highlight brought into view after it
-    /// moved.
+    /// The breakdown's highlight is brought into view after it moved.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (lines, cursor) = self.lines(text_width(window));
         if let Some(cursor) = cursor.filter(|_| self.follow) {
@@ -473,7 +464,7 @@ impl Itemization {
     }
 }
 
-/// `value` rounded, its thousands separated by commas.
+/// Rounded, thousands separated by commas.
 fn thousands(value: f64) -> String {
     let digits = (value.round() as i64).abs().to_string();
     let mut out = String::new();

@@ -1,3 +1,4 @@
+//! Context candidates, estimator, calibration, budget, planner, and store.
 
 mod budget;
 mod calibration;

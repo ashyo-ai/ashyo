@@ -1,3 +1,4 @@
+//! The chat picker; temporary chats never list.
 
 use ashyo::runtime::CatalogEntry;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -12,8 +13,7 @@ use super::scroll::{
 };
 use super::theme::{P, band, bold, fg};
 
-/// A chat the picker lists: its id, the name its row shows, and what the catalog knows of it,
-/// none for a chat never saved.
+/// The catalog entry is none for a chat never saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: String,
@@ -21,47 +21,39 @@ pub struct Entry {
     pub entry: Option<CatalogEntry>,
 }
 
-/// A row: a chat, or the rule between the open chats and the rest.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Row<'a> {
     Chat(&'a Entry),
     Rule,
 }
 
-/// What Tab offers on the highlighted chat, in the order it cycles them.
+/// In the order Tab cycles them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     Details,
     Delete,
 }
 
-/// What the box is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Listing the rows.
     Rows,
-    /// Showing an action of the highlighted chat in the title row.
+    /// Shown in the title row.
     Act(Act),
-    /// Asking whether to delete the highlighted chat.
     Delete,
-    /// Showing the highlighted chat's details in place of the rows, scrolled this far.
+    /// Scrolled this far, in place of the rows.
     Details(usize),
 }
 
 pub struct Picker {
-    /// The open chats, and the chats on disk that are not open, in the order they are listed.
     pub open: Vec<Entry>,
     pub disk: Vec<Entry>,
-    /// What was typed.
     pub text: String,
     pub cursor: usize,
-    /// The first row in the window.
     pub offset: usize,
     pub mode: Mode,
 }
 
-/// The rows `text` leaves of `open` and `disk`: the open chats whose name holds it, ignoring
-/// case, then the rule when both groups have rows, then the chats on disk that do.
+/// Open chats whose name holds `text` case-insensitively, the rule if both have rows, then disk.
 fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> {
     let needle = text.to_lowercase();
     let matching = |entries: &'a [Entry]| -> Vec<Row<'a>> {
@@ -89,8 +81,7 @@ impl Picker {
         picker
     }
 
-    /// List `open` and `disk` in place of what was listed, the highlight kept on its chat while
-    /// that is still listed.
+    /// Keeps the highlight on its chat while that is still listed.
     pub fn refresh(&mut self, open: Vec<Entry>, disk: Vec<Entry>) {
         self.narrow(|picker| {
             picker.open = open;
@@ -101,12 +92,10 @@ impl Picker {
         }
     }
 
-    /// The rows the text leaves.
     pub fn rows(&self) -> Vec<Row<'_>> {
         listed(&self.open, &self.disk, &self.text)
     }
 
-    /// The highlighted chat.
     pub fn chosen(&self) -> Option<&Entry> {
         match self.rows().get(self.cursor) {
             Some(Row::Chat(entry)) => Some(entry),
@@ -114,6 +103,7 @@ impl Picker {
         }
     }
 
+    /// The highlight stays on its chat if still a row, else the first.
     fn narrow(&mut self, change: impl FnOnce(&mut Picker)) {
         let was = self.chosen().map(|entry| entry.id.clone());
         change(self);
@@ -125,7 +115,7 @@ impl Picker {
         self.cursor = at.unwrap_or_else(|| nearest_row(0, 1, rows.len(), chat));
     }
 
-    /// Move the highlight by `delta`, stepping over the rule and stopping at either end.
+    /// Steps over the rule and stops at either end.
     fn step(&mut self, delta: isize) {
         let rows = self.rows();
         let chat = |i: usize| matches!(rows[i], Row::Chat(_));
@@ -137,8 +127,7 @@ impl Picker {
         };
     }
 
-    /// Scroll the window of `visible` rows by `rows`: the details, or the rows with the
-    /// highlight brought along, never onto the rule.
+    /// Scrolls the details, or the rows with the highlight brought along, never onto the rule.
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         if let Mode::Details(offset) = &mut self.mode {
             *offset = offset.saturating_add_signed(rows);
@@ -152,7 +141,7 @@ impl Picker {
         self.cursor = nearest_row(dragged, rows, total, chat);
     }
 
-    /// A key, with a window of `visible` rows. The box owns every key.
+    /// The box owns every key.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let plain = key.modifiers.is_empty();
         let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
@@ -198,10 +187,7 @@ impl Picker {
         Command::None
     }
 
-    /// A key while the rows are listed: Esc clears the text, else closes; the arrows step and the
-    /// pages scroll; Enter opens the highlighted chat, or with no row creates one named by the
-    /// text; Tab shows the highlighted chat's first action; Backspace widens, and every printable
-    /// key narrows.
+    /// Esc clears the text, else closes; Enter with no row creates a chat named by the text.
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Esc if self.text.is_empty() => return Command::Back,
@@ -235,8 +221,6 @@ impl Picker {
         Command::None
     }
 
-    /// The title row at `columns` wide: what the box lists and its keys, the text typed, the
-    /// action shown, or the question asked.
     pub fn title(&self, columns: usize) -> String {
         let label = self.chosen().map_or("", |entry| entry.label.as_str());
         let candidates = match self.mode {
@@ -276,6 +260,7 @@ impl Picker {
         fitting(columns, &candidates)
     }
 
+    /// The excerpt cut to one line.
     fn details(&self, columns: usize) -> Vec<Line<'static>> {
         let Some(entry) = self.chosen().and_then(|entry| entry.entry.as_ref()) else {
             return Vec::new();
@@ -316,9 +301,7 @@ impl Picker {
         lines
     }
 
-    /// Draw the box's window, `window`, its last column the bar's: the details, or the rows with
-    /// the chevron and the band on the chosen one and the rule in the border color; or with no
-    /// row, why not.
+    /// The last column is the scrollbar's; with no row, says why not.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let visible = usize::from(window.height);
         let columns = usize::from(window.width.saturating_sub(2));

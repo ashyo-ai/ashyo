@@ -1,23 +1,20 @@
+//! Generation state and the reasoning parser.
 
 use crate::chat::{Chat, ModelMessage, Result, Timestamp};
 use crate::config::{Config, Protocol};
 use crate::context::Snapshot;
 use crate::transport::Delta;
 
-/// Splits streamed text into content and the reasoning between the instruct template's
-/// reasoning prefix and suffix, holding back the end of a chunk that may begin a delimiter until
-/// the next chunk tells.
+/// Holds back a chunk's end that may begin a delimiter until the next chunk tells.
 #[derive(Debug, Default)]
 struct ReasoningParser {
     in_reasoning: bool,
-    /// The held-back end of the last chunk.
     partial_delimiter: String,
-    /// The reasoning prefix and suffix, when the parser splits.
+    /// None when the parser does not split.
     delimiters: Option<(String, String)>,
 }
 
-/// The bytes at the end of `buffer` that begin `delimiter`, fewer than all of it: the most that
-/// fit, or none.
+/// The longest proper prefix of `delimiter` ending `buffer`, or none.
 fn partial_delimiter_length(buffer: &str, delimiter: &str) -> usize {
     let most = buffer.len().min(delimiter.len().saturating_sub(1));
     (1..=most)
@@ -29,9 +26,7 @@ fn partial_delimiter_length(buffer: &str, delimiter: &str) -> usize {
 }
 
 impl ReasoningParser {
-    /// A parser splitting by the reasoning prefix and suffix of the instruct template `chat`
-    /// selects, when its connection speaks text completions and both are set; otherwise one
-    /// that does not split.
+    /// Splits only when the connection speaks text completions and both delimiters are set.
     fn new(chat: &Chat, config: &Config) -> Result<ReasoningParser> {
         let mut parser = ReasoningParser::default();
         if chat.protocol(config) == Some(Protocol::TextCompletions) {
@@ -44,7 +39,7 @@ impl ReasoningParser {
         Ok(parser)
     }
 
-    /// The content and reasoning of `text`, following what earlier chunks held back.
+    /// Follows what earlier chunks held back.
     fn split(&mut self, text: &str) -> (String, String) {
         let Some((prefix, suffix)) = &self.delimiters else {
             return (text.to_owned(), String::new());
@@ -70,8 +65,7 @@ impl ReasoningParser {
         }
     }
 
-    /// The held-back text as content, or as reasoning inside the delimiters, once no chunk
-    /// follows; none when nothing is held back.
+    /// Once no chunk follows: content, or reasoning inside the delimiters; none if nothing is held.
     fn flush(&mut self) -> Option<(String, String)> {
         if self.partial_delimiter.is_empty() {
             return None;
@@ -85,12 +79,10 @@ impl ReasoningParser {
     }
 }
 
-/// Seconds from `earlier` to `later`.
 fn seconds_between(later: Timestamp, earlier: Timestamp) -> f64 {
     later.0.duration_since(earlier.0).as_secs_f64()
 }
 
-/// What one request of a generation tracks as its deltas arrive.
 #[derive(Debug)]
 pub(super) struct GenerationState {
     content_duration_base: f64,
@@ -98,16 +90,13 @@ pub(super) struct GenerationState {
     completion_tokens_base: u64,
     /// The reasoning tokens the message held before this request.
     pub(super) reasoning_tokens_base: u64,
-    /// When the first text arrived.
     generation_start: Option<Timestamp>,
-    /// When the first content after reasoning arrived.
     reasoning_end: Option<Timestamp>,
     seen_reasoning: bool,
     parser: ReasoningParser,
 }
 
 impl GenerationState {
-    /// The state of a request generating in `chat` under `config`, from nothing.
     pub(super) fn new(chat: &Chat, config: &Config) -> Result<GenerationState> {
         Ok(GenerationState {
             content_duration_base: 0.0,
@@ -129,8 +118,7 @@ impl GenerationState {
         self.reasoning_tokens_base = message.reasoning_tokens;
     }
 
-    /// Set `message`'s durations as of `now`: the bases, grown once text arrived by the time
-    /// spent reasoning, until the content followed it, and the time spent on content since.
+    /// The bases grown by reasoning time until content followed, then by content time since.
     fn update_durations(&self, message: &mut ModelMessage, now: Timestamp) {
         let mut content = self.content_duration_base;
         let mut reasoning = self.reasoning_duration_base;
@@ -149,9 +137,7 @@ impl GenerationState {
         message.reasoning_duration = reasoning;
     }
 
-    /// Time the chunk of `content` and `reasoning` arriving now: the first text starts the
-    /// generation and is when the reply was received, unless the message already was; the
-    /// first content after reasoning ends the reasoning.
+    /// First text starts the generation and marks the reply received; first content ends reasoning.
     fn time_chunk(&mut self, message: &mut ModelMessage, content: &str, reasoning: &str) {
         let now = Timestamp::now();
         if self.generation_start.is_none() && !(content.is_empty() && reasoning.is_empty()) {
@@ -167,10 +153,7 @@ impl GenerationState {
         self.update_durations(message, now);
     }
 
-    /// Apply `delta` to `message` and to the `snapshot` it was generated from: its content split
-    /// from reasoning when the parser splits, its finish reason, its counts grown from the
-    /// bases, and what the backend reports serving; its text appended and timed. Returns the
-    /// content and reasoning appended, none when the delta adds no text.
+    /// Counts grow from the bases; returns the text appended, none when the delta adds no text.
     pub(super) fn apply_delta(
         &mut self,
         message: &mut ModelMessage,
@@ -210,8 +193,7 @@ impl GenerationState {
         Some((content, reasoning))
     }
 
-    /// Append the text the parser held back to `message`, once the stream ended. Returns the
-    /// content and reasoning appended, none when nothing was held back.
+    /// Once the stream ended; none when nothing was held back.
     pub(super) fn flush(&mut self, message: &mut ModelMessage) -> Option<(String, String)> {
         let (content, reasoning) = self.parser.flush()?;
         message.content.push_str(&content);
@@ -219,8 +201,7 @@ impl GenerationState {
         Some((content, reasoning))
     }
 
-    /// Settle `message`'s times once its generation ended: the reply was received when the
-    /// generation started, unless it already was, and the durations run to now.
+    /// The reply counts as received at generation start unless it was; durations run to now.
     pub(super) fn finish(&self, message: &mut ModelMessage) {
         if message.reply_received_time.is_none() {
             message.reply_received_time = self.generation_start;

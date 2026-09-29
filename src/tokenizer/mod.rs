@@ -1,5 +1,4 @@
-//! The tokenizer: the shipped vocabularies, selecting one for a model, resolving its file, and
-//! loading it lazily to encode and count text. The encoder is the HuggingFace `tokenizers` crate.
+//! The encoder is the HuggingFace `tokenizers` crate, loaded lazily.
 
 mod error;
 mod registry;
@@ -15,16 +14,14 @@ pub use selection::{
 };
 pub use vocabulary::{AddedToken, Vocabulary};
 
-/// The shipped vocabularies: the repository's `data/tokenizers`, located from the build-time
-/// manifest directory.
+/// The repository's `data/tokenizers`, located from the build-time manifest directory.
 pub fn shipped_tokenizers_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("data")
         .join("tokenizers")
 }
 
-/// The file of the vocabulary `name` in the shipped vocabularies at `shipped_dir`:
-/// `<shipped_dir>/<name>.json` if it exists, else none.
+/// `<shipped_dir>/<name>.json` if it exists.
 pub fn resolve_tokenizer_file(shipped_dir: &Path, name: &str) -> Option<PathBuf> {
     Some(shipped_dir.join(format!("{name}.json"))).filter(|path| path.is_file())
 }

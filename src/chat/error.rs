@@ -1,83 +1,88 @@
-//! Chat bundle read and write errors, and the errors of the chat operations.
-
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
 use crate::config::{self, Kind};
 
-/// An error raised while reading or writing a chat bundle, or by a chat operation.
-///
-/// Every validation variant carries the offending field path rooted at its file, such as
-/// `meta.name`, `state.samplers.chat_completions.preset`, or `messages[2].alternates[0].content`,
-/// where the index after `messages` is the line.
+/// Validation variants carry the field path from its file; in `messages[N]`, N is the line.
 #[derive(Debug)]
 pub enum Error {
-    /// A bundle file could not be read, written, or renamed into place.
-    Io { path: PathBuf, source: io::Error },
+    Io {
+        path: PathBuf,
+        source: io::Error,
+    },
     /// The directory has no `meta.json`, so it is not a chat.
-    NotAChat { dir: PathBuf },
+    NotAChat {
+        dir: PathBuf,
+    },
     /// `meta.json` is present but `state.json` or `messages.jsonl` is not.
-    MissingFile { path: PathBuf },
+    MissingFile {
+        path: PathBuf,
+    },
     /// No chats directory could be derived from `XDG_DATA_HOME` or `HOME`.
     NoDataDir,
-    /// A file, or a line of `messages.jsonl`, is not well-formed JSON; `path` is `meta`,
-    /// `state`, or `messages[N]`.
+    /// `path` is `meta`, `state`, or `messages[N]`.
     Parse {
         path: String,
         source: serde_json::Error,
     },
     /// A present value has the wrong type or is out of range.
-    InvalidValue { path: String },
-    /// A settings change gave a field a value it refuses, `message` saying why in the field's
-    /// label's terms.
-    InvalidSetting { path: String, message: String },
-    /// A required key is absent.
-    MissingKey { path: String },
-    /// A key the file's shape does not have at that position.
-    UnknownKey { path: String },
-    /// No turn of the chat has the id.
+    InvalidValue {
+        path: String,
+    },
+    /// `message` says why in the field's label's terms.
+    InvalidSetting {
+        path: String,
+        message: String,
+    },
+    MissingKey {
+        path: String,
+    },
+    UnknownKey {
+        path: String,
+    },
     TurnNotFound,
-    /// No message of the chat has the id.
     MessageNotFound,
-    /// A turn was moved to an index outside the chat's turns.
     InvalidTurnIndex,
     /// A chat was renamed to a name that is blank once its whitespace is collapsed.
     NameRequired,
     /// A turn was labeled with a label that is empty once trimmed.
     LabelRequired,
     /// A turn was labeled with a label of `length` characters, past the 80 a label holds.
-    LabelTooLong { length: usize },
+    LabelTooLong {
+        length: usize,
+    },
     /// A turn was labeled with a label holding a control character.
-    LabelNotOneLine { label: String },
-    /// A settings change failed against the config.
+    LabelNotOneLine {
+        label: String,
+    },
     Config(config::Error),
-    /// The operation needs the chat's connection to have a provider.
     NoProvider,
-    /// The kind's selection keeps no overrides.
-    NoOverrides { kind: Kind },
-    /// The operation needs an item of the kind to be selected.
-    NoSelection { kind: Kind },
+    NoOverrides {
+        kind: Kind,
+    },
+    NoSelection {
+        kind: Kind,
+    },
     /// The connection has no context size and the provider could not report one.
     UnknownContextSize,
-    /// The prompt's count, `used`, exceeds the `limit` of the context budget even with every
-    /// droppable item evicted.
-    PromptOverBudget { used: i64, limit: i64 },
-    /// A context record was written with no data.
-    EmptyContextRecord { message_id: String },
-    /// Context item log lines were appended with an empty one among them.
-    EmptyContextItemLogLine { lines: Vec<String> },
-    /// A generation is streaming into the chat.
+    /// `used` exceeds `limit` even with every droppable item evicted.
+    PromptOverBudget {
+        used: i64,
+        limit: i64,
+    },
+    EmptyContextRecord {
+        message_id: String,
+    },
+    EmptyContextItemLogLine {
+        lines: Vec<String>,
+    },
     StreamingInProgress,
-    /// Continuing a message needs a connection speaking text completions.
     ContinueNeedsTextCompletions,
-    /// Only the tail turn's message can be continued.
     ContinueNotNewest,
-    /// Only a model message can be continued.
     ContinueNotModel,
     /// The message to continue holds only whitespace.
     NothingToContinue,
-    /// Only a model message has reasoning to edit.
     ReasoningNotModel,
 }
 
@@ -88,7 +93,6 @@ impl From<config::Error> for Error {
 }
 
 impl Error {
-    /// The field path the error names, if it is a validation error.
     pub fn path(&self) -> Option<&str> {
         match self {
             Error::InvalidValue { path }
@@ -198,5 +202,4 @@ impl std::error::Error for Error {
     }
 }
 
-/// The chat result type.
 pub type Result<T, E = Error> = std::result::Result<T, E>;

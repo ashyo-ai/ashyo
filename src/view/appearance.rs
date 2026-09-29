@@ -1,9 +1,9 @@
+//! The appearance settings.
 
 use serde::Serialize;
 
 use super::field::{Control, LabeledOption};
 
-/// A preference as a frontend edits it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct AppearanceField {
     pub key: &'static str,
@@ -119,7 +119,6 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
     ),
 ];
 
-/// The Appearance fields, in the order a frontend lists them.
 pub fn appearance_fields() -> &'static [AppearanceField] {
     APPEARANCE_FIELDS
 }

@@ -35,14 +35,11 @@ use staging::{
 };
 use transcript::populate_standard_transcript;
 
-/// The record of the message with `message_id` in the chat with `chat_id` of the runtime
-/// named `name`.
 fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
     let store = Store::new(&scratch::chats_dir(name).join(chat_id));
     store.read_record(message_id).unwrap()
 }
 
-/// The itemization of the message with `message_id` in the open chat with `chat_id`.
 fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Value {
     let payload = runtime
         .read_message_itemization(chat_id, message_id)
@@ -52,8 +49,7 @@ fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Value {
 
 // A loopback backend.
 
-/// Whether the backend is asked to abort, waiting for the request the runtime sends off the
-/// caller's thread.
+/// Waits for the request, which the runtime sends off the caller's thread.
 fn asked_to_abort(requests: &Receiver<(String, String)>) -> bool {
     while let Ok((path, _)) = requests.recv_timeout(std::time::Duration::from_secs(10)) {
         if path == "/api/extra/abort" {
@@ -63,19 +59,17 @@ fn asked_to_abort(requests: &Receiver<(String, String)>) -> bool {
     false
 }
 
-/// Open the chat with `id`, waiting for what its connection reports to be refreshed.
+/// Waits for what its connection reports to be refreshed.
 fn open_refreshed(runtime: &Runtime, id: &str) {
     let events = runtime.stream_events();
     runtime.open_chat(id).unwrap();
     wait_refreshed(&events, id);
 }
 
-/// The paths of every request received so far.
 fn paths(requests: &Receiver<(String, String)>) -> Vec<String> {
     requests.try_iter().map(|(path, _)| path).collect()
 }
 
-/// Koboldcpp's event stream of `tokens`.
 fn koboldcpp_stream(tokens: &[&str]) -> Vec<String> {
     let mut chunks: Vec<String> = tokens
         .iter()
@@ -85,8 +79,7 @@ fn koboldcpp_stream(tokens: &[&str]) -> Vec<String> {
     chunks
 }
 
-/// A koboldcpp backend serving `stub-model`, counting one token per character plus one for any
-/// text, and generating what `generate` answers.
+/// Serves `stub-model`, counting one token per character plus one for any text.
 fn koboldcpp(
     generate: impl Fn() -> Answer + Send + Sync + 'static,
 ) -> (u16, Receiver<(String, String)>) {
@@ -103,13 +96,11 @@ fn koboldcpp(
     })
 }
 
-/// A koboldcpp backend streaming `tokens`.
 fn koboldcpp_tokens(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
     koboldcpp(move || events(koboldcpp_stream(tokens)))
 }
 
-/// OpenRouter's event stream of one choice holding `content`, with the usage, provider, and
-/// model reported when given.
+/// The usage, provider, and model are reported when given.
 fn openrouter_stream(content: &str, usage: Option<Value>, provider: Option<&str>) -> Vec<String> {
     openrouter_served(content, usage, provider, None)
 }
@@ -138,8 +129,7 @@ fn openrouter_served(
     ]
 }
 
-/// An OpenRouter backend answering each completion with what `generate` answers for the
-/// call's number, counted from 1.
+/// Answers each completion with what `generate` answers for the call's number, from 1.
 fn openrouter(
     generate: impl Fn(usize) -> Answer + Send + Sync + 'static,
 ) -> (u16, Receiver<(String, String)>, Arc<AtomicUsize>) {
@@ -155,7 +145,6 @@ fn openrouter(
 
 // Staging.
 
-/// The default context template with `values` set on it.
 fn stage_context(runtime: &Runtime, values: Value) {
     runtime
         .save_library_object(
@@ -177,8 +166,7 @@ fn stage(runtime: &Runtime) {
     stage_context(runtime, values);
 }
 
-/// An open chat on `provider` with the system prompt "Be brief.", its connection overridden by
-/// `connection`.
+/// The system prompt is "Be brief."; `connection` overrides its connection.
 fn open_chat(runtime: &Runtime, provider: ProviderKey, connection: Value) -> String {
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
@@ -190,15 +178,13 @@ fn open_chat(runtime: &Runtime, provider: ProviderKey, connection: Value) -> Str
     id
 }
 
-/// An open koboldcpp chat with a context size of 8192, reaching its backend on the loopback
-/// `port`.
+/// Context size 8192, reaching its backend on the loopback `port`.
 fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
     open_chat(runtime, ProviderKey::Koboldcpp, connection)
 }
 
-/// An open OpenRouter chat on `model` with a context size of 8192, its connection further
-/// overridden by `connection`.
+/// Context size 8192; `connection` further overrides its connection.
 fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String {
     let mut values = map(json!({"model": model, "api_key": "stub-key", "context_size": 8192}));
     values.extend(map(connection));
@@ -223,23 +209,20 @@ fn tail_model_message(runtime: &Runtime, id: &str) -> ModelMessage {
     }
 }
 
-/// Run `generation` through the runtime, returning every event it sent.
 fn run(runtime: &Runtime, generation: Generation) -> Vec<StreamEvent> {
     let events = runtime.stream_events();
     runtime.stream(generation);
     events.try_iter().collect()
 }
 
-/// Send `content` in the open chat `id` and run the reply, returning every event, the sent
-/// turn's among them.
+/// Returns every event, the sent turn's among them.
 fn send(runtime: &Runtime, id: &str, content: &str) -> Vec<StreamEvent> {
     let events = runtime.stream_events();
     runtime.stream(runtime.prepare_chat_send(id, content).unwrap());
     events.try_iter().collect()
 }
 
-/// Send "Hello there." in the open OpenRouter chat `id`, reaching the backend on the loopback
-/// `port`, and run the reply, returning every event.
+/// Sends "Hello there." reaching the backend on the loopback `port`.
 fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     let config = loopback_openrouter_config(runtime, port);
     let events = runtime.stream_events();
@@ -250,7 +233,7 @@ fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     events.try_iter().collect()
 }
 
-/// The message of the generation's failure, which must be its only terminal event.
+/// The failure must be the only terminal event.
 fn failure(events: &[StreamEvent]) -> String {
     match events {
         [.., StreamEvent::Failed { error, .. }] => error.to_string(),
@@ -258,7 +241,6 @@ fn failure(events: &[StreamEvent]) -> String {
     }
 }
 
-/// Each delta's content and reasoning.
 fn deltas(events: &[StreamEvent]) -> Vec<(&str, &str)> {
     events
         .iter()
@@ -271,7 +253,7 @@ fn deltas(events: &[StreamEvent]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// Each event's name and the id of the turn it carries, a delta's the id of its turn.
+/// A delta carries the id of its turn.
 fn sequence(events: &[StreamEvent]) -> Vec<(&'static str, &str)> {
     events
         .iter()
@@ -292,7 +274,6 @@ fn sequence(events: &[StreamEvent]) -> Vec<(&'static str, &str)> {
         .collect()
 }
 
-/// The turn the event with `name` at `index` of `events` carries.
 fn turn_of<'a>(events: &'a [StreamEvent], index: usize, name: &str) -> &'a TurnView {
     match (&events[index], name) {
         (StreamEvent::Start { turn, .. }, "start")
@@ -310,7 +291,6 @@ fn turn_of<'a>(events: &'a [StreamEvent], index: usize, name: &str) -> &'a TurnV
     }
 }
 
-/// The ids of the turns of the open chat `id`.
 fn turn_ids(runtime: &Runtime, id: &str) -> Vec<String> {
     chat(runtime, id)
         .turns
@@ -319,7 +299,7 @@ fn turn_ids(runtime: &Runtime, id: &str) -> Vec<String> {
         .collect()
 }
 
-/// The terminal event, which must be the last.
+/// Must be the last event.
 fn outcome(events: &[StreamEvent]) -> &StreamEvent {
     let last = events.last().expect("a terminal event");
     assert!(!matches!(last, StreamEvent::Delta { .. }), "{events:?}");
@@ -712,6 +692,7 @@ fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
     );
 }
 
+/// No entry shows the API key.
 #[test]
 fn a_refused_generation_is_logged_once_without_the_api_key() {
     let runtime = runtime("refusal-log");
@@ -1042,7 +1023,6 @@ fn a_continue_refuses_an_empty_message() {
 
 // Stopping, and the streaming flag.
 
-/// Run `generation` on a thread of its own, returning the events and the thread.
 fn spawn(
     runtime: &Arc<Runtime>,
     generation: Generation,
@@ -1053,7 +1033,7 @@ fn spawn(
     (events, worker)
 }
 
-/// A koboldcpp backend streaming `tokens`, then holding the stream open for five seconds.
+/// Holds the stream open for five seconds after `tokens`.
 fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
     koboldcpp(move || {
         let chunks = tokens.iter().map(|token| {
@@ -1068,8 +1048,7 @@ fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String,
 
 const WAIT: Duration = Duration::from_secs(5);
 
-/// Send `content` in the open chat `id` and run the reply on a thread of its own, returning
-/// the events, the sent turn's among them, and the thread.
+/// Runs the reply off-thread, returning the events, the sent turn's among them, and the thread.
 fn spawn_send(
     runtime: &Arc<Runtime>,
     id: &str,
@@ -1082,7 +1061,7 @@ fn spawn_send(
     (events, worker)
 }
 
-/// The events up to and including the first delta, by which the generation is streaming.
+/// Up to and including the first delta, by which the generation is streaming.
 fn until_delta(events: &Receiver<StreamEvent>) -> Vec<StreamEvent> {
     let mut received = Vec::new();
     loop {
@@ -1360,7 +1339,6 @@ fn an_openrouter_refusal_fails_with_its_message() {
     assert_eq!(failure(&events), "upstream exploded");
 }
 
-/// OpenRouter's refusal of an overflowing prompt with `message` and `status`.
 fn rejection(message: &str, status: u16) -> Answer {
     Answer::Body(status, json!({"error": {"message": message}}).to_string())
 }
@@ -1505,8 +1483,7 @@ fn a_send_learns_the_names_of_the_providers_it_routes_to() {
     assert_eq!(paths(&requests), ["/api/v1/chat/completions"]);
 }
 
-/// The sum of the item estimates and the number of selected items of the prompt the next
-/// reply in the chat `id` sends under `config`.
+/// The item estimate sum and selected count of the next reply's prompt under `config`.
 fn prompt_items(runtime: &Runtime, id: &str, config: &Config) -> (i64, i64) {
     let adapter = Adapter::new(runtime, &chat(runtime, id), config).unwrap();
     let snapshot = adapter
@@ -1521,8 +1498,7 @@ fn prompt_items(runtime: &Runtime, id: &str, config: &Config) -> (i64, i64) {
     (items, snapshot.plan.selected.len() as i64)
 }
 
-/// Stream a reply in the chat `id` whose usage reports its prompt as the items plus `fixed`
-/// and `envelope` per item, served by `provider` as `model`.
+/// Its usage reports the prompt as the items plus `fixed` and `envelope` per item.
 fn generate_with_overhead(
     runtime: &Runtime,
     id: &str,

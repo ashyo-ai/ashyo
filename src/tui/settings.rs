@@ -1,3 +1,4 @@
+//! The settings; chat categories edit the shown chat, or the defaults with none.
 
 use ashyo::chat::Setting;
 use ashyo::config::Kind;
@@ -15,10 +16,9 @@ use super::board::{Act, Answer, Ask, Board, Content, Mode, Run, removal, removal
 use super::field::{self, Field, Row, Target, limits, notes, show, truncate};
 use super::theme::{P, fg};
 
-/// What the Test row reads while a connection test runs.
 pub const TESTING: &str = "Testing…";
 
-/// The categories, in the order they are listed.
+/// In the order they are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
     Appearance,
@@ -48,27 +48,24 @@ impl Category {
     }
 }
 
-/// The settings the box edits: a chat's, or the chat defaults, and the appearance preferences.
 pub struct Settings {
-    /// The open chat whose settings the box edits; none edits the chat defaults.
+    /// None edits the chat defaults.
     pub chat_id: Option<String>,
     pub settings: ChatSettings,
-    /// The persona's and the character's description as the chat, or the defaults, read it.
+    /// As the chat, or the defaults, read them.
     pub descriptions: [Setting; 2],
     pub transport: TransportView,
-    /// Each appearance preference's value.
     pub ui: Map<String, Value>,
-    /// Whether the last connection test passed since the settings last changed.
+    /// Since the settings last changed.
     pub connected: bool,
-    /// The number of the connection test running, whose answer the Test row waits for.
+    /// The number of the running test, whose answer the Test row waits for.
     pub testing: Option<u64>,
 }
 
-/// What the box reads: the settings, the persona's and the character's description, and the
-/// appearance preferences.
+/// The settings, the persona's and character's descriptions, and the appearance preferences.
 type Read = (ChatSettings, [Setting; 2], Map<String, Value>);
 
-/// What the box reads of the chat with `chat_id`, or of the chat defaults with none.
+/// The chat defaults with no `chat_id`.
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> Result<Read, String> {
     let config = runtime.config();
     let settings = match chat_id {
@@ -91,6 +88,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> Result<Read, String> {
     Ok((settings, descriptions, config.ui.values()))
 }
 
+/// The status row: in the warning role when any value differs from the selections.
 fn status_line(changes: usize) -> Line<'static> {
     match changes {
         0 => Line::styled("No unsaved changes.", fg(P.muted)),
@@ -100,8 +98,7 @@ fn status_line(changes: usize) -> Line<'static> {
 }
 
 impl Board<Settings> {
-    /// The settings of the chat with `chat_id`, or of the chat defaults with none, as the box
-    /// opens on them: Appearance highlighted, its first row too, the categories focused.
+    /// Opens on Appearance and its first row, the categories focused; no `chat_id` edits defaults.
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> Result<Self, String> {
         let (settings, descriptions, ui) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
@@ -133,7 +130,7 @@ impl Board<Settings> {
         Ok(())
     }
 
-    /// Re-read the transport status, which changes on its own.
+    /// The transport status changes on its own.
     pub fn tick(&mut self, runtime: &Runtime) {
         let transport = runtime.transport_view();
         if transport != self.content.transport {
@@ -142,7 +139,6 @@ impl Board<Settings> {
         }
     }
 
-    /// Ask what to do with the unsaved changes of `kind` before switching to `name`.
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
         self.mode = Mode::Switch {
             kind,
@@ -160,6 +156,7 @@ impl Content for Settings {
         CATEGORIES.iter().map(|category| category.name()).collect()
     }
 
+    /// The samplers only with a protocol.
     fn offered(&self, index: usize) -> bool {
         CATEGORIES[index] != Category::Samplers || self.settings.connection_protocol.is_some()
     }
@@ -178,6 +175,7 @@ impl Content for Settings {
         self.changes_in(CATEGORIES[index]).map(status_line)
     }
 
+    /// A selection's preset actions where they apply; an overridden field's Reset.
     fn actions(&self, row: &Row) -> Vec<Act> {
         let Some(field) = &row.field else {
             return Vec::new();
@@ -225,7 +223,6 @@ impl Content for Settings {
         }))
     }
 
-    /// Save the selection as the name, or rename the selection to it.
     fn named(&self, row: &Row, ask: Ask, text: String) -> Option<Action> {
         let kind = selecting(row)?;
         Some(match self.selected(kind) {
@@ -234,6 +231,7 @@ impl Content for Settings {
         })
     }
 
+    /// The question: a participant's by name with what chats switch to; else as a preset.
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)> {
         let kind = selecting(row)?;
         let name = self.selected(kind)?;
@@ -253,7 +251,6 @@ impl Content for Settings {
     }
 }
 
-/// The kind whose selection `row` chooses.
 fn selecting(row: &Row) -> Option<Kind> {
     match row.field.as_ref()?.target {
         Target::Select(kind) => Some(kind),
@@ -262,8 +259,7 @@ fn selecting(row: &Row) -> Option<Kind> {
 }
 
 impl Settings {
-    /// How many values the chat category `category`'s selections differ by, as its status row
-    /// counts them; none for Appearance.
+    /// As its status row counts them; none for Appearance.
     pub fn changes_in(&self, category: Category) -> Option<usize> {
         let s = &self.settings;
         Some(match category {
@@ -277,7 +273,6 @@ impl Settings {
         })
     }
 
-    /// The Appearance rows: each preference its label and its value, described.
     fn appearance_rows(&self) -> Vec<Row> {
         (appearance_fields().iter())
             .map(|spec| {
@@ -292,6 +287,7 @@ impl Settings {
             .collect()
     }
 
+    /// Delete never on the default persona or character.
     fn preset_actions(&self, kind: Kind) -> Vec<Act> {
         let selected = self.selected(kind);
         let templates = matches!(kind, Kind::ContextTemplate | Kind::InstructTemplate);
@@ -323,11 +319,11 @@ impl Settings {
         acts
     }
 
+    /// Always on the connection, else with a selection to save into.
     fn savable(&self, kind: Kind) -> bool {
         kind == Kind::Connection || self.selected(kind).is_some()
     }
 
-    /// The answers switching the selection of `kind` with unsaved changes offers.
     fn answers(&self, kind: Kind) -> Vec<Answer> {
         if self.savable(kind) {
             vec![Answer::Discard, Answer::SaveThen, Answer::Cancel]
@@ -336,7 +332,6 @@ impl Settings {
         }
     }
 
-    /// The name of the item of `kind` the chat selects.
     pub fn selected(&self, kind: Kind) -> Option<String> {
         let s = &self.settings;
         match kind {
@@ -350,7 +345,6 @@ impl Settings {
         }
     }
 
-    /// How many values of `kind` the chat changes from its selection.
     fn changes(&self, kind: Kind) -> usize {
         let s = &self.settings;
         match kind {
@@ -371,12 +365,10 @@ impl Settings {
         }
     }
 
-    /// Whether the chat changes values of `kind` from its selection.
     pub fn dirty(&self, kind: Kind) -> bool {
         self.changes(kind) > 0
     }
 
-    /// Whether the chat's provider and protocol differ from its preset's.
     fn route_overridden(&self) -> (bool, bool) {
         let s = &self.settings;
         let preset = (s.connection_presets.iter())
@@ -390,7 +382,7 @@ impl Settings {
         }
     }
 
-    /// The row choosing the item of `kind`, from `names`, with none offered as `none`.
+    /// `none` labels the choice of no item.
     fn selector(&self, kind: Kind, names: Vec<(String, String)>, none: Option<&str>) -> Row {
         let selected = self.selected(kind);
         let mut options: Vec<(Value, String)> = none
@@ -727,7 +719,6 @@ impl Settings {
     }
 }
 
-/// The row of a sampler `field` of the samplers of `kind`.
 fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     let value = &field.value;
     let shown = if field.order.is_empty() {
@@ -765,8 +756,7 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     ]))
 }
 
-/// The row of the template field `spec` of the template of `kind` named `name`, whose fields are
-/// `fields`, edited in the library.
+/// Edited in the library.
 fn template_row(
     kind: Kind,
     name: &str,

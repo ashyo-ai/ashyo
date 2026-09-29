@@ -1,3 +1,4 @@
+//! The turn tree box over the chat's turns.
 
 use std::collections::{HashMap, HashSet};
 
@@ -14,13 +15,13 @@ use super::format::{char_width, fitting, spans_width};
 use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_list, follow_row, moved};
 use super::theme::{P, fg};
 
-/// The node the root row stands for: the chat itself, whose children are the turns hanging from
-/// no turn. Turn `i` of the view is node `i + 1`.
+/// The chat itself, parent of the turns hanging from no turn; turn `i` of the view is node `i + 1`.
 const ROOT: usize = 0;
 
+/// The root's label.
 const ROOT_LABEL: &str = "chat";
 
-/// The views the tree shows, in the order Tab cycles them; it opens on `All` every time.
+/// In the order Tab cycles them; it opens on `All` every time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     All,
@@ -66,8 +67,7 @@ impl Fold {
     }
 }
 
-/// A row: its node, its column, whether it begins a branch, its fold, the node of the open turn
-/// it is a row of, and the node Enter and Ctrl-F act at, a folded turn's end.
+/// `turn`: the open turn it is a row of; `target`: where Enter and Ctrl-F act, a folded turn's end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TreeRow {
     node: usize,
@@ -81,22 +81,18 @@ struct TreeRow {
 pub struct Tree {
     tree: TreeView,
     pub view: View,
-    /// What was typed.
     pub search: String,
-    /// The nodes whose branches are folded away, by [`Tree::key`].
     collapsed: HashSet<String>,
-    /// The turns opened, by their first row's id.
+    /// By their first row's id.
     opened: HashSet<String>,
     pub cursor: usize,
-    /// The first row in the window.
     pub offset: usize,
-    /// The label being typed in the title row, while it asks.
+    /// While the title row asks.
     pub label: Option<String>,
 }
 
 impl Tree {
-    /// The tree of `tree`, as it opens: every row, every turn folded, the highlight on the row
-    /// holding the leaf, and the window starting there.
+    /// Every turn folded, the highlight on the leaf's row and the window starting there.
     pub fn new(tree: TreeView) -> Tree {
         let mut this = Tree {
             tree,
@@ -113,19 +109,17 @@ impl Tree {
         this
     }
 
-    /// Show `tree` in place of what was shown, the highlight kept on its node while that is
-    /// still a row.
+    /// Keeps the highlight on its node while that is still a row.
     pub fn refresh(&mut self, tree: TreeView) {
         self.narrow(|this| this.tree = tree);
     }
 
-    /// The id of the turn `node` stands for; none for the root.
+    /// None for the root.
     fn id(&self, node: usize) -> Option<&str> {
         node.checked_sub(1).map(|i| self.tree.turns[i].id.as_str())
     }
 
-    /// The key a fold of `node` is kept by: its id, the empty string for the root, which no turn
-    /// has.
+    /// The empty string for the root, which no turn has.
     fn key(&self, node: usize) -> String {
         self.id(node).unwrap_or_default().to_owned()
     }
@@ -144,7 +138,7 @@ impl Tree {
         node.checked_sub(1).and_then(|i| self.tree.turns[i].role)
     }
 
-    /// Whether `node` begins a turn: a user turn with text.
+    /// A user turn with text.
     fn prompt(&self, node: usize) -> bool {
         self.role(node) == Some(Role::User) && !self.content(node).trim().is_empty()
     }
@@ -158,13 +152,13 @@ impl Tree {
         }
     }
 
-    /// Whether `node` says the lowercased `needle`, in its content or its label.
+    /// `needle` is lowercased; matches content or label.
     fn says(&self, node: usize, needle: &str) -> bool {
         self.content(node).to_lowercase().contains(needle)
             || (self.label_of(node)).is_some_and(|label| label.to_lowercase().contains(needle))
     }
 
-    /// Each node's parent, none for the root; a turn naming no turn hangs from the root.
+    /// A turn naming no turn hangs from the root.
     fn parents(&self) -> Vec<Option<usize>> {
         let index: HashMap<&str, usize> = (self.tree.turns.iter().enumerate())
             .map(|(i, turn)| (turn.id.as_str(), i + 1))
@@ -176,13 +170,14 @@ impl Tree {
         std::iter::once(None).chain(turns).collect()
     }
 
-    /// The leaf's node, the root with none.
+    /// The root with none.
     fn leaf(&self) -> usize {
         (self.tree.leaf.as_deref())
             .and_then(|leaf| self.tree.turns.iter().position(|turn| turn.id == leaf))
             .map_or(ROOT, |i| i + 1)
     }
 
+    /// Root first, the graph flattened.
     fn rows(&self) -> Vec<TreeRow> {
         let count = self.tree.turns.len() + 1;
         let parents = self.parents();
@@ -192,7 +187,6 @@ impl Tree {
                 children[*parent].push(node);
             }
         }
-        // Parents before children.
         let mut order = Vec::with_capacity(count);
         let mut stack = vec![ROOT];
         while let Some(node) = stack.pop() {
@@ -202,9 +196,7 @@ impl Tree {
         let needle = self.search.to_lowercase();
         let searching = !needle.is_empty();
         let says: Vec<bool> = (0..count).map(|node| self.says(node, &needle)).collect();
-        // Bottom up: a node is shown when it or a node below it matches and the view shows it,
-        // or labels-only keeps it above a match; its shown children are its own where it kept
-        // them and, through one it hid, the nearest shown below.
+        // Bottom up; labels-only keeps a match's ancestors; hidden nodes pass their children up.
         let mut hit = vec![false; count];
         let mut shown = vec![false; count];
         let mut kids: Vec<Vec<usize>> = vec![Vec::new(); count];
@@ -223,15 +215,13 @@ impl Tree {
                 })
                 .collect();
         }
-        // The path the conversation is on, the root always on it.
         let mut on_path = vec![false; count];
         let mut step = Some(self.leaf());
         while let Some(node) = step.filter(|&node| !on_path[node]) {
             on_path[node] = true;
             step = parents[node];
         }
-        // Each shown prompt's turn: down the single-child chain of the shown tree until the
-        // next prompt, a fork, or the end.
+        // A prompt's turn runs down the single-child chain to the next prompt, a fork, or the end.
         let mut bodies: Vec<Vec<usize>> = vec![Vec::new(); count];
         for node in (0..count).filter(|&node| shown[node] && self.prompt(node)) {
             let mut at = node;
@@ -242,8 +232,7 @@ impl Tree {
                 at = next;
             }
         }
-        // A turn opens when it was opened, or while searching or on labels-only when it holds a
-        // match or a label.
+        // Also open while searching or on labels-only when it holds a match or a label.
         let open = |node: usize| {
             self.opened.contains(&self.key(node))
                 || (bodies[node].iter()).any(|&member| {
@@ -296,8 +285,7 @@ impl Tree {
                     target: member,
                 }));
             }
-            // The keeper: the child on the leaf's path, else the newest; the others step in a
-            // column and come off the stack first, in the order they were made.
+            // The keeper: the leaf's path child, else the newest; the others step in, drawn first.
             let below = &kids[last];
             let Some(newest) = below.len().checked_sub(1) else {
                 continue;
@@ -314,8 +302,7 @@ impl Tree {
         rows
     }
 
-    /// The row of the leaf, or of the nearest node above it with a row: the first row of the
-    /// folded turn holding it, the root with no leaf.
+    /// Else the nearest ancestor's row, a folded turn's first row; the root with no leaf.
     fn leaf_row(&self, rows: &[TreeRow]) -> Option<usize> {
         let parents = self.parents();
         let mut step = Some(self.leaf());
@@ -328,8 +315,7 @@ impl Tree {
         None
     }
 
-    /// Change what is shown by `change`, keeping the highlight on the node it was on while that
-    /// is still a row, else on the first row below the root, else on the root.
+    /// The highlight stays on its node, else the first row below the root, else the root.
     fn narrow(&mut self, change: impl FnOnce(&mut Tree)) {
         let was = self.rows().get(self.cursor).map(|row| self.key(row.node));
         change(self);
@@ -340,15 +326,14 @@ impl Tree {
             .unwrap_or(0);
     }
 
-    /// Scroll the window of `visible` rows by `rows`, the highlight brought along.
+    /// The highlight brought along.
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         let total = self.rows().len();
         self.offset = moved(self.offset, rows, visible, total);
         self.cursor = drag_row(self.cursor, self.offset, visible, total);
     }
 
-    /// A key, with a window of `visible` rows. The box owns every key, the label prompt every key
-    /// while it asks.
+    /// The box owns every key, the label prompt every key while it asks.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let typed = match key.code {
             KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => Some(c),
@@ -429,9 +414,7 @@ impl Tree {
         Command::None
     }
 
-    /// A key while the title row asks for a label: Enter labels the chosen row's turn with the
-    /// text trimmed, nothing when that is empty, Esc cancels, Backspace takes a character back,
-    /// and every printable key adds one.
+    /// Enter labels the chosen row's turn with the trimmed text, nothing when empty; Esc cancels.
     fn label_key(
         &mut self,
         key: KeyEvent,
@@ -457,8 +440,7 @@ impl Tree {
         Command::None
     }
 
-    /// The title row at `columns` wide: the label prompt, the search, or the view and the keys,
-    /// the noun dropped first.
+    /// The noun is dropped first.
     pub fn title(&self, columns: usize) -> String {
         let view = self.view.name();
         let candidates = match &self.label {
@@ -482,9 +464,7 @@ impl Tree {
         fitting(columns, &candidates)
     }
 
-    /// A row's text: its glyph, its label in brackets, and who speaks, in the speaker's color,
-    /// then a colon and what it says, uncolored; the root reads `chat`, a turn without a message
-    /// its id.
+    /// Glyph, label, and speaker colored, then the text uncolored; a turn with no message its id.
     fn row_line(&self, row: &TreeRow) -> Vec<Span<'static>> {
         let color = match self.role(row.node) {
             Some(Role::User) => P.user,
@@ -513,9 +493,7 @@ impl Tree {
         ]
     }
 
-    /// Draw the box's window, `window`, its last column the bar's: each row its prefix in the
-    /// muted role and its text, cut with `…`, the chosen one behind the chevron on the band in
-    /// its own colors; or with no row, why not.
+    /// The last column is the bar's; rows are cut with `…`; with no row, why not.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let visible = usize::from(window.height);
         let columns = usize::from(window.width.saturating_sub(2));
@@ -551,8 +529,7 @@ impl Tree {
     }
 }
 
-/// The lines left of a row: `│  ` for each column above its own, then `├─ ` where a branch
-/// begins and `│  ` after; nothing in the first column.
+/// `│  ` per column above its own, `├─ ` where a branch begins; nothing in the first column.
 fn prefix(row: &TreeRow) -> String {
     if row.depth == 0 {
         return String::new();
@@ -562,8 +539,7 @@ fn prefix(row: &TreeRow) -> String {
     prefix
 }
 
-/// Whether the row at `at` has rows below it on screen: a deeper row next, or the next row of
-/// its own branch.
+/// A deeper row next, or the next row of its own branch.
 fn has_children(rows: &[TreeRow], at: usize) -> bool {
     let (Some(row), Some(below)) = (rows.get(at), rows.get(at + 1)) else {
         return false;
@@ -571,7 +547,6 @@ fn has_children(rows: &[TreeRow], at: usize) -> bool {
     below.depth > row.depth || (below.depth == row.depth && !below.branch)
 }
 
-/// `spans` cut to `columns`, ending in `…` when they were cut.
 fn cut(spans: Vec<Span<'static>>, columns: usize) -> Line<'static> {
     let total = spans_width(&spans);
     if total <= columns {

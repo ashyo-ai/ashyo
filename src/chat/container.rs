@@ -1,7 +1,5 @@
-//! Ordered items with an optional active index: the alternates of a turn. Each operation keeps
-//! the active index on the same item where one survives.
+//! Ordered alternates with an optional active index, kept on the same item where one survives.
 
-/// Insert `item` at `index`, shifting later items up. Panics if `index` exceeds the length.
 pub(super) fn insert<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize, item: T) {
     items.insert(index, item);
     if let Some(active) = active
@@ -11,9 +9,7 @@ pub(super) fn insert<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: u
     }
 }
 
-/// Remove and return the item at `index`, shifting later items down. With no items left the
-/// active index becomes `None`; deleting the active item makes the one after it active, or the
-/// new last item. Panics if `index` is out of range.
+/// Deleting the active item activates the next one, or the new last; none left makes it `None`.
 pub(super) fn delete<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize) -> T {
     let last_index = items.len() - 1;
     let item = items.remove(index);
@@ -29,16 +25,13 @@ pub(super) fn delete<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: u
     item
 }
 
-/// Append `item` and make it active.
 pub(super) fn append<T>(items: &mut Vec<T>, active: &mut Option<usize>, item: T) {
     let index = items.len();
     insert(items, active, index, item);
     *active = Some(index);
 }
 
-/// Move the item at `from` to `to`, shifting the items between them toward `from`. The active
-/// item stays active. Returns false, changing nothing, when `from` equals `to`. Panics if either
-/// index is out of range.
+/// The active item stays active; returns false, changing nothing, when `from` equals `to`.
 pub(super) fn relocate<T>(
     items: &mut [T],
     active: &mut Option<usize>,

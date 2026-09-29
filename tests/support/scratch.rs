@@ -1,6 +1,4 @@
-//! Scratch directories under `target/tmp/<binary>/`, one per name, made fresh by the test naming
-//! it; and a runtime's paths laid out under one as on a desktop, the config file at
-//! `config/ashyo/ashyo.json` and the chats at `data/ashyo/chats`.
+//! Per-name scratch directories under `target/tmp/<binary>/`, fresh for the test naming one.
 
 #![allow(dead_code)]
 
@@ -9,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ashyo::runtime::{Paths, Runtime};
 
-/// The scratch directory `name`, as it is.
+/// As it is, not made fresh.
 fn root(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(env!("CARGO_CRATE_NAME"))
@@ -24,37 +22,34 @@ fn layout(root: &Path) -> Paths {
     }
 }
 
-/// The scratch directory `name`, removed with all it held if a run before left it.
+/// Removed with all it held if a run before left it.
 pub fn dir(name: &str) -> PathBuf {
     let dir = root(name);
     let _ = fs::remove_dir_all(&dir);
     dir
 }
 
-/// A runtime's paths under the fresh scratch directory `name`, none of them existing yet.
+/// None of them exist yet.
 pub fn paths(name: &str) -> Paths {
     layout(&dir(name))
 }
 
-/// The chats directory of the runtime under the scratch directory `name`, as it is.
+/// As it is, not made fresh.
 pub fn chats_dir(name: &str) -> PathBuf {
     layout(&root(name)).chats_dir
 }
 
-/// A runtime prepared under the fresh scratch directory `name`, and its paths.
 pub fn prepared(name: &str) -> (Paths, Runtime) {
     let paths = paths(name);
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     (paths, runtime)
 }
 
-/// A runtime prepared under the fresh scratch directory `name`.
 pub fn runtime(name: &str) -> Runtime {
     prepared(name).1
 }
 
-/// A runtime prepared under the fresh scratch directory `name` from a config file holding
-/// `config`, and its paths.
+/// The config file holds `config` before the runtime is prepared.
 pub fn seeded(name: &str, config: &str) -> (Paths, Runtime) {
     let paths = paths(name);
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();

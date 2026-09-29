@@ -1,3 +1,4 @@
+//! Provider, sampler, and connection-field rules.
 
 use serde_json::{Map, Value};
 
@@ -14,15 +15,13 @@ impl Ui {
 }
 
 impl Provider {
-    /// The connection-preset fields beyond the universal ones that apply to a preset of this
-    /// provider: its category's, then its own.
+    /// Beyond the universal fields: the provider category's, then its own.
     pub fn connection_fields(&self) -> Vec<&'static str> {
         let mut fields = self.category.connection_fields().to_vec();
         fields.extend(self.key.connection_fields());
         fields
     }
 
-    /// The endpoint with `intent`.
     pub fn endpoint(&self, intent: EndpointIntent) -> Option<&ProviderEndpoint> {
         self.endpoints
             .iter()
@@ -49,8 +48,7 @@ impl Provider {
             .or_else(|| protocols.first().copied())
     }
 
-    /// The URL of `endpoint` at `address` and `port`, a null port leaving it out: the
-    /// provider's scheme, then the endpoint's path.
+    /// A null port is left out: the provider's scheme, then the endpoint's path.
     pub fn url(&self, address: &Value, port: &Value, endpoint: &ProviderEndpoint) -> String {
         let scheme = if self.ssl { "https" } else { "http" };
         let address = plain(address);
@@ -61,13 +59,13 @@ impl Provider {
         format!("{base}/{}", endpoint.path)
     }
 
+    /// At the provider's own address and port, without a chat.
     pub fn endpoint_url(&self, intent: EndpointIntent) -> Option<String> {
         let endpoint = self.endpoint(intent)?;
         Some(self.url(&self.field("address"), &self.field("port"), endpoint))
     }
 
-    /// The provider's value for a connection-preset field it also has, `address` or `port`;
-    /// null for any other field.
+    /// Only `address` and `port` come from the provider; null for any other field.
     pub fn field(&self, key: &str) -> Value {
         match key {
             "address" => Value::String(self.address.clone()),
@@ -78,7 +76,6 @@ impl Provider {
 }
 
 impl Config {
-    /// The shipped provider with `key`.
     pub fn provider(&self, key: ProviderKey) -> &Provider {
         self.providers
             .iter()
@@ -86,9 +83,7 @@ impl Config {
             .expect("every provider key is shipped")
     }
 
-    /// Set each preference in `values` on [`Config::ui`], as a load reads it. An unknown key or an
-    /// invalid value is refused with its path, such as `config.ui.color_scheme`, and changes
-    /// nothing.
+    /// An unknown key or invalid value is refused with its path, e.g. `config.ui.color_scheme`.
     pub fn update_ui(&mut self, values: &Map<String, Value>) -> Result<()> {
         const PATH: &str = "config.ui";
         check_keys(values, PATH, Ui::is_known)?;
@@ -110,8 +105,7 @@ impl Config {
 }
 
 impl ProviderCategory {
-    /// Whether a connection to a provider of this category needs an API key: a subscription's
-    /// does, a self-hosted one's does not.
+    /// A subscription's needs an API key; a self-hosted one's does not.
     pub fn auth_required(self) -> bool {
         match self {
             ProviderCategory::SelfHosted => false,
@@ -120,9 +114,7 @@ impl ProviderCategory {
     }
 }
 
-/// `value`, the JSON form of the sampler `key` of `protocol`, as a request writes it: a real
-/// keeps its fractional part, so that a whole temperature is `1.0` rather than `1`. A value that
-/// is not the sampler's type is left as it is.
+/// A real keeps its fractional part, so a whole temperature is `1.0`; other types pass as is.
 pub fn request_sampler_value(protocol: Protocol, key: &str, value: &Value) -> Value {
     let exact = match protocol {
         Protocol::TextCompletions => TextCompletionsSamplers::exact_field(key, value),
@@ -131,9 +123,7 @@ pub fn request_sampler_value(protocol: Protocol, key: &str, value: &Value) -> Va
     exact.unwrap_or_else(|| value.clone())
 }
 
-/// Whether a sampler with `key` holding `value` is sent: not when `banned_tokens` or `stop` is an
-/// empty list, `grammar_string` an empty string, `logit_bias` an empty object, or `seed` a negative
-/// integer; always otherwise.
+/// Empty `banned_tokens`/`stop`/`grammar_string`/`logit_bias` and negative `seed` are not sent.
 pub fn sampler_active(key: &str, value: &Value) -> bool {
     match (key, value) {
         ("banned_tokens" | "stop", Value::Array(items)) => !items.is_empty(),
@@ -144,8 +134,7 @@ pub fn sampler_active(key: &str, value: &Value) -> bool {
     }
 }
 
-/// The text-completions samplers koboldcpp takes, each as its sampler key and the name koboldcpp
-/// takes it under.
+/// Each as its sampler key and the name koboldcpp takes it under.
 const KOBOLDCPP_SAMPLERS: &[(&str, &str)] = &[
     ("adaptive_decay", "adaptive_decay"),
     ("adaptive_target", "adaptive_target"),
@@ -232,8 +221,7 @@ impl ProviderKey {
         }
     }
 
-    /// The samplers of the protocol the provider speaks that it takes, each as its sampler key
-    /// and the name the provider takes it under.
+    /// Each as its sampler key and the name the provider takes it under.
     pub fn supported_samplers(self) -> &'static [(&'static str, &'static str)] {
         match self {
             ProviderKey::Koboldcpp => KOBOLDCPP_SAMPLERS,

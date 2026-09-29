@@ -1,3 +1,4 @@
+//! A chat's settings as the TUI reads them.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -10,7 +11,6 @@ use crate::chat::{Result, State};
 use crate::config::node::fields;
 use crate::config::{Config, Kind, Protocol, ProviderKey};
 
-/// A persona or character to choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ParticipantOption {
     pub name: String,
@@ -19,7 +19,6 @@ pub struct ParticipantOption {
     pub default: bool,
 }
 
-/// A connection preset to choose from, with its provider and protocol.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ConnectionPresetOption {
     pub name: String,
@@ -29,14 +28,13 @@ pub struct ConnectionPresetOption {
     pub protocol_label: &'static str,
 }
 
-/// A system prompt to choose from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SystemPromptOption {
     pub name: String,
     pub prompt: String,
 }
 
-/// A context template to choose from: its fields, its rows with their sections' labels.
+/// Its rows carry their sections' labels.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ContextTemplateOption {
     #[serde(flatten)]
@@ -44,25 +42,22 @@ pub struct ContextTemplateOption {
     pub rows: Vec<ContextRowView>,
 }
 
-/// A chat's settings as a frontend edits them. Without a protocol there are no samplers.
+/// Without a protocol there are no samplers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatSettings {
-    /// The connection preset selected, if it exists.
+    /// If it exists.
     pub connection_preset: Option<String>,
     pub connection_provider: Option<ProviderKey>,
     pub connection_protocol: Option<Protocol>,
     /// Whether the prompt is sent as one serialized text.
     pub prompt_serialized: bool,
-    /// Whether a model message can be continued.
     pub can_continue: bool,
     pub context_template: String,
     pub instruct_template: String,
     pub system_prompt_preset: Option<String>,
-    /// The selected system prompt's content.
     pub system_prompt_default: String,
-    /// The chat's override of the system prompt's content.
     pub system_prompt: Option<String>,
-    /// The banned tokens applied under every text-completions sampler preset.
+    /// Applied under every text-completions sampler preset.
     pub global_banned_tokens: Vec<String>,
     pub persona: String,
     pub character: String,
@@ -74,24 +69,20 @@ pub struct ChatSettings {
     pub connection_protocols: Vec<NamedOption<Protocol>>,
     pub context_templates: Vec<ContextTemplateOption>,
     pub context_template_fields: Vec<LibraryField<()>>,
-    /// Each instruct template's fields.
     pub instruct_templates: Vec<Map<String, Value>>,
     pub instruct_template_fields: Vec<LibraryField<()>>,
     pub system_prompts: Vec<SystemPromptOption>,
     #[serde(flatten)]
     pub connection: ConnectionFields<ChatValue>,
-    /// The sampler preset selected for the protocol.
     pub sampler_preset: Option<String>,
-    /// The sampler groups hidden for the protocol.
     pub sampler_hidden_groups: Vec<String>,
-    /// The sampler presets of the protocol.
     pub sampler_presets: Vec<String>,
     #[serde(flatten)]
     pub samplers: SamplerFields<SamplerChatValue>,
 }
 
 impl ChatSettings {
-    /// The settings `state` holds on `config`: a chat's, or the chat defaults.
+    /// A chat's, or the chat defaults.
     pub(crate) fn new(state: &State, config: &Config) -> Result<ChatSettings> {
         let provider_key = state.provider(config);
         let provider = provider_key.map(|key| config.provider(key));

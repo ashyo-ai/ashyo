@@ -58,7 +58,7 @@ fn bundle_with_times(id: &str, time_modified: Option<&str>, time_saved: Option<&
     bundle
 }
 
-/// `bundle` selecting the shipped persona and character, so opening it changes nothing.
+/// Selects the shipped persona and character, so opening it changes nothing.
 fn openable(mut bundle: Bundle) -> Bundle {
     bundle.state.participants = Participants {
         persona: participant("User"),
@@ -73,13 +73,12 @@ fn file_len(path: &Path) -> u64 {
     fs::metadata(path).unwrap().len()
 }
 
-/// Run the loop of `runtime` on a thread of its own, until it is stopped.
 fn run_loop(runtime: &Arc<Runtime>) -> thread::JoinHandle<()> {
     let runtime = Arc::clone(runtime);
     thread::spawn(move || runtime.run())
 }
 
-/// Wait, checking every 10 ms, until `done`, failing with `failure` once 5 s pass first.
+/// Polls every 10 ms, failing with `failure` after 5 s.
 fn wait_until(failure: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done() {
@@ -460,7 +459,7 @@ fn operations_that_save_write_the_chat() {
     assert_eq!(error.to_string(), "Chat not loaded.");
 }
 
-/// An open chat holding the turns a → b → c, the leaf c, each turn one message `<id>1`.
+/// Turns a → b → c, the leaf c, each turn one message `<id>1`.
 fn chat_of_three(runtime: &Runtime) -> String {
     let id = runtime.create_chat(None);
     runtime
@@ -777,7 +776,7 @@ const STALE_RECORD_ID: &str = "00000000-0000-4000-8000-0000000000cc";
 
 const STALE_RECORD: &str = r#"{"kind":"context_record","version":0,"items":[]}"#;
 
-/// Point the open chat with `id` at koboldcpp, so a generation can freeze its inputs.
+/// So a generation can freeze its inputs.
 fn connect(runtime: &Runtime, id: &str) {
     let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp)));
     runtime.update_chat_settings(id, &patch).unwrap();
@@ -792,8 +791,6 @@ fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
         .unwrap();
 }
 
-/// Generate a reply holding `content` in a new turn of the open chat with `id`, and record it;
-/// the reply's id.
 fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
     let config = runtime.config();
     let chat = runtime.open_chat(id).unwrap();
@@ -891,8 +888,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     assert_eq!(record_ids(&store), [reply]);
 }
 
-/// A task's failure is swallowed by the loop, so it is logged: once, as the context-gc task,
-/// which fails here because the chat's records directory is a file, runs once in five minutes.
+/// The loop swallows a task's failure; context-gc fails here as the records dir is a file.
 #[test]
 fn a_failed_task_is_logged_once() {
     let paths = scratch::paths("task-failure");
@@ -1047,9 +1043,7 @@ fn a_ui_update_that_fails_to_save_keeps_nothing() {
 
 // Provider requests off the caller's thread.
 
-/// A koboldcpp on a loopback port answering each request for its context window only once the
-/// test releases it, the first to arrive with `first` and every later one with `later`; each request's
-/// arrival is told to the test. Endpoint probes, which send nothing, are let through.
+/// Holds each context-window request until released; endpoint probes, which send nothing, pass.
 struct HeldBackend {
     port: u16,
     arrivals: mpsc::Receiver<()>,
@@ -1104,7 +1098,6 @@ impl HeldBackend {
         }
     }
 
-    /// Wait for the next request to arrive.
     fn arrived(&self) {
         self.arrivals
             .recv_timeout(Duration::from_secs(10))
@@ -1118,7 +1111,6 @@ impl HeldBackend {
     }
 }
 
-/// A saved chat on koboldcpp reaching the loopback `port`, closed.
 fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
@@ -1141,7 +1133,6 @@ fn context_size(runtime: &Runtime, id: &str) -> Value {
         .unwrap()
 }
 
-/// The next event, waiting for it.
 fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
     events
         .recv_timeout(Duration::from_secs(10))

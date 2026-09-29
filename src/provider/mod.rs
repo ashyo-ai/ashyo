@@ -19,7 +19,6 @@ pub use openrouter::{
     render_proxy_prompt,
 };
 
-/// `body` parsed as JSON, or null when it is not JSON.
 fn maybe_parse(body: &str) -> Value {
     serde_json::from_str(body).unwrap_or(Value::Null)
 }
@@ -32,8 +31,7 @@ fn parse_answer(body: &str) -> Value {
     })
 }
 
-/// The frozen samplers of `inputs` as the request writes them, each under the name the provider
-/// takes it with its value, a real keeping its fractional part.
+/// Each sampler under the provider's name for it; a real keeps its fractional part.
 fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
     let supported = inputs.provider.supported_samplers();
     inputs
@@ -49,8 +47,7 @@ fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
         .collect()
 }
 
-/// The text-completions prompt of the snapshot's selected candidates, the last message left
-/// open when continuing.
+/// The last message is left open when continuing.
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
     let continuing = snapshot.request_type == RequestType::CompletionContinue;
     snapshot
@@ -59,8 +56,6 @@ pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
         .unwrap_or_default()
 }
 
-/// The request body the snapshot's provider takes: koboldcpp's text-completions request, or
-/// OpenRouter's chat-completions request.
 pub fn encode_request(snapshot: &Snapshot) -> String {
     match snapshot.inputs.provider {
         ProviderKey::Koboldcpp => koboldcpp::encode_text_request(snapshot),
@@ -68,7 +63,6 @@ pub fn encode_request(snapshot: &Snapshot) -> String {
     }
 }
 
-/// How `provider` reads the message of a JSON error body.
 pub fn parse_error(provider: ProviderKey) -> fn(&Value) -> String {
     match provider {
         ProviderKey::Koboldcpp => koboldcpp::parse_error,
@@ -76,8 +70,7 @@ pub fn parse_error(provider: ProviderKey) -> fn(&Value) -> String {
     }
 }
 
-/// The routing `provider` takes for the connection of `chat`, each entry as it is sent: only
-/// OpenRouter routes.
+/// Only OpenRouter routes.
 pub(crate) fn assemble_routing(
     provider: ProviderKey,
     chat: &Chat,
@@ -89,10 +82,7 @@ pub(crate) fn assemble_routing(
     }
 }
 
-/// Whether `error`, refusing the prompt of `snapshot`, is an overflow that planning the prompt
-/// again within a smaller budget may recover from: OpenRouter's 400 for a model it routes to
-/// itself, but not for its pseudo models, which route elsewhere. Koboldcpp's backend counts the
-/// exact prompt, so none of its refusals is.
+/// OpenRouter's 400 for self-routed models only; koboldcpp counts the exact prompt, so never.
 pub fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
     match snapshot.inputs.provider {
         ProviderKey::Koboldcpp => false,

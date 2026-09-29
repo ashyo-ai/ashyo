@@ -1,11 +1,7 @@
-//! How a log entry writes an error: its text, then each source in its chain.
-
 use std::error::Error;
 use std::fmt;
 
-/// `error` as a log entry writes it: its text followed by `; caused by: ` and each source in
-/// turn, a source that reads the same as the error before it, as a wrapper passing its source's
-/// text through does, written once.
+/// A source reading the same as the error before it (a pass-through wrapper) is written once.
 pub struct Chain<'a>(pub &'a (dyn Error + 'static));
 
 impl fmt::Display for Chain<'_> {

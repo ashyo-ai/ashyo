@@ -1,7 +1,4 @@
-//! The chat catalog, and saving an open chat.
-//!
-//! Saving lives here rather than in [`crate::chat`] because it ends by re-cataloging the chat,
-//! and the catalog is runtime state, which the chat module holds none of.
+//! Saving lives here, not in [`crate::chat`]: it re-catalogs, and the catalog is runtime state.
 
 use std::collections::HashMap;
 use std::fs;
@@ -16,25 +13,21 @@ use crate::files::io_error;
 
 use super::Result;
 
-/// What the catalog knows of a chat, read from its `meta.json` alone. A chat list shows it as
-/// the metadata's fields beside its own.
+/// Read from the chat's `meta.json` alone.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CatalogEntry {
     #[serde(flatten)]
     pub meta: Meta,
     /// The chat's name, or else `"{persona} / {character}"`.
     pub display_name: String,
-    /// The chat's directory.
     #[serde(rename = "file_path")]
     pub path: PathBuf,
-    /// The byte total of every file under the chat's directory, recursively.
+    /// Recursive byte total of the chat's directory.
     pub file_size: u64,
 }
 
-/// The catalog, keyed by chat id.
 pub type Catalog = HashMap<String, CatalogEntry>;
 
-/// The byte total of every file under `dir`, recursively.
 fn directory_size(dir: &Path) -> Result<u64> {
     let mut size = 0;
     for entry in fs::read_dir(dir).map_err(io_error(dir))? {
@@ -49,9 +42,7 @@ fn directory_size(dir: &Path) -> Result<u64> {
     Ok(size)
 }
 
-/// Catalog the chat in `<chats_dir>/<id>`, keyed by the id its `meta.json` holds. A directory
-/// without `meta.json` catalogs nothing; one whose `meta.json` fails to parse is skipped with a
-/// warning logged, leaving the catalog as it was.
+/// Keyed by the id in `meta.json`; one that fails to parse is skipped with a warning.
 pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) -> Result<()> {
     let dir = chats_dir.join(id);
     let meta_path = dir.join("meta.json");
@@ -84,7 +75,6 @@ pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) ->
     Ok(())
 }
 
-/// Catalog every chat: each immediate subdirectory of `chats_dir` holding `meta.json`.
 pub(super) fn catalog_chats(chats_dir: &Path, catalog: &mut Catalog) -> Result<()> {
     for entry in fs::read_dir(chats_dir).map_err(io_error(chats_dir))? {
         let path = entry.map_err(io_error(chats_dir))?.path();
@@ -98,8 +88,6 @@ pub(super) fn catalog_chats(chats_dir: &Path, catalog: &mut Catalog) -> Result<(
     Ok(())
 }
 
-/// Save an open chat: stamp `time_saved`, write its bundle to `<chats_dir>/<id>`, and re-catalog
-/// it.
 pub(super) fn save_chat(chats_dir: &Path, catalog: &mut Catalog, chat: &mut Chat) -> Result<()> {
     chat.time_saved = Some(Timestamp::now());
     chat.to_bundle().write(&chats_dir.join(&chat.id))?;

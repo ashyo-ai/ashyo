@@ -1,3 +1,4 @@
+//! A prompt's snapshot and context plan, read instead of live state.
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -8,11 +9,9 @@ use crate::prompt::{Candidate, Inputs};
 
 use super::{Budget, Estimate, EvictionRun, collect_context_candidates};
 
-/// What a generation asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestType {
-    /// A new reply.
     Completion,
     /// Another alternate of the last turn, generated without it.
     CompletionSwipe,
@@ -20,7 +19,6 @@ pub enum RequestType {
     CompletionContinue,
 }
 
-/// A generation's candidates partitioned into those the prompt holds and those it evicted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     /// Every candidate, in prompt order.
@@ -42,7 +40,6 @@ impl Plan {
         }
     }
 
-    /// The selected candidates, in prompt order.
     pub fn selected_items(&self) -> Vec<Candidate> {
         self.selected
             .iter()
@@ -51,7 +48,6 @@ impl Plan {
     }
 }
 
-/// What one generation's prompt is built, estimated, and planned from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
     /// A fresh random (version 4) uuid.
@@ -62,16 +58,12 @@ pub struct Snapshot {
     pub budget: Option<Budget>,
     /// The whole prompt's count, when a provider or a vocabulary could count it.
     pub measured_count: Option<Estimate>,
-    /// The prompt tokens the backend reported using.
     pub backend_count: Option<i64>,
-    /// The model the backend reported serving, when it names one.
     pub served_model: Option<String>,
-    /// The provider the backend reported serving from, when it names one.
     pub served_provider: Option<String>,
     /// How many times the planner counted the prompt.
     pub preflight_passes: usize,
-    /// Why the backend refused the prompt as too long, when this snapshot was planned again
-    /// after that refusal.
+    /// Why the backend refused the prompt as too long, when replanned after that refusal.
     pub overflow_retry: Option<String>,
     pub request_type: RequestType,
     /// The turn a swipe leaves out of the prompt.
@@ -80,8 +72,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    /// A snapshot of `chat` under the frozen `inputs` and `budget`, created now, its candidates
-    /// collected leaving out `skipped_turn`, and all of them selected.
+    /// Candidates are collected leaving out `skipped_turn`, all of them selected.
     pub fn new(
         chat: &Chat,
         config: &Config,
@@ -100,7 +91,6 @@ impl Snapshot {
         ))
     }
 
-    /// A snapshot of `plan` under the frozen `inputs` and `budget`, created now.
     pub fn from_plan(
         plan: Plan,
         inputs: Inputs,

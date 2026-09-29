@@ -1,4 +1,3 @@
-
 use serde::Serialize;
 
 use crate::chat::Chat;
@@ -13,7 +12,6 @@ pub enum Category {
     ChatHistory,
 }
 
-/// Where an item comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Origin {
@@ -26,18 +24,15 @@ pub enum Origin {
 #[serde(rename_all = "snake_case")]
 pub enum Eviction {
     Never,
-    /// When the prompt overflows the budget.
     Overflow,
 }
 
 /// A fact an item's header shows, after its separator when the item has it.
 #[derive(Clone, Copy)]
 enum Fact {
-    /// The kind's label.
     Label,
     /// The one-based position of the item's turn on its branch.
     Ordinal,
-    /// The item's participant.
     Participant,
 }
 
@@ -63,14 +58,12 @@ impl Fact {
     }
 }
 
-/// A declared kind.
 struct KindEntry {
     kind: CandidateKind,
     evictable: bool,
     header: &'static [Fact],
 }
 
-/// A declared category and its kinds, in declaration order.
 struct CategoryEntry {
     category: Category,
     origin: Origin,
@@ -194,7 +187,6 @@ fn category_entry(kind: CandidateKind) -> &'static CategoryEntry {
 }
 
 impl CandidateKind {
-    /// The kind's label.
     pub fn label(self) -> &'static str {
         match self {
             CandidateKind::SystemPrompt => "System prompt",
@@ -219,7 +211,6 @@ impl CandidateKind {
     }
 }
 
-/// How an item presents: its category, origin, eviction, and header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Presentation {
     pub category: Category,
@@ -229,8 +220,7 @@ pub struct Presentation {
 }
 
 impl Candidate {
-    /// The item's header: the facts its kind declares, or its label, each after its separator
-    /// when the item has it. The turn ordinal is read from `chat`, and left out without one.
+    /// The kind's facts, or its label; the turn ordinal is read from `chat`, left out without one.
     pub fn header(&self, chat: Option<&Chat>) -> String {
         let header = find_kind(self.kind).map_or(LABEL_HEADER, |(_, entry)| entry.header);
         let mut out = String::new();
@@ -243,7 +233,6 @@ impl Candidate {
         out
     }
 
-    /// How the item presents, its turn ordinal read from `chat`.
     pub fn presentation(&self, chat: Option<&Chat>) -> Presentation {
         let category = category_entry(self.kind);
         Presentation {
@@ -259,7 +248,6 @@ impl Candidate {
     }
 }
 
-/// The items of one category.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group<'a> {
     pub category: Category,
@@ -267,12 +255,10 @@ pub struct Group<'a> {
     pub items: Vec<&'a Candidate>,
     /// How many items there are, for a category that counts them.
     pub count: Option<usize>,
-    /// For a category broken down by kind, the items of each kind that has any: the declared
-    /// kinds in declaration order, then undeclared ones in item order.
+    /// For a category broken down by kind: declared kinds in order, then undeclared in item order.
     pub children: Vec<GroupChild<'a>>,
 }
 
-/// The items of one kind in a group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupChild<'a> {
     pub kind: CandidateKind,
@@ -308,8 +294,7 @@ fn collect_group_children<'a>(
         .collect()
 }
 
-/// `items` partitioned by category, one group per category in declaration order, each empty
-/// one included.
+/// One group per category in declaration order, empty ones included.
 pub fn collect_context_item_groups<'a>(
     items: impl IntoIterator<Item = &'a Candidate>,
 ) -> Vec<Group<'a>> {

@@ -1,6 +1,4 @@
-//! The chat defaults: the settings part of a chat's state that a new chat starts from, read by
-//! the chat state's reader, validated against the config's items, written as what differs from
-//! [`State::default`], and changed by the chat settings' patch and preset saves.
+//! Chat defaults: the settings a new chat starts from, stored sparsely against `State::default`.
 
 use log::debug;
 use serde_json::{Map, Value};
@@ -10,7 +8,7 @@ use crate::chat::{self, SettingsPatch, State, parse_settings};
 
 const PATH: &str = "config.defaults";
 
-/// `value` laid over `base`: each key of an object over `base`'s, anything else in its place.
+/// Objects merge key by key; any other value replaces `base`.
 fn overlay(base: &mut Value, value: &Value) {
     match (base, value) {
         (Value::Object(base), Value::Object(value)) => {
@@ -27,8 +25,7 @@ fn overlay(base: &mut Value, value: &Value) {
     }
 }
 
-/// What of `value` differs from `base`: of an object, each key that differs, by what differs of
-/// it; none when they are equal.
+/// Objects diff key by key, recursively; `None` when equal.
 fn difference(value: &Value, base: &Value) -> Option<Value> {
     match (value, base) {
         _ if value == base => None,
@@ -51,7 +48,6 @@ fn state_value(state: &State) -> Value {
     serde_json::to_value(state).expect("a state serializes")
 }
 
-/// A settings reader error as the config's.
 fn read_error(error: chat::Error) -> Error {
     match error {
         chat::Error::UnknownKey { path } => Error::UnknownKey { path },
@@ -61,8 +57,7 @@ fn read_error(error: chat::Error) -> Error {
     }
 }
 
-/// The chat defaults `root` holds, laid over [`State::default`], read as a chat's settings are,
-/// and validated against `config`'s items; the default without a `defaults` key.
+/// Laid over [`State::default`]; the default when `root` has no `defaults` key.
 pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<State> {
     let Some(value) = root.get("defaults") else {
         return Ok(State::default());
@@ -74,7 +69,6 @@ pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<State> 
     Ok(defaults)
 }
 
-/// The sparse form of `defaults`: what differs from [`State::default`].
 pub(super) fn save(defaults: &State) -> Map<String, Value> {
     match difference(&state_value(defaults), &state_value(&State::default())) {
         Some(Value::Object(object)) => object,
@@ -83,10 +77,7 @@ pub(super) fn save(defaults: &State) -> Map<String, Value> {
 }
 
 impl Config {
-    /// Apply `patch` to [`Config::defaults`] as [`chat::Chat::update_settings`] applies it to a
-    /// chat's state, its global banned tokens included, without seeding greetings. The patch is
-    /// logged at `debug`, without an API key it sets. A refusal leaves the defaults as they
-    /// were, though not the banned tokens it set, so the caller applies it to a copy.
+    /// A refusal still leaves the banned tokens it set, so the caller applies it to a copy.
     pub fn update_defaults(&mut self, patch: &SettingsPatch) -> chat::Result<()> {
         debug!("Patching the chat defaults: {:?}", patch.redacted());
         let mut defaults = self.defaults.clone();
@@ -95,8 +86,7 @@ impl Config {
         Ok(())
     }
 
-    /// Write the defaults' overrides of `kind` into the item they select and clear them, as
-    /// [`chat::Chat::save_preset`] does for a chat.
+    /// As [`chat::Chat::save_preset`] does for a chat.
     pub fn save_default_preset(&mut self, kind: Kind) -> chat::Result<()> {
         let mut defaults = self.defaults.clone();
         defaults.save_preset(self, kind)?;
@@ -104,9 +94,7 @@ impl Config {
         Ok(())
     }
 
-    /// Add an item of `kind` named `name` from the defaults' selection and overrides, select it
-    /// in the defaults, and clear the overrides, as [`chat::Chat::save_preset_as`] does for a
-    /// chat. Returns the name, trimmed.
+    /// As [`chat::Chat::save_preset_as`] does for a chat; returns the name, trimmed.
     pub fn save_default_preset_as(&mut self, kind: Kind, name: &str) -> chat::Result<String> {
         let mut defaults = self.defaults.clone();
         let name = defaults.save_preset_as(self, kind, name)?;

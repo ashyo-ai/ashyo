@@ -1,3 +1,4 @@
+//! Prompt inspection and the itemization of context records.
 
 use serde_json::{Map, Value, json};
 
@@ -12,14 +13,10 @@ use super::{
     decode_context_record,
 };
 
-/// Where an itemization's snapshot came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Status {
-    /// Read back from the message's record.
     Recorded,
-    /// Held in memory for the session, no record reading back.
     InMemory,
-    /// Neither.
     Unavailable,
 }
 
@@ -109,7 +106,6 @@ fn overview_label(key: OverviewKey) -> &'static str {
     }
 }
 
-/// The label of `kind` as an overview breaks the injections down.
 fn injection_label(kind: CandidateKind) -> &'static str {
     match kind {
         CandidateKind::CharacterDescription => "Character description",
@@ -142,8 +138,6 @@ fn trigger_label(trigger: &Trigger) -> &'static str {
     }
 }
 
-/// `provenance` as the itemization writes it: its collector and label, tier, trigger with its
-/// kind and label beside the kind's own fields, and dependencies.
 fn encode_provenance(provenance: &Provenance) -> Value {
     let mut trigger = Map::new();
     if let Value::Object(fields) = json!(provenance.trigger) {
@@ -190,8 +184,7 @@ fn strategy_label(strategy: EvictionStrategy) -> &'static str {
     }
 }
 
-/// The prompt of the snapshot as the wire carries it, and what it is: the text-completions
-/// prompt, or the chat-completions messages as an indented JSON array.
+/// Text-completions gives the prompt; chat-completions the messages as an indented JSON array.
 fn build_prompt_artifact(snapshot: &Snapshot) -> (String, &'static str) {
     match snapshot.inputs.protocol {
         Protocol::TextCompletions => (
@@ -212,7 +205,6 @@ fn build_prompt_artifact(snapshot: &Snapshot) -> (String, &'static str) {
     }
 }
 
-/// A node of the token tree with its children.
 fn encode_tree_node(node: &TreeNode) -> Value {
     let (kind, label) = match &node.kind {
         TreeNodeKind::Root { .. } => ("root", "Prompt"),
@@ -261,7 +253,7 @@ fn encode_tree_node(node: &TreeNode) -> Value {
     Value::Object(fields)
 }
 
-/// The snapshot's use of its budget as rows, null without a budget.
+/// Null without a budget.
 fn encode_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Value {
     let Some(budget) = build_prompt_budget(snapshot, estimate) else {
         return Value::Null;
@@ -306,7 +298,7 @@ fn encode_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Value {
     })
 }
 
-/// The snapshot's eviction runs, each labeled by its kind and, as `policy_label`, its strategy.
+/// Each labeled by its kind and, as `policy_label`, its strategy.
 fn encode_rejections(snapshot: &Snapshot) -> Value {
     snapshot
         .plan
@@ -329,9 +321,6 @@ fn encode_rejections(snapshot: &Snapshot) -> Value {
         .collect()
 }
 
-/// The inspection of the prompt of `snapshot` priced as `estimate`: its provider, protocol, and
-/// model, the prompt as the wire carries it, its measured count, token tree, budget, planner
-/// passes, and evictions, as indented JSON.
 pub fn encode_prompt_inspection(snapshot: &Snapshot, estimate: &PromptEstimate) -> String {
     let inputs = &snapshot.inputs;
     let (artifact, kind) = build_prompt_artifact(snapshot);
@@ -358,7 +347,6 @@ pub fn encode_prompt_inspection(snapshot: &Snapshot, estimate: &PromptEstimate) 
     serde_json::to_string_pretty(&inspection).expect("an inspection encodes as JSON")
 }
 
-/// An estimate with its method's label and tier.
 fn encode_estimate(estimate: &Estimate) -> Value {
     json!({
         "unit": estimate.unit,
@@ -370,7 +358,6 @@ fn encode_estimate(estimate: &Estimate) -> Value {
     })
 }
 
-/// The snapshot's tokens by category.
 fn encode_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> Value {
     let overview = build_prompt_overview(snapshot, estimate);
     let categories: Vec<Value> = overview
@@ -412,7 +399,6 @@ fn encode_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> Value {
     })
 }
 
-/// A selected item as it presents, its turn ordinal read from `chat`.
 fn encode_item(item: &Candidate, chat: &Chat) -> Value {
     let presentation = item.presentation(Some(chat));
     json!({
@@ -434,8 +420,6 @@ fn encode_item(item: &Candidate, chat: &Chat) -> Value {
     })
 }
 
-/// The itemization of the message with `message_id` of `status` in the turn with `turn_id`,
-/// with its prompt when it has a snapshot, priced as `estimator` prices it.
 fn encode_itemization(
     status: Status,
     message_id: &str,
@@ -501,12 +485,7 @@ fn encode_itemization(
     Value::Object(fields).to_string()
 }
 
-/// The itemization of the message with `message_id` in `chat`, whose context store is `store`,
-/// priced as `estimator` prices it: its record read back when one reads back, else the snapshot
-/// the chat holds in memory for the model message this session, else neither. Each shows the
-/// prompt as the wire carried it, with its count, token tree, overview, budget, evictions,
-/// items, samplers, and routing; an item whose content blob is gone holds a placeholder in its
-/// place.
+/// Falls back from the record to the in-memory snapshot; a gone content blob gets a placeholder.
 pub fn read_message_itemization(
     store: &Store,
     chat: &Chat,

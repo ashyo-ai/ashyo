@@ -19,7 +19,6 @@ mod scratch;
 
 use http::{closed_port, read_request};
 
-/// A prepared runtime under a fresh scratch root, its config setting the read timeout if given.
 fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
     match read_timeout {
         Some(seconds) => {
@@ -48,8 +47,7 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
     (result, start.elapsed())
 }
 
-/// Listen on a loopback port, and for each connection that sends a request, hand the request to
-/// the test and let `respond` answer it.
+/// Hands each request received to the test and lets `respond` answer it.
 fn serve(respond: impl Fn(&mut TcpStream) + Send + 'static) -> (u16, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -77,7 +75,7 @@ fn reply(status: &'static str, body: &'static str) -> impl Fn(&mut TcpStream) + 
     }
 }
 
-/// Answer with an event stream of `events`, then hold the connection open for `hold`.
+/// Then holds the connection open for `hold`.
 fn event_stream(events: &'static str, hold: Duration) -> impl Fn(&mut TcpStream) + Send + 'static {
     move |stream| {
         let head =
@@ -89,7 +87,6 @@ fn event_stream(events: &'static str, hold: Duration) -> impl Fn(&mut TcpStream)
     }
 }
 
-/// Accept the request and answer nothing for `hold`.
 fn silence(hold: Duration) -> impl Fn(&mut TcpStream) + Send + 'static {
     move |_| thread::sleep(hold)
 }
@@ -475,9 +472,7 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     );
 }
 
-/// A silent stream's socket read times out a read timeout after the event before it was read,
-/// which a slow delta handler puts before the wait for the next event gives up; either way the
-/// stream stalled.
+/// A slow delta handler can hit the event wait before the read timeout; either way it stalls.
 #[test]
 fn a_stream_whose_read_times_out_first_stalls() {
     let runtime = runtime("read-timeout", None);
@@ -516,6 +511,7 @@ fn a_stall_logs_the_read_error_behind_it_once() {
     assert!(report.contains("abandoned: timeout"), "{report}");
 }
 
+/// The caller reports a rejection.
 #[test]
 fn a_rejected_request_is_not_logged_where_it_is_raised() {
     let runtime = runtime("rejected-log", None);
@@ -573,8 +569,7 @@ fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
     assert!(elapsed < Duration::from_secs(3));
 }
 
-/// Serve one request by writing `head`, then telling the test through `ready` and reading
-/// until end of file, for at most 5 s: `closes` gets whether the read found end of file and when.
+/// Reads to EOF for at most 5 s after `ready`; `closes` gets whether it found EOF and when.
 fn silent_after(
     head: &'static str,
     ready: mpsc::Sender<()>,
@@ -592,9 +587,7 @@ fn silent_after(
     }
 }
 
-/// Cancel a stream once its backend has sent `head` and gone silent, with a read timeout of
-/// 300 s, and assert the backend's side of the socket reads end of file within 1 s of the
-/// cancel, the stream ending as a cancel does, handing back nothing.
+/// With a 300 s read timeout, the backend's socket must read EOF within 1 s of the cancel.
 fn assert_cancel_releases_connection(name: &str, head: &'static str) {
     let runtime = runtime(name, None);
     let (ready, readies) = mpsc::channel();
@@ -630,15 +623,13 @@ fn a_cancelled_send_releases_its_connection_at_once() {
     assert_cancel_releases_connection("cancel-releases-send", "");
 }
 
-/// A loopback listener whose accept queue is full, so a connect to it gets no answer, and the
-/// connections filling it.
+/// Its accept queue is full, so a connect gets no answer.
 fn unanswering_listener() -> (TcpListener, Vec<TcpStream>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let filling = fill_accept_queue(&listener);
     (listener, filling)
 }
 
-/// Connect to `listener` until its accept queue is full, returning the connections filling it.
 fn fill_accept_queue(listener: &TcpListener) -> Vec<TcpStream> {
     let address = listener.local_addr().unwrap();
     let mut filling = Vec::new();
@@ -667,8 +658,7 @@ fn stop_ends_a_waiting_gate_without_re_creating_its_endpoint() {
     assert!(runtime.transport_status().endpoints.is_empty());
 }
 
-/// A request cancelled while its backend holds the connect, its accept queue full, sends
-/// nothing once the backend accepts the connection.
+/// Cancelled while the full accept queue holds the connect.
 #[test]
 fn a_request_cancelled_while_connecting_sends_nothing_once_connected() {
     let runtime = runtime("cancel-while-connecting", None);

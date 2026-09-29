@@ -1,6 +1,3 @@
-//! A loopback HTTP backend for the tests: a port nothing listens on, the reading of one request,
-//! and a server answering each request on its own thread as a handler does for its path and body.
-
 #![allow(dead_code)]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -11,9 +8,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-/// A loopback port nothing listens on, held for the rest of the run so that no listener or
-/// connection a parallel test opens can take it: a socket bound to it and never listening, which
-/// refuses connections as a closed port does.
+/// Bound but never listening and held for the run, so no parallel test takes it; it refuses.
 pub fn closed_port() -> u16 {
     let mut address = libc::sockaddr_in {
         sin_family: libc::AF_INET as libc::sa_family_t,
@@ -24,8 +19,7 @@ pub fn closed_port() -> u16 {
         sin_zero: [0; 8],
     };
     let mut length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    // SAFETY: `address` is a valid sockaddr_in of `length` bytes for both calls; the socket is
-    // deliberately never closed.
+    // SAFETY: `address` is a valid sockaddr_in of `length` bytes; the socket is never closed.
     unsafe {
         let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
         assert!(socket >= 0);
@@ -38,16 +32,14 @@ pub fn closed_port() -> u16 {
     u16::from_be(address.sin_port)
 }
 
-/// One request as the backend read it.
 pub struct Request {
     /// The request line and headers, through the blank line ending them.
     pub head: String,
-    /// The path of the request line.
     pub path: String,
     pub body: String,
 }
 
-/// Read one request; None if the connection closed first, as a probe's does.
+/// None if the connection closed first, as a probe's does.
 pub fn read_request(stream: &TcpStream) -> Option<Request> {
     let mut reader = BufReader::new(stream);
     let mut head = String::new();
@@ -76,12 +68,9 @@ pub fn read_request(stream: &TcpStream) -> Option<Request> {
     Some(Request { head, path, body })
 }
 
-/// What the backend answers a request with.
 pub enum Answer {
-    /// A status and a whole body.
     Body(u16, String),
-    /// An event stream: each chunk written after its delay, then the connection held open for
-    /// the hold.
+    /// Each chunk written after its delay, then the connection held open for the hold.
     Events(Vec<(Duration, String)>, Duration),
 }
 
@@ -91,7 +80,7 @@ impl From<(u16, String)> for Answer {
     }
 }
 
-/// An event stream of `chunks` written at once, closed after them.
+/// Written at once, closed after them.
 pub fn events(chunks: Vec<String>) -> Answer {
     let chunks = chunks.into_iter().map(|chunk| (Duration::ZERO, chunk));
     Answer::Events(chunks.collect(), Duration::ZERO)
@@ -123,8 +112,7 @@ fn answer(stream: &mut TcpStream, answer: Answer) {
 
 type Handler = dyn Fn(&str, &str) -> Answer + Send + Sync;
 
-/// Listen on a loopback port, answering each request as `handler` does for its path and body,
-/// and hand each request's path and body to the test.
+/// Answers each request as `handler` does for its path and body, handing each to the test.
 pub fn serve<R: Into<Answer>>(
     handler: impl Fn(&str, &str) -> R + Send + Sync + 'static,
 ) -> (u16, Receiver<(String, String)>) {

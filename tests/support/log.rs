@@ -1,7 +1,4 @@
-//! The log a test binary shares: configured once, on first use, at `trace` for Ashyo and `warn`
-//! for other crates, to `target/tmp/log/<binary>.log`, emptied first. Tests run in parallel, so
-//! a test marks where the log ends before acting and reads only what was written since, keeping
-//! the entries naming an id of its own.
+//! Shared per binary at `target/tmp/log/<binary>.log`; parallel tests read only since their mark.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -18,7 +15,6 @@ fn path() -> PathBuf {
         .join(concat!(env!("CARGO_CRATE_NAME"), ".log"))
 }
 
-/// Configure the logger, once per binary.
 fn configure() {
     CONFIGURE.call_once(|| {
         let path = path();
@@ -40,13 +36,12 @@ fn configure() {
     });
 }
 
-/// Where the log ends now, configuring it first.
+/// Configures the logger first.
 pub fn mark() -> u64 {
     configure();
     fs::metadata(path()).unwrap().len()
 }
 
-/// Every line written since `mark`.
 pub fn lines_since(mark: u64) -> Vec<String> {
     let mut file = File::open(path()).unwrap();
     file.seek(SeekFrom::Start(mark)).unwrap();
@@ -55,8 +50,7 @@ pub fn lines_since(mark: u64) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
 }
 
-/// Every entry at `warn` or `error` written since `mark` that names `id`: what reports a
-/// failure or a degradation.
+/// Entries at `warn` or `error` naming `id`: what reports a failure or a degradation.
 pub fn reports_since(mark: u64, id: &str) -> Vec<String> {
     lines_since(mark)
         .into_iter()

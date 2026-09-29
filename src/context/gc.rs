@@ -1,3 +1,4 @@
+//! A deleted or edited message's text does not outlive it.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -9,11 +10,9 @@ use crate::chat::{Chat, Result};
 
 use super::{Store, hash_context_content};
 
-/// The share of unreferenced item log entries at which a sweep compacts the log, as a numerator
-/// and denominator.
+/// The unreferenced log share at which a sweep compacts, as numerator and denominator.
 const CONTEXT_LOG_COMPACTION_RATIO: (usize, usize) = (1, 4);
 
-/// Every message of every turn of `chat`.
 fn chat_messages(chat: &Chat) -> impl Iterator<Item = &crate::chat::Message> {
     chat.turns.iter().flat_map(|turn| &turn.alternates)
 }
@@ -31,8 +30,7 @@ pub fn sweep_chat_context_records(store: &Store, chat: &Chat) -> Result<usize> {
     Ok(count)
 }
 
-/// Mark the inputs blob and the item log entries `record` references; whether its shape is
-/// understood: its items are ranges of two sequence numbers.
+/// Returns whether its shape is understood: its items are ranges of two sequence numbers.
 fn mark_context_record_references(
     record: &Value,
     hashes: &mut HashSet<String>,
@@ -57,8 +55,7 @@ fn mark_context_record_references(
     true
 }
 
-/// Mark what every record references, deleting a record without a version, which a crash tore;
-/// whether every record is of version 0, the one format, and its shape understood.
+/// Deletes versionless (crash-torn) records; returns whether all are version 0 and understood.
 fn mark_context_store_references(
     store: &Store,
     hashes: &mut HashSet<String>,
@@ -81,8 +78,7 @@ fn mark_context_store_references(
     Ok(understood)
 }
 
-/// Mark the content blob of every retained item log entry, except that of a chat message whose
-/// content no message of `chat` still has; the log's entry count and how many are retained.
+/// Skips blobs whose content no message of `chat` still has; returns entry and retained counts.
 fn mark_context_item_log_references(
     store: &Store,
     chat: &Chat,
@@ -113,10 +109,7 @@ fn mark_context_item_log_references(
     Ok((entries.len(), retained))
 }
 
-/// Sweep the chat's store: its records, then, when every record is understood, its blobs
-/// written at least `grace` ago that nothing references, and its item log compacted to the
-/// referenced entries when at least a quarter are not, dropping the chat's cached item index;
-/// then its temporary files written at least `grace` ago.
+/// Blobs and log compaction only when every record is understood; drops the cached item index.
 pub fn sweep_chat_context_store(store: &Store, chat: &mut Chat, grace: Duration) -> Result<()> {
     let mut hashes = HashSet::new();
     let mut seqs = HashSet::new();

@@ -1,3 +1,4 @@
+//! The dock above the composer: commands, history, and models; the composer is its filter.
 
 use ashyo::provider::Model;
 use ashyo::runtime::HistoryEntry;
@@ -6,18 +7,19 @@ use jiff::Timestamp;
 use super::commands::{COMMANDS, Command, Kind, RENAME, description, lookup};
 use super::scroll::{drag_row, follow_row, moved};
 
+/// The most rows a command or history dock shows.
 pub const LIMIT: usize = 10;
 
+/// The most rows the model dock shows.
 pub const MODEL_ROWS: usize = 100;
 
 pub const NO_MODELS: &str = "no model matches";
 
 pub const LOADING_MODELS: &str = "Loading models...";
 
+/// Marks the current model.
 pub const CURRENT_MODEL: &str = " •";
 
-/// A row of the dock: what taking it writes, what it shows, the description beside that, and
-/// the short word right-aligned at its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub value: String,
@@ -26,20 +28,17 @@ pub struct Row {
     pub tail: String,
 }
 
-/// The list a dock shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Commands,
     History,
     /// The listing, and the model the chat has.
     Models(Vec<Model>, Option<String>),
-    /// The model picker waiting for the listing the runtime numbered so, and the model the chat
-    /// has.
+    /// Waits for the listing the runtime numbered so; also holds the model the chat has.
     Loading(u64, Option<String>),
 }
 
-/// The dock: its list, the rows offered, the highlighted one, and the first in the window; the
-/// command whose argument is offered, none while its name is, and the argument typed so far.
+/// `command` is none while its name is being offered, rather than its argument.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dock {
     pub source: Source,
@@ -50,11 +49,11 @@ pub struct Dock {
     pub prefix: String,
 }
 
-/// `text` on one line, each line break the space between the two lines.
 fn history_line(text: &str) -> String {
     text.replace("\r\n", " ").replace(['\n', '\r'], " ")
 }
 
+/// Coarsest unit that still says something, for an entry's age: `42s`, `3m`, `2y`.
 pub fn entry_age(at: Timestamp, now: Timestamp) -> String {
     let seconds = now.duration_since(at).as_secs();
     let (minute, hour, day) = (60, 3600, 86_400);
@@ -81,8 +80,7 @@ impl Dock {
         }
     }
 
-    /// The history dock over `entries` narrowed to those holding `filter`, ignoring case, each
-    /// row its text on one line and its age at `now`; none when nothing holds it.
+    /// Case-insensitive; none when nothing matches.
     pub fn history(entries: &[HistoryEntry], filter: &str, now: Timestamp) -> Option<Dock> {
         let filter = filter.to_lowercase();
         let rows: Vec<Row> = (entries.iter())
@@ -97,6 +95,7 @@ impl Dock {
         (!rows.is_empty()).then(|| Dock::open(Source::History, rows))
     }
 
+    /// Matches id or name case-insensitively, at most [`MODEL_ROWS`]; stays up with no row.
     pub fn models(models: Vec<Model>, current: Option<String>, filter: &str) -> Dock {
         let filter = filter.trim().to_lowercase();
         let rows = (models.iter())
@@ -124,12 +123,12 @@ impl Dock {
         Dock::open(Source::Models(models, current), rows)
     }
 
+    /// No row; the loading row is drawn in their place.
     pub fn loading(request: u64, current: Option<String>) -> Dock {
         Dock::open(Source::Loading(request, current), Vec::new())
     }
 
-    /// The rows the dock takes: its rows, or the one saying the model picker lists nothing or
-    /// is loading.
+    /// Counts the single row saying the model picker lists nothing or is loading.
     pub fn height(&self) -> usize {
         self.rows.len().max(1)
     }
@@ -142,6 +141,7 @@ impl Dock {
         matches!(self.source, Source::Models(..) | Source::Loading(..))
     }
 
+    /// `/rename` is left out while the shown chat is `temporary`.
     pub fn derive(text: &str, temporary: bool, inspector: bool) -> Option<Dock> {
         let text = text.trim_start();
         if !text.starts_with('/') || text.contains('\n') {
@@ -193,7 +193,6 @@ impl Dock {
         })
     }
 
-    /// Move the highlight by `delta`, stopping at either end, and bring the window to it.
     pub fn step(&mut self, delta: isize, visible: usize) {
         if self.rows.is_empty() {
             return;
@@ -205,7 +204,6 @@ impl Dock {
         self.offset = follow_row(self.offset, self.cursor, visible, self.rows.len());
     }
 
-    /// Scroll the window by `rows`, bringing the highlight along.
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         if self.rows.is_empty() {
             return;
@@ -214,15 +212,11 @@ impl Dock {
         self.cursor = drag_row(self.cursor, self.offset, visible, self.rows.len());
     }
 
-    /// Whether the dock lists an argument's values untouched, nothing typed and the highlight
-    /// where it opened: a list offered rather than a choice made, so Enter sends the command as
-    /// typed.
+    /// Nothing typed and the highlight where it opened, so Enter sends the command as typed.
     pub fn untouched(&self) -> bool {
         self.command.is_some() && self.prefix.is_empty() && self.cursor == 0
     }
 
-    /// The composer's text once the highlighted row is taken: a command's name, and a space when
-    /// it takes an argument; or the command's name and the value.
     pub fn accepted(&self) -> String {
         let row = &self.rows[self.cursor];
         match self.command {

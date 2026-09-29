@@ -1,5 +1,3 @@
-//! Reading: parse each file and validate it against its shape.
-
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -28,7 +26,7 @@ const META_KEYS: &[&str] = &[
     "character",
     "characters",
 ];
-/// The settings part of `state.json`, which is also the shape of the config's chat defaults.
+/// Also the shape of the config's chat defaults.
 const SETTINGS_KEYS: &[&str] = &["connection", "samplers", "prompt", "participants"];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
@@ -75,14 +73,13 @@ fn invalid(path: String) -> Error {
     Error::InvalidValue { path }
 }
 
-/// A JSON object being read, with its path.
 struct Object<'a> {
     map: &'a Map<String, Value>,
     path: String,
 }
 
 impl<'a> Object<'a> {
-    /// `value` as an object; a key outside `known` is an error.
+    /// A key outside `known` is an error.
     fn new(value: &'a Value, path: String, known: &[&[&str]]) -> Result<Self> {
         let map = value.as_object().ok_or_else(|| invalid(path.clone()))?;
         let object = Object { map, path };
@@ -107,12 +104,11 @@ impl<'a> Object<'a> {
         })
     }
 
-    /// The value at `key` through `decode`, which rejects a wrong type or value.
+    /// `decode` rejects a wrong type or value.
     fn decode<T>(&self, key: &str, decode: impl FnOnce(&'a Value) -> Option<T>) -> Result<T> {
         decode(self.get(key)?).ok_or_else(|| invalid(self.path(key)))
     }
 
-    /// The value at `key` through `decode`, or `None` for null.
     fn nullable<T>(
         &self,
         key: &str,
@@ -126,8 +122,7 @@ impl<'a> Object<'a> {
         }
     }
 
-    /// The value at `key` through `decode`, or `None` when the key is absent; a written value,
-    /// null included, must decode.
+    /// A written value, null included, must decode.
     fn optional<T>(
         &self,
         key: &str,
@@ -166,7 +161,7 @@ fn overrides(value: &Value) -> Option<Overrides> {
     value.as_object().cloned()
 }
 
-/// An array of strings, each passing `valid`; the path names the offending element.
+/// The path names the offending element.
 fn strings(object: &Object<'_>, key: &str, valid: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     object
         .array(key)?
@@ -251,7 +246,6 @@ fn state(value: &Value) -> Result<State> {
     settings(&object, leaf)
 }
 
-/// The settings `object` holds, its selections and their overrides, with `leaf`.
 fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
     let connection = selection(object, "connection")?;
     let samplers = object.object("samplers", SAMPLERS_KEYS)?;
@@ -279,9 +273,7 @@ fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
     })
 }
 
-/// Read `value` as the settings part of a state, at `path`: its selections and their
-/// overrides, every key required and none other allowed, validated as `state.json` is. The
-/// state has no leaf.
+/// Every key required and none other allowed, validated as `state.json` is; the state has no leaf.
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
     settings(
         &Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?,
@@ -297,8 +289,7 @@ fn role(value: &Value) -> Option<Role> {
     }
 }
 
-/// A message: a model message when `generated` is true, whose fields are known keys only then,
-/// else a human message.
+/// Its fields are the model message's known keys only when `generated` is true.
 fn message(value: &Value, path: String) -> Result<Message> {
     let object = Object::new(value, path, &[MESSAGE_KEYS, MODEL_KEYS])?;
     let generated = object.decode("generated", Value::as_bool)?;
@@ -393,18 +384,15 @@ fn turn(value: &Value, path: String) -> Result<Turn> {
     })
 }
 
-/// Parse the text of `meta.json`.
 pub fn parse_meta(text: &str) -> Result<Meta> {
     meta(&parse_json(text, "meta")?)
 }
 
-/// Parse the text of `state.json`.
 pub fn parse_state(text: &str) -> Result<State> {
     state(&parse_json(text, "state")?)
 }
 
-/// Parse the text of `messages.jsonl`, one turn per line. Every parent must name a turn of the
-/// file, and no turn may hang below itself.
+/// Every parent must name a turn of the file, and no turn may hang below itself.
 pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
     let turns = text
         .lines()
@@ -418,7 +406,6 @@ pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
     Ok(turns)
 }
 
-/// Refuse a parent naming no turn of `turns`, or one whose ancestors lead back to its turn.
 fn check_tree(turns: &[Turn]) -> Result<()> {
     let parents: HashMap<&str, Option<&str>> = (turns.iter())
         .map(|turn| (turn.id.as_str(), turn.parent.as_deref()))
@@ -442,7 +429,6 @@ fn check_tree(turns: &[Turn]) -> Result<()> {
 }
 
 impl Bundle {
-    /// Read the bundle in `dir`.
     pub fn read(dir: &Path) -> Result<Bundle> {
         let meta = read_optional(&dir.join("meta.json"))?.ok_or_else(|| Error::NotAChat {
             dir: dir.to_owned(),
