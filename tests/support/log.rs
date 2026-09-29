@@ -1,4 +1,5 @@
-//! Shared per binary at `target/tmp/log/<binary>.log`; parallel tests read only since their mark.
+//! One file per process at `target/tmp/log/<binary>-<pid>.log`, so under nextest each test has its own and
+//! under `cargo test` a binary's parallel tests read only since their mark.
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -10,7 +11,8 @@ use log::LevelFilter;
 static CONFIGURE: Once = Once::new();
 
 fn path() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log").join(concat!(env!("CARGO_CRATE_NAME"), ".log"))
+    let name = format!("{}-{}.log", env!("CARGO_CRATE_NAME"), std::process::id());
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log").join(name)
 }
 
 fn configure() {

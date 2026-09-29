@@ -1,0 +1,7 @@
+# The test runner is `cargo nextest run`: one process per test, every binary in parallel, about 6 s for
+# the suite against 17 s under `cargo test`. Iterate with `cargo nextest run --test <name>` or
+# `-E 'test(<name>)'`; run the whole suite once per commit.
+
+[profile.default]
+# A hung test is killed after three periods instead of stalling the run.
+slow-timeout = { period = "10s", terminate-after = 3 }
