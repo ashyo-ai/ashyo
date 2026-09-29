@@ -9,6 +9,7 @@ use log::{error, info};
 
 use crate::auth::Method;
 use crate::config::ProviderKey;
+use crate::context::ItemizedPrompt;
 use crate::provider::{Model, ModelProvider};
 use crate::transport;
 
@@ -21,8 +22,8 @@ pub enum Answer {
     /// The providers a provider routes to.
     ModelProviders(Vec<ModelProvider>),
     ConnectionTested,
-    /// As JSON.
-    Inspection(String),
+    /// A prompt inspected before it is sent.
+    Inspection(ItemizedPrompt),
     /// The account holds the login's tokens.
     LoggedIn,
     /// The account holds nothing.

@@ -30,6 +30,21 @@ pub enum Collector {
     ConnectionTest,
 }
 
+impl Collector {
+    pub fn label(self) -> &'static str {
+        match self {
+            Collector::SystemPrompt => "System prompt",
+            Collector::Persona => "Persona",
+            Collector::CharacterDescription => "Character description",
+            Collector::CharacterPersonality => "Character personality",
+            Collector::CharacterExampleMessages => "Example messages",
+            Collector::Scenario => "Scenario",
+            Collector::Transcript => "Chat history",
+            Collector::ConnectionTest => "Connection test",
+        }
+    }
+}
+
 /// Serialized as an object of its `kind` with the kind's own fields beside it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -37,6 +52,14 @@ pub enum Trigger {
     /// Included whenever its collector runs.
     #[default]
     Always,
+}
+
+impl Trigger {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Trigger::Always => "Always included",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

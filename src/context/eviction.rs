@@ -10,6 +10,14 @@ pub enum RejectionKind {
     EvictedRange,
 }
 
+impl RejectionKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            RejectionKind::EvictedRange => "Evicted messages",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionPolicy {
@@ -23,6 +31,16 @@ pub enum EvictionStrategy {
     Priority,
     /// Oldest first: a contiguous run of chat messages.
     OldestFirst,
+}
+
+impl EvictionStrategy {
+    /// Why the run was evicted.
+    pub fn label(self) -> &'static str {
+        match self {
+            EvictionStrategy::OldestFirst => "Evicted oldest-first to fit the context budget.",
+            EvictionStrategy::Priority => "Evicted by priority to fit the context budget.",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

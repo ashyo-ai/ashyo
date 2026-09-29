@@ -2,12 +2,10 @@
 
 use std::sync::Arc;
 
-use log::warn;
-use serde::Serialize;
-
 use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
 use crate::tokenizer::{Vocabularies, Vocabulary};
+use log::warn;
 
 use super::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier, TokenWeight,
@@ -15,8 +13,7 @@ use super::{
     combine_context_estimate_tiers, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Overhead {
     /// The story string's sequences around what the rows render.
     StoryString,
@@ -26,6 +23,18 @@ pub enum Overhead {
     MessageEnvelope,
     /// Beyond the request's messages.
     RequestOverhead,
+}
+
+impl Overhead {
+    pub fn label(self) -> &'static str {
+        match self {
+            Overhead::StoryString => "Story string",
+            Overhead::FillerMessage => "Filler message",
+            Overhead::GenerationPrefix => "Generation prefix",
+            Overhead::MessageEnvelope => "Message envelope",
+            Overhead::RequestOverhead => "Request overhead",
+        }
+    }
 }
 
 /// The ladder's first rung, filled where a provider's backend can count; each defaults to none.
@@ -84,6 +93,18 @@ pub enum TreeNodeKind {
     Remainder,
 }
 
+impl TreeNodeKind {
+    pub fn label(&self) -> &str {
+        match self {
+            TreeNodeKind::Root { .. } => "Prompt",
+            TreeNodeKind::Items => "Items",
+            TreeNodeKind::Item { label, .. } => label,
+            TreeNodeKind::Overhead(overhead) => overhead.label(),
+            TreeNodeKind::Remainder => "Envelope overhead",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeNode {
     pub kind: TreeNodeKind,
@@ -101,12 +122,28 @@ pub enum OverviewKey {
     Category(Category),
 }
 
+impl OverviewKey {
+    pub fn label(self) -> &'static str {
+        match self {
+            OverviewKey::TemplateScaffolding => "Envelope overhead",
+            OverviewKey::Category(Category::SystemPrompt) => "System prompt",
+            OverviewKey::Category(Category::Injections) => "Injections",
+            OverviewKey::Category(Category::ChatHistory) => "Chat history",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Overview {
     pub total: i64,
     pub tier: Tier,
     /// Template scaffolding, then each item category.
     pub categories: Vec<OverviewCategory>,
+}
+
+impl Overview {
+    /// Over its total.
+    pub const LABEL: &'static str = "Total tokens in prompt";
 }
 
 #[derive(Debug, Clone, PartialEq)]

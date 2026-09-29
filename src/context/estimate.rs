@@ -38,8 +38,22 @@ pub enum Method {
     Mixed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+impl Method {
+    pub fn label(self) -> &'static str {
+        match self {
+            Method::Unknown => "Unknown",
+            Method::ByteClasses => "Byte classes",
+            Method::FixedOverhead => "Fixed template overhead",
+            Method::TokenCount => "Backend token count",
+            Method::Tokenizer => "Ashyo tokenizer",
+            Method::Calibrated => "Calibrated envelope",
+            Method::Remainder => "Remainder",
+            Method::Mixed => "Mixed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tier {
     /// The backend reported it for the exact bytes sent.
     Measured,
@@ -49,6 +63,22 @@ pub enum Tier {
 }
 
 impl Tier {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tier::Measured => "Measured",
+            Tier::Counted => "Counted",
+            Tier::Estimated => "Estimated",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            Tier::Measured => "The backend reported this count for the exact bytes sent.",
+            Tier::Counted => "Ashyo tokenized this content; the provider's chat template is approximated.",
+            Tier::Estimated => "Approximated from content statistics; the true count varies by model.",
+        }
+    }
+
     pub fn of(method: Method) -> Tier {
         match method {
             Method::TokenCount => Tier::Measured,

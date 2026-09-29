@@ -10,7 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
-use ashyo::config::{ColorScheme, Kind};
+use ashyo::config::{ColorScheme, Kind, PromptPostProcessing, Protocol};
+use ashyo::context::{
+    self, Budget, Collector, Estimate, Eviction, EvictionPolicy, EvictionRun, EvictionStrategy, Item,
+    ItemizationStatus, ItemizedPrompt, Method, Origin, Overview, OverviewCategory, OverviewChild, OverviewKey, Plan,
+    Presentation, PromptBudget, RequestType, Snapshot, Tier, TreeNode, TreeNodeKind,
+};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
@@ -2190,6 +2196,89 @@ fn the_inspector_shows_a_send_a_generating_swipe_and_a_continue_before_it_sends_
     }
 }
 
+/// An overview, budget, evictions, and breakdown, rendered by the itemization test.
+fn synthetic_prompt() -> ItemizedPrompt {
+    let candidate = |kind, content: &str, tokens| {
+        let mut candidate = Candidate::new(kind, Role::User, content.to_owned(), 0, Collector::Transcript);
+        candidate.estimate = Estimate::estimated(tokens, Method::ByteClasses);
+        candidate
+    };
+    let presentation = |header: &str, origin, eviction| Presentation {
+        category: context::Category::ChatHistory,
+        origin,
+        eviction,
+        header: header.to_owned(),
+    };
+    let inputs = Inputs {
+        provider: koboldcpp::KEY,
+        model: Some("tiny".to_owned()),
+        protocol: Protocol::TextCompletions,
+        samplers: Vec::new(),
+        routing: Vec::new(),
+        instruct_template: None,
+        instruct: None,
+        rows: Vec::new(),
+        example_separator: String::new(),
+        chat_start: String::new(),
+        squash_system_messages: false,
+        prompt_post_processing: PromptPostProcessing::None,
+        persona: String::new(),
+        character: String::new(),
+    };
+    let mut snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
+    snapshot.plan.rejected = vec![EvictionRun {
+        first_source_id: None,
+        last_source_id: None,
+        count: 2,
+        estimate_sum: 1500,
+        policy: EvictionPolicy::Budget,
+        strategy: EvictionStrategy::OldestFirst,
+    }];
+    let category = |key, total, count, children| OverviewCategory {
+        key,
+        total,
+        tier: Tier::Estimated,
+        count: Some(count),
+        children,
+    };
+    ItemizedPrompt {
+        snapshot,
+        artifact: "the prompt".to_owned(),
+        tree: TreeNode {
+            kind: TreeNodeKind::Root { description: None },
+            total: 1200,
+            method: Method::ByteClasses,
+            tier: Tier::Estimated,
+            confidence: 0.5,
+            children: Vec::new(),
+        },
+        overview: Overview {
+            total: 1200,
+            tier: Tier::Estimated,
+            categories: vec![
+                category(OverviewKey::Category(context::Category::ChatHistory), 1000, 3, Vec::new()),
+                category(
+                    OverviewKey::Category(context::Category::Injections),
+                    200,
+                    1,
+                    vec![OverviewChild { kind: CandidateKind::Persona, total: 200 }],
+                ),
+            ],
+        },
+        budget: Some(PromptBudget { budget: Budget::new(4512, 512, 0), used: 1200, remaining: 2800, over: false }),
+        items: vec![
+            Item {
+                candidate: candidate(CandidateKind::ChatMessage, "Hello there", 4),
+                presentation: presentation("Chat Message", Origin::ChatHistory, Eviction::Overflow),
+            },
+            Item {
+                candidate: candidate(CandidateKind::SystemPrompt, "Be kind.", 3),
+                presentation: presentation("System prompt", Origin::ContextTemplate, Eviction::Never),
+            },
+        ],
+    }
+}
+
 #[test]
 fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
     let (mut app, _events) = start("itemization");
@@ -2205,41 +2294,13 @@ fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
     assert_eq!(title(&mut app), "Prompt itemization — esc: close", "no views");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
-    let itemization = json!({
-        "status": "recorded",
-        "status_label": "Recorded",
-        "status_description": "Frozen when this message was generated and read back from disk.",
-        "request_type_label": "Send",
-        "provider_label": "KoboldCPP",
-        "model": "tiny",
-        "artifact": "the prompt",
-        "overview": {
-            "label": "Total tokens in prompt",
-            "total": 1200,
-            "categories": [
-                {"label": "Chat history", "total": 1000, "count": 3, "children": []},
-                {"label": "Injections", "total": 200, "count": 1,
-                 "children": [{"label": "Persona description", "total": 200}]}
-            ]
-        },
-        "budget": {"over": false, "used": 1200, "rows": [
-            {"key": "effective", "label": "Effective budget", "value": 4000},
-            {"key": "remaining", "label": "Remaining", "value": 2800}
-        ]},
-        "rejected": [
-            {"kind": "evicted_range", "kind_label": "Evicted messages", "count": 2,
-             "estimate_sum": 1500, "policy": "budget",
-             "policy_label": "Evicted oldest-first to fit the context budget.",
-             "strategy": "oldest_first"}
-        ],
-        "items": [
-            {"header": "Chat Message", "content": "Hello there", "origin_label": "Chat history",
-             "eviction_label": "Eviction: On overflow", "estimate": {"value": 4}},
-            {"header": "System prompt", "content": "Be kind.", "origin_label": "Context Template",
-             "eviction_label": "Eviction: Never", "estimate": {"value": 3}}
-        ]
-    });
-    let itemization = Itemization::new(&itemization.to_string()).unwrap();
+    let itemization = context::Itemization {
+        status: ItemizationStatus::Recorded,
+        message_id: String::new(),
+        turn_id: None,
+        prompt: Some(synthetic_prompt()),
+    };
+    let itemization = Itemization::new(itemization);
     app.boxes.push(Surface::Itemization(itemization));
     assert_eq!(title(&mut app), "Prompt itemization — Overview — esc: close");
     assert_shows(&mut app, "Recorded");
@@ -2958,7 +3019,7 @@ fn the_inspector_opens_loading_and_the_inspection_answers_it_off_the_input_threa
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "esc closes it meanwhile");
     assert_eq!(composer(&app), "Hi", "the text stays");
-    let answer = ashyo::runtime::Answer::Inspection("{}".to_owned());
+    let answer = ashyo::runtime::Answer::Inspection(synthetic_prompt());
     events.send(StreamEvent::Answered { request: first, answer }).unwrap();
     app.drain_events();
     assert!(app.boxes.is_empty(), "an answer for a closed inspector is dropped");

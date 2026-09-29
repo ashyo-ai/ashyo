@@ -19,6 +19,16 @@ pub enum RequestType {
     CompletionContinue,
 }
 
+impl RequestType {
+    pub fn label(self) -> &'static str {
+        match self {
+            RequestType::Completion => "Send",
+            RequestType::CompletionSwipe => "Swipe",
+            RequestType::CompletionContinue => "Completion Continue",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     /// Every candidate, in prompt order.

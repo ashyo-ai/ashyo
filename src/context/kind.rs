@@ -1,30 +1,43 @@
-use serde::Serialize;
-
 use crate::chat::Chat;
 use crate::prompt::{Candidate, CandidateKind};
 
 /// The group of items an overview totals together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Category {
     SystemPrompt,
     Injections,
     ChatHistory,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Origin {
     ContextTemplate,
     ChatHistory,
 }
 
+impl Origin {
+    pub fn label(self) -> &'static str {
+        match self {
+            Origin::ContextTemplate => "Context Template",
+            Origin::ChatHistory => "Chat history",
+        }
+    }
+}
+
 /// When the planner may evict an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Eviction {
     Never,
     Overflow,
+}
+
+impl Eviction {
+    pub fn label(self) -> &'static str {
+        match self {
+            Eviction::Never => "Eviction: Never",
+            Eviction::Overflow => "Eviction: On overflow",
+        }
+    }
 }
 
 /// A fact an item's header shows, after its separator when the item has it.
@@ -177,6 +190,20 @@ impl CandidateKind {
             CandidateKind::CharacterExampleMessages => "Character · Example Messages",
             CandidateKind::Scenario => "Character · Scenario",
             CandidateKind::ChatMessage => "Turn",
+            CandidateKind::UserFillerMessage => "User Filler Message",
+        }
+    }
+
+    /// Under the overview's injections category.
+    pub fn overview_label(self) -> &'static str {
+        match self {
+            CandidateKind::CharacterDescription => "Character description",
+            CandidateKind::CharacterPersonality => "Character personality",
+            CandidateKind::CharacterExampleMessages => "Example messages",
+            CandidateKind::Scenario => "Scenario",
+            CandidateKind::Persona => "Persona description",
+            CandidateKind::SystemPrompt => "System Prompt",
+            CandidateKind::ChatMessage => "Chat Message",
             CandidateKind::UserFillerMessage => "User Filler Message",
         }
     }

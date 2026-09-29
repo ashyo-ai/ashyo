@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
-use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
+use ashyo::context::{ItemIndex, ItemizationStatus, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
 use ashyo::provider::koboldcpp;
 use ashyo::runtime::{Answer, Direction, Error, Paths, Runtime, StreamEvent};
@@ -732,11 +732,10 @@ fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
     let reopened = runtime.open_chat(&id).unwrap();
     assert_eq!(record_ids(&store), expected);
     assert_eq!(reopened.context_item_index, Some(index_context_item_log(&store).unwrap()));
-    let payload = runtime.read_message_itemization(&id, &second).unwrap();
-    let payload: Value = serde_json::from_str(&payload).unwrap();
-    assert_eq!(payload["status"], "recorded");
-    let contents: Vec<&str> =
-        payload["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap()).collect();
+    let itemization = runtime.read_message_itemization(&id, &second).unwrap();
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let items = itemization.prompt.unwrap().items;
+    let contents: Vec<&str> = items.iter().map(|item| item.candidate.content.as_str()).collect();
     assert!(contents.ends_with(&["Begin.", "Very well.", "Continue."]));
 }
 

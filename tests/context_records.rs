@@ -4,13 +4,15 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ashyo::chat::{Chat, Message, Turn};
+use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
-    Budget, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts, RequestType, Snapshot, Store,
-    hash_context_content, index_context_item_log, persist_context_record, read_message_itemization,
-    sweep_chat_context_records, sweep_chat_context_store,
+    Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, ItemIndex, Itemization, ItemizationStatus,
+    ItemizedPrompt, Method, Overhead, Overview, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType,
+    Snapshot, Store, Tier, TreeNode, TreeNodeKind, Trigger, Unit, hash_context_content, index_context_item_log,
+    persist_context_record, read_message_itemization, sweep_chat_context_records, sweep_chat_context_store,
 };
-use ashyo::prompt::Inputs;
+use ashyo::prompt::{CandidateKind, Inputs};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -527,24 +529,13 @@ fn record_writes_the_budget_and_evictions() {
         .to_string()
     );
     assert_eq!(record_items(&store, &record).len(), snapshot.plan.selected.len());
-    let payload = itemize(&store, &chat, &id);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(
-        payload["rejected"].to_string(),
-        json!([{
-            "kind": "evicted_range",
-            "kind_label": "Evicted messages",
-            "first_source_id": run.first_source_id,
-            "last_source_id": run.last_source_id,
-            "count": run.count,
-            "estimate_sum": run.estimate_sum,
-            "policy": "budget",
-            "policy_label": "Evicted oldest-first to fit the context budget.",
-            "strategy": "oldest_first",
-        }])
-        .to_string()
-    );
-    assert_eq!(payload["preflight_passes"], snapshot.preflight_passes);
+    let itemization = itemize(&store, &chat, &id);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let prompt = itemization.prompt.unwrap();
+    assert_eq!(prompt.snapshot.plan.rejected, [run.clone()]);
+    assert_eq!(RejectionKind::EvictedRange.label(), "Evicted messages");
+    assert_eq!(run.strategy.label(), "Evicted oldest-first to fit the context budget.");
+    assert_eq!(prompt.snapshot.preflight_passes, snapshot.preflight_passes);
 }
 
 #[test]
@@ -555,11 +546,10 @@ fn a_recorded_eviction_reads_back_its_policy_and_strategy() {
         let row = &mut record["rejected"][0];
         row["strategy"] = json!("priority");
     });
-    let payload = itemize(&store, &chat, &id);
-    let row = &payload["rejected"][0];
-    assert_eq!(row["policy"], "budget");
-    assert_eq!(row["strategy"], "priority");
-    assert_eq!(row["policy_label"], "Evicted by priority to fit the context budget.");
+    let prompt = itemized(&store, &chat, &id);
+    let run = &prompt.snapshot.plan.rejected[0];
+    assert_eq!((run.policy, run.strategy), (EvictionPolicy::Budget, EvictionStrategy::Priority));
+    assert_eq!(run.strategy.label(), "Evicted by priority to fit the context budget.");
 }
 
 #[test]
@@ -570,14 +560,12 @@ fn a_recorded_eviction_missing_its_kind_policy_or_strategy_reads_back_the_defaul
         rewrite_record(&store, &id, |record| {
             record["rejected"][0].as_object_mut().unwrap().remove(key);
         });
-        let payload = itemize(&store, &chat, &id);
-        let row = &payload["rejected"][0];
-        assert_eq!(payload["status"], "recorded", "{key}");
-        assert_eq!(row["kind"], "evicted_range", "{key}");
-        assert_eq!(row["kind_label"], "Evicted messages", "{key}");
-        assert_eq!(row["policy"], "budget", "{key}");
-        assert_eq!(row["strategy"], "oldest_first", "{key}");
-        assert_eq!(row["count"], snapshot.plan.rejected[0].count, "{key}");
+        let itemization = itemize(&store, &chat, &id);
+        assert_eq!(itemization.status, ItemizationStatus::Recorded, "{key}");
+        let prompt = itemization.prompt.unwrap();
+        let run = &prompt.snapshot.plan.rejected[0];
+        assert_eq!((run.policy, run.strategy), (EvictionPolicy::Budget, EvictionStrategy::OldestFirst), "{key}");
+        assert_eq!(run.count, snapshot.plan.rejected[0].count, "{key}");
     }
 }
 
@@ -778,11 +766,11 @@ fn gc_blob_scrubs_superseded_content() {
     assert_eq!(find_content_blob(&store, "Hello there."), None);
     assert_eq!(record_items(&store, &read_record(&store, &third)).len(), 6);
     assert_eq!(itemized_contents(&store, &chat, &third)[1], "[content unavailable: superseded by a later edit]");
-    let payload = itemize(&store, &chat, &third);
-    assert_eq!(payload["status"], "recorded");
-    let items = payload["items"].as_array().unwrap();
+    let itemization = itemize(&store, &chat, &third);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let items = itemization.prompt.unwrap().items;
     assert_eq!(items.len(), 6);
-    assert!(items.iter().all(|item| item["estimate"]["value"].as_i64().unwrap() > 0));
+    assert!(items.iter().all(|item| item.candidate.estimate.value.unwrap() > 0));
 }
 
 #[test]
@@ -995,47 +983,40 @@ fn request_prompt(snapshot: &Snapshot) -> Value {
 }
 
 /// The prompt an itemization shows, a chat-completions artifact decoded.
-fn artifact(payload: &Value) -> Value {
-    match payload["kind"].as_str().unwrap() {
-        "chat_completions_messages" => serde_json::from_str(payload["artifact"].as_str().unwrap()).unwrap(),
-        _ => payload["artifact"].clone(),
+fn artifact(prompt: &ItemizedPrompt) -> Value {
+    match prompt.snapshot.inputs.protocol {
+        Protocol::ChatCompletions => serde_json::from_str(&prompt.artifact).unwrap(),
+        Protocol::TextCompletions => json!(prompt.artifact),
     }
 }
 
-fn itemize(store: &Store, chat: &Chat, message_id: &str) -> Value {
-    let estimator = estimator(&NoCounts);
-    let payload = read_message_itemization(store, chat, message_id, &estimator).unwrap();
-    serde_json::from_str(&payload).unwrap()
+fn itemize(store: &Store, chat: &Chat, message_id: &str) -> Itemization {
+    read_message_itemization(store, chat, message_id, &estimator(&NoCounts)).unwrap()
 }
 
-fn payload_contents(payload: &Value) -> Vec<String> {
-    payload["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap().to_owned()).collect()
+/// The itemized prompt of `message_id`, which must have one.
+fn itemized(store: &Store, chat: &Chat, message_id: &str) -> ItemizedPrompt {
+    itemize(store, chat, message_id).prompt.unwrap()
+}
+
+fn contents(prompt: &ItemizedPrompt) -> Vec<String> {
+    prompt.items.iter().map(|item| item.candidate.content.clone()).collect()
 }
 
 fn itemized_contents(store: &Store, chat: &Chat, message_id: &str) -> Vec<String> {
-    payload_contents(&itemize(store, chat, message_id))
+    contents(&itemized(store, chat, message_id))
 }
 
-fn sum_children(node: &Value) -> i64 {
-    node["children"].as_array().unwrap().iter().map(|child| child["total"].as_i64().unwrap()).sum()
+fn sum_children(node: &TreeNode) -> i64 {
+    node.children.iter().map(|child| child.total).sum()
 }
 
-fn tree_child<'a>(tree: &'a Value, name: &str) -> Option<&'a Value> {
-    tree["children"].as_array().unwrap().iter().find(|child| child["name"] == name)
+fn tree_child(tree: &TreeNode, kind: TreeNodeKind) -> Option<&TreeNode> {
+    tree.children.iter().find(|child| child.kind == kind)
 }
 
-fn tree_children<'a>(tree: &'a Value, kind: &str) -> Vec<&'a Value> {
-    tree["children"].as_array().unwrap().iter().filter(|child| child["kind"] == kind).collect()
-}
-
-fn field_list<'a>(values: &'a Value, key: &str) -> Vec<&'a Value> {
-    values.as_array().unwrap().iter().map(|value| &value[key]).collect()
-}
-
-fn budget_row(payload: &Value, key: &str) -> i64 {
-    let rows = payload["budget"]["rows"].as_array().unwrap();
-    let row = rows.iter().find(|row| row["key"] == key).unwrap();
-    row["value"].as_i64().unwrap()
+fn overheads(tree: &TreeNode) -> Vec<&TreeNode> {
+    tree.children.iter().filter(|child| matches!(child.kind, TreeNodeKind::Overhead(_))).collect()
 }
 
 fn openrouter_chat(config: &mut Config, model: &str, system_prompt: &str) -> Chat {
@@ -1065,56 +1046,63 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
         {"section": "persona", "prefix": "Rewritten persona prefix: "},
     ]);
     config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
-    let payload_1 = itemize(&store, &chat, &first);
-    let payload_2 = itemize(&store, &chat, &second);
-    assert_eq!(payload_1["status"], "recorded");
-    assert_eq!(payload_1["message_id"], first.as_str());
-    assert_eq!(payload_1["turn_id"], chat.turns[1].id.as_str());
-    assert_eq!(payload_1["request_type"], "completion");
-    assert_eq!(payload_1["provider"], "koboldcpp");
-    assert_eq!(payload_1["protocol"], "text_completions");
-    assert_eq!(artifact(&payload_1), request_prompt(&first_snapshot));
-    assert_eq!(artifact(&payload_2), request_prompt(&second_snapshot));
-    let text = payload_2["artifact"].as_str().unwrap();
+    let itemization_1 = itemize(&store, &chat, &first);
+    let itemization_2 = itemize(&store, &chat, &second);
+    assert_eq!(itemization_1.status, ItemizationStatus::Recorded);
+    assert_eq!(itemization_1.message_id, first);
+    assert_eq!(itemization_1.turn_id.as_deref(), Some(chat.turns[1].id.as_str()));
+    let prompt_1 = itemization_1.prompt.unwrap();
+    let prompt_2 = itemization_2.prompt.unwrap();
+    assert_eq!(prompt_1.snapshot.request_type, RequestType::Completion);
+    assert_eq!(prompt_1.snapshot.inputs.provider, koboldcpp::KEY);
+    assert_eq!(prompt_1.snapshot.inputs.protocol, Protocol::TextCompletions);
+    assert_eq!(artifact(&prompt_1), request_prompt(&first_snapshot));
+    assert_eq!(artifact(&prompt_2), request_prompt(&second_snapshot));
+    let text = &prompt_2.artifact;
     assert!(text.contains("User:"));
     assert!(text.contains("You are a concise storyteller."));
     assert!(!text.contains("### Instruction:"));
     assert!(!text.contains("Rewritten persona prefix:"));
-    let tree = &payload_2["tree"];
-    let group = tree_child(tree, "items").unwrap();
-    assert_eq!(tree["total"], estimate_total(&second_snapshot));
-    assert_eq!(sum_children(tree), tree["total"].as_i64().unwrap());
-    assert_eq!(sum_children(group), group["total"].as_i64().unwrap());
-    assert_eq!(tree["method"], "byte_classes");
-    assert_eq!(field_list(&tree["children"], "name"), ["items", "story_string", "filler_message", "generation_prefix"]);
+    let tree = &prompt_2.tree;
+    let group = tree_child(tree, TreeNodeKind::Items).unwrap();
+    assert_eq!(tree.total, estimate_total(&second_snapshot));
+    assert_eq!(sum_children(tree), tree.total);
+    assert_eq!(sum_children(group), group.total);
+    assert_eq!(tree.method, Method::ByteClasses);
+    let kinds: Vec<&TreeNodeKind> = tree.children.iter().map(|child| &child.kind).collect();
     assert_eq!(
-        payload_contents(&payload_2),
+        kinds,
+        [
+            &TreeNodeKind::Items,
+            &TreeNodeKind::Overhead(Overhead::StoryString),
+            &TreeNodeKind::Overhead(Overhead::FillerMessage),
+            &TreeNodeKind::Overhead(Overhead::GenerationPrefix)
+        ]
+    );
+    assert_eq!(
+        contents(&prompt_2),
         ["You are a concise storyteller.", "Hello there.", "Well met, traveler.", "Tell me a story."]
     );
-    let items = payload_2["items"].as_array().unwrap();
-    assert_eq!(items.len(), 4);
-    for item in items {
-        let estimate = &item["estimate"];
-        assert_eq!(estimate["unit"], "tokens");
-        assert!(estimate["value"].as_i64().unwrap() > 0);
-        assert_eq!(estimate["method"], "byte_classes");
+    assert_eq!(prompt_2.items.len(), 4);
+    for item in &prompt_2.items {
+        let estimate = item.candidate.estimate;
+        assert_eq!(estimate.unit, Unit::Tokens);
+        assert!(estimate.value.unwrap() > 0);
+        assert_eq!(estimate.method, Method::ByteClasses);
     }
-    let sum: i64 = items.iter().map(|item| item["estimate"]["value"].as_i64().unwrap()).sum();
-    assert_eq!(sum, group["total"].as_i64().unwrap());
-    assert_eq!(payload_2["status_label"], "Recorded");
-    assert_eq!(payload_2["request_type_label"], "Send");
-    assert_eq!(payload_2["provider_label"], "KoboldCPP");
-    assert_eq!(payload_2["protocol_label"], "Text Completions");
-    assert_eq!(tree["method_label"], "Byte classes");
-    assert_eq!(
-        tree_children(tree, "overhead").iter().map(|node| &node["label"]).collect::<Vec<_>>(),
-        ["Story string", "Filler message", "Generation prefix"]
-    );
-    assert_eq!(
-        field_list(&payload_2["items"], "header"),
-        ["System prompt", "Turn 1 · User", "Turn 2 · Assistant", "Turn 3 · User"]
-    );
-    assert!(payload_2["samplers"]["max_length"].is_number());
+    let sum: i64 = prompt_2.items.iter().map(|item| item.candidate.estimate.value.unwrap()).sum();
+    assert_eq!(sum, group.total);
+    assert_eq!(itemization_2.status.label(), "Recorded");
+    assert_eq!(prompt_2.snapshot.request_type.label(), "Send");
+    assert_eq!(prompt_2.snapshot.inputs.provider.label(), "KoboldCPP");
+    assert_eq!(prompt_2.snapshot.inputs.protocol.label(), "Text Completions");
+    assert_eq!(tree.method.label(), "Byte classes");
+    let labels: Vec<&str> = overheads(tree).iter().map(|node| node.kind.label()).collect();
+    assert_eq!(labels, ["Story string", "Filler message", "Generation prefix"]);
+    let headers: Vec<&str> = prompt_2.items.iter().map(|item| item.presentation.header.as_str()).collect();
+    assert_eq!(headers, ["System prompt", "Turn 1 · User", "Turn 2 · Assistant", "Turn 3 · User"]);
+    let samplers = &prompt_2.snapshot.inputs.samplers;
+    assert!(samplers.iter().any(|(key, value)| key == "max_length" && value.is_number()));
 }
 
 #[test]
@@ -1131,9 +1119,9 @@ fn itemization_marks_content_whose_blob_is_gone() {
     assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: superseded by a later edit]");
     delete_message(&mut chat, &user);
     assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: message deleted]");
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["items"].as_array().unwrap().len(), 4);
-    assert_eq!(payload["tree"]["total"], estimate_total(&snapshot));
+    let prompt = itemized(&store, &chat, &message);
+    assert_eq!(prompt.items.len(), 4);
+    assert_eq!(prompt.tree.total, estimate_total(&snapshot));
     store.delete_blob(&hash_context_content("You are a concise storyteller.")).unwrap();
     assert_eq!(itemized_contents(&store, &chat, &message)[0], "[content unavailable]");
 }
@@ -1145,12 +1133,11 @@ fn itemization_is_unavailable_for_a_human_message() {
     let mut chat = chat(&mut config, "You are a concise storyteller.");
     let user = add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
-    let payload = itemize(&store, &chat, &user);
-    assert_eq!(payload["status"], "unavailable");
-    assert_eq!(payload["status_label"], "Not recorded");
-    assert_eq!(payload["turn_id"], Value::Null);
-    assert!(payload.get("artifact").is_none());
-    assert!(payload.get("items").is_none());
+    let itemization = itemize(&store, &chat, &user);
+    assert_eq!(itemization.status, ItemizationStatus::Unavailable);
+    assert_eq!(itemization.status.label(), "Not recorded");
+    assert_eq!(itemization.turn_id, None);
+    assert!(itemization.prompt.is_none());
 }
 
 #[test]
@@ -1164,15 +1151,16 @@ fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
     let id = message.id.clone();
     chat.register_turn(Turn::new(Message::Model(message)));
     chat.prompt_snapshots.insert(id.clone(), snapshot.clone());
-    let payload = itemize(&store, &chat, &id);
-    assert_eq!(payload["status"], "in_memory");
-    assert_eq!(payload["status_label"], "This session only");
-    assert_eq!(payload["turn_id"], chat.turns[1].id.as_str());
-    assert_eq!(artifact(&payload), request_prompt(&snapshot));
-    assert_eq!(payload["items"].as_array().unwrap().len(), 2);
+    let itemization = itemize(&store, &chat, &id);
+    assert_eq!(itemization.status, ItemizationStatus::InMemory);
+    assert_eq!(itemization.status.label(), "This session only");
+    assert_eq!(itemization.turn_id.as_deref(), Some(chat.turns[1].id.as_str()));
+    let prompt = itemization.prompt.unwrap();
+    assert_eq!(artifact(&prompt), request_prompt(&snapshot));
+    assert_eq!(prompt.items.len(), 2);
     delete_message(&mut chat, &id);
     assert!(chat.prompt_snapshots.is_empty());
-    assert_eq!(itemize(&store, &chat, &id)["status"], "unavailable");
+    assert_eq!(itemize(&store, &chat, &id).status, ItemizationStatus::Unavailable);
 }
 
 #[test]
@@ -1185,16 +1173,16 @@ fn itemization_falls_back_to_memory_when_the_record_does_not_read_back() {
     chat.prompt_snapshots.insert(message.clone(), snapshot.clone());
     let unknown = "00000000-0000-4000-8000-0000000000ff";
     store.write_record(unknown, "{\"kind\":\"context_record\",\"version\":99,\"items\":[[1,2]]}").unwrap();
-    assert_eq!(itemize(&store, &chat, unknown)["status"], "unavailable");
-    assert_eq!(itemize(&store, &chat, &message)["status"], "recorded");
+    assert_eq!(itemize(&store, &chat, unknown).status, ItemizationStatus::Unavailable);
+    assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::Recorded);
     let record = read_record(&store, &message);
     store.delete_blob(record["inputs_hash"].as_str().unwrap()).unwrap();
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "in_memory");
-    assert_eq!(payload["turn_id"], chat.turns[1].id.as_str());
-    assert_eq!(artifact(&payload), request_prompt(&snapshot));
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::InMemory);
+    assert_eq!(itemization.turn_id.as_deref(), Some(chat.turns[1].id.as_str()));
+    assert_eq!(artifact(&itemization.prompt.unwrap()), request_prompt(&snapshot));
     chat.prompt_snapshots.clear();
-    assert_eq!(itemize(&store, &chat, &message)["status"], "unavailable");
+    assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::Unavailable);
 }
 
 /// Each alternate's prompt snapshot is held in memory; returns the turn's and alternates' ids.
@@ -1265,21 +1253,23 @@ fn itemization_reads_back_a_chat_completions_record() {
     let mut chat = openrouter_chat(&mut config, "test/model-1", "Answer in one sentence.");
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Mount Everest.", &NoCounts, None);
-    let payload = itemize(&store, &chat, &message);
-    let tree = &payload["tree"];
-    let envelope = tree_child(tree, "message_envelope").unwrap();
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["kind"], "chat_completions_messages");
-    assert_eq!(payload["protocol_label"], "Chat Completions");
-    assert_eq!(payload["provider_label"], "OpenRouter");
-    assert_eq!(payload["model"], "test/model-1");
-    assert_eq!(payload["instruct_template_name"], Value::Null);
-    assert_eq!(artifact(&payload), request_prompt(&snapshot));
-    assert_eq!(payload_contents(&payload), ["Answer in one sentence.", "What is the tallest mountain?"]);
-    assert_eq!(tree_children(tree, "overhead").len(), 1);
-    assert_eq!(envelope["label"], "Message envelope");
-    assert_eq!(envelope["method_label"], "Fixed template overhead");
-    assert_eq!(tree["method_label"], "Mixed");
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let prompt = itemization.prompt.unwrap();
+    let inputs = &prompt.snapshot.inputs;
+    let tree = &prompt.tree;
+    let envelope = tree_child(tree, TreeNodeKind::Overhead(Overhead::MessageEnvelope)).unwrap();
+    assert_eq!(inputs.protocol, Protocol::ChatCompletions);
+    assert_eq!(inputs.protocol.label(), "Chat Completions");
+    assert_eq!(inputs.provider.label(), "OpenRouter");
+    assert_eq!(inputs.model.as_deref(), Some("test/model-1"));
+    assert_eq!(inputs.instruct_template, None);
+    assert_eq!(artifact(&prompt), request_prompt(&snapshot));
+    assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
+    assert_eq!(overheads(tree).len(), 1);
+    assert_eq!(envelope.kind.label(), "Message envelope");
+    assert_eq!(envelope.method.label(), "Fixed template overhead");
+    assert_eq!(tree.method.label(), "Mixed");
 }
 
 #[test]
@@ -1320,27 +1310,31 @@ fn a_measured_root_reconciles_through_a_remainder() {
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(1234, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &counts, None);
-    let payload = itemize(&store, &chat, &message);
-    let tree = &payload["tree"];
-    let remainder = tree_child(tree, "encoding_remainder").unwrap();
-    assert_eq!(tree["total"], 1234);
-    assert_eq!(tree["method"], "token_count");
-    assert_eq!(tree["tier"], "measured");
-    assert_eq!(tree["tier_label"], "Measured");
-    assert!(tree["description"].as_str().unwrap().contains("backend counted 1234"));
-    assert_eq!(tree["confidence"], 1.0);
+    let prompt = itemized(&store, &chat, &message);
+    let tree = &prompt.tree;
+    let remainder = tree_child(tree, TreeNodeKind::Remainder).unwrap();
+    assert_eq!(tree.total, 1234);
+    assert_eq!(tree.method, Method::TokenCount);
+    assert_eq!(tree.tier, Tier::Measured);
+    assert_eq!(tree.tier.label(), "Measured");
+    let TreeNodeKind::Root { description: Some(description) } = &tree.kind else {
+        panic!("a measured root describes its reconciliation");
+    };
+    assert!(description.contains("backend counted 1234"));
+    assert_eq!(tree.confidence, 1.0);
     assert_eq!(sum_children(tree), 1234);
-    assert_eq!(remainder["kind"], "remainder");
-    assert_eq!(remainder["method"], "remainder");
-    assert_eq!(remainder["method_label"], "Remainder");
-    assert_eq!(remainder["label"], "Envelope overhead");
-    assert_eq!(remainder["tier"], "measured");
-    assert_eq!(remainder["confidence"], 1.0);
-    let group = tree_child(tree, "items").unwrap();
-    assert_eq!(sum_children(group), group["total"].as_i64().unwrap());
-    for child in tree_children(group, "item") {
-        let index = child["item_index"].as_u64().unwrap() as usize;
-        assert_eq!(child["total"], payload["items"][index]["estimate"]["value"]);
+    assert_eq!(remainder.method, Method::Remainder);
+    assert_eq!(remainder.method.label(), "Remainder");
+    assert_eq!(remainder.kind.label(), "Envelope overhead");
+    assert_eq!(remainder.tier, Tier::Measured);
+    assert_eq!(remainder.confidence, 1.0);
+    let group = tree_child(tree, TreeNodeKind::Items).unwrap();
+    assert_eq!(sum_children(group), group.total);
+    for child in &group.children {
+        let TreeNodeKind::Item { index, .. } = child.kind else {
+            panic!("the items group holds items");
+        };
+        assert_eq!(Some(child.total), prompt.items[index].candidate.estimate.value);
     }
 }
 
@@ -1351,13 +1345,13 @@ fn the_estimate_path_carries_no_remainder() {
     let mut chat = openrouter_chat(&mut config, "test/model-1", "Answer in one sentence.");
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let message = generate(&store, &config, &mut chat, "Mount Everest.");
-    let tree = &itemize(&store, &chat, &message)["tree"];
-    assert!(tree_child(tree, "encoding_remainder").is_none());
-    assert!(tree.get("description").is_none());
-    assert_eq!(sum_children(tree), tree["total"].as_i64().unwrap());
-    assert_eq!(tree["tier"], "estimated");
-    assert_eq!(tree["confidence"], 0.5);
-    assert!(tree_child(tree, "message_envelope").is_some());
+    let tree = itemized(&store, &chat, &message).tree;
+    assert!(tree_child(&tree, TreeNodeKind::Remainder).is_none());
+    assert_eq!(tree.kind, TreeNodeKind::Root { description: None });
+    assert_eq!(sum_children(&tree), tree.total);
+    assert_eq!(tree.tier, Tier::Estimated);
+    assert_eq!(tree.confidence, 0.5);
+    assert!(tree_child(&tree, TreeNodeKind::Overhead(Overhead::MessageEnvelope)).is_some());
 }
 
 #[test]
@@ -1369,20 +1363,23 @@ fn tokenized_items_carry_a_bounded_remainder() {
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(40, Method::Tokenizer);
     let (message, _) = generate_priced(&store, &config, &mut chat, "Well met.", &counts, None);
-    let tree = &itemize(&store, &chat, &message)["tree"];
-    let remainder = tree_child(tree, "encoding_remainder").unwrap();
-    assert_eq!(tree["method"], "tokenizer");
-    assert_eq!(tree["tier"], "counted");
-    assert!(tree["description"].as_str().unwrap().contains("Ashyo counted"));
-    assert_eq!(tree["confidence"], 0.9);
-    assert_eq!(sum_children(tree), tree["total"].as_i64().unwrap());
-    assert_eq!(remainder["confidence"], 0.9);
-    let group = tree_child(tree, "items").unwrap();
-    assert_eq!(group["tier"], "counted");
-    for item in tree_children(group, "item") {
-        assert_eq!(item["method"], "tokenizer");
+    let tree = itemized(&store, &chat, &message).tree;
+    let remainder = tree_child(&tree, TreeNodeKind::Remainder).unwrap();
+    assert_eq!(tree.method, Method::Tokenizer);
+    assert_eq!(tree.tier, Tier::Counted);
+    let TreeNodeKind::Root { description: Some(description) } = &tree.kind else {
+        panic!("a counted root describes its reconciliation");
+    };
+    assert!(description.contains("Ashyo counted"));
+    assert_eq!(tree.confidence, 0.9);
+    assert_eq!(sum_children(&tree), tree.total);
+    assert_eq!(remainder.confidence, 0.9);
+    let group = tree_child(&tree, TreeNodeKind::Items).unwrap();
+    assert_eq!(group.tier, Tier::Counted);
+    for item in &group.children {
+        assert_eq!(item.method, Method::Tokenizer);
     }
-    assert_eq!(tree_child(tree, "message_envelope").unwrap()["tier"], "estimated");
+    assert_eq!(tree_child(&tree, TreeNodeKind::Overhead(Overhead::MessageEnvelope)).unwrap().tier, Tier::Estimated);
 }
 
 #[test]
@@ -1395,24 +1392,26 @@ fn the_overview_categorizes_the_prompt() {
     generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
     let (message, _) = generate_priced(&store, &config, &mut chat, "Once upon a time.", &counts, None);
-    let overview = &itemize(&store, &chat, &message)["overview"];
-    let categories = overview["categories"].as_array().unwrap();
-    assert_eq!(overview["label"], "Total tokens in prompt");
-    assert_eq!(overview["total"], 1234);
-    assert_eq!(overview["tier"], "measured");
+    let overview = itemized(&store, &chat, &message).overview;
+    let categories = &overview.categories;
+    assert_eq!(Overview::LABEL, "Total tokens in prompt");
+    assert_eq!(overview.total, 1234);
+    assert_eq!(overview.tier, Tier::Measured);
+    let keys: Vec<OverviewKey> = categories.iter().map(|category| category.key).collect();
     assert_eq!(
-        field_list(&overview["categories"], "key"),
-        ["template_scaffolding", "system_prompt", "injections", "chat_history"]
+        keys,
+        [
+            OverviewKey::TemplateScaffolding,
+            OverviewKey::Category(Category::SystemPrompt),
+            OverviewKey::Category(Category::Injections),
+            OverviewKey::Category(Category::ChatHistory)
+        ]
     );
-    assert_eq!(
-        field_list(&overview["categories"], "label"),
-        ["Envelope overhead", "System prompt", "Injections", "Chat history"]
-    );
-    assert_eq!(categories[2]["count"], 0);
-    assert_eq!(categories[3]["count"], 3);
-    assert_eq!(categories[1]["count"], Value::Null);
-    assert!(categories.iter().all(|category| category["tier"] == "estimated"));
-    let sum: i64 = categories.iter().map(|category| category["total"].as_i64().unwrap()).sum();
+    let labels: Vec<&str> = keys.iter().map(|key| key.label()).collect();
+    assert_eq!(labels, ["Envelope overhead", "System prompt", "Injections", "Chat history"]);
+    assert_eq!((categories[1].count, categories[2].count, categories[3].count), (None, Some(0), Some(3)));
+    assert!(categories.iter().all(|category| category.tier == Tier::Estimated));
+    let sum: i64 = categories.iter().map(|category| category.total).sum();
     assert_eq!(sum, 1234);
 }
 
@@ -1446,15 +1445,15 @@ fn an_item_log_entrys_provenance_reads_back() {
         provenance.insert("tier".to_owned(), json!("early"));
         provenance.insert("dependencies".to_owned(), json!(["lore-1", "lore-2"]));
     });
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    let items = payload["items"].as_array().unwrap();
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let items = itemization.prompt.unwrap().items;
     assert_eq!(items.len(), 2);
-    for item in items {
-        let provenance = &item["provenance"];
-        assert_eq!(provenance["tier"], "early");
-        assert_eq!(provenance["trigger"]["kind"], "always");
-        assert_eq!(provenance["dependencies"], json!(["lore-1", "lore-2"]));
+    for item in &items {
+        let provenance = &item.candidate.provenance;
+        assert_eq!(provenance.tier.as_deref(), Some("early"));
+        assert_eq!(provenance.trigger, Trigger::Always);
+        assert_eq!(provenance.dependencies, ["lore-1", "lore-2"]);
     }
 }
 
@@ -1471,11 +1470,11 @@ fn an_item_log_entry_missing_a_provenance_field_does_not_read_back() {
                 entry["provenance"].as_object_mut().unwrap().remove(key);
             }
         });
-        let payload = itemize(&store, &chat, &message);
-        assert_eq!(payload["status"], "recorded", "{key}");
-        let collectors: Vec<&Value> =
-            payload["items"].as_array().unwrap().iter().map(|item| &item["provenance"]["collector"]).collect();
-        assert_eq!(collectors, [&json!("system_prompt")], "{key}");
+        let itemization = itemize(&store, &chat, &message);
+        assert_eq!(itemization.status, ItemizationStatus::Recorded, "{key}");
+        let collectors: Vec<Collector> =
+            itemization.prompt.unwrap().items.iter().map(|item| item.candidate.provenance.collector).collect();
+        assert_eq!(collectors, [Collector::SystemPrompt], "{key}");
     }
 }
 
@@ -1491,8 +1490,7 @@ fn an_item_log_entry_with_an_unknown_trigger_does_not_read_back() {
             entry["provenance"]["trigger"] = json!({"kind": "keyword"});
         }
     });
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["items"].as_array().unwrap().len(), 1);
+    assert_eq!(itemized(&store, &chat, &message).items.len(), 1);
 }
 
 #[test]
@@ -1502,24 +1500,24 @@ fn provenance_labels_its_collector_and_trigger() {
     let mut chat = chat(&mut config, "You are a concise storyteller.");
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
-    let payload = itemize(&store, &chat, &message);
-    let system = &payload["items"][0]["provenance"];
-    let transcript = &payload["items"][1]["provenance"];
-    assert_eq!(payload["status"], "recorded");
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let items = itemization.prompt.unwrap().items;
+    let system = &items[0].candidate.provenance;
+    let transcript = &items[1].candidate.provenance;
     assert_eq!(
-        system.to_string(),
-        json!({
-            "collector": "system_prompt",
-            "collector_label": "System prompt",
-            "tier": null,
-            "trigger": {"kind": "always", "kind_label": "Always included"},
-            "dependencies": [],
-        })
-        .to_string()
+        *system,
+        Provenance {
+            collector: Collector::SystemPrompt,
+            trigger: Trigger::Always,
+            tier: None,
+            dependencies: Vec::new()
+        }
     );
-    assert_eq!(transcript["collector"], "transcript");
-    assert_eq!(transcript["collector_label"], "Chat history");
-    assert_eq!(transcript["trigger"]["kind_label"], "Always included");
+    assert_eq!(system.collector.label(), "System prompt");
+    assert_eq!(system.trigger.label(), "Always included");
+    assert_eq!(transcript.collector, Collector::Transcript);
+    assert_eq!(transcript.collector.label(), "Chat history");
 }
 
 #[test]
@@ -1531,36 +1529,34 @@ fn the_recorded_budget_survives_reconfiguration() {
     let budget = Some(Budget::new(8192, 512, 0));
     let (message, _) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &NoCounts, budget);
     chat.set_setting(&config, Kind::Connection, "context_size", &json!(2048)).unwrap();
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(budget_row(&payload, "context_size"), 8192);
-    assert_eq!(budget_row(&payload, "generation_reserve"), 512);
-    assert_eq!(budget_row(&payload, "margin"), 0);
-    assert_eq!(budget_row(&payload, "effective"), 7680);
-    let rows = &payload["budget"]["rows"];
-    assert_eq!(field_list(rows, "key"), ["context_size", "generation_reserve", "margin", "effective", "remaining"]);
-    assert_eq!(
-        field_list(rows, "label"),
-        ["Context size", "Generation reserve", "Estimator margin", "Effective budget", "Remaining"]
-    );
-    assert!(field_list(rows, "description").iter().all(|description| description.is_string()));
-    let used = payload["budget"]["used"].as_i64().unwrap();
-    assert_eq!(used, payload["tree"]["total"].as_i64().unwrap());
-    assert_eq!(budget_row(&payload, "remaining"), 7680 - used);
-    assert_eq!(payload["budget"]["over"], false);
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let prompt = itemization.prompt.unwrap();
+    let budget = prompt.budget.unwrap();
+    assert_eq!(budget.budget, Budget::new(8192, 512, 0));
+    assert_eq!(budget.budget.effective, 7680);
+    let rows = budget.rows();
+    let labels: Vec<&str> = rows.iter().map(|row| row.label).collect();
+    assert_eq!(labels, ["Context size", "Generation reserve", "Estimator margin", "Effective budget", "Remaining"]);
+    assert!(rows.iter().all(|row| !row.description.is_empty()));
+    assert_eq!(budget.used, prompt.tree.total);
+    assert_eq!(budget.remaining, 7680 - budget.used);
+    assert_eq!(rows[4].value, budget.remaining);
+    assert!(!budget.over);
 }
 
 #[test]
-fn an_absent_budget_reads_back_null() {
+fn an_absent_budget_reads_back_as_none() {
     let (_, store) = scratch("itemization-no-budget");
     let mut config = config();
     let mut chat = chat(&mut config, "No budget here.");
     add_user_turn(&mut chat, "Anything at all.");
     let message = generate(&store, &config, &mut chat, "A reply.");
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["budget"], Value::Null);
-    assert!(payload["tree"]["total"].as_i64().unwrap() > 0);
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let prompt = itemization.prompt.unwrap();
+    assert_eq!(prompt.budget, None);
+    assert!(prompt.tree.total > 0);
 }
 
 #[test]
@@ -1571,14 +1567,12 @@ fn the_measured_count_round_trips_through_the_record() {
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(4321, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    let count = &payload["count"];
-    assert_eq!(count["value"], 4321);
-    assert_eq!(count["method"], "token_count");
-    assert_eq!(count["method_label"], "Backend token count");
-    assert_eq!(count["confidence"], 1.0);
-    assert_eq!(count["unit"], "tokens");
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let count = itemization.prompt.unwrap().snapshot.measured_count.unwrap();
+    assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
+    assert_eq!(count.method.label(), "Backend token count");
+    assert_eq!((count.confidence, count.unit), (1.0, Unit::Tokens));
     assert_eq!(
         read_record(&store, &message)["count"].to_string(),
         r#"{"unit":"tokens","value":4321,"method":"token_count","confidence":1.0}"#
@@ -1599,9 +1593,8 @@ fn an_item_log_entry_writes_its_estimate_with_its_unit() {
         assert_eq!(keys, ["unit", "value", "method", "confidence"]);
         assert_eq!(estimate["unit"], "tokens");
     }
-    let payload = itemize(&store, &chat, &message);
-    for item in payload["items"].as_array().unwrap() {
-        assert_eq!(item["estimate"]["unit"], "tokens");
+    for item in &itemized(&store, &chat, &message).items {
+        assert_eq!(item.candidate.estimate.unit, Unit::Tokens);
     }
 }
 
@@ -1619,15 +1612,15 @@ fn an_estimate_missing_its_unit_reads_back_in_tokens() {
     rewrite_record(&store, &message, |record| {
         record["count"].as_object_mut().unwrap().remove("unit");
     });
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["count"]["unit"], "tokens");
-    assert_eq!(payload["count"]["value"], 4321);
-    let items = payload["items"].as_array().unwrap();
-    assert_eq!(items.len(), 2);
-    for item in items {
-        assert_eq!(item["estimate"]["unit"], "tokens");
-        assert!(item["estimate"]["value"].as_i64().unwrap() > 0);
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let prompt = itemization.prompt.unwrap();
+    let count = prompt.snapshot.measured_count.unwrap();
+    assert_eq!((count.unit, count.value), (Unit::Tokens, Some(4321)));
+    assert_eq!(prompt.items.len(), 2);
+    for item in &prompt.items {
+        assert_eq!(item.candidate.estimate.unit, Unit::Tokens);
+        assert!(item.candidate.estimate.value.unwrap() > 0);
     }
 }
 
@@ -1641,21 +1634,23 @@ fn example_messages_itemize_with_their_eviction_and_overview() {
     chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: An example?"])).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let message = generate(&store, &config, &mut chat, "A reply.");
-    let payload = itemize(&store, &chat, &message);
-    let items = payload["items"].as_array().unwrap();
-    let item = |kind: &str| items.iter().find(|item| item["kind"] == kind).unwrap();
-    let example = item("character_example_messages");
-    assert_eq!(example["eviction_label"], "Eviction: On overflow");
-    assert_eq!(example["header"], "Character · Example Messages · User");
-    assert_eq!(example["origin_label"], "Context Template");
-    assert_eq!(item("chat_message")["eviction_label"], "Eviction: On overflow");
-    assert_eq!(item("chat_message")["origin_label"], "Chat history");
-    assert_eq!(item("system_prompt")["eviction_label"], "Eviction: Never");
-    let categories = payload["overview"]["categories"].as_array().unwrap();
-    let injections = categories.iter().find(|category| category["key"] == "injections").unwrap();
-    assert_eq!(injections["count"], 2);
-    assert_eq!(field_list(&injections["children"], "label"), ["Character description", "Example messages"]);
-    assert_eq!(injections["total"].as_i64().unwrap(), sum_children(injections));
+    let prompt = itemized(&store, &chat, &message);
+    let item =
+        |kind: CandidateKind| &prompt.items.iter().find(|item| item.candidate.kind == kind).unwrap().presentation;
+    let example = item(CandidateKind::CharacterExampleMessages);
+    assert_eq!(example.eviction.label(), "Eviction: On overflow");
+    assert_eq!(example.header, "Character · Example Messages · User");
+    assert_eq!(example.origin.label(), "Context Template");
+    assert_eq!(item(CandidateKind::ChatMessage).eviction.label(), "Eviction: On overflow");
+    assert_eq!(item(CandidateKind::ChatMessage).origin.label(), "Chat history");
+    assert_eq!(item(CandidateKind::SystemPrompt).eviction.label(), "Eviction: Never");
+    let categories = &prompt.overview.categories;
+    let injections =
+        categories.iter().find(|category| category.key == OverviewKey::Category(Category::Injections)).unwrap();
+    assert_eq!(injections.count, Some(2));
+    let labels: Vec<&str> = injections.children.iter().map(|child| child.kind.overview_label()).collect();
+    assert_eq!(labels, ["Character description", "Example messages"]);
+    assert_eq!(injections.total, injections.children.iter().map(|child| child.total).sum::<i64>());
 }
 
 #[test]
@@ -1689,12 +1684,12 @@ fn a_priority_eviction_round_trips_through_the_record() {
         .to_string()
     );
     assert!(text.contains(r#""strategy":"priority""#));
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    let rows = payload["rejected"].as_array().unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0]["strategy"], "priority");
-    assert_eq!(rows[0]["policy_label"], "Evicted by priority to fit the context budget.");
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let rejected = itemization.prompt.unwrap().snapshot.plan.rejected;
+    assert_eq!(rejected.len(), 1);
+    assert_eq!(rejected[0].strategy, EvictionStrategy::Priority);
+    assert_eq!(rejected[0].strategy.label(), "Evicted by priority to fit the context budget.");
 }
 
 /// One token per `per` characters of the text-completions rendering, rounded up.
@@ -1724,7 +1719,7 @@ fn the_preflight_passes_reach_the_itemization() {
     assert!(snapshot.preflight_passes >= 2);
     let record = read_record(&store, &message);
     assert_eq!(record["preflight_passes"], snapshot.preflight_passes);
-    let payload = itemize(&store, &chat, &message);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["preflight_passes"], snapshot.preflight_passes);
+    let itemization = itemize(&store, &chat, &message);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    assert_eq!(itemization.prompt.unwrap().snapshot.preflight_passes, snapshot.preflight_passes);
 }

@@ -15,7 +15,7 @@ mod snapshot;
 mod store;
 
 pub use budget::{
-    Budget, COLD_START_ESTIMATOR_MARGIN, ParityDeltas, ParityKey, PromptBudget, build_prompt_budget,
+    Budget, BudgetRow, COLD_START_ESTIMATOR_MARGIN, ParityDeltas, ParityKey, PromptBudget, build_prompt_budget,
     effective_context_size, ensure_chat_context_size, fetch_chat_connection_context_size, freeze_context_budget,
     update_chat_connection_context_size,
 };
@@ -33,8 +33,7 @@ pub use estimator::{
 };
 pub use eviction::{EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
 pub use gc::{sweep_chat_context_records, sweep_chat_context_store};
-pub(crate) use inspection::encode_prompt_inspection;
-pub use inspection::read_message_itemization;
+pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
 pub use planner::MAX_PREFLIGHT_PASSES;
 pub(crate) use record::decode_context_record;

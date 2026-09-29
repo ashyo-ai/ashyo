@@ -37,6 +37,41 @@ pub struct PromptBudget {
     pub over: bool,
 }
 
+/// A line of the budget as the itemization shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BudgetRow {
+    pub label: &'static str,
+    pub description: &'static str,
+    pub value: i64,
+}
+
+impl PromptBudget {
+    /// Its limits, then the remaining, last.
+    pub fn rows(&self) -> [BudgetRow; 5] {
+        let limits = self.budget;
+        let row = |label, description, value| BudgetRow { label, description, value };
+        [
+            row("Context size", "The context window the connection is configured for.", limits.context_size),
+            row(
+                "Generation reserve",
+                "Tokens withheld for the reply, taken from the max tokens sampler.",
+                limits.generation_reserve,
+            ),
+            row(
+                "Estimator margin",
+                "Headroom withheld to absorb estimation error. Zero when the count is exact.",
+                limits.margin,
+            ),
+            row(
+                "Effective budget",
+                "Context size less the generation reserve and the estimator margin.",
+                limits.effective,
+            ),
+            row("Remaining", "Effective budget less the prompt total.", self.remaining),
+        ]
+    }
+}
+
 /// Through the chat's overrides.
 pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64>> {
     Ok(chat.setting(config, Kind::Connection, "context_size")?.value.as_i64())

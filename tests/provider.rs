@@ -8,8 +8,8 @@ use std::sync::mpsc::Receiver;
 use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
-    Estimate, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store, ensure_chat_context_size,
-    hash_context_content, update_chat_connection_context_size,
+    Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
+    TreeNode, TreeNodeKind, ensure_chat_context_size, hash_context_content, update_chat_connection_context_size,
 };
 use ashyo::provider::openrouter::{
     self, ModelSlugs, canonicalize_model_name, decode_model_list, decode_model_provider_list,
@@ -192,6 +192,42 @@ fn decode(body: &str) -> Value {
     serde_json::from_str(body).unwrap()
 }
 
+/// The inspection's provider, model, prompt, count, tree, and budget as the golden holds them.
+fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
+    fn shape(node: &TreeNode) -> Value {
+        let children: Vec<Value> = node.children.iter().map(shape).collect();
+        json!({"label": node.kind.label(), "total": node.total, "method": node.method, "tier": node.tier.label(),
+               "confidence": node.confidence, "children": children})
+    }
+    fn golden_shape(node: &Value) -> Value {
+        let children: Vec<Value> = node["children"].as_array().unwrap().iter().map(golden_shape).collect();
+        json!({"label": node["label"], "total": node["total"], "method": node["method"], "tier": node["tier_label"],
+               "confidence": node["confidence"], "children": children})
+    }
+    let golden = decode(&golden(name));
+    let snapshot = &inspection.snapshot;
+    assert_eq!(json!(snapshot.inputs.provider.name()), golden["provider"], "{name}");
+    assert_eq!(json!(snapshot.inputs.protocol), golden["protocol"], "{name}");
+    assert_eq!(json!(snapshot.inputs.model), golden["model"], "{name}");
+    assert_eq!(json!(inspection.artifact), golden["artifact"], "{name}");
+    let count = snapshot.measured_count.map(|count| {
+        json!({"unit": count.unit, "value": count.value, "method": count.method, "confidence": count.confidence})
+    });
+    assert_eq!(json!(count), golden["count"], "{name}");
+    assert_eq!(shape(&inspection.tree), golden_shape(&golden["tree"]), "{name}");
+    let budget = inspection.budget.map(|budget| {
+        let values: Vec<i64> = budget.rows().iter().map(|row| row.value).collect();
+        json!({"over": budget.over, "used": budget.used, "rows": values})
+    });
+    let golden_budget = golden["budget"].as_object().map(|budget| {
+        let values: Vec<&Value> = budget["rows"].as_array().unwrap().iter().map(|row| &row["value"]).collect();
+        json!({"over": budget["over"], "used": budget["used"], "rows": values})
+    });
+    assert_eq!(json!(budget), json!(golden_budget), "{name}");
+    assert_eq!(json!(snapshot.preflight_passes), golden["preflight_passes"], "{name}");
+    assert_eq!(snapshot.plan.rejected.len(), golden["rejected"].as_array().unwrap().len(), "{name}");
+}
+
 /// As the snapshot's provider encodes it.
 fn encode_request(snapshot: &Snapshot) -> String {
     snapshot.inputs.provider.adapter().encode_request(snapshot)
@@ -236,11 +272,9 @@ fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("02_kobold_text_baseline_swipe"));
-    assert_eq!(runtime.inspect_chat_send(&id, "").unwrap(), golden("03_kobold_text_inspect_send"));
-    assert_eq!(
-        runtime.inspect_chat_swipe(&id, &tail_turn_id(&runtime, &id)).unwrap(),
-        golden("04_kobold_text_inspect_swipe")
-    );
+    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "03_kobold_text_inspect_send");
+    let swipe = runtime.inspect_chat_swipe(&id, &tail_turn_id(&runtime, &id)).unwrap();
+    assert_inspection(&swipe, "04_kobold_text_inspect_swipe");
 }
 
 #[test]
@@ -432,7 +466,7 @@ fn koboldcpp_budgeted_send_is_its_golden() {
     set_connection(&runtime, &id, json!({"context_size": 4096}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("21_kobold_text_budget_send"));
-    assert_eq!(runtime.inspect_chat_send(&id, "").unwrap(), golden("22_kobold_text_inspect_budget"));
+    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "22_kobold_text_inspect_budget");
 }
 
 #[test]
@@ -454,7 +488,7 @@ fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("17_openrouter_chat_baseline_swipe"));
-    assert_eq!(runtime.inspect_chat_send(&id, "").unwrap(), golden("18_openrouter_chat_inspect_send"));
+    assert_inspection(&runtime.inspect_chat_send(&id, "").unwrap(), "18_openrouter_chat_inspect_send");
 }
 
 #[test]
@@ -582,9 +616,10 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     let hash = record["inputs_hash"].as_str().unwrap();
     let inputs = decode(&store.read_blob(hash).unwrap().unwrap());
     assert_eq!(inputs["routing"], json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]}));
-    let payload = decode(&runtime.read_message_itemization(&id, &message).unwrap());
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["routing"], inputs["routing"]);
+    let itemization = runtime.read_message_itemization(&id, &message).unwrap();
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let routing: Map<String, Value> = itemization.prompt.unwrap().snapshot.inputs.routing.into_iter().collect();
+    assert_eq!(Value::Object(routing), inputs["routing"]);
     assert_eq!(
         routing_pairs(&encode(&runtime, &id)),
         [pair("only", json!(["novita", "deepinfra"])), pair("quantizations", json!(["fp8"])),]
@@ -1455,14 +1490,8 @@ fn set_samplers(runtime: &Runtime, id: &str, values: Value) {
     update(runtime, id, patch);
 }
 
-fn inspect(runtime: &Runtime, id: &str) -> Value {
-    decode(&runtime.inspect_chat_send(id, "").unwrap())
-}
-
-fn budget_value(inspection: &Value, key: &str) -> i64 {
-    let rows = inspection["budget"]["rows"].as_array().unwrap();
-    let row = rows.iter().find(|row| row["key"] == key).unwrap();
-    row["value"].as_i64().unwrap()
+fn inspect(runtime: &Runtime, id: &str) -> ItemizedPrompt {
+    runtime.inspect_chat_send(id, "").unwrap()
 }
 
 #[test]
@@ -1474,15 +1503,15 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let before = runtime.open_chat(&id).unwrap();
-    let inspection = decode(&runtime.inspect_chat_send(&id, "  And then?  ").unwrap());
-    let artifact = inspection["artifact"].as_str().unwrap();
-    assert!(artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
-    let items = &inspection["tree"]["children"][0]["children"];
-    assert_eq!(items.as_array().unwrap().len(), 6);
+    let inspection = runtime.inspect_chat_send(&id, "  And then?  ").unwrap();
+    assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
+    assert_eq!(inspection.tree.children[0].children.len(), 6);
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
     let chat_dir = scratch::chats_dir("inspect-send").join(&id);
     assert!(!Store::new(&chat_dir).dir().exists());
-    assert_eq!(runtime.inspect_chat_send(&id, "   ").unwrap(), runtime.inspect_chat_send(&id, "").unwrap());
+    let blank = runtime.inspect_chat_send(&id, "   ").unwrap();
+    let empty = runtime.inspect_chat_send(&id, "").unwrap();
+    assert_eq!((blank.artifact, blank.tree, blank.budget), (empty.artifact, empty.tree, empty.budget));
 }
 
 #[test]
@@ -1492,12 +1521,17 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
-    let inspection = decode(&runtime.inspect_chat_continue(&id, &tail).unwrap());
-    let artifact = inspection["artifact"].as_str().unwrap();
-    assert!(artifact.ends_with("Its first customer was the sunrise itself."));
-    let names: Vec<&Value> =
-        inspection["tree"]["children"].as_array().unwrap().iter().map(|node| &node["name"]).collect();
-    assert_eq!(names, ["items", "story_string", "filler_message"]);
+    let inspection = runtime.inspect_chat_continue(&id, &tail).unwrap();
+    assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
+    let kinds: Vec<&TreeNodeKind> = inspection.tree.children.iter().map(|node| &node.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            &TreeNodeKind::Items,
+            &TreeNodeKind::Overhead(Overhead::StoryString),
+            &TreeNodeKind::Overhead(Overhead::FillerMessage)
+        ]
+    );
     let first = runtime.open_chat(&id).unwrap().turns[0].id.clone();
     let error = runtime.inspect_chat_continue(&id, &first).unwrap_err();
     assert_eq!(error.to_string(), "Only the newest message can be continued.");
@@ -1529,10 +1563,11 @@ fn an_impossible_window_inspects_as_over_budget() {
     set_connection(&runtime, &id, json!({"context_size": 100}));
     set_samplers(&runtime, &id, json!({"max_tokens": 256}));
     let inspection = inspect(&runtime, &id);
-    assert_eq!(inspection["budget"]["over"], true);
-    assert_eq!(budget_value(&inspection, "effective"), -156);
-    assert!(budget_value(&inspection, "remaining") < 0);
-    assert_eq!(inspection["budget"]["used"], inspection["tree"]["total"]);
+    let budget = inspection.budget.unwrap();
+    assert!(budget.over);
+    assert_eq!(budget.budget.effective, -156);
+    assert!(budget.remaining < 0);
+    assert_eq!(budget.used, inspection.tree.total);
 }
 
 #[test]
@@ -1542,19 +1577,19 @@ fn a_measured_count_reaches_the_inspection() {
     let (port, _requests) = serve(fixed_counter(1234));
     let id = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
-    let count = inspect(&runtime, &id)["count"].clone();
-    assert_eq!(count, json!({"unit": "tokens", "value": 1234, "method": "token_count", "confidence": 1.0}));
+    let count = inspect(&runtime, &id).snapshot.measured_count;
+    assert_eq!(count, Some(Estimate::measured(1234, Method::TokenCount)));
 }
 
 #[test]
-fn the_count_is_null_when_the_backend_is_unreachable() {
+fn the_count_is_none_when_the_backend_is_unreachable() {
     let runtime = runtime("inspect-unreachable");
     stage(&runtime, json!({}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let inspection = inspect(&runtime, &id);
-    assert!(inspection["count"].is_null());
-    assert!(inspection["tree"]["total"].as_i64().unwrap() > 0);
+    assert_eq!(inspection.snapshot.measured_count, None);
+    assert!(inspection.tree.total > 0);
 }
 
 #[test]
@@ -1563,7 +1598,7 @@ fn the_count_is_absent_on_the_estimate_path() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
-    assert!(inspect(&runtime, &id)["count"].is_null());
+    assert_eq!(inspect(&runtime, &id).snapshot.measured_count, None);
 }
 
 #[test]
@@ -1574,12 +1609,12 @@ fn the_count_supersedes_the_estimate_as_used() {
     populate(&runtime, &id, populate_standard_transcript);
     set_connection(&runtime, &id, json!({"context_size": 4096}));
     let estimated = inspect(&runtime, &id);
-    assert_eq!(estimated["budget"]["used"], estimated["tree"]["total"]);
+    assert_eq!(estimated.budget.unwrap().used, estimated.tree.total);
     let (port, _requests) = serve(fixed_counter(1234));
     set_connection(&runtime, &id, json!({"port": port}));
-    let measured = inspect(&runtime, &id);
-    assert_eq!(measured["budget"]["used"], 1234);
-    assert_eq!(budget_value(&measured, "remaining"), 4096 - 1024 - 1234);
+    let budget = inspect(&runtime, &id).budget.unwrap();
+    assert_eq!(budget.used, 1234);
+    assert_eq!(budget.remaining, 4096 - 1024 - 1234);
 }
 
 // OpenRouter's model canonicalization.

@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use crate::chat::{Chat, HumanMessage, Message, Timestamp, Turn};
 use crate::context::{
-    self, Estimate, Estimator, Overhead, ProviderCounts, RequestType, Snapshot, build_prompt_overview,
-    decode_context_record, effective_context_size, encode_prompt_inspection,
+    self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
+    build_prompt_overview, decode_context_record, effective_context_size,
 };
 use crate::prompt::{Inputs, apply_context_formatting};
 use crate::provider;
@@ -29,17 +29,16 @@ impl ProviderCounts for Recorded<'_> {
 
 impl Connection<'_> {
     /// Leaves out `source_turn` for a swipe, frozen and planned as the generation freezes it.
-    fn inspect_prompt(&self, request_type: RequestType, source_turn: Option<&str>) -> Result<String> {
+    fn inspect_prompt(&self, request_type: RequestType, source_turn: Option<&str>) -> Result<ItemizedPrompt> {
         let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, false)?;
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        let estimate = estimator.build_prompt_estimate(&snapshot);
-        Ok(encode_prompt_inspection(&snapshot, &estimate))
+        Ok(ItemizedPrompt::new(&snapshot, &self.chat, &estimator))
     }
 }
 
 impl Runtime {
     /// As [`Runtime::prepare_chat_send`] accepts it; the chat is left as it was.
-    pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<String> {
+    pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<ItemizedPrompt> {
         let (mut chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
@@ -53,7 +52,7 @@ impl Runtime {
         Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::Completion, None)
     }
 
-    pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<String> {
+    pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
         let (chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
@@ -63,7 +62,7 @@ impl Runtime {
         Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionSwipe, Some(turn_id))
     }
 
-    pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<String> {
+    pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
         let (chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
@@ -75,7 +74,7 @@ impl Runtime {
     }
 
     /// Its overhead is priced as its provider prices it from what the runtime learned.
-    pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<String> {
+    pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {
         let chat = self.with_chat(chat_id, |chat| chat.clone())?;
         let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
         let store = self.store(chat_id);

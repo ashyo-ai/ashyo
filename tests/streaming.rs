@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
-use ashyo::context::{Method, ProviderCounts, RequestType, Store};
+use ashyo::context::{
+    Itemization, ItemizationStatus, Method, Overhead, ProviderCounts, RequestType, Store, TreeNodeKind,
+};
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Connection, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -44,9 +46,8 @@ fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
     store.read_record(message_id).unwrap()
 }
 
-fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Value {
-    let payload = runtime.read_message_itemization(chat_id, message_id).unwrap();
-    serde_json::from_str(&payload).unwrap()
+fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Itemization {
+    runtime.read_message_itemization(chat_id, message_id).unwrap()
 }
 
 // A loopback backend.
@@ -449,11 +450,12 @@ fn a_temporary_chat_records_nothing() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
     assert_eq!(read_record(name, &id, &message.id), None);
-    let payload = itemize(&runtime, &id, &message.id);
-    assert_eq!(payload["status"], "in_memory");
-    assert_eq!(payload["turn_id"], tail_turn(&runtime, &id).id.as_str());
-    assert!(payload["artifact"].as_str().unwrap().contains("Hello there."));
-    assert_eq!(payload["items"].as_array().unwrap().len(), 2);
+    let itemization = itemize(&runtime, &id, &message.id);
+    assert_eq!(itemization.status, ItemizationStatus::InMemory);
+    assert_eq!(itemization.turn_id, Some(tail_turn(&runtime, &id).id));
+    let prompt = itemization.prompt.unwrap();
+    assert!(prompt.artifact.contains("Hello there."));
+    assert_eq!(prompt.items.len(), 2);
 }
 
 #[test]
@@ -467,16 +469,16 @@ fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
     assert!(chat(&runtime, &id).prompt_snapshots.contains_key(&message.id));
-    assert_eq!(itemize(&runtime, &id, &message.id)["status"], "recorded");
+    assert_eq!(itemize(&runtime, &id, &message.id).status, ItemizationStatus::Recorded);
     let record = read_record(name, &id, &message.id).unwrap();
     let store = Store::new(&scratch::chats_dir(name).join(&id));
     store.delete_blob(record["inputs_hash"].as_str().unwrap()).unwrap();
-    let payload = itemize(&runtime, &id, &message.id);
-    assert_eq!(payload["status"], "in_memory");
-    assert!(payload["artifact"].as_str().unwrap().contains("Hello there."));
+    let itemization = itemize(&runtime, &id, &message.id);
+    assert_eq!(itemization.status, ItemizationStatus::InMemory);
+    assert!(itemization.prompt.unwrap().artifact.contains("Hello there."));
     runtime.close_chat(&id).unwrap();
     runtime.open_chat(&id).unwrap();
-    assert_eq!(itemize(&runtime, &id, &message.id)["status"], "unavailable");
+    assert_eq!(itemize(&runtime, &id, &message.id).status, ItemizationStatus::Unavailable);
 }
 
 #[test]
@@ -492,7 +494,7 @@ fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
     assert_eq!((usage.used, usage.size), (None, Some(8192)));
     send(&runtime, &id, "Hello there.");
     let first = tail_model_message(&runtime, &id);
-    let total = |message: &str| itemize(&runtime, &id, message)["overview"]["total"].as_i64();
+    let total = |message: &str| itemize(&runtime, &id, message).prompt.map(|prompt| prompt.overview.total);
     let usage = runtime.context_usage(&id).unwrap();
     assert_eq!((usage.used, usage.size), (total(&first.id), Some(8192)));
     send(&runtime, &id, "And again, at more length than before.");
@@ -1107,8 +1109,7 @@ fn a_send_fills_a_missing_context_size() {
     let message = tail_model_message(&runtime, &id);
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["budget"]["context_size"], 13312);
-    let payload = itemize(&runtime, &id, &message.id);
-    assert!(payload["budget"].is_object());
+    assert!(itemize(&runtime, &id, &message.id).prompt.unwrap().budget.is_some());
 }
 
 #[test]
@@ -1168,9 +1169,10 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
-    let payload = itemize(&runtime, &id, &message.id);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["overflow_retry"], "Maximum context length exceeded.");
+    let itemization = itemize(&runtime, &id, &message.id);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let overflow_retry = itemization.prompt.unwrap().snapshot.overflow_retry;
+    assert_eq!(overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_idle(&runtime, &id);
 }
 
@@ -1218,17 +1220,18 @@ fn openrouter_usage_is_stored_with_the_record() {
     assert_eq!(record["backend_count"], 112);
     assert_eq!(record["served_model"], "test/model-1b");
     assert_eq!(record["served_provider"], "DeepInfra");
-    let payload = itemize(&runtime, &id, &message.id);
-    assert_eq!(payload["status"], "recorded");
-    assert_eq!(payload["backend_count"], 112);
-    assert_eq!(payload["served_model"], "test/model-1b");
-    assert_eq!(payload["served_provider"], "DeepInfra");
+    let itemization = itemize(&runtime, &id, &message.id);
+    assert_eq!(itemization.status, ItemizationStatus::Recorded);
+    let snapshot = itemization.prompt.unwrap().snapshot;
+    assert_eq!(snapshot.backend_count, Some(112));
+    assert_eq!(snapshot.served_model.as_deref(), Some("test/model-1b"));
+    assert_eq!(snapshot.served_provider.as_deref(), Some("DeepInfra"));
     let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], Value::Null);
-    assert_eq!(itemize(&runtime, &id, &message.id)["backend_count"], Value::Null);
+    assert_eq!(itemize(&runtime, &id, &message.id).prompt.unwrap().snapshot.backend_count, None);
 }
 
 #[test]
@@ -1313,11 +1316,11 @@ fn two_generations_calibrate_the_envelope() {
         .collect();
     assert_eq!(overhead, [(Some(5 * messages), Method::Calibrated), (Some(10), Method::Calibrated)]);
     let second = chat(&runtime, &id).turns[3].alternates[0].id().to_owned();
-    let tree = itemize(&runtime, &id, &second)["tree"].clone();
-    let fixed = tree["children"].as_array().unwrap().iter().find(|node| node["name"] == "request_overhead").unwrap();
-    assert_eq!(fixed["total"], 10);
-    assert_eq!(fixed["method"], "calibrated");
-    assert_eq!(fixed["label"], "Request overhead");
+    let tree = itemize(&runtime, &id, &second).prompt.unwrap().tree;
+    let request = TreeNodeKind::Overhead(Overhead::RequestOverhead);
+    let fixed = tree.children.iter().find(|node| node.kind == request).unwrap();
+    assert_eq!((fixed.total, fixed.method), (10, Method::Calibrated));
+    assert_eq!(fixed.kind.label(), "Request overhead");
 }
 
 #[test]

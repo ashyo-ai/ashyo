@@ -672,7 +672,7 @@ impl App {
             }
             Action::Itemization(message) => {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, &message).map_err(error)?;
-                self.boxes.push(Surface::Itemization(Itemization::new(&itemization)?));
+                self.boxes.push(Surface::Itemization(Itemization::new(itemization)));
             }
             Action::SwitchLeaf(turn) => {
                 self.close_tree();
@@ -1220,7 +1220,7 @@ impl App {
             };
             let generate = inspector.generate.clone();
             let inspected = match answer {
-                Ok(Answer::Inspection(json)) => Inspector::new(&json, generate),
+                Ok(Answer::Inspection(inspection)) => Ok(Inspector::new(inspection, generate)),
                 Ok(_) => return,
                 Err(message) => Err(message),
             };
