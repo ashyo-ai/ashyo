@@ -4,7 +4,7 @@ use ratatui::text::{Line, Span};
 
 use super::app::Report;
 use super::chat::Chat;
-use super::format::width;
+use super::format::{spans_width, width};
 use super::theme::{P, fg};
 
 /// The bar takes what the line leaves, never more.
@@ -131,7 +131,6 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
         }
         spans
     };
-    let spans_width = |spans: &[Span]| spans.iter().map(|span| width(&span.content)).sum::<usize>();
     let mut spans = joined(&left);
     let left_width = spans_width(&spans);
     let gap = if left.is_empty() { 0 } else { RIGHT_GAP };

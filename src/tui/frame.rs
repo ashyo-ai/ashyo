@@ -11,7 +11,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
-use super::format::{truncate, width, wrap_words};
+use super::format::{spans_width, truncate, width, wrap_words};
 use super::scroll::{MARKER, draw_lines, draw_list, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
@@ -569,7 +569,7 @@ impl App {
                     spans.push(Span::styled(description, style));
                 }
                 if tail_column > 0 {
-                    let taken: usize = spans.iter().map(|span| width(&span.content)).sum();
+                    let taken = spans_width(&spans);
                     let tail = format!("{:>tail_width$}", row.tail);
                     spans.push(Span::raw(
                         " ".repeat((text - tail_width).saturating_sub(taken)),

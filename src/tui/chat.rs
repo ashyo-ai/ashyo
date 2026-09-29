@@ -150,7 +150,7 @@ impl Rows {
                         .cloned(),
                 );
                 let shown = slice(&line.spans, range.clone());
-                let taken: usize = shown.iter().map(|span| format::width(&span.content)).sum();
+                let taken = format::spans_width(&shown);
                 spans.extend(shown);
                 if let Some(fill) = line.fill {
                     let pad = columns.saturating_sub(taken);

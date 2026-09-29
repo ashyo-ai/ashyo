@@ -8,6 +8,7 @@ use ratatui::text::Line;
 use super::app::{App, Docked, Focus};
 use super::chat::{MessageAction, Rows};
 use super::editor::Editor;
+use super::format::spans_text;
 
 pub const DELETE_QUESTION: &str = "Delete? [y/N]";
 pub const DELETE_KEYS: &str = "  y: delete   n / esc: keep";
@@ -48,10 +49,7 @@ pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
 
 /// The text `line` shows.
 pub fn line_text(line: &Line) -> String {
-    line.spans
-        .iter()
-        .map(|span| span.content.as_ref())
-        .collect()
+    spans_text(&line.spans)
 }
 
 /// The rows of `rows` saying `query`, in order.

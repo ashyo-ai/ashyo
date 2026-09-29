@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use ashyo::chat::Timestamp;
 use jiff::tz::TimeZone;
+use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// `timestamp` in the system's time zone, as `March 4, 2026, 9:05`.
@@ -136,6 +137,16 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 /// The display width of `text`.
 pub fn width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
+}
+
+/// The display width of `spans`, side by side.
+pub fn spans_width(spans: &[Span]) -> usize {
+    spans.iter().map(|span| width(&span.content)).sum()
+}
+
+/// What `spans` say, side by side.
+pub fn spans_text(spans: &[Span]) -> String {
+    spans.iter().map(|span| span.content.as_ref()).collect()
 }
 
 /// The display width of `c`.

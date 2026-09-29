@@ -91,18 +91,12 @@ fn nowhere(count: usize) -> Vec<At> {
 impl Line {
     /// What it says.
     pub fn text(&self) -> String {
-        self.spans
-            .iter()
-            .map(|span| span.content.as_ref())
-            .collect()
+        format::spans_text(&self.spans)
     }
 
     /// The columns its lead takes.
     pub fn lead_width(&self) -> usize {
-        self.lead
-            .iter()
-            .map(|span| format::width(&span.content))
-            .sum()
+        format::spans_width(&self.lead)
     }
 }
 
@@ -864,7 +858,7 @@ impl Renderer<'_> {
         source: Option<Range<usize>>,
     ) {
         let (mut lead, mut hang) = self.leads(true);
-        let width: usize = before.iter().map(|span| format::width(&span.content)).sum();
+        let width = format::spans_width(&before);
         lead.extend(before.iter().cloned());
         hang.push(Span::styled(
             " ".repeat(width),
@@ -1268,11 +1262,7 @@ impl Renderer<'_> {
     /// A table's lines: its cells padded to their columns' widths as the columns align them,
     /// `│` between them, the header bold over a rule.
     fn table_lines(&mut self, table: Table) {
-        let width = |cell: &Spans| -> usize {
-            (cell.0.iter())
-                .map(|span| format::width(&span.content))
-                .sum()
-        };
+        let width = |cell: &Spans| format::spans_width(&cell.0);
         let columns = (table.rows.iter())
             .chain([&table.head])
             .map(Vec::len)

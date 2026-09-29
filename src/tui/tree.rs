@@ -10,7 +10,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{char_width, fitting, width};
+use super::format::{char_width, fitting, spans_width};
 use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_list, follow_row, moved};
 use super::theme::{P, fg};
 
@@ -573,7 +573,7 @@ fn has_children(rows: &[TreeRow], at: usize) -> bool {
 
 /// `spans` cut to `columns`, ending in `…` when they were cut.
 fn cut(spans: Vec<Span<'static>>, columns: usize) -> Line<'static> {
-    let total: usize = spans.iter().map(|span| width(&span.content)).sum();
+    let total = spans_width(&spans);
     if total <= columns {
         return Line::from(spans);
     }
