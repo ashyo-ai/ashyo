@@ -6,22 +6,23 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{
-    Budget, Estimator, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts,
-    RequestType, Snapshot, Store, hash_context_content, index_context_item_log,
-    persist_context_record, read_message_itemization, sweep_chat_context_records,
-    sweep_chat_context_store,
+    Budget, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts, RequestType,
+    Snapshot, Store, hash_context_content, index_context_item_log, persist_context_record,
+    read_message_itemization, sweep_chat_context_records, sweep_chat_context_store,
 };
 use ashyo::prompt::Inputs;
 use ashyo::provider::encode_request;
 use ashyo::settings_patch;
-use ashyo::tokenizer::{ModelSlugs, Vocabularies, shipped_tokenizers_dir};
 use serde_json::{Map, Value, json};
 
+#[path = "support/estimate.rs"]
+mod estimate;
 #[path = "support/json.rs"]
 mod json;
 #[path = "support/transcript.rs"]
 mod transcript;
 
+use estimate::{NoCounts, estimator};
 use json::map;
 use transcript::{add_user_turn, model_message, populate_long_transcript};
 
@@ -70,11 +71,6 @@ fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     chat
 }
 
-/// A provider counting nothing itself.
-struct NoCounts;
-
-impl ProviderCounts for NoCounts {}
-
 /// A snapshot of `chat` frozen, estimated, and planned as a generation does.
 fn freeze(
     chat: &Chat,
@@ -85,12 +81,7 @@ fn freeze(
     let inputs = Inputs::freeze(chat, config).unwrap();
     let mut snapshot =
         Snapshot::new(chat, config, inputs, None, request_type, skipped_turn).unwrap();
-    let vocabularies = Vocabularies::new(shipped_tokenizers_dir());
-    let estimator = Estimator {
-        provider: &NoCounts,
-        vocabularies: &vocabularies,
-        slugs: &ModelSlugs::default(),
-    };
+    let estimator = estimator(&NoCounts);
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator
         .plan_prompt_snapshot(&mut snapshot, false)
@@ -621,12 +612,7 @@ fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
         None,
     )
     .unwrap();
-    let vocabularies = Vocabularies::new(shipped_tokenizers_dir());
-    let estimator = Estimator {
-        provider: &NoCounts,
-        vocabularies: &vocabularies,
-        slugs: &ModelSlugs::default(),
-    };
+    let estimator = estimator(&NoCounts);
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator
         .plan_prompt_snapshot(&mut snapshot, false)
@@ -1148,10 +1134,6 @@ impl ProviderCounts for Counts {
     }
 }
 
-fn vocabularies() -> Vocabularies {
-    Vocabularies::new(shipped_tokenizers_dir())
-}
-
 /// A snapshot of `chat` under `budget` frozen, estimated through the shipped vocabularies, and
 /// planned, `provider` counting.
 fn freeze_priced(
@@ -1163,12 +1145,7 @@ fn freeze_priced(
     let inputs = Inputs::freeze(chat, config).unwrap();
     let mut snapshot =
         Snapshot::new(chat, config, inputs, budget, RequestType::Completion, None).unwrap();
-    let vocabularies = vocabularies();
-    let estimator = Estimator {
-        provider,
-        vocabularies: &vocabularies,
-        slugs: &ModelSlugs::default(),
-    };
+    let estimator = estimator(provider);
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator
         .plan_prompt_snapshot(&mut snapshot, false)
@@ -1196,12 +1173,7 @@ fn generate_priced(
 
 /// The total of the snapshot's prompt as it was estimated.
 fn estimate_total(snapshot: &Snapshot) -> i64 {
-    let vocabularies = vocabularies();
-    let estimator = Estimator {
-        provider: &NoCounts,
-        vocabularies: &vocabularies,
-        slugs: &ModelSlugs::default(),
-    };
+    let estimator = estimator(&NoCounts);
     estimator.build_prompt_estimate(snapshot).total
 }
 
@@ -1226,12 +1198,7 @@ fn artifact(payload: &Value) -> Value {
 }
 
 fn itemize(store: &Store, chat: &Chat, message_id: &str) -> Value {
-    let vocabularies = vocabularies();
-    let estimator = Estimator {
-        provider: &NoCounts,
-        vocabularies: &vocabularies,
-        slugs: &ModelSlugs::default(),
-    };
+    let estimator = estimator(&NoCounts);
     let payload = read_message_itemization(store, chat, message_id, &estimator).unwrap();
     serde_json::from_str(&payload).unwrap()
 }

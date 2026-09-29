@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 
 use ashyo::config::ProviderKey::{Koboldcpp, Openrouter};
 use ashyo::runtime::{Paths, Runtime};
@@ -10,6 +10,11 @@ use ashyo::tokenizer::{
     shipped_tokenizers_dir,
 };
 use serde_json::Value;
+
+#[path = "support/estimate.rs"]
+mod estimate;
+
+use estimate::vocabularies;
 
 /// A fresh, empty directory under a scratch root.
 fn scratch(name: &str) -> PathBuf {
@@ -30,13 +35,6 @@ fn staged(test: &str, names: &[&str]) -> PathBuf {
         fs::copy(shipped_tokenizers_dir().join(&file), dir.join(file)).unwrap();
     }
     dir
-}
-
-/// The shipped vocabularies, shared by every test that reads them, so each loads once.
-fn shipped() -> &'static Vocabularies {
-    static SHIPPED_VOCABULARIES: LazyLock<Vocabularies> =
-        LazyLock::new(|| Vocabularies::new(shipped_tokenizers_dir()));
-    &SHIPPED_VOCABULARIES
 }
 
 fn reason(vocabularies: &Vocabularies, name: &str) -> String {
@@ -246,7 +244,7 @@ fn the_runtime_loads_from_its_shipped_vocabularies() {
 
 #[test]
 fn a_vocabulary_reads_its_added_tokens_by_id() {
-    let vocabularies = shipped();
+    let vocabularies = vocabularies();
     let vocabulary = vocabularies.get("qwen1.5").unwrap();
     assert_eq!(vocabulary.name(), "qwen1.5");
     let token = |id: u32, content: &str| AddedToken {
@@ -278,7 +276,7 @@ fn a_vocabulary_reads_its_added_tokens_by_id() {
 
 #[test]
 fn every_shipped_vocabulary_keeps_its_declared_added_tokens_in_file_order() {
-    let vocabularies = shipped();
+    let vocabularies = vocabularies();
     for &name in SHIPPED {
         let file = shipped_tokenizers_dir().join(format!("{name}.json"));
         let value: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
@@ -305,7 +303,7 @@ fn every_shipped_vocabulary_keeps_its_declared_added_tokens_in_file_order() {
 
 #[test]
 fn template_overhead_is_read_from_the_template_and_left_out_of_content() {
-    let vocabularies = shipped();
+    let vocabularies = vocabularies();
     let expected: &[(&str, &[u32])] = &[
         ("command-a", &[5]),
         ("gemma3", &[2]),
@@ -409,7 +407,7 @@ const SHIPPED: &[&str] = &[
 
 #[test]
 fn every_shipped_vocabulary_loads() {
-    let vocabularies = shipped();
+    let vocabularies = vocabularies();
     let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -454,7 +452,7 @@ const GOLDEN_CORPUS: &[&str] = &[
 
 #[test]
 fn shipped_vocabularies_encode_their_goldens() {
-    let vocabularies = shipped();
+    let vocabularies = vocabularies();
     let mut mismatches = Vec::new();
     for &name in SHIPPED {
         let vocabulary = vocabularies.get(name).unwrap();

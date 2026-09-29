@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, ProviderKey};
 use ashyo::context::{
-    Estimate, Estimator, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
+    Estimate, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
     ensure_chat_context_size, hash_context_content, update_chat_connection_context_size,
 };
 use ashyo::provider::{
@@ -16,13 +16,12 @@ use ashyo::provider::{
 };
 use ashyo::runtime::{Adapter, Paths, Runtime};
 use ashyo::settings_patch;
-use ashyo::tokenizer::{
-    ModelSlugs, Vocabularies, canonicalize_model_name, select_tokenizer_vocabulary,
-    shipped_tokenizers_dir,
-};
+use ashyo::tokenizer::{ModelSlugs, canonicalize_model_name, select_tokenizer_vocabulary};
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
 
+#[path = "support/estimate.rs"]
+mod estimate;
 #[path = "support/http.rs"]
 mod http;
 #[path = "support/json.rs"]
@@ -34,6 +33,7 @@ mod staging;
 #[path = "support/transcript.rs"]
 mod transcript;
 
+use estimate::estimator;
 use http::{closed_port, serve};
 use json::map;
 use staging::{
@@ -1127,12 +1127,7 @@ fn pinned_alpha_chat(runtime: &Runtime) -> String {
 fn priced_overhead(runtime: &Runtime, id: &str) -> Vec<(Overhead, Option<i64>, Method)> {
     let adapter = runtime.adapter(id).unwrap();
     let snapshot = freeze(runtime, id);
-    let vocabularies = Vocabularies::new(shipped_tokenizers_dir());
-    let estimator = Estimator {
-        provider: &adapter,
-        vocabularies: &vocabularies,
-        slugs: &ModelSlugs::default(),
-    };
+    let estimator = estimator(&adapter);
     estimator
         .build_prompt_estimate(&snapshot)
         .overhead
