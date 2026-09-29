@@ -7,12 +7,10 @@ use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
 use super::format::{self, fitting, truncate, wrap_words};
-use super::scroll::{drag_row, follow_row, moved, nearest_row, scrollbar};
+use super::scroll::{
+    MARKER_WIDTH, drag_row, draw_empty, draw_list, follow_row, moved, nearest_row, scrollbar,
+};
 use super::theme::{P, band, bold, fg};
-
-/// The chevron before the chosen row, and the columns it takes on every row.
-const MARKER: &str = "❯ ";
-const MARKER_WIDTH: u16 = 2;
 
 /// A chat the picker lists: its id, the name its row shows, and what the catalog knows of it,
 /// none for a chat never saved.
@@ -345,38 +343,17 @@ impl Picker {
                     self.text
                 )
             };
-            for (i, line) in wrap_words(&why, text).iter().take(visible).enumerate() {
-                let line = Line::styled(line.clone(), fg(P.muted));
-                buffer.set_line(
-                    window.x + MARKER_WIDTH,
-                    window.y + i as u16,
-                    &line,
-                    text as u16,
-                );
-            }
+            draw_empty(buffer, window, &why);
             return;
         }
         self.offset = follow_row(self.offset, self.cursor, visible, rows.len());
-        for (i, row) in rows.iter().enumerate().skip(self.offset).take(visible) {
-            let y = window.y + (i - self.offset) as u16;
-            let x = window.x + MARKER_WIDTH;
-            match row {
-                Row::Rule => {
-                    let rule = Line::styled("─".repeat(text), fg(P.border));
-                    buffer.set_line(x, y, &rule, text as u16);
-                }
-                Row::Chat(entry) => {
-                    let name = truncate(&entry.label, text);
-                    if i == self.cursor {
-                        let row = Rect::new(window.x, y, window.width - 1, 1);
-                        buffer.set_style(row, band());
-                        let marker = Line::styled(MARKER, bold(P.accent));
-                        buffer.set_line(window.x, y, &marker, MARKER_WIDTH);
-                    }
-                    buffer.set_line(x, y, &Line::raw(name), text as u16);
-                }
-            }
-        }
-        scrollbar(buffer, window, self.offset, rows.len());
+        let lines: Vec<Line> = (rows.iter())
+            .map(|row| match row {
+                Row::Rule => Line::styled("─".repeat(text), fg(P.border)),
+                Row::Chat(entry) => Line::raw(truncate(&entry.label, text)),
+            })
+            .collect();
+        let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some(self.cursor);
+        draw_list(buffer, window, &lines, self.offset, chosen, Some(band()));
     }
 }

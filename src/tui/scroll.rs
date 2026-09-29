@@ -1,8 +1,18 @@
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::Line;
 
-use super::theme::{P, fg};
+use super::format::wrap_words;
+use super::theme::{P, bold, fg};
+
+/// The chevron before a list's chosen row, and the columns it takes on every row.
+pub const MARKER: &str = "❯ ";
+pub const MARKER_WIDTH: u16 = 2;
+
+/// The columns a list keeps besides its text: the marker's, the blank before the bar, the bar's.
+pub const LIST_CHROME: u16 = MARKER_WIDTH + 2;
 
 /// The rows one wheel tick moves over every surface.
 pub const WHEEL_STEP: isize = 3;
@@ -36,6 +46,41 @@ pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
         buffer[(x, area.y + row as u16)]
             .set_symbol(symbol)
             .set_style(style);
+    }
+}
+
+pub fn draw_list(
+    buffer: &mut Buffer,
+    area: Rect,
+    lines: &[Line],
+    offset: usize,
+    cursor: Option<usize>,
+    band: Option<Style>,
+) {
+    let visible = usize::from(area.height);
+    let text = area.width.saturating_sub(LIST_CHROME);
+    for (i, line) in lines.iter().enumerate().skip(offset).take(visible) {
+        let y = area.y + (i - offset) as u16;
+        if cursor == Some(i) {
+            if let Some(band) = band {
+                let row = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+                buffer.set_style(row, band);
+            }
+            let marker = Line::styled(MARKER, bold(P.accent));
+            buffer.set_line(area.x, y, &marker, MARKER_WIDTH);
+        }
+        buffer.set_line(area.x + MARKER_WIDTH, y, line, text);
+    }
+    scrollbar(buffer, area, offset, lines.len());
+}
+
+/// Draw why a list in `area` has no row, `why`, muted and wrapped where its rows' text goes.
+pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
+    let text = area.width.saturating_sub(LIST_CHROME);
+    let lines = wrap_words(why, usize::from(text));
+    for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
+        let line = Line::styled(line.clone(), fg(P.muted));
+        buffer.set_line(area.x + MARKER_WIDTH, area.y + i as u16, &line, text);
     }
 }
 

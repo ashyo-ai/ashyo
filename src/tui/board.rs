@@ -14,20 +14,13 @@ use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::Editor;
 use super::field::{self, Field, Row, Target};
 use super::format::{self, fitting, width, wrap_words};
-use super::scroll::{follow_row, nearest_row, scrollbar};
+use super::scroll::{LIST_CHROME, draw_list, follow_row, nearest_row};
 use super::theme::{P, band, bold, fg};
 
 const DESCRIPTION_ROWS: u16 = 2;
 
 /// The window's rows neither list takes: the rule over the description rows, and those.
 const CHROME: u16 = 1 + DESCRIPTION_ROWS;
-
-/// The chevron before the chosen row, and the columns it takes on every row.
-const MARKER: &str = "❯ ";
-const MARKER_WIDTH: u16 = 2;
-
-/// The columns a list keeps besides its text: the marker's, the blank before the bar, the bar's.
-const LIST_CHROME: u16 = MARKER_WIDTH + 2;
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
 
@@ -434,31 +427,6 @@ fn row_line(row: &Row, columns: usize) -> Line<'static> {
         Span::raw(" ".repeat(gap)),
         Span::styled(value, style),
     ])
-}
-
-fn draw_list(
-    buffer: &mut Buffer,
-    area: Rect,
-    lines: &[Line],
-    offset: usize,
-    cursor: Option<usize>,
-    banded: bool,
-) {
-    let visible = usize::from(area.height);
-    let text = area.width.saturating_sub(LIST_CHROME);
-    for (i, line) in lines.iter().enumerate().skip(offset).take(visible) {
-        let y = area.y + (i - offset) as u16;
-        if cursor == Some(i) {
-            if banded {
-                let row = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
-                buffer.set_style(row, band());
-            }
-            let marker = Line::styled(MARKER, bold(P.accent));
-            buffer.set_line(area.x, y, &marker, MARKER_WIDTH);
-        }
-        buffer.set_line(area.x + MARKER_WIDTH, y, line, text);
-    }
-    scrollbar(buffer, area, offset, lines.len());
 }
 
 impl<C: Content> Board<C> {
@@ -1119,7 +1087,7 @@ impl<C: Content> Board<C> {
             &names,
             self.category_offset,
             chosen,
-            true,
+            Some(band()),
         );
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
@@ -1144,7 +1112,7 @@ impl<C: Content> Board<C> {
         }
         *offset = (*offset).min(total.saturating_sub(visible));
         let marked = marked.filter(|_| on_rows);
-        draw_list(buffer, right, &lines, *offset, marked, banded);
+        draw_list(buffer, right, &lines, *offset, marked, banded.then(band));
         let rule = Line::styled("─".repeat(usize::from(window.width)), fg(P.border));
         buffer.set_line(window.x, window.y + lists, &rule, window.width);
         let text = usize::from(window.width.saturating_sub(2)).max(1);

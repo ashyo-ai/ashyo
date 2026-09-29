@@ -12,7 +12,7 @@ use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{truncate, width, wrap_words};
-use super::scroll::{follow_row, scrollbar};
+use super::scroll::{MARKER, draw_list, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
 use super::{keyshelp, status};
@@ -194,7 +194,7 @@ impl App {
                     .map(|(i, action)| {
                         if i == *cursor {
                             Line::from(vec![
-                                Span::styled("❯ ", bold(P.accent)),
+                                Span::styled(MARKER, bold(P.accent)),
                                 Span::raw(action.label()),
                             ])
                         } else {
@@ -554,7 +554,6 @@ impl App {
         };
         let (w, _) = self.size;
         let top = self.layout.dock_top();
-        let visible = usize::from(self.layout.dock);
         let text = usize::from(w.saturating_sub(4));
         let gap = 2;
         let buffer = frame.buffer_mut();
@@ -572,37 +571,37 @@ impl App {
         let names = dock.rows.iter().map(|row| width(&row.label));
         let name_width = (names.max().unwrap_or(0)).min(text.saturating_sub(tail_column).max(1));
         let description_width = text.saturating_sub(name_width + gap + tail_column);
-        for (i, row) in dock.rows.iter().enumerate().skip(dock.offset).take(visible) {
-            let y = top + (i - dock.offset) as u16;
-            let chosen = i == dock.cursor;
-            let name = truncate(&row.label, name_width);
-            let pad = " ".repeat(name_width.saturating_sub(width(&name)));
-            let mut spans = vec![Span::raw(format!("{name}{pad}"))];
-            if !row.description.is_empty() && description_width >= 12 {
-                let description = truncate(&row.description, description_width);
-                let style = if chosen { Style::new() } else { fg(P.muted) };
-                spans.push(Span::raw(" ".repeat(gap)));
-                spans.push(Span::styled(description, style));
-            }
-            if tail_column > 0 {
-                let taken: usize = spans.iter().map(|span| width(&span.content)).sum();
-                let tail = format!("{:>tail_width$}", row.tail);
-                spans.push(Span::raw(
-                    " ".repeat((text - tail_width).saturating_sub(taken)),
-                ));
-                spans.push(Span::styled(tail, fg(P.muted)));
-            }
-            if chosen {
-                buffer.set_style(Rect::new(0, y, w - 1, 1), band());
-                put(buffer, 0, y, &Line::styled("❯ ", bold(P.accent)), 2);
-            }
-            put(buffer, 2, y, &Line::from(spans), text as u16);
-        }
-        scrollbar(
+        let lines: Vec<Line> = (dock.rows.iter().enumerate())
+            .map(|(i, row)| {
+                let chosen = i == dock.cursor;
+                let name = truncate(&row.label, name_width);
+                let pad = " ".repeat(name_width.saturating_sub(width(&name)));
+                let mut spans = vec![Span::raw(format!("{name}{pad}"))];
+                if !row.description.is_empty() && description_width >= 12 {
+                    let description = truncate(&row.description, description_width);
+                    let style = if chosen { Style::new() } else { fg(P.muted) };
+                    spans.push(Span::raw(" ".repeat(gap)));
+                    spans.push(Span::styled(description, style));
+                }
+                if tail_column > 0 {
+                    let taken: usize = spans.iter().map(|span| width(&span.content)).sum();
+                    let tail = format!("{:>tail_width$}", row.tail);
+                    spans.push(Span::raw(
+                        " ".repeat((text - tail_width).saturating_sub(taken)),
+                    ));
+                    spans.push(Span::styled(tail, fg(P.muted)));
+                }
+                Line::from(spans)
+            })
+            .collect();
+        let area = Rect::new(0, top, w, self.layout.dock);
+        draw_list(
             buffer,
-            Rect::new(0, top, w, self.layout.dock),
+            area,
+            &lines,
             dock.offset,
-            dock.rows.len(),
+            Some(dock.cursor),
+            Some(band()),
         );
     }
 

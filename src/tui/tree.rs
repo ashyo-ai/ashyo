@@ -10,13 +10,9 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{char_width, fitting, width, wrap_words};
-use super::scroll::{drag_row, follow_row, moved, scrollbar};
-use super::theme::{P, bold, fg};
-
-/// The chevron before the chosen row, and the columns it takes on every row.
-const MARKER: &str = "❯ ";
-const MARKER_WIDTH: u16 = 2;
+use super::format::{char_width, fitting, width};
+use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_list, follow_row, moved};
+use super::theme::{P, fg};
 
 /// The node the root row stands for: the chat itself, whose children are the turns hanging from
 /// no turn. Turn `i` of the view is node `i + 1`.
@@ -524,7 +520,6 @@ impl Tree {
         let visible = usize::from(window.height);
         let columns = usize::from(window.width.saturating_sub(2));
         let text = columns.saturating_sub(usize::from(MARKER_WIDTH));
-        let x = window.x + MARKER_WIDTH;
         let rows = self.rows();
         if rows.is_empty() {
             let why = if self.search.is_empty() {
@@ -532,27 +527,27 @@ impl Tree {
             } else {
                 format!("(nothing here says \"{}\" — esc clears it)", self.search)
             };
-            for (i, line) in wrap_words(&why, text).iter().take(visible).enumerate() {
-                let line = Line::styled(line.clone(), fg(P.muted));
-                buffer.set_line(x, window.y + i as u16, &line, text as u16);
-            }
+            draw_empty(buffer, window, &why);
             return;
         }
         self.cursor = self.cursor.min(rows.len() - 1);
         self.offset = follow_row(self.offset, self.cursor, visible, rows.len());
-        for (i, row) in rows.iter().enumerate().skip(self.offset).take(visible) {
-            let y = window.y + (i - self.offset) as u16;
-            if i == self.cursor {
-                let band = Rect::new(window.x, y, window.width - 1, 1);
-                buffer.set_style(band, Style::new().bg(P.selected_bg));
-                let marker = Line::styled(MARKER, bold(P.accent));
-                buffer.set_line(window.x, y, &marker, MARKER_WIDTH);
-            }
-            let mut spans = vec![Span::styled(prefix(row), fg(P.muted))];
-            spans.extend(self.row_line(row));
-            buffer.set_line(x, y, &cut(spans, text), text as u16);
-        }
-        scrollbar(buffer, window, self.offset, rows.len());
+        let lines: Vec<Line> = (rows.iter())
+            .map(|row| {
+                let mut spans = vec![Span::styled(prefix(row), fg(P.muted))];
+                spans.extend(self.row_line(row));
+                cut(spans, text)
+            })
+            .collect();
+        let band = Style::new().bg(P.selected_bg);
+        draw_list(
+            buffer,
+            window,
+            &lines,
+            self.offset,
+            Some(self.cursor),
+            Some(band),
+        );
     }
 }
 
