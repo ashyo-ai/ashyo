@@ -37,5 +37,6 @@ codegen-units = 1
 opt-level = "z"
 strip = true
 
+# Dependencies optimized under test: `tokenizers` parses 127 MB of shipped vocabularies, unbearable at opt-level 0.
 [profile.dev.package."*"]
 opt-level = 3
