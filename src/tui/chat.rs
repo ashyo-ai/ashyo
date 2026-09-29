@@ -894,7 +894,7 @@ impl Chat {
         let mut renders = self.renders.borrow_mut();
         let rendering =
             (renders.entry(said.which)).or_insert_with(|| Rendering::new(flags, said.base));
-        rendering.update(said.text, flags, said.streaming);
+        rendering.update(said.text, said.base, flags, said.streaming);
         rows.lines(said.text, &rendering.lines(), indent, width);
     }
 

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
-use ashyo::config::{Kind, ProviderKey};
+use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::ModelProvider;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::view::{ContextUsage, Control, TurnView};
@@ -42,7 +42,7 @@ use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
 use super::settings::{CATEGORIES, Category, Settings};
 use super::terminal;
-use super::theme::P;
+use super::theme::{P, palette};
 use super::tree::Tree;
 
 fn config() -> Value {
@@ -57,6 +57,11 @@ fn config() -> Value {
 
 /// A runtime on a fresh data directory named `name`.
 fn runtime(name: &str) -> Arc<Runtime> {
+    runtime_with(name, config())
+}
+
+/// A runtime on a fresh data directory named `name`, its config file holding `config`.
+fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("target")
         .join("tmp")
@@ -69,15 +74,20 @@ fn runtime(name: &str) -> Arc<Runtime> {
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     };
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, config().to_string()).unwrap();
+    fs::write(&paths.config_file, config.to_string()).unwrap();
     Arc::new(Runtime::prepare(paths).unwrap())
 }
 
 /// An application on a fresh runtime as it starts, on the chat picker, and the sender of its
 /// stream events, its clock stopped at the time [`advance`] moves, and no clipboard tool.
 fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
+    launch_on(runtime(name))
+}
+
+/// [`launch`] on `runtime`.
+fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
-    let mut app = App::new(runtime(name), receiver);
+    let mut app = App::new(runtime, receiver);
     let now = Rc::new(Cell::new(Instant::now()));
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
@@ -696,7 +706,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
     let buffer = draw(&mut app, 200, 120);
-    assert_eq!(fg_at(&buffer, 0, 0), Color::Reset);
+    assert_eq!(fg_at(&buffer, 0, 0), P.text);
     command(&mut app, "/keys");
     let buffer = draw(&mut app, 200, 200);
     let (_, title, window) = box_areas(buffer.area);
@@ -2061,11 +2071,7 @@ fn slash_searches_the_transcript_and_n_and_shift_n_step_through_its_matches() {
     assert_eq!(buffer[(4, y)].bg, P.selected_bg);
     assert_eq!(buffer[(4, y)].fg, P.accent, "the match the search is on");
     assert!(buffer[(4, y)].modifier.contains(Modifier::BOLD));
-    assert_eq!(
-        buffer[(13, y)].bg,
-        Color::Reset,
-        "only the run that matches"
-    );
+    assert_eq!(buffer[(13, y)].bg, P.base, "only the run that matches");
     let next = found
         .iter()
         .find(|&&at| at > found[0] && at - app.transcript.offset < 20);
@@ -5463,13 +5469,13 @@ fn the_tree_draws_its_rows_folds_and_depth_over_a_forked_chat() {
     let (x, y) = (window.x, window.y);
     assert_eq!(fg_at(&buffer, x + 2, y + 1), P.user, "the glyph");
     assert_eq!(fg_at(&buffer, x + 4, y + 1), P.user, "the role");
-    assert_eq!(fg_at(&buffer, x + 9, y + 1), Color::Reset, "the content");
+    assert_eq!(fg_at(&buffer, x + 9, y + 1), P.text, "the content");
     assert_eq!(fg_at(&buffer, x + 2, y + 2), P.muted, "the prefix");
     assert_eq!(fg_at(&buffer, x + 8, y + 3), P.assistant);
     assert_eq!(fg_at(&buffer, x + 2, y), P.muted, "the root");
     assert_eq!(fg_at(&buffer, x, y + 5), P.accent, "the marker");
     assert_eq!(buffer[(x + 30, y + 5)].bg, P.selected_bg, "the band");
-    assert_eq!(buffer[(x + 30, y + 4)].bg, Color::Reset);
+    assert_eq!(buffer[(x + 30, y + 4)].bg, P.base);
 
     press(&mut app, &[KeyCode::Right]);
     let (_, rows) = tree_box(&mut app);
@@ -6809,4 +6815,237 @@ fn an_appearance_change_redraws_the_cards() {
     );
     assert_hides(&mut app, "#1 ");
     assert_shows(&mut app, "  Token rate: 10.0 t/s");
+}
+
+// Color schemes.
+
+/// Each scheme, with its base and text and its highlight 35% into its base.
+const SCHEMES: [(ColorScheme, Color, Color, Color); 8] = {
+    const DARK: Color = Color::Rgb(0x0c, 0x0e, 0x12);
+    const LIGHT: Color = Color::Rgb(0xd6, 0xdb, 0xe3);
+    [
+        (
+            ColorScheme::BlueGraphite,
+            DARK,
+            LIGHT,
+            Color::Rgb(0x2a, 0x46, 0x5f),
+        ),
+        (
+            ColorScheme::BlueMist,
+            LIGHT,
+            DARK,
+            Color::Rgb(0xad, 0xcc, 0xe7),
+        ),
+        (
+            ColorScheme::RoseGraphite,
+            DARK,
+            LIGHT,
+            Color::Rgb(0x54, 0x2f, 0x46),
+        ),
+        (
+            ColorScheme::RoseMist,
+            LIGHT,
+            DARK,
+            Color::Rgb(0xd7, 0xb4, 0xce),
+        ),
+        (
+            ColorScheme::VioletGraphite,
+            DARK,
+            LIGHT,
+            Color::Rgb(0x37, 0x2f, 0x58),
+        ),
+        (
+            ColorScheme::VioletMist,
+            LIGHT,
+            DARK,
+            Color::Rgb(0xba, 0xb4, 0xe0),
+        ),
+        (
+            ColorScheme::Graphite,
+            DARK,
+            LIGHT,
+            Color::Rgb(0x2a, 0x2c, 0x2f),
+        ),
+        (ColorScheme::Mist, LIGHT, DARK, Color::Rgb(0xad, 0xb1, 0xb7)),
+    ]
+};
+
+/// The cell at the top left of `app`'s window, where nothing is drawn with no chat shown: the
+/// base.
+fn base_of(buffer: &Buffer) -> Color {
+    buffer[(0, 0)].bg
+}
+
+#[test]
+fn each_scheme_paints_its_base_its_text_and_its_selection_band() {
+    let (mut app, _events) = start("scheme-each");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "The quick brown fox");
+    app.perform(Action::OpenChat(id));
+    for (scheme, base, text, selection) in SCHEMES {
+        app.ui.color_scheme = scheme;
+        app.selection = Default::default();
+        let buffer = draw(&mut app, 40, 20);
+        let y = (0..20)
+            .find(|&y| row(&buffer, y).contains("The quick"))
+            .unwrap();
+        assert!(
+            buffer.content.iter().all(|cell| cell.bg == base
+                || cell.bg == palette(scheme).selected_bg
+                || cell.bg == selection),
+            "{scheme:?}: every cell on the base but the bands"
+        );
+        assert_eq!(buffer[(0, y)].bg, base, "{scheme:?}");
+        assert_eq!(buffer[(4, y)].fg, text, "{scheme:?}: the message's text");
+        assert_eq!(buffer[(4, y)].bg, base, "{scheme:?}");
+        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 4, y);
+        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 12, y);
+        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 12, y);
+        assert!(app.selection.on);
+        let buffer = draw(&mut app, 40, 20);
+        assert_eq!(buffer[(8, y)].bg, selection, "{scheme:?}: the band");
+        assert_eq!(buffer[(8, y)].fg, text, "{scheme:?}");
+        assert_eq!(buffer[(20, y)].bg, base, "{scheme:?}: past the band");
+    }
+}
+
+#[test]
+fn each_role_under_blue_graphite_follows_its_rule() {
+    let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let p = palette(ColorScheme::BlueGraphite);
+    assert_eq!(p.base, rgb(0x0c0e12), "the base");
+    assert_eq!(p.text, rgb(0xd6dbe3), "the text");
+    assert_eq!(p.muted, rgb(0x676a70), "the text 45% into the base");
+    assert_eq!(p.dim, rgb(0x9599a0), "the text 68% into the base");
+    assert_eq!(p.accent, rgb(0x61afef), "the highlight");
+    assert_eq!(p.border, rgb(0x3e4349), "the undertone");
+    assert_eq!(
+        p.border_accent,
+        rgb(0x41729b),
+        "the highlight 62% into the base"
+    );
+    assert_eq!(p.success, rgb(0x98c379), "the success");
+    assert_eq!(p.error, rgb(0xe06c75), "the error");
+    assert_eq!(
+        p.selected_bg,
+        rgb(0x23262b),
+        "the undertone 45% into the base"
+    );
+    assert_eq!(
+        p.selection,
+        rgb(0x2a465f),
+        "the highlight 35% into the base"
+    );
+    assert_eq!(p.user, rgb(0x61afef), "the highlight");
+    assert_eq!(p.assistant, rgb(0x98c379), "the success");
+    assert_eq!(p.warning, rgb(0xe5c07b), "the warning");
+}
+
+#[test]
+fn the_scheme_previewed_and_the_scheme_chosen_repaint_the_next_frame() {
+    let (mut app, _events) = start("scheme-preview");
+    reply_chat(&mut app, "A [link](https://example.com).");
+    let link = |app: &App| style_of(app, "link").fg;
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(base_of(&buffer), palette(ColorScheme::BlueGraphite).base);
+    assert_eq!(link(&app), Some(Color::Rgb(0x61, 0xaf, 0xef)));
+    command(&mut app, "/settings");
+    press(&mut app, &[KeyCode::Right, KeyCode::Enter, KeyCode::Down]);
+    assert_eq!(
+        settings(&mut app).previewed_scheme(),
+        Some(ColorScheme::BlueMist)
+    );
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(base_of(&buffer), palette(ColorScheme::BlueMist).base);
+    let (border, title, _) = box_areas(buffer.area);
+    assert_eq!(
+        buffer[(border.x, border.y)].fg,
+        palette(ColorScheme::BlueMist).border_accent,
+        "the box too"
+    );
+    assert_eq!(
+        buffer[(title.x, title.y)].bg,
+        palette(ColorScheme::BlueMist).base
+    );
+    assert_eq!(
+        buffer[(title.x, title.y)].fg,
+        palette(ColorScheme::BlueMist).text
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(base_of(&buffer), palette(ColorScheme::RoseMist).base);
+    assert_eq!(
+        link(&app),
+        Some(Color::Rgb(0xda, 0x6b, 0xa6)),
+        "the transcript is rendered again in it"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(
+        base_of(&buffer),
+        palette(ColorScheme::BlueGraphite).base,
+        "esc puts the scheme back"
+    );
+    assert_eq!(link(&app), Some(Color::Rgb(0x61, 0xaf, 0xef)));
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Violet Graphite");
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(app.ui.color_scheme, ColorScheme::VioletGraphite);
+    assert_eq!(
+        buffer[(border.x, border.y)].fg,
+        palette(ColorScheme::VioletGraphite).border_accent,
+        "enter keeps it"
+    );
+    assert_eq!(link(&app), Some(Color::Rgb(0x86, 0x6b, 0xda)));
+    press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Esc]);
+    let buffer = draw(&mut app, 120, 30);
+    assert_eq!(
+        buffer[(border.x, border.y)].fg,
+        palette(ColorScheme::VioletGraphite).border_accent,
+        "esc puts back the scheme chosen"
+    );
+}
+
+#[test]
+fn the_scheme_at_start_follows_the_config() {
+    let mut config = config();
+    config["ui"] = json!({"color_scheme": "rose_mist"});
+    let (mut app, _events) = launch_on(runtime_with("scheme-start", config));
+    press(&mut app, &[KeyCode::Esc]);
+    let buffer = draw(&mut app, 80, 24);
+    let rose_mist = palette(ColorScheme::RoseMist);
+    assert_eq!(base_of(&buffer), Color::Rgb(0xd6, 0xdb, 0xe3));
+    let top = app.layout.composer_top();
+    assert_eq!(buffer[(0, top)].fg, rose_mist.border, "the composer's rule");
+    assert_eq!(rose_mist.border, Color::Rgb(0xab, 0xb2, 0xbf));
+    assert_eq!(
+        buffer[(0, top + 1)].fg,
+        Color::Rgb(0xda, 0x6b, 0xa6),
+        "the focused ❯ in the highlight"
+    );
+}
+
+#[test]
+fn a_highlighted_code_block_keeps_its_theme_s_colors_under_a_light_scheme() {
+    let (mut app, _events) = start("scheme-code");
+    reply_chat(&mut app, "```rust\nfn main() {}\n```");
+    draw(&mut app, 80, 24);
+    let dark = spans_of(&app, "fn main");
+    app.ui.color_scheme = ColorScheme::Mist;
+    let buffer = draw(&mut app, 80, 24);
+    let light = spans_of(&app, "fn main");
+    assert_eq!(light, dark, "the same colors under either scheme");
+    let theme = Color::Rgb(0x2b, 0x30, 0x3b);
+    assert!(light.iter().all(|(_, style)| style.bg == Some(theme)));
+    let y = (0..24)
+        .find(|&y| row(&buffer, y).contains("fn main"))
+        .unwrap();
+    let x = (0..80).find(|&x| buffer[(x, y)].symbol() == "f").unwrap();
+    assert_eq!(buffer[(x, y)].bg, theme);
+    assert_ne!(buffer[(x, y)].fg, palette(ColorScheme::Mist).text);
+    assert_eq!(
+        buffer[(0, y)].bg,
+        palette(ColorScheme::Mist).base,
+        "the gutter"
+    );
 }

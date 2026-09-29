@@ -513,8 +513,8 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// The color scheme the Theme colors list highlights while it is up, which the screen is to
-    /// be drawn in until the list closes: the hook [Color schemes] fills, painting nothing yet.
+    /// The color scheme the Theme colors list highlights while it is up, which the frame is
+    /// drawn in until the list closes.
     pub fn previewed_scheme(&self) -> Option<ColorScheme> {
         let Mode::List(list) = &self.mode else {
             return None;

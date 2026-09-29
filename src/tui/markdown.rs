@@ -2,7 +2,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use ashyo::config::Ui;
+use ashyo::config::{ColorScheme, Ui};
 use mdstream::adapters::pulldown::{PulldownAdapter, PulldownAdapterOptions};
 use mdstream::{BlockId, FootnotesMode, MdStream, Options, ReferenceDefinitionsMode, Update};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options as PulldownOptions, Tag, TagEnd};
@@ -14,7 +14,7 @@ use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 use super::format;
-use super::theme::{P, fg};
+use super::theme::{self, P, fg};
 
 pub const CODE_THEME: &str = "base16-ocean.dark";
 
@@ -32,7 +32,7 @@ thread_local! {
     pub static RENDERED_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// The three appearance preferences a rendering follows.
+/// The four appearance preferences a rendering follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Flags {
     /// `render_markdown`.
@@ -41,6 +41,8 @@ pub struct Flags {
     pub dialogue: bool,
     /// `highlight_code_syntax`.
     pub code: bool,
+    /// The scheme the rendering's colors are drawn in: `color_scheme`, or the one previewed.
+    pub scheme: ColorScheme,
 }
 
 impl Flags {
@@ -49,6 +51,7 @@ impl Flags {
             markdown: ui.render_markdown,
             dialogue: ui.highlight_dialogue,
             code: ui.highlight_code_syntax,
+            scheme: theme::shown(),
         }
     }
 }
@@ -292,13 +295,14 @@ impl Rendering {
         }
     }
 
-    /// Bring the rendering to `text` under `flags`: what `text` adds to the text rendered fed to
-    /// the stream while it is `streaming`, and the stream finished once it is not; anything else,
-    /// a text that is not the rendered one grown or other flags, rendered afresh.
-    pub fn update(&mut self, text: &str, flags: Flags, streaming: bool) {
+    /// Bring the rendering to `text` drawn in `base` under `flags`: what `text` adds to the text
+    /// rendered fed to the stream while it is `streaming`, and the stream finished once it is
+    /// not; anything else, a text that is not the rendered one grown, another base, or other
+    /// flags, rendered afresh.
+    pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) {
         let grown = text.starts_with(self.text.as_str()) && !(self.finished && text != self.text);
-        if flags != self.flags || !grown {
-            *self = Rendering::new(flags, self.base);
+        if flags != self.flags || base != self.base || !grown {
+            *self = Rendering::new(flags, base);
         }
         let rest = &text[self.text.len()..];
         match &mut self.body {

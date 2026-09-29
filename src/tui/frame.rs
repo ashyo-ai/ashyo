@@ -1,4 +1,5 @@
 
+use ashyo::config::ColorScheme;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
@@ -12,7 +13,7 @@ use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, NO_MODELS};
 use super::format::{truncate, width, wrap_words};
 use super::scroll::{follow_row, scrollbar};
-use super::theme::{P, band, bold, fg};
+use super::theme::{self, P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
 use super::{keyshelp, status};
 
@@ -150,6 +151,16 @@ fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
 }
 
 impl App {
+    /// The scheme the screen is drawn in: the one the color scheme list highlights while it is
+    /// up, else the preferences'.
+    pub fn scheme(&self) -> ColorScheme {
+        let previewed = match self.boxes.last() {
+            Some(Surface::Settings(settings)) => settings.previewed_scheme(),
+            _ => None,
+        };
+        previewed.unwrap_or(self.ui.color_scheme)
+    }
+
     /// Whether the terminal is too small to draw the frame on, and input is held.
     pub fn too_small(&self) -> bool {
         self.size.0 < MIN_WIDTH || self.size.1 < MIN_HEIGHT
@@ -243,9 +254,12 @@ impl App {
         }
     }
 
-    /// Draw the frame on `frame`, laid out for its size.
+    /// Draw the frame on `frame`, laid out for its size, in the scheme shown, every cell
+    /// painted in its base first.
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
+        theme::show(self.scheme());
+        frame.buffer_mut().set_style(area, theme::screen());
         if (area.width, area.height) != self.size {
             self.size = (area.width, area.height);
             self.selection = Default::default();
@@ -603,15 +617,14 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        frame.render_widget(
-            Clear,
-            Rect {
-                x: border.x.saturating_sub(1),
-                width: border.width + 2,
-                ..border
-            }
-            .intersection(screen),
-        );
+        let cleared = Rect {
+            x: border.x.saturating_sub(1),
+            width: border.width + 2,
+            ..border
+        }
+        .intersection(screen);
+        frame.render_widget(Clear, cleared);
+        frame.buffer_mut().set_style(cleared, theme::screen());
         frame.render_widget(
             Block::bordered()
                 .border_set(border::ROUNDED)
