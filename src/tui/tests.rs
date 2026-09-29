@@ -525,6 +525,13 @@ fn box_title(app: &mut App) -> String {
     picker_box(app).0
 }
 
+/// The description rows' first line, as the box draws it at 120 by 30.
+fn description_row(app: &mut App) -> String {
+    let (_, rows) = picker_box(app);
+    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
+    rows[rule + 1].clone()
+}
+
 /// Register a turn holding what `message` makes in the chat `id` behind the application's back,
 /// returning the turn as the runtime shows it.
 fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
@@ -2819,9 +2826,8 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
         theme.starts_with("    Theme colors ") && theme.ends_with(" Blue Graphite"),
         "the name at the left and the value at the right, no chevron off focus: {theme:?}"
     );
-    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
     assert_eq!(
-        rows[rule + 1],
+        description_row(&mut app),
         " Choose the color scheme.",
         "the row's description"
     );
@@ -2850,8 +2856,11 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     assert_eq!(title, "settings — enter: change, tab: actions, esc: close");
     assert!(rows[1].starts_with("  Connection    │"), "the chevron went");
     assert!(rows[2].contains("│❯   Preset"), "{:?}", rows[2]);
-    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
-    assert_eq!(rows[rule + 1], "", "a row with no note describes nothing");
+    assert_eq!(
+        description_row(&mut app),
+        "",
+        "a row with no note describes nothing"
+    );
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(settings(&mut app).current().unwrap().label, "Provider");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
@@ -2938,13 +2947,8 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     assert_eq!(value_of(&mut app, "Protocol", 0).0, "Text Completions");
     assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false));
     select_row(&mut app, "Port", 0);
-    let rule = picker_box(&mut app)
-        .1
-        .iter()
-        .position(|row| row.starts_with("────"))
-        .unwrap();
     assert_eq!(
-        picker_box(&mut app).1[rule + 1],
+        description_row(&mut app),
         " min 1 · max 65535 · step 1",
         "the note under the lists"
     );
@@ -3037,13 +3041,8 @@ fn settings_set_reset_and_save_values_through_the_patch() {
     );
     press(&mut app, &[KeyCode::Tab]);
     assert!(box_title(&mut app).contains("Unsaved changes: Save then switch"));
-    let rule = picker_box(&mut app)
-        .1
-        .iter()
-        .position(|row| row.starts_with("────"))
-        .unwrap();
     assert_eq!(
-        picker_box(&mut app).1[rule + 1],
+        description_row(&mut app),
         " Switching to None will discard the current changes unless you save them first."
     );
     press(&mut app, &[KeyCode::Enter]);
@@ -3890,11 +3889,6 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
         set_field(app, "System prompt", 0, text);
         select_row(app, "Preset", 0);
     };
-    let description = |app: &mut App| {
-        let rows = picker_box(app).1;
-        let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
-        rows[rule + 1].clone()
-    };
     let selected = value_of(&mut app, "Preset", 0).0;
     edit(&mut app, "Changed.");
     press(&mut app, &[KeyCode::Enter]);
@@ -3907,7 +3901,7 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
     choose(&mut app, "Terse");
     assert!(box_title(&mut app).contains("Unsaved changes: Discard and switch"));
     assert_eq!(
-        description(&mut app),
+        description_row(&mut app),
         " Switching to Terse will discard the current changes unless you save them first."
     );
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
@@ -3962,7 +3956,7 @@ fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
     set_field(&mut app, "Temperature", 0, "0.3");
     pick(&mut app, "Preset", 0, "Cold");
     assert_eq!(
-        description(&mut app),
+        description_row(&mut app),
         " Switching to Cold will discard the current changes. No selected item to save into.",
         "nothing selected to save into"
     );
@@ -4249,13 +4243,6 @@ fn item(app: &App, kind: Kind, name: &str) -> Map<String, Value> {
         .config()
         .current_fields(kind, Some(name))
         .unwrap()
-}
-
-/// The description rows' first line, as the box draws it at 120 by 30.
-fn description_row(app: &mut App) -> String {
-    let (_, rows) = picker_box(app);
-    let rule = rows.iter().position(|row| row.starts_with("────")).unwrap();
-    rows[rule + 1].clone()
 }
 
 #[test]
