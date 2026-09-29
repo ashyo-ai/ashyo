@@ -546,6 +546,16 @@ fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnVi
     })
 }
 
+/// The `StreamEvent` variant `$variant` carrying `turn` for the chat `chat_id`.
+macro_rules! turn_event {
+    ($variant:ident, $chat_id:expr, $turn:expr) => {
+        StreamEvent::$variant {
+            chat_id: $chat_id.to_owned(),
+            turn: $turn,
+        }
+    };
+}
+
 /// A delta of `content` into the turn `turn_id` of the chat `chat_id`.
 fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
     StreamEvent::Delta {
@@ -1774,17 +1784,7 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
     assert_eq!(fg_at(&buffer, 0, layout.transcript + 1), P.accent);
     assert_eq!(fg_at(&buffer, 2, layout.transcript + 1), P.muted);
     for content in ["Once upon", " a time"] {
-        events
-            .send(StreamEvent::Delta {
-                chat_id: chat_id.clone(),
-                turn_id: "t".to_owned(),
-                content: content.to_owned(),
-                reasoning: String::new(),
-                content_duration: 0.5,
-                reasoning_duration: 0.0,
-                reply_received_time: None,
-            })
-            .unwrap();
+        events.send(delta(&chat_id, "t", content)).unwrap();
     }
     app.drain_events();
     assert_shows(&mut app, "#1 Assistant");
@@ -1803,10 +1803,7 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
     assert_hides(&mut app, "Once upon a time");
     assert_hides(&mut app, "Generating");
     set_live(&mut app, Generate::Send(String::new()));
-    app.handle_event(StreamEvent::Discarded {
-        chat_id: chat_id.clone(),
-        turn: None,
-    });
+    app.handle_event(turn_event!(Discarded, &chat_id, None));
     assert!(app.live().is_none());
     assert_shows(&mut app, "No messages yet.");
 }
@@ -1817,12 +1814,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send("Hi.".to_owned()));
     let sent = add_user_turn(&app, &id, "Hi.");
-    events
-        .send(StreamEvent::Append {
-            chat_id: id.clone(),
-            turn: sent.clone(),
-        })
-        .unwrap();
+    events.send(turn_event!(Append, &id, sent.clone())).unwrap();
     app.drain_events();
     assert_eq!(transcript(&app), ["Hi."]);
     add_user_turn(&app, &id, "Unseen.");
@@ -1831,10 +1823,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     let mut reply = add_model_turn(&app, &id, "", "");
     let mut start = reply.clone();
     start.index = 1;
-    app.handle_event(StreamEvent::Start {
-        chat_id: id.clone(),
-        turn: start,
-    });
+    app.handle_event(turn_event!(Start, &id, start));
     for content in ["Once upon", " a time."] {
         app.handle_event(delta(&id, &reply.id, content));
     }
@@ -1842,10 +1831,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
     reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
-    app.handle_event(StreamEvent::Finished {
-        chat_id: id.clone(),
-        turn: reply,
-    });
+    app.handle_event(turn_event!(Finished, &id, reply));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
     assert_eq!(app.chat.as_ref().unwrap().view.turns[1].index, 1);
@@ -1863,33 +1849,21 @@ fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
     preview.message.as_mut().unwrap().content = String::new();
     set_live(&mut app, Generate::Swipe(greetings.id.clone()));
     assert_shows(&mut app, "‹ 3/3 ›");
-    app.handle_event(StreamEvent::Start {
-        chat_id: id.clone(),
-        turn: preview.clone(),
-    });
+    app.handle_event(turn_event!(Start, &id, preview.clone()));
     app.handle_event(delta(&id, &greetings.id, "Howdy."));
     assert_shows(&mut app, "  Howdy.");
     assert_shows(&mut app, "‹ 3/3 ›");
     assert_eq!(transcript(&app), ["Hi."]);
-    app.handle_event(StreamEvent::Discarded {
-        chat_id: id.clone(),
-        turn: Some(greetings.clone()),
-    });
+    app.handle_event(turn_event!(Discarded, &id, Some(greetings.clone())));
     assert!(app.live().is_none());
     assert_shows(&mut app, "‹ 1/2 ›");
     assert_hides(&mut app, "Howdy.");
     set_live(&mut app, Generate::Swipe(greetings.id.clone()));
-    app.handle_event(StreamEvent::Start {
-        chat_id: id.clone(),
-        turn: preview.clone(),
-    });
+    app.handle_event(turn_event!(Start, &id, preview.clone()));
     app.handle_event(delta(&id, &greetings.id, "Howdy."));
     let mut kept = preview;
     kept.message.as_mut().unwrap().content = "Howdy.".to_owned();
-    app.handle_event(StreamEvent::Stopped {
-        chat_id: id.clone(),
-        turn: kept,
-    });
+    app.handle_event(turn_event!(Stopped, &id, kept));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Howdy."]);
     assert_shows(&mut app, "‹ 3/3 ›");
@@ -1905,10 +1879,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     set_live(&mut app, Generate::Continue(continued.id.clone()));
     let mut start = continued.clone();
     start.message.as_mut().unwrap().content = "It was late.".to_owned();
-    app.handle_event(StreamEvent::Start {
-        chat_id: id.clone(),
-        turn: start,
-    });
+    app.handle_event(turn_event!(Start, &id, start));
     for content in [" The dawn", " lingered."] {
         app.handle_event(delta(&id, &continued.id, content));
     }
@@ -2215,12 +2186,7 @@ fn a_running_generation_shows_the_activity_row_and_waiting_labels_until_it_speak
         assert_shows(&mut app, label);
     }
     let reply = add_model_turn(&app, &id, "", "");
-    events
-        .send(StreamEvent::Start {
-            chat_id: id.clone(),
-            turn: reply.clone(),
-        })
-        .unwrap();
+    events.send(turn_event!(Start, &id, reply.clone())).unwrap();
     events.send(delta(&id, &reply.id, "At last.")).unwrap();
     app.drain_events();
     assert_hides(&mut app, "Provider is taking");
@@ -5157,10 +5123,7 @@ fn switching_between_open_chats_keeps_each_with_its_state_and_its_generation() {
         "the activity row is the shown chat's"
     );
     let reply = add_model_turn(&app, &first, "", "");
-    app.handle_event(StreamEvent::Start {
-        chat_id: first.clone(),
-        turn: reply.clone(),
-    });
+    app.handle_event(turn_event!(Start, &first, reply.clone()));
     app.handle_event(delta(&first, &reply.id, "Once upon"));
     let (parked, _) = &app.parked[0];
     assert_eq!(
@@ -5198,10 +5161,7 @@ fn switching_between_open_chats_keeps_each_with_its_state_and_its_generation() {
     );
     let mut kept = reply;
     kept.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
-    app.handle_event(StreamEvent::Finished {
-        chat_id: first.clone(),
-        turn: kept,
-    });
+    app.handle_event(turn_event!(Finished, &first, kept));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app).last().unwrap(), "Once upon a time.");
 }
@@ -6282,10 +6242,7 @@ fn a_switch_from_the_tree_shows_the_path_it_leaves() {
     assert_eq!(leaf(&app).as_ref(), Some(&turns[6]));
     assert!(app.chat.as_ref().unwrap().live.as_ref().unwrap().switched);
     let stray = app.runtime.turn_view(&id, &turns[3]).unwrap();
-    app.handle_event(StreamEvent::Stopped {
-        chat_id: id.clone(),
-        turn: stray,
-    });
+    app.handle_event(turn_event!(Stopped, &id, stray));
     assert!(app.chat.as_ref().unwrap().live.is_none());
     assert_eq!(
         transcript(&app),
