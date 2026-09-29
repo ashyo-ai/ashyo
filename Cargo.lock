@@ -64,6 +64,7 @@ dependencies = [
  "serde",
  "serde_json",
  "syntect",
+ "thiserror",
  "tokenizers",
  "unicode-width",
  "ureq",

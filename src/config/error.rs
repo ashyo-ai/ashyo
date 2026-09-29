@@ -1,57 +1,50 @@
-use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
 use super::Kind;
 
 /// Validation variants carry dotted field paths, e.g. `config.connection_presets[0].port`.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
-    Io {
-        path: PathBuf,
-        source: io::Error,
-    },
-    Parse(serde_json::Error),
+    #[error("config file {}: {source}", .path.display())]
+    Io { path: PathBuf, source: io::Error },
+    #[error("config file is not valid JSON: {0}")]
+    Parse(#[source] serde_json::Error),
+    #[error("neither XDG_CONFIG_HOME nor HOME is set")]
     NoConfigDir,
     /// A present value has the wrong type or fails its field's validator.
-    InvalidValue {
-        path: String,
-    },
-    MissingKey {
-        path: String,
-    },
-    DuplicateName {
-        name: String,
-        path: String,
-    },
+    #[error("invalid value for config field at {path}")]
+    InvalidValue { path: String },
+    #[error("missing required config key at {path}")]
+    MissingKey { path: String },
+    #[error("duplicate config name {name:?} at {path}")]
+    DuplicateName { name: String, path: String },
     /// Also a connection-preset key outside its provider's field set.
-    UnknownKey {
-        path: String,
-    },
-    UnknownItem {
-        kind: Kind,
-        name: String,
-    },
+    #[error("unknown config key at {path}")]
+    UnknownKey { path: String },
+    #[error("No {kind} is named {name:?}.")]
+    UnknownItem { kind: Kind, name: String },
+    #[error("Name is required.")]
     NameRequired,
-    NameTaken {
-        name: String,
-    },
+    #[error("Name already exists.")]
+    NameTaken { name: String },
     /// A field that is set only by naming an item, never as a value.
-    NotOverridable {
-        key: String,
-    },
-    DeleteDefault {
-        kind: Kind,
-    },
+    #[error("Cannot override config key {key:?}.")]
+    NotOverridable { key: String },
+    #[error("Cannot delete the default {kind}.")]
+    DeleteDefault { kind: Kind },
     /// Every load seeds a built-in missing by name, so renaming one would resurrect it.
-    RenameBuiltin {
-        kind: Kind,
-        name: String,
-    },
+    #[error("Cannot rename the built-in {kind} {name:?}.")]
+    RenameBuiltin { kind: Kind, name: String },
+    #[error("The PNG has no embedded character card.")]
     PngWithoutCard,
+    #[error("The PNG character card data could not be decoded.")]
     PngCardUndecodable,
+    #[error("Not a character card: expected JSON or a PNG card.")]
     NotCardData,
+    #[error("Not a character card: expected a JSON object.")]
     CardNotObject,
+    #[error("The character card has no name.")]
     CardWithoutName,
 }
 
@@ -80,49 +73,6 @@ impl Error {
             | Error::NotCardData
             | Error::CardNotObject
             | Error::CardWithoutName => None,
-        }
-    }
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Io { path, source } => write!(f, "config file {}: {source}", path.display()),
-            Error::Parse(source) => write!(f, "config file is not valid JSON: {source}"),
-            Error::NoConfigDir => write!(f, "neither XDG_CONFIG_HOME nor HOME is set"),
-            Error::InvalidValue { path } => write!(f, "invalid value for config field at {path}"),
-            Error::MissingKey { path } => write!(f, "missing required config key at {path}"),
-            Error::DuplicateName { name, path } => {
-                write!(f, "duplicate config name {name:?} at {path}")
-            }
-            Error::UnknownKey { path } => write!(f, "unknown config key at {path}"),
-            Error::UnknownItem { kind, name } => write!(f, "No {kind} is named {name:?}."),
-            Error::NameRequired => write!(f, "Name is required."),
-            Error::NameTaken { .. } => write!(f, "Name already exists."),
-            Error::NotOverridable { key } => write!(f, "Cannot override config key {key:?}."),
-            Error::DeleteDefault { kind } => write!(f, "Cannot delete the default {kind}."),
-            Error::RenameBuiltin { kind, name } => {
-                write!(f, "Cannot rename the built-in {kind} {name:?}.")
-            }
-            Error::PngWithoutCard => write!(f, "The PNG has no embedded character card."),
-            Error::PngCardUndecodable => {
-                write!(f, "The PNG character card data could not be decoded.")
-            }
-            Error::NotCardData => {
-                write!(f, "Not a character card: expected JSON or a PNG card.")
-            }
-            Error::CardNotObject => write!(f, "Not a character card: expected a JSON object."),
-            Error::CardWithoutName => write!(f, "The character card has no name."),
-        }
-    }
-}
-
-impl std::error::Error for Error {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Error::Io { source, .. } => Some(source),
-            Error::Parse(source) => Some(source),
-            _ => None,
         }
     }
 }
