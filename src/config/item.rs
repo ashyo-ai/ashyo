@@ -139,6 +139,11 @@ fn position<T: Item>(items: &[T], name: &str) -> Option<usize> {
     items.iter().position(|item| item.name() == name)
 }
 
+/// The index of the item of `kind` named `name`, which must exist.
+fn index_of<T: Item>(items: &[T], kind: Kind, name: &str) -> Result<usize> {
+    position(items, name).ok_or_else(|| Error::unknown_item(kind, name))
+}
+
 /// Every field of the item named `name`, or else of the kind's default: the shipped item named
 /// `default`, or the schema defaults when there is none.
 fn current_fields<T: Item>(
@@ -152,10 +157,7 @@ fn current_fields<T: Item>(
         return Ok(fields);
     }
     match default {
-        Some(default) => found(default).ok_or_else(|| Error::UnknownItem {
-            kind,
-            name: default.to_owned(),
-        }),
+        Some(default) => found(default).ok_or_else(|| Error::unknown_item(kind, default)),
         None => Ok(default_fields::<T>()),
     }
 }
@@ -237,10 +239,7 @@ fn create<T: Item>(
 }
 
 fn rename<T: Item>(items: &mut [T], kind: Kind, name: &str, new_name: &str) -> Result<String> {
-    let index = position(items, name).ok_or_else(|| Error::UnknownItem {
-        kind,
-        name: name.to_owned(),
-    })?;
+    let index = index_of(items, kind, name)?;
     let new_name = validate_name(items, new_name, Some(index))?;
     if new_name != name && kind.is_builtin(name) {
         return Err(Error::RenameBuiltin {
@@ -260,10 +259,7 @@ fn update<T: Item>(
     values: &Map<String, Value>,
     path: &str,
 ) -> Result<()> {
-    let index = position(items, name).ok_or_else(|| Error::UnknownItem {
-        kind,
-        name: name.to_owned(),
-    })?;
+    let index = index_of(items, kind, name)?;
     let path = format!("{path}[{index}]");
     let values = decode_values(items, values, &path)?;
     let mut fields = fields(&items[index]);
@@ -276,10 +272,7 @@ fn delete<T: Item>(items: &mut Vec<T>, kind: Kind, name: &str) -> Result<()> {
     if kind.default_name() == Some(name) {
         return Err(Error::DeleteDefault { kind });
     }
-    let index = position(items, name).ok_or_else(|| Error::UnknownItem {
-        kind,
-        name: name.to_owned(),
-    })?;
+    let index = index_of(items, kind, name)?;
     items.remove(index);
     Ok(())
 }
@@ -288,6 +281,14 @@ impl Config {
     /// Whether an item of `kind` is named `name`.
     pub fn item_exists(&self, kind: Kind, name: &str) -> bool {
         with_items!(self, kind, &items => position(items, name).is_some())
+    }
+
+    /// Refuse `name` unless an item of `kind` is so named; no name is always accepted.
+    pub fn check_item(&self, kind: Kind, name: Option<&str>) -> Result<()> {
+        match name {
+            Some(name) if !self.item_exists(kind, name) => Err(Error::unknown_item(kind, name)),
+            _ => Ok(()),
+        }
     }
 
     /// The names of the items of `kind`, in the order the config keeps them: by name.

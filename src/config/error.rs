@@ -47,6 +47,14 @@ pub enum Error {
 }
 
 impl Error {
+    /// No item of `kind` is named `name`.
+    pub(crate) fn unknown_item(kind: Kind, name: &str) -> Error {
+        Error::UnknownItem {
+            kind,
+            name: name.to_owned(),
+        }
+    }
+
     /// The field path the error names, if it is a validation error.
     pub fn path(&self) -> Option<&str> {
         match self {

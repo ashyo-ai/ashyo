@@ -381,15 +381,7 @@ pub(crate) fn library_item(
     provider: Option<Option<ProviderKey>>,
     protocol: Option<Protocol>,
 ) -> Result<LibraryItem> {
-    if let Some(name) = name
-        && !config.item_exists(kind, name)
-    {
-        return Err(crate::config::Error::UnknownItem {
-            kind,
-            name: name.to_owned(),
-        }
-        .into());
-    }
+    config.check_item(kind, name)?;
     let fields = config.current_fields(kind, name)?;
     let item_name = fields
         .get("name")

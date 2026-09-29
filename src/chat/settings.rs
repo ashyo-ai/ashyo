@@ -153,13 +153,7 @@ fn current<'a, T: Item>(
     selection
         .and_then(find)
         .or_else(|| find(default))
-        .ok_or_else(|| {
-            crate::config::Error::UnknownItem {
-                kind,
-                name: default.to_owned(),
-            }
-            .into()
-        })
+        .ok_or_else(|| crate::config::Error::unknown_item(kind, default).into())
 }
 
 /// Whether `text` is empty once spaces, tabs, line feeds, carriage returns, and form feeds are
@@ -290,15 +284,7 @@ impl State {
 
     /// Select the item of `kind` named `name`, which must exist, or none.
     fn select_existing(&mut self, config: &Config, kind: Kind, name: Option<String>) -> Result<()> {
-        if let Some(name) = &name
-            && !config.item_exists(kind, name)
-        {
-            return Err(crate::config::Error::UnknownItem {
-                kind,
-                name: name.clone(),
-            }
-            .into());
-        }
+        config.check_item(kind, name.as_deref())?;
         self.select(kind, name);
         Ok(())
     }
