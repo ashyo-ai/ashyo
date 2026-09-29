@@ -31,6 +31,7 @@ use super::app::{
 use super::board::{Board, List, Mode as BoardMode, NOTHING_TO_ADD};
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
+use super::completion::Source;
 use super::editor::Editor;
 use super::field::{Field, Target};
 use super::format::{wrap, wrap_ranges};
@@ -84,9 +85,18 @@ fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
     launch_on(runtime(name))
 }
 
-/// [`launch`] on `runtime`.
+/// [`launch`] on `runtime`, the events the runtime sends forwarded to the application too.
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
     let (sender, receiver) = mpsc::channel();
+    let from_runtime = runtime.stream_events();
+    let forward = sender.clone();
+    std::thread::spawn(move || {
+        for event in from_runtime {
+            if forward.send(event).is_err() {
+                return;
+            }
+        }
+    });
     let mut app = App::new(runtime, receiver);
     let now = Rc::new(Cell::new(Instant::now()));
     let clock = Rc::clone(&now);
@@ -279,8 +289,46 @@ fn assert_hides(app: &mut App, text: &str) {
     assert!(!screen.contains(text), "{text:?} on screen:\n{screen}");
 }
 
-/// Take the last report: the status row's, or the open chat's last note.
+/// Whether the application waits for a provider request's answer: the model picker loading, a
+/// box's list loading, a connection test running, or the inspector loading.
+fn awaiting(app: &App) -> bool {
+    let picker = (app.dock.as_ref()).is_some_and(|dock| matches!(dock.source, Source::Loading(..)));
+    let boxes = app.boxes.iter().any(|surface| match surface {
+        Surface::Settings(settings) => {
+            settings.content.testing.is_some()
+                || matches!(&settings.mode, BoardMode::List(list) if list.loading.is_some())
+        }
+        Surface::Library(library) => {
+            matches!(&library.mode, BoardMode::List(list) if list.loading.is_some())
+        }
+        Surface::Inspector(inspector) => inspector.loading.is_some(),
+        _ => false,
+    });
+    picker || boxes
+}
+
+/// Apply the events that arrive until `done` holds, failing after ten seconds.
+fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.drain_events();
+        if done(app) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no answer arrived");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Apply the answers of the provider requests the application waits for, as they arrive.
+fn settle(app: &mut App) {
+    wait_until(app, |app| !awaiting(app));
+}
+
+/// Take the last report, the answers awaited arrived: the status row's, or the open chat's last
+/// note.
 fn take_report(app: &mut App) -> Option<Report> {
+    settle(app);
     if let Some(report) = app.notice.take() {
         return Some(report);
     }
@@ -397,6 +445,7 @@ fn board_mode(app: &mut App) -> &mut BoardMode {
 
 /// The list up in place of the settings or the library rows.
 fn box_list(app: &mut App) -> &mut List {
+    settle(app);
     match board_mode(app) {
         BoardMode::List(list) => list,
         _ => panic!("no list is up"),
@@ -1555,6 +1604,7 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
     press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
     let buffer_after = draw(&mut app, 80, 24);
     let status = row(&buffer_after, 23);
     assert!(status.starts_with("User / Assistant "), "{status:?}");
@@ -2617,6 +2667,7 @@ fn the_inspector_shows_a_send_a_generating_swipe_and_a_continue_before_it_sends_
             assert_eq!(composer(&app), "Hi", "the text stays");
         }
         open(&mut app);
+        settle(&mut app);
         press(&mut app, &[KeyCode::Enter]);
         assert!(app.boxes.is_empty(), "enter sends");
         assert_eq!(app.live().map(|live| &live.generate), Some(&generate));
@@ -3413,10 +3464,393 @@ fn a_passing_connection_test_that_learns_the_context_size_reads_connected() {
 }
 
 #[test]
+fn the_model_picker_opens_loading_and_the_listing_answers_it_off_the_input_thread() {
+    let (mut app, events) = start("never-blocks-picker");
+    let held = serve_held(|_| (200, MODELS.to_owned()));
+    app.list_models = loopback_models(held.port);
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    ctrl(&mut app, 'p');
+    assert!(
+        held.holding(),
+        "the key returned with the listing unanswered"
+    );
+    assert_eq!(held.arrived(), "/api/v1/models");
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.dock_top();
+    assert_eq!(
+        row(&buffer, top),
+        "  Loading models...",
+        "the loading row"
+    );
+    assert_eq!(fg_at(&buffer, 2, top), P.muted);
+    type_text(&mut app, "model-");
+    assert_eq!(composer(&app), "model-", "keys are taken meanwhile");
+    draw(&mut app, 80, 24);
+    assert!(held.holding());
+    held.release();
+    assert_eq!(
+        dock_values(&mut app),
+        ["test/model-1", "test/model-3"],
+        "the rows replace it, narrowed by what was typed"
+    );
+
+    app.composer.take();
+    press(&mut app, &[KeyCode::Esc]);
+    ctrl(&mut app, 'p');
+    let Some(Source::Loading(request, _)) = app.dock.as_ref().map(|dock| dock.source.clone())
+    else {
+        panic!("the picker is loading");
+    };
+    press(&mut app, &[KeyCode::Esc]);
+    let listed = vec![ashyo::provider::Model {
+        id: "late/model".to_owned(),
+        name: "Late".to_owned(),
+        context_length: None,
+    }];
+    let answer = ashyo::runtime::Answer::Models(listed);
+    events
+        .send(StreamEvent::Answered { request, answer })
+        .unwrap();
+    app.drain_events();
+    assert!(app.dock.is_none(), "an answer for a closed dock is dropped");
+    assert_eq!(take_report(&mut app), None);
+}
+
+#[test]
+fn the_settings_lists_open_loading_and_the_listings_answer_them() {
+    let (mut app, _events) = start("never-blocks-settings-lists");
+    let held = serve_held(|_| (200, MODELS.to_owned()));
+    app.list_models = loopback_models(held.port);
+    let gate = Gate::default();
+    let providers = gate.clone();
+    app.list_model_providers = Arc::new(move |_, _| {
+        providers.pass();
+        Ok(listed_providers())
+    });
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(held.holding());
+    held.arrived();
+    assert_shows(&mut app, "Loading models...");
+    type_text(&mut app, "three");
+    held.release();
+    assert_eq!(
+        list_labels(&mut app),
+        ["Model Three •"],
+        "the models replace it, narrowed by what was typed"
+    );
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+
+    select_row(&mut app, "Model providers", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_shows(&mut app, "Loading...");
+    assert_hides(&mut app, NOTHING_TO_ADD);
+    gate.open();
+    assert_eq!(list_labels(&mut app), ["AtlasCloud", "Chutes", "nameless"]);
+}
+
+#[test]
+fn the_test_row_reads_testing_until_the_test_answers_off_the_input_thread() {
+    let (mut app, _events) = start("never-blocks-test");
+    let held = serve_held(koboldcpp_backend);
+    new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Test connection");
+    assert!(
+        held.holding(),
+        "the action returned with the test unanswered"
+    );
+    assert_eq!(held.arrived(), "/api/extra/generate/stream");
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Testing…");
+    let row = (settings(&mut app).rows.iter())
+        .find(|row| row.label == "Connection")
+        .unwrap();
+    assert_eq!(row.color, Some(P.muted), "in the muted role");
+    assert_eq!(
+        acts(&mut app),
+        ["Save", "Save as", "Rename", "Delete"],
+        "no test offered while one runs"
+    );
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(
+        settings(&mut app).current().unwrap().label,
+        "Provider",
+        "keys are taken meanwhile"
+    );
+    draw(&mut app, 120, 40);
+    assert!(held.holding());
+    held.release();
+    settle(&mut app);
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
+    let endpoint = format!("127.0.0.1:{}", held.port);
+    let status = value_of(&mut app, &endpoint, 0).0;
+    assert!(
+        status.starts_with("Connected"),
+        "the endpoint under it: {status:?}"
+    );
+    select_row(&mut app, "Preset", 0);
+    assert_eq!(
+        acts(&mut app),
+        ["Save", "Save as", "Rename", "Delete", "Test connection"]
+    );
+}
+
+#[test]
+fn a_chat_opens_before_its_connection_answers_and_the_answer_fills_its_context_size() {
+    let (mut app, events) = start("never-blocks-open");
+    let held = serve_held(koboldcpp_backend);
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    command(&mut app, "/close");
+    app.perform(Action::OpenChat(id.clone()));
+    assert!(
+        held.holding(),
+        "the chat opened with its metadata unanswered"
+    );
+    assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
+    let chat = app.chat.as_ref().expect("the chat is shown");
+    assert_eq!(chat.id, id);
+    assert_eq!(chat.status.usage.and_then(|usage| usage.size), None);
+    type_text(&mut app, "hello");
+    assert_eq!(composer(&app), "hello", "keys are taken meanwhile");
+    draw(&mut app, 80, 24);
+    assert!(held.holding());
+    held.release();
+    wait_until(&mut app, |app| {
+        let usage = app.chat.as_ref().and_then(|chat| chat.status.usage);
+        usage.and_then(|usage| usage.size) == Some(13312)
+    });
+
+    app.composer.take();
+    command(&mut app, "/close");
+    events
+        .send(StreamEvent::Refreshed {
+            chat_id: id.clone(),
+        })
+        .unwrap();
+    let error = Error::ChatNotLoaded;
+    events
+        .send(StreamEvent::RefreshFailed {
+            chat_id: id.clone(),
+            error,
+        })
+        .unwrap();
+    app.drain_events();
+    assert_eq!(
+        take_report(&mut app),
+        None,
+        "nothing applied to a closed chat"
+    );
+}
+
+#[test]
+fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
+    let (mut app, _events) = start("never-blocks-abort");
+    let held = serve_held(koboldcpp_backend);
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    app.runtime
+        .with_chat(&id, |chat| chat.streaming = true)
+        .unwrap();
+    set_live(&mut app, Generate::Send("Hi".to_owned()));
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(held.holding(), "esc returned with the abort unanswered");
+    let mut path = held.arrived();
+    while path != "/api/extra/abort" {
+        path = held.arrived();
+    }
+    assert_eq!(take_report(&mut app), None, "the stop was taken");
+    press(&mut app, &[KeyCode::Up]);
+    draw(&mut app, 80, 24);
+    assert!(held.holding());
+    held.release();
+}
+
+#[test]
+fn the_inspector_opens_loading_and_the_inspection_answers_it_off_the_input_thread() {
+    let (mut app, events) = start("never-blocks-inspector");
+    let held = serve_held(koboldcpp_backend);
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    let sized = SettingsPatch {
+        connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]),
+        ..SettingsPatch::default()
+    };
+    app.runtime.update_chat_settings(&id, &sized).unwrap();
+    command(&mut app, "/inspector");
+    let inspect = |app: &mut App| {
+        type_text(app, "Hi");
+        press(app, &[KeyCode::Enter]);
+    };
+    inspect(&mut app);
+    assert!(
+        held.holding(),
+        "the send returned with the prompt's counts unanswered"
+    );
+    assert_eq!(held.arrived(), "/api/extra/tokencount");
+    let Some(Surface::Inspector(inspector)) = app.boxes.last() else {
+        panic!("the inspector opens at once");
+    };
+    let first = inspector.loading.expect("loading");
+    let buffer = draw(&mut app, 120, 40);
+    let (_, title, window) = box_areas(buffer.area);
+    assert_eq!(
+        cells(&buffer, title.y, title.x, title.right()).trim_end(),
+        "Prompt inspector — esc: cancel"
+    );
+    assert_eq!(
+        cells(&buffer, window.y, window.x, window.right()).trim_end(),
+        "Loading...",
+        "the loading row"
+    );
+    assert_eq!(fg_at(&buffer, window.x, window.y), P.muted);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        app.live().is_none(),
+        "enter sends nothing before the prompt is there"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "esc closes it meanwhile");
+    assert_eq!(composer(&app), "Hi", "the text stays");
+    let answer = ashyo::runtime::Answer::Inspection("{}".to_owned());
+    events
+        .send(StreamEvent::Answered {
+            request: first,
+            answer,
+        })
+        .unwrap();
+    app.drain_events();
+    assert!(
+        app.boxes.is_empty(),
+        "an answer for a closed inspector is dropped"
+    );
+
+    app.composer.take();
+    inspect(&mut app);
+    assert!(held.holding());
+    press(&mut app, &[KeyCode::Down]);
+    draw(&mut app, 120, 40);
+    held.release();
+    settle(&mut app);
+    assert_eq!(take_report(&mut app), None);
+    let Some(Surface::Inspector(inspector)) = app.boxes.last() else {
+        panic!("the inspector stays up");
+    };
+    assert!(
+        inspector.artifact.contains("Hi"),
+        "{:?}",
+        inspector.artifact
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.boxes.is_empty(), "enter sends once it is there");
+    assert!(app.live().is_some());
+}
+
+#[test]
+fn a_settings_change_returns_before_the_connection_answers_and_the_answer_fills_the_context_size() {
+    let (mut app, _events) = start("never-blocks-settings-change");
+    let held = serve_held(koboldcpp_backend);
+    new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    let change = Action::Set(Target::Connection("context_size_auto_update"), json!(true));
+    app.perform(change);
+    assert_eq!(take_report(&mut app), None, "the change was taken");
+    assert!(
+        held.holding(),
+        "the change returned with the metadata unanswered"
+    );
+    assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
+    let usage = app.chat.as_ref().and_then(|chat| chat.status.usage);
+    assert_eq!(usage.and_then(|usage| usage.size), None);
+    type_text(&mut app, "hello");
+    assert_eq!(composer(&app), "hello", "keys are taken meanwhile");
+    draw(&mut app, 80, 24);
+    assert!(held.holding());
+    held.release();
+    wait_until(&mut app, |app| {
+        let usage = app.chat.as_ref().and_then(|chat| chat.status.usage);
+        usage.and_then(|usage| usage.size) == Some(13312)
+    });
+}
+
+#[test]
+fn a_failed_inspection_closes_the_inspector_and_is_reported() {
+    let (mut app, _events) = start("never-blocks-inspection-fails");
+    let held = serve_held(|path| {
+        if path.ends_with("tokencount") {
+            (200, r#"{"value":5000}"#.to_owned())
+        } else {
+            koboldcpp_backend(path)
+        }
+    });
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    let tiny = SettingsPatch {
+        connection_overrides: Map::from_iter([("context_size".to_owned(), json!(64))]),
+        ..SettingsPatch::default()
+    };
+    app.runtime.update_chat_settings(&id, &tiny).unwrap();
+    command(&mut app, "/inspector");
+    type_text(&mut app, "Hi");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(held.holding());
+    assert_eq!(held.arrived(), "/api/extra/tokencount");
+    assert!(matches!(app.boxes.last(), Some(Surface::Inspector(_))));
+    held.release();
+    let reported = failure(&mut app);
+    assert!(app.boxes.is_empty(), "the inspector closes");
+    let reported = reported.expect("the failure is reported");
+    assert!(
+        reported.starts_with("The prompt does not fit the context budget"),
+        "{reported}"
+    );
+}
+
+#[test]
+fn a_listing_whose_worker_panics_leaves_no_loading_row() {
+    let (mut app, _events) = start("never-blocks-panic");
+    app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-1");
+    ctrl(&mut app, 'p');
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("The model listing panicked."),
+        "reported as a failed listing"
+    );
+    assert!(app.dock.is_none());
+    assert_hides(&mut app, "Loading models...");
+}
+
+#[test]
+fn a_refresh_that_fails_is_reported_on_its_chat() {
+    let (mut app, events) = start("never-blocks-refresh-failure");
+    let id = new_chat(&mut app);
+    let error = Error::ChatNotLoaded;
+    events
+        .send(StreamEvent::RefreshFailed { chat_id: id, error })
+        .unwrap();
+    app.drain_events();
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some(Error::ChatNotLoaded.to_string().as_str())
+    );
+}
+
+#[test]
 fn the_model_and_model_provider_rows_list_in_place() {
     let (mut app, _events) = start("settings-model-lists");
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
-    app.list_model_providers = Box::new(|_, _| Ok(listed_providers()));
+    app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     command(&mut app, "/settings");
@@ -4273,7 +4707,7 @@ fn the_library_edits_a_field_of_each_control_in_its_row_and_saves_it_to_the_item
 fn the_library_lists_a_connection_s_models_and_providers_in_place() {
     let (mut app, _events) = start("library-models");
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
-    app.list_model_providers = Box::new(|_, _| Ok(listed_providers()));
+    app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
     let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
     (app.runtime)
         .save_library_object(
@@ -4931,6 +5365,7 @@ fn alt_h(app: &mut App) {
 
 /// The dock's rows as drawn at 80 by 24, trailing blanks trimmed.
 fn dock_rows(app: &mut App) -> Vec<String> {
+    settle(app);
     let buffer = draw(app, 80, 24);
     let top = app.layout.dock_top();
     (top..top + app.layout.dock)
@@ -4939,7 +5374,8 @@ fn dock_rows(app: &mut App) -> Vec<String> {
 }
 
 /// The dock's rows' values.
-fn dock_values(app: &App) -> Vec<String> {
+fn dock_values(app: &mut App) -> Vec<String> {
+    settle(app);
     let dock = app.dock.as_ref().expect("the dock is up");
     dock.rows.iter().map(|row| row.value.clone()).collect()
 }
@@ -5132,7 +5568,7 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
     assert_eq!(buffer[(10, top)].bg, P.selected_bg);
     type_text(&mut app, "ES");
     assert_eq!(
-        dock_values(&app),
+        dock_values(&mut app),
         ["minutes", "two\nlines"],
         "a substring, any case"
     );
@@ -5157,7 +5593,7 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
         "minutes",
         "tab takes the row and keeps the dock"
     );
-    assert_eq!(dock_values(&app), ["minutes"]);
+    assert_eq!(dock_values(&mut app), ["minutes"]);
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.dock.is_none());
     assert_eq!(composer(&app), "minutes");
@@ -5252,6 +5688,82 @@ fn serve_paths(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -
     port
 }
 
+/// A gate a provider's answers wait behind until the test opens it.
+#[derive(Clone, Default)]
+struct Gate(Arc<(Mutex<bool>, std::sync::Condvar)>);
+
+impl Gate {
+    /// Wait until the gate is open, at most five seconds; returns whether it opened in time.
+    fn pass(&self) -> bool {
+        let (open, opened) = &*self.0;
+        let open = open.lock().unwrap();
+        let (open, _) = opened
+            .wait_timeout_while(open, Duration::from_secs(5), |open| !*open)
+            .unwrap();
+        *open
+    }
+
+    fn open(&self) {
+        let (open, opened) = &*self.0;
+        *open.lock().unwrap() = true;
+        opened.notify_all();
+    }
+}
+
+/// A provider on a loopback port answering each request as `answer` does for its path only
+/// once the test releases it, telling the test each path as it arrives.
+struct Held {
+    port: u16,
+    gate: Gate,
+    arrivals: mpsc::Receiver<String>,
+    /// Whether a request was answered for want of a release: its caller waited on it.
+    waited_out: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Held {
+    /// The path of the next request to arrive, waiting for it.
+    fn arrived(&self) -> String {
+        self.arrivals
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a request arrives")
+    }
+
+    /// Whether every request so far is still held: none answered for want of a release, which
+    /// a caller waiting on its answer would have forced.
+    fn holding(&self) -> bool {
+        !self.waited_out.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn release(&self) {
+        self.gate.open();
+    }
+}
+
+fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> Held {
+    let gate = Gate::default();
+    let (arrive, arrivals) = mpsc::channel();
+    let arrive = Mutex::new(arrive);
+    let waited_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (held, flag) = (gate.clone(), Arc::clone(&waited_out));
+    let port = serve_paths(move |path| {
+        if path.is_empty() {
+            // An endpoint probe's connect, which sends no request.
+            return (200, String::new());
+        }
+        let _ = arrive.lock().unwrap().send(path.to_owned());
+        if !held.pass() {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        answer(path)
+    });
+    Held {
+        port,
+        gate,
+        arrivals,
+        waited_out,
+    }
+}
+
 /// A koboldcpp answering its connection test and reporting a context window of 13312.
 fn koboldcpp_backend(path: &str) -> (u16, String) {
     if path.ends_with("true_max_context_length") {
@@ -5278,7 +5790,7 @@ fn on_koboldcpp(app: &mut App, port: u16) {
 /// OpenRouter at the loopback `port`, the provider being code-owned and so out of any config
 /// file's reach.
 fn loopback_models(port: u16) -> ListModels {
-    Box::new(move |runtime, listing| {
+    Arc::new(move |runtime, listing| {
         let mut config = runtime.config();
         let provider = (config.providers.iter_mut())
             .find(|provider| provider.key == ProviderKey::Openrouter)
@@ -5296,7 +5808,7 @@ fn loopback_models(port: u16) -> ListModels {
             Listing::Preset(name) => {
                 let mut chat = ashyo::chat::Chat::new(None);
                 let patch = SettingsPatch {
-                    connection_preset: Some(Some(name.to_owned())),
+                    connection_preset: Some(Some(name.clone())),
                     ..SettingsPatch::default()
                 };
                 chat.update_settings(&mut config.clone(), &patch)?;
@@ -5355,13 +5867,13 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(composer(&app), "", "tab takes no model");
     type_text(&mut app, "AUTO");
     assert_eq!(
-        dock_values(&app),
+        dock_values(&mut app),
         ["openrouter/auto"],
         "by name or id, any case"
     );
     ctrl(&mut app, 'a');
     type_text(&mut app, "model-");
-    assert_eq!(dock_values(&app), ["test/model-1", "test/model-3"]);
+    assert_eq!(dock_values(&mut app), ["test/model-1", "test/model-3"]);
     type_text(&mut app, "x");
     assert_eq!(
         dock_rows(&mut app),
@@ -5380,7 +5892,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     ctrl(&mut app, 'a');
     press(&mut app, &[KeyCode::Backspace]);
     command(&mut app, "/model");
-    assert_eq!(dock_values(&app).len(), 3, "a bare /model opens it too");
+    assert_eq!(dock_values(&mut app).len(), 3, "a bare /model opens it too");
     press(&mut app, &[KeyCode::Down]);
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.dock.is_none(), "esc closes it");
@@ -5396,6 +5908,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     ctrl(&mut app, 'p');
     assert!(app.dock.is_none(), "and with the composer focused");
     command(&mut app, "/model");
+    settle(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         app.chat.as_ref().unwrap().status.model.as_deref(),

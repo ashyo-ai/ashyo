@@ -19,10 +19,11 @@ use crate::view::TurnView;
 
 use super::generation::GenerationState;
 use super::provider::stored_count;
-use super::{Adapter, Error, Result, Runtime, Shared, view_turn};
+use super::{Adapter, Answer, Error, Result, Runtime, Shared, view_turn};
 
 /// What a frontend follows a generation by: the turns it touches and the text it adds, so a
-/// frontend that read the chat once patches it from these and never reads it again. Each is
+/// frontend that read the chat once patches it from these and never reads it again; and what
+/// answers the provider requests the runtime ran off their caller's thread. Each is
 /// sent once the chat has been updated under the runtime's lock. A send goes `Append`, `Update`
 /// once its message is counted, `Start`, an `Update` per earlier turn recounted while its prompt
 /// was estimated, the deltas, and the outcome; a swipe and a continue from `Start`. In JSON,
@@ -90,6 +91,24 @@ pub enum StreamEvent {
     },
     /// The generation failed, keeping nothing.
     Failed {
+        chat_id: String,
+        #[serde(rename = "message", serialize_with = "error_message")]
+        error: Error,
+    },
+    /// The provider request [`Runtime::start_request`] numbered `request` answered.
+    Answered { request: u64, answer: Answer },
+    /// The provider request [`Runtime::start_request`] numbered `request` failed.
+    Refused {
+        request: u64,
+        #[serde(rename = "message", serialize_with = "error_message")]
+        error: Error,
+    },
+    /// What the connection of the open chat with `chat_id` reports was refreshed, as
+    /// [`Runtime::start_connection_metadata_refresh`] refreshes it, for the opening it was
+    /// started for.
+    Refreshed { chat_id: String },
+    /// Refreshing what the connection of the open chat with `chat_id` reports failed.
+    RefreshFailed {
         chat_id: String,
         #[serde(rename = "message", serialize_with = "error_message")]
         error: Error,
@@ -334,7 +353,7 @@ impl Runtime {
 
     /// Stop the generation streaming into the open chat with `chat_id`: cancel its request,
     /// ending the stream within 100 ms with what it generated so far, and ask the provider to
-    /// abort. Fails when none is streaming.
+    /// abort on a worker thread, returning without waiting for it. Fails when none is streaming.
     pub fn stop_streaming(&self, chat_id: &str) -> Result<()> {
         {
             let mut shared = self.lock();
@@ -346,7 +365,7 @@ impl Runtime {
                 request.cancel();
             }
         }
-        self.adapter(chat_id)?.abort_generation();
+        self.start_abort(&self.adapter(chat_id)?);
         Ok(())
     }
 
@@ -711,7 +730,11 @@ impl<'a> Adapter<'a> {
             StreamEvent::Start { .. }
             | StreamEvent::Append { .. }
             | StreamEvent::Update { .. }
-            | StreamEvent::Delta { .. } => {}
+            | StreamEvent::Delta { .. }
+            | StreamEvent::Answered { .. }
+            | StreamEvent::Refused { .. }
+            | StreamEvent::Refreshed { .. }
+            | StreamEvent::RefreshFailed { .. } => {}
         }
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.active_request = None;

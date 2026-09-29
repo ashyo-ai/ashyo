@@ -157,6 +157,30 @@ fn serve(
     (port, requests)
 }
 
+/// Whether the backend is asked to abort, waiting for the request the runtime sends off the
+/// caller's thread.
+fn asked_to_abort(requests: &Receiver<(String, String)>) -> bool {
+    while let Ok((path, _)) = requests.recv_timeout(std::time::Duration::from_secs(10)) {
+        if path == "/api/extra/abort" {
+            return true;
+        }
+    }
+    false
+}
+
+/// Open the chat with `id`, waiting for what its connection reports to be refreshed.
+fn open_refreshed(runtime: &Runtime, id: &str) {
+    let events = runtime.stream_events();
+    runtime.open_chat(id).unwrap();
+    loop {
+        match events.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(StreamEvent::Refreshed { chat_id }) if chat_id == id => return,
+            Ok(_) => {}
+            Err(error) => panic!("no refresh of chat {id}: {error}"),
+        }
+    }
+}
+
 /// The paths of every request received so far.
 fn paths(requests: &Receiver<(String, String)>) -> Vec<String> {
     requests.try_iter().map(|(path, _)| path).collect()
@@ -473,6 +497,7 @@ fn sequence(events: &[StreamEvent]) -> Vec<(&'static str, &str)> {
                 turn.as_ref().map_or("", |turn| turn.id.as_str()),
             ),
             StreamEvent::Failed { .. } => ("failed", ""),
+            event => panic!("not a generation's event: {event:?}"),
         })
         .collect()
 }
@@ -1319,7 +1344,7 @@ fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     assert!(read_record(name, &id, &message.id).is_some());
     assert_idle(&runtime, &id);
-    assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
+    assert!(asked_to_abort(&requests));
     let error = runtime.stop_streaming(&id).unwrap_err();
     assert_eq!(error.to_string(), "Chat is not streaming.");
 }
@@ -1419,13 +1444,13 @@ fn deleting_a_streaming_chat_stops_it_first() {
     let id = koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
-    runtime.open_chat(&id).unwrap();
+    open_refreshed(&runtime, &id);
     let generation = runtime.prepare_chat_send(&id, "").unwrap();
     let (events, worker) = spawn(&runtime, generation);
     until_delta(&events);
     runtime.delete_chat(&id).unwrap();
     worker.join().unwrap();
-    assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
+    assert!(asked_to_abort(&requests));
     assert!(matches!(
         runtime.with_chat(&id, |_| ()),
         Err(Error::ChatNotLoaded)
@@ -1459,7 +1484,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     until_delta(&events);
     runtime.discard_temporary_chat(&id).unwrap();
     worker.join().unwrap();
-    assert!(paths(&requests).contains(&"/api/extra/abort".to_owned()));
+    assert!(asked_to_abort(&requests));
 }
 
 // Failures.

@@ -8,7 +8,8 @@ use ashyo::chat::{
 };
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
-use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
+use ashyo::provider::{Model, ModelProvider};
+use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
     ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, appearance_fields,
@@ -1288,6 +1289,59 @@ fn stream_events_encode_as_pinned() {
     assert_eq!(
         to_json(&failed),
         json!({"event": "failed", "chat_id": "c1", "message": "Error: Chat not loaded."})
+    );
+}
+
+#[test]
+fn provider_request_events_encode_as_pinned() {
+    let model = Model {
+        id: "test/model-1".to_owned(),
+        name: "Model One".to_owned(),
+        context_length: Some(8192),
+    };
+    let answers = [
+        (
+            Answer::Models(vec![model]),
+            json!({"models": [{"id": "test/model-1", "name": "Model One",
+                               "context_length": 8192}]}),
+        ),
+        (
+            Answer::ModelProviders(vec![ModelProvider {
+                id: "chutes".to_owned(),
+                name: "Chutes".to_owned(),
+            }]),
+            json!({"model_providers": [{"id": "chutes", "name": "Chutes"}]}),
+        ),
+        (Answer::ConnectionTested, json!("connection_tested")),
+    ];
+    for (answer, expected) in answers {
+        assert_eq!(
+            to_json(&StreamEvent::Answered { request: 3, answer }),
+            json!({"event": "answered", "request": 3, "answer": expected})
+        );
+    }
+    let refused = StreamEvent::Refused {
+        request: 3,
+        error: Error::ChatNotLoaded,
+    };
+    assert_eq!(
+        to_json(&refused),
+        json!({"event": "refused", "request": 3, "message": "Error: Chat not loaded."})
+    );
+    let refreshed = StreamEvent::Refreshed {
+        chat_id: "c1".to_owned(),
+    };
+    assert_eq!(
+        to_json(&refreshed),
+        json!({"event": "refreshed", "chat_id": "c1"})
+    );
+    let failed = StreamEvent::RefreshFailed {
+        chat_id: "c1".to_owned(),
+        error: Error::ChatNotLoaded,
+    };
+    assert_eq!(
+        to_json(&failed),
+        json!({"event": "refresh_failed", "chat_id": "c1", "message": "Error: Chat not loaded."})
     );
 }
 

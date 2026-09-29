@@ -7,7 +7,9 @@
 //! [`Runtime::run`] blocks; to run it in the background, share the runtime with an [`Arc`] and
 //! call it from a spawned thread, then call [`Runtime::stop`] from any other. A generation
 //! streams on whichever thread calls [`Runtime::stream`], its events reaching the receiver
-//! [`Runtime::stream_events`] hands out.
+//! [`Runtime::stream_events`] hands out. A provider request a frontend asks for runs on a worker
+//! thread of its own, its answer reaching the same receiver, so the caller never waits on the
+//! network.
 //!
 //! The runtime logs its lifecycle at `info`: prepared and stopped, each chat created, opened,
 //! saved, closed, or deleted, each generation and its outcome, each sweep, and each library item
@@ -23,6 +25,7 @@ mod streaming;
 mod tasks;
 mod transport;
 mod view;
+mod worker;
 
 use std::collections::HashMap;
 use std::fs;
@@ -48,6 +51,7 @@ pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use provider::Adapter;
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
+pub use worker::Answer;
 
 use view::view_turn;
 
@@ -102,6 +106,9 @@ struct Shared {
     /// The number of the latest opening, the registration of a chat, loaded, created, or
     /// temporary; never repeating within the process.
     openings: u64,
+    /// The number of the latest provider request run off its caller's thread, never repeating
+    /// within the process.
+    requests: u64,
     endpoints: transport::Endpoints,
     /// When the context-gc task last swept.
     context_gc_last_run: Option<Instant>,
@@ -172,11 +179,11 @@ impl State {
 /// A prepared runtime.
 pub struct Runtime {
     paths: Paths,
-    running: AtomicBool,
+    running: Arc<AtomicBool>,
     state: Arc<State>,
     /// The HTTP client every transport call goes through.
     agent: ureq::Agent,
-    vocabularies: Vocabularies,
+    vocabularies: Arc<Vocabularies>,
 }
 
 fn create_dir(dir: &Path) -> Result<()> {
@@ -233,7 +240,7 @@ impl Runtime {
         );
         Ok(Runtime {
             paths,
-            running: AtomicBool::new(true),
+            running: Arc::new(AtomicBool::new(true)),
             state: Arc::new(State {
                 shared: Mutex::new(Shared {
                     config,
@@ -241,6 +248,7 @@ impl Runtime {
                     registered_chats: HashMap::new(),
                     temporary_chat: None,
                     openings: 0,
+                    requests: 0,
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
@@ -249,7 +257,7 @@ impl Runtime {
                 endpoint_changed: Condvar::new(),
             }),
             agent: crate::transport::agent(),
-            vocabularies,
+            vocabularies: Arc::new(vocabularies),
         })
     }
 
@@ -356,7 +364,9 @@ impl Runtime {
 
     /// A copy of the open chat with `id`, opening it first if it is not open: its bundle is
     /// loaded and normalized against the config, re-cataloged, and registered, then what its
-    /// connection reports is refreshed, as [`Runtime::refresh_chat_connection_metadata`] does.
+    /// connection reports is refreshed on a worker thread, as
+    /// [`Runtime::start_connection_metadata_refresh`] does, so the chat returns before the
+    /// network is touched.
     /// A chat already open is normalized against the config instead, as
     /// [`Runtime::delete_preset`] normalizes it.
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
@@ -381,7 +391,7 @@ impl Runtime {
         let chat = self.with_chat(id, |chat| chat.clone())?;
         let total = self.recorded_prompt_total(&chat)?;
         self.with_chat(id, |chat| chat.prompt_total = total)?;
-        self.refresh_chat_connection_metadata(id)?;
+        self.start_connection_metadata_refresh(id);
         let mut shared = self.lock();
         shared.open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
@@ -914,6 +924,17 @@ impl Runtime {
     /// The lock over the shared parts; see [`State::lock`].
     fn lock(&self) -> MutexGuard<'_, Shared> {
         self.state.lock()
+    }
+
+    /// A second handle on this runtime, sharing everything it holds, for a worker thread.
+    fn handle(&self) -> Runtime {
+        Runtime {
+            paths: self.paths.clone(),
+            running: Arc::clone(&self.running),
+            state: Arc::clone(&self.state),
+            agent: self.agent.clone(),
+            vocabularies: Arc::clone(&self.vocabularies),
+        }
     }
 
     /// The state, for a thread that must not keep the runtime alive.

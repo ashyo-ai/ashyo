@@ -18,7 +18,7 @@ use ashyo::provider::{
     decode_model_list, decode_model_provider_list, encode_request, parse_error,
     recoverable_overflow, render_proxy_prompt,
 };
-use ashyo::runtime::{Adapter, Paths, Runtime};
+use ashyo::runtime::{Adapter, Paths, Runtime, StreamEvent};
 use ashyo::tokenizer::{
     ModelSlugs, Vocabularies, canonicalize_model_name, select_tokenizer_vocabulary,
     shipped_tokenizers_dir,
@@ -170,6 +170,18 @@ fn serve(
         }
     });
     (port, requests)
+}
+
+/// Wait for the refresh of the connection metadata of the chat with `id` started off the caller's
+/// thread to be applied.
+fn refreshed(events: &Receiver<StreamEvent>, id: &str) {
+    loop {
+        match events.recv_timeout(std::time::Duration::from_secs(10)) {
+            Ok(StreamEvent::Refreshed { chat_id }) if chat_id == id => return,
+            Ok(_) => {}
+            Err(error) => panic!("no refresh of chat {id}: {error}"),
+        }
+    }
 }
 
 /// Every request received so far.
@@ -1591,7 +1603,10 @@ fn opening_a_chat_fills_its_window() {
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     add_user_turn(&runtime, &id, "Hello.");
     runtime.close_chat(&id).unwrap();
-    let chat = runtime.open_chat(&id).unwrap();
+    let events = runtime.stream_events();
+    runtime.open_chat(&id).unwrap();
+    refreshed(&events, &id);
+    let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
     let size = chat
         .setting(&runtime.config(), Kind::Connection, "context_size")
         .unwrap();
@@ -2052,7 +2067,9 @@ fn a_chat_closed_and_reopened_while_its_metadata_is_fetched_learns_nothing() {
     let id = koboldcpp_chat(&runtime, port, None);
     chat_id.set(id.clone()).unwrap();
     let mark = logs::mark();
+    let events = runtime.stream_events();
     runtime.refresh_chat_connection_metadata(&id).unwrap();
+    refreshed(&events, &id);
     let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
     let size = chat
         .setting(&runtime.config(), Kind::Connection, "context_size")

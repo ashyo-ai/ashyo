@@ -10,7 +10,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
-use super::completion::{LIMIT, NO_MODELS};
+use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{truncate, width, wrap_words};
 use super::scroll::{follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
@@ -547,7 +547,7 @@ impl App {
     /// The dock under the composer: each row's label, its description beside it, muted but on
     /// the highlighted row, and its tail right-aligned at the end in a column as wide as the
     /// widest, muted on every row; the highlighted row behind the `❯` on the band. A model
-    /// picker listing nothing says so, muted.
+    /// picker listing nothing says so, muted, and one still loading says that.
     fn render_dock(&self, frame: &mut Frame) {
         let Some(dock) = &self.dock else {
             return;
@@ -559,13 +559,11 @@ impl App {
         let gap = 2;
         let buffer = frame.buffer_mut();
         if dock.rows.is_empty() {
-            put(
-                buffer,
-                2,
-                top,
-                &Line::styled(NO_MODELS, fg(P.muted)),
-                text as u16,
-            );
+            let why = match dock.source {
+                Source::Loading(..) => LOADING_MODELS,
+                _ => NO_MODELS,
+            };
+            put(buffer, 2, top, &Line::styled(why, fg(P.muted)), text as u16);
             return;
         }
         let tail_width = dock.rows.iter().map(|row| width(&row.tail)).max();

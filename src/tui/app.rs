@@ -1,7 +1,9 @@
 //! The application: the runtime it drives, the chats it holds open, the frame it lays out (the
 //! shown chat's transcript over the composer and the status line), the boxes over it, and the generations streaming, one in each chat at most; every key, mouse event, and
-//! stream event goes through it, and every change it asks of the runtime. A failure it reports is
-//! logged at `error` as well, except a generation's, which the runtime logged.
+//! stream event goes through it, and every change it asks of the runtime. A request to a provider
+//! is never made on its thread: the runtime runs it on a worker and its answer arrives among the
+//! stream events, applied where it belongs while that is still up and dropped otherwise. A failure
+//! it reports is logged at `error` as well, except a generation's, which the runtime logged.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,14 +14,14 @@ use std::time::Instant;
 use ashyo::chat::{SettingsPatch, Timestamp};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime::{Direction, HistoryEntry, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::view::{ChatQuery, ChatSort, TurnView};
 use log::error;
 use serde_json::{Map, Value};
 
-use super::board::{Board, Mode};
+use super::board::{Board, Choosing, Mode};
 use super::chat::{Chat, Note, Rows};
-use super::completion::Dock;
+use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
@@ -300,22 +302,23 @@ pub struct App {
 type Outcome = Result<(), String>;
 
 /// Whose connection's models are listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Listing<'a> {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Listing {
     /// The open chat's with this id.
-    Chat(&'a str),
+    Chat(String),
     /// The chat defaults'.
     Defaults,
     /// The connection preset's with this name.
-    Preset(&'a str),
+    Preset(String),
 }
 
-/// How a connection's models are listed.
-pub type ListModels = Box<dyn Fn(&Runtime, Listing) -> ashyo::runtime::Result<Vec<Model>>>;
+/// How a connection's models are listed, on a worker thread.
+pub type ListModels =
+    Arc<dyn Fn(&Runtime, &Listing) -> ashyo::runtime::Result<Vec<Model>> + Send + Sync>;
 
-/// How the providers a provider routes to are listed.
+/// How the providers a provider routes to are listed, on a worker thread.
 pub type ListModelProviders =
-    Box<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>>>;
+    Arc<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>> + Send + Sync>;
 
 fn error(error: impl ToString) -> String {
     error.to_string()
@@ -360,14 +363,14 @@ impl App {
             quit: false,
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
-            list_models: Box::new(|runtime, listing| match listing {
+            list_models: Arc::new(|runtime, listing| match listing {
                 Listing::Chat(id) => runtime.adapter(id)?.list_models(),
                 Listing::Defaults => runtime.default_adapter()?.list_models(),
                 Listing::Preset(name) => {
                     runtime.list_library_connection_models(Some(name), &Map::new())
                 }
             }),
-            list_model_providers: Box::new(|runtime, key| {
+            list_model_providers: Arc::new(|runtime, key| {
                 runtime.list_model_providers(runtime.config().provider(key))
             }),
             read_clipboard: Box::new(super::clipboard::read_tool),
@@ -680,13 +683,16 @@ impl App {
             }
             Action::Inspect(generate) => {
                 let id = self.chat_id()?;
-                let inspection = match &generate {
-                    Generate::Send(content) => runtime.inspect_chat_send(&id, content),
-                    Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, turn),
-                    Generate::Continue(turn) => runtime.inspect_chat_continue(&id, turn),
-                }
-                .map_err(error)?;
-                let inspector = Inspector::new(&inspection, generate)?;
+                let inspected = generate.clone();
+                let request = runtime.start_request("prompt inspection", move |runtime| {
+                    match &inspected {
+                        Generate::Send(content) => runtime.inspect_chat_send(&id, content),
+                        Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, turn),
+                        Generate::Continue(turn) => runtime.inspect_chat_continue(&id, turn),
+                    }
+                    .map(Answer::Inspection)
+                });
+                let inspector = Inspector::loading(generate, request);
                 self.boxes.push(Surface::Inspector(inspector));
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?).map_err(error)?,
@@ -840,15 +846,19 @@ impl App {
             Action::PickModel(target) => {
                 let library = matches!(self.boxes.last(), Some(Surface::Library(_)));
                 let subject = if library { None } else { self.subject()? };
-                let listing = match (&target, &subject) {
+                let listing = match (target, subject) {
                     (Target::Item(_, name, _), _) if library => Listing::Preset(name),
                     (_, Some(id)) => Listing::Chat(id),
                     _ => Listing::Defaults,
                 };
-                let models = (self.list_models)(&runtime, listing).map_err(error)?;
+                let request = self.start_listing(listing);
                 match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => settings.list_models(models),
-                    Some(Surface::Library(library)) => library.list_models(models),
+                    Some(Surface::Settings(settings)) => {
+                        settings.list_loading(Choosing::Models, request);
+                    }
+                    Some(Surface::Library(library)) => {
+                        library.list_loading(Choosing::Models, request);
+                    }
                     _ => {}
                 }
             }
@@ -866,27 +876,34 @@ impl App {
                     },
                 }
                 .ok_or_else(|| error(ashyo::chat::Error::NoProvider))?;
-                let providers = (self.list_model_providers)(&runtime, provider).map_err(error)?;
+                let list = Arc::clone(&self.list_model_providers);
+                let request = runtime.start_request("model-provider listing", move |runtime| {
+                    list(runtime, provider).map(Answer::ModelProviders)
+                });
                 match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => settings.list_providers(providers),
-                    Some(Surface::Library(library)) => library.list_providers(providers),
+                    Some(Surface::Settings(settings)) => {
+                        settings.list_loading(Choosing::Providers, request);
+                    }
+                    Some(Surface::Library(library)) => {
+                        library.list_loading(Choosing::Providers, request);
+                    }
                     _ => {}
                 }
             }
             Action::TestConnection => {
-                let result = match self.subject()? {
-                    Some(id) => runtime.test_chat_connection(&id),
-                    None => runtime
-                        .default_adapter()
-                        .and_then(|adapter| adapter.test_connection()),
+                let subject = self.subject()?;
+                let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
+                    return Ok(());
                 };
-                // What the test learned changes the settings, which would take a verdict read
-                // before it back.
-                self.refresh();
-                if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
-                    settings.content.connected = result.is_ok();
-                }
-                result.map_err(error)?;
+                let request = runtime.start_request("connection test", move |runtime| {
+                    match subject {
+                        Some(id) => runtime.test_chat_connection(&id),
+                        None => (runtime.default_adapter())
+                            .and_then(|adapter| adapter.test_connection()),
+                    }
+                    .map(|()| Answer::ConnectionTested)
+                });
+                settings.content.testing = Some(request);
             }
             Action::ResetSamplers => self.patch(SettingsPatch {
                 discard_sampler_overrides: true,
@@ -1002,8 +1019,8 @@ impl App {
     }
 
     /// Apply `patch` to the settings a change goes to: a chat's, taking the greetings it took
-    /// out of the shown chat's transcript and putting the greetings it seeded in it, or the
-    /// chat defaults.
+    /// out of the shown chat's transcript and putting the greetings it seeded in it, then
+    /// refreshing what its connection reports off this thread; or the chat defaults.
     fn patch(&mut self, patch: SettingsPatch) -> Outcome {
         let Some(id) = self.subject()? else {
             return self.runtime.update_defaults(&patch).map_err(error);
@@ -1012,6 +1029,7 @@ impl App {
             .runtime
             .update_chat_settings(&id, &patch)
             .map_err(error)?;
+        self.runtime.start_connection_metadata_refresh(&id);
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) else {
             return Ok(());
         };
@@ -1142,6 +1160,15 @@ impl App {
         self.patch(patch)
     }
 
+    /// List the models of `listing`'s connection on a worker thread, returning the listing's
+    /// number.
+    pub fn start_listing(&self, listing: Listing) -> u64 {
+        let list = Arc::clone(&self.list_models);
+        self.runtime.start_request("model listing", move |runtime| {
+            list(runtime, &listing).map(Answer::Models)
+        })
+    }
+
     /// Accept `generate` in the open chat and stream it on a thread of its own.
     fn generate(&mut self, generate: Generate) -> Outcome {
         let id = self.chat_id()?;
@@ -1180,7 +1207,9 @@ impl App {
 
     /// Apply `event` to the open chat it is for, shown or parked: a turn event patches the
     /// transcript or begins the live generation's turn, a delta adds to the live generation, or to
-    /// the continued message, and an outcome puts its turn in place and ends it.
+    /// the continued message, and an outcome puts its turn in place and ends it. A provider
+    /// request's answer goes where it was asked for, and a refreshed connection re-reads what
+    /// its chat shows.
     pub fn handle_event(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::Start { chat_id, turn } => {
@@ -1242,16 +1271,121 @@ impl App {
             }
             StreamEvent::Failed { chat_id, error } => {
                 self.finish(&chat_id);
-                let report = Report::Failure(error.to_string());
+                self.report_on(&chat_id, error.to_string());
+            }
+            StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
+            StreamEvent::Refused { request, error } => self.answer(request, Err(error.to_string())),
+            StreamEvent::Refreshed { chat_id } => {
+                let runtime = Arc::clone(&self.runtime);
                 let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
-                match self.open_chat_mut(&chat_id) {
-                    Some(chat) if !shown => {
-                        let after = chat.view.turns.len();
-                        chat.notes.push(Note { after, report });
-                    }
-                    _ => self.show(report),
+                if shown {
+                    self.refresh();
+                } else if let Some(chat) = self.open_chat_mut(&chat_id)
+                    && let Err(message) = chat.refresh(&runtime)
+                {
+                    self.fail(message);
                 }
             }
+            StreamEvent::RefreshFailed { chat_id, error } => {
+                if self.open_chat_mut(&chat_id).is_some() {
+                    error!("{error}");
+                    self.report_on(&chat_id, error.to_string());
+                }
+            }
+        }
+    }
+
+    /// Report the failure `message` on the open chat with `chat_id`: as a row of its transcript
+    /// when it is parked, else as [`App::show`] shows it.
+    fn report_on(&mut self, chat_id: &str, message: String) {
+        let report = Report::Failure(message);
+        let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
+        match self.open_chat_mut(chat_id) {
+            Some(chat) if !shown => {
+                let after = chat.view.turns.len();
+                chat.notes.push(Note { after, report });
+            }
+            _ => self.show(report),
+        }
+    }
+
+    /// Apply the answer of the provider request numbered `request` where it was asked for, if
+    /// that is still up: the models to the model picker, the models or providers to the list in
+    /// place of a box's rows, the inspection to the inspector, the verdict to the settings' Test
+    /// row, the views re-read first so what the test learned does not take it back. A refusal
+    /// takes the picker, the list, or the inspector down, or reads Disconnected, and is
+    /// reported. An answer nothing waits for is dropped.
+    pub fn answer(&mut self, request: u64, answer: Result<Answer, String>) {
+        if let Some(Dock {
+            source: Source::Loading(awaited, current),
+            ..
+        }) = &self.dock
+            && *awaited == request
+        {
+            let current = current.clone();
+            self.dock = None;
+            match answer {
+                Ok(Answer::Models(models)) => {
+                    self.dock = Some(Dock::models(models, current, self.composer.text()));
+                }
+                Ok(_) => {}
+                Err(message) => self.fail(message),
+            }
+            return;
+        }
+        let inspecting = self.boxes.iter().position(|surface| {
+            matches!(surface, Surface::Inspector(inspector) if inspector.loading == Some(request))
+        });
+        if let Some(at) = inspecting {
+            let Surface::Inspector(inspector) = &self.boxes[at] else {
+                return;
+            };
+            let generate = inspector.generate.clone();
+            let inspected = match answer {
+                Ok(Answer::Inspection(json)) => Inspector::new(&json, generate),
+                Ok(_) => return,
+                Err(message) => Err(message),
+            };
+            match inspected {
+                Ok(inspector) => self.boxes[at] = Surface::Inspector(inspector),
+                Err(message) => {
+                    self.boxes.remove(at);
+                    self.fail(message);
+                }
+            }
+            return;
+        }
+        let testing = self.boxes.iter().any(|surface| {
+            matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request))
+        });
+        if testing {
+            self.refresh();
+            for surface in &mut self.boxes {
+                if let Surface::Settings(settings) = surface
+                    && settings.content.testing == Some(request)
+                {
+                    settings.content.testing = None;
+                    settings.content.connected = answer.is_ok();
+                    settings.rebuild();
+                }
+            }
+            if let Err(message) = answer {
+                self.fail(message);
+            }
+            return;
+        }
+        let mut answered = None;
+        for surface in &mut self.boxes {
+            let result = match surface {
+                Surface::Settings(board) if board.awaits(request) => board.answer(answer),
+                Surface::Library(board) if board.awaits(request) => board.answer(answer),
+                _ => continue,
+            };
+            answered = Some(result);
+            break;
+        }
+        if let Some(Err(message)) = answered {
+            self.fail(message);
         }
     }
 

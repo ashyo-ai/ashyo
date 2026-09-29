@@ -1,6 +1,9 @@
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,10 +12,10 @@ use ashyo::chat::{
     Participants, Prompt, Role, SamplerSelection, Samplers, Selection, SettingsPatch, State,
     TemplateSelection, Timestamp, Turn,
 };
-use ashyo::config::{ColorScheme, Config, ProviderKey};
+use ashyo::config::{ColorScheme, Config, Kind, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
-use ashyo::runtime::{Direction, Error, Paths, Runtime};
+use ashyo::runtime::{Answer, Direction, Error, Paths, Runtime, StreamEvent};
 use ashyo::view::GreetingChange;
 use serde_json::{Map, Value, json};
 
@@ -1129,4 +1132,205 @@ fn a_ui_update_that_fails_to_save_keeps_nothing() {
     assert!(matches!(error, Error::Config(_)), "{error}");
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
+}
+
+// Provider requests off the caller's thread.
+
+/// A koboldcpp on a loopback port answering each request for its context window only once the
+/// test releases it, the first to arrive with `first` and every later one with `later`; each request's
+/// arrival is told to the test. Endpoint probes, which send nothing, are let through.
+struct HeldBackend {
+    port: u16,
+    arrivals: mpsc::Receiver<()>,
+    release: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl HeldBackend {
+    fn start(first: i64, later: i64) -> HeldBackend {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (arrive, arrivals) = mpsc::channel();
+        let release: Arc<(Mutex<bool>, Condvar)> = Arc::default();
+        let gate = Arc::clone(&release);
+        let arrived = Arc::new(AtomicUsize::new(0));
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (arrive, gate, arrived) =
+                    (arrive.clone(), Arc::clone(&gate), Arc::clone(&arrived));
+                thread::spawn(move || {
+                    let mut reader = BufReader::new(&stream);
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return;
+                    }
+                    while reader.read_line(&mut line).unwrap_or(0) > 0
+                        && !line.ends_with("\r\n\r\n")
+                    {}
+                    let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 {
+                        first
+                    } else {
+                        later
+                    };
+                    let _ = arrive.send(());
+                    let (open, opened) = &*gate;
+                    let open = open.lock().unwrap();
+                    drop(opened.wait_while(open, |open| !*open).unwrap());
+                    let body = format!(r#"{{"value":{value}}}"#);
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(head.as_bytes());
+                    let _ = stream.write_all(body.as_bytes());
+                });
+            }
+        });
+        HeldBackend {
+            port,
+            arrivals,
+            release,
+        }
+    }
+
+    /// Wait for the next request to arrive.
+    fn arrived(&self) {
+        self.arrivals
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a request arrives");
+    }
+
+    fn release(&self) {
+        let (open, opened) = &*self.release;
+        *open.lock().unwrap() = true;
+        opened.notify_all();
+    }
+}
+
+/// A saved chat on koboldcpp reaching the loopback `port`, closed.
+fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
+    let id = runtime.create_chat(None);
+    let patch = SettingsPatch {
+        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        connection_overrides: values(json!({"address": "127.0.0.1", "port": port})),
+        ..Default::default()
+    };
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    runtime.close_chat(&id).unwrap();
+    id
+}
+
+fn context_size(runtime: &Runtime, id: &str) -> Value {
+    let config = runtime.config();
+    runtime
+        .with_chat(id, |chat| {
+            chat.setting(&config, Kind::Connection, "context_size")
+                .unwrap()
+                .value
+        })
+        .unwrap()
+}
+
+/// The next event, waiting for it.
+fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
+    events
+        .recv_timeout(Duration::from_secs(10))
+        .expect("an event arrives")
+}
+
+#[test]
+fn opening_a_chat_returns_before_its_connection_answers() {
+    let runtime = Runtime::prepare(scratch("open-unanswered")).unwrap();
+    let backend = HeldBackend::start(13312, 13312);
+    let id = closed_koboldcpp_chat(&runtime, backend.port);
+    let events = runtime.stream_events();
+    let chat = runtime.open_chat(&id).unwrap();
+    backend.arrived();
+    let config = runtime.config();
+    let size = chat.setting(&config, Kind::Connection, "context_size");
+    assert_eq!(
+        size.unwrap().value,
+        Value::Null,
+        "opened with nothing learned"
+    );
+    backend.release();
+    assert!(matches!(
+        next_event(&events),
+        StreamEvent::Refreshed { chat_id } if chat_id == id
+    ));
+    assert_eq!(context_size(&runtime, &id), json!(13312));
+}
+
+#[test]
+fn a_refresh_answers_only_the_opening_it_was_started_for() {
+    let runtime = Runtime::prepare(scratch("refresh-opening")).unwrap();
+    let backend = HeldBackend::start(13312, 8192);
+    let id = closed_koboldcpp_chat(&runtime, backend.port);
+    let events = runtime.stream_events();
+    let mark = logs::mark();
+    runtime.open_chat(&id).unwrap();
+    backend.arrived();
+    runtime.close_chat(&id).unwrap();
+    runtime.open_chat(&id).unwrap();
+    backend.arrived();
+    backend.release();
+    assert!(matches!(
+        next_event(&events),
+        StreamEvent::Refreshed { chat_id } if chat_id == id
+    ));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while logs::reports_since(mark, &id).is_empty() {
+        assert!(
+            Instant::now() < deadline,
+            "the stale answer was not dropped"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+    let reports = logs::reports_since(mark, &id);
+    assert!(reports[0].starts_with("WARN "), "{reports:?}");
+    assert!(reports[0].contains("learned nothing"), "{reports:?}");
+    assert_eq!(
+        context_size(&runtime, &id),
+        json!(8192),
+        "the reopening's answer, the first opening's dropped"
+    );
+    assert!(
+        events.try_recv().is_err(),
+        "nothing sent for the first opening"
+    );
+}
+
+#[test]
+fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
+    let runtime = Runtime::prepare(scratch("worker-panic")).unwrap();
+    let events = runtime.stream_events();
+    let mark = logs::mark();
+    let panicked = runtime.start_request("listing", |_| panic!("a worker panicked on purpose"));
+    match next_event(&events) {
+        StreamEvent::Refused { request, error } => {
+            assert_eq!(request, panicked);
+            assert_eq!(
+                error.to_string(),
+                "The listing panicked.",
+                "a failed answer"
+            );
+        }
+        event => panic!("not a refusal: {event:?}"),
+    }
+    let entry = "[ashyo worker listing] panicked: a worker panicked on purpose";
+    let line = (logs::lines_since(mark).into_iter())
+        .find(|line| line.contains(entry))
+        .expect("the panic is logged");
+    assert!(line.starts_with("ERROR "), "{line}");
+    let request = runtime.start_request("after", |_| Ok(Answer::ConnectionTested));
+    assert!(matches!(
+        next_event(&events),
+        StreamEvent::Answered { request: answered, answer: Answer::ConnectionTested }
+            if answered == request
+    ));
+    let id = runtime.create_chat(None);
+    assert!(
+        runtime.with_chat(&id, |_| ()).is_ok(),
+        "the runtime's lock is taken still"
+    );
 }

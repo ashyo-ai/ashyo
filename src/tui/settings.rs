@@ -15,6 +15,9 @@ use super::board::{Act, Answer, Ask, Board, Content, Mode, Run, removal, removal
 use super::field::{self, Field, Row, Target, limits, notes, show, truncate};
 use super::theme::{P, fg};
 
+/// What the Test row reads while a connection test runs.
+pub const TESTING: &str = "Testing…";
+
 /// The categories, in the order they are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Category {
@@ -57,6 +60,8 @@ pub struct Settings {
     pub ui: Map<String, Value>,
     /// Whether the last connection test passed since the settings last changed.
     pub connected: bool,
+    /// The number of the connection test running, whose answer the Test row waits for.
+    pub testing: Option<u64>,
 }
 
 /// What the box reads: the settings, the persona's and the character's description, and the
@@ -106,6 +111,7 @@ impl Board<Settings> {
             transport: runtime.transport_view(),
             ui,
             connected: false,
+            testing: None,
         }))
     }
 
@@ -316,7 +322,7 @@ impl Settings {
                     acts.push(Act::Neutralize);
                 }
             }
-            Kind::Connection => acts.push(Act::Test),
+            Kind::Connection if self.testing.is_none() => acts.push(Act::Test),
             _ => {}
         }
         acts
@@ -535,7 +541,9 @@ impl Settings {
             }
         }
         rows.push(Row::heading("Test"));
-        let (connected, color) = if self.connected {
+        let (connected, color) = if self.testing.is_some() {
+            (TESTING, P.muted)
+        } else if self.connected {
             ("Connected", P.success)
         } else {
             ("Disconnected", P.error)

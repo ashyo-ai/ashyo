@@ -1,6 +1,7 @@
 
 use ashyo::config::{ColorScheme, Kind};
 use ashyo::provider::{Model, ModelProvider};
+use ashyo::runtime;
 use ashyo::view::Control;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -9,7 +10,7 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use super::app::{Action, Command, Report};
-use super::completion::{CURRENT_MODEL, MODEL_ROWS, NO_MODELS};
+use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::Editor;
 use super::field::{self, Field, Row, Target};
 use super::format::{self, fitting, width, wrap_words};
@@ -29,6 +30,8 @@ const MARKER_WIDTH: u16 = 2;
 const LIST_CHROME: u16 = MARKER_WIDTH + 2;
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
+
+pub const LOADING: &str = "Loading...";
 
 pub const NAME_REQUIRED: &str = "Name is required.";
 
@@ -188,7 +191,8 @@ pub struct Choice {
 }
 
 /// A list in place of the rows: the field it sets, its choices, what was typed, the highlighted
-/// row of those shown, and the first in the window.
+/// row of those shown, and the first in the window; and the number of the listing it waits for,
+/// its choices empty meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct List {
     pub field: Field,
@@ -197,6 +201,7 @@ pub struct List {
     pub text: String,
     pub cursor: usize,
     pub offset: usize,
+    pub loading: Option<u64>,
 }
 
 impl List {
@@ -220,6 +225,20 @@ impl List {
             text: String::new(),
             cursor,
             offset: 0,
+            loading: None,
+        }
+    }
+
+    /// The list of `choosing` for `field` waiting for the listing numbered `request`.
+    fn loading(field: Field, choosing: Choosing, request: u64) -> List {
+        List {
+            field,
+            choosing,
+            choices: Vec::new(),
+            text: String::new(),
+            cursor: 0,
+            offset: 0,
+            loading: Some(request),
         }
     }
 
@@ -254,6 +273,7 @@ impl List {
             text: String::new(),
             cursor,
             offset: 0,
+            loading: None,
         }
     }
 
@@ -284,6 +304,7 @@ impl List {
             text: String::new(),
             cursor: 0,
             offset: 0,
+            loading: None,
         }
     }
 
@@ -306,12 +327,13 @@ impl List {
         self.field.target == Target::Ui(COLOR_SCHEME)
     }
 
-    /// The list's lines at `columns` wide, and the highlighted one's; with no choice, why not.
     fn lines(&self, columns: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let shown = self.shown();
         if shown.is_empty() {
-            let why = match self.choosing {
-                Choosing::Providers => NOTHING_TO_ADD,
+            let why = match (self.choosing, self.loading) {
+                (Choosing::Providers, Some(_)) => LOADING,
+                (_, Some(_)) => LOADING_MODELS,
+                (Choosing::Providers, None) => NOTHING_TO_ADD,
                 _ => NO_MODELS,
             };
             return (vec![Line::styled(why, fg(P.muted))], None);
@@ -496,21 +518,38 @@ impl<C: Content> Board<C> {
         (self.current()).map_or_else(Vec::new, |row| self.content.actions(row))
     }
 
-    /// List `models` for the highlighted model row in place of the rows.
-    pub fn list_models(&mut self, models: Vec<Model>) {
+    /// Put the list of `choosing` for the highlighted row in place of the rows, waiting for the
+    /// listing numbered `request`.
+    pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
         if let Some(field) = self.current().and_then(|row| row.field.clone()) {
-            self.mode = Mode::List(List::models(field, models));
+            self.mode = Mode::List(List::loading(field, choosing, request));
             self.follow = true;
         }
     }
 
-    /// List the providers of `providers` the highlighted model-providers row does not list in
-    /// place of the rows.
-    pub fn list_providers(&mut self, providers: Vec<ModelProvider>) {
-        if let Some(field) = self.current().and_then(|row| row.field.clone()) {
-            self.mode = Mode::List(List::providers(field, providers));
-            self.follow = true;
+    /// Whether a list up in place of the rows waits for the listing numbered `request`.
+    pub fn awaits(&self, request: u64) -> bool {
+        matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
+    }
+
+    /// Fill the list waiting for its listing with `answer`: the models, or the providers the
+    /// row does not list, what was typed kept; a refusal takes the list down and is returned.
+    pub fn answer(&mut self, answer: Result<runtime::Answer, String>) -> Result<(), String> {
+        let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
+            return Ok(());
+        };
+        let mut filled = match answer? {
+            runtime::Answer::Models(models) => List::models(list.field, models),
+            runtime::Answer::ModelProviders(providers) => List::providers(list.field, providers),
+            runtime::Answer::ConnectionTested | runtime::Answer::Inspection(_) => return Ok(()),
+        };
+        if !list.text.is_empty() {
+            filled.text = list.text;
+            filled.cursor = 0;
         }
+        self.mode = Mode::List(filled);
+        self.follow = true;
+        Ok(())
     }
 
     /// The color scheme the Theme colors list highlights while it is up, which the frame is

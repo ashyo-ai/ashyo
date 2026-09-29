@@ -8,6 +8,7 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 
 use super::app::{Action, Command, Generate};
+use super::board::LOADING;
 use super::format::{self, fitting, wrap};
 use super::scroll::{follow_row, scrollbar};
 use super::status::bar;
@@ -70,7 +71,8 @@ fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
     Some(offset.saturating_add_signed(rows))
 }
 
-/// A prompt a generation would send, held until it is sent or canceled.
+/// A prompt a generation would send, held until it is sent or canceled; while `loading`, the
+/// number of the inspection it waits for, its title and artifact empty.
 pub struct Inspector {
     pub title: String,
     pub subtitle: String,
@@ -78,9 +80,23 @@ pub struct Inspector {
     pub generate: Generate,
     /// The window's first row.
     pub offset: usize,
+    pub loading: Option<u64>,
 }
 
 impl Inspector {
+    /// The inspector of the prompt `generate` would send, waiting for the inspection numbered
+    /// `request`.
+    pub fn loading(generate: Generate, request: u64) -> Inspector {
+        Inspector {
+            title: "Prompt inspector".to_owned(),
+            subtitle: String::new(),
+            artifact: String::new(),
+            generate,
+            offset: 0,
+            loading: Some(request),
+        }
+    }
+
     /// The inspection `json` of the prompt `generate` would send.
     pub fn new(json: &str, generate: Generate) -> Result<Inspector, String> {
         let inspection = parse(json)?;
@@ -100,11 +116,16 @@ impl Inspector {
             artifact: text(&inspection["artifact"]),
             generate,
             offset: 0,
+            loading: None,
         })
     }
 
     pub fn title(&self, columns: usize) -> String {
-        let keys = "enter: send, esc: cancel";
+        let keys = if self.loading.is_some() {
+            "esc: cancel"
+        } else {
+            "enter: send, esc: cancel"
+        };
         let mut candidates = Vec::new();
         if self.subtitle.is_empty() {
             candidates.push(format!("{} — {keys}", self.title));
@@ -116,10 +137,11 @@ impl Inspector {
         fitting(columns, &candidates)
     }
 
-    /// Enter sends the prompt, Esc cancels the generation, and the scroll keys scroll a window
-    /// of `visible` rows.
+    /// Enter sends the prompt once it is there, Esc cancels the generation, and the scroll keys
+    /// scroll a window of `visible` rows.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
+            KeyCode::Enter if self.loading.is_some() => Command::None,
             KeyCode::Enter => Command::Do(Action::Generate(self.generate.clone())),
             KeyCode::Esc => Command::Back,
             _ => {
@@ -131,8 +153,16 @@ impl Inspector {
         }
     }
 
-    /// The artifact wrapped in `window`, scrolled.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        if self.loading.is_some() {
+            buffer.set_line(
+                window.x,
+                window.y,
+                &Line::styled(LOADING, fg(P.muted)),
+                window.width,
+            );
+            return;
+        }
         let lines = wrapped(&self.artifact, text_width(window), Style::new());
         self.offset = draw_lines(buffer, window, &lines, self.offset);
     }

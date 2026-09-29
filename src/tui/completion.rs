@@ -12,6 +12,8 @@ pub const MODEL_ROWS: usize = 100;
 
 pub const NO_MODELS: &str = "no model matches";
 
+pub const LOADING_MODELS: &str = "Loading models...";
+
 pub const CURRENT_MODEL: &str = " •";
 
 /// A row of the dock: what taking it writes, what it shows, the description beside that, and
@@ -31,6 +33,9 @@ pub enum Source {
     History,
     /// The listing, and the model the chat has.
     Models(Vec<Model>, Option<String>),
+    /// The model picker waiting for the listing the runtime numbered so, and the model the chat
+    /// has.
+    Loading(u64, Option<String>),
 }
 
 /// The dock: its list, the rows offered, the highlighted one, and the first in the window; the
@@ -119,7 +124,12 @@ impl Dock {
         Dock::open(Source::Models(models, current), rows)
     }
 
-    /// The rows the dock takes: its rows, or the one saying the model picker lists nothing.
+    pub fn loading(request: u64, current: Option<String>) -> Dock {
+        Dock::open(Source::Loading(request, current), Vec::new())
+    }
+
+    /// The rows the dock takes: its rows, or the one saying the model picker lists nothing or
+    /// is loading.
     pub fn height(&self) -> usize {
         self.rows.len().max(1)
     }
@@ -129,7 +139,7 @@ impl Dock {
     }
 
     pub fn is_models(&self) -> bool {
-        matches!(self.source, Source::Models(..))
+        matches!(self.source, Source::Models(..) | Source::Loading(..))
     }
 
     pub fn derive(text: &str, temporary: bool, inspector: bool) -> Option<Dock> {

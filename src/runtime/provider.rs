@@ -672,11 +672,23 @@ impl Runtime {
     /// reopened, or replaced meanwhile learning nothing. A failed fetch learns nothing; a chat
     /// without a provider has nothing to learn.
     pub fn refresh_chat_connection_metadata(&self, chat_id: &str) -> Result<()> {
+        self.refresh_opening(chat_id, None).map(drop)
+    }
+
+    /// [`Runtime::refresh_chat_connection_metadata`] for the chat open as the opening numbered
+    /// `opening`, or as whichever opening it is with none. Returns whether it applied what it
+    /// learned to that opening: false for a chat without a provider, and for one closed,
+    /// reopened, or replaced before or while it fetched.
+    pub(super) fn refresh_opening(&self, chat_id: &str, opening: Option<u64>) -> Result<bool> {
         let adapter = match self.adapter(chat_id) {
-            Err(Error::Chat(chat::Error::NoProvider)) => return Ok(()),
+            Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
+            Err(Error::ChatNotLoaded) if opening.is_some() => return Ok(false),
             adapter => adapter?,
         };
-        let opening = adapter.chat.opening;
+        let opening = opening.unwrap_or(adapter.chat.opening);
+        if adapter.chat.opening != opening {
+            return Ok(false);
+        }
         let size = fetch_chat_connection_context_size(&adapter.chat, &adapter.config, &adapter);
         let providers = if self.model_provider_names_missing() {
             let fetched = self.fetch_model_provider_list(adapter.config.provider(adapter.provider));
@@ -695,7 +707,7 @@ impl Runtime {
                          was closed or reopened while it was fetched"
                     );
                 }
-                return Ok(());
+                return Ok(false);
             }
         };
         if let Some(size) = size {
@@ -706,7 +718,7 @@ impl Runtime {
         for provider in providers.into_iter().flatten() {
             names.insert(provider.id, provider.name);
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Test the connection of the open chat with `chat_id` as [`Adapter::test_connection`]
@@ -741,12 +753,13 @@ mod tests {
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, OnceLock};
     use std::thread;
+    use std::time::Duration;
 
     use super::*;
-    use crate::runtime::Paths;
+    use crate::runtime::{Paths, StreamEvent};
 
     const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 
@@ -823,25 +836,30 @@ mod tests {
         let runtime: Arc<OnceLock<Runtime>> = Arc::default();
         let chat_id: Arc<OnceLock<String>> = Arc::default();
         let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));
-        let reopened = AtomicBool::new(false);
-        let reopening = AtomicBool::new(false);
+        let listings = AtomicUsize::new(0);
         let port = serve(move |path| {
-            if path != "/api/v1/providers" || reopening.load(Ordering::SeqCst) {
+            if path != "/api/v1/providers" {
                 return (500, String::new());
             }
-            if !reopened.swap(true, Ordering::SeqCst) {
-                let (runtime, id) = (reopener.get().unwrap(), id_cell.get().unwrap());
-                reopening.store(true, Ordering::SeqCst);
-                runtime.close_chat(id).unwrap();
-                runtime.open_chat(id).unwrap();
-                reopening.store(false, Ordering::SeqCst);
+            match listings.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    let (runtime, id) = (reopener.get().unwrap(), id_cell.get().unwrap());
+                    runtime.close_chat(id).unwrap();
+                    runtime.open_chat(id).unwrap();
+                    (200, PROVIDERS.to_owned())
+                }
+                // The reopening's own refresh, which learns nothing.
+                1 => (500, String::new()),
+                _ => (200, PROVIDERS.to_owned()),
             }
-            (200, PROVIDERS.to_owned())
         });
         let runtime = runtime.get_or_init(|| loopback_runtime("names-reopened", port));
         let id = openrouter_chat(runtime);
         chat_id.set(id.clone()).unwrap();
+        let events = runtime.stream_events();
         runtime.refresh_chat_connection_metadata(&id).unwrap();
+        let event = events.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(matches!(event, StreamEvent::Refreshed { chat_id } if chat_id == id));
         assert!(runtime.model_provider_names_missing());
         runtime.refresh_chat_connection_metadata(&id).unwrap();
         let names = runtime.lock().providers.model_provider_names.clone();

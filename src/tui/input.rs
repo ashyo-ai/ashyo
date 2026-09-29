@@ -417,6 +417,7 @@ impl App {
                     self.dock = None;
                     self.put_composer(text);
                 }
+                Source::Loading(..) => self.dock = None,
                 Source::Models(..) => {
                     let model = dock.rows.get(dock.cursor).map(|row| row.value.clone());
                     self.dock = None;
@@ -452,6 +453,7 @@ impl App {
         self.dock = match source {
             Some(Source::History) => Dock::history(&self.history, text, self.wall_now()),
             Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
+            Some(Source::Loading(request, current)) => Some(Dock::loading(request, current)),
             _ => Dock::derive(text, temporary, inspector),
         };
         if !open && self.dock_room() == 0 {
@@ -487,20 +489,16 @@ impl App {
         }
     }
 
-    /// The model picker on the shown chat's connection, refused with no chat shown; a listing
-    /// that fails is reported.
     fn open_model_picker(&mut self) {
         let Some(chat) = &self.chat else {
             return self.show(Report::Notice(NO_CHAT.to_owned()));
         };
-        let (id, current) = (chat.id.clone(), chat.status.model.clone());
-        let models = match (self.list_models)(&self.runtime, Listing::Chat(&id)) {
-            Ok(models) => models,
-            Err(e) => return self.fail(e.to_string()),
-        };
-        if self.dock_room() > 0 {
-            self.dock = Some(Dock::models(models, current, self.composer.text()));
+        if self.dock_room() == 0 {
+            return;
         }
+        let (id, current) = (chat.id.clone(), chat.status.model.clone());
+        let request = self.start_listing(Listing::Chat(id));
+        self.dock = Some(Dock::loading(request, current));
     }
 
     /// Up or down with the composer focused, walking the input history where recall is what

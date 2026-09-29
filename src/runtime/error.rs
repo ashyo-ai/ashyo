@@ -34,6 +34,8 @@ pub enum Error {
     NotStreaming,
     /// Closing was asked of a chat a generation is streaming into.
     ClosingWhileStreaming,
+    /// The worker running the provider request with this name panicked.
+    Panicked(&'static str),
 }
 
 impl From<config::Error> for Error {
@@ -78,6 +80,7 @@ impl fmt::Display for Error {
             Error::ClosingWhileStreaming => {
                 write!(f, "Cannot close chat while streaming is in progress.")
             }
+            Error::Panicked(name) => write!(f, "The {name} panicked."),
         }
     }
 }
@@ -95,7 +98,8 @@ impl std::error::Error for Error {
             | Error::ModelPickerUnavailable(_)
             | Error::ModelProvidersUnavailable(_)
             | Error::NotStreaming
-            | Error::ClosingWhileStreaming => None,
+            | Error::ClosingWhileStreaming
+            | Error::Panicked(_) => None,
         }
     }
 }

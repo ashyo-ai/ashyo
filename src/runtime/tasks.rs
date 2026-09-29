@@ -40,7 +40,7 @@ pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
 
 /// The text of a panic's payload: the message of a `panic!` with a `&str` or a `String`, else
 /// `Box<dyn Any>`, as the standard panic hook prints it.
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
+pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
         .copied()
