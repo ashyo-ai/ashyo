@@ -1,21 +1,21 @@
 use serde::{Deserialize, Serialize};
+use strum::IntoStaticStr;
 
 use crate::prompt::Candidate;
 
 use super::{Estimate, sum_context_estimates};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionKind {
     #[default]
+    #[strum(serialize = "Evicted messages")]
     EvictedRange,
 }
 
 impl RejectionKind {
     pub fn label(self) -> &'static str {
-        match self {
-            RejectionKind::EvictedRange => "Evicted messages",
-        }
+        self.into()
     }
 }
 
@@ -26,23 +26,22 @@ pub enum EvictionPolicy {
     Budget,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+/// Its label says why the run was evicted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionStrategy {
     /// Lowest priority first: the example messages.
+    #[strum(serialize = "Evicted by priority to fit the context budget.")]
     Priority,
     /// Oldest first: a contiguous run of chat messages.
     #[default]
+    #[strum(serialize = "Evicted oldest-first to fit the context budget.")]
     OldestFirst,
 }
 
 impl EvictionStrategy {
-    /// Why the run was evicted.
     pub fn label(self) -> &'static str {
-        match self {
-            EvictionStrategy::OldestFirst => "Evicted oldest-first to fit the context budget.",
-            EvictionStrategy::Priority => "Evicted by priority to fit the context budget.",
-        }
+        self.into()
     }
 }
 

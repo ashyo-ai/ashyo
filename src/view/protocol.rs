@@ -4,10 +4,7 @@ use crate::config::Protocol;
 
 impl Protocol {
     pub fn label(self) -> &'static str {
-        match self {
-            Protocol::ChatCompletions => "Chat Completions",
-            Protocol::TextCompletions => "Text Completions",
-        }
+        self.into()
     }
 
     /// Sent as one serialized text rather than as a message list.

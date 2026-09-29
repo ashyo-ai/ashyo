@@ -10,6 +10,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use serde_json::Value;
+use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Report};
 use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
@@ -217,20 +218,18 @@ impl Ask {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum Answer {
+    #[strum(serialize = "Discard and switch")]
     Discard,
+    #[strum(serialize = "Save then switch")]
     SaveThen,
     Cancel,
 }
 
 impl Answer {
     fn label(self) -> &'static str {
-        match self {
-            Answer::Discard => "Discard and switch",
-            Answer::SaveThen => "Save then switch",
-            Answer::Cancel => "Cancel",
-        }
+        self.into()
     }
 }
 

@@ -1,42 +1,50 @@
+use strum::{EnumProperty, IntoStaticStr};
+
 use crate::chat::Chat;
 use crate::prompt::{Candidate, CandidateKind};
 
 /// The group of items an overview totals together.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Category {
+    #[strum(serialize = "System prompt")]
     SystemPrompt,
     Injections,
+    #[strum(serialize = "Chat history")]
     ChatHistory,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+impl Category {
+    pub fn label(self) -> &'static str {
+        self.into()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Origin {
+    #[strum(serialize = "Context Template")]
     ContextTemplate,
+    #[strum(serialize = "Chat history")]
     ChatHistory,
 }
 
 impl Origin {
     pub fn label(self) -> &'static str {
-        match self {
-            Origin::ContextTemplate => "Context Template",
-            Origin::ChatHistory => "Chat history",
-        }
+        self.into()
     }
 }
 
 /// When the planner may evict an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Eviction {
+    #[strum(serialize = "Eviction: Never")]
     Never,
+    #[strum(serialize = "Eviction: On overflow")]
     Overflow,
 }
 
 impl Eviction {
     pub fn label(self) -> &'static str {
-        match self {
-            Eviction::Never => "Eviction: Never",
-            Eviction::Overflow => "Eviction: On overflow",
-        }
+        self.into()
     }
 }
 
@@ -182,30 +190,12 @@ fn category_entry(kind: CandidateKind) -> &'static CategoryEntry {
 
 impl CandidateKind {
     pub fn label(self) -> &'static str {
-        match self {
-            CandidateKind::SystemPrompt => "System prompt",
-            CandidateKind::Persona => "Persona · Description",
-            CandidateKind::CharacterDescription => "Character · Description",
-            CandidateKind::CharacterPersonality => "Character · Personality",
-            CandidateKind::CharacterExampleMessages => "Character · Example Messages",
-            CandidateKind::Scenario => "Character · Scenario",
-            CandidateKind::ChatMessage => "Turn",
-            CandidateKind::UserFillerMessage => "User Filler Message",
-        }
+        self.into()
     }
 
     /// Under the overview's injections category.
     pub fn overview_label(self) -> &'static str {
-        match self {
-            CandidateKind::CharacterDescription => "Character description",
-            CandidateKind::CharacterPersonality => "Character personality",
-            CandidateKind::CharacterExampleMessages => "Example messages",
-            CandidateKind::Scenario => "Scenario",
-            CandidateKind::Persona => "Persona description",
-            CandidateKind::SystemPrompt => "System Prompt",
-            CandidateKind::ChatMessage => "Chat Message",
-            CandidateKind::UserFillerMessage => "User Filler Message",
-        }
+        self.get_str("overview").expect("every kind carries an overview label")
     }
 
     /// The kind's category: its declared one, else the fallback.

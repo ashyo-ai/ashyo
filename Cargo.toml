@@ -20,6 +20,7 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 ring = { version = "0.17.14", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
+strum = { version = "0.28.0", default-features = false, features = ["derive"] }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = { version = "2.0.21", default-features = false }
 tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }

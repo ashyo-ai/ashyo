@@ -1,6 +1,7 @@
 //! A prompt's snapshot and context plan, read instead of live state.
 
 use serde::{Deserialize, Serialize};
+use strum::IntoStaticStr;
 use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Timestamp};
@@ -9,23 +10,22 @@ use crate::prompt::{Candidate, Inputs};
 
 use super::{Budget, Estimate, EvictionRun, collect_context_candidates};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestType {
+    #[strum(serialize = "Send")]
     Completion,
     /// Another alternate of the last turn, generated without it.
+    #[strum(serialize = "Swipe")]
     CompletionSwipe,
     /// The last message continued, left open.
+    #[strum(serialize = "Completion Continue")]
     CompletionContinue,
 }
 
 impl RequestType {
     pub fn label(self) -> &'static str {
-        match self {
-            RequestType::Completion => "Send",
-            RequestType::CompletionSwipe => "Swipe",
-            RequestType::CompletionContinue => "Completion Continue",
-        }
+        self.into()
     }
 }
 

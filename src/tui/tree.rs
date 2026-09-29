@@ -9,6 +9,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
+use strum::IntoStaticStr;
 
 use super::app::{Action, Command};
 use super::format::{char_width, fitting, spans_width};
@@ -22,12 +23,15 @@ const ROOT: usize = 0;
 const ROOT_LABEL: &str = "chat";
 
 /// In the order Tab cycles them; it opens on `All` every time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum View {
+    #[strum(serialize = "all")]
     All,
     /// The assistant's rows and the user turns with text, which begin the turns.
+    #[strum(serialize = "assistant-only")]
     Assistant,
     /// The labeled rows and the rows above them.
+    #[strum(serialize = "labels-only")]
     Labels,
 }
 
@@ -41,11 +45,7 @@ impl View {
     }
 
     pub fn name(self) -> &'static str {
-        match self {
-            View::All => "all",
-            View::Assistant => "assistant-only",
-            View::Labels => "labels-only",
-        }
+        self.into()
     }
 }
 

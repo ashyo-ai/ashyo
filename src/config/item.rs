@@ -1,20 +1,28 @@
-use std::fmt;
-
 use serde_json::{Map, Value};
+use strum::EnumProperty;
 
 use super::node::{self, Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Displays as its noun; its `path` is where the config file holds its items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, EnumProperty)]
 pub enum Kind {
+    #[strum(serialize = "connection preset", props(path = "config.connection_presets"))]
     Connection,
+    #[strum(serialize = "chat-completions sampler preset", props(path = "config.sampler_presets.chat_completions"))]
     ChatCompletions,
+    #[strum(serialize = "text-completions sampler preset", props(path = "config.sampler_presets.text_completions"))]
     TextCompletions,
+    #[strum(serialize = "system prompt", props(path = "config.system_prompts"))]
     SystemPrompt,
+    #[strum(serialize = "context template", props(path = "config.context_templates"))]
     ContextTemplate,
+    #[strum(serialize = "instruct template", props(path = "config.instruct_templates"))]
     InstructTemplate,
+    #[strum(serialize = "persona", props(path = "config.personas"))]
     Persona,
+    #[strum(serialize = "character", props(path = "config.characters"))]
     Character,
 }
 
@@ -54,31 +62,7 @@ impl Kind {
     }
 
     fn path(self) -> &'static str {
-        match self {
-            Kind::Connection => "config.connection_presets",
-            Kind::ChatCompletions => "config.sampler_presets.chat_completions",
-            Kind::TextCompletions => "config.sampler_presets.text_completions",
-            Kind::SystemPrompt => "config.system_prompts",
-            Kind::ContextTemplate => "config.context_templates",
-            Kind::InstructTemplate => "config.instruct_templates",
-            Kind::Persona => "config.personas",
-            Kind::Character => "config.characters",
-        }
-    }
-}
-
-impl fmt::Display for Kind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Kind::Connection => "connection preset",
-            Kind::ChatCompletions => "chat-completions sampler preset",
-            Kind::TextCompletions => "text-completions sampler preset",
-            Kind::SystemPrompt => "system prompt",
-            Kind::ContextTemplate => "context template",
-            Kind::InstructTemplate => "instruct template",
-            Kind::Persona => "persona",
-            Kind::Character => "character",
-        })
+        self.get_str("path").expect("every kind has a config path")
     }
 }
 

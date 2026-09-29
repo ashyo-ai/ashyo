@@ -1,6 +1,7 @@
 //! Prompt inspection and the itemization of context records.
 
 use serde_json::{Value, json};
+use strum::{EnumMessage, IntoStaticStr};
 
 use crate::chat::{Chat, Message, Result};
 use crate::config::Protocol;
@@ -11,32 +12,27 @@ use super::{
     build_prompt_overview, build_prompt_tree, decode_context_record,
 };
 
-/// Where an itemization's prompt came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where an itemization's prompt came from; its message describes that to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumMessage)]
 pub enum ItemizationStatus {
+    #[strum(message = "Frozen when this message was generated and read back from disk.")]
     Recorded,
-    /// No record was written, so it is lost when the app restarts.
+    #[strum(
+        serialize = "This session only",
+        message = "Held in memory. No record was written, so it is lost when the app restarts."
+    )]
     InMemory,
+    #[strum(serialize = "Not recorded", message = "No itemization was recorded for this message.")]
     Unavailable,
 }
 
 impl ItemizationStatus {
     pub fn label(self) -> &'static str {
-        match self {
-            ItemizationStatus::Recorded => "Recorded",
-            ItemizationStatus::InMemory => "This session only",
-            ItemizationStatus::Unavailable => "Not recorded",
-        }
+        self.into()
     }
 
     pub fn description(self) -> &'static str {
-        match self {
-            ItemizationStatus::Recorded => "Frozen when this message was generated and read back from disk.",
-            ItemizationStatus::InMemory => {
-                "Held in memory. No record was written, so it is lost when the app restarts."
-            }
-            ItemizationStatus::Unavailable => "No itemization was recorded for this message.",
-        }
+        self.get_message().expect("every status carries a message")
     }
 }
 

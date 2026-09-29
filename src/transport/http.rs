@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use log::{debug, trace};
+use strum::IntoStaticStr;
 
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
@@ -139,19 +140,19 @@ pub(crate) fn agent() -> Agent {
 const SECRET_BODY_LIMIT: u64 = 1 << 20;
 
 /// What a request's body is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a request's body is, as its MIME type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum ContentType {
+    #[strum(serialize = "application/json")]
     Json,
-    /// `application/x-www-form-urlencoded`, as an OAuth token call posts.
+    /// As an OAuth token call posts.
+    #[strum(serialize = "application/x-www-form-urlencoded")]
     Form,
 }
 
 impl ContentType {
     fn mime(self) -> &'static str {
-        match self {
-            ContentType::Json => "application/json",
-            ContentType::Form => "application/x-www-form-urlencoded",
-        }
+        self.into()
     }
 }
 

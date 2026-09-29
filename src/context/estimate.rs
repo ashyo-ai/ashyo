@@ -2,6 +2,7 @@ use std::iter::Sum;
 use std::ops::{Add, Sub};
 
 use serde::{Deserialize, Serialize};
+use strum::{EnumMessage, IntoStaticStr};
 
 pub const ESTIMATED_CONFIDENCE: f64 = 0.5;
 
@@ -23,15 +24,20 @@ pub enum Unit {
     Tokens,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum Method {
     #[default]
     Unknown,
+    #[strum(serialize = "Byte classes")]
     ByteClasses,
+    #[strum(serialize = "Fixed template overhead")]
     FixedOverhead,
+    #[strum(serialize = "Backend token count")]
     TokenCount,
+    #[strum(serialize = "Ashyo tokenizer")]
     Tokenizer,
+    #[strum(serialize = "Calibrated envelope")]
     Calibrated,
     /// A backend count less the itemized entries.
     Remainder,
@@ -40,43 +46,28 @@ pub enum Method {
 
 impl Method {
     pub fn label(self) -> &'static str {
-        match self {
-            Method::Unknown => "Unknown",
-            Method::ByteClasses => "Byte classes",
-            Method::FixedOverhead => "Fixed template overhead",
-            Method::TokenCount => "Backend token count",
-            Method::Tokenizer => "Ashyo tokenizer",
-            Method::Calibrated => "Calibrated envelope",
-            Method::Remainder => "Remainder",
-            Method::Mixed => "Mixed",
-        }
+        self.into()
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// Its message describes the tier to the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumMessage)]
 pub enum Tier {
-    /// The backend reported it for the exact bytes sent.
+    #[strum(message = "The backend reported this count for the exact bytes sent.")]
     Measured,
-    /// Tokenized locally, the provider's template approximated.
+    #[strum(message = "Ashyo tokenized this content; the provider's chat template is approximated.")]
     Counted,
+    #[strum(message = "Approximated from content statistics; the true count varies by model.")]
     Estimated,
 }
 
 impl Tier {
     pub fn label(self) -> &'static str {
-        match self {
-            Tier::Measured => "Measured",
-            Tier::Counted => "Counted",
-            Tier::Estimated => "Estimated",
-        }
+        self.into()
     }
 
     pub fn description(self) -> &'static str {
-        match self {
-            Tier::Measured => "The backend reported this count for the exact bytes sent.",
-            Tier::Counted => "Ashyo tokenized this content; the provider's chat template is approximated.",
-            Tier::Estimated => "Approximated from content statistics; the true count varies by model.",
-        }
+        self.get_message().expect("every tier carries a message")
     }
 
     pub fn of(method: Method) -> Tier {

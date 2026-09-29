@@ -6,6 +6,7 @@ use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
 use crate::tokenizer::{Vocabularies, Vocabulary};
 use log::warn;
+use strum::IntoStaticStr;
 
 use super::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier, TokenWeight,
@@ -13,27 +14,26 @@ use super::{
     combine_context_estimate_tiers, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Overhead {
     /// The story string's sequences around what the rows render.
+    #[strum(serialize = "Story string")]
     StoryString,
     /// The messages' sequences, separators, and filler message around their content.
+    #[strum(serialize = "Filler message")]
     FillerMessage,
+    #[strum(serialize = "Generation prefix")]
     GenerationPrefix,
+    #[strum(serialize = "Message envelope")]
     MessageEnvelope,
     /// Beyond the request's messages.
+    #[strum(serialize = "Request overhead")]
     RequestOverhead,
 }
 
 impl Overhead {
     pub fn label(self) -> &'static str {
-        match self {
-            Overhead::StoryString => "Story string",
-            Overhead::FillerMessage => "Filler message",
-            Overhead::GenerationPrefix => "Generation prefix",
-            Overhead::MessageEnvelope => "Message envelope",
-            Overhead::RequestOverhead => "Request overhead",
-        }
+        self.into()
     }
 }
 
@@ -126,9 +126,7 @@ impl OverviewKey {
     pub fn label(self) -> &'static str {
         match self {
             OverviewKey::TemplateScaffolding => "Envelope overhead",
-            OverviewKey::Category(Category::SystemPrompt) => "System prompt",
-            OverviewKey::Category(Category::Injections) => "Injections",
-            OverviewKey::Category(Category::ChatHistory) => "Chat history",
+            OverviewKey::Category(category) => category.label(),
         }
     }
 }

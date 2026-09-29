@@ -38,14 +38,7 @@ pub fn library_kinds() -> Vec<LibraryKind> {
 
 impl ContextSection {
     pub fn label(self) -> &'static str {
-        match self {
-            ContextSection::SystemPrompt => "System prompt",
-            ContextSection::LoreEarly => "Lore (early)",
-            ContextSection::Persona => "Persona",
-            ContextSection::Character => "Character",
-            ContextSection::Scenario => "Scenario",
-            ContextSection::LoreLate => "Lore (late)",
-        }
+        self.into()
     }
 
     /// Whether a row of the section cannot be moved or disabled.

@@ -11,6 +11,7 @@ pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
 
 use serde::{Deserialize, Serialize};
+use strum::{EnumProperty, IntoStaticStr};
 
 use crate::chat;
 use crate::context::{Collector, Estimate, Provenance};
@@ -32,17 +33,26 @@ impl From<chat::Role> for Role {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Labeled as the itemization's breakdown names it; `overview` is its name under the overview's injections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, EnumProperty)]
 #[serde(rename_all = "snake_case")]
 pub enum CandidateKind {
+    #[strum(serialize = "System prompt", props(overview = "System Prompt"))]
     SystemPrompt,
+    #[strum(serialize = "Persona · Description", props(overview = "Persona description"))]
     Persona,
+    #[strum(serialize = "Character · Description", props(overview = "Character description"))]
     CharacterDescription,
+    #[strum(serialize = "Character · Personality", props(overview = "Character personality"))]
     CharacterPersonality,
+    #[strum(serialize = "Character · Scenario", props(overview = "Scenario"))]
     Scenario,
+    #[strum(serialize = "Character · Example Messages", props(overview = "Example messages"))]
     CharacterExampleMessages,
+    #[strum(serialize = "Turn", props(overview = "Chat Message"))]
     ChatMessage,
     /// Rendering adds it itself.
+    #[strum(serialize = "User Filler Message", props(overview = "User Filler Message"))]
     UserFillerMessage,
 }
 

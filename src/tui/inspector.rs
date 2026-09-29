@@ -6,6 +6,7 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
+use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
@@ -121,20 +122,18 @@ impl Inspector {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The itemization's tabs, by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum View {
     Overview,
     Breakdown,
+    #[strum(serialize = "Prompt as sent")]
     Prompt,
 }
 
 impl View {
     fn name(self) -> &'static str {
-        match self {
-            View::Overview => "Overview",
-            View::Breakdown => "Breakdown",
-            View::Prompt => "Prompt as sent",
-        }
+        self.into()
     }
 }
 

@@ -10,6 +10,7 @@ use ashyo::view::{
 };
 use ratatui::text::Line;
 use serde_json::{Map, Value, json};
+use strum::IntoStaticStr;
 
 use super::app::Action;
 use super::board::{
@@ -58,7 +59,7 @@ pub const CREDENTIAL: &str = "Credential";
 pub const NO_ACCOUNT: &str = "No account is chosen; choose or add one to hold a credential.";
 
 /// In the order they are listed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum Category {
     Appearance,
     Connection,
@@ -71,14 +72,9 @@ pub const CATEGORIES: [Category; 5] =
     [Category::Appearance, Category::Connection, Category::Samplers, Category::Prompt, Category::Participants];
 
 impl Category {
+    /// Its variant's name.
     pub fn name(self) -> &'static str {
-        match self {
-            Category::Appearance => "Appearance",
-            Category::Connection => "Connection",
-            Category::Samplers => "Samplers",
-            Category::Prompt => "Prompt",
-            Category::Participants => "Participants",
-        }
+        self.into()
     }
 }
 

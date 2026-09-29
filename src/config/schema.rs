@@ -2,15 +2,18 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use strum::IntoStaticStr;
 
 use super::node::{Node, field_path, fields, is_known, load_vec, nodes, sparse_elements};
 use super::value as v;
 use crate::provider::ProviderKey;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum Protocol {
+    #[strum(serialize = "Chat Completions")]
     ChatCompletions,
+    #[strum(serialize = "Text Completions")]
     TextCompletions,
 }
 
@@ -24,14 +27,17 @@ pub enum IncludeNames {
 }
 
 /// A section of the story string a context-template row renders.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextSection {
+    #[strum(serialize = "System prompt")]
     SystemPrompt,
+    #[strum(serialize = "Lore (early)")]
     LoreEarly,
     Persona,
     Character,
     Scenario,
+    #[strum(serialize = "Lore (late)")]
     LoreLate,
 }
 

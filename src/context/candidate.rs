@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use strum::IntoStaticStr;
 
 use crate::chat::{Chat, Result};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind};
@@ -17,48 +18,46 @@ const EXAMPLE_MESSAGE_PRIORITY: i32 = -100;
 
 const CHAT_MESSAGE_PRIORITY: i32 = 0;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum Collector {
+    #[strum(serialize = "System prompt")]
     SystemPrompt,
+    #[strum(serialize = "Persona")]
     Persona,
+    #[strum(serialize = "Character description")]
     CharacterDescription,
+    #[strum(serialize = "Character personality")]
     CharacterPersonality,
+    #[strum(serialize = "Example messages")]
     CharacterExampleMessages,
+    #[strum(serialize = "Scenario")]
     Scenario,
+    #[strum(serialize = "Chat history")]
     Transcript,
+    #[strum(serialize = "Connection test")]
     ConnectionTest,
 }
 
 impl Collector {
     pub fn label(self) -> &'static str {
-        match self {
-            Collector::SystemPrompt => "System prompt",
-            Collector::Persona => "Persona",
-            Collector::CharacterDescription => "Character description",
-            Collector::CharacterPersonality => "Character personality",
-            Collector::CharacterExampleMessages => "Example messages",
-            Collector::Scenario => "Scenario",
-            Collector::Transcript => "Chat history",
-            Collector::ConnectionTest => "Connection test",
-        }
+        self.into()
     }
 }
 
 /// Serialized as an object of its `kind` with the kind's own fields beside it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
     /// Included whenever its collector runs.
     #[default]
+    #[strum(serialize = "Always included")]
     Always,
 }
 
 impl Trigger {
     pub fn label(&self) -> &'static str {
-        match self {
-            Trigger::Always => "Always included",
-        }
+        self.into()
     }
 }
 
