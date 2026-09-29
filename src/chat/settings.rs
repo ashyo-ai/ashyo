@@ -102,7 +102,7 @@ impl SettingsPatch {
 }
 
 /// Every kind, in the order a state holds their selections.
-const KINDS: [Kind; 8] = [
+pub(super) const KINDS: [Kind; 8] = [
     Kind::Connection,
     Kind::ChatCompletions,
     Kind::TextCompletions,
@@ -206,7 +206,7 @@ impl State {
 
     /// Select the item of `kind` named `name`; none selects a persona's or character's shipped
     /// default, as a persona or character is always selected.
-    fn select(&mut self, kind: Kind, name: Option<String>) {
+    pub(super) fn select(&mut self, kind: Kind, name: Option<String>) {
         let participant = |name: Option<String>| {
             name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned())
         };
@@ -402,7 +402,7 @@ impl State {
         Ok(())
     }
 
-    fn clear_overrides(&mut self, kind: Kind) {
+    pub(super) fn clear_overrides(&mut self, kind: Kind) {
         if let Ok(overrides) = self.overrides_mut(kind) {
             overrides.clear();
         }

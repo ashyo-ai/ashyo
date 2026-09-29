@@ -5,20 +5,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
+use super::settings::KINDS;
 use super::write::write_file;
 use super::{Bundle, Chat, Error, Meta, Result, Role, State, Turn, parse_state, state_to_string};
-use crate::config::{Config, builtin};
+use crate::config::{Config, Kind, builtin};
 use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
-
-/// Whether `items` holds one named `name`.
-fn exists<T>(items: &[T], name: &str, item_name: impl Fn(&T) -> &str) -> bool {
-    items.iter().any(|item| item_name(item) == name)
-}
-
-/// Whether `preset` names none of `items`; no selection is never missing.
-fn missing<T>(preset: Option<&str>, items: &[T], item_name: impl Fn(&T) -> &str) -> bool {
-    preset.is_some_and(|name| !exists(items, name, item_name))
-}
 
 impl State {
     /// Point every selection naming a config item that no longer exists elsewhere: a connection
@@ -29,70 +20,20 @@ impl State {
     /// connection's overrides and preset. Returns whether anything changed.
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
         let before = self.clone();
-        let connection = &mut self.connection;
-        if missing(
-            connection.preset.as_deref(),
-            &config.connection_presets,
-            |item| &item.name,
-        ) {
-            connection.preset = None;
+        for kind in KINDS {
+            if self
+                .selection(kind)
+                .is_some_and(|name| !config.item_exists(kind, name))
+            {
+                self.select(kind, kind.default_name().map(str::to_owned));
+                if kind != Kind::Connection {
+                    self.clear_overrides(kind);
+                }
+            }
         }
         if self.refresh_connection(config).is_err() {
             self.connection.overrides.clear();
             self.connection.preset = None;
-        }
-        let samplers = &mut self.samplers;
-        if missing(
-            samplers.chat_completions.preset.as_deref(),
-            &config.sampler_presets.chat_completions,
-            |item| &item.name,
-        ) {
-            samplers.chat_completions.preset = None;
-            samplers.chat_completions.overrides.clear();
-        }
-        if missing(
-            samplers.text_completions.preset.as_deref(),
-            &config.sampler_presets.text_completions,
-            |item| &item.name,
-        ) {
-            samplers.text_completions.preset = None;
-            samplers.text_completions.overrides.clear();
-        }
-        let prompt = &mut self.prompt;
-        if missing(
-            prompt.system_prompt.preset.as_deref(),
-            &config.system_prompts,
-            |item| &item.name,
-        ) {
-            prompt.system_prompt.preset = Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
-            prompt.system_prompt.overrides.clear();
-        }
-        if missing(
-            prompt.context_template.preset.as_deref(),
-            &config.context_templates,
-            |item| &item.name,
-        ) {
-            prompt.context_template.preset = Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
-        }
-        if missing(
-            prompt.instruct_template.preset.as_deref(),
-            &config.instruct_templates,
-            |item| &item.name,
-        ) {
-            prompt.instruct_template.preset = Some(builtin::DEFAULT_INSTRUCT_TEMPLATE.to_owned());
-        }
-        let participants = &mut self.participants;
-        if !exists(&config.personas, &participants.persona.preset, |item| {
-            &item.name
-        }) {
-            participants.persona.preset = builtin::DEFAULT_PERSONA.to_owned();
-            participants.persona.overrides.clear();
-        }
-        if !exists(&config.characters, &participants.character.preset, |item| {
-            &item.name
-        }) {
-            participants.character.preset = builtin::DEFAULT_CHARACTER.to_owned();
-            participants.character.overrides.clear();
         }
         *self != before
     }
