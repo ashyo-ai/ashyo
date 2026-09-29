@@ -1,12 +1,8 @@
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::mem;
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver};
-use std::thread;
+use std::sync::mpsc::Receiver;
 
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, ProviderKey};
@@ -26,8 +22,12 @@ use ashyo::tokenizer::{
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
 
+#[path = "support/http.rs"]
+mod http;
 #[path = "support/log.rs"]
 mod logs;
+
+use http::{closed_port, serve};
 
 const SYSTEM_PROMPT: &str =
     "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
@@ -75,102 +75,6 @@ fn golden(name: &str) -> String {
 }
 
 // A loopback backend.
-
-/// A loopback port nothing listens on, held for the rest of the run so that no listener or
-/// connection a parallel test opens can take it: a socket bound to it and never listening, which
-/// refuses connections as a closed port does.
-fn closed_port() -> u16 {
-    let mut address = libc::sockaddr_in {
-        sin_family: libc::AF_INET as libc::sa_family_t,
-        sin_port: 0,
-        sin_addr: libc::in_addr {
-            s_addr: u32::from(Ipv4Addr::LOCALHOST).to_be(),
-        },
-        sin_zero: [0; 8],
-    };
-    let mut length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    // SAFETY: `address` is a valid sockaddr_in of `length` bytes for both calls; the socket is
-    // deliberately never closed.
-    unsafe {
-        let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
-        assert!(socket >= 0);
-        assert_eq!(libc::bind(socket, (&raw const address).cast(), length), 0);
-        assert_eq!(
-            libc::getsockname(socket, (&raw mut address).cast(), &mut length),
-            0
-        );
-    }
-    u16::from_be(address.sin_port)
-}
-
-#[test]
-fn a_closed_port_stays_closed_for_the_rest_of_the_run() {
-    let port = closed_port();
-    assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
-    let error = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::ConnectionRefused);
-}
-
-/// Read one request's path and body; None if the connection closed first, as a probe's does.
-fn read_request(stream: &TcpStream) -> Option<(String, String)> {
-    let mut reader = BufReader::new(stream);
-    let mut head = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        head.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-    }
-    let length = head
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())?
-        })
-        .unwrap_or(0);
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).ok()?;
-    let path = head.split(' ').nth(1)?.to_owned();
-    Some((path, String::from_utf8(body).unwrap()))
-}
-
-type Handler = dyn Fn(&str, &str) -> (u16, String) + Send + Sync;
-
-/// Listen on a loopback port, answering each request with the status and body `handler` gives
-/// for its path and body, and hand each request to the test.
-fn serve(
-    handler: impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static,
-) -> (u16, Receiver<(String, String)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (sender, requests) = mpsc::channel();
-    let handler: Arc<Handler> = Arc::new(handler);
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let sender = sender.clone();
-            let handler = Arc::clone(&handler);
-            thread::spawn(move || {
-                if let Some((path, body)) = read_request(&stream) {
-                    let (status, answer) = handler(&path, &body);
-                    let _ = sender.send((path, body));
-                    let head = format!(
-                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        answer.len()
-                    );
-                    let _ = stream.write_all(head.as_bytes());
-                    let _ = stream.write_all(answer.as_bytes());
-                }
-            });
-        }
-    });
-    (port, requests)
-}
 
 /// Wait for the refresh of the connection metadata of the chat with `id` started off the caller's
 /// thread to be applied.

@@ -1,7 +1,6 @@
 use std::fs;
-use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::mem;
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
@@ -13,8 +12,12 @@ use ashyo::runtime::{Gate, Paths, Runtime};
 use ashyo::transport::{Cause, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
 use serde_json::Value;
 
+#[path = "support/http.rs"]
+mod http;
 #[path = "support/log.rs"]
 mod logs;
+
+use http::{closed_port, read_request};
 
 /// A prepared runtime under a fresh scratch root, its config setting the read timeout if given.
 fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
@@ -35,33 +38,6 @@ fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
     Runtime::prepare(paths).unwrap()
 }
 
-/// A loopback port nothing listens on, held for the rest of the run so that no listener or
-/// connection a parallel test opens can take it: a socket bound to it and never listening, which
-/// refuses connections as a closed port does.
-fn closed_port() -> u16 {
-    let mut address = libc::sockaddr_in {
-        sin_family: libc::AF_INET as libc::sa_family_t,
-        sin_port: 0,
-        sin_addr: libc::in_addr {
-            s_addr: u32::from(Ipv4Addr::LOCALHOST).to_be(),
-        },
-        sin_zero: [0; 8],
-    };
-    let mut length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
-    // SAFETY: `address` is a valid sockaddr_in of `length` bytes for both calls; the socket is
-    // deliberately never closed.
-    unsafe {
-        let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
-        assert!(socket >= 0);
-        assert_eq!(libc::bind(socket, (&raw const address).cast(), length), 0);
-        assert_eq!(
-            libc::getsockname(socket, (&raw mut address).cast(), &mut length),
-            0
-        );
-    }
-    u16::from_be(address.sin_port)
-}
-
 #[test]
 fn a_closed_port_stays_closed_for_the_rest_of_the_run() {
     let port = closed_port();
@@ -80,33 +56,6 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
     (result, start.elapsed())
 }
 
-/// Read one request's head and body; None if the connection closed first, as a probe's does.
-fn read_request(stream: &TcpStream) -> Option<String> {
-    let mut reader = BufReader::new(stream);
-    let mut head = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        head.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-    }
-    let length = head
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())?
-        })
-        .unwrap_or(0);
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).ok()?;
-    Some(head + &String::from_utf8(body).unwrap())
-}
-
 /// Listen on a loopback port, and for each connection that sends a request, hand the request to
 /// the test and let `respond` answer it.
 fn serve(respond: impl Fn(&mut TcpStream) + Send + 'static) -> (u16, Receiver<String>) {
@@ -117,7 +66,7 @@ fn serve(respond: impl Fn(&mut TcpStream) + Send + 'static) -> (u16, Receiver<St
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             if let Some(request) = read_request(&stream) {
-                let _ = sender.send(request);
+                let _ = sender.send(request.head + &request.body);
                 respond(&mut stream);
             }
         }

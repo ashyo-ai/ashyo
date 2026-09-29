@@ -1,9 +1,7 @@
 use std::fs;
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -15,8 +13,12 @@ use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
 use ashyo::view::TurnView;
 use serde_json::{Map, Value, json};
 
+#[path = "support/http.rs"]
+mod http;
 #[path = "support/log.rs"]
 mod logs;
+
+use http::{Answer, events, serve};
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
 
@@ -61,101 +63,6 @@ fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Value {
 }
 
 // A loopback backend.
-
-/// What the backend answers a request with.
-enum Answer {
-    /// A status and a whole body.
-    Body(u16, String),
-    /// An event stream: each chunk written after its delay, then the connection held open for
-    /// the hold.
-    Events(Vec<(Duration, String)>, Duration),
-}
-
-/// An event stream of `chunks` written at once, closed after them.
-fn events(chunks: Vec<String>) -> Answer {
-    let chunks = chunks.into_iter().map(|chunk| (Duration::ZERO, chunk));
-    Answer::Events(chunks.collect(), Duration::ZERO)
-}
-
-/// Read one request's path and body; None if the connection closed first, as a probe's does.
-fn read_request(stream: &TcpStream) -> Option<(String, String)> {
-    let mut reader = BufReader::new(stream);
-    let mut head = String::new();
-    loop {
-        let mut line = String::new();
-        if reader.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        head.push_str(&line);
-        if line == "\r\n" {
-            break;
-        }
-    }
-    let length = head
-        .lines()
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())?
-        })
-        .unwrap_or(0);
-    let mut body = vec![0; length];
-    reader.read_exact(&mut body).ok()?;
-    let path = head.split(' ').nth(1)?.to_owned();
-    Some((path, String::from_utf8(body).unwrap()))
-}
-
-fn answer(stream: &mut TcpStream, answer: Answer) {
-    match answer {
-        Answer::Body(status, body) => {
-            let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = stream.write_all(head.as_bytes());
-            let _ = stream.write_all(body.as_bytes());
-        }
-        Answer::Events(chunks, hold) => {
-            let head =
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
-            let _ = stream.write_all(head.as_bytes());
-            for (delay, chunk) in chunks {
-                thread::sleep(delay);
-                let _ = stream.write_all(chunk.as_bytes());
-                let _ = stream.flush();
-            }
-            thread::sleep(hold);
-        }
-    }
-}
-
-type Handler = dyn Fn(&str, &str) -> Answer + Send + Sync;
-
-/// Listen on a loopback port, answering each request as `handler` does for its path and body,
-/// and hand each request to the test.
-fn serve(
-    handler: impl Fn(&str, &str) -> Answer + Send + Sync + 'static,
-) -> (u16, Receiver<(String, String)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (sender, requests) = mpsc::channel();
-    let handler: Arc<Handler> = Arc::new(handler);
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let sender = sender.clone();
-            let handler = Arc::clone(&handler);
-            thread::spawn(move || {
-                if let Some((path, body)) = read_request(&stream) {
-                    let reply = handler(&path, &body);
-                    let _ = sender.send((path, body));
-                    answer(&mut stream, reply);
-                }
-            });
-        }
-    });
-    (port, requests)
-}
 
 /// Whether the backend is asked to abort, waiting for the request the runtime sends off the
 /// caller's thread.
