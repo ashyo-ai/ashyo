@@ -1,4 +1,4 @@
-# The test runner is `cargo nextest run`: one process per test, every binary in parallel, about 6 s for
+# The test runner is `cargo nextest run`: one process per test, every binary in parallel, about 4 s for
 # the suite against 17 s under `cargo test`. Iterate with `cargo nextest run --test <name>` or
 # `-E 'test(<name>)'`; run the whole suite once per commit.
 
