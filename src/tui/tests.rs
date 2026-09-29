@@ -604,6 +604,15 @@ fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
     }
 }
 
+/// Assert the shown chat's turns are the runtime's.
+fn assert_synced(app: &App) {
+    let chat = app.chat.as_ref().unwrap();
+    assert_eq!(
+        chat.view.turns,
+        app.runtime.chat_view(&chat.id).unwrap().turns
+    );
+}
+
 /// The contents of the transcript's active messages, in order.
 fn transcript(app: &App) -> Vec<String> {
     let turns = &app.chat.as_ref().unwrap().view.turns;
@@ -2303,10 +2312,7 @@ fn the_marked_messages_actions_dock_and_run_under_conditions() {
     );
     act(&mut app, "Move up");
     assert_eq!(transcript(&app), ["first", "second", "Answer."]);
-    assert_eq!(
-        app.chat.as_ref().unwrap().view.turns,
-        app.runtime.chat_view(&id).unwrap().turns
-    );
+    assert_synced(&app);
 
     mark(&mut app, 1);
     act(&mut app, "Delete");
@@ -2345,7 +2351,7 @@ fn the_marked_messages_actions_dock_and_run_under_conditions() {
     press(&mut app, &[KeyCode::Esc]);
 
     let (mut app, _events) = start("actions-swipes");
-    let id = chat_with_greetings(&mut app);
+    chat_with_greetings(&mut app);
     assert_eq!(
         offered(&mut app),
         [
@@ -2387,10 +2393,7 @@ fn the_marked_messages_actions_dock_and_run_under_conditions() {
     assert_eq!(transcript(&app), ["Hello."]);
     assert_hides(&mut app, "‹ 1/2 ›");
     assert!(!offered(&mut app).contains(&"Delete swipe".to_owned()));
-    assert_eq!(
-        app.chat.as_ref().unwrap().view.turns,
-        app.runtime.chat_view(&id).unwrap().turns
-    );
+    assert_synced(&app);
 }
 
 #[test]
@@ -2421,10 +2424,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card_saved_and_put_back() {
     assert!(app.chat.as_ref().unwrap().edit.is_none());
     assert_hides(&mut app, "editing (enter");
     assert_eq!(transcript(&app), ["first edited\nline", "Answer."]);
-    assert_eq!(
-        app.chat.as_ref().unwrap().view.turns,
-        app.runtime.chat_view(&id).unwrap().turns
-    );
+    assert_synced(&app);
     assert_shows(&mut app, "*");
 
     act(&mut app, "Edit");
@@ -2503,7 +2503,7 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     let (mut app, _events) = start("selecting");
     command(&mut app, "/delete");
     assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
-    let id = chat_with_turns(&mut app, 5);
+    chat_with_turns(&mut app, 5);
     command(&mut app, "/delete now");
     assert_eq!(notice(&mut app).as_deref(), Some("usage: /delete"));
     command(&mut app, "/delete");
@@ -2541,10 +2541,7 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.chat.as_ref().unwrap().selecting.is_none());
     assert_eq!(transcript(&app), ["message 0"]);
-    assert_eq!(
-        app.chat.as_ref().unwrap().view.turns,
-        app.runtime.chat_view(&id).unwrap().turns
-    );
+    assert_synced(&app);
     command(&mut app, "/delete");
     press(&mut app, &[KeyCode::Char(' ')]);
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
