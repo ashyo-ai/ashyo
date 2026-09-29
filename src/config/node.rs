@@ -167,6 +167,38 @@ item!(
     super::schema::Character,
 );
 
+/// An item kind the config ships items of, kept at the top level under `KEY`: the shipped items
+/// every load seeds, each the base a saved item of its name is written against.
+pub(crate) trait Shipped: Item {
+    const KEY: &'static str;
+
+    fn builtins() -> Vec<Self>;
+}
+
+/// Implement [`Shipped`] for each `$type`, kept under `$key`, which also names the function of
+/// [`builtin`](super::builtin) shipping its items.
+macro_rules! shipped {
+    ($($type:ident: $key:ident),* $(,)?) => {
+        $(
+            impl Shipped for super::schema::$type {
+                const KEY: &'static str = stringify!($key);
+
+                fn builtins() -> Vec<Self> {
+                    super::builtin::$key()
+                }
+            }
+        )*
+    };
+}
+
+shipped!(
+    ContextTemplate: context_templates,
+    InstructTemplate: instruct_templates,
+    SystemPrompt: system_prompts,
+    Persona: personas,
+    Character: characters,
+);
+
 /// Sort case-insensitively by name, keeping the relative order of equal names.
 pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
     items.sort_by_cached_key(|item| item.name().to_lowercase());

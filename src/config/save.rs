@@ -6,7 +6,7 @@ use std::path::Path;
 use log::info;
 use serde_json::{Map, Value};
 
-use super::node::{Item, allow_all, save_node};
+use super::node::{Item, Shipped, allow_all, save_node};
 use super::schema::*;
 use super::{Config, Result, builtin, defaults};
 use crate::files::{io_error, write_atomic};
@@ -52,6 +52,11 @@ fn insert_array(out: &mut Map<String, Value>, key: &str, array: Vec<Value>) {
     }
 }
 
+/// Insert under its key the items of a shipped kind that differ from the shipped ones.
+fn insert_shipped<T: Shipped>(out: &mut Map<String, Value>, shipped: &[T]) {
+    insert_array(out, T::KEY, items(shipped, &T::builtins()));
+}
+
 impl Config {
     /// The sparse form of the config file: `version`, then only what differs from the defaults.
     pub fn to_value(&self) -> Value {
@@ -85,31 +90,11 @@ impl Config {
             items(&self.sampler_presets.chat_completions, &[]),
         );
         insert_object(&mut out, "sampler_presets", presets);
-        insert_array(
-            &mut out,
-            "context_templates",
-            items(&self.context_templates, &builtin::context_templates()),
-        );
-        insert_array(
-            &mut out,
-            "instruct_templates",
-            items(&self.instruct_templates, &builtin::instruct_templates()),
-        );
-        insert_array(
-            &mut out,
-            "system_prompts",
-            items(&self.system_prompts, &builtin::system_prompts()),
-        );
-        insert_array(
-            &mut out,
-            "personas",
-            items(&self.personas, &builtin::personas()),
-        );
-        insert_array(
-            &mut out,
-            "characters",
-            items(&self.characters, &builtin::characters()),
-        );
+        insert_shipped(&mut out, &self.context_templates);
+        insert_shipped(&mut out, &self.instruct_templates);
+        insert_shipped(&mut out, &self.system_prompts);
+        insert_shipped(&mut out, &self.personas);
+        insert_shipped(&mut out, &self.characters);
         insert_object(&mut out, "defaults", defaults::save(&self.defaults));
         Value::Object(out)
     }

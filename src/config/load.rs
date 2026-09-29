@@ -5,7 +5,8 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::node::{
-    Item, Node, as_array, as_object, check_keys, decode, field_path, load_node, sort_by_name,
+    Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, load_node,
+    sort_by_name,
 };
 use super::schema::*;
 use super::value::version_valid;
@@ -94,6 +95,12 @@ fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()
     })
 }
 
+/// The items of a shipped kind `root` holds, the shipped ones seeded.
+fn shipped<T: Shipped>(root: &Map<String, Value>) -> Result<Vec<T>> {
+    let path = field_path("config", T::KEY);
+    items(root.get(T::KEY), &path, T::builtins(), no_check)
+}
+
 fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
     const PATH: &str = "config.sampler_presets";
     let empty = Map::new();
@@ -155,36 +162,6 @@ impl Config {
         )?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
         let sampler_presets = sampler_presets(root)?;
-        let context_templates = items(
-            root.get("context_templates"),
-            "config.context_templates",
-            builtin::context_templates(),
-            no_check,
-        )?;
-        let instruct_templates = items(
-            root.get("instruct_templates"),
-            "config.instruct_templates",
-            builtin::instruct_templates(),
-            no_check,
-        )?;
-        let system_prompts = items(
-            root.get("system_prompts"),
-            "config.system_prompts",
-            builtin::system_prompts(),
-            no_check,
-        )?;
-        let personas = items(
-            root.get("personas"),
-            "config.personas",
-            builtin::personas(),
-            no_check,
-        )?;
-        let characters = items(
-            root.get("characters"),
-            "config.characters",
-            builtin::characters(),
-            no_check,
-        )?;
         let mut config = Config {
             version,
             ui,
@@ -194,11 +171,11 @@ impl Config {
             sampler_globals,
             sampler_defaults: SamplerDefaults::default(),
             sampler_presets,
-            context_templates,
-            instruct_templates,
-            system_prompts,
-            personas,
-            characters,
+            context_templates: shipped(root)?,
+            instruct_templates: shipped(root)?,
+            system_prompts: shipped(root)?,
+            personas: shipped(root)?,
+            characters: shipped(root)?,
             defaults: Default::default(),
         };
         config.defaults = defaults::load(root, &config)?;

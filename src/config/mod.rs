@@ -56,7 +56,7 @@ pub struct Config {
 impl Default for Config {
     /// The shipped defaults, with named vectors sorted by name as a load would sort them.
     fn default() -> Self {
-        let mut config = Config {
+        Config {
             version: VERSION,
             ui: Ui::default(),
             backend: Backend::default(),
@@ -65,20 +65,21 @@ impl Default for Config {
             sampler_globals: SamplerGlobals::default(),
             sampler_defaults: SamplerDefaults::default(),
             sampler_presets: SamplerPresets::default(),
-            context_templates: builtin::context_templates(),
-            instruct_templates: builtin::instruct_templates(),
-            system_prompts: builtin::system_prompts(),
-            personas: builtin::personas(),
-            characters: builtin::characters(),
+            context_templates: sorted_builtins(),
+            instruct_templates: sorted_builtins(),
+            system_prompts: sorted_builtins(),
+            personas: sorted_builtins(),
+            characters: sorted_builtins(),
             defaults: State::default(),
-        };
-        node::sort_by_name(&mut config.context_templates);
-        node::sort_by_name(&mut config.instruct_templates);
-        node::sort_by_name(&mut config.system_prompts);
-        node::sort_by_name(&mut config.personas);
-        node::sort_by_name(&mut config.characters);
-        config
+        }
     }
+}
+
+/// The shipped items of a kind, sorted by name as a load sorts them.
+fn sorted_builtins<T: node::Shipped>() -> Vec<T> {
+    let mut items = T::builtins();
+    node::sort_by_name(&mut items);
+    items
 }
 
 /// `$XDG_CONFIG_HOME/ashyo/ashyo.json`, else `$HOME/.config/ashyo/ashyo.json`.
