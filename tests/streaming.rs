@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{Chat, Message, ModelMessage, Role, SettingsPatch, Turn};
+use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
 use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
+use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
 
@@ -196,11 +197,10 @@ fn stage(runtime: &Runtime) {
 /// `connection`.
 fn open_chat(runtime: &Runtime, provider: ProviderKey, connection: Value) -> String {
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(provider)),
         system_prompt: Some(Some("Be brief.".to_owned())),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(runtime, &id, connection);
     id
@@ -530,11 +530,10 @@ fn a_temporary_chat_records_nothing() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
     let id = runtime.create_temporary_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
         system_prompt: Some(Some("Temporary.".to_owned())),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(
         &runtime,
@@ -1275,10 +1274,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     stage(&runtime);
     let (port, requests) = koboldcpp_holding(&["Partial."]);
     let id = runtime.create_temporary_chat(None);
-    let patch = SettingsPatch {
-        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp)));
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(
         &runtime,

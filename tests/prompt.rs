@@ -3,12 +3,13 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ashyo::chat::{self, Chat, SettingsPatch};
+use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol, ProviderKey};
 use ashyo::context::collect_context_candidates;
 use ashyo::prompt::{
     Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting,
 };
+use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
@@ -47,20 +48,16 @@ fn stage_context(config: &mut Config, values: Value) {
 /// A chat on `provider` with the system prompt overridden to `system_prompt` when given.
 fn chat(config: &mut Config, provider: ProviderKey, system_prompt: Option<&str>) -> Chat {
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(provider)),
         system_prompt: system_prompt.map(|text| Some(text.to_owned())),
-        ..Default::default()
-    };
+    );
     chat.update_settings(config, &patch).unwrap();
     chat
 }
 
 fn select_instruct_template(chat: &mut Chat, config: &mut Config, name: &str) {
-    let patch = SettingsPatch {
-        instruct_template: Some(Some(name.to_owned())),
-        ..Default::default()
-    };
+    let patch = settings_patch!(instruct_template: Some(Some(name.to_owned())));
     chat.update_settings(config, &patch).unwrap();
 }
 
@@ -404,11 +401,10 @@ fn freezing_takes_the_selected_templates_and_participants() {
     );
     let mut chat = chat(&mut config, ProviderKey::Koboldcpp, None);
     select_instruct_template(&mut chat, &mut config, "Alpaca");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         persona: Some("Ada".to_owned()),
         character: Some("Aria".to_owned()),
-        ..Default::default()
-    };
+    );
     chat.update_settings(&mut config, &patch).unwrap();
 
     let inputs = Inputs::freeze(&chat, &config).unwrap();
@@ -509,7 +505,7 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequence
 fn samplers_read_overrides_and_join_the_global_banned_tokens_first() {
     let mut config = config();
     let mut chat = chat(&mut config, ProviderKey::Koboldcpp, None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["a".to_owned()]),
         sampler_overrides: map(json!({
             "banned_tokens": ["b"],
@@ -517,8 +513,7 @@ fn samplers_read_overrides_and_join_the_global_banned_tokens_first() {
             "grammar_string": "",
             "stop": ["END"]
         })),
-        ..Default::default()
-    };
+    );
     chat.update_settings(&mut config, &patch).unwrap();
     let samplers = sampler_pairs(&Inputs::freeze(&chat, &config).unwrap());
     assert_eq!(samplers["banned_tokens"], json!(["a", "b"]));

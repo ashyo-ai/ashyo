@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ashyo::chat::{Chat, SettingsPatch};
+use ashyo::chat::Chat;
 use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE,
@@ -16,6 +16,7 @@ use ashyo::context::{
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::runtime::{Paths, Runtime};
+use ashyo::settings_patch;
 use ashyo::tokenizer::{
     ModelSlugs, Vocabularies, select_tokenizer_vocabulary, shipped_tokenizers_dir,
 };
@@ -57,11 +58,10 @@ fn stage_instruct(config: &mut Config, values: Value) {
 /// A chat on `provider` with the system prompt overridden to `system_prompt`.
 fn chat(config: &mut Config, provider: ProviderKey, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(provider)),
         system_prompt: Some(Some(system_prompt.to_owned())),
-        ..Default::default()
-    };
+    );
     chat.update_settings(config, &patch).unwrap();
     chat
 }
@@ -461,11 +461,10 @@ fn connection_test_candidates_have_the_default_provenance() {
     })
     .unwrap();
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
         system_prompt: Some(Some(SYSTEM_PROMPT.to_owned())),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let snapshot = runtime
         .adapter(&id)
@@ -569,10 +568,7 @@ fn an_imported_card_renders_through_the_character_rows() {
     .unwrap();
     let name = config.import_character_card(&body).unwrap();
     let mut chat = chat(&mut config, ProviderKey::Koboldcpp, "Stay in character.");
-    let patch = SettingsPatch {
-        character: Some(name),
-        ..Default::default()
-    };
+    let patch = settings_patch!(character: Some(name));
     chat.update_settings(&mut config, &patch).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let inputs = Inputs::freeze(&chat, &config).unwrap();

@@ -15,6 +15,7 @@ use ashyo::provider::{
     recoverable_overflow, render_proxy_prompt,
 };
 use ashyo::runtime::{Adapter, Paths, Runtime};
+use ashyo::settings_patch;
 use ashyo::tokenizer::{
     ModelSlugs, Vocabularies, canonicalize_model_name, select_tokenizer_vocabulary,
     shipped_tokenizers_dir,
@@ -151,16 +152,12 @@ fn open_chat(
     connection: Value,
 ) -> String {
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(provider)),
         system_prompt: system_prompt.map(|text| Some(text.to_owned())),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
-    let patch = SettingsPatch {
-        connection_overrides: map(connection),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_overrides: map(connection));
     runtime.update_chat_settings(&id, &patch).unwrap();
     id
 }
@@ -226,16 +223,12 @@ fn decode(body: &str) -> Value {
 /// A chat on OpenRouter under `config`, its connection overridden by `connection`.
 fn loopback_openrouter_chat(config: &Config, connection: Value) -> Chat {
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Openrouter)),
         system_prompt: Some(Some("Be brief.".to_owned())),
-        ..Default::default()
-    };
+    );
     chat.update_settings(&mut config.clone(), &patch).unwrap();
-    let patch = SettingsPatch {
-        connection_overrides: map(connection),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_overrides: map(connection));
     chat.update_settings(&mut config.clone(), &patch).unwrap();
     chat
 }
@@ -379,14 +372,13 @@ fn koboldcpp_injection_rows_send_as_their_golden() {
         ]),
     );
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         character_overrides: map(json!({
             "personality": "Warm, wry, unhurried.",
             "scenario": "A quiet mountain village.",
             "example_messages": ["{{user}}: Any rooms left?\n{{char}}: One, upstairs."],
         })),
-        ..Default::default()
-    };
+    );
     update(&runtime, &id, patch);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(
@@ -400,10 +392,7 @@ fn a_saved_context_template_reorders_and_enables_its_rows_as_its_golden() {
     let runtime = runtime("golden-template-save");
     stage(&runtime, json!({}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some("Stay in character."));
-    let patch = SettingsPatch {
-        character_overrides: map(json!({"personality": "Warm and wry."})),
-        ..Default::default()
-    };
+    let patch = settings_patch!(character_overrides: map(json!({"personality": "Warm and wry."})));
     update(&runtime, &id, patch);
     let rows = json!([
         {"section": "character", "prefix": "About {{char}}:\n", "enabled": true},
@@ -465,14 +454,13 @@ fn koboldcpp_banned_tokens_and_stop_strings_send_as_their_golden() {
     let runtime = runtime("golden-banned-and-stop");
     stage(&runtime, json!({"stop_sequence": "</s>"}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["GlobalBan".to_owned()]),
         sampler_overrides: map(json!({
             "banned_tokens": ["PresetBan", "AnotherBan"],
             "stop": ["CustomStop", "</s>"],
         })),
-        ..Default::default()
-    };
+    );
     update(&runtime, &id, patch);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(
@@ -486,10 +474,7 @@ fn koboldcpp_connection_test_sends_as_its_golden() {
     let runtime = runtime("golden-connection-test");
     stage(&runtime, json!({}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
-    let patch = SettingsPatch {
-        sampler_overrides: map(json!({"temperature": 0.5})),
-        ..Default::default()
-    };
+    let patch = settings_patch!(sampler_overrides: map(json!({"temperature": 0.5})));
     update(&runtime, &id, patch);
     assert_eq!(
         encode_connection_test(&runtime, &id),
@@ -733,10 +718,7 @@ fn the_context_size_never_reaches_the_openrouter_request() {
     set_connection(&runtime, &id, json!({"context_size": 32768}));
     let budgeted = freeze(&runtime, &id);
     assert!(budgeted.budget.is_some());
-    let patch = SettingsPatch {
-        connection_resets: vec!["context_size".to_owned()],
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_resets: vec!["context_size".to_owned()]);
     update(&runtime, &id, patch);
     let unbudgeted = freeze(&runtime, &id);
     assert_eq!(unbudgeted.budget, None);
@@ -1859,10 +1841,7 @@ fn fixed_counter(count: i64) -> impl Fn(&str, &str) -> (u16, String) + Send + Sy
 }
 
 fn set_samplers(runtime: &Runtime, id: &str, values: Value) {
-    let patch = SettingsPatch {
-        sampler_overrides: map(values),
-        ..Default::default()
-    };
+    let patch = settings_patch!(sampler_overrides: map(values));
     update(runtime, id, patch);
 }
 

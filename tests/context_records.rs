@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ashyo::chat::{Chat, Message, SettingsPatch, Turn};
+use ashyo::chat::{Chat, Message, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{
     Budget, Estimator, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts,
@@ -13,6 +13,7 @@ use ashyo::context::{
 };
 use ashyo::prompt::Inputs;
 use ashyo::provider::encode_request;
+use ashyo::settings_patch;
 use ashyo::tokenizer::{ModelSlugs, Vocabularies, shipped_tokenizers_dir};
 use serde_json::{Map, Value, json};
 
@@ -61,11 +62,10 @@ fn stage_instruct(config: &mut Config, values: Value) {
 /// A koboldcpp chat with the system prompt overridden to `system_prompt`.
 fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
         system_prompt: Some(Some(system_prompt.to_owned())),
-        ..Default::default()
-    };
+    );
     chat.update_settings(config, &patch).unwrap();
     chat
 }
@@ -1294,16 +1294,12 @@ fn budget_row(payload: &Value, key: &str) -> i64 {
 /// `system_prompt`.
 fn openrouter_chat(config: &mut Config, model: &str, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Openrouter)),
         system_prompt: Some(Some(system_prompt.to_owned())),
-        ..Default::default()
-    };
+    );
     chat.update_settings(config, &patch).unwrap();
-    let patch = SettingsPatch {
-        connection_overrides: map(json!({"model": model})),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_overrides: map(json!({"model": model})));
     chat.update_settings(config, &patch).unwrap();
     chat
 }

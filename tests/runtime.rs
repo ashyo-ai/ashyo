@@ -9,13 +9,14 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{
     self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection,
-    Participants, Prompt, Role, SamplerSelection, Samplers, Selection, SettingsPatch, State,
-    TemplateSelection, Timestamp, Turn,
+    Participants, Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection,
+    Timestamp, Turn,
 };
 use ashyo::config::{ColorScheme, Config, Kind, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
 use ashyo::runtime::{Answer, Direction, Error, Paths, Runtime, StreamEvent};
+use ashyo::settings_patch;
 use ashyo::view::GreetingChange;
 use serde_json::{Map, Value, json};
 
@@ -795,19 +796,13 @@ fn a_settings_patch_returns_the_greetings_turn_it_seeded_and_took_out() {
         )
         .unwrap();
     let id = runtime.create_chat(None);
-    let persona = SettingsPatch {
-        persona: Some("User".to_owned()),
-        ..Default::default()
-    };
+    let persona = settings_patch!(persona: Some("User".to_owned()));
     let unchanged = GreetingChange::default();
     assert_eq!(
         runtime.update_chat_settings(&id, &persona).unwrap(),
         unchanged
     );
-    let character = |name: &str| SettingsPatch {
-        character: Some(name.to_owned()),
-        ..Default::default()
-    };
+    let character = |name: &str| settings_patch!(character: Some(name.to_owned()));
     let seeded = runtime
         .update_chat_settings(&id, &character("Nyx"))
         .unwrap();
@@ -846,10 +841,7 @@ const STALE_RECORD: &str = r#"{"kind":"context_record","version":0,"items":[]}"#
 
 /// Point the open chat with `id` at koboldcpp, so a generation can freeze its inputs.
 fn connect(runtime: &Runtime, id: &str) {
-    let patch = SettingsPatch {
-        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp)));
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
@@ -1210,11 +1202,10 @@ impl HeldBackend {
 /// A saved chat on koboldcpp reaching the loopback `port`, closed.
 fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
         connection_overrides: map(json!({"address": "127.0.0.1", "port": port})),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.close_chat(&id).unwrap();
     id

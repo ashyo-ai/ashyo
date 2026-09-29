@@ -3,13 +3,14 @@ use std::path::PathBuf;
 
 use ashyo::chat::{
     Bundle, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt,
-    Role, SamplerSelection, Samplers, Selection, SettingsPatch, State, TemplateSelection,
-    Timestamp, Turn, messages_to_string,
+    Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    messages_to_string,
 };
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent};
+use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
     ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, appearance_fields,
@@ -71,10 +72,7 @@ fn ts(text: &str) -> Timestamp {
 /// A chat whose connection is the preset named `preset`.
 fn chat(runtime: &Runtime, preset: &str) -> String {
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
-        connection_preset: Some(Some(preset.to_owned())),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_preset: Some(Some(preset.to_owned())));
     runtime.update_chat_settings(&id, &patch).unwrap();
     id
 }
@@ -491,10 +489,9 @@ fn a_library_connection_encodes_as_pinned() {
 fn chat_connection_fields_encode_as_pinned() {
     let (_, runtime) = runtime("chat-connection");
     let id = chat(&runtime, "Router");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_overrides: map(json!({"model": "m/two", "api_key": "other"})),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
     assert_eq!(
@@ -528,12 +525,11 @@ fn chat_connection_fields_encode_as_pinned() {
 fn chat_sampler_fields_encode_as_pinned() {
     let (_, runtime) = runtime("chat-samplers");
     let id = chat(&runtime, "Local");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         sampler_preset: Some(Some("Precise".to_owned())),
         sampler_overrides: map(json!({"temperature": 0.7, "sampler_order": [5, 5, 9, 0]})),
         sampler_hidden_groups: Some(vec!["Mirostat".to_owned()]),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
     assert_eq!(settings["sampler_preset"], "Precise");
@@ -576,12 +572,11 @@ fn chat_sampler_fields_encode_as_pinned() {
 fn chat_settings_list_the_choices() {
     let (_, runtime) = runtime("chat-settings");
     let id = chat(&runtime, "Router");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         system_prompt_preset: Some(Some("Neutral".to_owned())),
         system_prompt: Some(Some("Be terse.".to_owned())),
         persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
     let pick = |key: &str| settings[key].clone();

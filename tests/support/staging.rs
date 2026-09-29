@@ -6,9 +6,10 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
-use ashyo::chat::{Chat, Message, SettingsPatch};
+use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::runtime::{Runtime, StreamEvent};
+use ashyo::settings_patch;
 use serde_json::{Value, json};
 
 use crate::json::map;
@@ -69,10 +70,7 @@ pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
 
 /// Override the connection of the open chat with `id` by `values`.
 pub fn set_connection(runtime: &Runtime, id: &str, values: Value) {
-    let patch = SettingsPatch {
-        connection_overrides: map(values),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_overrides: map(values));
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 

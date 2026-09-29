@@ -7,6 +7,7 @@ use ashyo::config::{
     StopSequence, builtin, sampler_active,
 };
 use ashyo::runtime::{self, Paths, Runtime};
+use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
@@ -62,10 +63,7 @@ fn error_path(error: chat::Error) -> String {
 /// A chat on `config` whose connection is the `Local` preset.
 fn local_chat(config: &mut Config) -> Chat {
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
-        connection_preset: Some(name("Local")),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_preset: Some(name("Local")));
     chat.update_settings(config, &patch).unwrap();
     chat
 }
@@ -329,10 +327,7 @@ fn selecting_a_connection_preset_clears_its_overrides() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_preset: Some(name("Local")),
-            ..Default::default()
-        },
+        settings_patch!(connection_preset: Some(name("Local"))),
     )
     .unwrap();
     assert_eq!(chat.state.connection.preset, name("Local"));
@@ -344,10 +339,7 @@ fn selecting_a_connection_preset_clears_its_overrides() {
     let error = update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_preset: Some(name("Nope")),
-            ..Default::default()
-        },
+        settings_patch!(connection_preset: Some(name("Nope"))),
     )
     .unwrap_err();
     assert!(matches!(
@@ -360,10 +352,7 @@ fn selecting_a_connection_preset_clears_its_overrides() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_preset: Some(None),
-            ..Default::default()
-        },
+        settings_patch!(connection_preset: Some(None)),
     )
     .unwrap();
     assert_eq!(chat.state.connection.preset, None);
@@ -379,10 +368,7 @@ fn choosing_a_provider_overrides_it_and_derives_the_protocol() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_provider: Some(Some(ProviderKey::Openrouter)),
-            ..Default::default()
-        },
+        settings_patch!(connection_provider: Some(Some(ProviderKey::Openrouter))),
     )
     .unwrap();
     assert_eq!(chat.state.connection.preset, name("Local"));
@@ -395,10 +381,7 @@ fn choosing_a_provider_overrides_it_and_derives_the_protocol() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_provider: Some(None),
-            ..Default::default()
-        },
+        settings_patch!(connection_provider: Some(None)),
     )
     .unwrap();
     assert_eq!(chat.state.connection.preset, None);
@@ -407,10 +390,7 @@ fn choosing_a_provider_overrides_it_and_derives_the_protocol() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_provider: Some(Some(ProviderKey::Koboldcpp)),
-            ..Default::default()
-        },
+        settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp))),
     )
     .unwrap();
     assert_eq!(
@@ -426,10 +406,7 @@ fn a_protocol_the_provider_does_not_speak_becomes_its_first() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_protocol: Some(Protocol::ChatCompletions),
-            ..Default::default()
-        },
+        settings_patch!(connection_protocol: Some(Protocol::ChatCompletions)),
     )
     .unwrap();
     assert!(chat.state.connection.overrides.is_empty());
@@ -443,10 +420,7 @@ fn connection_resets_and_overrides_apply_to_the_connection() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_overrides: map(json!({"port": 7000, "api_key": "secret"})),
-            ..Default::default()
-        },
+        settings_patch!(connection_overrides: map(json!({"port": 7000, "api_key": "secret"}))),
     )
     .unwrap();
     assert_eq!(
@@ -456,10 +430,7 @@ fn connection_resets_and_overrides_apply_to_the_connection() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_resets: vec!["port".to_owned()],
-            ..Default::default()
-        },
+        settings_patch!(connection_resets: vec!["port".to_owned()]),
     )
     .unwrap();
     assert_eq!(
@@ -469,10 +440,7 @@ fn connection_resets_and_overrides_apply_to_the_connection() {
     let error = update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            connection_overrides: map(json!({"port": "high"})),
-            ..Default::default()
-        },
+        settings_patch!(connection_overrides: map(json!({"port": "high"}))),
     )
     .unwrap_err();
     assert_eq!(error_path(error), "state.connection.overrides.port");
@@ -485,10 +453,7 @@ fn sampler_changes_need_a_provider_but_hidden_groups_are_skipped_without_one() {
     let error = update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            sampler_preset: Some(name("Precise")),
-            ..Default::default()
-        },
+        settings_patch!(sampler_preset: Some(name("Precise"))),
     )
     .unwrap_err();
     assert!(matches!(error, chat::Error::NoProvider));
@@ -496,10 +461,7 @@ fn sampler_changes_need_a_provider_but_hidden_groups_are_skipped_without_one() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
-            ..Default::default()
-        },
+        settings_patch!(sampler_hidden_groups: Some(vec!["penalties".to_owned()])),
     )
     .unwrap();
     assert_eq!(chat.state, before);
@@ -511,10 +473,11 @@ fn selecting_a_sampler_preset_keeps_overrides_unless_discarded_on_a_change() {
     let mut chat = local_chat(&mut config);
     let overrides = map(json!({"top_p": 0.5}));
     chat.state.samplers.text_completions.overrides = overrides.clone();
-    let select = |preset: Option<&str>, discard| SettingsPatch {
-        sampler_preset: preset.map(name),
-        discard_sampler_overrides: discard,
-        ..Default::default()
+    let select = |preset: Option<&str>, discard| {
+        settings_patch!(
+            sampler_preset: preset.map(name),
+            discard_sampler_overrides: discard,
+        )
     };
     update(&mut chat, &mut config, select(Some("Precise"), false)).unwrap();
     assert_eq!(chat.state.samplers.text_completions.preset, name("Precise"));
@@ -546,10 +509,7 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            use_sampler_defaults: true,
-            ..Default::default()
-        },
+        settings_patch!(use_sampler_defaults: true),
     )
     .unwrap();
     assert_eq!(
@@ -559,12 +519,11 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
+        settings_patch!(
             sampler_resets: vec!["top_k".to_owned()],
             sampler_overrides: map(json!({"stop": ["END"]})),
             sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
-            ..Default::default()
-        },
+        ),
     )
     .unwrap();
     let samplers = &chat.state.samplers.text_completions;
@@ -574,14 +533,8 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     );
     assert_eq!(samplers.hidden_groups, ["penalties"]);
     for patch in [
-        SettingsPatch {
-            sampler_resets: vec!["name".to_owned()],
-            ..Default::default()
-        },
-        SettingsPatch {
-            sampler_overrides: map(json!({"name": "x"})),
-            ..Default::default()
-        },
+        settings_patch!(sampler_resets: vec!["name".to_owned()]),
+        settings_patch!(sampler_overrides: map(json!({"name": "x"}))),
     ] {
         let error = update(&mut chat, &mut config, patch).unwrap_err();
         assert_eq!(
@@ -592,10 +545,7 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     let error = update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            sampler_hidden_groups: Some(vec!["a".to_owned(), String::new()]),
-            ..Default::default()
-        },
+        settings_patch!(sampler_hidden_groups: Some(vec!["a".to_owned(), String::new()])),
     )
     .unwrap_err();
     assert_eq!(
@@ -606,10 +556,7 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
 
 /// The message and path a sampler override of `values` fails with.
 fn refused_sampler(chat: &mut Chat, config: &mut Config, values: Value) -> (String, String) {
-    let patch = SettingsPatch {
-        sampler_overrides: map(values),
-        ..Default::default()
-    };
+    let patch = settings_patch!(sampler_overrides: map(values));
     let error = update(chat, config, patch).unwrap_err();
     assert!(
         matches!(error, chat::Error::InvalidSetting { .. }),
@@ -658,10 +605,7 @@ fn a_refused_sampler_override_names_why_by_its_label() {
             )
         );
     }
-    let patch = SettingsPatch {
-        sampler_overrides: map(json!({"trim_stop": "x"})),
-        ..Default::default()
-    };
+    let patch = settings_patch!(sampler_overrides: map(json!({"trim_stop": "x"})));
     let error = update(&mut chat, &mut config, patch).unwrap_err();
     assert!(matches!(
         config_error(error),
@@ -690,19 +634,13 @@ fn the_system_prompt_keeps_its_override_across_selections() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            system_prompt: Some(name("Be terse.")),
-            ..Default::default()
-        },
+        settings_patch!(system_prompt: Some(name("Be terse."))),
     )
     .unwrap();
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            system_prompt_preset: Some(name("Neutral")),
-            ..Default::default()
-        },
+        settings_patch!(system_prompt_preset: Some(name("Neutral"))),
     )
     .unwrap();
     assert_eq!(chat.state.prompt.system_prompt.preset, name("Neutral"));
@@ -710,40 +648,27 @@ fn the_system_prompt_keeps_its_override_across_selections() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            discard_system_prompt_override: true,
-            ..Default::default()
-        },
+        settings_patch!(discard_system_prompt_override: true),
     )
     .unwrap();
     assert_eq!(content(&chat), None);
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            system_prompt: Some(name("Be brief.")),
-            ..Default::default()
-        },
+        settings_patch!(system_prompt: Some(name("Be brief."))),
     )
     .unwrap();
     assert_eq!(content(&chat), None);
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            system_prompt: Some(name("Be kind.")),
-            ..Default::default()
-        },
+        settings_patch!(system_prompt: Some(name("Be kind."))),
     )
     .unwrap();
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            system_prompt: Some(None),
-            system_prompt_preset: Some(None),
-            ..Default::default()
-        },
+        settings_patch!(system_prompt: Some(None), system_prompt_preset: Some(None)),
     )
     .unwrap();
     assert_eq!(content(&chat), None);
@@ -761,11 +686,10 @@ fn templates_select_by_name_or_fall_back_to_the_default() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
+        settings_patch!(
             context_template: Some(name("Story")),
             instruct_template: Some(name("Plain")),
-            ..Default::default()
-        },
+        ),
     )
     .unwrap();
     assert_eq!(chat.state.prompt.context_template.preset, name("Story"));
@@ -773,10 +697,7 @@ fn templates_select_by_name_or_fall_back_to_the_default() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            context_template: Some(None),
-            ..Default::default()
-        },
+        settings_patch!(context_template: Some(None)),
     )
     .unwrap();
     assert_eq!(chat.state.prompt.context_template.preset, None);
@@ -787,10 +708,7 @@ fn templates_select_by_name_or_fall_back_to_the_default() {
     let error = update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            instruct_template: Some(name("Nope")),
-            ..Default::default()
-        },
+        settings_patch!(instruct_template: Some(name("Nope"))),
     )
     .unwrap_err();
     assert!(matches!(
@@ -808,10 +726,7 @@ fn selecting_another_participant_clears_its_overrides() {
     let mut chat = Chat::new(None);
     let tired = map(json!({"description": "Tired."}));
     chat.state.participants.persona.overrides = tired.clone();
-    let select = |persona: &str| SettingsPatch {
-        persona: Some(persona.to_owned()),
-        ..Default::default()
-    };
+    let select = |persona: &str| settings_patch!(persona: Some(persona.to_owned()));
     update(&mut chat, &mut config, select(builtin::DEFAULT_PERSONA)).unwrap();
     assert_eq!(chat.state.participants.persona.overrides, tired);
     update(&mut chat, &mut config, select("Ada")).unwrap();
@@ -829,12 +744,11 @@ fn selecting_another_participant_clears_its_overrides() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
+        settings_patch!(
             character: Some("Aria".to_owned()),
             character_overrides: map(json!({"scenario": "Tea.", "description": "Her."})),
             persona_overrides: map(json!({"description": "Tired."})),
-            ..Default::default()
-        },
+        ),
     )
     .unwrap();
     assert_eq!(chat.state.participants.character.preset, "Aria");
@@ -846,11 +760,10 @@ fn selecting_another_participant_clears_its_overrides() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
+        settings_patch!(
             persona_resets: vec!["description".to_owned()],
             character_resets: vec!["scenario".to_owned()],
-            ..Default::default()
-        },
+        ),
     )
     .unwrap();
     assert!(chat.state.participants.persona.overrides.is_empty());
@@ -877,10 +790,7 @@ fn add_nyx(config: &mut Config) {
 }
 
 fn select_nyx() -> SettingsPatch {
-    SettingsPatch {
-        character: Some("Nyx".to_owned()),
-        ..Default::default()
-    }
+    settings_patch!(character: Some("Nyx".to_owned()))
 }
 
 fn contents(turn: &chat::Turn) -> Vec<&str> {
@@ -971,20 +881,16 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
     assert_eq!(chat.turns.len(), 1, "a chat on its root still holds turns");
 
     let mut chat = Chat::new(None);
-    let patch = SettingsPatch {
-        character: Some("Aria".to_owned()),
-        ..Default::default()
-    };
+    let patch = settings_patch!(character: Some("Aria".to_owned()));
     update(&mut chat, &mut config, patch).unwrap();
     assert_eq!(chat.item_count(), 0);
 
     let mut chat = Chat::new(None);
     chat.state.participants.character.preset = "Nyx".to_owned();
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         persona: Some("Ada".to_owned()),
         character_overrides: map(json!({"scenario": "Roof."})),
-        ..Default::default()
-    };
+    );
     update(&mut chat, &mut config, patch).unwrap();
     assert_eq!(chat.item_count(), 0);
 
@@ -1019,10 +925,7 @@ fn add_hoot(config: &mut Config) {
 }
 
 fn select(character: &str) -> SettingsPatch {
-    SettingsPatch {
-        character: Some(character.to_owned()),
-        ..Default::default()
-    }
+    settings_patch!(character: Some(character.to_owned()))
 }
 
 #[test]
@@ -1170,10 +1073,7 @@ fn the_patch_replaces_the_global_banned_tokens() {
     update(
         &mut chat,
         &mut config,
-        SettingsPatch {
-            global_banned_tokens: Some(vec!["ban".to_owned()]),
-            ..Default::default()
-        },
+        settings_patch!(global_banned_tokens: Some(vec!["ban".to_owned()])),
     )
     .unwrap();
     assert_eq!(config.sampler_globals.banned_tokens, ["ban"]);
@@ -1428,11 +1328,10 @@ fn chat_error(error: runtime::Error) -> chat::Error {
 fn a_settings_patch_saves_the_chat_and_the_config_it_changed() {
     let (paths, runtime) = runtime("patch");
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
         persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(runtime.config(), saved_config(&paths));
@@ -1445,12 +1344,11 @@ fn a_failing_settings_patch_changes_nothing() {
     let (paths, runtime) = runtime("patch-fails");
     let id = runtime.create_chat(None);
     let before = open(&runtime, &id);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
         persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
-        ..Default::default()
-    };
+    );
     assert!(runtime.update_chat_settings(&id, &patch).is_err());
     assert_eq!(open(&runtime, &id), before);
     assert_eq!(runtime.config(), config());
@@ -1494,11 +1392,10 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
 fn saving_a_preset_writes_the_overrides_into_it() {
     let (paths, runtime) = runtime("save-preset");
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         system_prompt_preset: Some(name("Neutral")),
         system_prompt: Some(name("Be terse.")),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.save_preset(&id, Kind::SystemPrompt).unwrap();
     let saved = saved_config(&paths);
@@ -1527,10 +1424,7 @@ fn saving_a_preset_writes_the_overrides_into_it() {
 
     let error = runtime.save_preset(&id, Kind::Connection).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
-    let patch = SettingsPatch {
-        connection_preset: Some(name("Local")),
-        ..Default::default()
-    };
+    let patch = settings_patch!(connection_preset: Some(name("Local")));
     runtime.update_chat_settings(&id, &patch).unwrap();
     let error = runtime.save_preset(&id, Kind::TextCompletions).unwrap_err();
     assert!(matches!(
@@ -1552,11 +1446,10 @@ fn saving_a_preset_writes_the_overrides_into_it() {
 fn saving_a_preset_as_a_new_item_selects_it() {
     let (paths, runtime) = runtime("save-as");
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
         connection_overrides: map(json!({"port": 6000})),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let name = runtime
         .save_preset_as(&id, Kind::Connection, "  Mine  ")
@@ -1600,10 +1493,7 @@ fn renaming_a_preset_keeps_every_chat_selecting_it() {
     drop(runtime);
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
-        persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    let patch = settings_patch!(persona: Some("Ada".to_owned()));
     runtime.update_chat_settings(&id, &patch).unwrap();
 
     let name = runtime
@@ -1640,11 +1530,10 @@ fn renaming_a_preset_keeps_every_chat_selecting_it() {
 fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
     let (paths, runtime) = runtime("temporary");
     let id = runtime.create_temporary_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
         persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(
@@ -1671,11 +1560,10 @@ fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
 fn deleting_a_preset_normalizes_the_open_chats() {
     let (paths, runtime) = runtime("delete");
     let id = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         persona: Some("Ada".to_owned()),
         persona_overrides: map(json!({"description": "Tired."})),
-        ..Default::default()
-    };
+    );
     runtime.update_chat_settings(&id, &patch).unwrap();
     runtime.delete_preset(Kind::Persona, "Ada").unwrap();
     assert!(!saved_config(&paths).item_exists(Kind::Persona, "Ada"));
@@ -1907,15 +1795,14 @@ fn renaming_a_built_in_through_the_runtime_fails_and_changes_nothing() {
 fn a_new_chat_and_a_new_temporary_chat_start_with_the_defaults() {
     let (paths, runtime) = runtime("defaults-new");
     let before = runtime.create_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(name("Local")),
         sampler_preset: Some(name("Precise")),
         sampler_overrides: map(json!({"top_k": 10})),
         system_prompt_preset: Some(name("Neutral")),
         persona: Some("Ada".to_owned()),
         character: Some("Aria".to_owned()),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     let defaults = runtime.config().defaults;
     assert_eq!(defaults.connection.preset.as_deref(), Some("Local"));
@@ -1977,11 +1864,10 @@ fn a_changed_default_reaches_no_existing_chat() {
     let closed_id = runtime.create_chat(None);
     runtime.close_chat(&closed_id).unwrap();
     let temporary = runtime.create_temporary_chat(None);
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         persona: Some("Ada".to_owned()),
         context_template: Some(name("Story")),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     let fresh = Chat::new(None).state;
     assert_eq!(open(&runtime, &open_id).state, fresh);
@@ -1997,7 +1883,7 @@ fn a_changed_default_reaches_no_existing_chat() {
 #[test]
 fn a_patch_on_the_defaults_is_saved_and_kept() {
     let (paths, runtime) = runtime("defaults-patch");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
         connection_provider: Some(Some(ProviderKey::Openrouter)),
         connection_overrides: map(json!({"model": "m/two"})),
@@ -2006,8 +1892,7 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
         system_prompt: Some(name("Be terse.")),
         character: Some("Aria".to_owned()),
         character_overrides: map(json!({"scenario": "Tea."})),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     let saved = saved_config(&paths);
     assert_eq!(runtime.config(), saved);
@@ -2040,29 +1925,22 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
 #[test]
 fn a_patch_on_the_defaults_that_fails_keeps_nothing() {
     let (paths, runtime) = runtime("defaults-patch-fails");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
         persona: Some("Ada".to_owned()),
         character: Some("Nobody".to_owned()),
-        ..Default::default()
-    };
+    );
     assert!(runtime.update_defaults(&patch).is_err());
     assert_eq!(runtime.config(), config());
     assert_eq!(saved_config(&paths), config());
 
-    let patch = SettingsPatch {
-        sampler_overrides: map(json!({"temperature": 0.25})),
-        ..Default::default()
-    };
+    let patch = settings_patch!(sampler_overrides: map(json!({"temperature": 0.25})));
     let error = runtime.update_defaults(&patch).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
     assert_eq!(runtime.config(), config());
 
     fs::create_dir_all(paths.config_file.with_extension("tmp")).unwrap();
-    let patch = SettingsPatch {
-        persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    let patch = settings_patch!(persona: Some("Ada".to_owned()));
     let error = runtime.update_defaults(&patch).unwrap_err();
     assert!(matches!(error, runtime::Error::Config(_)), "{error}");
     assert_eq!(runtime.config(), config());
@@ -2074,11 +1952,10 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
     let (paths, runtime) = runtime("defaults-save-preset");
     let error = runtime.save_default_preset(Kind::Connection).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         system_prompt_preset: Some(name("Neutral")),
         system_prompt: Some(name("Be terse.")),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     runtime.save_default_preset(Kind::SystemPrompt).unwrap();
     let saved = saved_config(&paths);
@@ -2089,11 +1966,10 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
     assert_eq!(neutral.content, "Be terse.");
     assert!(saved.defaults.prompt.system_prompt.overrides.is_empty());
 
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(name("Local")),
         sampler_overrides: map(json!({"temperature": 0.3})),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     let error = runtime
         .save_default_preset(Kind::TextCompletions)
@@ -2129,19 +2005,19 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
 #[test]
 fn switching_a_selection_on_the_defaults_keeps_or_discards_its_changes() {
     let (paths, runtime) = runtime("defaults-switch");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(name("Local")),
         sampler_preset: Some(name("Precise")),
         sampler_overrides: map(json!({"top_k": 10})),
         persona: Some("Ada".to_owned()),
         persona_overrides: map(json!({"description": "Tired."})),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
-    let switch = |discard| SettingsPatch {
-        sampler_preset: Some(name("Loose")),
-        discard_sampler_overrides: discard,
-        ..Default::default()
+    let switch = |discard| {
+        settings_patch!(
+            sampler_preset: Some(name("Loose")),
+            discard_sampler_overrides: discard,
+        )
     };
     runtime.update_defaults(&switch(false)).unwrap();
     let samplers = runtime.config().defaults.samplers.text_completions;
@@ -2157,10 +2033,7 @@ fn switching_a_selection_on_the_defaults_keeps_or_discards_its_changes() {
     assert!(samplers.overrides.is_empty());
 
     runtime
-        .update_defaults(&SettingsPatch {
-            sampler_overrides: map(json!({"top_k": 20})),
-            ..Default::default()
-        })
+        .update_defaults(&settings_patch!(sampler_overrides: map(json!({"top_k": 20}))))
         .unwrap();
     runtime.save_default_preset(Kind::TextCompletions).unwrap();
     runtime.update_defaults(&switch(false)).unwrap();
@@ -2174,10 +2047,7 @@ fn switching_a_selection_on_the_defaults_keeps_or_discards_its_changes() {
     assert!(samplers.overrides.is_empty());
 
     runtime
-        .update_defaults(&SettingsPatch {
-            persona: Some(builtin::DEFAULT_PERSONA.to_owned()),
-            ..Default::default()
-        })
+        .update_defaults(&settings_patch!(persona: Some(builtin::DEFAULT_PERSONA.to_owned())))
         .unwrap();
     let persona = saved_config(&paths).defaults.participants.persona;
     assert_eq!(persona.preset, builtin::DEFAULT_PERSONA);
@@ -2187,13 +2057,12 @@ fn switching_a_selection_on_the_defaults_keeps_or_discards_its_changes() {
 #[test]
 fn renaming_or_deleting_a_preset_carries_the_defaults_along() {
     let (paths, runtime) = runtime("defaults-rename");
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(name("Local")),
         sampler_preset: Some(name("Precise")),
         sampler_overrides: map(json!({"top_k": 10})),
         persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     runtime
         .rename_preset(Kind::TextCompletions, "Precise", "Exact")
@@ -2225,13 +2094,12 @@ fn the_settings_view_over_the_defaults_is_the_one_a_new_chat_shows() {
         runtime.default_settings().unwrap(),
         runtime.chat_settings(&id).unwrap()
     );
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(name("Local")),
         sampler_preset: Some(name("Precise")),
         sampler_overrides: map(json!({"top_k": 10})),
         persona: Some("Ada".to_owned()),
-        ..Default::default()
-    };
+    );
     runtime.update_defaults(&patch).unwrap();
     let view = runtime.default_settings().unwrap();
     assert_ne!(view, runtime.chat_settings(&id).unwrap());
