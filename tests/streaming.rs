@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, SettingsPatch, Turn};
+use ashyo::chat::{Chat, Message, ModelMessage, Role, SettingsPatch, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
 use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
@@ -19,14 +19,18 @@ mod http;
 mod json;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/staging.rs"]
+mod staging;
+#[path = "support/transcript.rs"]
+mod transcript;
 
 use http::{Answer, events, serve};
 use json::map;
-
-const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
-
-const KOBOLDCPP_ERROR_BODY: &str =
-    r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
+use staging::{
+    KOBOLDCPP_ERROR_BODY, LLAMA, add_model_turn, add_turn, add_user_turn, fixture,
+    loopback_openrouter_config, populate, set_connection, stage_instruct, wait_refreshed,
+};
+use transcript::populate_standard_transcript;
 
 fn root(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -78,13 +82,7 @@ fn asked_to_abort(requests: &Receiver<(String, String)>) -> bool {
 fn open_refreshed(runtime: &Runtime, id: &str) {
     let events = runtime.stream_events();
     runtime.open_chat(id).unwrap();
-    loop {
-        match events.recv_timeout(std::time::Duration::from_secs(10)) {
-            Ok(StreamEvent::Refreshed { chat_id }) if chat_id == id => return,
-            Ok(_) => {}
-            Err(error) => panic!("no refresh of chat {id}: {error}"),
-        }
-    }
+    wait_refreshed(&events, id);
 }
 
 /// The paths of every request received so far.
@@ -170,39 +168,7 @@ fn openrouter(
     (port, requests, calls)
 }
 
-fn fixture(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/openrouter")
-        .join(name);
-    fs::read_to_string(path).unwrap()
-}
-
 // Staging.
-
-fn stage_instruct(runtime: &Runtime, values: Value) {
-    let mut instruct = map(json!({
-        "stop_sequence": "",
-        "sequences_as_stop_strings": true,
-        "wrap_sequences_with_newlines": false,
-        "include_names": "never",
-        "system_uses_user_format": false,
-        "user_prefix": "User:\n",
-        "user_suffix": "\n\n",
-        "user_filler_message": "",
-        "assistant_prefix": "Assistant:\n",
-        "assistant_suffix": "\n\n",
-        "turn_end_assistant_prefix": "",
-        "system_prefix": "System:\n",
-        "system_suffix": "\n\n",
-        "story_string_prefix": "",
-        "story_string_suffix": "\n\n",
-    }));
-    instruct.extend(map(values));
-    let name = "Raw role labels";
-    runtime
-        .save_library_object(Kind::InstructTemplate, Some(name), name, &instruct)
-        .unwrap();
-}
 
 /// The default context template with `values` set on it.
 fn stage_context(runtime: &Runtime, values: Value) {
@@ -240,14 +206,6 @@ fn open_chat(runtime: &Runtime, provider: ProviderKey, connection: Value) -> Str
     id
 }
 
-fn set_connection(runtime: &Runtime, id: &str, values: Value) {
-    let patch = SettingsPatch {
-        connection_overrides: map(values),
-        ..Default::default()
-    };
-    runtime.update_chat_settings(id, &patch).unwrap();
-}
-
 /// An open koboldcpp chat with a context size of 8192, reaching its backend on the loopback
 /// `port`.
 fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
@@ -261,64 +219,6 @@ fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String 
     let mut values = map(json!({"model": model, "api_key": "stub-key", "context_size": 8192}));
     values.extend(map(connection));
     open_chat(runtime, ProviderKey::Openrouter, Value::Object(values))
-}
-
-/// The config of `runtime` with OpenRouter reached over plain HTTP on the loopback `port`.
-fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
-    let mut config = runtime.config();
-    let provider = config
-        .providers
-        .iter_mut()
-        .find(|provider| provider.key == ProviderKey::Openrouter)
-        .unwrap();
-    provider.address = "127.0.0.1".to_owned();
-    provider.port = Some(port.into());
-    provider.ssl = false;
-    config
-}
-
-fn add_turn(runtime: &Runtime, id: &str, message: impl FnOnce(&Chat) -> Message) -> String {
-    runtime
-        .with_chat(id, |chat| {
-            let message = message(chat);
-            let message_id = message.id().to_owned();
-            chat.register_turn(Turn::new(message));
-            message_id
-        })
-        .unwrap()
-}
-
-fn add_user_turn(runtime: &Runtime, id: &str, content: &str) -> String {
-    add_turn(runtime, id, |chat| {
-        Message::Human(HumanMessage::new(chat, content.to_owned()))
-    })
-}
-
-fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> String {
-    add_turn(runtime, id, |chat| {
-        let mut message = ModelMessage::new(chat);
-        message.content = content.to_owned();
-        Message::Model(message)
-    })
-}
-
-fn populate_standard_transcript(runtime: &Runtime, id: &str) {
-    add_user_turn(runtime, id, "Hello there. How are you today?");
-    add_model_turn(
-        runtime,
-        id,
-        "I'm doing well, thank you! How can I help?  \n",
-    );
-    add_user_turn(
-        runtime,
-        id,
-        "Tell me a story about a naïve café — with an émoji 😀.",
-    );
-    add_model_turn(
-        runtime,
-        id,
-        "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.",
-    );
 }
 
 // Driving generations.
@@ -517,7 +417,7 @@ fn a_send_emits_its_turn_events_in_order() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&["Hello", " there."]);
     let id = koboldcpp_chat(&runtime, port);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     let events = send(&runtime, &id, "Hi.");
     let ids = turn_ids(&runtime, &id);
     let [earlier @ .., sent, reply] = &ids[..] else {
@@ -894,7 +794,7 @@ fn a_swipe_starts_with_its_preview_and_finishes_with_the_swiped_turn() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&["Another", " take."]);
     let id = koboldcpp_chat(&runtime, port);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     let ids = turn_ids(&runtime, &id);
     let [earlier @ .., swiped] = &ids[..] else {
         panic!("turns");
@@ -1000,7 +900,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
     let id = koboldcpp_chat(&runtime, port);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     let turn = tail_turn(&runtime, &id);
     let before = tail_model_message(&runtime, &id);
     let turn_count = chat(&runtime, &id).item_count();
@@ -1065,7 +965,7 @@ fn a_continue_starts_with_the_trimmed_turn_and_its_deltas_extend_it() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
     let id = koboldcpp_chat(&runtime, port);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     add_model_turn(&runtime, &id, "  It was late.  \n");
     let ids = turn_ids(&runtime, &id);
     let [earlier @ .., continued] = &ids[..] else {
@@ -1110,7 +1010,7 @@ fn a_continue_refuses_a_chat_completions_connection() {
     let runtime = runtime("continue-chat-completions");
     stage(&runtime);
     let id = openrouter_chat(&runtime, LLAMA, json!({}));
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(
         continue_failure(&runtime, &id),
         "Continuing a message requires a text-completions connection."
@@ -1122,7 +1022,7 @@ fn a_continue_refuses_a_turn_before_the_tail() {
     let runtime = runtime("continue-not-tail");
     stage(&runtime);
     let id = koboldcpp_chat(&runtime, 5001);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     let turn = chat(&runtime, &id).turns[1].id.clone();
     let error = runtime.prepare_chat_continue(&id, &turn).unwrap_err();
     assert_eq!(
@@ -1136,7 +1036,7 @@ fn a_continue_refuses_a_user_message() {
     let runtime = runtime("continue-user");
     stage(&runtime);
     let id = koboldcpp_chat(&runtime, 5001);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     add_user_turn(&runtime, &id, "One more question.");
     assert_eq!(
         continue_failure(&runtime, &id),
@@ -1149,7 +1049,7 @@ fn a_continue_refuses_an_empty_message() {
     let runtime = runtime("continue-empty");
     stage(&runtime);
     let id = koboldcpp_chat(&runtime, 5001);
-    populate_standard_transcript(&runtime, &id);
+    populate(&runtime, &id, populate_standard_transcript);
     add_model_turn(&runtime, &id, "   ");
     assert_eq!(
         continue_failure(&runtime, &id),
