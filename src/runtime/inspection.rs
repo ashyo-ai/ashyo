@@ -7,21 +7,27 @@ use crate::context::{
     self, Estimate, Estimator, Overhead, ProviderCounts, RequestType, Snapshot,
     build_prompt_overview, decode_context_record, effective_context_size, encode_prompt_inspection,
 };
-use crate::prompt::apply_context_formatting;
+use crate::prompt::{Inputs, apply_context_formatting};
+use crate::provider;
 use crate::view::ContextUsage;
 
-use super::{Adapter, Result, Runtime};
+use super::{Connection, Result, Runtime};
 
-/// Prices a recorded prompt with none of the backend's counts, only the calibrated overhead.
+/// Prices a recorded prompt with none of the backend's counts, only what its provider learned.
 struct Recorded<'a>(&'a Runtime);
 
 impl ProviderCounts for Recorded<'_> {
     fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        self.0.calibrated_overhead(snapshot)
+        let adapter = snapshot.inputs.provider.adapter();
+        adapter.estimate_overhead(self.0, snapshot)
+    }
+
+    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
+        provider::select_tokenizer_vocabulary(inputs.provider.adapter(), self.0, inputs)
     }
 }
 
-impl Adapter<'_> {
+impl Connection<'_> {
     /// Leaves out `source_turn` for a swipe, frozen and planned as the generation freezes it.
     fn inspect_prompt(
         &self,
@@ -29,11 +35,9 @@ impl Adapter<'_> {
         source_turn: Option<&str>,
     ) -> Result<String> {
         let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, false)?;
-        let slugs = self.runtime.model_slugs();
         let estimator = Estimator {
             provider: self,
             vocabularies: &self.runtime.vocabularies,
-            slugs: &slugs,
         };
         let estimate = estimator.build_prompt_estimate(&snapshot);
         Ok(encode_prompt_inspection(&snapshot, &estimate))
@@ -56,7 +60,7 @@ impl Runtime {
             let message = HumanMessage::new(&chat, content);
             chat.register_turn(Turn::new(Message::Human(message)));
         }
-        Adapter::new(self, &chat, &config)?.inspect_prompt(RequestType::Completion, None)
+        Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::Completion, None)
     }
 
     pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<String> {
@@ -66,7 +70,7 @@ impl Runtime {
             let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
             (chat.clone(), config)
         };
-        Adapter::new(self, &chat, &config)?
+        Connection::new(self, &chat, &config)?
             .inspect_prompt(RequestType::CompletionSwipe, Some(turn_id))
     }
 
@@ -78,17 +82,15 @@ impl Runtime {
             chat.check_continuable(&config, turn, message)?;
             (chat.clone(), config)
         };
-        Adapter::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionContinue, None)
+        Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionContinue, None)
     }
 
-    /// Its OpenRouter overhead is priced by the runtime's calibration.
+    /// Its overhead is priced as its provider prices it from what the runtime learned.
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<String> {
         let chat = self.with_chat(chat_id, |chat| chat.clone())?;
-        let slugs = self.model_slugs();
         let estimator = Estimator {
             provider: &Recorded(self),
             vocabularies: &self.vocabularies,
-            slugs: &slugs,
         };
         let store = self.store(chat_id);
         Ok(context::read_message_itemization(
@@ -106,11 +108,9 @@ impl Runtime {
     }
 
     pub(super) fn prompt_total(&self, snapshot: &Snapshot) -> i64 {
-        let slugs = self.model_slugs();
         let estimator = Estimator {
             provider: &Recorded(self),
             vocabularies: &self.vocabularies,
-            slugs: &slugs,
         };
         build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
     }

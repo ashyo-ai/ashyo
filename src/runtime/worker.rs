@@ -9,7 +9,7 @@ use serde::Serialize;
 use crate::provider::{Model, ModelProvider};
 
 use super::tasks::panic_message;
-use super::{Adapter, Error, Result, Runtime, StreamEvent};
+use super::{Connection, Error, Result, Runtime, StreamEvent};
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,12 +95,12 @@ impl Runtime {
         });
     }
 
-    /// Its failure ignored, as [`Adapter::abort_generation`] ignores it.
-    pub(super) fn start_abort(&self, adapter: &Adapter) {
-        let (chat, config) = (adapter.chat.clone(), adapter.config.clone());
+    /// Its failure ignored, as the adapter's `abort_generation` ignores it.
+    pub(super) fn start_abort(&self, connection: &Connection) {
+        let (chat, config) = (connection.chat.clone(), connection.config.clone());
         let abort = move |runtime: &Runtime| {
-            if let Ok(adapter) = Adapter::new(runtime, &chat, &config) {
-                adapter.abort_generation();
+            if let Ok(connection) = Connection::new(runtime, &chat, &config) {
+                connection.adapter().abort_generation(&connection);
             }
         };
         self.spawn_worker("abort", abort, |_, _| {});

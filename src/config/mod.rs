@@ -22,6 +22,8 @@ pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
 pub use schema::*;
 
+pub use crate::provider::ProviderKey;
+
 /// The only valid config version until a release is published.
 pub const VERSION: i64 = 0;
 

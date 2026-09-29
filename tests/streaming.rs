@@ -8,7 +8,8 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
-use ashyo::runtime::{Adapter, Error, Generation, Runtime, StreamEvent};
+use ashyo::provider::{koboldcpp, openrouter};
+use ashyo::runtime::{Connection, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
@@ -181,14 +182,14 @@ fn open_chat(runtime: &Runtime, provider: ProviderKey, connection: Value) -> Str
 /// Context size 8192, reaching its backend on the loopback `port`.
 fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
-    open_chat(runtime, ProviderKey::Koboldcpp, connection)
+    open_chat(runtime, koboldcpp::KEY, connection)
 }
 
 /// Context size 8192; `connection` further overrides its connection.
 fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String {
     let mut values = map(json!({"model": model, "api_key": "stub-key", "context_size": 8192}));
     values.extend(map(connection));
-    open_chat(runtime, ProviderKey::Openrouter, Value::Object(values))
+    open_chat(runtime, openrouter::KEY, Value::Object(values))
 }
 
 // Driving generations.
@@ -227,7 +228,7 @@ fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     let config = loopback_openrouter_config(runtime, port);
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Adapter::new(runtime, &chat(runtime, id), &config)
+    Connection::new(runtime, &chat(runtime, id), &config)
         .unwrap()
         .stream(generation);
     events.try_iter().collect()
@@ -495,7 +496,7 @@ fn a_temporary_chat_records_nothing() {
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
     let id = runtime.create_temporary_chat(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        connection_provider: Some(Some(koboldcpp::KEY)),
         system_prompt: Some(Some("Temporary.".to_owned())),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1237,7 +1238,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     stage(&runtime);
     let (port, requests) = koboldcpp_holding(&["Partial."]);
     let id = runtime.create_temporary_chat(None);
-    let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp)));
+    let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(
         &runtime,
@@ -1280,7 +1281,7 @@ fn a_send_fills_a_missing_context_size() {
     let (port, _requests) = koboldcpp_tokens(&["OK."]);
     let id = open_chat(
         &runtime,
-        ProviderKey::Koboldcpp,
+        koboldcpp::KEY,
         json!({"address": "127.0.0.1", "port": port}),
     );
     let events = send(&runtime, &id, "Hello there.");
@@ -1306,7 +1307,7 @@ fn a_send_without_a_window_fails() {
     });
     let id = open_chat(
         &runtime,
-        ProviderKey::Koboldcpp,
+        koboldcpp::KEY,
         json!({"address": "127.0.0.1", "port": port}),
     );
     let events = send(&runtime, &id, "Hello there.");
@@ -1485,7 +1486,7 @@ fn a_send_learns_the_names_of_the_providers_it_routes_to() {
 
 /// The item estimate sum and selected count of the next reply's prompt under `config`.
 fn prompt_items(runtime: &Runtime, id: &str, config: &Config) -> (i64, i64) {
-    let adapter = Adapter::new(runtime, &chat(runtime, id), config).unwrap();
+    let adapter = Connection::new(runtime, &chat(runtime, id), config).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap();
@@ -1521,7 +1522,7 @@ fn generate_with_overhead(
     });
     let config = loopback_openrouter_config(runtime, port);
     let generation = runtime.prepare_chat_send(id, "").unwrap();
-    Adapter::new(runtime, &chat(runtime, id), &config)
+    Connection::new(runtime, &chat(runtime, id), &config)
         .unwrap()
         .stream(generation);
 }
@@ -1535,7 +1536,7 @@ fn two_generations_calibrate_the_envelope() {
     generate_with_overhead(&runtime, &id, (10, 5), "Alpha", None);
     add_user_turn(&runtime, &id, "And then?");
     let config = loopback_openrouter_config(&runtime, 1);
-    let adapter = Adapter::new(&runtime, &chat(&runtime, &id), &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap();
@@ -1587,7 +1588,7 @@ fn a_rerouted_or_unreported_generation_calibrates_nothing() {
         Some("other/fallback-model"),
     );
     let config = loopback_openrouter_config(&runtime, 1);
-    let adapter = Adapter::new(&runtime, &chat(&runtime, &id), &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap();
@@ -1596,7 +1597,7 @@ fn a_rerouted_or_unreported_generation_calibrates_nothing() {
         openrouter(|_| events(openrouter_stream("No usage.", None, Some("Alpha"))));
     send_openrouter(&runtime, &id, port);
     send_openrouter(&runtime, &id, port);
-    let adapter = Adapter::new(&runtime, &chat(&runtime, &id), &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap();

@@ -4,6 +4,7 @@ use ashyo::chat::{
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::provider::{Model, ModelProvider};
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
@@ -132,7 +133,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
         &runtime,
         Kind::Connection,
         None,
-        Some(Some(ProviderKey::Openrouter)),
+        Some(Some(openrouter::KEY)),
     );
     let keys = field_keys(&settings, "connection_fields");
     assert_eq!(keys, field_keys(&item, "connection_fields"));
@@ -159,7 +160,7 @@ fn model_quantizations_offer_the_vocabulary() {
         &runtime,
         Kind::Connection,
         None,
-        Some(Some(ProviderKey::Openrouter)),
+        Some(Some(openrouter::KEY)),
     );
     let options = field(&item, "connection_fields", "model_quantizations")["options"]
         .as_array()
@@ -1337,10 +1338,7 @@ fn every_spec_field_is_a_field_of_its_kind() {
     for kind in library_kinds().into_iter().map(|kind| kind.key) {
         let known = config.current_fields(kind, None).unwrap();
         let providers = match kind {
-            Kind::Connection => vec![
-                Some(Some(ProviderKey::Koboldcpp)),
-                Some(Some(ProviderKey::Openrouter)),
-            ],
+            Kind::Connection => vec![Some(Some(koboldcpp::KEY)), Some(Some(openrouter::KEY))],
             _ => vec![None],
         };
         for provider in providers {

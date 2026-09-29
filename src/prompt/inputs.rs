@@ -58,7 +58,7 @@ pub struct Inputs {
     pub protocol: Protocol,
     /// Active samplers the provider takes, in schema order, under the provider's names.
     pub samplers: Vec<(String, Value)>,
-    /// Each entry as it is sent; only OpenRouter routes.
+    /// Each entry as it is sent; empty unless the provider routes.
     pub routing: Vec<(String, Value)>,
     /// For text completions only.
     pub instruct_template: Option<String>,
@@ -82,7 +82,7 @@ fn samplers(
     provider: ProviderKey,
     protocol: Protocol,
 ) -> Result<Vec<(String, Value)>> {
-    let supported = provider.supported_samplers();
+    let supported = provider.adapter().supported_samplers(protocol);
     let mut samplers = Vec::new();
     for key in config.sampler_keys(protocol) {
         let Some(&(_, name)) = supported.iter().find(|(sampler, _)| *sampler == key) else {
@@ -130,7 +130,7 @@ impl Inputs {
             model: model.as_str().map(str::to_owned),
             protocol,
             samplers: samplers(chat, config, provider, protocol)?,
-            routing: crate::provider::assemble_routing(provider, chat, config)?,
+            routing: provider.adapter().assemble_routing(chat, config)?,
             instruct_template: instruct.map(|template| template.name.clone()),
             instruct: instruct.map(Into::into),
             rows: context.rows.clone(),

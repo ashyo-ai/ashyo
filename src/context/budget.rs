@@ -95,14 +95,6 @@ pub fn ensure_chat_context_size(
     Ok(())
 }
 
-/// None for koboldcpp's text completions, whose backend counts the exact prompt.
-pub fn estimator_margin(provider: ProviderKey, protocol: Protocol) -> i64 {
-    match (provider, protocol) {
-        (ProviderKey::Koboldcpp, Protocol::TextCompletions) => 0,
-        _ => COLD_START_ESTIMATOR_MARGIN,
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ParityKey {
     pub provider: ProviderKey,
@@ -150,7 +142,7 @@ impl ParityDeltas {
     /// The learned delta, else the provider's estimator margin; never below zero.
     fn margin(&self, inputs: &Inputs) -> i64 {
         self.delta(inputs)
-            .unwrap_or_else(|| estimator_margin(inputs.provider, inputs.protocol))
+            .unwrap_or_else(|| inputs.provider.adapter().estimator_margin(inputs.protocol))
             .max(0)
     }
 }

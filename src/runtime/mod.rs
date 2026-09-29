@@ -8,6 +8,8 @@ mod inspection;
 mod provider;
 mod streaming;
 mod tasks;
+#[cfg(test)]
+mod tests;
 mod transport;
 mod view;
 mod worker;
@@ -34,10 +36,12 @@ use crate::view::{GreetingChange, MessageDeletion, TurnView};
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
-pub use provider::Adapter;
+pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
 pub use worker::Answer;
+
+pub(crate) use provider::{counted, learned, stored_count};
 
 use view::view_turn;
 

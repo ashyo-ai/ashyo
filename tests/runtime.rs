@@ -10,9 +10,10 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{
     self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn,
 };
-use ashyo::config::{ColorScheme, Config, Kind, ProviderKey};
+use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
+use ashyo::provider::koboldcpp;
 use ashyo::runtime::{Answer, Direction, Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::GreetingChange;
@@ -778,7 +779,7 @@ const STALE_RECORD: &str = r#"{"kind":"context_record","version":0,"items":[]}"#
 
 /// So a generation can freeze its inputs.
 fn connect(runtime: &Runtime, id: &str) {
-    let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp)));
+    let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
@@ -1114,7 +1115,7 @@ impl HeldBackend {
 fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        connection_provider: Some(Some(koboldcpp::KEY)),
         connection_overrides: map(json!({"address": "127.0.0.1", "port": port})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();

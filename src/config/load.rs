@@ -2,6 +2,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 
+use super::ProviderKey;
 use super::node::{
     Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, load_node,
     sort_by_name,

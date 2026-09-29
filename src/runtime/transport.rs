@@ -174,7 +174,7 @@ fn timed_out(error: &io::Error) -> bool {
 }
 
 /// The provider's message from a JSON body, the body itself if not JSON, or empty.
-fn error_message(body: &str, parse_error: fn(&Value) -> String) -> String {
+fn error_message(body: &str, parse_error: &dyn Fn(&Value) -> String) -> String {
     if body.is_empty() {
         return String::new();
     }
@@ -287,7 +287,7 @@ impl Runtime {
         let Some(reply) = self.wait_for_worker(&mut worker, request, &claim)? else {
             return Ok(None);
         };
-        let parse_error = request.parse_error;
+        let parse_error = &request.parse_error;
         let body = self.settle(&claim, reply, |body| error_message(&body, parse_error))?;
         Ok(Some(Response { body, claim }))
     }

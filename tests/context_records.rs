@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use ashyo::chat::{Chat, Message, Turn};
-use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts, RequestType,
     Snapshot, Store, hash_context_content, index_context_item_log, persist_context_record,
     read_message_itemization, sweep_chat_context_records, sweep_chat_context_store,
 };
 use ashyo::prompt::Inputs;
-use ashyo::provider::encode_request;
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
@@ -24,7 +24,7 @@ mod scratch;
 #[path = "support/transcript.rs"]
 mod transcript;
 
-use estimate::{NoCounts, estimator};
+use estimate::{NoCounts, estimator, vocabulary_knowing_no_slugs};
 use json::map;
 use transcript::{add_user_turn, model_message, populate_long_transcript};
 
@@ -60,7 +60,7 @@ fn stage_instruct(config: &mut Config, values: Value) {
 fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        connection_provider: Some(Some(koboldcpp::KEY)),
         system_prompt: Some(Some(system_prompt.to_owned())),
     );
     chat.update_settings(config, &patch).unwrap();
@@ -1122,6 +1122,10 @@ impl ProviderCounts for Counts {
     fn count_prompt(&self, _snapshot: &Snapshot) -> Option<(i64, Method)> {
         Some((self.0, self.1))
     }
+
+    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
+        vocabulary_knowing_no_slugs(inputs)
+    }
 }
 
 /// Estimated through the shipped vocabularies, `provider` counting.
@@ -1156,7 +1160,8 @@ fn estimate_total(snapshot: &Snapshot) -> i64 {
 
 /// The text-completions prompt, or the chat-completions messages.
 fn request_prompt(snapshot: &Snapshot) -> Value {
-    let body: Value = serde_json::from_str(&encode_request(snapshot)).unwrap();
+    let body: Value =
+        serde_json::from_str(&snapshot.inputs.provider.adapter().encode_request(snapshot)).unwrap();
     match body.get("prompt") {
         Some(prompt) => prompt.clone(),
         None => body["messages"].clone(),
@@ -1236,7 +1241,7 @@ fn budget_row(payload: &Value, key: &str) -> i64 {
 fn openrouter_chat(config: &mut Config, model: &str, system_prompt: &str) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Openrouter)),
+        connection_provider: Some(Some(openrouter::KEY)),
         system_prompt: Some(Some(system_prompt.to_owned())),
     );
     chat.update_settings(config, &patch).unwrap();

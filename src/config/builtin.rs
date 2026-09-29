@@ -1,5 +1,6 @@
 //! Shipped built-in instances.
 
+use super::ProviderKey;
 use super::schema::*;
 
 pub const DEFAULT_CONTEXT_TEMPLATE: &str = "Default";
@@ -15,51 +16,15 @@ fn s(text: &str) -> String {
     text.to_owned()
 }
 
-fn endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
-    ProviderEndpoint {
-        intent,
-        path: s(path),
-    }
-}
-
-/// In schema order.
+/// Each registered provider's shipped descriptor, in registry order.
 pub fn providers() -> Vec<Provider> {
-    use EndpointIntent::*;
-    vec![
-        Provider {
-            key: ProviderKey::Koboldcpp,
-            category: ProviderCategory::SelfHosted,
-            address: s("127.0.0.1"),
-            port: Some(5001),
-            ssl: false,
-            endpoints: vec![
-                endpoint(TextCompletions, "api/extra/generate/stream"),
-                endpoint(CurrentModel, "api/v1/model"),
-                endpoint(TokenCount, "api/extra/tokencount"),
-                endpoint(Abort, "api/extra/abort"),
-                endpoint(MaxContext, "api/extra/true_max_context_length"),
-            ],
-        },
-        Provider {
-            key: ProviderKey::Openrouter,
-            category: ProviderCategory::Subscription,
-            address: s("openrouter.ai"),
-            port: None,
-            ssl: true,
-            endpoints: vec![
-                endpoint(ChatCompletions, "api/v1/chat/completions"),
-                endpoint(ModelList, "api/v1/models"),
-                endpoint(ModelProviderList, "api/v1/providers"),
-            ],
-        },
-    ]
+    ProviderKey::all()
+        .map(|key| key.adapter().shipped())
+        .collect()
 }
 
 pub fn provider(key: ProviderKey) -> Provider {
-    providers()
-        .into_iter()
-        .find(|provider| provider.key == key)
-        .expect("every provider key is shipped")
+    key.adapter().shipped()
 }
 
 fn row(section: ContextSection) -> ContextRow {

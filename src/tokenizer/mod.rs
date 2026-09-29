@@ -9,9 +9,7 @@ use std::path::{Path, PathBuf};
 
 pub use error::{Error, Result};
 pub use registry::Vocabularies;
-pub use selection::{
-    ModelSlugs, canonicalize_model_name, find_canonical_vocabulary, select_tokenizer_vocabulary,
-};
+pub use selection::find_canonical_vocabulary;
 pub use vocabulary::{AddedToken, Vocabulary};
 
 /// The repository's `data/tokenizers`, located from the build-time manifest directory.

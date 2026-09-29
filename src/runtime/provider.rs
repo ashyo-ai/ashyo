@@ -1,28 +1,23 @@
 //! Provider requests, connection tests, and fetches.
 
+use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use log::warn;
 use serde_json::{Map, Value, json};
 
-use crate::chat::{self, Chat, Message, ModelMessage};
+use crate::chat::{self, Chat, Message};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
-    Calibration, Collector, Estimate, Estimator, Fit, Method, Overhead, ParityDeltas, Plan,
-    ProviderCounts, Ratio, RequestType, Snapshot, collect_system_prompt_candidate,
+    Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan,
+    ProviderCounts, RequestType, Snapshot, collect_system_prompt_candidate,
     fetch_chat_connection_context_size, freeze_context_budget, hash_context_content,
-    sum_tokenized_context_items,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
-use crate::provider::{
-    self, Model, ModelProvider, decode_count, decode_current_model, decode_model_list,
-    decode_model_provider_list, encode_token_count, envelope_candidate_providers,
-    render_proxy_prompt,
-};
+use crate::provider::{self, Adapter, Model, ModelProvider};
 use crate::report::Chain;
 use crate::settings_patch;
-use crate::tokenizer::{ModelSlugs, select_tokenizer_vocabulary};
 use crate::transport::{self, Request};
 
 use super::{Error, Result, Runtime};
@@ -30,18 +25,16 @@ use super::{Error, Result, Runtime};
 const CONNECTION_TEST_MESSAGE: &str = "Reply with OK.";
 
 /// What the adapters learn from the backends, kept for the session.
-#[derive(Debug, Default)]
-pub(super) struct ProviderState {
-    model_slugs: ModelSlugs,
-    model_provider_names: HashMap<String, String>,
-    /// The envelopes sampled from OpenRouter's reported usage.
-    calibration: Calibration,
+#[derive(Default)]
+pub(crate) struct ProviderState {
     /// How far each prompt shape's backend count came out from its measured count.
-    parity: ParityDeltas,
-    /// What koboldcpp counts for empty text, included in its text counts, by token-count URL.
-    count_offsets: HashMap<String, i64>,
-    /// By token-count URL and content hash.
-    fragment_counts: HashMap<(String, String), i64>,
+    pub(crate) parity: ParityDeltas,
+    /// The envelopes sampled from reported usage.
+    pub(crate) calibration: Calibration,
+    /// The names of the providers a provider routes to, by slug.
+    pub(crate) model_provider_names: HashMap<String, String>,
+    /// What only one adapter reads or writes, by its provider.
+    slots: HashMap<ProviderKey, Box<dyn Any + Send>>,
 }
 
 fn protocol_intent(protocol: Protocol) -> EndpointIntent {
@@ -52,7 +45,7 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
 }
 
 /// None when it failed, logged at `warn` as `what` learning nothing.
-pub(super) fn learned<T, E: std::error::Error + 'static>(
+pub(crate) fn learned<T, E: std::error::Error + 'static>(
     result: Result<T, E>,
     what: &str,
 ) -> Option<T> {
@@ -62,50 +55,63 @@ pub(super) fn learned<T, E: std::error::Error + 'static>(
 }
 
 /// None when it failed, logged at `warn` as `what` falling back a rung.
-fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
+pub(crate) fn counted<T, E: std::error::Error + 'static>(
+    result: Result<T, E>,
+    what: &str,
+) -> Option<T> {
     result
         .inspect_err(|error| warn!("{what} fell back a rung: {}", Chain(error)))
         .ok()
 }
 
 /// A count as a message keeps it, none below zero.
-pub(super) fn stored_count(count: i64) -> u64 {
+pub(crate) fn stored_count(count: i64) -> u64 {
     u64::try_from(count).unwrap_or(0)
 }
 
-/// The connection as of the adapter's making; the [`ProviderCounts`] of the chat's generations.
-pub struct Adapter<'a> {
-    pub(super) runtime: &'a Runtime,
-    pub(super) chat: Chat,
-    pub(super) config: Config,
-    pub(super) provider: ProviderKey,
+/// Binds a chat to its provider as of the connection's making; the chat's [`ProviderCounts`].
+pub struct Connection<'a> {
+    pub(crate) runtime: &'a Runtime,
+    pub(crate) chat: Chat,
+    pub(crate) config: Config,
+    pub(crate) key: ProviderKey,
     /// Each with the hash of the content it counted, by message id.
     stamps: RefCell<HashMap<String, (i64, String)>>,
 }
 
-impl<'a> Adapter<'a> {
+impl<'a> Connection<'a> {
     /// Works on copies of `chat` and `config`; the connection needs a provider.
-    pub fn new(runtime: &'a Runtime, chat: &Chat, config: &Config) -> Result<Adapter<'a>> {
-        let provider = chat.provider(config).ok_or(chat::Error::NoProvider)?;
-        Ok(Adapter {
+    pub fn new(runtime: &'a Runtime, chat: &Chat, config: &Config) -> Result<Connection<'a>> {
+        let key = chat.provider(config).ok_or(chat::Error::NoProvider)?;
+        Ok(Connection {
             runtime,
             chat: chat.clone(),
             config: config.clone(),
-            provider,
+            key,
             stamps: RefCell::new(HashMap::new()),
         })
+    }
+
+    pub fn key(&self) -> ProviderKey {
+        self.key
+    }
+
+    /// The adapter speaking to the connection's provider.
+    pub fn adapter(&self) -> &'static dyn Adapter {
+        self.key.adapter()
     }
 
     pub(super) fn stamped(&self) -> HashSet<String> {
         self.stamps.borrow().keys().cloned().collect()
     }
 
-    fn url(&self, intent: EndpointIntent) -> Result<Option<String>> {
+    /// None when the provider has no endpoint with `intent`.
+    pub(crate) fn url(&self, intent: EndpointIntent) -> Result<Option<String>> {
         Ok(self.chat.endpoint_url(&self.config, intent)?)
     }
 
-    /// Empty when it has none.
-    fn connection_text(&self, key: &str) -> String {
+    /// The connection setting `key` as text; empty when it has none.
+    pub(crate) fn setting(&self, key: &str) -> String {
         self.chat
             .setting(&self.config, Kind::Connection, key)
             .ok()
@@ -113,13 +119,31 @@ impl<'a> Adapter<'a> {
             .unwrap_or_default()
     }
 
-    fn api_key(&self) -> String {
-        self.connection_text("api_key")
+    pub(crate) fn api_key(&self) -> String {
+        self.setting("api_key")
     }
 
-    fn model(&self) -> Option<String> {
-        let model = self.connection_text("model");
+    /// None when it has none.
+    pub(crate) fn model(&self) -> Option<String> {
+        let model = self.setting("model");
         (!model.is_empty()).then_some(model)
+    }
+
+    /// [`Runtime::http_get`] with the connection's API key.
+    pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
+        Ok(self.runtime.http_get(url, &self.api_key(), error_message)?)
+    }
+
+    /// [`Runtime::http_post`] with the connection's API key.
+    pub(crate) fn http_post(
+        &self,
+        url: &str,
+        content: &str,
+        error_message: &str,
+    ) -> Result<String> {
+        Ok(self
+            .runtime
+            .http_post(url, &self.api_key(), content, error_message)?)
     }
 
     /// Reads an error body as the provider does.
@@ -131,12 +155,13 @@ impl<'a> Adapter<'a> {
         let url = self
             .url(protocol_intent(protocol))?
             .expect("a provider has an endpoint for each protocol it speaks");
+        let adapter = self.adapter();
         Ok(Request::new(
             &self.config.backend,
             &url,
             &self.api_key(),
             prompt,
-            provider::parse_error(self.provider),
+            move |json: &Value| adapter.parse_error(json),
         ))
     }
 
@@ -153,17 +178,12 @@ impl<'a> Adapter<'a> {
         };
         let (chat, config) = (&self.chat, &self.config);
         let inputs = Inputs::freeze(chat, config)?;
-        let (parity, slugs) = {
-            let shared = self.runtime.lock();
-            let state = &shared.providers;
-            (state.parity.clone(), state.model_slugs.clone())
-        };
+        let parity = self.runtime.providers(|state| state.parity.clone());
         let budget = freeze_context_budget(chat, config, &inputs, &parity)?;
         let mut snapshot = Snapshot::new(chat, config, inputs, budget, request_type, skipped_turn)?;
         let estimator = Estimator {
             provider: self,
             vocabularies: &self.runtime.vocabularies,
-            slugs: &slugs,
         };
         estimator.estimate_prompt_snapshot(&mut snapshot);
         estimator.plan_prompt_snapshot(&mut snapshot, overflow_retry)?;
@@ -177,7 +197,7 @@ impl<'a> Adapter<'a> {
         overflow_retry: bool,
     ) -> Result<(Request, Snapshot)> {
         let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, overflow_retry)?;
-        let request = self.request(provider::encode_request(&snapshot))?;
+        let request = self.request(self.adapter().encode_request(&snapshot))?;
         Ok((request, snapshot))
     }
 
@@ -188,7 +208,7 @@ impl<'a> Adapter<'a> {
         snapshot: &Snapshot,
         source_turn: Option<&str>,
     ) -> Result<Option<(Request, Snapshot)>> {
-        if !provider::recoverable_overflow(error, snapshot) {
+        if !self.adapter().recoverable_overflow(error, snapshot) {
             return Ok(None);
         }
         let (request, mut retry) =
@@ -236,165 +256,26 @@ impl<'a> Adapter<'a> {
 
     /// A provider that needs an API key refuses to without one.
     pub fn test_connection(&self) -> Result<()> {
-        let category = self.config.provider(self.provider).category;
+        let category = self.config.provider(self.key).category;
         if category.auth_required() && self.api_key().trim().is_empty() {
             return Err(Error::ApiKeyRequired);
         }
         let snapshot = self.connection_test_snapshot()?;
-        let request = self.request(provider::encode_request(&snapshot))?;
+        let request = self.request(self.adapter().encode_request(&snapshot))?;
         drop(self.runtime.send_request(&request)?);
         Ok(())
     }
 
-    /// The one koboldcpp reports it loaded, or the connection's.
-    pub fn provider_model(&self) -> Result<Option<String>> {
-        match self.provider {
-            ProviderKey::Koboldcpp => {
-                let Some(url) = self.url(EndpointIntent::CurrentModel)? else {
-                    return Ok(None);
-                };
-                let error = "Model detection failed.";
-                let body = self.runtime.http_get(&url, &self.api_key(), error)?;
-                Ok(decode_current_model(&body))
-            }
-            ProviderKey::Openrouter => Ok(self.model()),
-        }
-    }
-
-    /// Hits koboldcpp's abort endpoint; a failure is ignored.
-    pub fn abort_generation(&self) {
-        if self.provider == ProviderKey::Koboldcpp
-            && let Ok(Some(url)) = self.url(EndpointIntent::Abort)
-        {
-            let aborted = self
-                .runtime
-                .http_post(&url, &self.api_key(), "{}", "Abort failed.");
-            if let Err(error) = aborted {
-                warn!("Asking KoboldCPP to abort failed: {}", Chain(&error));
-            }
-        }
-    }
-
-    /// OpenRouter's completion count drops reasoning past `reasoning_tokens_base`.
-    pub fn finalize_request(
-        &self,
-        message: &mut ModelMessage,
-        reasoning_tokens_base: u64,
-        snapshot: &Snapshot,
-    ) -> Result<()> {
-        match self.provider {
-            ProviderKey::Koboldcpp => {
-                let count = |text: &str| -> Result<u64> {
-                    if text.is_empty() {
-                        return Ok(0);
-                    }
-                    Ok(stored_count(self.token_count(text)?.unwrap_or(0)))
-                };
-                if !message.content.is_empty() {
-                    message.completion_tokens = count(&message.content)?;
-                }
-                if !message.reasoning.is_empty() {
-                    message.reasoning_tokens = count(&message.reasoning)?;
-                }
-            }
-            ProviderKey::Openrouter => {
-                let reasoning = message
-                    .reasoning_tokens
-                    .saturating_sub(reasoning_tokens_base);
-                message.completion_tokens = message.completion_tokens.saturating_sub(reasoning);
-                let mut shared = self.runtime.lock();
-                let state = &mut shared.providers;
-                state.calibration.record_prompt_envelope_sample(snapshot);
-                state.parity.reconcile_prompt_parity(snapshot);
-            }
-        }
-        Ok(())
-    }
-
-    /// Records what the listing teaches.
+    /// Records what the listing teaches; a provider without a model-list endpoint refuses.
     pub fn list_models(&self) -> Result<Vec<Model>> {
-        let unavailable = Error::ModelPickerUnavailable(self.provider);
+        let unavailable = Error::ModelPickerUnavailable(self.key);
         let url = self.url(EndpointIntent::ModelList)?.ok_or(unavailable)?;
-        let error = "Model listing failed.";
-        let body = self.runtime.http_get(&url, &self.api_key(), error)?;
-        self.decode_model_list(&body)
+        let body = self.http_get(&url, "Model listing failed.")?;
+        Ok(self.adapter().decode_model_list(self.runtime, &body))
     }
 
-    /// Records their canonical slugs.
-    fn decode_model_list(&self, body: &str) -> Result<Vec<Model>> {
-        match self.provider {
-            ProviderKey::Openrouter => {
-                let mut shared = self.runtime.lock();
-                Ok(decode_model_list(body, &mut shared.providers.model_slugs))
-            }
-            ProviderKey::Koboldcpp => Err(Error::ModelPickerUnavailable(self.provider)),
-        }
-    }
-
-    /// None when koboldcpp answers without a count.
-    fn token_count(&self, text: &str) -> Result<Option<i64>> {
-        let Some(url) = self.url(EndpointIntent::TokenCount)? else {
-            return Ok(None);
-        };
-        let content = encode_token_count(text);
-        let error = "Token count failed.";
-        let body = self
-            .runtime
-            .http_post(&url, &self.api_key(), &content, error)?;
-        Ok(decode_count(&body))
-    }
-
-    /// Asked once and kept.
-    fn count_offset(&self, url: &str) -> Result<Option<i64>> {
-        if let Some(&offset) = self.runtime.lock().providers.count_offsets.get(url) {
-            return Ok(Some(offset));
-        }
-        let probe = self.token_count("")?;
-        if let Some(offset) = probe {
-            let mut shared = self.runtime.lock();
-            shared
-                .providers
-                .count_offsets
-                .insert(url.to_owned(), offset);
-        }
-        Ok(probe)
-    }
-
-    /// Koboldcpp's count less its empty-text count; none for empty text or when counting fails.
-    pub fn count_content_tokens(&self, text: &str) -> Option<i64> {
-        if self.provider != ProviderKey::Koboldcpp || text.is_empty() {
-            return None;
-        }
-        let count = || -> Result<Option<i64>> {
-            let Some(url) = self.url(EndpointIntent::TokenCount)? else {
-                return Ok(None);
-            };
-            let Some(offset) = self.count_offset(&url)? else {
-                return Ok(None);
-            };
-            Ok(self.token_count(text)?.map(|count| (count - offset).max(0)))
-        };
-        counted(count(), "Counting content with KoboldCPP").flatten()
-    }
-
-    /// Kept per token-count URL and content; nothing for empty text.
-    fn count_fragment_tokens(&self, text: &str) -> Option<i64> {
-        if text.is_empty() {
-            return Some(0);
-        }
-        let url = self.url(EndpointIntent::TokenCount).ok()??;
-        let key = (url, hash_context_content(text));
-        if let Some(&count) = self.runtime.lock().providers.fragment_counts.get(&key) {
-            return Some(count);
-        }
-        let count = self.count_content_tokens(text)?;
-        let mut shared = self.runtime.lock();
-        shared.providers.fragment_counts.insert(key, count);
-        Some(count)
-    }
-
-    /// Cached while the content is unchanged, else koboldcpp's count stamped on the open chat.
-    fn resolve_content_tokens(&self, message: &Message) -> Option<i64> {
+    /// Cached while the content is unchanged, else the backend's count stamped on the open chat.
+    pub(crate) fn resolve_content_tokens(&self, message: &Message) -> Option<i64> {
         let content = message.content();
         let hash = hash_context_content(content);
         let id = message.id();
@@ -408,7 +289,7 @@ impl<'a> Adapter<'a> {
         {
             return i64::try_from(count).ok();
         }
-        let count = self.count_content_tokens(content)?;
+        let count = self.adapter().count_content_tokens(self, content)?;
         self.stamps
             .borrow_mut()
             .insert(id.to_owned(), (count, hash.clone()));
@@ -416,152 +297,66 @@ impl<'a> Adapter<'a> {
             .stamp_content_tokens(&self.chat.id, id, stored_count(count), hash);
         Some(count)
     }
-
-    /// As the text-completions prompt renders the candidate, surrounding fragments included.
-    fn count_koboldcpp_item(
-        &self,
-        inputs: &Inputs,
-        items: &[Candidate],
-        index: usize,
-    ) -> Option<i64> {
-        let instruct = inputs.instruct.as_ref()?;
-        let item = &items[index];
-        if item.kind == CandidateKind::ChatMessage {
-            let content = self.resolve_content_tokens(item.source_message.as_ref()?)?;
-            let (prefix, suffix) = instruct.render_message_parts(inputs, item);
-            let prefix = self.count_fragment_tokens(&prefix)?;
-            let suffix = self.count_fragment_tokens(&suffix)?;
-            Some(prefix + content + suffix)
-        } else if item.kind.is_context_row() {
-            self.count_fragment_tokens(&inputs.render_context_row_item(items, index)?)
-        } else {
-            self.count_fragment_tokens(&instruct.render_message(inputs, item))
-        }
-    }
-
-    /// Tokenized items plus the fit's overhead, else the proxy prompt's count.
-    fn count_openrouter_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let model = snapshot.inputs.model.as_deref()?;
-        let slugs = self.runtime.lock().providers.model_slugs.clone();
-        let name = select_tokenizer_vocabulary(self.provider, model, &slugs)?;
-        let vocabulary = counted(self.runtime.vocabulary(name), "Counting the prompt")?;
-        let count = match self.runtime.envelope_fit(snapshot) {
-            Some(fit) => {
-                let messages = snapshot.plan.selected.len() as i64;
-                let items = Ratio::from(sum_tokenized_context_items(snapshot));
-                (items + fit.predict(messages)).ceil()
-            }
-            None => {
-                let prompt = render_proxy_prompt(snapshot);
-                let count = counted(vocabulary.count(&prompt), "Counting the prompt")?;
-                i64::try_from(count).ok()?
-            }
-        };
-        Some((count, Method::Tokenizer))
-    }
 }
 
-impl ProviderCounts for Adapter<'_> {
-    /// Koboldcpp's reported window, or OpenRouter's listed size for the model; none if unknown.
+impl ProviderCounts for Connection<'_> {
     fn max_context_size(&self) -> Option<i64> {
-        let error = "Context window detection failed.";
-        match self.provider {
-            ProviderKey::Koboldcpp => {
-                let url = self.url(EndpointIntent::MaxContext).ok()??;
-                let body = self.runtime.http_get(&url, &self.api_key(), error);
-                decode_count(&learned(body, "Fetching the context size")?)
-            }
-            ProviderKey::Openrouter => {
-                let model = self.model()?;
-                let url = self.url(EndpointIntent::ModelList).ok()??;
-                let body = self.runtime.http_get(&url, &self.api_key(), error);
-                let body = learned(body, "Fetching the context size")?;
-                let models = self.decode_model_list(&body).ok()?;
-                models
-                    .into_iter()
-                    .find(|entry| entry.id == model)?
-                    .context_length
-            }
-        }
+        self.adapter().max_context_size(self)
     }
 
     fn count_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
-        match self.provider {
-            ProviderKey::Koboldcpp => self.count_koboldcpp_item(inputs, items, index),
-            ProviderKey::Openrouter => None,
-        }
+        self.adapter().count_item(self, inputs, items, index)
     }
 
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        match self.provider {
-            ProviderKey::Koboldcpp => {
-                let prompt = provider::render_text_completions_prompt(snapshot);
-                if prompt.is_empty() {
-                    return None;
-                }
-                let count = counted(self.token_count(&prompt), "Counting the prompt")??;
-                Some((count, Method::TokenCount))
-            }
-            ProviderKey::Openrouter => self.count_openrouter_prompt(snapshot),
-        }
+        self.adapter().count_prompt(self, snapshot)
     }
 
     fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
-        self.runtime.calibrated_overhead(snapshot)
+        self.adapter().estimate_overhead(self.runtime, snapshot)
+    }
+
+    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
+        provider::select_tokenizer_vocabulary(self.adapter(), self.runtime, inputs)
     }
 }
 
 impl Runtime {
-    pub(super) fn model_slugs(&self) -> ModelSlugs {
-        self.lock().providers.model_slugs.clone()
+    /// The state shared among the adapters, locked only while `f` runs.
+    pub(crate) fn providers<R>(&self, f: impl FnOnce(&mut ProviderState) -> R) -> R {
+        f(&mut self.lock().providers)
     }
 
-    /// Among the providers the snapshot's routing allows.
-    fn envelope_fit(&self, snapshot: &Snapshot) -> Option<Fit> {
-        let shared = self.lock();
-        let state = &shared.providers;
-        let providers = envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names);
-        state
-            .calibration
-            .select_prompt_envelope_fit(snapshot, &providers)
-            .copied()
-    }
-
-    /// An envelope per selected item plus the fixed overhead, when there is a fit.
-    pub(super) fn calibrated_overhead(
+    /// The slot only the adapter of `key` reads or writes, made on first use; locked only while
+    /// `f` runs.
+    pub(crate) fn provider_state<T: Default + Send + 'static, R>(
         &self,
-        snapshot: &Snapshot,
-    ) -> Option<Vec<(Overhead, Estimate)>> {
-        if snapshot.inputs.provider != ProviderKey::Openrouter {
-            return None;
-        }
-        let fit = self.envelope_fit(snapshot)?;
-        let messages = Ratio::from(snapshot.plan.selected.len() as i64);
-        Some(vec![
-            (
-                Overhead::MessageEnvelope,
-                Estimate::measured((fit.envelope * messages).ceil(), Method::Calibrated),
-            ),
-            (
-                Overhead::RequestOverhead,
-                Estimate::measured(fit.fixed.ceil(), Method::Calibrated),
-            ),
-        ])
+        key: ProviderKey,
+        f: impl FnOnce(&mut T) -> R,
+    ) -> R {
+        self.providers(|state| {
+            let slot = (state.slots)
+                .entry(key)
+                .or_insert_with(|| Box::new(T::default()));
+            f(slot
+                .downcast_mut()
+                .expect("an adapter's slot holds the state it made it with"))
+        })
     }
 
-    pub fn adapter(&self, chat_id: &str) -> Result<Adapter<'_>> {
+    pub fn connection(&self, chat_id: &str) -> Result<Connection<'_>> {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        Adapter::new(self, chat, &config)
+        Connection::new(self, chat, &config)
     }
 
     /// As a new chat would start with it.
-    pub fn default_adapter(&self) -> Result<Adapter<'_>> {
+    pub fn default_connection(&self) -> Result<Connection<'_>> {
         let config = self.config();
         let mut chat = Chat::new(None);
         chat.state = config.defaults.clone();
-        Adapter::new(self, &chat, &config)
+        Connection::new(self, &chat, &config)
     }
 
     /// Only if the content still hashes to `hash`; returns whether it did.
@@ -599,10 +394,9 @@ impl Runtime {
             return Ok(None);
         };
         let body = self.http_get(&url, "", "Model provider listing failed.")?;
-        match provider.key {
-            ProviderKey::Openrouter => Ok(Some(decode_model_provider_list(&body))),
-            ProviderKey::Koboldcpp => Err(Error::ModelProvidersUnavailable(provider.key)),
-        }
+        Ok(Some(
+            provider.key.adapter().decode_model_provider_list(&body),
+        ))
     }
 
     /// Records their names; a provider without a model-provider-list endpoint refuses.
@@ -633,18 +427,20 @@ impl Runtime {
 
     /// With `opening` none, whichever opening; false when no provider or the opening changed.
     pub(super) fn refresh_opening(&self, chat_id: &str, opening: Option<u64>) -> Result<bool> {
-        let adapter = match self.adapter(chat_id) {
+        let connection = match self.connection(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
             Err(Error::ChatNotLoaded) if opening.is_some() => return Ok(false),
-            adapter => adapter?,
+            connection => connection?,
         };
-        let opening = opening.unwrap_or(adapter.chat.opening);
-        if adapter.chat.opening != opening {
+        let opening = opening.unwrap_or(connection.chat.opening);
+        if connection.chat.opening != opening {
             return Ok(false);
         }
-        let size = fetch_chat_connection_context_size(&adapter.chat, &adapter.config, &adapter);
+        let size =
+            fetch_chat_connection_context_size(&connection.chat, &connection.config, &connection);
         let providers = if self.model_provider_names_missing() {
-            let fetched = self.fetch_model_provider_list(adapter.config.provider(adapter.provider));
+            let fetched =
+                self.fetch_model_provider_list(connection.config.provider(connection.key));
             learned(fetched, "Fetching the model providers").flatten()
         } else {
             None
@@ -664,7 +460,7 @@ impl Runtime {
             }
         };
         if let Some(size) = size {
-            let config = &adapter.config;
+            let config = &connection.config;
             chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
         }
         let names = &mut shared.providers.model_provider_names;
@@ -674,9 +470,9 @@ impl Runtime {
         Ok(true)
     }
 
-    /// As [`Adapter::test_connection`], then refresh what it reports.
+    /// As [`Connection::test_connection`], then refresh what it reports.
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
-        self.adapter(chat_id)?.test_connection()?;
+        self.connection(chat_id)?.test_connection()?;
         self.refresh_chat_connection_metadata(chat_id)
     }
 
@@ -693,114 +489,6 @@ impl Runtime {
             connection_overrides: values.clone(),
         );
         chat.update_settings(&mut config.clone(), &patch)?;
-        Adapter::new(self, &chat, &config)?.list_models()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::io::{BufRead, BufReader, Write};
-    use std::net::TcpListener;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-    use std::thread;
-    use std::time::Duration;
-
-    use super::*;
-    use crate::runtime::{StreamEvent, test_runtime};
-
-    const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
-
-    /// OpenRouter over loopback HTTP; providers are code-owned, so no config can point one there.
-    fn loopback_runtime(name: &str, port: u16) -> Runtime {
-        let runtime = test_runtime("provider", name);
-        let mut shared = runtime.lock();
-        let provider = (shared.config.providers.iter_mut())
-            .find(|provider| provider.key == ProviderKey::Openrouter)
-            .unwrap();
-        provider.address = "127.0.0.1".to_owned();
-        provider.port = Some(port.into());
-        provider.ssl = false;
-        drop(shared);
-        runtime
-    }
-
-    fn openrouter_chat(runtime: &Runtime) -> String {
-        let id = runtime.create_chat(None);
-        let patch = settings_patch!(
-            connection_provider: Some(Some(ProviderKey::Openrouter)),
-            connection_overrides: Map::from_iter([("model".to_owned(), json!("test/model-1"))]),
-        );
-        runtime.update_chat_settings(&id, &patch).unwrap();
-        id
-    }
-
-    /// Answers each request with the status and body `handler` gives for its path.
-    fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let handler = Arc::new(handler);
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = stream.unwrap();
-                let handler = Arc::clone(&handler);
-                thread::spawn(move || {
-                    let mut reader = BufReader::new(&stream);
-                    let mut line = String::new();
-                    reader.read_line(&mut line).unwrap();
-                    let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
-                    let mut header = String::new();
-                    while reader.read_line(&mut header).unwrap() > 0 && header != "\r\n" {
-                        header.clear();
-                    }
-                    let (status, body) = handler(&path);
-                    let head = format!(
-                        "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
-                    let _ = stream.write_all(head.as_bytes());
-                    let _ = stream.write_all(body.as_bytes());
-                });
-            }
-        });
-        port
-    }
-
-    #[test]
-    fn a_chat_reopened_while_its_metadata_is_fetched_records_no_provider_names() {
-        let runtime: Arc<OnceLock<Runtime>> = Arc::default();
-        let chat_id: Arc<OnceLock<String>> = Arc::default();
-        let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));
-        let listings = AtomicUsize::new(0);
-        let port = serve(move |path| {
-            if path != "/api/v1/providers" {
-                return (500, String::new());
-            }
-            match listings.fetch_add(1, Ordering::SeqCst) {
-                0 => {
-                    let (runtime, id) = (reopener.get().unwrap(), id_cell.get().unwrap());
-                    runtime.close_chat(id).unwrap();
-                    runtime.open_chat(id).unwrap();
-                    (200, PROVIDERS.to_owned())
-                }
-                // The reopening's own refresh, which learns nothing.
-                1 => (500, String::new()),
-                _ => (200, PROVIDERS.to_owned()),
-            }
-        });
-        let runtime = runtime.get_or_init(|| loopback_runtime("names-reopened", port));
-        let id = openrouter_chat(runtime);
-        chat_id.set(id.clone()).unwrap();
-        let events = runtime.stream_events();
-        runtime.refresh_chat_connection_metadata(&id).unwrap();
-        let event = events.recv_timeout(Duration::from_secs(10)).unwrap();
-        assert!(matches!(event, StreamEvent::Refreshed { chat_id } if chat_id == id));
-        assert!(runtime.model_provider_names_missing());
-        runtime.refresh_chat_connection_metadata(&id).unwrap();
-        let names = runtime.lock().providers.model_provider_names.clone();
-        assert_eq!(
-            names,
-            HashMap::from([("chutes".to_owned(), "Chutes".to_owned())])
-        );
+        Connection::new(self, &chat, &config)?.list_models()
     }
 }

@@ -2,11 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ashyo::config::ProviderKey::{Koboldcpp, Openrouter};
 use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
-    AddedToken, Error, ModelSlugs, Vocabularies, canonicalize_model_name,
-    find_canonical_vocabulary, resolve_tokenizer_file, select_tokenizer_vocabulary,
+    AddedToken, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file,
     shipped_tokenizers_dir,
 };
 use serde_json::Value;
@@ -105,96 +103,6 @@ fn every_canonical_vocabulary_is_shipped() {
             "{name}"
         );
     }
-}
-
-#[test]
-fn openrouter_exceptions_canonicalize_inspected_models() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
-    assert_eq!(canonical("thedrummer/rocinante-12b"), Some("mistral-nemo"));
-    assert_eq!(canonical("microsoft/wizardlm-2-8x22b"), Some("mixtral"));
-    assert_eq!(
-        canonical("deepseek/deepseek-r1-distill-llama-70b"),
-        Some("llama-3")
-    );
-    assert_eq!(canonical("gryphe/mythomax-l2-13b"), Some("llama-2"));
-    assert_eq!(canonical("mancer/weaver"), Some("llama-2"));
-    assert_eq!(
-        select_tokenizer_vocabulary(
-            Openrouter,
-            "thedrummer/rocinante-12b",
-            &ModelSlugs::default()
-        ),
-        Some("mistral-tekken")
-    );
-}
-
-#[test]
-fn openrouter_fragments_parse_publisher_generations() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
-    assert_eq!(
-        canonical("meta-llama/llama-3.1-8b-instruct"),
-        Some("llama-3")
-    );
-    assert_eq!(canonical("google/gemma-4-31b-it:free"), Some("gemma-4"));
-    assert_eq!(canonical("google/gemini-2.5-flash"), Some("gemini-2"));
-    assert_eq!(canonical("openai/gpt-5.4-mini:batch"), Some("gpt-5"));
-    assert_eq!(canonical("openai/o3-mini-high"), Some("o3"));
-    assert_eq!(canonical("mistralai/ministral-8b-2512"), Some("ministral"));
-    assert_eq!(
-        canonical("mistralai/mixtral-8x22b-instruct"),
-        Some("mixtral")
-    );
-    assert_eq!(canonical("z-ai/glm-5.2"), Some("glm-5"));
-    assert_eq!(canonical("qwen/qwen3.6-35b-a3b"), Some("qwen-3.6"));
-    assert_eq!(canonical("moonshotai/kimi-k2.7-code"), Some("kimi-k2"));
-}
-
-#[test]
-fn openrouter_model_ids_are_lowercased() {
-    assert_eq!(
-        canonicalize_model_name(
-            Openrouter,
-            "Meta-Llama/Llama-3.1-8B-Instruct",
-            &ModelSlugs::default()
-        ),
-        Some("llama-3")
-    );
-}
-
-#[test]
-fn the_longest_openrouter_fragment_wins() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
-    assert_eq!(canonical("openai/gpt-4o-mini"), Some("gpt-4o"));
-    assert_eq!(canonical("openai/gpt-4.1-nano"), Some("gpt-4.1"));
-    assert_eq!(canonical("openai/gpt-4-turbo"), Some("gpt-4"));
-    assert_eq!(canonical("cohere/command-r7b-12-2024"), Some("command-r7b"));
-    assert_eq!(
-        canonical("cohere/command-r-plus-08-2024"),
-        Some("command-r")
-    );
-    assert_eq!(canonical("qwen/qwen3.5-27b"), Some("qwen-3.5"));
-    assert_eq!(canonical("qwen/qwen3-coder-next"), Some("qwen-3"));
-}
-
-#[test]
-fn unmapped_models_canonicalize_to_nothing() {
-    let canonical = |model| canonicalize_model_name(Openrouter, model, &ModelSlugs::default());
-    assert_eq!(canonical("openrouter/auto"), None);
-    assert_eq!(canonical("openrouter/free"), None);
-    assert_eq!(canonical("anthropic/claude-sonnet-5"), None);
-    assert_eq!(canonical("x-ai/grok-4.5"), None);
-    assert_eq!(canonical("~moonshotai/kimi-latest"), None);
-    assert_eq!(canonical("mistralai/mistral-large"), None);
-    assert_eq!(canonical(""), None);
-    assert_eq!(canonical(":free"), None);
-    assert_eq!(
-        select_tokenizer_vocabulary(
-            Koboldcpp,
-            "meta-llama/llama-3.1-8b-instruct",
-            &ModelSlugs::default()
-        ),
-        None
-    );
 }
 
 // Resolution.

@@ -3,9 +3,9 @@ use std::fs;
 use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, InstructTemplate,
-    MessageTimingDisplay, Persona, Protocol, ProviderKey, ReasoningDisplay, StopSequence, Ui,
-    builtin,
+    MessageTimingDisplay, Persona, Protocol, ReasoningDisplay, StopSequence, Ui, builtin,
 };
+use ashyo::provider::koboldcpp;
 use serde_json::{Value, json};
 
 #[path = "support/scratch.rs"]
@@ -506,7 +506,7 @@ fn connection_presets_persist_only_their_provider_fields() {
     ]}))
     .unwrap();
     let local = &config.connection_presets[0];
-    assert_eq!(local.provider, ProviderKey::Koboldcpp);
+    assert_eq!(local.provider, koboldcpp::KEY);
     assert_eq!(local.protocol, Protocol::TextCompletions);
     assert_eq!(local.api_key, None);
     assert_eq!(local.model, None);
@@ -734,7 +734,7 @@ fn programmatic_presets_are_written_with_their_required_keys() {
     let mut config = Config::default();
     config.connection_presets.push(ConnectionPreset {
         name: "New".to_owned(),
-        provider: ProviderKey::Koboldcpp,
+        provider: koboldcpp::KEY,
         protocol: Protocol::TextCompletions,
         address: None,
         port: None,

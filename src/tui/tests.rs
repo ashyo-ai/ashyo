@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
-use ashyo::config::{ColorScheme, Kind, ProviderKey};
+use ashyo::config::{ColorScheme, Kind};
 use ashyo::provider::ModelProvider;
+use ashyo::provider::openrouter;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, Control, TurnView};
@@ -1496,7 +1497,7 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
         .update_chat_settings(
             &id,
             &settings_patch!(
-                connection_provider: Some(Some(ProviderKey::Openrouter)),
+                connection_provider: Some(Some(openrouter::KEY)),
                 connection_overrides: connection,
             ),
         )
@@ -2713,7 +2714,7 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
 
 fn on_chat_completions(app: &mut App) {
     let id = shown_chat(app).id.clone();
-    let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Openrouter)));
+    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
 }
@@ -5566,7 +5567,7 @@ fn loopback_models(port: u16) -> ListModels {
     Arc::new(move |runtime, listing| {
         let mut config = runtime.config();
         let provider = (config.providers.iter_mut())
-            .find(|provider| provider.key == ProviderKey::Openrouter)
+            .find(|provider| provider.key == openrouter::KEY)
             .unwrap();
         provider.address = "127.0.0.1".to_owned();
         provider.port = Some(port.into());
@@ -5585,7 +5586,7 @@ fn loopback_models(port: u16) -> ListModels {
                 chat
             }
         };
-        ashyo::runtime::Adapter::new(runtime, &chat, &config)?.list_models()
+        ashyo::runtime::Connection::new(runtime, &chat, &config)?.list_models()
     })
 }
 
@@ -5599,7 +5600,7 @@ fn on_openrouter(app: &mut App, model: &str) {
     let id = shown_chat(app).id.clone();
     let connection = json!({"model": model}).as_object().unwrap().clone();
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Openrouter)),
+        connection_provider: Some(Some(openrouter::KEY)),
         connection_overrides: connection,
     );
     app.runtime.update_chat_settings(&id, &patch).unwrap();

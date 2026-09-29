@@ -1,3 +1,4 @@
+//! Connection fields and the adapters' option lists.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -7,7 +8,6 @@ use super::field::{
 };
 use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
-use crate::provider::MODEL_QUANTIZATIONS;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ConnectionField<V> {
@@ -87,14 +87,8 @@ fn integer(
     }
 }
 
+/// Every provider's fields; a field's options are its provider's.
 fn spec() -> Spec<ConnectionField<()>> {
-    let quantizations = MODEL_QUANTIZATIONS
-        .iter()
-        .map(|&quantization| NamedOption {
-            value: quantization,
-            name: quantization,
-        })
-        .collect();
     vec![
         (
             "Endpoint",
@@ -123,14 +117,11 @@ fn spec() -> Spec<ConnectionField<()>> {
                     "Model providers",
                     Control::ModelProviderPicker,
                 ),
-                ConnectionField {
-                    options: quantizations,
-                    ..field(
-                        "model_quantizations",
-                        "Model quantizations",
-                        Control::MultiSelect,
-                    )
-                },
+                field(
+                    "model_quantizations",
+                    "Model quantizations",
+                    Control::MultiSelect,
+                ),
                 field(
                     "allow_fallback_providers",
                     "Allow fallback providers",
@@ -153,7 +144,7 @@ fn spec() -> Spec<ConnectionField<()>> {
     ]
 }
 
-/// None without a provider; a group left without fields is left out.
+/// None without a provider; a group left without fields is left out; options are the provider's.
 pub(super) fn connection_fields<V>(
     provider: Option<&Provider>,
     value: impl FnMut(&ConnectionField<()>) -> Result<V>,
@@ -161,7 +152,20 @@ pub(super) fn connection_fields<V>(
     let persists = |field: &ConnectionField<()>| {
         provider.is_some_and(|provider| ConnectionPreset::persists(field.key, provider))
     };
-    let (connection_groups, connection_fields) = grouped(spec(), persists, value)?;
+    let mut spec = spec();
+    if let Some(provider) = provider {
+        let adapter = provider.key.adapter();
+        for field in spec.iter_mut().flat_map(|(_, _, fields)| fields) {
+            let options = adapter.field_options(field.key).unwrap_or_default();
+            field.options = (options.iter())
+                .map(|&option| NamedOption {
+                    value: option,
+                    name: option,
+                })
+                .collect();
+        }
+    }
+    let (connection_groups, connection_fields) = grouped(spec, persists, value)?;
     Ok(ConnectionFields {
         connection_groups,
         connection_fields,

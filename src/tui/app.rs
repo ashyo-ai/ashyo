@@ -314,8 +314,8 @@ impl App {
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
             list_models: Arc::new(|runtime, listing| match listing {
-                Listing::Chat(id) => runtime.adapter(id)?.list_models(),
-                Listing::Defaults => runtime.default_adapter()?.list_models(),
+                Listing::Chat(id) => runtime.connection(id)?.list_models(),
+                Listing::Defaults => runtime.default_connection()?.list_models(),
                 Listing::Preset(name) => {
                     runtime.list_library_connection_models(Some(name), &Map::new())
                 }
@@ -828,8 +828,8 @@ impl App {
                 let request = runtime.start_request("connection test", move |runtime| {
                     match subject {
                         Some(id) => runtime.test_chat_connection(&id),
-                        None => (runtime.default_adapter())
-                            .and_then(|adapter| adapter.test_connection()),
+                        None => (runtime.default_connection())
+                            .and_then(|connection| connection.test_connection()),
                     }
                     .map(|()| Answer::ConnectionTested)
                 });

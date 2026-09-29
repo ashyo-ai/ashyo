@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use crate::config::Backend;
 
+/// Reads the provider's message from a JSON error body.
+pub(crate) type ParseError = Box<dyn Fn(&Value) -> String + Send + Sync>;
+
 /// Its debug form leaves out the API key, so no log entry can show it.
 pub struct Request {
     pub(crate) url: String,
@@ -17,7 +20,7 @@ pub struct Request {
     pub(crate) read_timeout: Duration,
     pub(crate) prompt: String,
     /// The provider's message for a JSON error body.
-    pub(crate) parse_error: fn(&Value) -> String,
+    pub(crate) parse_error: ParseError,
     /// Shared with the call's worker threads, whose transport reads it.
     pub(crate) stop: Arc<AtomicBool>,
 }
@@ -48,7 +51,7 @@ impl Request {
         url: &str,
         api_key: &str,
         prompt: String,
-        parse_error: fn(&Value) -> String,
+        parse_error: impl Fn(&Value) -> String + Send + Sync + 'static,
     ) -> Request {
         Request {
             url: url.to_owned(),
@@ -56,7 +59,7 @@ impl Request {
             connect_timeout: Duration::from_secs(backend.connect_timeout.unsigned_abs()),
             read_timeout: Duration::from_secs(backend.read_timeout.unsigned_abs()),
             prompt,
-            parse_error,
+            parse_error: Box::new(parse_error),
             stop: Arc::new(AtomicBool::new(false)),
         }
     }

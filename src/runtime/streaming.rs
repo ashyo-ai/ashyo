@@ -20,7 +20,7 @@ use crate::view::TurnView;
 
 use super::generation::GenerationState;
 use super::provider::stored_count;
-use super::{Adapter, Answer, Error, Result, Runtime, Shared, view_turn};
+use super::{Answer, Connection, Error, Result, Runtime, Shared, view_turn};
 
 /// Sent after the chat is updated under the lock, so a frontend patches its copy and never rereads.
 #[derive(Debug, Serialize)]
@@ -184,7 +184,7 @@ impl Target {
 }
 
 struct Prepared<'a> {
-    adapter: Adapter<'a>,
+    connection: Connection<'a>,
     request: Arc<Request>,
     snapshot: Snapshot,
     state: GenerationState,
@@ -280,8 +280,8 @@ impl Runtime {
     }
 
     pub fn stream(&self, generation: Generation) {
-        match self.adapter(&generation.chat_id) {
-            Ok(adapter) => adapter.stream(generation),
+        match self.connection(&generation.chat_id) {
+            Ok(connection) => connection.stream(generation),
             Err(error) => self.publish_failure(generation.chat_id, error),
         }
     }
@@ -303,7 +303,7 @@ impl Runtime {
                 request.cancel();
             }
         }
-        self.start_abort(&self.adapter(chat_id)?);
+        self.start_abort(&self.connection(chat_id)?);
         Ok(())
     }
 
@@ -387,13 +387,13 @@ impl Runtime {
     }
 }
 
-impl<'a> Adapter<'a> {
+impl<'a> Connection<'a> {
     /// A recoverable overflow is retried once, one margin smaller, unless stopped.
     pub fn stream(&self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
         info!(
             "Generation started in chat {chat_id} through {}: {intent:?}",
-            self.provider.label()
+            self.key.label()
         );
         if let Err(error) = self.start(&chat_id, intent) {
             self.runtime.publish_failure(chat_id, error);
@@ -408,9 +408,9 @@ impl<'a> Adapter<'a> {
                 }
                 let prepared =
                     self.prepare_stream_message(chat_id, RequestType::Completion, None)?;
-                let message = ModelMessage::new(&prepared.adapter.chat);
+                let message = ModelMessage::new(&prepared.connection.chat);
                 let mut turn = Turn::new(Message::Model(message.clone()));
-                turn.parent = prepared.adapter.chat.leaf().map(str::to_owned);
+                turn.parent = prepared.connection.chat.leaf().map(str::to_owned);
                 self.stream_message(chat_id, prepared, message, Target::New(turn), None);
             }
             Intent::Swipe { message_id } => {
@@ -431,7 +431,7 @@ impl<'a> Adapter<'a> {
                 let request_type = RequestType::CompletionSwipe;
                 let prepared =
                     self.prepare_stream_message(chat_id, request_type, Some(&turn_id))?;
-                let message = ModelMessage::with_role(&prepared.adapter.chat, role);
+                let message = ModelMessage::with_role(&prepared.connection.chat, role);
                 let target = Target::Swipe(turn_id.clone());
                 self.stream_message(chat_id, prepared, message, target, Some(&turn_id));
             }
@@ -450,8 +450,8 @@ impl<'a> Adapter<'a> {
         self.runtime.with_chat(chat_id, |chat| chat.clone())
     }
 
-    fn refreshed(&self, chat_id: &str) -> Result<Adapter<'a>> {
-        Adapter::new(self.runtime, &self.live_chat(chat_id)?, &self.config)
+    fn refreshed(&self, chat_id: &str) -> Result<Connection<'a>> {
+        Connection::new(self.runtime, &self.live_chat(chat_id)?, &self.config)
     }
 
     fn count_sent_message(&self, chat_id: &str, message_id: &str) {
@@ -463,7 +463,7 @@ impl<'a> Adapter<'a> {
         let Ok(Some(content)) = content else {
             return;
         };
-        let Some(count) = self.count_content_tokens(&content) else {
+        let Some(count) = self.adapter().count_content_tokens(self, &content) else {
             return;
         };
         let hash = hash_context_content(&content);
@@ -510,13 +510,13 @@ impl<'a> Adapter<'a> {
     }
 
     fn ensure_context_size(&self, chat_id: &str) -> Result<()> {
-        let adapter = self.refreshed(chat_id)?;
+        let connection = self.refreshed(chat_id)?;
         let config = &self.config;
-        if effective_context_size(&adapter.chat, config)?.is_some() {
+        if effective_context_size(&connection.chat, config)?.is_some() {
             return Ok(());
         }
-        let mut chat = adapter.chat.clone();
-        ensure_chat_context_size(&mut chat, config, &adapter)?;
+        let mut chat = connection.chat.clone();
+        ensure_chat_context_size(&mut chat, config, &connection)?;
         let size = effective_context_size(&chat, config)?;
         let mut shared = self.runtime.lock();
         let live = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
@@ -524,7 +524,7 @@ impl<'a> Adapter<'a> {
         Ok(())
     }
 
-    /// A failed fetch learns nothing.
+    /// Only when the connection names model providers to route to; a failed fetch learns nothing.
     fn ensure_model_provider_names(&self) {
         let listed = self
             .chat
@@ -534,7 +534,7 @@ impl<'a> Adapter<'a> {
         if listed != Some(true) || !self.runtime.model_provider_names_missing() {
             return;
         }
-        let provider = self.config.provider(self.provider);
+        let provider = self.config.provider(self.key);
         let fetched = self.runtime.fetch_model_provider_list(provider);
         if let Some(Some(providers)) =
             super::provider::learned(fetched, "Fetching the model providers")
@@ -551,11 +551,11 @@ impl<'a> Adapter<'a> {
         source_turn: Option<&str>,
     ) -> Result<Prepared<'a>> {
         self.ensure_context_size(chat_id)?;
-        let adapter = self.refreshed(chat_id)?;
-        adapter.ensure_model_provider_names();
+        let connection = self.refreshed(chat_id)?;
+        connection.ensure_model_provider_names();
         let (request, snapshot) =
-            adapter.build_provider_request(request_type, source_turn, false)?;
-        let state = GenerationState::new(&adapter.chat, &adapter.config)?;
+            connection.build_provider_request(request_type, source_turn, false)?;
+        let state = GenerationState::new(&connection.chat, &connection.config)?;
         let request = Arc::new(request);
         let mut shared = self.runtime.lock();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
@@ -563,7 +563,7 @@ impl<'a> Adapter<'a> {
         chat.active_request = Some(Arc::clone(&request));
         drop(shared);
         Ok(Prepared {
-            adapter,
+            connection,
             request,
             snapshot,
             state,
@@ -579,12 +579,12 @@ impl<'a> Adapter<'a> {
         source_turn: Option<&str>,
     ) {
         let Prepared {
-            adapter,
+            connection,
             mut request,
             mut snapshot,
             mut state,
         } = prepared;
-        let generated = adapter.generate(
+        let generated = connection.generate(
             chat_id,
             &target,
             source_turn,
@@ -659,8 +659,8 @@ impl<'a> Adapter<'a> {
         (request, snapshot, state): (&mut Arc<Request>, &mut Snapshot, &mut GenerationState),
         message: &mut ModelMessage,
     ) -> Result<()> {
-        message.provider = Some(self.provider.label().to_owned());
-        if let Some(model) = self.provider_model()? {
+        message.provider = Some(self.key.label().to_owned());
+        if let Some(model) = self.adapter().provider_model(self)? {
             message.model = Some(model);
         }
         {
@@ -675,9 +675,9 @@ impl<'a> Adapter<'a> {
             if request.stop_requested() {
                 return Err(error.into());
             }
-            let adapter = self.refreshed(chat_id)?;
+            let connection = self.refreshed(chat_id)?;
             let Some((retry, retry_snapshot)) =
-                adapter.recover_overflow(&error, snapshot, source_turn)?
+                connection.recover_overflow(&error, snapshot, source_turn)?
             else {
                 return Err(error.into());
             };
@@ -685,23 +685,23 @@ impl<'a> Adapter<'a> {
                 "The prompt of chat {chat_id} overflowed; retrying once within one margin less: {}",
                 Chain(&error)
             );
-            *state = GenerationState::new(&adapter.chat, &adapter.config)?;
+            *state = GenerationState::new(&connection.chat, &connection.config)?;
             *request = Arc::new(retry);
             *snapshot = retry_snapshot;
             let mut shared = self.runtime.lock();
             if let Some(chat) = shared.open_chat(chat_id) {
                 chat.active_request = Some(Arc::clone(request));
             }
-            shared.publish_restamped(chat_id, target.turn_id(), &adapter.stamped());
+            shared.publish_restamped(chat_id, target.turn_id(), &connection.stamped());
             drop(shared);
             self.stream_phase(chat_id, target, request, snapshot, state, message)?;
         }
         state.finish(message);
-        self.finalize_request(message, state.reasoning_tokens_base, snapshot)?;
+        (self.adapter()).finalize(self, message, state.reasoning_tokens_base, snapshot)?;
         let template = self.chat.context_template(&self.config)?;
         message.content = apply_context_formatting(template, &message.content, true);
-        message.content_tokens = self
-            .count_content_tokens(&message.content)
+        message.content_tokens = (self.adapter())
+            .count_content_tokens(self, &message.content)
             .map(stored_count);
         if message.content_tokens.is_some() || message.completion_tokens > 0 {
             message.content_hash = Some(hash_context_content(&message.content));

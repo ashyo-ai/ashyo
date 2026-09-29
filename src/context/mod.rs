@@ -16,7 +16,7 @@ mod store;
 
 pub use budget::{
     Budget, COLD_START_ESTIMATOR_MARGIN, ParityDeltas, ParityKey, PromptBudget,
-    build_prompt_budget, effective_context_size, ensure_chat_context_size, estimator_margin,
+    build_prompt_budget, effective_context_size, ensure_chat_context_size,
     fetch_chat_connection_context_size, freeze_context_budget, update_chat_connection_context_size,
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};

@@ -9,6 +9,7 @@ use ashyo::context::collect_context_candidates;
 use ashyo::prompt::{
     Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting,
 };
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
@@ -123,7 +124,7 @@ fn check_goldens(
     let mut mismatches = Vec::new();
     for &(stem, name) in templates {
         let mut config = config();
-        let mut chat = chat(&mut config, ProviderKey::Koboldcpp, system_prompt);
+        let mut chat = chat(&mut config, koboldcpp::KEY, system_prompt);
         select_instruct_template(&mut chat, &mut config, name);
         setup(&mut chat, &mut config);
         let golden_name = format!("{stem}.{case}");
@@ -235,14 +236,14 @@ fn a_single_user_message_is_followed_by_the_generation_prefix() {
 #[test]
 fn the_history_is_built_from_the_path_after_a_switch() {
     let mut config = config();
-    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, Some(SYSTEM_PROMPT));
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
     let story = render(&chat, &config, false);
     let (first_reply, tail) = (chat.path()[1].id.clone(), chat.path()[3].id.clone());
     chat.switch_leaf(Some(&first_reply)).unwrap();
     add_user_turn(&mut chat, "Tell me about the moon instead.");
 
-    let mut branch = self::chat(&mut config, ProviderKey::Koboldcpp, Some(SYSTEM_PROMPT));
+    let mut branch = self::chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut branch, "Hello there. How are you today?");
     add_model_turn(
         &mut branch,
@@ -271,7 +272,7 @@ fn rows_chat(config: &mut Config, rows: Value) -> Chat {
             &map(json!({"story_string_suffix": "\n\n"})),
         )
         .unwrap();
-    chat(config, ProviderKey::Koboldcpp, Some("Stay in character."))
+    chat(config, koboldcpp::KEY, Some("Stay in character."))
 }
 
 #[test]
@@ -346,7 +347,7 @@ fn separators_precede_each_example_block_and_the_chat() {
             "chat_start": "---"
         }),
     );
-    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, None);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
     set_examples(
         &mut chat,
@@ -394,7 +395,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
         json!({"example_separator": "***", "chat_start": "---",
                "squash_system_messages": false, "prompt_post_processing": "strict"}),
     );
-    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, None);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
     select_instruct_template(&mut chat, &mut config, "Alpaca");
     let patch = settings_patch!(
         persona: Some("Ada".to_owned()),
@@ -403,7 +404,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
     chat.update_settings(&mut config, &patch).unwrap();
 
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    assert_eq!(inputs.provider, ProviderKey::Koboldcpp);
+    assert_eq!(inputs.provider, koboldcpp::KEY);
     assert_eq!(inputs.model, None);
     assert_eq!(inputs.protocol, Protocol::TextCompletions);
     assert_eq!(inputs.instruct, Some(instruct_values(&config, "Alpaca")));
@@ -415,11 +416,11 @@ fn freezing_takes_the_selected_templates_and_participants() {
     assert_eq!(inputs.persona, "Ada");
     assert_eq!(inputs.character, "Aria");
 
-    let mut chat = self::chat(&mut config, ProviderKey::Openrouter, None);
+    let mut chat = self::chat(&mut config, openrouter::KEY, None);
     chat.set_setting(&config, Kind::Connection, "model", &json!("test/model-1"))
         .unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    assert_eq!(inputs.provider, ProviderKey::Openrouter);
+    assert_eq!(inputs.provider, openrouter::KEY);
     assert_eq!(inputs.model.as_deref(), Some("test/model-1"));
     assert_eq!(inputs.protocol, Protocol::ChatCompletions);
     assert_eq!(inputs.instruct, None);
@@ -430,7 +431,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
 #[test]
 fn frozen_inputs_ignore_later_changes() {
     let mut config = config();
-    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, Some(SYSTEM_PROMPT));
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let selected = candidates(&chat, &config);
@@ -465,7 +466,7 @@ fn sampler_pairs(inputs: &Inputs) -> Value {
 #[test]
 fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequences() {
     let mut config = config();
-    let chat = chat(&mut config, ProviderKey::Koboldcpp, None);
+    let chat = chat(&mut config, koboldcpp::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let expected = json!({
         "adaptive_decay": 0.9, "adaptive_target": -0.01, "add_bos_token": true,
@@ -498,7 +499,7 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequence
 #[test]
 fn samplers_read_overrides_and_join_the_global_banned_tokens_first() {
     let mut config = config();
-    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, None);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["a".to_owned()]),
         sampler_overrides: map(json!({
@@ -522,7 +523,7 @@ fn samplers_read_overrides_and_join_the_global_banned_tokens_first() {
 #[test]
 fn openrouter_samplers_are_the_active_ones_it_takes() {
     let mut config = config();
-    let chat = chat(&mut config, ProviderKey::Openrouter, None);
+    let chat = chat(&mut config, openrouter::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let expected = json!({
         "frequency_penalty": 0, "logit_bias": null, "max_tokens": 1024, "min_p": 0,
@@ -541,7 +542,7 @@ fn roles(messages: &[ChatMessage]) -> Vec<Role> {
 /// A chat-completions chat with the system prompt `Be brief.` and the context template's `rows`.
 fn messages_chat(config: &mut Config, rows: Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
-    chat(config, ProviderKey::Openrouter, Some("Be brief."))
+    chat(config, openrouter::KEY, Some("Be brief."))
 }
 
 fn build_messages(chat: &Chat, config: &Config) -> Vec<ChatMessage> {
@@ -704,7 +705,7 @@ fn editing_a_message_formats_its_content_as_the_context_template_sets() {
         &mut config,
         json!({"normalize_whitespace": true, "trim_spaces": true}),
     );
-    let mut chat = chat(&mut config, ProviderKey::Koboldcpp, None);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
     let id = add_model_turn(&mut chat, "A reply.");
     chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ")

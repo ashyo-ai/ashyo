@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::node::{node, node_default};
 use super::value::{self as v, serde_scalar};
+use crate::provider::ProviderKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -46,13 +47,6 @@ pub enum EndpointIntent {
     TokenCount,
     Abort,
     MaxContext,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProviderKey {
-    Koboldcpp,
-    Openrouter,
 }
 
 /// A provider category, which decides the connection-preset fields that apply.
@@ -409,11 +403,6 @@ node! {
 
 const SELF_HOSTED_FIELDS: &[&str] = &["address", "port", "api_key"];
 const SUBSCRIPTION_FIELDS: &[&str] = &["api_key", "model"];
-const OPENROUTER_FIELDS: &[&str] = &[
-    "model_providers",
-    "model_quantizations",
-    "allow_fallback_providers",
-];
 
 impl ProviderCategory {
     /// The connection-preset fields this category adds to the universal ones.
@@ -425,22 +414,20 @@ impl ProviderCategory {
     }
 }
 
-impl ProviderKey {
-    /// The connection-preset fields this provider adds beyond its category's.
-    pub fn connection_fields(self) -> &'static [&'static str] {
-        match self {
-            ProviderKey::Koboldcpp => &[],
-            ProviderKey::Openrouter => OPENROUTER_FIELDS,
-        }
-    }
-}
-
 impl ConnectionPreset {
-    pub fn is_universal_field(key: &str) -> bool {
+    /// Whether the schema has a field `key`, whoever claims it.
+    pub fn is_known_field(key: &str) -> bool {
         <Self as super::node::Node>::is_known(key)
-            && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS, OPENROUTER_FIELDS]
+    }
+
+    /// Known, and claimed by no category and no registered provider.
+    pub fn is_universal_field(key: &str) -> bool {
+        Self::is_known_field(key)
+            && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS]
                 .iter()
                 .any(|fields| fields.contains(&key))
+            && !ProviderKey::all()
+                .any(|provider| provider.adapter().connection_fields().contains(&key))
     }
 
     /// Whether `key` is read from and written to the file for a preset of `provider`.

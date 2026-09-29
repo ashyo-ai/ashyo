@@ -6,7 +6,8 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use ashyo::chat::{Chat, Message};
-use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::config::{Config, Kind};
+use ashyo::provider::openrouter;
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
 use serde_json::{Value, json};
@@ -58,7 +59,7 @@ pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
     let provider = config
         .providers
         .iter_mut()
-        .find(|provider| provider.key == ProviderKey::Openrouter)
+        .find(|provider| provider.key == openrouter::KEY)
         .unwrap();
     provider.address = "127.0.0.1".to_owned();
     provider.port = Some(port.into());

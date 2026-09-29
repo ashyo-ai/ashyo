@@ -1,22 +1,23 @@
+use std::collections::HashSet;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
 use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
-use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, ProviderKey};
+use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol};
 use ashyo::context::{
     Estimate, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
     ensure_chat_context_size, hash_context_content, update_chat_connection_context_size,
 };
-use ashyo::provider::{
-    decode_model_list, decode_model_provider_list, encode_request, parse_error,
-    recoverable_overflow, render_proxy_prompt,
+use ashyo::provider::openrouter::{
+    self, ModelSlugs, canonicalize_model_name, decode_model_list, decode_model_provider_list,
 };
-use ashyo::runtime::{Adapter, Runtime};
+use ashyo::provider::{ADAPTERS, ProviderKey, koboldcpp, render_proxy_prompt};
+use ashyo::runtime::{Connection, Runtime};
 use ashyo::settings_patch;
-use ashyo::tokenizer::{ModelSlugs, canonicalize_model_name, select_tokenizer_vocabulary};
+use ashyo::tokenizer::find_canonical_vocabulary;
 use ashyo::transport::Error as TransportError;
 use serde_json::{Map, Value, json};
 
@@ -148,7 +149,7 @@ fn open_chat(
 
 fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> String {
     let connection = json!({"address": "127.0.0.1", "port": port});
-    open_chat(runtime, ProviderKey::Koboldcpp, system_prompt, connection)
+    open_chat(runtime, koboldcpp::KEY, system_prompt, connection)
 }
 
 /// Pinned to the model `test/model-1`.
@@ -157,7 +158,7 @@ fn openrouter_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: V
     values.extend(map(connection));
     open_chat(
         runtime,
-        ProviderKey::Openrouter,
+        openrouter::KEY,
         system_prompt,
         Value::Object(values),
     )
@@ -178,7 +179,7 @@ fn estimated_candidates(snapshot: &Snapshot) -> i64 {
 }
 
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
-    let adapter = runtime.adapter(id).unwrap();
+    let adapter = runtime.connection(id).unwrap();
     adapter
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap()
@@ -195,7 +196,7 @@ fn tail_turn_id(runtime: &Runtime, id: &str) -> String {
 
 fn encode_swipe(runtime: &Runtime, id: &str) -> String {
     let tail = tail_turn_id(runtime, id);
-    let adapter = runtime.adapter(id).unwrap();
+    let adapter = runtime.connection(id).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::CompletionSwipe, Some(&tail), false)
         .unwrap();
@@ -203,7 +204,7 @@ fn encode_swipe(runtime: &Runtime, id: &str) -> String {
 }
 
 fn encode_connection_test(runtime: &Runtime, id: &str) -> String {
-    let adapter = runtime.adapter(id).unwrap();
+    let adapter = runtime.connection(id).unwrap();
     encode_request(&adapter.connection_test_snapshot().unwrap())
 }
 
@@ -211,10 +212,32 @@ fn decode(body: &str) -> Value {
     serde_json::from_str(body).unwrap()
 }
 
+/// As the snapshot's provider encodes it.
+fn encode_request(snapshot: &Snapshot) -> String {
+    snapshot.inputs.provider.adapter().encode_request(snapshot)
+}
+
+fn recoverable_overflow(error: &TransportError, snapshot: &Snapshot) -> bool {
+    let adapter = snapshot.inputs.provider.adapter();
+    adapter.recoverable_overflow(error, snapshot)
+}
+
+fn finalize(connection: &Connection, message: &mut ModelMessage, base: u64, snapshot: &Snapshot) {
+    let adapter = connection.adapter();
+    adapter
+        .finalize(connection, message, base, snapshot)
+        .unwrap();
+}
+
+/// OpenRouter's vocabulary for `model` once the listings taught `slugs`.
+fn vocabulary(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
+    canonicalize_model_name(model, slugs).and_then(find_canonical_vocabulary)
+}
+
 fn loopback_openrouter_chat(config: &Config, connection: Value) -> Chat {
     let mut chat = Chat::new(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Openrouter)),
+        connection_provider: Some(Some(openrouter::KEY)),
         system_prompt: Some(Some("Be brief.".to_owned())),
     );
     chat.update_settings(&mut config.clone(), &patch).unwrap();
@@ -735,8 +758,8 @@ fn the_provider_list_decodes_slugs_and_names() {
 
 #[test]
 fn each_provider_reads_its_error_message() {
-    let openrouter = parse_error(ProviderKey::Openrouter);
-    let koboldcpp = parse_error(ProviderKey::Koboldcpp);
+    let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
+    let koboldcpp = |json: &Value| koboldcpp::KEY.adapter().parse_error(json);
     assert_eq!(
         openrouter(&decode(&fixture("error.json"))),
         "No endpoints found matching your data policy."
@@ -777,7 +800,7 @@ fn rejecting(
     move |_, _| (status, body.to_owned())
 }
 
-fn send_failure_message(runtime: &Runtime, adapter: &Adapter) -> String {
+fn send_failure_message(runtime: &Runtime, adapter: &Connection) -> String {
     let (request, _) = adapter
         .build_provider_request(RequestType::Completion, None, false)
         .unwrap();
@@ -792,14 +815,14 @@ fn a_refused_send_reads_the_providers_error() {
     let (port, _requests) = serve(rejecting(404, error));
     let config = loopback_openrouter_config(&runtime, port);
     let chat = loopback_openrouter_chat(&config, json!({"model": "test/model-1"}));
-    let adapter = Adapter::new(&runtime, &chat, &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     assert_eq!(
         send_failure_message(&runtime, &adapter),
         "No endpoints found matching your data policy."
     );
     let (port, _requests) = serve(rejecting(502, "upstream exploded"));
     let config = loopback_openrouter_config(&runtime, port);
-    let adapter = Adapter::new(&runtime, &chat, &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     assert_eq!(
         send_failure_message(&runtime, &adapter),
         "upstream exploded"
@@ -807,7 +830,7 @@ fn a_refused_send_reads_the_providers_error() {
     let (port, _requests) = serve(rejecting(503, KOBOLDCPP_ERROR_BODY));
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     add_user_turn(&runtime, &id, "Hello there.");
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     assert_eq!(
         send_failure_message(&runtime, &adapter),
         "Model failed to load."
@@ -825,7 +848,7 @@ fn a_failed_connection_test_reads_the_providers_error() {
         &config,
         json!({"model": "test/model-1", "api_key": "stub-key"}),
     );
-    let adapter = Adapter::new(&runtime, &chat, &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     assert_eq!(
         adapter.test_connection().unwrap_err().to_string(),
         "No endpoints found matching your data policy."
@@ -894,7 +917,7 @@ fn the_connection_test_plans_without_a_budget() {
     populate(&runtime, &id, |chat| populate_long_transcript(chat, 6));
     set_connection(&runtime, &id, json!({"context_size": 1030}));
     set_samplers(&runtime, &id, json!({"max_tokens": 1024}));
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     let planned = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
     assert!(planned.is_err());
     let snapshot = adapter.connection_test_snapshot().unwrap();
@@ -941,7 +964,7 @@ fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, Some("Be brief."), json!({"context_size": 8192}));
     add_user_turn(&runtime, &id, "Hello there.");
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     let (_, snapshot) = adapter
         .build_provider_request(RequestType::Completion, None, false)
         .unwrap();
@@ -976,18 +999,14 @@ fn openrouter_reasoning_is_not_counted_twice() {
     message.content = "OK.".to_owned();
     message.completion_tokens = 142;
     message.reasoning_tokens = 30;
-    let adapter = runtime.adapter(&id).unwrap();
-    adapter
-        .finalize_request(&mut message, 0, &snapshot)
-        .unwrap();
+    let adapter = runtime.connection(&id).unwrap();
+    finalize(&adapter, &mut message, 0, &snapshot);
     assert_eq!(
         (message.completion_tokens, message.reasoning_tokens),
         (112, 30)
     );
     message.completion_tokens = 142;
-    adapter
-        .finalize_request(&mut message, 30, &snapshot)
-        .unwrap();
+    finalize(&adapter, &mut message, 30, &snapshot);
     assert_eq!(message.completion_tokens, 142);
 }
 
@@ -997,16 +1016,14 @@ fn openrouter_usage_teaches_the_prompt_shapes_margin() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, Some("Be brief."), json!({"context_size": 8192}));
     add_user_turn(&runtime, &id, "Hello there.");
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     let mut snapshot = freeze(&runtime, &id);
     assert_eq!(snapshot.budget.unwrap().margin, 500);
     snapshot.measured_count = Some(Estimate::measured(100, Method::Tokenizer));
     snapshot.backend_count = Some(112);
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat);
-    adapter
-        .finalize_request(&mut message, 0, &snapshot)
-        .unwrap();
+    finalize(&adapter, &mut message, 0, &snapshot);
     assert_eq!(freeze(&runtime, &id).budget.unwrap().margin, 12);
 }
 
@@ -1016,14 +1033,14 @@ fn openrouter_usage_calibrates_the_envelope() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, Some("Be brief."), json!({"model": LLAMA}));
     add_user_turn(&runtime, &id, "Hello there.");
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat);
     let mut sample = |snapshot: &mut Snapshot, overhead: i64| {
         let items = estimated_candidates(snapshot);
         snapshot.backend_count = Some(items + overhead);
         snapshot.served_provider = Some("DeepInfra".to_owned());
-        adapter.finalize_request(&mut message, 0, snapshot).unwrap();
+        finalize(&adapter, &mut message, 0, snapshot);
     };
     let mut two = freeze(&runtime, &id);
     assert!(
@@ -1037,7 +1054,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     add_user_turn(&runtime, &id, "How are you?");
     let mut four = freeze(&runtime, &id);
     sample(&mut four, 30);
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     let snapshot = adapter
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap();
@@ -1071,8 +1088,8 @@ fn sample_alpha_envelope(runtime: &Runtime) {
         let items = estimated_candidates(&snapshot);
         snapshot.backend_count = Some(items + overhead);
         snapshot.served_provider = Some("Alpha".to_owned());
-        let adapter = runtime.adapter(&id).unwrap();
-        adapter.finalize_request(message, 0, &snapshot).unwrap();
+        let adapter = runtime.connection(&id).unwrap();
+        finalize(&adapter, message, 0, &snapshot);
     };
     sample(&mut message, 20);
     add_model_turn(runtime, &id, "Hi.");
@@ -1094,7 +1111,7 @@ fn pinned_alpha_chat(runtime: &Runtime) -> String {
 }
 
 fn priced_overhead(runtime: &Runtime, id: &str) -> Vec<(Overhead, Option<i64>, Method)> {
-    let adapter = runtime.adapter(id).unwrap();
+    let adapter = runtime.connection(id).unwrap();
     let snapshot = freeze(runtime, id);
     let estimator = estimator(&adapter);
     estimator
@@ -1113,7 +1130,7 @@ fn a_pinned_provider_slug_selects_the_fit_of_its_learned_name() {
     let (port, _requests) = serve(move |_, _| (200, providers.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     runtime
-        .list_model_providers(config.provider(ProviderKey::Openrouter))
+        .list_model_providers(config.provider(openrouter::KEY))
         .unwrap();
     sample_alpha_envelope(&runtime);
     let id = pinned_alpha_chat(&runtime);
@@ -1148,11 +1165,8 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     let mut message = ModelMessage::new(&chat);
     message.content = "Hi.".to_owned();
     message.reasoning = "Greet.".to_owned();
-    runtime
-        .adapter(&id)
-        .unwrap()
-        .finalize_request(&mut message, 0, &snapshot)
-        .unwrap();
+    let connection = runtime.connection(&id).unwrap();
+    finalize(&connection, &mut message, 0, &snapshot);
     assert_eq!(
         (message.completion_tokens, message.reasoning_tokens),
         (4, 7)
@@ -1166,13 +1180,15 @@ fn stopping_koboldcpp_signals_its_abort_endpoint() {
     let runtime = runtime("abort");
     let (port, requests) = serve(|_, _| (200, r#"{"success":true}"#.to_owned()));
     let id = koboldcpp_chat(&runtime, port, None);
-    runtime.adapter(&id).unwrap().abort_generation();
+    let connection = runtime.connection(&id).unwrap();
+    koboldcpp::KEY.adapter().abort_generation(&connection);
     assert_eq!(
         received(&requests),
         [("/api/extra/abort".to_owned(), "{}".to_owned())]
     );
     let id = koboldcpp_chat(&runtime, closed_port(), None);
-    runtime.adapter(&id).unwrap().abort_generation();
+    let connection = runtime.connection(&id).unwrap();
+    koboldcpp::KEY.adapter().abort_generation(&connection);
 }
 
 #[test]
@@ -1183,10 +1199,18 @@ fn the_provider_names_the_model_it_serves() {
         (200, r#"{"result":"koboldcpp/stub-model"}"#.to_owned())
     });
     let id = koboldcpp_chat(&runtime, port, None);
-    let model = runtime.adapter(&id).unwrap().provider_model().unwrap();
+    let connection = runtime.connection(&id).unwrap();
+    let model = koboldcpp::KEY
+        .adapter()
+        .provider_model(&connection)
+        .unwrap();
     assert_eq!(model.as_deref(), Some("stub-model"));
     let id = openrouter_chat(&runtime, None, json!({}));
-    let model = runtime.adapter(&id).unwrap().provider_model().unwrap();
+    let connection = runtime.connection(&id).unwrap();
+    let model = openrouter::KEY
+        .adapter()
+        .provider_model(&connection)
+        .unwrap();
     assert_eq!(model.as_deref(), Some("test/model-1"));
 }
 
@@ -1215,7 +1239,7 @@ fn koboldcpp_reads_the_launched_window() {
     let (port, _requests) = max_context(r#"{"value":13312}"#);
     let id = koboldcpp_chat(&runtime, port, None);
     assert_eq!(
-        runtime.adapter(&id).unwrap().max_context_size(),
+        runtime.connection(&id).unwrap().max_context_size(),
         Some(13312)
     );
 }
@@ -1243,7 +1267,7 @@ fn openrouter_reads_the_selected_models_window() {
     let config = loopback_openrouter_config(&runtime, port);
     let size = |connection: Value| {
         let chat = loopback_openrouter_chat(&config, connection);
-        Adapter::new(&runtime, &chat, &config)
+        Connection::new(&runtime, &chat, &config)
             .unwrap()
             .max_context_size()
     };
@@ -1262,7 +1286,7 @@ fn openrouter_reads_the_selected_models_window() {
 fn prefill(runtime: &Runtime, id: &str) -> Option<i64> {
     let config = runtime.config();
     let mut chat = runtime.open_chat(id).unwrap();
-    let adapter = runtime.adapter(id).unwrap();
+    let adapter = runtime.connection(id).unwrap();
     update_chat_connection_context_size(&mut chat, &config, &adapter).unwrap();
     let size = chat
         .setting(&config, Kind::Connection, "context_size")
@@ -1294,7 +1318,7 @@ fn a_generation_fills_a_missing_window_or_refuses_without_one() {
     let (port, _requests) = max_context(r#"{"value":13312}"#);
     let id = koboldcpp_chat(&runtime, port, None);
     let mut chat = runtime.open_chat(&id).unwrap();
-    ensure_chat_context_size(&mut chat, &config, &runtime.adapter(&id).unwrap()).unwrap();
+    ensure_chat_context_size(&mut chat, &config, &runtime.connection(&id).unwrap()).unwrap();
     let size = chat
         .setting(&config, Kind::Connection, "context_size")
         .unwrap();
@@ -1302,7 +1326,7 @@ fn a_generation_fills_a_missing_window_or_refuses_without_one() {
     let (port, _requests) = max_context("not json at all");
     let id = koboldcpp_chat(&runtime, port, None);
     let mut chat = runtime.open_chat(&id).unwrap();
-    let error = ensure_chat_context_size(&mut chat, &config, &runtime.adapter(&id).unwrap());
+    let error = ensure_chat_context_size(&mut chat, &config, &runtime.connection(&id).unwrap());
     assert!(error.unwrap_err().to_string().contains("context window"));
 }
 
@@ -1463,18 +1487,17 @@ fn koboldcpp_content_counts_skip_empty_text_and_fail_to_none_after_the_offset() 
         _ => (500, String::new()),
     });
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
-    let adapter = runtime.adapter(&id).unwrap();
-    assert_eq!(adapter.count_content_tokens(""), None);
+    let connection = runtime.connection(&id).unwrap();
+    let count = |text| {
+        koboldcpp::KEY
+            .adapter()
+            .count_content_tokens(&connection, text)
+    };
+    assert_eq!(count(""), None);
     assert!(received(&requests).is_empty());
-    assert_eq!(adapter.count_content_tokens("The road is long."), Some(7));
-    assert_eq!(
-        adapter.count_content_tokens("Beyond the village."),
-        Some(10)
-    );
-    assert_eq!(
-        adapter.count_content_tokens("After the well runs dry."),
-        None
-    );
+    assert_eq!(count("The road is long."), Some(7));
+    assert_eq!(count("Beyond the village."), Some(10));
+    assert_eq!(count("After the well runs dry."), None);
     let counted: Vec<String> = received(&requests)
         .into_iter()
         .map(|(_, body)| counted_prompt(&body))
@@ -1496,17 +1519,13 @@ fn koboldcpp_content_counts_skip_empty_text_and_fail_to_none_after_the_offset() 
 fn the_model_list_resolves_aliases() {
     let mut slugs = ModelSlugs::default();
     let model = "mistralai/mistral-large";
-    let openrouter = ProviderKey::Openrouter;
-    assert_eq!(select_tokenizer_vocabulary(openrouter, model, &slugs), None);
+    assert_eq!(vocabulary(model, &slugs), None);
     decode_model_list(&fixture("models-alias.json"), &mut slugs);
     assert_eq!(
-        canonicalize_model_name(openrouter, model, &slugs),
+        canonicalize_model_name(model, &slugs),
         Some("mistral-large-2411")
     );
-    assert_eq!(
-        select_tokenizer_vocabulary(openrouter, model, &slugs),
-        Some("mistral")
-    );
+    assert_eq!(vocabulary(model, &slugs), Some("mistral"));
 }
 
 #[test]
@@ -1516,10 +1535,7 @@ fn the_model_list_drops_unresolvable_aliases() {
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["moonshotai/kimi-k3"]);
     let alias = "~moonshotai/kimi-latest";
-    assert_eq!(
-        select_tokenizer_vocabulary(ProviderKey::Openrouter, alias, &slugs),
-        None
-    );
+    assert_eq!(vocabulary(alias, &slugs), None);
 }
 
 #[test]
@@ -1530,7 +1546,7 @@ fn listing_openrouter_models_records_their_slugs_for_counting() {
     let (port, _requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     let chat = loopback_openrouter_chat(&config, json!({"model": "mistralai/mistral-large"}));
-    let adapter = Adapter::new(&runtime, &chat, &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     let before = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
     assert_eq!(before.unwrap().measured_count, None);
     let models = adapter.list_models().unwrap();
@@ -1583,7 +1599,7 @@ fn openrouter_lists_its_models() {
     let (port, requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     let chat = loopback_openrouter_chat(&config, json!({"api_key": "stub-key"}));
-    let adapter = Adapter::new(&runtime, &chat, &config).unwrap();
+    let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     let names: Vec<String> = adapter
         .list_models()
         .unwrap()
@@ -1617,7 +1633,7 @@ fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names()
     });
     let config = loopback_openrouter_config(&runtime, port);
     let listed: Vec<(String, String)> = runtime
-        .list_model_providers(config.provider(ProviderKey::Openrouter))
+        .list_model_providers(config.provider(openrouter::KEY))
         .unwrap()
         .into_iter()
         .map(|provider| (provider.id, provider.name))
@@ -1636,7 +1652,7 @@ fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names()
     let id = openrouter_chat(&runtime, None, routed);
     let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
     let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
-    Adapter::new(&runtime, &chat, &config)
+    Connection::new(&runtime, &chat, &config)
         .unwrap()
         .stream(generation);
     let paths: Vec<String> = received(&requests)
@@ -1650,7 +1666,7 @@ fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names()
 fn koboldcpp_lists_no_models_or_model_providers() {
     let runtime = runtime("listing-koboldcpp");
     let id = koboldcpp_chat(&runtime, closed_port(), None);
-    let adapter = runtime.adapter(&id).unwrap();
+    let adapter = runtime.connection(&id).unwrap();
     assert_eq!(
         adapter.list_models().unwrap_err().to_string(),
         "Model picker is not available for provider \"KoboldCPP\"."
@@ -1658,7 +1674,7 @@ fn koboldcpp_lists_no_models_or_model_providers() {
     let config = runtime.config();
     assert_eq!(
         runtime
-            .list_model_providers(config.provider(ProviderKey::Koboldcpp))
+            .list_model_providers(config.provider(koboldcpp::KEY))
             .unwrap_err()
             .to_string(),
         "Model providers are not available for provider \"KoboldCPP\"."
@@ -1707,11 +1723,11 @@ fn only_openrouter_connections_hold_the_routing_fields() {
         assert!(!ConnectionPreset::is_universal_field(key));
         assert!(ConnectionPreset::persists(
             key,
-            config.provider(ProviderKey::Openrouter)
+            config.provider(openrouter::KEY)
         ));
         assert!(!ConnectionPreset::persists(
             key,
-            config.provider(ProviderKey::Koboldcpp)
+            config.provider(koboldcpp::KEY)
         ));
     }
     assert!(ConnectionPreset::is_universal_field("context_size"));
@@ -1956,4 +1972,191 @@ fn the_count_supersedes_the_estimate_as_used() {
     let measured = inspect(&runtime, &id);
     assert_eq!(measured["budget"]["used"], 1234);
     assert_eq!(budget_value(&measured, "remaining"), 4096 - 1024 - 1234);
+}
+
+// OpenRouter's model canonicalization.
+
+#[test]
+fn openrouter_exceptions_canonicalize_inspected_models() {
+    let canonical = |model| canonicalize_model_name(model, &ModelSlugs::default());
+    assert_eq!(canonical("thedrummer/rocinante-12b"), Some("mistral-nemo"));
+    assert_eq!(canonical("microsoft/wizardlm-2-8x22b"), Some("mixtral"));
+    assert_eq!(
+        canonical("deepseek/deepseek-r1-distill-llama-70b"),
+        Some("llama-3")
+    );
+    assert_eq!(canonical("gryphe/mythomax-l2-13b"), Some("llama-2"));
+    assert_eq!(canonical("mancer/weaver"), Some("llama-2"));
+    assert_eq!(
+        vocabulary("thedrummer/rocinante-12b", &ModelSlugs::default()),
+        Some("mistral-tekken")
+    );
+}
+
+#[test]
+fn openrouter_fragments_parse_publisher_generations() {
+    let canonical = |model| canonicalize_model_name(model, &ModelSlugs::default());
+    assert_eq!(
+        canonical("meta-llama/llama-3.1-8b-instruct"),
+        Some("llama-3")
+    );
+    assert_eq!(canonical("google/gemma-4-31b-it:free"), Some("gemma-4"));
+    assert_eq!(canonical("google/gemini-2.5-flash"), Some("gemini-2"));
+    assert_eq!(canonical("openai/gpt-5.4-mini:batch"), Some("gpt-5"));
+    assert_eq!(canonical("openai/o3-mini-high"), Some("o3"));
+    assert_eq!(canonical("mistralai/ministral-8b-2512"), Some("ministral"));
+    assert_eq!(
+        canonical("mistralai/mixtral-8x22b-instruct"),
+        Some("mixtral")
+    );
+    assert_eq!(canonical("z-ai/glm-5.2"), Some("glm-5"));
+    assert_eq!(canonical("qwen/qwen3.6-35b-a3b"), Some("qwen-3.6"));
+    assert_eq!(canonical("moonshotai/kimi-k2.7-code"), Some("kimi-k2"));
+}
+
+#[test]
+fn openrouter_model_ids_are_lowercased() {
+    assert_eq!(
+        canonicalize_model_name("Meta-Llama/Llama-3.1-8B-Instruct", &ModelSlugs::default()),
+        Some("llama-3")
+    );
+}
+
+#[test]
+fn the_longest_openrouter_fragment_wins() {
+    let canonical = |model| canonicalize_model_name(model, &ModelSlugs::default());
+    assert_eq!(canonical("openai/gpt-4o-mini"), Some("gpt-4o"));
+    assert_eq!(canonical("openai/gpt-4.1-nano"), Some("gpt-4.1"));
+    assert_eq!(canonical("openai/gpt-4-turbo"), Some("gpt-4"));
+    assert_eq!(canonical("cohere/command-r7b-12-2024"), Some("command-r7b"));
+    assert_eq!(
+        canonical("cohere/command-r-plus-08-2024"),
+        Some("command-r")
+    );
+    assert_eq!(canonical("qwen/qwen3.5-27b"), Some("qwen-3.5"));
+    assert_eq!(canonical("qwen/qwen3-coder-next"), Some("qwen-3"));
+}
+
+#[test]
+fn unmapped_models_canonicalize_to_nothing() {
+    let canonical = |model| canonicalize_model_name(model, &ModelSlugs::default());
+    assert_eq!(canonical("openrouter/auto"), None);
+    assert_eq!(canonical("openrouter/free"), None);
+    assert_eq!(canonical("anthropic/claude-sonnet-5"), None);
+    assert_eq!(canonical("x-ai/grok-4.5"), None);
+    assert_eq!(canonical("~moonshotai/kimi-latest"), None);
+    assert_eq!(canonical("mistralai/mistral-large"), None);
+    assert_eq!(canonical(""), None);
+    assert_eq!(canonical(":free"), None);
+}
+
+#[test]
+fn a_provider_without_canonicalization_selects_no_vocabulary() {
+    let runtime = runtime("canonical-none");
+    let adapter = koboldcpp::KEY.adapter();
+    let model = "meta-llama/llama-3.1-8b-instruct";
+    assert_eq!(adapter.canonicalize_model_name(&runtime, model), None);
+    let adapter = openrouter::KEY.adapter();
+    assert_eq!(
+        adapter.canonicalize_model_name(&runtime, model),
+        Some("llama-3")
+    );
+}
+
+// The registry.
+
+#[test]
+fn the_registry_lists_each_provider_once_with_what_it_needs() {
+    let keys: Vec<ProviderKey> = ProviderKey::all().collect();
+    assert_eq!(keys, [koboldcpp::KEY, openrouter::KEY]);
+    assert_eq!(ADAPTERS.len(), keys.len());
+    let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
+    assert_eq!(unique.len(), keys.len());
+    let config = Config::default();
+    let shipped: Vec<ProviderKey> = (config.providers.iter())
+        .map(|provider| provider.key)
+        .collect();
+    assert_eq!(shipped, keys);
+    for adapter in ADAPTERS {
+        let key = adapter.key();
+        assert_eq!(key.label(), adapter.label());
+        assert!(!adapter.label().trim().is_empty(), "{key:?}");
+        let provider = adapter.shipped();
+        assert_eq!(provider.key, key);
+        for protocol in [Protocol::TextCompletions, Protocol::ChatCompletions] {
+            if !adapter.supported_samplers(protocol).is_empty() {
+                assert!(
+                    provider.protocols().contains(&protocol),
+                    "{key:?} takes {protocol:?} samplers but ships no endpoint for it"
+                );
+            }
+        }
+        for &field in adapter.connection_fields() {
+            assert!(ConnectionPreset::is_known_field(field), "{key:?}: {field}");
+            assert!(
+                !ConnectionPreset::is_universal_field(field),
+                "{key:?}: {field}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_provider_key_is_its_registered_name() {
+    for key in ProviderKey::all() {
+        assert_eq!(ProviderKey::parse(key.name()), Some(key));
+        assert_eq!(serde_json::to_value(key).unwrap(), json!(key.name()));
+        let read: ProviderKey = serde_json::from_value(json!(key.name())).unwrap();
+        assert_eq!(read, key);
+    }
+    assert_eq!(
+        serde_json::to_value(koboldcpp::KEY).unwrap(),
+        json!("koboldcpp")
+    );
+    assert_eq!(
+        serde_json::to_value(openrouter::KEY).unwrap(),
+        json!("openrouter")
+    );
+    assert_eq!(ProviderKey::parse("ollama"), None);
+    assert_eq!(ProviderKey::parse("KoboldCPP"), None);
+    assert!(serde_json::from_value::<ProviderKey>(json!("ollama")).is_err());
+}
+
+/// Every file under `dir`, recursively.
+fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+#[test]
+fn no_source_file_outside_the_provider_module_names_a_provider() {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let names: Vec<String> = ProviderKey::all()
+        .flat_map(|key| [key.name(), key.label()])
+        .map(str::to_lowercase)
+        .collect();
+    let mut named = Vec::new();
+    for path in files(&src) {
+        if path.starts_with(src.join("provider"))
+            || path.file_name().is_some_and(|name| name == "tests.rs")
+        {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let text = text.to_lowercase();
+        for name in names.iter().filter(|name| text.contains(name.as_str())) {
+            named.push(format!("{} names {name}", path.display()));
+        }
+    }
+    assert_eq!(named, Vec::<String>::new());
 }

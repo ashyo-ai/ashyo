@@ -7,7 +7,7 @@ use serde::Serialize;
 
 use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
-use crate::tokenizer::{ModelSlugs, Vocabularies, Vocabulary, select_tokenizer_vocabulary};
+use crate::tokenizer::{Vocabularies, Vocabulary};
 
 use super::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier,
@@ -47,6 +47,11 @@ pub trait ProviderCounts {
 
     /// The prompt's overhead as the provider prices it.
     fn estimate_overhead(&self, _snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
+        None
+    }
+
+    /// The vocabulary the second rung counts the inputs' model with, when its name selects one.
+    fn tokenizer_vocabulary(&self, _inputs: &Inputs) -> Option<&'static str> {
         None
     }
 }
@@ -147,14 +152,12 @@ fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<Str
 pub struct Estimator<'a> {
     pub provider: &'a dyn ProviderCounts,
     pub vocabularies: &'a Vocabularies,
-    pub slugs: &'a ModelSlugs,
 }
 
 impl Estimator<'_> {
-    /// The vocabulary the inputs' provider and model select, if one is and it loads.
+    /// The vocabulary `provider` selects for the inputs, if it selects one and it loads.
     fn vocabulary(&self, inputs: &Inputs) -> Option<Arc<Vocabulary>> {
-        let model = inputs.model.as_deref()?;
-        let name = select_tokenizer_vocabulary(inputs.provider, model, self.slugs)?;
+        let name = self.provider.tokenizer_vocabulary(inputs)?;
         self.vocabularies
             .get(name)
             .inspect_err(|error| {

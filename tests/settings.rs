@@ -2,9 +2,10 @@ use std::fs;
 
 use ashyo::chat::{self, Chat, Setting, SettingsPatch, parse_state, state_to_string};
 use ashyo::config::{
-    self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, ProviderKey,
-    StopSequence, builtin, sampler_active,
+    self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, StopSequence,
+    builtin, sampler_active,
 };
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{self, Paths, Runtime};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -332,7 +333,7 @@ fn selecting_a_connection_preset_clears_its_overrides() {
     .unwrap();
     assert_eq!(chat.state.connection.preset, name("Local"));
     assert!(chat.state.connection.overrides.is_empty());
-    assert_eq!(chat.provider(&config), Some(ProviderKey::Koboldcpp));
+    assert_eq!(chat.provider(&config), Some(koboldcpp::KEY));
     assert_eq!(chat.protocol(&config), Some(Protocol::TextCompletions));
     assert!(chat.time_modified.is_some());
 
@@ -368,7 +369,7 @@ fn choosing_a_provider_overrides_it_and_derives_the_protocol() {
     update(
         &mut chat,
         &mut config,
-        settings_patch!(connection_provider: Some(Some(ProviderKey::Openrouter))),
+        settings_patch!(connection_provider: Some(Some(openrouter::KEY))),
     )
     .unwrap();
     assert_eq!(chat.state.connection.preset, name("Local"));
@@ -390,7 +391,7 @@ fn choosing_a_provider_overrides_it_and_derives_the_protocol() {
     update(
         &mut chat,
         &mut config,
-        settings_patch!(connection_provider: Some(Some(ProviderKey::Koboldcpp))),
+        settings_patch!(connection_provider: Some(Some(koboldcpp::KEY))),
     )
     .unwrap();
     assert_eq!(
@@ -983,8 +984,8 @@ fn a_chat_with_a_turn_after_the_greeting_keeps_it_on_a_character_switch() {
 #[test]
 fn providers_expose_their_endpoints_protocols_and_connection_fields() {
     let config = Config::default();
-    let kobold = config.provider(ProviderKey::Koboldcpp);
-    let router = config.provider(ProviderKey::Openrouter);
+    let kobold = config.provider(koboldcpp::KEY);
+    let router = config.provider(openrouter::KEY);
     assert_eq!(kobold.protocols(), [Protocol::TextCompletions]);
     assert_eq!(router.protocols(), [Protocol::ChatCompletions]);
     assert_eq!(
@@ -1429,7 +1430,7 @@ fn saving_a_preset_as_a_new_item_selects_it() {
     let (paths, runtime) = runtime("save-as");
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
-        connection_provider: Some(Some(ProviderKey::Koboldcpp)),
+        connection_provider: Some(Some(koboldcpp::KEY)),
         connection_overrides: map(json!({"port": 6000})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1443,7 +1444,7 @@ fn saving_a_preset_as_a_new_item_selects_it() {
         .iter()
         .find(|preset| preset.name == "Mine")
         .unwrap();
-    assert_eq!(mine.provider, ProviderKey::Koboldcpp);
+    assert_eq!(mine.provider, koboldcpp::KEY);
     assert_eq!(mine.protocol, Protocol::TextCompletions);
     assert_eq!(mine.port, Some(6000));
     let chat = open(&runtime, &id);
@@ -1867,7 +1868,7 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
     let (paths, runtime) = runtime("defaults-patch");
     let patch = settings_patch!(
         global_banned_tokens: Some(vec!["ban".to_owned()]),
-        connection_provider: Some(Some(ProviderKey::Openrouter)),
+        connection_provider: Some(Some(openrouter::KEY)),
         connection_overrides: map(json!({"model": "m/two"})),
         sampler_overrides: map(json!({"temperature": 0.25})),
         sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
