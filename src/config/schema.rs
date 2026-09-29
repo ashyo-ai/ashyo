@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::node::{node, node_default};
-use super::value::{self as v, serde_scalar};
+use super::node::{Node, field_path, fields, is_known, load_vec, nodes, sparse_elements};
+use super::value as v;
 use crate::provider::ProviderKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -139,45 +139,54 @@ pub enum StopSequence {
     List(Vec<String>),
 }
 
-serde_scalar!(
-    Protocol,
-    ProviderKey,
-    IncludeNames,
-    ContextSection,
-    PromptPostProcessing,
-    ReasoningEffort,
-    Verbosity,
-    StopSequence,
-    ColorScheme,
-    ReasoningDisplay,
-    MessageTimingDisplay,
-);
-
 fn s(text: &str) -> String {
     text.to_owned()
 }
 
-node! {
-    /// The appearance preferences, applied the moment one changes.
-    pub struct Ui {
-        scalar color_scheme: ColorScheme = ColorScheme::BlueGraphite;
-        scalar highlight_code_syntax: bool = true;
-        scalar highlight_dialogue: bool = true;
-        scalar message_timing_display: MessageTimingDisplay = MessageTimingDisplay::Hidden;
-        scalar reasoning_display: ReasoningDisplay = ReasoningDisplay::AlwaysCollapsed;
-        scalar render_markdown: bool = true;
-        scalar show_message_duration: bool = false;
-        scalar show_message_indices: bool = true;
-        scalar show_message_timestamps: bool = true;
-        scalar show_message_token_count: bool = false;
+/// The appearance preferences, applied the moment one changes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Ui {
+    pub color_scheme: ColorScheme,
+    pub highlight_code_syntax: bool,
+    pub highlight_dialogue: bool,
+    pub message_timing_display: MessageTimingDisplay,
+    pub reasoning_display: ReasoningDisplay,
+    pub render_markdown: bool,
+    pub show_message_duration: bool,
+    pub show_message_indices: bool,
+    pub show_message_timestamps: bool,
+    pub show_message_token_count: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Ui {
+            color_scheme: ColorScheme::BlueGraphite,
+            highlight_code_syntax: true,
+            highlight_dialogue: true,
+            message_timing_display: MessageTimingDisplay::Hidden,
+            reasoning_display: ReasoningDisplay::AlwaysCollapsed,
+            render_markdown: true,
+            show_message_duration: false,
+            show_message_indices: true,
+            show_message_timestamps: true,
+            show_message_token_count: false,
+        }
     }
 }
 
-node! {
-    /// HTTP timeouts, in seconds, for backend requests.
-    pub struct Backend {
-        scalar connect_timeout: i64 = 30 => v::positive_integer;
-        scalar read_timeout: i64 = 300 => v::positive_integer;
+/// HTTP timeouts, in seconds, for backend requests.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Backend {
+    #[serde(deserialize_with = "v::positive_integer")]
+    pub connect_timeout: i64,
+    #[serde(deserialize_with = "v::positive_integer")]
+    pub read_timeout: i64,
+}
+
+impl Default for Backend {
+    fn default() -> Self {
+        Backend { connect_timeout: 30, read_timeout: 300 }
     }
 }
 
@@ -200,111 +209,255 @@ pub struct Provider {
     pub endpoints: Vec<ProviderEndpoint>,
 }
 
-node! {
-    /// Only universal, category, and provider-specific fields are read from or written to the file.
-    pub struct ConnectionPreset {
-        scalar name: String;
-        scalar provider: ProviderKey;
-        scalar protocol: Protocol;
-        /// One of the provider's accounts in `auth.json`, by name; none sends no credential.
-        optstr account: Option<String> = None;
-        scalar address: Option<String> = None;
-        scalar port: Option<i64> = None => v::port_or_null;
-        optstr model: Option<String> = None;
-        scalar context_size: Option<i64> = None => v::positive_integer_or_null;
-        scalar context_size_auto_update: bool = false;
-        scalar model_providers: Vec<String> = Vec::new();
-        scalar model_quantizations: Vec<String> = Vec::new();
-        scalar allow_fallback_providers: bool = true;
+/// Only universal, category, and provider-specific fields are read from or written to the file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectionPreset {
+    pub name: String,
+    pub provider: ProviderKey,
+    pub protocol: Protocol,
+    /// One of the provider's accounts in `auth.json`, by name; none sends no credential.
+    #[serde(deserialize_with = "v::optional_string")]
+    pub account: Option<String>,
+    pub address: Option<String>,
+    #[serde(deserialize_with = "v::port_or_null")]
+    pub port: Option<i64>,
+    #[serde(deserialize_with = "v::optional_string")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "v::positive_integer_or_null")]
+    pub context_size: Option<i64>,
+    pub context_size_auto_update: bool,
+    pub model_providers: Vec<String>,
+    pub model_quantizations: Vec<String>,
+    pub allow_fallback_providers: bool,
+}
+
+impl Default for ConnectionPreset {
+    /// The name, provider, and protocol are placeholders: a load requires them.
+    fn default() -> Self {
+        ConnectionPreset {
+            name: String::new(),
+            provider: ProviderKey::all().next().expect("a provider is registered"),
+            protocol: Protocol::TextCompletions,
+            account: None,
+            address: None,
+            port: None,
+            model: None,
+            context_size: None,
+            context_size_auto_update: false,
+            model_providers: Vec::new(),
+            model_quantizations: Vec::new(),
+            allow_fallback_providers: true,
+        }
     }
 }
 
-node! {
-    /// Samplers applied under every preset.
-    pub struct SamplerGlobals {
-        scalar banned_tokens: Vec<String> = Vec::new();
+/// Samplers applied under every preset.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SamplerGlobals {
+    pub banned_tokens: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextCompletionsSamplers {
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub adaptive_decay: f64,
+    pub adaptive_target: f64,
+    pub add_bos_token: bool,
+    pub ban_eos_token: bool,
+    pub banned_tokens: Vec<String>,
+    pub do_sample: bool,
+    #[serde(deserialize_with = "v::non_negative_integer")]
+    pub dry_allowed_length: i64,
+    #[serde(deserialize_with = "v::positive_real")]
+    pub dry_base: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub dry_multiplier: f64,
+    pub dry_penalty_last_n: i64,
+    pub dry_sequence_breakers: Vec<String>,
+    pub dynamic_temperature: bool,
+    #[serde(deserialize_with = "v::positive_real")]
+    pub dynamic_temperature_exponent: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub dynamic_temperature_max: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub dynamic_temperature_min: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub epsilon_cutoff: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub eta_cutoff: f64,
+    pub frequency_penalty: f64,
+    pub grammar_retain_state: bool,
+    pub grammar_string: String,
+    pub ignore_eos_token: bool,
+    pub logit_bias: Vec<Value>,
+    #[serde(deserialize_with = "v::positive_integer")]
+    pub max_tokens: i64,
+    #[serde(deserialize_with = "v::non_negative_integer")]
+    pub min_keep: i64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub min_p: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub mirostat_eta: f64,
+    #[serde(deserialize_with = "v::mirostat_mode")]
+    pub mirostat_mode: i64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub mirostat_tau: f64,
+    #[serde(deserialize_with = "v::positive_integer")]
+    pub num_beams: i64,
+    pub presence_penalty: f64,
+    pub render_special: bool,
+    #[serde(deserialize_with = "v::positive_real")]
+    pub repetition_penalty: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub repetition_penalty_decay: f64,
+    #[serde(deserialize_with = "v::non_negative_integer")]
+    pub repetition_penalty_range: i64,
+    #[serde(deserialize_with = "v::non_negative_integer")]
+    pub repetition_penalty_size: i64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub repetition_penalty_slope: f64,
+    pub sampler_order: Vec<i64>,
+    #[serde(deserialize_with = "v::at_least_minus_one")]
+    pub seed: i64,
+    pub skew: f64,
+    pub skip_special_tokens: bool,
+    #[serde(deserialize_with = "v::positive_real")]
+    pub smoothing_curve: f64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub smoothing_factor: f64,
+    pub spaces_between_special_tokens: bool,
+    pub stop: Vec<String>,
+    #[serde(deserialize_with = "v::temperature")]
+    pub temperature: f64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub tfs: f64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub top_a: f64,
+    #[serde(deserialize_with = "v::at_least_minus_one")]
+    pub top_k: i64,
+    #[serde(deserialize_with = "v::non_negative_real")]
+    pub top_n_sigma: f64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub top_p: f64,
+    pub trim_stop: bool,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub typical_p: f64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub xtc_probability: f64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub xtc_threshold: f64,
+}
+
+impl Default for TextCompletionsSamplers {
+    fn default() -> Self {
+        TextCompletionsSamplers {
+            adaptive_decay: 0.9,
+            adaptive_target: -0.01,
+            add_bos_token: true,
+            ban_eos_token: false,
+            banned_tokens: Vec::new(),
+            do_sample: true,
+            dry_allowed_length: 2,
+            dry_base: 1.75,
+            dry_multiplier: 0.0,
+            dry_penalty_last_n: -1,
+            dry_sequence_breakers: vec![s("\n"), s(":"), s("\""), s("*")],
+            dynamic_temperature: false,
+            dynamic_temperature_exponent: 1.0,
+            dynamic_temperature_max: 2.0,
+            dynamic_temperature_min: 0.0,
+            epsilon_cutoff: 0.0,
+            eta_cutoff: 0.0,
+            frequency_penalty: 0.0,
+            grammar_retain_state: false,
+            grammar_string: String::new(),
+            ignore_eos_token: false,
+            logit_bias: Vec::new(),
+            max_tokens: 1024,
+            min_keep: 0,
+            min_p: 0.01,
+            mirostat_eta: 0.1,
+            mirostat_mode: 0,
+            mirostat_tau: 5.0,
+            num_beams: 1,
+            presence_penalty: 0.0,
+            render_special: false,
+            repetition_penalty: 1.1,
+            repetition_penalty_decay: 0.0,
+            repetition_penalty_range: 0,
+            repetition_penalty_size: 0,
+            repetition_penalty_slope: 1.0,
+            sampler_order: vec![6, 0, 1, 3, 4, 2, 5],
+            seed: -1,
+            skew: 0.0,
+            skip_special_tokens: true,
+            smoothing_curve: 1.0,
+            smoothing_factor: 0.0,
+            spaces_between_special_tokens: true,
+            stop: Vec::new(),
+            temperature: 1.0,
+            tfs: 1.0,
+            top_a: 0.0,
+            top_k: 0,
+            top_n_sigma: 0.0,
+            top_p: 0.95,
+            trim_stop: true,
+            typical_p: 1.0,
+            xtc_probability: 0.0,
+            xtc_threshold: 0.1,
+        }
     }
 }
 
-node! {
-    pub struct TextCompletionsSamplers {
-        scalar adaptive_decay: f64 = 0.9 => v::unit_interval;
-        scalar adaptive_target: f64 = -0.01;
-        scalar add_bos_token: bool = true;
-        scalar ban_eos_token: bool = false;
-        scalar banned_tokens: Vec<String> = Vec::new();
-        scalar do_sample: bool = true;
-        scalar dry_allowed_length: i64 = 2 => v::non_negative_integer;
-        scalar dry_base: f64 = 1.75 => v::positive_real;
-        scalar dry_multiplier: f64 = 0.0 => v::non_negative_real;
-        scalar dry_penalty_last_n: i64 = -1;
-        scalar dry_sequence_breakers: Vec<String> = vec![s("\n"), s(":"), s("\""), s("*")];
-        scalar dynamic_temperature: bool = false;
-        scalar dynamic_temperature_exponent: f64 = 1.0 => v::positive_real;
-        scalar dynamic_temperature_max: f64 = 2.0 => v::non_negative_real;
-        scalar dynamic_temperature_min: f64 = 0.0 => v::non_negative_real;
-        scalar epsilon_cutoff: f64 = 0.0 => v::non_negative_real;
-        scalar eta_cutoff: f64 = 0.0 => v::non_negative_real;
-        scalar frequency_penalty: f64 = 0.0;
-        scalar grammar_retain_state: bool = false;
-        scalar grammar_string: String = String::new();
-        scalar ignore_eos_token: bool = false;
-        scalar logit_bias: Vec<Value> = Vec::new();
-        scalar max_tokens: i64 = 1024 => v::positive_integer;
-        scalar min_keep: i64 = 0 => v::non_negative_integer;
-        scalar min_p: f64 = 0.01 => v::unit_interval;
-        scalar mirostat_eta: f64 = 0.1 => v::non_negative_real;
-        scalar mirostat_mode: i64 = 0 => v::mirostat_mode;
-        scalar mirostat_tau: f64 = 5.0 => v::non_negative_real;
-        scalar num_beams: i64 = 1 => v::positive_integer;
-        scalar presence_penalty: f64 = 0.0;
-        scalar render_special: bool = false;
-        scalar repetition_penalty: f64 = 1.1 => v::positive_real;
-        scalar repetition_penalty_decay: f64 = 0.0 => v::non_negative_real;
-        scalar repetition_penalty_range: i64 = 0 => v::non_negative_integer;
-        scalar repetition_penalty_size: i64 = 0 => v::non_negative_integer;
-        scalar repetition_penalty_slope: f64 = 1.0 => v::non_negative_real;
-        scalar sampler_order: Vec<i64> = vec![6, 0, 1, 3, 4, 2, 5];
-        scalar seed: i64 = -1 => v::at_least_minus_one;
-        scalar skew: f64 = 0.0;
-        scalar skip_special_tokens: bool = true;
-        scalar smoothing_curve: f64 = 1.0 => v::positive_real;
-        scalar smoothing_factor: f64 = 0.0 => v::non_negative_real;
-        scalar spaces_between_special_tokens: bool = true;
-        scalar stop: Vec<String> = Vec::new();
-        scalar temperature: f64 = 1.0 => v::temperature;
-        scalar tfs: f64 = 1.0 => v::unit_interval;
-        scalar top_a: f64 = 0.0 => v::unit_interval;
-        scalar top_k: i64 = 0 => v::at_least_minus_one;
-        scalar top_n_sigma: f64 = 0.0 => v::non_negative_real;
-        scalar top_p: f64 = 0.95 => v::unit_interval;
-        scalar trim_stop: bool = true;
-        scalar typical_p: f64 = 1.0 => v::unit_interval;
-        scalar xtc_probability: f64 = 0.0 => v::unit_interval;
-        scalar xtc_threshold: f64 = 0.1 => v::unit_interval;
-    }
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatCompletionsSamplers {
+    #[serde(deserialize_with = "v::openai_penalty")]
+    pub frequency_penalty: f64,
+    #[serde(deserialize_with = "v::logit_bias")]
+    pub logit_bias: Option<BTreeMap<String, f64>>,
+    #[serde(deserialize_with = "v::positive_integer")]
+    pub max_tokens: i64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub min_p: f64,
+    #[serde(deserialize_with = "v::openai_penalty")]
+    pub presence_penalty: f64,
+    pub reasoning_effort: Option<ReasoningEffort>,
+    #[serde(deserialize_with = "v::positive_real")]
+    pub repetition_penalty: f64,
+    #[serde(deserialize_with = "v::at_least_minus_one")]
+    pub seed: i64,
+    pub stop: Vec<String>,
+    #[serde(deserialize_with = "v::temperature")]
+    pub temperature: f64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub top_a: f64,
+    #[serde(deserialize_with = "v::at_least_minus_one")]
+    pub top_k: i64,
+    #[serde(deserialize_with = "v::unit_interval")]
+    pub top_p: f64,
+    pub verbosity: Option<Verbosity>,
 }
 
-node! {
-    pub struct ChatCompletionsSamplers {
-        scalar frequency_penalty: f64 = 0.0 => v::openai_penalty;
-        scalar logit_bias: Option<BTreeMap<String, f64>> = None => v::logit_bias;
-        scalar max_tokens: i64 = 1024 => v::positive_integer;
-        scalar min_p: f64 = 0.0 => v::unit_interval;
-        scalar presence_penalty: f64 = 0.0 => v::openai_penalty;
-        scalar reasoning_effort: Option<ReasoningEffort> = None;
-        scalar repetition_penalty: f64 = 1.0 => v::positive_real;
-        scalar seed: i64 = -1 => v::at_least_minus_one;
-        scalar stop: Vec<String> = Vec::new();
-        scalar temperature: f64 = 1.0 => v::temperature;
-        scalar top_a: f64 = 0.0 => v::unit_interval;
-        scalar top_k: i64 = 0 => v::at_least_minus_one;
-        scalar top_p: f64 = 1.0 => v::unit_interval;
-        scalar verbosity: Option<Verbosity> = None;
+impl Default for ChatCompletionsSamplers {
+    fn default() -> Self {
+        ChatCompletionsSamplers {
+            frequency_penalty: 0.0,
+            logit_bias: None,
+            max_tokens: 1024,
+            min_p: 0.0,
+            presence_penalty: 0.0,
+            reasoning_effort: None,
+            repetition_penalty: 1.0,
+            seed: -1,
+            stop: Vec::new(),
+            temperature: 1.0,
+            top_a: 0.0,
+            top_k: 0,
+            top_p: 1.0,
+            verbosity: None,
+        }
     }
 }
-
-node_default!(Ui, Backend, SamplerGlobals, TextCompletionsSamplers, ChatCompletionsSamplers,);
 
 /// The sampler defaults per protocol. Code-owned: never in the config file.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -313,20 +466,20 @@ pub struct SamplerDefaults {
     pub chat_completions: ChatCompletionsSamplers,
 }
 
-node! {
-    /// A named set of text-completions samplers. In JSON the samplers sit beside `name`.
-    pub struct TextCompletionsPreset {
-        scalar name: String;
-        flatten samplers: TextCompletionsSamplers;
-    }
+/// A named set of text-completions samplers. In JSON the samplers sit beside `name`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct TextCompletionsPreset {
+    pub name: String,
+    #[serde(flatten)]
+    pub samplers: TextCompletionsSamplers,
 }
 
-node! {
-    /// A named set of chat-completions samplers. In JSON the samplers sit beside `name`.
-    pub struct ChatCompletionsPreset {
-        scalar name: String;
-        flatten samplers: ChatCompletionsSamplers;
-    }
+/// A named set of chat-completions samplers. In JSON the samplers sit beside `name`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ChatCompletionsPreset {
+    pub name: String,
+    #[serde(flatten)]
+    pub samplers: ChatCompletionsSamplers,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -335,80 +488,159 @@ pub struct SamplerPresets {
     pub chat_completions: Vec<ChatCompletionsPreset>,
 }
 
-node! {
-    pub struct ContextRow {
-        scalar section: ContextSection;
-        scalar prefix: String = String::new();
-        scalar enabled: bool = true;
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextRow {
+    pub section: ContextSection,
+    pub prefix: String,
+    pub enabled: bool,
+}
+
+impl Default for ContextRow {
+    /// The section is a placeholder: a load requires it.
+    fn default() -> Self {
+        ContextRow { section: ContextSection::SystemPrompt, prefix: String::new(), enabled: true }
     }
 }
 
-node! {
-    /// How the story string and chat history are assembled.
-    pub struct ContextTemplate {
-        scalar name: String;
-        scalar example_separator: String = String::new();
-        scalar chat_start: String = String::new();
-        scalar separators_as_stop_strings: bool = false;
-        scalar names_as_stop_strings: bool = true;
-        scalar normalize_whitespace: bool = false;
-        scalar trim_spaces: bool = true;
-        scalar trim_incomplete_sentences: bool = false;
-        scalar squash_system_messages: bool = true;
-        scalar prompt_post_processing: PromptPostProcessing = PromptPostProcessing::None;
-        vec rows: Vec<ContextRow> = Vec::new();
+/// How the story string and chat history are assembled.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextTemplate {
+    pub name: String,
+    pub example_separator: String,
+    pub chat_start: String,
+    pub separators_as_stop_strings: bool,
+    pub names_as_stop_strings: bool,
+    pub normalize_whitespace: bool,
+    pub trim_spaces: bool,
+    pub trim_incomplete_sentences: bool,
+    pub squash_system_messages: bool,
+    pub prompt_post_processing: PromptPostProcessing,
+    pub rows: Vec<ContextRow>,
+}
+
+impl Default for ContextTemplate {
+    fn default() -> Self {
+        ContextTemplate {
+            name: String::new(),
+            example_separator: String::new(),
+            chat_start: String::new(),
+            separators_as_stop_strings: false,
+            names_as_stop_strings: true,
+            normalize_whitespace: false,
+            trim_spaces: true,
+            trim_incomplete_sentences: false,
+            squash_system_messages: true,
+            prompt_post_processing: PromptPostProcessing::None,
+            rows: Vec::new(),
+        }
     }
 }
 
-node! {
-    /// The turn formatting of a text-completions model.
-    pub struct InstructTemplate {
-        scalar name: String;
-        scalar stop_sequence: Option<StopSequence> = Some(StopSequence::Text(String::new()));
-        scalar sequences_as_stop_strings: bool = true;
-        scalar wrap_sequences_with_newlines: bool = false;
-        scalar include_names: IncludeNames = IncludeNames::PastParticipants;
-        scalar system_uses_user_format: bool = false;
-        scalar user_prefix: String = String::new();
-        scalar user_suffix: String = String::new();
-        scalar user_filler_message: String = String::new();
-        scalar assistant_prefix: String = String::new();
-        scalar assistant_suffix: String = String::new();
-        scalar turn_end_assistant_prefix: String = String::new();
-        scalar system_prefix: String = String::new();
-        scalar system_suffix: String = String::new();
-        scalar story_string_prefix: String = String::new();
-        scalar story_string_suffix: String = String::new();
-        scalar reasoning_prefix: String = String::new();
-        scalar reasoning_suffix: String = String::new();
-        scalar reasoning_separator: String = String::new();
-        scalar generation_emits_empty_reasoning: bool = false;
+/// The rows are nodes: each loads by its own rules and is written sparsely.
+impl Node for ContextTemplate {
+    const REQUIRED: &'static [&'static str] = &["name"];
+
+    fn load_field(key: &str, value: &Value, path: &str) -> super::Result<Value> {
+        if key != "rows" {
+            return Ok(value.clone());
+        }
+        let rows = load_vec::<ContextRow>(value, &field_path(path, key))?;
+        Ok(Value::Array(rows.iter().map(|row| Value::Object(fields(row))).collect()))
+    }
+
+    fn write_field(key: &str, value: Value) -> Value {
+        if key == "rows" { sparse_elements::<ContextRow>(value) } else { value }
     }
 }
 
-node! {
-    pub struct SystemPrompt {
-        scalar name: String;
-        scalar content: String = String::new();
+/// The turn formatting of a text-completions model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InstructTemplate {
+    pub name: String,
+    pub stop_sequence: Option<StopSequence>,
+    pub sequences_as_stop_strings: bool,
+    pub wrap_sequences_with_newlines: bool,
+    pub include_names: IncludeNames,
+    pub system_uses_user_format: bool,
+    pub user_prefix: String,
+    pub user_suffix: String,
+    pub user_filler_message: String,
+    pub assistant_prefix: String,
+    pub assistant_suffix: String,
+    pub turn_end_assistant_prefix: String,
+    pub system_prefix: String,
+    pub system_suffix: String,
+    pub story_string_prefix: String,
+    pub story_string_suffix: String,
+    pub reasoning_prefix: String,
+    pub reasoning_suffix: String,
+    pub reasoning_separator: String,
+    pub generation_emits_empty_reasoning: bool,
+}
+
+impl Default for InstructTemplate {
+    fn default() -> Self {
+        InstructTemplate {
+            name: String::new(),
+            stop_sequence: Some(StopSequence::Text(String::new())),
+            sequences_as_stop_strings: true,
+            wrap_sequences_with_newlines: false,
+            include_names: IncludeNames::PastParticipants,
+            system_uses_user_format: false,
+            user_prefix: String::new(),
+            user_suffix: String::new(),
+            user_filler_message: String::new(),
+            assistant_prefix: String::new(),
+            assistant_suffix: String::new(),
+            turn_end_assistant_prefix: String::new(),
+            system_prefix: String::new(),
+            system_suffix: String::new(),
+            story_string_prefix: String::new(),
+            story_string_suffix: String::new(),
+            reasoning_prefix: String::new(),
+            reasoning_suffix: String::new(),
+            reasoning_separator: String::new(),
+            generation_emits_empty_reasoning: false,
+        }
     }
 }
 
-node! {
-    pub struct Persona {
-        scalar name: String;
-        scalar description: String;
-    }
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct SystemPrompt {
+    pub name: String,
+    pub content: String,
 }
 
-node! {
-    pub struct Character {
-        scalar name: String;
-        scalar description: String;
-        scalar personality: String = String::new();
-        scalar scenario: String = String::new();
-        scalar example_messages: Vec<String> = Vec::new();
-        scalar greetings: Vec<String> = Vec::new();
-    }
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Persona {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Character {
+    pub name: String,
+    pub description: String,
+    pub personality: String,
+    pub scenario: String,
+    pub example_messages: Vec<String>,
+    pub greetings: Vec<String>,
+}
+
+nodes! {
+    Ui;
+    Backend;
+    ConnectionPreset ["name", "provider", "protocol"];
+    SamplerGlobals;
+    TextCompletionsSamplers;
+    ChatCompletionsSamplers;
+    TextCompletionsPreset ["name"];
+    ChatCompletionsPreset ["name"];
+    ContextRow ["section"];
+    InstructTemplate ["name"];
+    SystemPrompt ["name"];
+    Persona ["name", "description"];
+    Character ["name", "description"];
 }
 
 const SELF_HOSTED_FIELDS: &[&str] = &["address", "port"];
@@ -427,7 +659,7 @@ impl ProviderCategory {
 impl ConnectionPreset {
     /// Whether the schema has a field `key`, whoever claims it.
     pub fn is_known_field(key: &str) -> bool {
-        <Self as super::node::Node>::is_known(key)
+        is_known::<Self>(key)
     }
 
     /// Known, and claimed by no category and no registered provider.

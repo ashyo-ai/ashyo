@@ -1,33 +1,41 @@
 //! Each node loads against a base (a built-in's values or the schema defaults) and saves sparsely.
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::error::{Error, Result};
-use super::value::Scalar;
+use super::value::normalize;
 
 pub(crate) type Allow<'a> = &'a dyn Fn(&str) -> bool;
 
-pub(crate) trait Node: Sized {
-    /// Includes inlined fields.
-    fn is_known(key: &str) -> bool;
+/// A struct the config file holds, whose serde form is its full form: every field, in order.
+pub(crate) trait Node: Serialize + DeserializeOwned + Default + Clone + PartialEq {
+    /// Present in the file or a load fails; a save always writes them. Their defaults are placeholders.
+    const REQUIRED: &'static [&'static str] = &[];
 
-    /// An absent field takes `base`'s value, else the schema default, else it is an error.
-    fn load_fields(object: &Map<String, Value>, base: Option<&Self>, path: &str) -> Result<Self>;
+    /// A field holding nodes loads each of them by its own rules, with its path, into its full form.
+    fn load_field(_key: &str, value: &Value, _path: &str) -> Result<Value> {
+        Ok(value.clone())
+    }
 
-    fn save_fields(&self, base: Option<&Self>, out: &mut Map<String, Value>, allow: Allow<'_>);
-
-    /// A vector's elements are written whole.
-    fn write_fields(&self, out: &mut Map<String, Value>);
-
-    /// Null for a field without a default.
-    fn write_default_fields(out: &mut Map<String, Value>);
-
-    /// Validated as a load validates it; `None` when `key` is not a field.
-    fn decode_field(key: &str, value: &Value, path: &str) -> Option<Result<Value>>;
-
-    /// A real keeps its fraction; `None` for a non-scalar `key` or a `value` of the wrong type.
-    fn exact_field(key: &str, value: &Value) -> Option<Value>;
+    /// A field holding nodes writes each of them sparsely.
+    fn write_field(_key: &str, value: Value) -> Value {
+        value
+    }
 }
+
+macro_rules! nodes {
+    ($($type:ty $([$($required:literal),+])?;)*) => {
+        $(
+            impl $crate::config::node::Node for $type {
+                $(const REQUIRED: &'static [&'static str] = &[$($required),+];)?
+            }
+        )*
+    };
+}
+
+pub(crate) use nodes;
 
 pub(crate) fn field_path(path: &str, key: &str) -> String {
     format!("{path}.{key}")
@@ -41,14 +49,9 @@ pub(crate) fn allow_all(_: &str) -> bool {
     true
 }
 
-pub(crate) fn decode<T: Scalar>(
-    value: &Value,
-    path: &str,
-    key: &str,
-    post: impl Fn(T) -> T,
-    valid: impl Fn(&T) -> bool,
-) -> Result<T> {
-    T::decode(value).map(post).filter(|value| valid(value)).ok_or_else(|| invalid(field_path(path, key)))
+/// A single value of type `T`, else an invalid value at `path.key`.
+pub(crate) fn decode<T: DeserializeOwned>(value: &Value, path: &str, key: &str) -> Result<T> {
+    serde_json::from_value(value.clone()).map_err(|_| invalid(field_path(path, key)))
 }
 
 pub(crate) fn as_object<'a>(value: &'a Value, path: &str) -> Result<&'a Map<String, Value>> {
@@ -66,10 +69,74 @@ pub(crate) fn check_keys(object: &Map<String, Value>, path: &str, known: impl Fn
     }
 }
 
+/// The full form as serde writes it: a real keeps its fractional part.
+fn exact<T: Serialize>(node: &T) -> Map<String, Value> {
+    match serde_json::to_value(node).expect("a node serializes") {
+        Value::Object(object) => object,
+        _ => unreachable!("a node is an object"),
+    }
+}
+
+/// The full form as the file writes it: every field, in order, integral reals as integers.
+pub(crate) fn fields<T: Node>(node: &T) -> Map<String, Value> {
+    match normalize(Value::Object(exact(node))) {
+        Value::Object(object) => object,
+        _ => unreachable!("a node is an object"),
+    }
+}
+
+/// Null for a required field, which has no default.
+pub(crate) fn default_fields<T: Node>() -> Map<String, Value> {
+    let mut fields = fields(&T::default());
+    for key in T::REQUIRED {
+        fields.insert((*key).to_owned(), Value::Null);
+    }
+    fields
+}
+
+/// Every field, in declaration order, including the inlined ones.
+fn known<T: Node>() -> Vec<String> {
+    exact(&T::default()).into_iter().map(|(key, _)| key).collect()
+}
+
+pub(crate) fn is_known<T: Node>(key: &str) -> bool {
+    known::<T>().iter().any(|known| known == key)
+}
+
+/// An absent field takes `base`'s value, else the schema default, else it is an error; a present
+/// one is decoded and validated, the first invalid field in declaration order naming the error.
+pub(crate) fn load_fields<T: Node>(object: &Map<String, Value>, base: Option<&T>, path: &str) -> Result<T> {
+    let known = known::<T>();
+    check_keys(object, path, |key| known.iter().any(|known| known == key))?;
+    let reference = base.map_or_else(|| exact(&T::default()), exact);
+    let mut merged = reference.clone();
+    for key in &known {
+        if let Some(value) = object.get(key) {
+            merged.insert(key.clone(), T::load_field(key, value, path)?);
+        }
+    }
+    match serde_json::from_value::<T>(Value::Object(merged.clone())) {
+        Ok(node) => {
+            match base.is_none().then(|| T::REQUIRED.iter().find(|key| !object.contains_key(**key))).flatten() {
+                Some(key) => Err(Error::MissingKey { path: field_path(path, key) }),
+                None => Ok(node),
+            }
+        }
+        Err(_) => {
+            for key in known.iter().filter(|key| object.contains_key(*key)) {
+                let mut probe = reference.clone();
+                probe.insert(key.clone(), merged[key].clone());
+                if serde_json::from_value::<T>(Value::Object(probe)).is_err() {
+                    return Err(invalid(field_path(path, key)));
+                }
+            }
+            Err(invalid(path))
+        }
+    }
+}
+
 pub(crate) fn load_node<T: Node>(value: &Value, base: Option<&T>, path: &str) -> Result<T> {
-    let object = as_object(value, path)?;
-    check_keys(object, path, T::is_known)?;
-    T::load_fields(object, base, path)
+    load_fields(as_object(value, path)?, base, path)
 }
 
 /// Elements have no identity; each loads against the schema defaults.
@@ -81,29 +148,70 @@ pub(crate) fn load_vec<T: Node>(value: &Value, path: &str) -> Result<Vec<T>> {
         .collect()
 }
 
+/// `full` less what `reference` already says, keeping every field `always` names.
+fn sparse(
+    full: Map<String, Value>,
+    reference: &Map<String, Value>,
+    always: impl Fn(&str) -> bool,
+    allow: Allow<'_>,
+) -> Map<String, Value> {
+    (full.into_iter()).filter(|(key, value)| allow(key) && (always(key) || reference.get(key) != Some(value))).collect()
+}
+
+/// Against `base`, every field that differs plus `name`; against the defaults, plus the required.
 pub(crate) fn save_node<T: Node>(node: &T, base: Option<&T>, allow: Allow<'_>) -> Map<String, Value> {
-    let mut out = Map::new();
-    node.save_fields(base, &mut out, allow);
-    out
+    let full = fields(node);
+    let sparse = match base {
+        Some(base) => sparse(full, &fields(base), |key| key == "name", allow),
+        None => sparse(full, &fields(&T::default()), |key| T::REQUIRED.contains(&key), allow),
+    };
+    sparse.into_iter().map(|(key, value)| (key.clone(), T::write_field(&key, value))).collect()
 }
 
-pub(crate) fn fields<T: Node>(node: &T) -> Map<String, Value> {
-    let mut out = Map::new();
-    node.write_fields(&mut out);
-    out
+/// Each of `elements`, in its full form, written sparsely against the schema defaults.
+pub(crate) fn sparse_elements<T: Node>(elements: Value) -> Value {
+    let reference = fields(&T::default());
+    let Value::Array(elements) = elements else { return elements };
+    Value::Array(
+        (elements.into_iter())
+            .map(|element| match element {
+                Value::Object(full) => {
+                    Value::Object(sparse(full, &reference, |key| T::REQUIRED.contains(&key), &allow_all))
+                }
+                other => other,
+            })
+            .collect(),
+    )
 }
 
-pub(crate) fn default_fields<T: Node>() -> Map<String, Value> {
-    let mut out = Map::new();
-    T::write_default_fields(&mut out);
-    out
+/// One field's value validated as a load validates it, in its file form; `None` for no such field.
+pub(crate) fn decode_field<T: Node>(key: &str, value: &Value, path: &str) -> Option<Result<Value>> {
+    if !is_known::<T>(key) {
+        return None;
+    }
+    Some(T::load_field(key, value, path).and_then(|value| {
+        let mut probe = exact(&T::default());
+        probe.insert(key.to_owned(), value);
+        match serde_json::from_value::<T>(Value::Object(probe)) {
+            Ok(node) => Ok(fields(&node).remove(key).unwrap_or(Value::Null)),
+            Err(_) => Err(invalid(field_path(path, key))),
+        }
+    }))
 }
 
-pub(crate) fn vec_value<T: Node>(nodes: &[T]) -> Value {
-    Value::Array(nodes.iter().map(|node| Value::Object(fields(node))).collect())
+/// One field's value in the form a request writes: a real keeps its fraction; `None` for no such
+/// field or a value of the wrong type.
+pub(crate) fn exact_field<T: Node>(key: &str, value: &Value) -> Option<Value> {
+    if !is_known::<T>(key) {
+        return None;
+    }
+    let mut probe = exact(&T::default());
+    probe.insert(key.to_owned(), T::load_field(key, value, "").ok()?);
+    let node = serde_json::from_value::<T>(Value::Object(probe)).ok()?;
+    exact(&node).remove(key)
 }
 
-pub(crate) trait Item: Node + Clone {
+pub(crate) trait Item: Node {
     fn name(&self) -> &str;
 
     fn set_name(&mut self, name: String);
@@ -170,287 +278,3 @@ shipped!(
 pub(crate) fn sort_by_name<T: Item>(items: &mut [T]) {
     items.sort_by_cached_key(|item| item.name().to_lowercase());
 }
-
-/// Fields: `scalar` (no default = required), `optstr` (blank = `None`), `flatten`, and `vec`.
-macro_rules! node {
-    (
-        $(#[$attr:meta])*
-        pub struct $name:ident {
-            $(
-                $(#[$field_attr:meta])*
-                $kind:ident $field:ident : $type:ty $(= $default:expr)? $(=> $valid:expr)?;
-            )*
-        }
-    ) => {
-        $(#[$attr])*
-        #[derive(Debug, Clone, PartialEq)]
-        pub struct $name {
-            $($(#[$field_attr])* pub $field: $type,)*
-        }
-
-        impl $crate::config::node::Node for $name {
-            fn is_known(key: &str) -> bool {
-                false $(|| $crate::config::node::node!(@known $kind $field $type, key))*
-            }
-
-            fn load_fields(
-                object: &serde_json::Map<String, serde_json::Value>,
-                base: Option<&Self>,
-                path: &str,
-            ) -> $crate::config::Result<Self> {
-                $(
-                    let $field: $type = $crate::config::node::node!(
-                        @load $kind $field $type, [$($default)?], [$($valid)?], object, base, path
-                    );
-                )*
-                Ok(Self { $($field,)* })
-            }
-
-            fn save_fields(
-                &self,
-                base: Option<&Self>,
-                out: &mut serde_json::Map<String, serde_json::Value>,
-                allow: $crate::config::node::Allow<'_>,
-            ) {
-                $(
-                    $crate::config::node::node!(
-                        @save $kind $field $type, [$($default)?], self, base, out, allow
-                    );
-                )*
-            }
-
-            fn write_fields(&self, out: &mut serde_json::Map<String, serde_json::Value>) {
-                $($crate::config::node::node!(@fields $kind $field $type, self, out);)*
-            }
-
-            fn write_default_fields(out: &mut serde_json::Map<String, serde_json::Value>) {
-                $($crate::config::node::node!(@defaults $kind $field $type, [$($default)?], out);)*
-            }
-
-            fn decode_field(
-                key: &str,
-                value: &serde_json::Value,
-                path: &str,
-            ) -> Option<$crate::config::Result<serde_json::Value>> {
-                $(
-                    $crate::config::node::node!(
-                        @decode $kind $field $type, [$($valid)?], key, value, path
-                    );
-                )*
-                None
-            }
-
-            fn exact_field(key: &str, value: &serde_json::Value) -> Option<serde_json::Value> {
-                $($crate::config::node::node!(@exact $kind $field $type, key, value);)*
-                None
-            }
-        }
-    };
-
-    (@exact flatten $field:ident $type:ty, $key:ident, $value:ident) => {
-        if <$type as $crate::config::node::Node>::is_known($key) {
-            return <$type as $crate::config::node::Node>::exact_field($key, $value);
-        }
-    };
-    (@exact vec $field:ident $type:ty, $key:ident, $value:ident) => {};
-    (@exact $kind:ident $field:ident $type:ty, $key:ident, $value:ident) => {
-        if $key == stringify!($field) {
-            return <$type as $crate::config::value::Scalar>::decode($value)
-                .map(|value| $crate::config::value::Scalar::encode_exact(&value));
-        }
-    };
-
-    (@fields flatten $field:ident $type:ty, $self:ident, $out:ident) => {
-        $crate::config::node::Node::write_fields(&$self.$field, $out)
-    };
-    (@fields vec $field:ident $type:ty, $self:ident, $out:ident) => {
-        $out.insert(
-            stringify!($field).to_owned(),
-            $crate::config::node::vec_value(&$self.$field),
-        )
-    };
-    (@fields $kind:ident $field:ident $type:ty, $self:ident, $out:ident) => {
-        $out.insert(
-            stringify!($field).to_owned(),
-            $crate::config::value::Scalar::encode(&$self.$field),
-        )
-    };
-
-    (@defaults flatten $field:ident $type:ty, [], $out:ident) => {
-        <$type as $crate::config::node::Node>::write_default_fields($out)
-    };
-    (@defaults vec $field:ident $type:ty, [$default:expr], $out:ident) => {
-        let default: $type = $default;
-        $out.insert(
-            stringify!($field).to_owned(),
-            $crate::config::node::vec_value(&default),
-        )
-    };
-    (@defaults $kind:ident $field:ident $type:ty, [$default:expr], $out:ident) => {
-        let default: $type = $default;
-        $out.insert(
-            stringify!($field).to_owned(),
-            $crate::config::value::Scalar::encode(&default),
-        )
-    };
-    (@defaults $kind:ident $field:ident $type:ty, [], $out:ident) => {
-        $out.insert(stringify!($field).to_owned(), serde_json::Value::Null)
-    };
-
-    (@decode flatten $field:ident $type:ty, [], $key:ident, $value:ident, $path:ident) => {
-        if <$type as $crate::config::node::Node>::is_known($key) {
-            return <$type as $crate::config::node::Node>::decode_field($key, $value, $path);
-        }
-    };
-    (@decode vec $field:ident $type:ty, [], $key:ident, $value:ident, $path:ident) => {
-        if $key == stringify!($field) {
-            let path = $crate::config::node::field_path($path, $key);
-            return Some(
-                $crate::config::node::load_vec($value, &path)
-                    .map(|nodes: $type| $crate::config::node::vec_value(&nodes)),
-            );
-        }
-    };
-    (@decode $kind:ident $field:ident $type:ty, $valid:tt, $key:ident, $value:ident, $path:ident) => {
-        if $key == stringify!($field) {
-            return Some(
-                $crate::config::node::decode::<$type>(
-                    $value, $path, $key, $crate::config::node::node!(@post $kind),
-                    $crate::config::node::node!(@valid $type, $valid),
-                )
-                .map(|value| $crate::config::value::Scalar::encode(&value)),
-            );
-        }
-    };
-
-    (@post optstr) => {
-        $crate::config::value::normalize_optional_string
-    };
-    (@post scalar) => {
-        |value| value
-    };
-
-    (@known flatten $field:ident $type:ty, $key:ident) => {
-        <$type as $crate::config::node::Node>::is_known($key)
-    };
-    (@known $kind:ident $field:ident $type:ty, $key:ident) => {
-        $key == stringify!($field)
-    };
-
-    (@valid $type:ty, []) => {
-        |_: &$type| true
-    };
-    (@valid $type:ty, [$valid:expr]) => {
-        |value: &$type| $valid(value)
-    };
-
-    (@load flatten $field:ident $type:ty, [], [], $object:ident, $base:ident, $path:ident) => {
-        <$type as $crate::config::node::Node>::load_fields(
-            $object, $base.map(|base| &base.$field), $path
-        )?
-    };
-    (@load vec $field:ident $type:ty, [$default:expr], [], $object:ident, $base:ident, $path:ident) => {
-        match $object.get(stringify!($field)) {
-            Some(value) => $crate::config::node::load_vec(
-                value, &$crate::config::node::field_path($path, stringify!($field))
-            )?,
-            None => match $base {
-                Some(base) => base.$field.clone(),
-                None => $default,
-            },
-        }
-    };
-
-    (@load $kind:ident $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident) => {
-        match $object.get(stringify!($field)) {
-            Some(value) => $crate::config::node::decode(
-                value, $path, stringify!($field), $crate::config::node::node!(@post $kind),
-                $crate::config::node::node!(@valid $type, $valid)
-            )?,
-            None => match $base {
-                Some(base) => base.$field.clone(),
-                None => $crate::config::node::node!(@missing $field, $default, $path),
-            },
-        }
-    };
-
-    (@missing $field:ident, [$default:expr], $path:ident) => {
-        $default
-    };
-    (@missing $field:ident, [], $path:ident) => {
-        return Err($crate::config::Error::MissingKey {
-            path: $crate::config::node::field_path($path, stringify!($field)),
-        })
-    };
-
-    (@save flatten $field:ident $type:ty, [], $self:ident, $base:ident, $out:ident, $allow:ident) => {
-        $crate::config::node::Node::save_fields(
-            &$self.$field, $base.map(|base| &base.$field), $out, $allow
-        )
-    };
-    (@save vec $field:ident $type:ty, [$default:expr], $self:ident, $base:ident, $out:ident, $allow:ident) => {
-        let key = stringify!($field);
-        let default: $type;
-        let reference = $crate::config::node::node!(@reference $field, $default, $base, default);
-        if $allow(key) && $self.$field != *reference {
-            let elements = $self
-                .$field
-                .iter()
-                .map(|element| {
-                    let object = $crate::config::node::save_node(
-                        element, None, &$crate::config::node::allow_all
-                    );
-                    serde_json::Value::Object(object)
-                })
-                .collect();
-            $out.insert(key.to_owned(), serde_json::Value::Array(elements));
-        }
-    };
-    (@save $kind:ident $field:ident $type:ty, [], $self:ident, $base:ident, $out:ident, $allow:ident) => {
-        let key = stringify!($field);
-        let write = match $base {
-            Some(base) => key == "name" || $self.$field != base.$field,
-            None => true,
-        };
-        if $allow(key) && write {
-            $out.insert(key.to_owned(), $crate::config::value::Scalar::encode(&$self.$field));
-        }
-    };
-    (@save $kind:ident $field:ident $type:ty, [$default:expr], $self:ident, $base:ident, $out:ident, $allow:ident) => {
-        let key = stringify!($field);
-        let default: $type;
-        let reference = $crate::config::node::node!(@reference $field, $default, $base, default);
-        if $allow(key) && $self.$field != *reference {
-            $out.insert(key.to_owned(), $crate::config::value::Scalar::encode(&$self.$field));
-        }
-    };
-
-    (@reference $field:ident, $default:expr, $base:ident, $slot:ident) => {
-        match $base {
-            Some(base) => &base.$field,
-            None => {
-                $slot = $default;
-                &$slot
-            }
-        }
-    };
-}
-
-pub(crate) use node;
-
-macro_rules! node_default {
-    ($($name:ident),* $(,)?) => {
-        $(
-            impl Default for $name {
-                fn default() -> Self {
-                    <$name as $crate::config::node::Node>::load_fields(
-                        &serde_json::Map::new(), None, "config"
-                    )
-                    .expect("every field has a default")
-                }
-            }
-        )*
-    };
-}
-
-pub(crate) use node_default;

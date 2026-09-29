@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use super::node::{Node, check_keys, fields};
+use super::node::{check_keys, exact_field, fields, is_known, load_fields};
 use super::schema::*;
 use super::{Config, ProviderKey, Result};
 use crate::json::plain;
@@ -80,10 +80,10 @@ impl Config {
     /// An unknown key or invalid value is refused with its path, e.g. `config.ui.color_scheme`.
     pub fn update_ui(&mut self, values: &Map<String, Value>) -> Result<()> {
         const PATH: &str = "config.ui";
-        check_keys(values, PATH, Ui::is_known)?;
+        check_keys(values, PATH, is_known::<Ui>)?;
         let mut object = fields(&self.ui);
         object.extend(values.clone());
-        self.ui = Ui::load_fields(&object, None, PATH)?;
+        self.ui = load_fields::<Ui>(&object, None, PATH)?;
         Ok(())
     }
 
@@ -131,8 +131,8 @@ impl ProviderCategory {
 /// A real keeps its fractional part, so a whole temperature is `1.0`; other types pass as is.
 pub fn request_sampler_value(protocol: Protocol, key: &str, value: &Value) -> Value {
     let exact = match protocol {
-        Protocol::TextCompletions => TextCompletionsSamplers::exact_field(key, value),
-        Protocol::ChatCompletions => ChatCompletionsSamplers::exact_field(key, value),
+        Protocol::TextCompletions => exact_field::<TextCompletionsSamplers>(key, value),
+        Protocol::ChatCompletions => exact_field::<ChatCompletionsSamplers>(key, value),
     };
     exact.unwrap_or_else(|| value.clone())
 }

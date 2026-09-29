@@ -1,195 +1,86 @@
+//! The file form of values, and the field validators applied as fields decode.
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error as _};
 use serde_json::Value;
 
 use crate::text::is_blank;
 
-/// Compared by value for the sparse write rule.
-pub(crate) trait Scalar: Clone + PartialEq {
-    fn decode(value: &Value) -> Option<Self>;
-    fn encode(&self) -> Value;
-
-    /// The JSON form a request writes: a real keeps its fractional part.
-    fn encode_exact(&self) -> Value {
-        self.encode()
+/// Integral reals are written without a fractional part; the entries of a
+/// text-completions `logit_bias`, which the schema holds as plain JSON, are written as they came.
+pub(crate) fn normalize(value: Value) -> Value {
+    const EXACT: f64 = 9_007_199_254_740_992.0;
+    match value {
+        Value::Number(number) => match number.as_f64() {
+            Some(real) if number.is_f64() && real.fract() == 0.0 && real.abs() < EXACT => Value::from(real as i64),
+            _ => Value::Number(number),
+        },
+        Value::Array(elements) => Value::Array(elements.into_iter().map(normalize).collect()),
+        Value::Object(object) => Value::Object(
+            (object.into_iter())
+                .map(|(key, value)| match value {
+                    Value::Array(_) if key == "logit_bias" => (key, value),
+                    value => (key, normalize(value)),
+                })
+                .collect(),
+        ),
+        other => other,
     }
 }
 
-impl Scalar for bool {
-    fn decode(value: &Value) -> Option<Self> {
-        value.as_bool()
-    }
-
-    fn encode(&self) -> Value {
-        Value::Bool(*self)
-    }
+/// A value of type `T`, else none.
+pub(crate) fn decode<T: DeserializeOwned>(value: &Value) -> Option<T> {
+    serde_json::from_value(value.clone()).ok()
 }
 
-impl Scalar for i64 {
-    fn decode(value: &Value) -> Option<Self> {
-        value.as_i64()
-    }
-
-    fn encode(&self) -> Value {
-        Value::from(*self)
-    }
+pub(crate) fn encode<T: Serialize>(value: &T) -> Value {
+    serde_json::to_value(value).expect("a config value serializes")
 }
-
-impl Scalar for f64 {
-    /// Any JSON number decodes, so an integer loads into a real-valued field.
-    fn decode(value: &Value) -> Option<Self> {
-        value.as_f64()
-    }
-
-    fn encode(&self) -> Value {
-        const EXACT: f64 = 9_007_199_254_740_992.0;
-        if self.fract() == 0.0 && self.abs() < EXACT { Value::from(*self as i64) } else { Value::from(*self) }
-    }
-
-    fn encode_exact(&self) -> Value {
-        Value::from(*self)
-    }
-}
-
-impl Scalar for String {
-    fn decode(value: &Value) -> Option<Self> {
-        value.as_str().map(str::to_owned)
-    }
-
-    fn encode(&self) -> Value {
-        Value::String(self.clone())
-    }
-}
-
-impl Scalar for Value {
-    fn decode(value: &Value) -> Option<Self> {
-        Some(value.clone())
-    }
-
-    fn encode(&self) -> Value {
-        self.clone()
-    }
-}
-
-impl<T: Scalar> Scalar for Option<T> {
-    fn decode(value: &Value) -> Option<Self> {
-        match value {
-            Value::Null => Some(None),
-            other => T::decode(other).map(Some),
-        }
-    }
-
-    fn encode(&self) -> Value {
-        self.as_ref().map_or(Value::Null, T::encode)
-    }
-
-    fn encode_exact(&self) -> Value {
-        self.as_ref().map_or(Value::Null, T::encode_exact)
-    }
-}
-
-impl<T: Scalar> Scalar for Vec<T> {
-    fn decode(value: &Value) -> Option<Self> {
-        value.as_array()?.iter().map(T::decode).collect()
-    }
-
-    fn encode(&self) -> Value {
-        Value::Array(self.iter().map(T::encode).collect())
-    }
-
-    fn encode_exact(&self) -> Value {
-        Value::Array(self.iter().map(T::encode_exact).collect())
-    }
-}
-
-impl<T: Scalar> Scalar for BTreeMap<String, T> {
-    fn decode(value: &Value) -> Option<Self> {
-        value.as_object()?.iter().map(|(key, value)| T::decode(value).map(|value| (key.clone(), value))).collect()
-    }
-
-    fn encode(&self) -> Value {
-        Value::Object(self.iter().map(|(key, value)| (key.clone(), value.encode())).collect())
-    }
-
-    fn encode_exact(&self) -> Value {
-        Value::Object(self.iter().map(|(key, value)| (key.clone(), value.encode_exact())).collect())
-    }
-}
-
-/// Implements [`Scalar`] through serde for closed enums whose JSON form is a snake_case string.
-macro_rules! serde_scalar {
-    ($($type:ty),* $(,)?) => {
-        $(
-            impl $crate::config::value::Scalar for $type {
-                fn decode(value: &serde_json::Value) -> Option<Self> {
-                    serde_json::from_value(value.clone()).ok()
-                }
-
-                fn encode(&self) -> serde_json::Value {
-                    serde_json::to_value(self).expect("enum serializes to a string")
-                }
-            }
-        )*
-    };
-}
-
-pub(crate) use serde_scalar;
 
 /// A blank string means no value.
 pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String> {
     value.filter(|text| !is_blank(text))
 }
 
-pub(crate) fn version_valid(value: &i64) -> bool {
-    *value == super::VERSION
+/// The `deserialize_with` of a string field a blank string leaves unset.
+pub(crate) fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(deserializer).map(normalize_optional_string)
 }
 
-pub(crate) fn positive_integer(value: &i64) -> bool {
-    *value > 0
+fn checked<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+    valid: impl Fn(&T) -> bool,
+) -> Result<T, D::Error> {
+    let value = T::deserialize(deserializer)?;
+    if valid(&value) { Ok(value) } else { Err(D::Error::custom("outside the field's range")) }
 }
 
-pub(crate) fn positive_integer_or_null(value: &Option<i64>) -> bool {
-    value.is_none_or(|value| value > 0)
+/// Each validator is the `deserialize_with` of the fields it guards.
+macro_rules! validators {
+    ($($name:ident: $type:ty => |$value:ident| $valid:expr;)*) => {
+        $(
+            pub(crate) fn $name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<$type, D::Error> {
+                checked(deserializer, |$value: &$type| $valid)
+            }
+        )*
+    };
 }
 
-pub(crate) fn non_negative_integer(value: &i64) -> bool {
-    *value >= 0
-}
-
-pub(crate) fn port_or_null(value: &Option<i64>) -> bool {
-    value.is_none_or(|value| (1..=65535).contains(&value))
-}
-
-/// Seeds and `top_k` both accept `-1` as "unset".
-pub(crate) fn at_least_minus_one(value: &i64) -> bool {
-    *value >= -1
-}
-
-pub(crate) fn mirostat_mode(value: &i64) -> bool {
-    (0..=2).contains(value)
-}
-
-pub(crate) fn unit_interval(value: &f64) -> bool {
-    (0.0..=1.0).contains(value)
-}
-
-pub(crate) fn positive_real(value: &f64) -> bool {
-    *value > 0.0
-}
-
-pub(crate) fn non_negative_real(value: &f64) -> bool {
-    *value >= 0.0
-}
-
-pub(crate) fn temperature(value: &f64) -> bool {
-    (0.0..=2.0).contains(value)
-}
-
-pub(crate) fn openai_penalty(value: &f64) -> bool {
-    (-2.0..=2.0).contains(value)
-}
-
-pub(crate) fn logit_bias(value: &Option<BTreeMap<String, f64>>) -> bool {
-    value.as_ref().is_none_or(|biases| biases.values().all(|bias| (-100.0..=100.0).contains(bias)))
+validators! {
+    positive_integer: i64 => |value| *value > 0;
+    positive_integer_or_null: Option<i64> => |value| value.is_none_or(|value| value > 0);
+    non_negative_integer: i64 => |value| *value >= 0;
+    port_or_null: Option<i64> => |value| value.is_none_or(|value| (1..=65535).contains(&value));
+    at_least_minus_one: i64 => |value| *value >= -1;
+    mirostat_mode: i64 => |value| (0..=2).contains(value);
+    unit_interval: f64 => |value| (0.0..=1.0).contains(value);
+    positive_real: f64 => |value| *value > 0.0;
+    non_negative_real: f64 => |value| *value >= 0.0;
+    temperature: f64 => |value| (0.0..=2.0).contains(value);
+    openai_penalty: f64 => |value| (-2.0..=2.0).contains(value);
+    logit_bias: Option<BTreeMap<String, f64>> => |value| {
+        value.as_ref().is_none_or(|biases| biases.values().all(|bias| (-100.0..=100.0).contains(bias)))
+    };
 }

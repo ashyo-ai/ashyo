@@ -3,9 +3,11 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::ProviderKey;
-use super::node::{Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, load_node, sort_by_name};
+use super::node::{
+    Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, invalid, load_node, sort_by_name,
+};
 use super::schema::*;
-use super::value::{normalize_optional_string, version_valid};
+use super::value::normalize_optional_string;
 use super::{Config, Error, Result, VERSION, builtin, defaults};
 use crate::files::read_optional;
 
@@ -26,7 +28,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
 
 const SAMPLER_PRESET_KEYS: &[&str] = &["text_completions", "chat_completions"];
 
-fn singleton<T: Node + Default>(root: &Map<String, Value>, key: &str) -> Result<T> {
+fn singleton<T: Node>(root: &Map<String, Value>, key: &str) -> Result<T> {
     match root.get(key) {
         Some(value) => load_node(value, None, &format!("config.{key}")),
         None => Ok(T::default()),
@@ -95,7 +97,7 @@ fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()
             return Err(Error::MissingKey { path: field_path(path, key) });
         }
     }
-    let key: ProviderKey = decode(&object["provider"], path, "provider", |key| key, |_| true)?;
+    let key: ProviderKey = decode(&object["provider"], path, "provider")?;
     let provider = builtin::provider(key);
     check_keys(object, path, |key| key == API_KEY || ConnectionPreset::persists(key, &provider))
 }
@@ -115,9 +117,9 @@ fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset
             let Some(key) = object.remove(API_KEY) else {
                 continue;
             };
-            let key: Option<String> = decode(&key, &path, API_KEY, normalize_optional_string, |_| true)?;
-            let name: String = decode(&object["name"], &path, "name", |name| name, |_| true)?;
-            let provider = decode(&object["provider"], &path, "provider", |key| key, |_| true)?;
+            let key = normalize_optional_string(decode(&key, &path, API_KEY)?);
+            let name: String = decode(&object["name"], &path, "name")?;
+            let provider = decode(&object["provider"], &path, "provider")?;
             if let Some(key) = key {
                 held.push(HeldKey { holder: name, provider, key });
             }
@@ -182,7 +184,10 @@ impl Config {
         let root = as_object(value, "config")?;
         check_keys(root, "config", |key| TOP_LEVEL_KEYS.contains(&key))?;
         let version = match root.get("version") {
-            Some(value) => decode(value, "config", "version", |version| version, version_valid)?,
+            Some(value) => match decode(value, "config", "version")? {
+                VERSION => VERSION,
+                _ => return Err(invalid(field_path("config", "version"))),
+            },
             None => VERSION,
         };
         let ui: Ui = singleton(root, "ui")?;

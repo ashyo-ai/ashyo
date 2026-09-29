@@ -8,7 +8,7 @@ use super::field::{Control, LabeledOption, NamedOption, Valued, display, valued}
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
 use crate::config::node::load_vec;
-use crate::config::value::Scalar;
+use crate::config::value as v;
 use crate::config::{Config, ContextRow, ContextSection, Kind, Protocol, Provider, ProviderKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -258,10 +258,10 @@ pub(crate) fn library_item(
     let item_name = fields.get("name").and_then(Value::as_str).map(str::to_owned);
     match kind {
         Kind::Connection => {
-            let own = Option::<ProviderKey>::decode(&fields["provider"]).flatten();
+            let own = v::decode::<Option<ProviderKey>>(&fields["provider"]).flatten();
             let key = provider.unwrap_or(own);
             let provider = key.map(|key| config.provider(key));
-            let preset_protocol = Option::<Protocol>::decode(&fields["protocol"]).flatten();
+            let preset_protocol = v::decode::<Option<Protocol>>(&fields["protocol"]).flatten();
             let protocol = provider.and_then(|provider| provider.protocol(protocol.or(preset_protocol)));
             let mut fields = fields;
             if key != own {

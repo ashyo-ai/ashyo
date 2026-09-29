@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde_json::{Map, Value};
 
-use super::node::{Item, Node, default_fields, fields, sort_by_name};
+use super::node::{self, Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
@@ -157,13 +157,14 @@ fn decode_field<T: Node>(_: &[T], key: &str, value: &Value, path: &str) -> Resul
     if key == "name" {
         return Err(Error::NotOverridable { key: key.to_owned() });
     }
-    T::decode_field(key, value, path).unwrap_or_else(|| Err(Error::UnknownKey { path: format!("{path}.{key}") }))
+    node::decode_field::<T>(key, value, path)
+        .unwrap_or_else(|| Err(Error::UnknownKey { path: format!("{path}.{key}") }))
 }
 
 fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
     if key == "name" {
         Err(Error::NotOverridable { key: key.to_owned() })
-    } else if T::is_known(key) {
+    } else if node::is_known::<T>(key) {
         Ok(())
     } else {
         Err(Error::UnknownKey { path: format!("{path}.{key}") })
@@ -200,7 +201,7 @@ fn create<T: Item>(
     let name = validate_name(items, name, None)?;
     fields.insert("name".to_owned(), Value::String(name.clone()));
     fields.extend(values);
-    let item = T::load_fields(&fields, None, &path)?;
+    let item = node::load_fields::<T>(&fields, None, &path)?;
     items.push(item);
     sort_by_name(items);
     Ok(name)
@@ -223,7 +224,7 @@ fn update<T: Item>(items: &mut [T], kind: Kind, name: &str, values: &Map<String,
     let values = decode_values(items, values, &path)?;
     let mut fields = fields(&items[index]);
     fields.extend(values);
-    items[index] = T::load_fields(&fields, None, &path)?;
+    items[index] = node::load_fields::<T>(&fields, None, &path)?;
     Ok(())
 }
 

@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, Turn};
 use crate::config::node::Item;
-use crate::config::value::Scalar;
+use crate::config::value as v;
 use crate::config::{
     self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol, Provider,
     ProviderEndpoint, ProviderKey, StopSequence,
@@ -300,14 +300,14 @@ impl State {
 
     /// The connection's provider: its override, else the selected preset's.
     pub fn provider(&self, config: &Config) -> Option<ProviderKey> {
-        Option::<ProviderKey>::decode(&self.provider_value(config)).flatten()
+        v::decode::<Option<ProviderKey>>(&self.provider_value(config)).flatten()
     }
 
     /// The protocol it names if the provider speaks it, else the provider's first.
     pub fn protocol(&self, config: &Config) -> Option<Protocol> {
         let provider = config.provider(self.provider(config)?);
         let value = self.value(config, Kind::Connection, "protocol").ok()?;
-        provider.protocol(Option::<Protocol>::decode(&value).flatten())
+        provider.protocol(v::decode::<Option<Protocol>>(&value).flatten())
     }
 
     /// The selected item's `key`, or its default; a null connection field takes the provider's.
@@ -378,12 +378,12 @@ impl State {
 
     /// Override the protocol with one the provider speaks; a provider naming no provider errs.
     pub(super) fn refresh_connection(&mut self, config: &Config) -> Result<()> {
-        let provider = Option::<ProviderKey>::decode(&self.provider_value(config))
+        let provider = v::decode::<Option<ProviderKey>>(&self.provider_value(config))
             .ok_or_else(|| Error::InvalidValue { path: format!("{}.provider", overrides_path(Kind::Connection)) })?;
         if provider.is_some()
             && let Some(protocol) = self.protocol(config)
         {
-            self.set_value(config, Kind::Connection, "protocol", &protocol.encode())?;
+            self.set_value(config, Kind::Connection, "protocol", &v::encode(&protocol))?;
         }
         Ok(())
     }
@@ -410,13 +410,13 @@ impl State {
             match provider {
                 None => self.connection.preset = None,
                 Some(provider) => {
-                    self.set_value(config, kind, "provider", &provider.encode())?;
+                    self.set_value(config, kind, "provider", &v::encode(&provider))?;
                     self.refresh_connection(config)?;
                 }
             }
         }
         if let Some(protocol) = patch.connection_protocol {
-            self.set_value(config, kind, "protocol", &protocol.encode())?;
+            self.set_value(config, kind, "protocol", &v::encode(&protocol))?;
             self.refresh_connection(config)?;
         }
         if !patch.connection_resets.is_empty() {
