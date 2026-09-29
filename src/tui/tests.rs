@@ -282,6 +282,19 @@ fn cells(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
     (from..to).map(|x| buffer[(x, y)].symbol()).collect()
 }
 
+/// The first row of `buffer` holding `text`.
+fn row_of(buffer: &Buffer, text: &str) -> u16 {
+    (0..buffer.area.height)
+        .find(|&y| row(buffer, y).contains(text))
+        .unwrap_or_else(|| panic!("no row holds {text:?}"))
+}
+
+/// The column where `text` starts in `line`, a row as drawn, one cell a character.
+fn column_of(line: &str, text: &str) -> u16 {
+    let at = (line.find(text)).unwrap_or_else(|| panic!("no {text:?} in {line:?}"));
+    line[..at].chars().count() as u16
+}
+
 /// Row `y` of `buffer` less its last column, where a bar is drawn, trailing blanks trimmed.
 fn text_row(buffer: &Buffer, y: u16) -> String {
     cells(buffer, y, 0, buffer.area.width - 1)
@@ -1076,9 +1089,7 @@ fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
     add_user_turn(&app, &id, said);
     app.perform(Action::OpenChat(id));
     let buffer = draw(&mut app, 40, 20);
-    let first = (0..20)
-        .find(|&y| row(&buffer, y).contains("The quick"))
-        .unwrap();
+    let first = row_of(&buffer, "The quick");
     assert_eq!(
         row(&buffer, first),
         "    The quick brown fox jumps over the"
@@ -1533,15 +1544,9 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
     );
     assert!(line.ends_with("  3.1k / 8.2k (37%)"), "{line:?}");
     assert_eq!(line.chars().count(), 80);
-    let bar_start = line
-        .find('█')
-        .map(|at| line[..at].chars().count() as u16)
-        .unwrap();
+    let bar_start = column_of(&line, "█");
     assert_eq!(fg_at(&buffer, bar_start, 23), P.success);
-    let rail = line
-        .find('░')
-        .map(|at| line[..at].chars().count() as u16)
-        .unwrap();
+    let rail = column_of(&line, "░");
     assert_eq!(buffer[(rail, 23)].bg, P.selected_bg);
     let cells = line.chars().filter(|c| "█▏▎▍▌▋▊▉░".contains(*c)).count();
     assert_eq!(cells, 24, "the bar takes at most 24 cells");
@@ -1563,10 +1568,7 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
     });
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 23);
-    let bar_start = line
-        .find('█')
-        .map(|at| line[..at].chars().count() as u16)
-        .unwrap();
+    let bar_start = column_of(&line, "█");
     assert_eq!(fg_at(&buffer, bar_start, 23), P.error);
 
     let (mut app, _events) = start("status-temporary");
@@ -1646,10 +1648,7 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
         status.ends_with("Choose a connection provider first."),
         "{status:?}"
     );
-    let x = status
-        .find("Choose")
-        .map(|at| status[..at].chars().count() as u16)
-        .unwrap();
+    let x = column_of(&status, "Choose");
     assert_eq!(fg_at(&buffer_after, x, 23), P.error);
     assert_eq!(row(&buffer, 23), "User / Assistant");
     press(&mut app, &[KeyCode::Esc]);
@@ -2521,9 +2520,7 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     assert_shows(&mut app, "1 selected.");
     assert_shows(&mut app, "enter: Delete 1 message ");
     let buffer = draw(&mut app, 80, 24);
-    let y = (0..app.layout.transcript)
-        .find(|&y| row(&buffer, y).contains("✔ #5"))
-        .unwrap();
+    let y = row_of(&buffer, "✔ #5");
     assert_eq!(fg_at(&buffer, 2, y), P.success);
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
@@ -6784,7 +6781,7 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_it_was_said() {
                 - An item.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\nThe end.";
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);
-    let at = |text: &str| (0..30).find(|&y| row(&buffer, y).contains(text)).unwrap();
+    let at = |text: &str| row_of(&buffer, text);
     assert_eq!(
         row(&buffer, at("Bold")),
         "    Bold start of a line that wraps"
@@ -6847,7 +6844,7 @@ fn crlf_text_with_non_ascii_renders_and_copies_the_span_it_was_said_in() {
         ]
     );
     let buffer = draw(&mut app, 40, 30);
-    let at = |text: &str| (0..30).find(|&y| row(&buffer, y).contains(text)).unwrap();
+    let at = |text: &str| row_of(&buffer, text);
     let from = |text: &str| said.find(text).unwrap();
     assert_eq!(
         drag_select(&mut app, (2, at("Café")), (39, at("Énd"))),
@@ -7106,9 +7103,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
         "the rate the completion and reasoning tokens over the summed seconds"
     );
     let buffer = draw(&mut app, 80, 24);
-    let y = (0..24)
-        .find(|&y| row(&buffer, y).contains("Generation queued"))
-        .unwrap();
+    let y = row_of(&buffer, "Generation queued");
     assert_eq!(fg_at(&buffer, 4, y), P.dim, "dimmed");
     // No reply time, no reasoning, no generation tokens: `unknown`, `0s`, and no rate; a
     // duration on a tie rounded up, as `toFixed` rounds it.
@@ -7322,9 +7317,7 @@ fn each_scheme_paints_its_base_its_text_and_its_selection_band() {
         app.ui.color_scheme = scheme;
         app.selection = Default::default();
         let buffer = draw(&mut app, 40, 20);
-        let y = (0..20)
-            .find(|&y| row(&buffer, y).contains("The quick"))
-            .unwrap();
+        let y = row_of(&buffer, "The quick");
         assert!(
             buffer.content.iter().all(|cell| cell.bg == base
                 || cell.bg == palette(scheme).selected_bg
@@ -7471,9 +7464,7 @@ fn a_highlighted_code_block_keeps_its_theme_s_colors_under_a_light_scheme() {
     assert_eq!(light, dark, "the same colors under either scheme");
     let theme = Color::Rgb(0x2b, 0x30, 0x3b);
     assert!(light.iter().all(|(_, style)| style.bg == Some(theme)));
-    let y = (0..24)
-        .find(|&y| row(&buffer, y).contains("fn main"))
-        .unwrap();
+    let y = row_of(&buffer, "fn main");
     let x = (0..80).find(|&x| buffer[(x, y)].symbol() == "f").unwrap();
     assert_eq!(buffer[(x, y)].bg, theme);
     assert_ne!(buffer[(x, y)].fg, palette(ColorScheme::Mist).text);
