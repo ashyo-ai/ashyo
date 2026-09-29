@@ -6,6 +6,7 @@ use serde_json::{Map, Value};
 
 use super::node::{Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Protocol, Result, builtin};
+use crate::text::trim_whitespace;
 
 /// A kind of config item a chat selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -192,7 +193,7 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
 /// `name` with surrounding whitespace trimmed, which must leave it non-empty and used by no item
 /// other than the one at `allowed`.
 fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Result<String> {
-    let name = name.trim_matches([' ', '\t', '\n', '\r', '\x0c']);
+    let name = trim_whitespace(name);
     if name.is_empty() {
         return Err(Error::NameRequired);
     }

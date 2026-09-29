@@ -4,7 +4,7 @@ mod inputs;
 mod messages;
 mod text;
 
-pub(crate) use format::trim_whitespace;
+pub(crate) use crate::text::trim_whitespace;
 pub use format::{apply_context_formatting, expand_participant_names};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;

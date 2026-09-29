@@ -1,20 +1,13 @@
 //! The context template's content formatting and the persona and character name tokens.
 
 use crate::config::ContextTemplate;
-
-/// The characters whitespace trimming removes.
-const WHITESPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
+use crate::text::trim_whitespace;
 
 /// The characters that end a sentence.
 const SENTENCE_ENDS: [char; 4] = ['.', '!', '?', '…'];
 
 /// The characters that may close a sentence after its end.
 const SENTENCE_CLOSERS: [char; 8] = ['"', '\'', '’', '”', '*', ')', ']', '»'];
-
-/// `text` without spaces, tabs, line feeds, carriage returns, or form feeds at either end.
-pub(crate) fn trim_whitespace(text: &str) -> &str {
-    text.trim_matches(WHITESPACE)
-}
 
 /// `text` without the line feeds after the second of each run, whitespace trimmed.
 fn normalize_whitespace(text: &str) -> String {

@@ -2,6 +2,7 @@
 use serde_json::{Map, Value};
 
 use super::{Config, Error, Kind, Result};
+use crate::text::trim_whitespace;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
@@ -10,13 +11,6 @@ const PNG_CARD_KEYWORDS: [&str; 2] = ["ccv3", "chara"];
 
 /// The marker that opens each block of example messages, matched ignoring ASCII case.
 const EXAMPLE_MARKER: &str = "<START>";
-
-/// The characters whitespace trimming removes.
-const WHITESPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
-
-fn trim_whitespace(text: &str) -> &str {
-    text.trim_matches(WHITESPACE)
-}
 
 fn is_png(body: &[u8]) -> bool {
     body.len() > PNG_SIGNATURE.len() && body.starts_with(&PNG_SIGNATURE)

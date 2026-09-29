@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::chat::Result;
 use crate::json::plain;
+use crate::text::is_blank;
 
 /// How a frontend edits a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -141,13 +142,6 @@ pub(super) fn grouped<F: Valued, V>(
 
 pub(super) fn is_false(value: &bool) -> bool {
     !value
-}
-
-/// Whether `text` is empty once spaces, tabs, line feeds, carriage returns, and form feeds are
-/// trimmed from both ends.
-pub(super) fn is_blank(text: &str) -> bool {
-    text.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
-        .is_empty()
 }
 
 /// Whether `value` is a string holding more than whitespace.

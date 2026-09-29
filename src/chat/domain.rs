@@ -23,7 +23,8 @@ use super::{
 };
 use crate::config::{Config, Protocol, builtin};
 use crate::context::{ItemIndex, Snapshot};
-use crate::prompt::{apply_context_formatting, trim_whitespace};
+use crate::prompt::apply_context_formatting;
+use crate::text::{WHITESPACE, trim_whitespace};
 use crate::transport::Request;
 
 /// An open chat.
@@ -85,7 +86,7 @@ pub(super) fn valid_label(label: &str) -> bool {
 /// `text` with every run of spaces, tabs, line feeds, carriage returns, and form feeds collapsed
 /// to one space, and none at either end.
 pub(crate) fn collapse_extra_whitespace(text: &str) -> String {
-    text.split([' ', '\t', '\n', '\r', '\x0c'])
+    text.split(WHITESPACE)
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")

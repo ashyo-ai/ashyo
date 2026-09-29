@@ -11,6 +11,7 @@ pub mod prompt;
 pub mod provider;
 pub mod report;
 pub mod runtime;
+mod text;
 pub mod tokenizer;
 pub mod transport;
 pub mod view;

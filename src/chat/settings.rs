@@ -10,6 +10,7 @@ use crate::config::{
     Protocol, Provider, ProviderEndpoint, ProviderKey, StopSequence,
 };
 use crate::prompt::{apply_context_formatting, expand_participant_names};
+use crate::text::is_blank;
 use crate::view;
 
 /// A field of a chat's selected item.
@@ -154,13 +155,6 @@ fn current<'a, T: Item>(
         .and_then(find)
         .or_else(|| find(default))
         .ok_or_else(|| crate::config::Error::unknown_item(kind, default).into())
-}
-
-/// Whether `text` is empty once spaces, tabs, line feeds, carriage returns, and form feeds are
-/// trimmed from both ends.
-fn is_blank(text: &str) -> bool {
-    text.trim_matches([' ', '\t', '\n', '\r', '\x0c'])
-        .is_empty()
 }
 
 /// Add `value` to `strings` if it is not blank and not already there.

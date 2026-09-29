@@ -3,6 +3,8 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
+use crate::text::is_blank;
+
 /// A field type stored as one JSON value: decoded on load, encoded on save, compared by value
 /// for the sparse write rule.
 pub(crate) trait Scalar: Clone + PartialEq {
@@ -154,11 +156,7 @@ pub(crate) use serde_scalar;
 
 /// A blank string means no value.
 pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String> {
-    value.filter(|text| {
-        !text
-            .trim_matches([' ', '\t', '\n', '\r', '\x0c'])
-            .is_empty()
-    })
+    value.filter(|text| !is_blank(text))
 }
 
 pub(crate) fn version_valid(value: &i64) -> bool {

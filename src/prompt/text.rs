@@ -4,9 +4,10 @@
 
 use log::trace;
 
-use super::format::{expand_participant_names, trim_whitespace};
+use super::format::expand_participant_names;
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::config::{ContextSection, IncludeNames};
+use crate::text::{WHITESPACE, trim_whitespace};
 
 /// What a row renders: the candidate at `index`, its prefix, and its content, each with the
 /// persona and character tokens expanded.
@@ -322,7 +323,7 @@ impl InstructValues {
         };
         let wrap = self.wrap_sequences_with_newlines;
         let name_separator = match sequence.chars().last() {
-            Some(last) if !wrap && ![' ', '\t', '\n', '\r', '\x0c'].contains(&last) => " ",
+            Some(last) if !wrap && !WHITESPACE.contains(&last) => " ",
             _ => "",
         };
         out.push_str(sequence);
