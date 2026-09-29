@@ -5,9 +5,7 @@ use std::path::Path;
 
 use serde::{Serialize, Serializer};
 
-use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn,
-};
+use super::{Bundle, Error, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn};
 
 /// A file's top-level object: its `kind` discriminator, then its fields.
 #[derive(Serialize)]
@@ -31,19 +29,20 @@ struct AuthoredWire<'a> {
     generated: bool,
 }
 
-impl HumanMessage {
-    fn wire(&self) -> AuthoredWire<'_> {
-        AuthoredWire {
-            id: &self.id,
-            role: self.role,
-            participant: &self.participant,
-            time_created: self.time_created,
-            time_modified: self.time_modified,
-            content: &self.content,
-            content_tokens: self.content_tokens,
-            content_hash: &self.content_hash,
-            generated: false,
-        }
+impl<'a> AuthoredWire<'a> {
+    /// The authored fields of `message`, `generated` exactly for a model message.
+    fn of(message: &'a Message) -> AuthoredWire<'a> {
+        authored!(message, m => AuthoredWire {
+            id: &m.id,
+            role: m.role,
+            participant: &m.participant,
+            time_created: m.time_created,
+            time_modified: m.time_modified,
+            content: &m.content,
+            content_tokens: m.content_tokens,
+            content_hash: &m.content_hash,
+            generated: matches!(message, Message::Model(_)),
+        })
     }
 }
 
@@ -65,19 +64,10 @@ struct ModelWire<'a> {
 }
 
 impl ModelMessage {
-    fn wire(&self) -> ModelWire<'_> {
+    /// The wire form of the message, its authored fields `authored`.
+    fn wire<'a>(&'a self, authored: AuthoredWire<'a>) -> ModelWire<'a> {
         ModelWire {
-            authored: AuthoredWire {
-                id: &self.id,
-                role: self.role,
-                participant: &self.participant,
-                time_created: self.time_created,
-                time_modified: self.time_modified,
-                content: &self.content,
-                content_tokens: self.content_tokens,
-                content_hash: &self.content_hash,
-                generated: true,
-            },
+            authored,
             provider: &self.provider,
             model: &self.model,
             reasoning: &self.reasoning,
@@ -95,8 +85,8 @@ impl ModelMessage {
 impl Serialize for Message {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Message::Human(message) => message.wire().serialize(serializer),
-            Message::Model(message) => message.wire().serialize(serializer),
+            Message::Human(_) => AuthoredWire::of(self).serialize(serializer),
+            Message::Model(message) => message.wire(AuthoredWire::of(self)).serialize(serializer),
         }
     }
 }

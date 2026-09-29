@@ -10,6 +10,18 @@
 //! bundle's `context/` directory is the context store, which [`crate::context::Store`] reads and
 //! writes.
 
+/// `$body` over whichever message `$message` is, bound as `$m`: the fields a human and a model
+/// message share, read or written alike.
+macro_rules! authored {
+    ($message:expr, $m:ident => $body:expr) => {
+        match $message {
+            $crate::chat::Message::Human($m) => $body,
+            $crate::chat::Message::Model($m) => $body,
+        }
+    };
+}
+pub(crate) use authored;
+
 mod container;
 mod domain;
 mod error;

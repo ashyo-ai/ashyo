@@ -96,50 +96,33 @@ impl ModelMessage {
 
 impl Message {
     pub fn id(&self) -> &str {
-        match self {
-            Message::Human(message) => &message.id,
-            Message::Model(message) => &message.id,
-        }
+        authored!(self, message => &message.id)
     }
 
     pub fn role(&self) -> Role {
-        match self {
-            Message::Human(message) => message.role,
-            Message::Model(message) => message.role,
-        }
+        authored!(self, message => message.role)
     }
 
     pub fn participant(&self) -> &str {
-        match self {
-            Message::Human(message) => &message.participant,
-            Message::Model(message) => &message.participant,
-        }
+        authored!(self, message => &message.participant)
     }
 
     pub fn content(&self) -> &str {
-        match self {
-            Message::Human(message) => &message.content,
-            Message::Model(message) => &message.content,
-        }
+        authored!(self, message => &message.content)
     }
 
     /// The cached token count of the content, and the hash of the content it counted.
     pub fn content_tokens(&self) -> (Option<u64>, Option<&str>) {
-        match self {
-            Message::Human(message) => (message.content_tokens, message.content_hash.as_deref()),
-            Message::Model(message) => (message.content_tokens, message.content_hash.as_deref()),
-        }
+        authored!(self, message => (message.content_tokens, message.content_hash.as_deref()))
     }
 
     /// Cache `tokens` as the token count of the content hashing to `hash`, without marking the
     /// message modified.
     pub fn stamp_content_tokens(&mut self, tokens: u64, hash: String) {
-        let (content_tokens, content_hash) = match self {
-            Message::Human(message) => (&mut message.content_tokens, &mut message.content_hash),
-            Message::Model(message) => (&mut message.content_tokens, &mut message.content_hash),
-        };
-        *content_tokens = Some(tokens);
-        *content_hash = Some(hash);
+        authored!(self, message => {
+            message.content_tokens = Some(tokens);
+            message.content_hash = Some(hash);
+        })
     }
 
     /// Seconds spent generating the message: 0 for a human message.
@@ -152,16 +135,10 @@ impl Message {
 
     /// Replace the content and mark the message modified.
     pub fn edit(&mut self, content: String) {
-        match self {
-            Message::Human(message) => {
-                message.content = content;
-                message.mark_modified();
-            }
-            Message::Model(message) => {
-                message.content = content;
-                message.mark_modified();
-            }
-        }
+        authored!(self, message => {
+            message.content = content;
+            message.mark_modified();
+        })
     }
 }
 
@@ -189,11 +166,7 @@ impl Turn {
         let mut turn = self.clone();
         turn.id = Uuid::new_v4().to_string();
         for message in &mut turn.alternates {
-            let id = match message {
-                Message::Human(message) => &mut message.id,
-                Message::Model(message) => &mut message.id,
-            };
-            *id = Uuid::new_v4().to_string();
+            authored!(message, message => message.id = Uuid::new_v4().to_string());
         }
         turn
     }

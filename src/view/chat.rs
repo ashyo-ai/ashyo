@@ -1,7 +1,7 @@
 
 use serde::Serialize;
 
-use crate::chat::{Chat, Message, Role, Timestamp, Turn, collapse_extra_whitespace};
+use crate::chat::{Chat, Message, Role, Timestamp, Turn, authored, collapse_extra_whitespace};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -164,22 +164,13 @@ impl MessageView {
                 })
             }
         };
-        let (id, role, participant, time_created, time_modified) = match message {
-            Message::Human(message) => (
-                &message.id,
-                message.role,
-                &message.participant,
-                message.time_created,
-                message.time_modified,
-            ),
-            Message::Model(message) => (
-                &message.id,
-                message.role,
-                &message.participant,
-                message.time_created,
-                message.time_modified,
-            ),
-        };
+        let (id, role, participant, time_created, time_modified) = authored!(message, message => (
+            &message.id,
+            message.role,
+            &message.participant,
+            message.time_created,
+            message.time_modified,
+        ));
         MessageView {
             id: id.clone(),
             role,
