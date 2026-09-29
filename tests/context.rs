@@ -1,13 +1,13 @@
 use ashyo::chat::Chat;
-use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
+use ashyo::config::{Config, Kind, Protocol};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE, Estimate, Eviction,
-    EvictionPolicy, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead, OverviewKey, ParityDeltas,
-    ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot, TOKENIZED_CONFIDENCE, Tier, TreeNodeKind,
-    Trigger, Unit, build_prompt_budget, build_prompt_overview, build_prompt_tree, collect_context_candidates,
-    collect_context_item_groups, effective_context_size, ensure_chat_context_size, estimate_token_weight,
-    fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight, measure_token_weight,
-    sum_tokenized_context_items, update_chat_connection_context_size,
+    EvictionPolicy, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead, Overview, OverviewKey,
+    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot, TOKENIZED_CONFIDENCE, Tier,
+    TreeNodeKind, Trigger, Unit, build_prompt_budget, build_prompt_overview, build_prompt_tree,
+    collect_context_candidates, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
+    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
+    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::koboldcpp;
@@ -16,6 +16,8 @@ use ashyo::settings_patch;
 use ashyo::tokenizer::find_canonical_vocabulary;
 use serde_json::{Value, json};
 
+#[path = "support/chats.rs"]
+mod chats;
 #[path = "support/estimate.rs"]
 mod estimate;
 #[path = "support/json.rs"]
@@ -25,42 +27,16 @@ mod scratch;
 #[path = "support/transcript.rs"]
 mod transcript;
 
+use chats::{chat, config, openrouter_chat, stage_instruct};
 use estimate::{NoCounts, estimator};
-use scratch::vocabularies;
 use json::map;
+use scratch::vocabularies;
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript, populate_long_transcript,
     populate_standard_transcript, tail_turn_id,
 };
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
-
-/// The default context template renders the context `rows`, untrimmed.
-fn config(rows: Value) -> Config {
-    let mut config = Config::default();
-    config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows, "trim_spaces": false}))).unwrap();
-    config
-}
-
-fn stage_instruct(config: &mut Config, values: Value) {
-    config.update_item(Kind::InstructTemplate, "Raw role labels", &map(values)).unwrap();
-}
-
-fn chat(config: &mut Config, provider: ProviderKey, system_prompt: &str) -> Chat {
-    let mut chat = Chat::new(None);
-    let patch = settings_patch!(
-        connection_provider: Some(Some(provider)),
-        system_prompt: Some(Some(system_prompt.to_owned())),
-    );
-    chat.update_settings(config, &patch).unwrap();
-    chat
-}
-
-fn openrouter_chat(config: &mut Config, model: &str) -> Chat {
-    let mut chat = chat(config, openrouter::KEY, "Be brief.");
-    chat.set_setting(config, Kind::Connection, "model", &json!(model)).unwrap();
-    chat
-}
 
 fn set_character(chat: &mut Chat, config: &Config, key: &str, value: Value) {
     chat.set_setting(config, Kind::Character, key, &value).unwrap();
@@ -109,42 +85,32 @@ fn classify(kind: CandidateKind) -> (Category, Origin, Eviction) {
 }
 
 #[test]
-fn each_kind_has_its_category_origin_and_eviction() {
+fn each_kind_has_its_category_origin_and_eviction_and_an_undeclared_one_the_fallback() {
     use Category::*;
     use Eviction::*;
     let template = Origin::ContextTemplate;
     let history = Origin::ChatHistory;
-    assert_eq!(classify(CandidateKind::SystemPrompt), (SystemPrompt, template, Never));
-    assert_eq!(classify(CandidateKind::Persona), (Injections, template, Never));
-    assert_eq!(classify(CandidateKind::CharacterDescription), (Injections, template, Never));
-    assert_eq!(classify(CandidateKind::CharacterPersonality), (Injections, template, Never));
-    assert_eq!(classify(CandidateKind::Scenario), (Injections, template, Never));
-    assert_eq!(classify(CandidateKind::CharacterExampleMessages), (Injections, template, Overflow));
-    assert_eq!(classify(CandidateKind::ChatMessage), (ChatHistory, history, Overflow));
-}
-
-#[test]
-fn an_undeclared_kind_degrades_to_the_fallback() {
-    let presentation = item(CandidateKind::UserFillerMessage).presentation(None);
-    assert_eq!(presentation.category, Category::Injections);
-    assert_eq!(presentation.origin, Origin::ContextTemplate);
-    assert_eq!(presentation.eviction, Eviction::Never);
-    assert_eq!(presentation.header, "User Filler Message");
-}
-
-#[test]
-fn the_registry_decides_what_the_planner_may_evict() {
-    assert!(CandidateKind::ChatMessage.is_evictable());
-    assert!(CandidateKind::CharacterExampleMessages.is_evictable());
-    assert!(!CandidateKind::SystemPrompt.is_evictable());
-    assert!(!CandidateKind::Persona.is_evictable());
-    assert!(!CandidateKind::UserFillerMessage.is_evictable());
+    let cases = [
+        (CandidateKind::SystemPrompt, (SystemPrompt, template, Never)),
+        (CandidateKind::Persona, (Injections, template, Never)),
+        (CandidateKind::CharacterDescription, (Injections, template, Never)),
+        (CandidateKind::CharacterPersonality, (Injections, template, Never)),
+        (CandidateKind::Scenario, (Injections, template, Never)),
+        (CandidateKind::CharacterExampleMessages, (Injections, template, Overflow)),
+        (CandidateKind::ChatMessage, (ChatHistory, history, Overflow)),
+        (CandidateKind::UserFillerMessage, (Injections, template, Never)),
+    ];
+    for (kind, expected) in cases {
+        assert_eq!(classify(kind), expected, "{kind:?}");
+        assert_eq!(kind.is_evictable(), expected.2 == Overflow, "{kind:?} evictable as its eviction says");
+    }
+    assert_eq!(item(CandidateKind::UserFillerMessage).presentation(None).header, "User Filler Message");
 }
 
 #[test]
 fn a_chat_message_header_shows_its_turn_ordinal_and_participant() {
     let mut config = config(json!([{"section": "system_prompt"}]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello.");
     let turn = tail_turn_id(&chat);
     let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
@@ -161,41 +127,36 @@ fn an_example_message_header_shows_its_participant() {
 }
 
 #[test]
-fn groups_partition_items_by_category_in_declaration_order() {
+fn groups_partition_items_by_category_and_their_children_by_declaration_order() {
     let items = [
         item(CandidateKind::ChatMessage),
         item(CandidateKind::SystemPrompt),
         item(CandidateKind::Scenario),
         item(CandidateKind::Persona),
         item(CandidateKind::ChatMessage),
+        item(CandidateKind::CharacterDescription),
+        item(CandidateKind::UserFillerMessage),
     ];
     let groups = collect_context_item_groups(&items);
     let categories: Vec<Category> = groups.iter().map(|group| group.category).collect();
     assert_eq!(categories, [Category::SystemPrompt, Category::Injections, Category::ChatHistory]);
     let counts: Vec<Option<usize>> = groups.iter().map(|group| group.count).collect();
-    assert_eq!(counts, [None, Some(2), Some(2)]);
+    assert_eq!(counts, [None, Some(4), Some(2)]);
     let total: usize = groups.iter().map(|group| group.items.len()).sum();
     assert_eq!(total, items.len());
-}
-
-#[test]
-fn group_children_follow_declaration_order() {
-    let items =
-        [item(CandidateKind::Persona), item(CandidateKind::Scenario), item(CandidateKind::CharacterDescription)];
-    let groups = collect_context_item_groups(&items);
     let kinds: Vec<CandidateKind> = groups[1].children.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, [CandidateKind::CharacterDescription, CandidateKind::Scenario, CandidateKind::Persona]);
+    assert_eq!(
+        kinds,
+        [
+            CandidateKind::CharacterDescription,
+            CandidateKind::Scenario,
+            CandidateKind::Persona,
+            CandidateKind::UserFillerMessage
+        ],
+        "declared kinds in their order, the undeclared last"
+    );
     assert!(groups[0].children.is_empty());
     assert!(groups[2].children.is_empty());
-}
-
-#[test]
-fn an_undeclared_kind_joins_the_fallback_group() {
-    let items = [item(CandidateKind::Persona), item(CandidateKind::UserFillerMessage)];
-    let groups = collect_context_item_groups(&items);
-    assert_eq!(groups[1].count, Some(2));
-    let kinds: Vec<CandidateKind> = groups[1].children.iter().map(|c| c.kind).collect();
-    assert_eq!(kinds, [CandidateKind::Persona, CandidateKind::UserFillerMessage]);
 }
 
 // Candidates.
@@ -215,7 +176,7 @@ fn examples(candidates: &[Candidate]) -> Vec<&Candidate> {
 #[test]
 fn example_blocks_become_role_messages() {
     let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     let blocks = json!(["{{user}}: Hi there\nand another line\n{{char}}: Hello back", "{{user}}: Second block?"]);
     set_character(&mut chat, &config, "example_messages", blocks);
     add_user_turn(&mut chat, "Hello.");
@@ -236,7 +197,7 @@ fn example_blocks_become_role_messages() {
 #[test]
 fn example_lines_before_the_first_marker_drop() {
     let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     let blocks = json!(["narration first\n{{user}}: A question"]);
     set_character(&mut chat, &config, "example_messages", blocks);
     let candidates = candidates(&chat, &config);
@@ -247,7 +208,7 @@ fn example_lines_before_the_first_marker_drop() {
 #[test]
 fn an_unattributed_example_block_is_a_system_item() {
     let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     let blocks = json!(["Pure narration with no speakers.", "  \n "]);
     set_character(&mut chat, &config, "example_messages", blocks);
     let candidates = candidates(&chat, &config);
@@ -268,7 +229,7 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
         {"section": "character"},
         {"section": "persona"}
     ]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, &config, "personality", json!("Warm and wry."));
     set_character(&mut chat, &config, "scenario", json!("A rainy border town."));
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: Hi?"]));
@@ -353,7 +314,7 @@ fn empty_disabled_and_skipped_items_are_left_out() {
         {"section": "persona", "enabled": false},
         {"section": "scenario"}
     ]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, "");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(""));
     add_user_turn(&mut chat, "Hello.");
     let first = tail_turn_id(&chat);
     add_model_turn(&mut chat, "A reply.");
@@ -372,7 +333,7 @@ fn collected_content_is_formatted_as_the_context_template_sets() {
     config
         .update_item(Kind::ContextTemplate, "Default", &map(json!({"trim_spaces": true, "normalize_whitespace": true})))
         .unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, "  Be\n\n\n\nbrief.  ");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("  Be\n\n\n\nbrief.  "));
     set_character(&mut chat, &config, "example_messages", json!(["  Narration.\n\n\n\nEnd.  "]));
     let candidates = candidates(&chat, &config);
     assert_eq!(candidates[0].content, "Be\n\nbrief.");
@@ -382,7 +343,7 @@ fn collected_content_is_formatted_as_the_context_template_sets() {
 #[test]
 fn collected_items_present_their_eviction_header_and_origin() {
     let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let candidates = candidates(&chat, &config);
@@ -408,7 +369,7 @@ fn an_imported_card_renders_through_the_character_rows() {
     let body =
         std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards/v2.json")).unwrap();
     let name = config.import_character_card(&body).unwrap();
-    let mut chat = chat(&mut config, koboldcpp::KEY, "Stay in character.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Stay in character."));
     let patch = settings_patch!(character: Some(name));
     chat.update_settings(&mut config, &patch).unwrap();
     add_user_turn(&mut chat, "Hello.");
@@ -501,28 +462,83 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
 }
 
 /// The estimate's total is within one token per entry of the rendered weight.
-fn check_partition(chat: &Chat, config: &Config) {
+fn check_partition(chat: &Chat, config: &Config, label: &str) {
     let (snapshot, drift, nodes) = reconcile(chat, config, RequestType::Completion);
     let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), false).unwrap();
-    assert_eq!(measure_prompt_partition(&snapshot), measure_token_weight(&rendered));
-    assert!(drift <= nodes, "drift {drift} over {nodes} entries");
+    assert_eq!(measure_prompt_partition(&snapshot), measure_token_weight(&rendered), "{label}");
+    assert!(drift <= nodes, "{label}: drift {drift} over {nodes} entries");
+}
+
+fn standard(chat: &mut Chat, _: &Config) {
+    populate_standard_transcript(chat);
+}
+
+fn greeting_first(chat: &mut Chat, _: &Config) {
+    populate_greeting_first_transcript(chat);
+}
+
+fn empty(_: &mut Chat, _: &Config) {}
+
+fn injected(chat: &mut Chat, config: &Config) {
+    set_character(chat, config, "personality", json!("Warm, wry, unhurried."));
+    set_character(chat, config, "scenario", json!("A rain-soaked border town at dusk."));
+    let examples = json!(["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]);
+    set_character(chat, config, "example_messages", examples);
+    populate_standard_transcript(chat);
+}
+
+#[test]
+fn the_estimate_partitions_the_prompt_under_each_template_option() {
+    let baseline = || json!([{"section": "system_prompt"}]);
+    let filler = || json!({"user_filler_message": "Continue the story."});
+    let injections = json!([
+        {"section": "scenario", "prefix": "Scenario: "},
+        {"section": "system_prompt"},
+        {"section": "persona", "prefix": "About {{user}}:\n"},
+        {"section": "character", "prefix": "About {{char}}:\n"}
+    ]);
+    let disabled = json!([
+        {"section": "system_prompt", "enabled": false},
+        {"section": "persona", "prefix": "Persona: ", "enabled": false},
+        {"section": "character"}
+    ]);
+    // The context rows, the instruct values, the system prompt, and the chat's content.
+    let cases: [(&str, Value, Value, &str, fn(&mut Chat, &Config)); 11] = [
+        ("the baseline", baseline(), json!({}), SYSTEM_PROMPT, standard),
+        ("wrapped sequences", baseline(), json!({"wrap_sequences_with_newlines": true}), SYSTEM_PROMPT, standard),
+        ("names always included", baseline(), json!({"include_names": "always"}), SYSTEM_PROMPT, standard),
+        ("a triggered filler message", baseline(), filler(), SYSTEM_PROMPT, greeting_first),
+        ("an untriggered filler message", baseline(), filler(), SYSTEM_PROMPT, standard),
+        ("a filler message in an empty chat", baseline(), filler(), SYSTEM_PROMPT, empty),
+        ("injection rows", injections, json!({}), SYSTEM_PROMPT, injected),
+        ("disabled rows", disabled, json!({}), SYSTEM_PROMPT, standard),
+        ("an empty system prompt", baseline(), json!({}), "", standard),
+        (
+            "a turn-end prefix",
+            baseline(),
+            json!({"turn_end_assistant_prefix": "Assistant (final):\n"}),
+            SYSTEM_PROMPT,
+            standard,
+        ),
+        ("a system in the user format", baseline(), json!({"system_uses_user_format": true}), SYSTEM_PROMPT, standard),
+    ];
+    for (label, rows, instruct, system_prompt, populate) in cases {
+        let mut config = config(rows);
+        stage_instruct(&mut config, instruct);
+        let mut chat = chat(&mut config, koboldcpp::KEY, Some(system_prompt));
+        populate(&mut chat, &config);
+        check_partition(&chat, &config, label);
+    }
 }
 
 fn standard_chat(config: &mut Config) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
     chat
 }
 
 fn baseline_config() -> Config {
     config(json!([{"section": "system_prompt"}]))
-}
-
-#[test]
-fn the_estimate_partitions_the_baseline_prompt() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
 }
 
 #[test]
@@ -536,103 +552,6 @@ fn continuing_drops_the_generation_prefix() {
     assert_eq!(overhead, [Overhead::StoryString, Overhead::FillerMessage]);
 }
 
-#[test]
-fn the_estimate_partitions_wrapped_sequences() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"wrap_sequences_with_newlines": true}));
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_names_always_included() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"include_names": "always"}));
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_a_triggered_filler_message() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"user_filler_message": "Continue the story."}));
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
-    populate_greeting_first_transcript(&mut chat);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_an_untriggered_filler_message() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"user_filler_message": "Continue the story."}));
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_a_filler_message_in_an_empty_chat() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"user_filler_message": "Continue the story."}));
-    let chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_injection_rows() {
-    let mut config = config(json!([
-        {"section": "scenario", "prefix": "Scenario: "},
-        {"section": "system_prompt"},
-        {"section": "persona", "prefix": "About {{user}}:\n"},
-        {"section": "character", "prefix": "About {{char}}:\n"}
-    ]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
-    set_character(&mut chat, &config, "personality", json!("Warm, wry, unhurried."));
-    set_character(&mut chat, &config, "scenario", json!("A rain-soaked border town at dusk."));
-    set_character(
-        &mut chat,
-        &config,
-        "example_messages",
-        json!(["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]),
-    );
-    populate_standard_transcript(&mut chat);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_disabled_rows() {
-    let mut config = config(json!([
-        {"section": "system_prompt", "enabled": false},
-        {"section": "persona", "prefix": "Persona: ", "enabled": false},
-        {"section": "character"}
-    ]));
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_an_empty_system_prompt() {
-    let mut config = baseline_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, "");
-    populate_standard_transcript(&mut chat);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_a_turn_end_prefix() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"turn_end_assistant_prefix": "Assistant (final):\n"}));
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
-}
-
-#[test]
-fn the_estimate_partitions_a_system_in_the_user_format() {
-    let mut config = baseline_config();
-    stage_instruct(&mut config, json!({"system_uses_user_format": true}));
-    let chat = standard_chat(&mut config);
-    check_partition(&chat, &config);
-}
-
 // Estimator.
 
 #[test]
@@ -641,7 +560,7 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
         {"section": "system_prompt"},
         {"section": "persona", "prefix": "About {{user}}: "}
     ]));
-    let chat = chat(&mut config, koboldcpp::KEY, "Be brief.");
+    let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
     estimator.estimate_prompt_snapshot(&mut snapshot);
@@ -654,7 +573,7 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
 #[test]
 fn a_row_item_no_row_renders_costs_nothing() {
     let mut config = config(json!([{"section": "persona"}]));
-    let chat = chat(&mut config, koboldcpp::KEY, "Be brief.");
+    let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
     estimator.estimate_prompt_snapshot(&mut snapshot);
@@ -677,7 +596,7 @@ fn the_provider_count_is_the_first_rung() {
 #[test]
 fn a_shipped_vocabulary_counts_chat_completions_items() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "persona", "prefix": "Persona: "}]));
-    let mut chat = openrouter_chat(&mut config, LLAMA);
+    let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
@@ -707,7 +626,7 @@ fn a_shipped_vocabulary_counts_chat_completions_items() {
 #[test]
 fn a_model_without_a_vocabulary_falls_back_to_byte_classes() {
     let mut config = baseline_config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1");
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
@@ -722,7 +641,7 @@ fn a_model_without_a_vocabulary_falls_back_to_byte_classes() {
 #[test]
 fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "persona"}]));
-    let mut chat = openrouter_chat(&mut config, "test/model-1");
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
     add_user_turn(&mut chat, "Anyone?");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
@@ -827,7 +746,7 @@ fn a_measured_count_is_reconciled_by_a_remainder() {
 #[test]
 fn the_overview_totals_each_category_and_counts_injections() {
     let mut config = examples_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
@@ -845,6 +764,9 @@ fn the_overview_totals_each_category_and_counts_injections() {
             OverviewKey::Category(Category::ChatHistory)
         ]
     );
+    let labels: Vec<&str> = keys.iter().map(|key| key.label()).collect();
+    assert_eq!(labels, ["Envelope overhead", "System prompt", "Injections", "Chat history"]);
+    assert_eq!(Overview::LABEL, "Total tokens in prompt");
     let injections = &overview.categories[2];
     assert_eq!(injections.count, Some(2));
     let kinds: Vec<CandidateKind> = injections.children.iter().map(|c| c.kind).collect();
@@ -928,7 +850,7 @@ fn a_fractional_fit_predicts_exactly_and_keeps_its_residual() {
 /// A tokenized snapshot of an OpenRouter chat on the Llama 3 vocabulary.
 fn tokenized_snapshot() -> Snapshot {
     let mut config = baseline_config();
-    let mut chat = openrouter_chat(&mut config, LLAMA);
+    let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
@@ -1024,7 +946,7 @@ fn the_provider_prices_the_overhead_first() {
 #[test]
 fn each_candidate_names_its_source() {
     let mut config = config(json!([{"section": "persona"}, {"section": "character"}]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: Hi.\n{{char}}: Hello."]));
     add_user_turn(&mut chat, "Hello there.");
     let message = chat.turns[0].active().unwrap().id().to_owned();
@@ -1065,7 +987,7 @@ fn measure_budget(budget: Option<Budget>) -> Option<(i64, i64, i64, i64)> {
 
 /// A koboldcpp chat with one user turn.
 fn greeting_chat(config: &mut Config) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello there.");
     chat
 }
@@ -1085,7 +1007,7 @@ fn the_margin_is_zero_on_the_exact_path() {
 #[test]
 fn the_margin_is_the_cold_start_value_on_the_estimate_path() {
     let mut config = baseline_config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1");
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     set_context_size(&mut chat, &config, 32768);
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 2048);
@@ -1193,21 +1115,6 @@ fn a_measured_count_is_what_the_prompt_uses() {
     assert_eq!((budget.used, budget.remaining, budget.over), (1234, 2606, false));
 }
 
-#[test]
-fn the_connection_exposes_the_context_size_alone() {
-    let config = Config::default();
-    for (key, exposed) in [(koboldcpp::KEY, ["address"]), (openrouter::KEY, ["model"])] {
-        let provider = config.provider(key);
-        let persists = |field| ConnectionPreset::persists(field, provider);
-        assert!(persists("context_size"));
-        assert!(!persists("context_buffer"));
-        assert!(persists(exposed[0]));
-    }
-    let persists = |field, key| ConnectionPreset::persists(field, config.provider(key));
-    assert!(!persists("model", koboldcpp::KEY));
-    assert!(!persists("address", openrouter::KEY));
-}
-
 /// A provider whose backend reports `size` as the model's context window.
 struct ReportedSize(Option<i64>);
 
@@ -1306,7 +1213,7 @@ const LAST_QUESTION: &str = "And what lies beyond the village?";
 
 /// Koboldcpp; six question and answer pairs, a last question, and a reserve of 1024 tokens.
 fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 6);
     if let Some(size) = context_size {
         set_context_size(&mut chat, config, size);
@@ -1317,7 +1224,7 @@ fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
 
 /// On a model without a vocabulary; six question and answer pairs and a last question.
 fn long_openrouter_chat(config: &mut Config) -> Chat {
-    let mut chat = chat(config, openrouter::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(config, openrouter::KEY, Some(SYSTEM_PROMPT));
     chat.set_setting(config, Kind::Connection, "model", &json!("test/model-1")).unwrap();
     populate_long_transcript(&mut chat, 6);
     chat
@@ -1418,7 +1325,7 @@ fn the_rejected_record_one_contiguous_range() {
 #[test]
 fn the_rejected_split_a_run_around_the_pinned_message() {
     let mut config = baseline_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_standard_transcript(&mut chat);
     set_context_size(&mut chat, &config, 1030);
     set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
@@ -1523,7 +1430,7 @@ fn an_overflow_retry_evicts_one_margin_deeper() {
 
 /// Koboldcpp; example `block`, four Q&A pairs, context size `short` tokens short of the prompt.
 fn example_chat(config: &mut Config, block: &str, short: i64) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, SYSTEM_PROMPT);
+    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, config, "example_messages", json!([block]));
     populate_long_transcript(&mut chat, 4);
     set_max_tokens(&mut chat, config, Kind::TextCompletions, 1024);

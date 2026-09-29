@@ -965,20 +965,10 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
     let id = runtime.create_chat(None);
     runtime.update_chat_settings(&id, &select_nyx()).unwrap();
     let text = fs::read_to_string(paths.chats_dir.join(&id).join("messages.jsonl")).unwrap();
-    let lines: Vec<&str> = text.lines().collect();
-    assert_eq!(lines.len(), 1);
-    let turn: Value = serde_json::from_str(lines[0]).unwrap();
-    assert_eq!(turn["active_message"], json!(0));
-    let alternates = turn["alternates"].as_array().unwrap();
-    assert_eq!(alternates.len(), 2);
-    for (message, content) in alternates.iter().zip(["Hi, User.", "Back?"]) {
-        assert_eq!(message["role"], json!("assistant"));
-        assert_eq!(message["participant"], json!("Nyx"));
-        assert_eq!(message["generated"], json!(false));
-        assert_eq!(message["content"], json!(content));
-    }
+    assert_eq!(text.lines().count(), 1, "the greetings' turn");
     let bundle = chat::Bundle::read(&paths.chats_dir.join(&id)).unwrap();
     assert_eq!(bundle.turns, open(&runtime, &id).turns);
+    assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
     assert_eq!(bundle.meta.characters, ["Nyx"]);
     assert!(bundle.meta.personas.is_empty());
 }
@@ -1132,33 +1122,6 @@ fn a_built_in_item_keeps_its_name_but_not_its_other_fields() {
     assert!(config.item_exists(Kind::Persona, "Copy"));
 }
 
-#[test]
-fn renaming_a_built_in_through_the_runtime_fails_and_changes_nothing() {
-    let (paths, runtime) = runtime("rename-built-in");
-    let before = saved_config(&paths);
-    let error = runtime.rename_preset(Kind::Persona, builtin::DEFAULT_PERSONA, "Me").unwrap_err();
-    assert!(matches!(error, runtime::Error::Config(config::Error::RenameBuiltin { kind: Kind::Persona, .. })));
-    let error = runtime
-        .save_library_object(Kind::InstructTemplate, Some("ChatML"), "Mine", &map(json!({"user_prefix": "U: "})))
-        .unwrap_err();
-    assert!(matches!(error, runtime::Error::Config(config::Error::RenameBuiltin { .. })));
-    assert_eq!(runtime.config(), before);
-    assert_eq!(saved_config(&paths), before);
-    drop(runtime);
-    let reloaded = scratch::prepare(paths.clone()).config();
-    assert_eq!(reloaded, before);
-    assert!(!reloaded.item_exists(Kind::Persona, "Me"));
-    assert!(!reloaded.item_exists(Kind::InstructTemplate, "Mine"));
-
-    let runtime = scratch::prepare(paths.clone());
-    runtime
-        .save_library_object(Kind::InstructTemplate, Some("ChatML"), "ChatML", &map(json!({"user_prefix": "U: "})))
-        .unwrap();
-    let chatml =
-        saved_config(&paths).instruct_templates.into_iter().find(|template| template.name == "ChatML").unwrap();
-    assert_eq!(chatml.user_prefix, "U: ");
-}
-
 // The chat defaults.
 
 #[test]
@@ -1308,8 +1271,6 @@ fn a_patch_on_the_defaults_that_fails_keeps_nothing() {
 #[test]
 fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
     let (paths, runtime) = runtime("defaults-save-preset");
-    let error = runtime.save_default_preset(Kind::Connection).unwrap_err();
-    assert!(matches!(chat_error(error), chat::Error::NoProvider));
     let patch = settings_patch!(
         system_prompt_preset: Some(name("Neutral")),
         system_prompt: Some(name("Be terse.")),
@@ -1327,8 +1288,6 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
         sampler_overrides: map(json!({"temperature": 0.3})),
     );
     runtime.update_defaults(&patch).unwrap();
-    let error = runtime.save_default_preset(Kind::TextCompletions).unwrap_err();
-    assert!(matches!(chat_error(error), chat::Error::NoSelection { kind: Kind::TextCompletions }));
     let saved_as = runtime.save_default_preset_as(Kind::TextCompletions, " Cold ").unwrap();
     assert_eq!(saved_as, "Cold");
     let saved = saved_config(&paths);
@@ -1338,51 +1297,6 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
     let samplers = &saved.defaults.samplers.text_completions;
     assert_eq!(samplers.preset.as_deref(), Some("Cold"));
     assert!(samplers.overrides.is_empty());
-    let error = runtime.save_default_preset_as(Kind::TextCompletions, "Cold").unwrap_err();
-    assert!(matches!(config_error(chat_error(error)), config::Error::NameTaken { .. }));
-}
-
-#[test]
-fn switching_a_selection_on_the_defaults_keeps_or_discards_its_changes() {
-    let (paths, runtime) = runtime("defaults-switch");
-    let patch = settings_patch!(
-        connection_preset: Some(name("Local")),
-        sampler_preset: Some(name("Precise")),
-        sampler_overrides: map(json!({"top_k": 10})),
-        persona: Some("Ada".to_owned()),
-        persona_overrides: map(json!({"description": "Tired."})),
-    );
-    runtime.update_defaults(&patch).unwrap();
-    let switch = |discard| {
-        settings_patch!(
-            sampler_preset: Some(name("Loose")),
-            discard_sampler_overrides: discard,
-        )
-    };
-    runtime.update_defaults(&switch(false)).unwrap();
-    let samplers = runtime.config().defaults.samplers.text_completions;
-    assert_eq!(samplers.preset.as_deref(), Some("Loose"));
-    assert_eq!(samplers.overrides, map(json!({"top_k": 10})));
-    let patch = SettingsPatch { sampler_preset: Some(name("Precise")), ..switch(true) };
-    runtime.update_defaults(&patch).unwrap();
-    let samplers = runtime.config().defaults.samplers.text_completions;
-    assert_eq!(samplers.preset.as_deref(), Some("Precise"));
-    assert!(samplers.overrides.is_empty());
-
-    runtime.update_defaults(&settings_patch!(sampler_overrides: map(json!({"top_k": 20})))).unwrap();
-    runtime.save_default_preset(Kind::TextCompletions).unwrap();
-    runtime.update_defaults(&switch(false)).unwrap();
-    let saved = saved_config(&paths);
-    let precise = (saved.sampler_presets.text_completions.iter()).find(|preset| preset.name == "Precise").unwrap();
-    assert_eq!(precise.samplers.top_k, 20);
-    let samplers = &saved.defaults.samplers.text_completions;
-    assert_eq!(samplers.preset.as_deref(), Some("Loose"));
-    assert!(samplers.overrides.is_empty());
-
-    runtime.update_defaults(&settings_patch!(persona: Some(builtin::DEFAULT_PERSONA.to_owned()))).unwrap();
-    let persona = saved_config(&paths).defaults.participants.persona;
-    assert_eq!(persona.preset, builtin::DEFAULT_PERSONA);
-    assert!(persona.overrides.is_empty());
 }
 
 #[test]

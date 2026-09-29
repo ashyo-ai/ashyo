@@ -1,21 +1,23 @@
 #![recursion_limit = "256"]
 
-use std::fs;
-use std::path::PathBuf;
-
 use ashyo::chat::{self, Chat};
-use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol, ProviderKey};
+use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::collect_context_candidates;
 use ashyo::prompt::{Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
+#[path = "support/chats.rs"]
+mod chats;
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/staging.rs"]
+mod staging;
 #[path = "support/transcript.rs"]
 mod transcript;
 
+use chats::{chat, stage_context};
 use json::map;
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript,
@@ -23,30 +25,15 @@ use transcript::{
 };
 
 /// The default context template rendering only the system prompt row, untrimmed, no persona stop.
+/// Names are no stop strings either.
 fn config() -> Config {
-    let mut config = Config::default();
-    let values = json!({
-        "rows": [{"section": "system_prompt"}],
-        "trim_spaces": false,
-        "names_as_stop_strings": false
-    });
-    config.update_item(Kind::ContextTemplate, "Default", &map(values)).unwrap();
+    let mut config = chats::config(json!([{"section": "system_prompt"}]));
+    stage_context(&mut config, json!({"names_as_stop_strings": false}));
     config
 }
 
-fn stage_context(config: &mut Config, values: Value) {
-    config.update_item(Kind::ContextTemplate, "Default", &map(values)).unwrap();
-}
-
-/// A chat on `provider` with the system prompt overridden to `system_prompt` when given.
-fn chat(config: &mut Config, provider: ProviderKey, system_prompt: Option<&str>) -> Chat {
-    let mut chat = Chat::new(None);
-    let patch = settings_patch!(
-        connection_provider: Some(Some(provider)),
-        system_prompt: system_prompt.map(|text| Some(text.to_owned())),
-    );
-    chat.update_settings(config, &patch).unwrap();
-    chat
+fn golden(name: &str) -> String {
+    staging::golden(&format!("instruct/{name}"))
 }
 
 fn select_instruct_template(chat: &mut Chat, config: &mut Config, name: &str) {
@@ -74,11 +61,6 @@ fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
     let inputs = Inputs::freeze(chat, config).unwrap();
     inputs.render_text_completions_prompt(&candidates(chat, config), continuing).unwrap()
-}
-
-fn golden(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/instruct").join(format!("{name}.golden"));
-    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
 /// Each golden's file-name stem and the shipped instruct template it renders.

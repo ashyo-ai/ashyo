@@ -467,6 +467,50 @@ fn messages_text(values: &[Value]) -> String {
     values.iter().map(|value| format!("{value}\n")).collect()
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Document {
+    Meta,
+    State,
+    Messages,
+}
+
+/// The error of the document parsed with `edit` applied to its JSON, the messages as an array of lines.
+fn document_error(document: Document, edit: &dyn Fn(&mut Value)) -> Error {
+    match document {
+        Document::Meta => {
+            let mut value = meta_value();
+            edit(&mut value);
+            parse_meta(&value.to_string()).unwrap_err()
+        }
+        Document::State => {
+            let mut value = state_value();
+            edit(&mut value);
+            parse_state(&value.to_string()).unwrap_err()
+        }
+        Document::Messages => {
+            let mut value = Value::Array(messages_values());
+            edit(&mut value);
+            parse_messages(&messages_text(value.as_array().unwrap())).unwrap_err()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rejected {
+    UnknownKey,
+    MissingKey,
+    InvalidValue,
+}
+
+fn rejected(error: &Error) -> Rejected {
+    match error {
+        Error::UnknownKey { .. } => Rejected::UnknownKey,
+        Error::MissingKey { .. } => Rejected::MissingKey,
+        Error::InvalidValue { .. } => Rejected::InvalidValue,
+        error => panic!("not a validation error: {error}"),
+    }
+}
+
 fn messages_error(edit: impl FnOnce(&mut Vec<Value>)) -> (Error, String) {
     let mut values = messages_values();
     edit(&mut values);
@@ -475,192 +519,144 @@ fn messages_error(edit: impl FnOnce(&mut Vec<Value>)) -> (Error, String) {
     (error, path)
 }
 
-fn alternate(values: &mut [Value], line: usize) -> &mut Map<String, Value> {
-    values[line]["alternates"][0].as_object_mut().unwrap()
+fn remove(value: &mut Value, key: &str) {
+    value.as_object_mut().unwrap().remove(key);
 }
 
 #[test]
-fn unknown_keys_are_rejected_with_their_path() {
-    let mut meta = meta_value();
-    meta["extra"] = json!("x");
-    let error = parse_meta(&meta.to_string()).unwrap_err();
-    assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(error.path(), Some("meta.extra"));
-
-    let mut state = state_value();
-    state["samplers"]["text_completions"]["extra"] = json!(1);
-    let error = parse_state(&state.to_string()).unwrap_err();
-    assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(error.path(), Some("state.samplers.text_completions.extra"));
-
-    let mut state = state_value();
-    state["prompt"]["context_template"]["overrides"] = json!({});
-    let error = parse_state(&state.to_string()).unwrap_err();
-    assert_eq!(error.path(), Some("state.prompt.context_template.overrides"));
-
-    let (error, path) = messages_error(|values| {
-        alternate(values, 1).insert("extra".to_owned(), json!("Assistant"));
-    });
-    assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(path, "messages[1].alternates[0].extra");
-
-    let (error, path) = messages_error(|values| {
-        values[0]["extra"] = json!(0);
-    });
-    assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(path, "messages[0].extra");
-}
-
-#[test]
-fn missing_keys_are_rejected_with_their_path() {
-    let mut meta = meta_value();
-    meta.as_object_mut().unwrap().remove("time_saved");
-    let error = parse_meta(&meta.to_string()).unwrap_err();
-    assert!(matches!(error, Error::MissingKey { .. }));
-    assert_eq!(error.path(), Some("meta.time_saved"));
-
-    let mut state = state_value();
-    state["samplers"]["chat_completions"].as_object_mut().unwrap().remove("preset");
-    let error = parse_state(&state.to_string()).unwrap_err();
-    assert!(matches!(error, Error::MissingKey { .. }));
-    assert_eq!(error.path(), Some("state.samplers.chat_completions.preset"));
-
-    let (error, path) = messages_error(|values| {
-        alternate(values, 1).remove("finish_reason");
-    });
-    assert!(matches!(error, Error::MissingKey { .. }));
-    assert_eq!(path, "messages[1].alternates[0].finish_reason");
-
-    let (error, path) = messages_error(|values| {
-        alternate(values, 0).remove("generated");
-    });
-    assert!(matches!(error, Error::MissingKey { .. }));
-    assert_eq!(path, "messages[0].alternates[0].generated");
-
-    for line in [0, 1] {
-        let (error, path) = messages_error(|values| {
-            alternate(values, line).remove("participant");
-        });
-        assert!(matches!(error, Error::MissingKey { .. }));
-        assert_eq!(path, format!("messages[{line}].alternates[0].participant"));
+fn unknown_or_missing_keys_and_wrong_values_are_rejected_with_their_path() {
+    use Document::*;
+    use Rejected::*;
+    let cases: &[(Document, &dyn Fn(&mut Value), Rejected, &str)] = &[
+        (Meta, &|v| v["extra"] = json!("x"), UnknownKey, "meta.extra"),
+        (
+            State,
+            &|v| v["samplers"]["text_completions"]["extra"] = json!(1),
+            UnknownKey,
+            "state.samplers.text_completions.extra",
+        ),
+        (
+            State,
+            &|v| v["prompt"]["context_template"]["overrides"] = json!({}),
+            UnknownKey,
+            "state.prompt.context_template.overrides",
+        ),
+        (
+            Messages,
+            &|v| v[1]["alternates"][0]["extra"] = json!("Assistant"),
+            UnknownKey,
+            "messages[1].alternates[0].extra",
+        ),
+        (Messages, &|v| v[0]["extra"] = json!(0), UnknownKey, "messages[0].extra"),
+        (
+            Messages,
+            &|v| v[0]["alternates"][0]["provider"] = json!(null),
+            UnknownKey,
+            "messages[0].alternates[0].provider",
+        ),
+        (
+            Messages,
+            &|v| v[1]["alternates"][0]["generated"] = json!(false),
+            UnknownKey,
+            "messages[1].alternates[0].provider",
+        ),
+        (Meta, &|v| remove(v, "time_saved"), MissingKey, "meta.time_saved"),
+        (State, &|v| remove(v, "kind"), MissingKey, "state.kind"),
+        (
+            State,
+            &|v| remove(&mut v["samplers"]["chat_completions"], "preset"),
+            MissingKey,
+            "state.samplers.chat_completions.preset",
+        ),
+        (
+            Messages,
+            &|v| remove(&mut v[1]["alternates"][0], "finish_reason"),
+            MissingKey,
+            "messages[1].alternates[0].finish_reason",
+        ),
+        (
+            Messages,
+            &|v| remove(&mut v[0]["alternates"][0], "generated"),
+            MissingKey,
+            "messages[0].alternates[0].generated",
+        ),
+        (
+            Messages,
+            &|v| remove(&mut v[0]["alternates"][0], "participant"),
+            MissingKey,
+            "messages[0].alternates[0].participant",
+        ),
+        (
+            Messages,
+            &|v| remove(&mut v[1]["alternates"][0], "participant"),
+            MissingKey,
+            "messages[1].alternates[0].participant",
+        ),
+        (Meta, &|v| v["name"] = json!(5), InvalidValue, "meta.name"),
+        (Meta, &|v| v["personas"] = json!(["User", 1]), InvalidValue, "meta.personas[1]"),
+        (Meta, &|v| v["turn_count"] = json!(-1), InvalidValue, "meta.turn_count"),
+        (Meta, &|v| v["kind"] = json!("state"), InvalidValue, "meta.kind"),
+        (
+            State,
+            &|v| v["participants"]["persona"]["preset"] = Value::Null,
+            InvalidValue,
+            "state.participants.persona.preset",
+        ),
+        (
+            State,
+            &|v| v["samplers"]["chat_completions"]["hidden_groups"] = json!([""]),
+            InvalidValue,
+            "state.samplers.chat_completions.hidden_groups[0]",
+        ),
+        (State, &|v| v["connection"]["overrides"] = json!([]), InvalidValue, "state.connection.overrides"),
+        (
+            Messages,
+            &|v| v[0]["alternates"][0]["content"] = json!(null),
+            InvalidValue,
+            "messages[0].alternates[0].content",
+        ),
+        (
+            Messages,
+            &|v| v[1]["alternates"][0]["participant"] = json!(null),
+            InvalidValue,
+            "messages[1].alternates[0].participant",
+        ),
+        (
+            Messages,
+            &|v| v[1]["alternates"][0]["content_duration"] = json!("1s"),
+            InvalidValue,
+            "messages[1].alternates[0].content_duration",
+        ),
+        (Messages, &|v| v[1]["enabled"] = json!("no"), InvalidValue, "messages[1].enabled"),
+        (Messages, &|v| v[1]["kind"] = json!("meta"), InvalidValue, "messages[1].kind"),
+        (Messages, &|v| v[1]["active_message"] = json!(1), InvalidValue, "messages[1].active_message"),
+        (Messages, &|v| v[1]["active_message"] = json!(null), InvalidValue, "messages[1].active_message"),
+        (Messages, &|v| v[1]["active_message"] = json!(-1), InvalidValue, "messages[1].active_message"),
+        (
+            Messages,
+            &|v| (v[1]["active_message"], v[1]["alternates"]) = (json!(0), json!([])),
+            InvalidValue,
+            "messages[1].active_message",
+        ),
+        (
+            Messages,
+            &|v| v[0]["alternates"][0]["role"] = json!("system"),
+            InvalidValue,
+            "messages[0].alternates[0].role",
+        ),
+        (
+            Messages,
+            &|v| v[0]["alternates"][0]["role"] = json!("narrator"),
+            InvalidValue,
+            "messages[0].alternates[0].role",
+        ),
+        (Messages, &|v| v[0]["alternates"][0]["role"] = json!("User"), InvalidValue, "messages[0].alternates[0].role"),
+        (Messages, &|v| v[0]["alternates"][0]["role"] = json!(null), InvalidValue, "messages[0].alternates[0].role"),
+    ];
+    for &(document, edit, expected, path) in cases {
+        let error = document_error(document, edit);
+        assert_eq!((rejected(&error), error.path()), (expected, Some(path)), "{document:?} at {path}");
     }
-}
-
-#[test]
-fn wrong_types_are_rejected_with_their_path() {
-    let mut meta = meta_value();
-    meta["name"] = json!(5);
-    let error = parse_meta(&meta.to_string()).unwrap_err();
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(error.path(), Some("meta.name"));
-
-    let mut meta = meta_value();
-    meta["personas"] = json!(["User", 1]);
-    assert_eq!(parse_meta(&meta.to_string()).unwrap_err().path(), Some("meta.personas[1]"));
-
-    let mut meta = meta_value();
-    meta["turn_count"] = json!(-1);
-    assert_eq!(parse_meta(&meta.to_string()).unwrap_err().path(), Some("meta.turn_count"));
-
-    let mut state = state_value();
-    state["participants"]["persona"]["preset"] = Value::Null;
-    let error = parse_state(&state.to_string()).unwrap_err();
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(error.path(), Some("state.participants.persona.preset"));
-
-    let mut state = state_value();
-    state["samplers"]["chat_completions"]["hidden_groups"] = json!([""]);
-    assert_eq!(
-        parse_state(&state.to_string()).unwrap_err().path(),
-        Some("state.samplers.chat_completions.hidden_groups[0]")
-    );
-
-    let mut state = state_value();
-    state["connection"]["overrides"] = json!([]);
-    assert_eq!(parse_state(&state.to_string()).unwrap_err().path(), Some("state.connection.overrides"));
-
-    let (error, path) = messages_error(|values| {
-        alternate(values, 0).insert("content".to_owned(), json!(null));
-    });
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(path, "messages[0].alternates[0].content");
-
-    let (error, path) = messages_error(|values| {
-        alternate(values, 1).insert("participant".to_owned(), json!(null));
-    });
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(path, "messages[1].alternates[0].participant");
-
-    let (_, path) = messages_error(|values| {
-        alternate(values, 1).insert("content_duration".to_owned(), json!("1s"));
-    });
-    assert_eq!(path, "messages[1].alternates[0].content_duration");
-
-    let (_, path) = messages_error(|values| {
-        values[1]["enabled"] = json!("no");
-    });
-    assert_eq!(path, "messages[1].enabled");
-}
-
-#[test]
-fn active_message_must_index_an_alternate() {
-    for (active, alternates) in [(json!(1), true), (json!(null), true), (json!(0), false), (json!(-1), true)] {
-        let (error, path) = messages_error(|values| {
-            values[1]["active_message"] = active;
-            if !alternates {
-                values[1]["alternates"] = json!([]);
-            }
-        });
-        assert!(matches!(error, Error::InvalidValue { .. }));
-        assert_eq!(path, "messages[1].active_message");
-    }
-}
-
-#[test]
-fn bad_kinds_are_rejected() {
-    let mut meta = meta_value();
-    meta["kind"] = json!("state");
-    let error = parse_meta(&meta.to_string()).unwrap_err();
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(error.path(), Some("meta.kind"));
-
-    let mut state = state_value();
-    state.as_object_mut().unwrap().remove("kind");
-    let error = parse_state(&state.to_string()).unwrap_err();
-    assert!(matches!(error, Error::MissingKey { .. }));
-    assert_eq!(error.path(), Some("state.kind"));
-
-    let (error, path) = messages_error(|values| {
-        values[1]["kind"] = json!("meta");
-    });
-    assert!(matches!(error, Error::InvalidValue { .. }));
-    assert_eq!(path, "messages[1].kind");
-}
-
-#[test]
-fn bad_roles_are_rejected() {
-    for role in [json!("system"), json!("narrator"), json!("User"), json!(null)] {
-        let (error, path) = messages_error(|values| {
-            alternate(values, 0).insert("role".to_owned(), role);
-        });
-        assert!(matches!(error, Error::InvalidValue { .. }));
-        assert_eq!(path, "messages[0].alternates[0].role");
-    }
-}
-
-#[test]
-fn model_fields_on_a_human_message_are_rejected() {
-    let (error, path) = messages_error(|values| {
-        alternate(values, 0).insert("provider".to_owned(), json!(null));
-    });
-    assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(path, "messages[0].alternates[0].provider");
-
-    let (error, path) = messages_error(|values| {
-        alternate(values, 1).insert("generated".to_owned(), json!(false));
-    });
-    assert!(matches!(error, Error::UnknownKey { .. }));
-    assert_eq!(path, "messages[1].alternates[0].provider");
 }
 
 #[test]

@@ -103,30 +103,21 @@ fn status_of(runtime: &Runtime, port: u16) -> ashyo::transport::EndpointReport {
 }
 
 #[test]
-fn gate_refused_fails_fast() {
-    let runtime = runtime("refused-fails-fast", None);
-    let url = url(closed_port());
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url, Gate::Immediate));
+fn a_refused_endpoint_fails_every_gate_fast_and_an_accepting_one_passes_and_stays_fresh() {
+    let runtime = runtime("gates", None);
+    let refused = url(closed_port());
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_secs(1));
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url, Gate::Immediate));
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert!(elapsed < Duration::from_millis(100));
-}
-
-#[test]
-fn gate_wait_policy_refused_fails_fast() {
-    let runtime = runtime("wait-refused-fails-fast", None);
+    assert!(elapsed < Duration::from_millis(100), "known refused, no probe");
     let stop = AtomicBool::new(false);
     let gate = Gate::Wait(Duration::from_secs(30), &stop);
     let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(closed_port()), gate));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
-    assert!(elapsed < Duration::from_secs(1));
-}
+    assert!(elapsed < Duration::from_secs(1), "a waiting gate does not wait on a refusal");
 
-#[test]
-fn gate_accepting_passes() {
-    let runtime = runtime("accepting-passes", None);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(port), Gate::Immediate));
@@ -134,45 +125,31 @@ fn gate_accepting_passes() {
     assert_eq!(claim.label(), format!("127.0.0.1:{port}"));
     assert_eq!(status_of(&runtime, port).status, Status::Connected);
     assert!(elapsed < Duration::from_secs(1));
+    drop(listener);
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url(port), Gate::Immediate));
+    assert!(result.unwrap().is_some());
+    assert!(elapsed < Duration::from_millis(100), "fresh, not probed again");
 }
 
 #[test]
-fn gate_cancellation_stops() {
-    let runtime = runtime("cancellation-stops", None);
+fn a_gate_stops_on_cancellation_and_rejects_an_invalid_url() {
+    let runtime = runtime("gate-refusals", None);
     let stop = AtomicBool::new(true);
     let gate = Gate::Wait(Duration::from_secs(30), &stop);
     assert!(runtime.claim_endpoint(&url(closed_port()), gate).unwrap().is_none());
-}
-
-#[test]
-fn gate_freshness_skips_probing() {
-    let runtime = runtime("freshness-skips-probing", None);
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = url(listener.local_addr().unwrap().port());
-    runtime.claim_endpoint(&url, Gate::Immediate).unwrap();
-    drop(listener);
-    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url, Gate::Immediate));
-    assert!(result.unwrap().is_some());
-    assert!(elapsed < Duration::from_millis(100));
-}
-
-#[test]
-fn a_gate_rejects_an_invalid_url() {
-    let runtime = runtime("invalid-url", None);
     let result = runtime.claim_endpoint("not a url", Gate::Immediate);
     assert!(matches!(result, Err(Error::InvalidUrl(_))));
 }
 
 #[test]
-fn probe_backoff_doubles_and_caps() {
+fn a_probe_result_backs_off_a_refusal_ignores_a_stale_token_and_keeps_no_answer_from_refused() {
     let backoffs: Vec<u64> = (1..=7).map(probe_backoff).collect();
     assert_eq!(backoffs, [1, 2, 4, 8, 16, 30, 30]);
-}
-
-#[test]
-fn a_failed_probe_schedules_the_next_attempt() {
     let mut endpoint = Endpoint::new("127.0.0.1", 65000);
     let refused = || Verdict::Failed(Cause::Refused, "refused".to_owned());
+    endpoint.report_probe_result(endpoint.probe_token() + 1, refused(), 500);
+    assert_eq!(endpoint.status(), Status::Unverified, "a stale result is discarded");
+    assert_eq!(endpoint.last_result_at(), None);
     endpoint.report_probe_result(endpoint.probe_token(), refused(), 1000);
     assert_eq!(endpoint.status(), Status::Refused);
     assert_eq!(endpoint.attempt(), 1);
@@ -180,24 +157,10 @@ fn a_failed_probe_schedules_the_next_attempt() {
     endpoint.report_probe_result(endpoint.probe_token(), refused(), 2000);
     assert_eq!(endpoint.attempt(), 2);
     assert_eq!(endpoint.next_probe_at(), Some(4000));
-}
-
-#[test]
-fn a_stale_probe_result_is_discarded() {
-    let mut endpoint = Endpoint::new("127.0.0.1", 65001);
-    let refused = Verdict::Failed(Cause::Refused, "refused".to_owned());
-    endpoint.report_probe_result(endpoint.probe_token() + 1, refused, 1000);
-    assert_eq!(endpoint.status(), Status::Unverified);
-    assert_eq!(endpoint.last_result_at(), None);
-}
-
-#[test]
-fn a_no_answer_probe_is_not_refused() {
-    let mut endpoint = Endpoint::new("127.0.0.1", 65002);
     let silent = Verdict::Failed(Cause::NoAnswer, "no answer".to_owned());
-    endpoint.report_probe_result(endpoint.probe_token(), silent, 1000);
+    endpoint.report_probe_result(endpoint.probe_token(), silent, 4000);
     assert_eq!(endpoint.status(), Status::NoAnswer);
-    endpoint.report_probe_result(endpoint.probe_token(), Verdict::Connected, 3000);
+    endpoint.report_probe_result(endpoint.probe_token(), Verdict::Connected, 6000);
     assert_eq!(endpoint.status(), Status::Connected);
     assert_eq!(endpoint.attempt(), 0);
     assert_eq!(endpoint.next_probe_at(), None);

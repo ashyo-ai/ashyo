@@ -41,6 +41,12 @@ pub fn fixture(name: &str) -> String {
     fs::read_to_string(path).unwrap()
 }
 
+/// `tests/goldens/<name>.golden`.
+pub fn golden(name: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("{name}.golden"));
+    fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
 /// The instruct baseline on the default instruct template, with `values` over it.
 pub fn stage_instruct(runtime: &Runtime, values: Value) {
     let mut instruct = map(json!({
@@ -63,6 +69,35 @@ pub fn stage_instruct(runtime: &Runtime, values: Value) {
     instruct.extend(map(values));
     let name = "Raw role labels";
     runtime.save_library_object(Kind::InstructTemplate, Some(name), name, &instruct).unwrap();
+}
+
+/// `values` over the default context template.
+pub fn stage_context(runtime: &Runtime, values: Value) {
+    runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &map(values)).unwrap();
+}
+
+/// The default context template renders the context `rows`, untrimmed and without names as stop strings.
+pub fn stage_rows(runtime: &Runtime, rows: Value) {
+    stage_context(runtime, json!({"rows": rows, "trim_spaces": false, "names_as_stop_strings": false}));
+}
+
+/// The staged config: the instruct baseline with `values` over it, and only the system row.
+pub fn stage(runtime: &Runtime, values: Value) {
+    stage_instruct(runtime, values);
+    stage_rows(runtime, json!([{"section": "system_prompt"}]));
+}
+
+/// A chat on `provider`, its system prompt overridden to `system_prompt` when given, and `connection`
+/// overriding its connection.
+pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option<&str>, connection: Value) -> String {
+    let id = runtime.create_chat(None);
+    let patch = settings_patch!(
+        connection_provider: Some(Some(provider)),
+        system_prompt: system_prompt.map(|text| Some(text.to_owned())),
+    );
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    set_connection(runtime, &id, connection);
+    id
 }
 
 /// The config of `runtime` with OpenRouter reached over plain HTTP on the loopback `port`.

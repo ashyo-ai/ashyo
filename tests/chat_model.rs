@@ -2,7 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Turn, messages_to_string, state_to_string,
+    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string,
+    state_to_string,
 };
 use ashyo::config::Config;
 use serde_json::{Value, json};
@@ -14,69 +15,8 @@ mod json;
 #[path = "support/scratch.rs"]
 mod scratch;
 
-use bundle::ts;
+use bundle::{generated, human, message, model, ts, turn, user};
 use json::map;
-
-fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
-    HumanMessage {
-        id: id.to_owned(),
-        role,
-        participant: participant.to_owned(),
-        time_created: ts("2026-08-02T10:00:00.000000Z"),
-        time_modified: None,
-        content: format!("{id} says hi"),
-        content_tokens: None,
-        content_hash: None,
-    }
-}
-
-fn message(id: &str, role: Role, participant: &str) -> Message {
-    Message::Human(human(id, role, participant))
-}
-
-fn user(id: &str) -> Message {
-    message(id, Role::User, "User")
-}
-
-fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelMessage {
-    ModelMessage {
-        id: id.to_owned(),
-        role: Role::Assistant,
-        participant: "Assistant".to_owned(),
-        time_created: ts("2026-08-02T10:00:00.000000Z"),
-        time_modified: None,
-        content: format!("{id} says hi"),
-        content_tokens: None,
-        content_hash: None,
-        provider: Some("koboldcpp".to_owned()),
-        model: None,
-        reasoning: "hmm".to_owned(),
-        completion_tokens: 0,
-        reasoning_tokens: 0,
-        reasoning_hash: None,
-        content_duration,
-        reasoning_duration,
-        reply_received_time: None,
-        finish_reason: None,
-    }
-}
-
-fn generated(id: &str, content_duration: f64, reasoning_duration: f64) -> Message {
-    Message::Model(model(id, content_duration, reasoning_duration))
-}
-
-fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
-    Turn {
-        id: id.to_owned(),
-        parent: None,
-        label: None,
-        enabled: true,
-        time_created: ts("2026-08-02T10:00:00.000000Z"),
-        time_modified: None,
-        active_message: (!alternates.is_empty()).then_some(active),
-        alternates,
-    }
-}
 
 fn alternates(ids: &[&str], active: usize) -> Turn {
     turn("t", ids.iter().map(|id| user(id)).collect(), active)
@@ -113,32 +53,16 @@ fn turn_ids(chat: &Chat) -> Vec<&str> {
 // Turn container.
 
 #[test]
-fn insert_before_the_active_alternate_shifts_the_active_index() {
-    let mut turn = alternates(&["a", "b", "c"], 1);
-    turn.insert_item(0, user("x"));
-    assert_eq!(alternate_ids(&turn), ["x", "a", "b", "c"]);
-    assert_eq!(turn.active_message, Some(2));
-    assert!(turn.time_modified.is_some());
-}
-
-#[test]
-fn insert_at_the_active_alternate_shifts_the_active_index() {
-    let mut turn = alternates(&["a", "b", "c"], 1);
-    turn.insert_item(1, user("x"));
-    assert_eq!(alternate_ids(&turn), ["a", "x", "b", "c"]);
-    assert_eq!(turn.active_message, Some(2));
-}
-
-#[test]
-fn insert_after_the_active_alternate_keeps_the_active_index() {
-    let mut turn = alternates(&["a", "b", "c"], 1);
-    turn.insert_item(2, user("x"));
-    assert_eq!(alternate_ids(&turn), ["a", "b", "x", "c"]);
-    assert_eq!(turn.active_message, Some(1));
-}
-
-#[test]
-fn append_makes_the_new_alternate_active() {
+fn inserting_an_alternate_shifts_the_active_index_past_it_and_appending_activates_the_new_one() {
+    // The insertion index, the alternates after, and the active index after, from `a b c` with `b` active.
+    let cases = [(0, ["x", "a", "b", "c"], 2), (1, ["a", "x", "b", "c"], 2), (2, ["a", "b", "x", "c"], 1)];
+    for (index, ids, active) in cases {
+        let mut turn = alternates(&["a", "b", "c"], 1);
+        turn.insert_item(index, user("x"));
+        assert_eq!(alternate_ids(&turn), ids, "inserting at {index}");
+        assert_eq!(turn.active_message, Some(active), "inserting at {index}");
+        assert!(turn.time_modified.is_some());
+    }
     let mut turn = alternates(&["a", "b"], 0);
     turn.append_item(user("x"));
     assert_eq!(alternate_ids(&turn), ["a", "b", "x"]);
@@ -147,84 +71,41 @@ fn append_makes_the_new_alternate_active() {
 }
 
 #[test]
-fn delete_before_the_active_alternate_shifts_the_active_index() {
-    let mut turn = alternates(&["a", "b", "c"], 1);
-    assert_eq!(turn.delete_item(0).id(), "a");
-    assert_eq!(alternate_ids(&turn), ["b", "c"]);
-    assert_eq!(turn.active_message, Some(0));
-    assert!(turn.time_modified.is_some());
+fn deleting_an_alternate_keeps_the_active_one_or_activates_the_next_or_the_new_last() {
+    // The alternates and the active index, the deleted index, then the alternates and the active index after.
+    let cases: [(&[&str], usize, usize, &[&str], Option<usize>); 5] = [
+        (&["a", "b", "c"], 1, 0, &["b", "c"], Some(0)),
+        (&["a", "b", "c"], 1, 1, &["a", "c"], Some(1)),
+        (&["a", "b", "c"], 2, 2, &["a", "b"], Some(1)),
+        (&["a", "b", "c"], 1, 2, &["a", "b"], Some(1)),
+        (&["a"], 0, 0, &[], None),
+    ];
+    for (ids, active, index, ids_after, active_after) in cases {
+        let mut turn = alternates(ids, active);
+        assert_eq!(turn.delete_item(index).id(), ids[index]);
+        assert_eq!(alternate_ids(&turn), ids_after, "{ids:?} with {active} active, deleting {index}");
+        assert_eq!(turn.active_message, active_after, "{ids:?} with {active} active, deleting {index}");
+        assert!(turn.time_modified.is_some());
+    }
 }
 
 #[test]
-fn delete_at_the_active_alternate_activates_the_next_one() {
-    let mut turn = alternates(&["a", "b", "c"], 1);
-    turn.delete_item(1);
-    assert_eq!(alternate_ids(&turn), ["a", "c"]);
-    assert_eq!(turn.active_message, Some(1));
-}
-
-#[test]
-fn delete_at_the_active_last_alternate_activates_the_new_last_one() {
-    let mut turn = alternates(&["a", "b", "c"], 2);
-    turn.delete_item(2);
-    assert_eq!(alternate_ids(&turn), ["a", "b"]);
-    assert_eq!(turn.active_message, Some(1));
-}
-
-#[test]
-fn delete_after_the_active_alternate_keeps_the_active_index() {
-    let mut turn = alternates(&["a", "b", "c"], 1);
-    turn.delete_item(2);
-    assert_eq!(alternate_ids(&turn), ["a", "b"]);
-    assert_eq!(turn.active_message, Some(1));
-}
-
-#[test]
-fn delete_of_the_only_alternate_leaves_no_active_index() {
-    let mut turn = alternates(&["a"], 0);
-    turn.delete_item(0);
-    assert!(turn.alternates.is_empty());
-    assert_eq!(turn.active_message, None);
-}
-
-#[test]
-fn move_forward_across_the_active_alternate_shifts_it_back() {
-    let mut turn = alternates(&["a", "b", "c", "d"], 1);
-    turn.move_item(0, 2);
-    assert_eq!(alternate_ids(&turn), ["b", "c", "a", "d"]);
-    assert_eq!(turn.active_message, Some(0));
-    assert!(turn.time_modified.is_some());
-}
-
-#[test]
-fn move_backward_across_the_active_alternate_shifts_it_forward() {
-    let mut turn = alternates(&["a", "b", "c", "d"], 1);
-    turn.move_item(3, 0);
-    assert_eq!(alternate_ids(&turn), ["d", "a", "b", "c"]);
-    assert_eq!(turn.active_message, Some(2));
-}
-
-#[test]
-fn moving_the_active_alternate_keeps_it_active() {
-    let mut turn = alternates(&["a", "b", "c", "d"], 1);
-    turn.move_item(1, 3);
-    assert_eq!(alternate_ids(&turn), ["a", "c", "d", "b"]);
-    assert_eq!(turn.active_message, Some(3));
-    turn.move_item(3, 0);
-    assert_eq!(alternate_ids(&turn), ["b", "a", "c", "d"]);
-    assert_eq!(turn.active_message, Some(0));
-}
-
-#[test]
-fn move_beside_the_active_alternate_keeps_the_active_index() {
-    let mut turn = alternates(&["a", "b", "c", "d"], 0);
-    turn.move_item(3, 2);
-    assert_eq!(alternate_ids(&turn), ["a", "b", "d", "c"]);
-    assert_eq!(turn.active_message, Some(0));
-}
-
-#[test]
-fn move_onto_its_own_index_changes_nothing() {
+fn moving_an_alternate_keeps_the_active_one_active_and_onto_its_own_index_changes_nothing() {
+    // The active index and the move, then the alternates and the active index after, from `a b c d`.
+    let cases = [
+        (1, (0, 2), ["b", "c", "a", "d"], 0),
+        (1, (3, 0), ["d", "a", "b", "c"], 2),
+        (1, (1, 3), ["a", "c", "d", "b"], 3),
+        (3, (3, 0), ["d", "a", "b", "c"], 0),
+        (0, (3, 2), ["a", "b", "d", "c"], 0),
+    ];
+    for (active, (from, to), ids, active_after) in cases {
+        let mut turn = alternates(&["a", "b", "c", "d"], active);
+        turn.move_item(from, to);
+        assert_eq!(alternate_ids(&turn), ids, "{active} active, moving {from} to {to}");
+        assert_eq!(turn.active_message, Some(active_after), "{active} active, moving {from} to {to}");
+        assert!(turn.time_modified.is_some());
+    }
     let mut turn = alternates(&["a", "b"], 0);
     turn.move_item(1, 1);
     assert_eq!(turn, alternates(&["a", "b"], 0));
@@ -1042,50 +923,9 @@ fn loaded_turns() -> Vec<Turn> {
 }
 
 #[test]
-fn loading_with_every_item_present_changes_and_rewrites_nothing() {
-    let dir = scratch::dir("present");
-    let bundle = full_bundle(loaded_turns());
-    let written = write_marked(&dir, &bundle);
-    let chat = Chat::load(&dir, &full_config()).unwrap();
-    assert_eq!(chat.state, bundle.state);
-    assert_eq!(chat.turns, bundle.turns);
-    assert_eq!(read(&dir, "state.json"), written.state);
-    assert_eq!(read(&dir, "messages.jsonl"), written.messages);
-}
-
-#[test]
-fn loading_with_every_item_absent_resets_each_selection() {
-    let dir = scratch::dir("absent");
-    let bundle = full_bundle(loaded_turns());
-    let written = write_marked(&dir, &bundle);
-    let chat = Chat::load(&dir, &Config::default()).unwrap();
-
-    let mut expected = bundle.state.clone();
-    expected.connection.preset = None;
-    expected.samplers.chat_completions.preset = None;
-    expected.samplers.chat_completions.overrides.clear();
-    expected.samplers.text_completions.preset = None;
-    expected.samplers.text_completions.overrides.clear();
-    expected.prompt.system_prompt.preset = Some("Default".to_owned());
-    expected.prompt.system_prompt.overrides.clear();
-    expected.prompt.context_template.preset = Some("Default".to_owned());
-    expected.prompt.instruct_template.preset = Some("Raw role labels".to_owned());
-    expected.participants.persona.preset = "User".to_owned();
-    expected.participants.persona.overrides.clear();
-    expected.participants.character.preset = "Assistant".to_owned();
-    expected.participants.character.overrides.clear();
-    assert_eq!(chat.state, expected);
-    assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})));
-    assert_eq!(chat.state.samplers.chat_completions.hidden_groups, ["penalties"]);
-    assert_eq!(chat.turns, bundle.turns);
-    assert_eq!(read(&dir, "state.json"), state_to_string(&expected));
-    assert_eq!(read(&dir, "messages.jsonl"), written.messages);
-}
-
-#[test]
-fn loading_resets_only_the_selection_whose_item_is_absent() {
+fn loading_resets_only_the_selections_whose_items_are_absent() {
     type Remove = fn(&mut Config);
-    let cases: [(&str, Remove); 9] = [
+    let cases: [(&str, Remove); 10] = [
         ("connection", |c| c.connection_presets.clear()),
         ("chat_completions", |c| c.sampler_presets.chat_completions.clear()),
         ("text_completions", |c| c.sampler_presets.text_completions.clear()),
@@ -1095,51 +935,61 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
         ("persona", |c| c.personas.retain(|i| i.name != "Ada")),
         ("character", |c| c.characters.retain(|i| i.name != "Aria")),
         ("none", |_| {}),
+        ("all", |c| *c = Config::default()),
     ];
+    let bundle = full_bundle(loaded_turns());
     let full = Chat::load(
         &{
             let dir = scratch::dir("only-full");
-            write_marked(&dir, &full_bundle(loaded_turns()));
+            write_marked(&dir, &bundle);
             dir
         },
         &full_config(),
     )
-    .unwrap()
-    .state;
+    .unwrap();
+    assert_eq!((&full.state, &full.turns), (&bundle.state, &bundle.turns), "every item present loads as written");
+    let full = full.state;
+    let reset = |expected: &mut State, kind: &str| match kind {
+        "connection" => expected.connection.preset = None,
+        "chat_completions" => {
+            expected.samplers.chat_completions.preset = None;
+            expected.samplers.chat_completions.overrides.clear();
+        }
+        "text_completions" => {
+            expected.samplers.text_completions.preset = None;
+            expected.samplers.text_completions.overrides.clear();
+        }
+        "system_prompt" => {
+            expected.prompt.system_prompt.preset = Some("Default".to_owned());
+            expected.prompt.system_prompt.overrides.clear();
+        }
+        "context_template" => expected.prompt.context_template.preset = Some("Default".to_owned()),
+        "instruct_template" => expected.prompt.instruct_template.preset = Some("Raw role labels".to_owned()),
+        "persona" => {
+            expected.participants.persona.preset = "User".to_owned();
+            expected.participants.persona.overrides.clear();
+        }
+        "character" => {
+            expected.participants.character.preset = "Assistant".to_owned();
+            expected.participants.character.overrides.clear();
+        }
+        _ => {}
+    };
     for (kind, remove) in cases {
         let dir = scratch::dir(&format!("only-{kind}"));
         let written = write_marked(&dir, &full_bundle(loaded_turns()));
         let mut config = full_config();
         remove(&mut config);
-        let state = Chat::load(&dir, &config).unwrap().state;
+        let chat = Chat::load(&dir, &config).unwrap();
         let mut expected = full.clone();
         match kind {
-            "connection" => expected.connection.preset = None,
-            "chat_completions" => {
-                expected.samplers.chat_completions.preset = None;
-                expected.samplers.chat_completions.overrides.clear();
-            }
-            "text_completions" => {
-                expected.samplers.text_completions.preset = None;
-                expected.samplers.text_completions.overrides.clear();
-            }
-            "system_prompt" => {
-                expected.prompt.system_prompt.preset = Some("Default".to_owned());
-                expected.prompt.system_prompt.overrides.clear();
-            }
-            "context_template" => expected.prompt.context_template.preset = Some("Default".to_owned()),
-            "instruct_template" => expected.prompt.instruct_template.preset = Some("Raw role labels".to_owned()),
-            "persona" => {
-                expected.participants.persona.preset = "User".to_owned();
-                expected.participants.persona.overrides.clear();
-            }
-            "character" => {
-                expected.participants.character.preset = "Assistant".to_owned();
-                expected.participants.character.overrides.clear();
-            }
-            _ => {}
+            "all" => cases[..8].iter().for_each(|(kind, _)| reset(&mut expected, kind)),
+            kind => reset(&mut expected, kind),
         }
-        assert_eq!(state, expected, "{kind}");
+        assert_eq!(chat.state, expected, "{kind}");
+        assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})), "{kind}: overrides stay");
+        assert_eq!(chat.state.samplers.chat_completions.hidden_groups, ["penalties"], "{kind}");
+        assert_eq!(chat.turns, bundle.turns, "{kind}");
         let rewritten = if kind == "none" { written.state.clone() } else { state_to_string(&expected) };
         assert_eq!(read(&dir, "state.json"), rewritten, "{kind}");
         assert_eq!(read(&dir, "messages.jsonl"), written.messages, "{kind}");

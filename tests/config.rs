@@ -45,32 +45,21 @@ fn chatml(config: &mut Config) -> &mut InstructTemplate {
 }
 
 #[test]
-fn missing_file_yields_defaults_and_writes_nothing() {
-    let dir = scratch::dir("missing");
+fn loading_yields_the_defaults_for_a_missing_file_and_never_rewrites_one_and_the_defaults_save_as_the_version() {
+    let dir = scratch::dir("load");
     let path = dir.join("ashyo.json");
     let config = Config::load(&path).unwrap();
     assert_eq!(config, Config::default());
-    assert!(!dir.exists());
-}
-
-#[test]
-fn load_never_rewrites_the_file() {
-    let dir = scratch::dir("no_rewrite");
+    assert!(!dir.exists(), "nothing written for a missing file");
+    assert_eq!(config.to_value(), json!({"version": 0}));
+    assert_eq!(load(json!({"version": 0})).unwrap(), config);
+    assert_eq!(load(json!({})).unwrap(), config);
     fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("ashyo.json");
     let text = r#"{"backend": {"read_timeout": 60}}"#;
     fs::write(&path, text).unwrap();
     let config = Config::load(&path).unwrap();
     assert_eq!(config.backend.read_timeout, 60);
-    assert_eq!(fs::read_to_string(&path).unwrap(), text);
-}
-
-#[test]
-fn defaults_save_as_the_version_alone_and_load_back_equal() {
-    let config = Config::default();
-    assert_eq!(config.to_value(), json!({"version": 0}));
-    assert_eq!(load(json!({"version": 0})).unwrap(), config);
-    assert_eq!(load(json!({})).unwrap(), config);
+    assert_eq!(fs::read_to_string(&path).unwrap(), text, "never rewritten by a load");
 }
 
 #[test]
@@ -331,6 +320,25 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
     let loaded = load(saved).unwrap();
     let copy = loaded.instruct_templates.iter().find(|t| t.name == "My ChatML").unwrap();
     assert_eq!(copy.stop_sequence, Some(StopSequence::Text("<|im_end|>".to_owned())));
+    config.connection_presets.push(ConnectionPreset {
+        name: "New".to_owned(),
+        provider: koboldcpp::KEY,
+        protocol: Protocol::TextCompletions,
+        address: None,
+        account: None,
+        port: None,
+        model: None,
+        context_size: None,
+        context_size_auto_update: false,
+        model_providers: Vec::new(),
+        model_quantizations: Vec::new(),
+        allow_fallback_providers: true,
+    });
+    assert_eq!(
+        config.to_value()["connection_presets"],
+        json!([{"name": "New", "provider": "koboldcpp", "protocol": "text_completions"}]),
+        "a preset built in code, its required keys alone"
+    );
 }
 
 #[test]
@@ -599,29 +607,6 @@ fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
 fn parse_errors_and_non_object_roots_are_reported() {
     assert!(matches!(Config::parse("{"), Err(Error::Parse(_))));
     assert_eq!(error_path(json!([])).1, "config");
-}
-
-#[test]
-fn programmatic_presets_are_written_with_their_required_keys() {
-    let mut config = Config::default();
-    config.connection_presets.push(ConnectionPreset {
-        name: "New".to_owned(),
-        provider: koboldcpp::KEY,
-        protocol: Protocol::TextCompletions,
-        address: None,
-        account: None,
-        port: None,
-        model: None,
-        context_size: None,
-        context_size_auto_update: false,
-        model_providers: Vec::new(),
-        model_quantizations: Vec::new(),
-        allow_fallback_providers: true,
-    });
-    assert_eq!(
-        config.to_value()["connection_presets"],
-        json!([{"name": "New", "provider": "koboldcpp", "protocol": "text_completions"}])
-    );
 }
 
 // API keys moved to accounts.

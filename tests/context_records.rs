@@ -8,15 +8,16 @@ use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, ItemIndex, Itemization, ItemizationStatus,
-    ItemizedPrompt, Method, Overhead, Overview, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType,
-    Snapshot, Store, Tier, TreeNode, TreeNodeKind, Trigger, Unit, hash_context_content, index_context_item_log,
+    ItemizedPrompt, Method, Overhead, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot,
+    Store, Tier, TreeNode, TreeNodeKind, Trigger, Unit, hash_context_content, index_context_item_log,
     persist_context_record, read_message_itemization, sweep_chat_context_records, sweep_chat_context_store,
 };
 use ashyo::prompt::{CandidateKind, Inputs};
-use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::settings_patch;
+use ashyo::provider::koboldcpp;
 use serde_json::{Map, Value, json};
 
+#[path = "support/chats.rs"]
+mod chats;
 #[path = "support/estimate.rs"]
 mod estimate;
 #[path = "support/json.rs"]
@@ -26,6 +27,7 @@ mod scratch;
 #[path = "support/transcript.rs"]
 mod transcript;
 
+use chats::{chat, openrouter_chat, stage_instruct};
 use estimate::{NoCounts, estimator, vocabulary_knowing_no_slugs};
 use json::map;
 use transcript::{add_user_turn, model_message, populate_long_transcript};
@@ -42,29 +44,7 @@ fn scratch(name: &str) -> (PathBuf, Store) {
 
 /// The shipped config with the default context template rendering only the system prompt.
 fn config() -> Config {
-    let mut config = Config::default();
-    config
-        .update_item(
-            Kind::ContextTemplate,
-            "Default",
-            &map(json!({"rows": [{"section": "system_prompt"}], "trim_spaces": false})),
-        )
-        .unwrap();
-    config
-}
-
-fn stage_instruct(config: &mut Config, values: Value) {
-    config.update_item(Kind::InstructTemplate, "Raw role labels", &map(values)).unwrap();
-}
-
-fn chat(config: &mut Config, system_prompt: &str) -> Chat {
-    let mut chat = Chat::new(None);
-    let patch = settings_patch!(
-        connection_provider: Some(Some(koboldcpp::KEY)),
-        system_prompt: Some(Some(system_prompt.to_owned())),
-    );
-    chat.update_settings(config, &patch).unwrap();
-    chat
+    chats::config(json!([{"section": "system_prompt"}]))
 }
 
 /// Estimated through the shipped vocabularies and planned as a generation does.
@@ -223,57 +203,40 @@ fn delete_message(chat: &mut Chat, id: &str) {
 // The store.
 
 #[test]
-fn store_hash_known_vectors() {
+fn the_content_hash_is_sha256() {
     assert_eq!(hash_context_content(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     assert_eq!(hash_context_content("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 }
 
 #[test]
-fn store_blob_round_trip() {
-    let (_, store) = scratch("blob-round-trip");
+fn blobs_are_written_once_by_content_hash_listed_without_temp_files_and_deleted() {
+    let (_, store) = scratch("blobs");
     let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     assert_eq!(hash.len(), 64);
     assert_eq!(hash, hash_context_content(UNICODE_CONTENT));
     assert_eq!(store.read_blob(&hash).unwrap().unwrap(), UNICODE_CONTENT);
     assert_eq!(fs::metadata(store.blob_file(&hash)).unwrap().len(), UNICODE_CONTENT.len() as u64);
     assert_eq!(store.read_blob(&"a".repeat(64)).unwrap(), None);
-}
-
-#[test]
-fn store_blob_write_if_absent() {
-    let (_, store) = scratch("blob-write-if-absent");
-    let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     fs::write(store.blob_file(&hash), "SENTINEL").unwrap();
     assert_eq!(store.write_blob(UNICODE_CONTENT).unwrap(), hash);
-    assert_eq!(store.read_blob(&hash).unwrap().unwrap(), "SENTINEL");
-    assert_eq!(store.list_blob_hashes().unwrap().len(), 1);
-}
-
-#[test]
-fn store_blob_list_excludes_temp_files() {
-    let (_, store) = scratch("blob-list");
-    let first = store.write_blob(UNICODE_CONTENT).unwrap();
+    assert_eq!(store.read_blob(&hash).unwrap().unwrap(), "SENTINEL", "written only while absent");
     let second = store.write_blob("Another item entirely.").unwrap();
     write_temp_file(&store.blobs_dir(), "stray");
     let mut hashes = store.list_blob_hashes().unwrap();
     hashes.sort();
-    assert_eq!(hashes, sorted(vec![&first, &second]));
+    assert_eq!(hashes, sorted(vec![&hash, &second]));
+    store.delete_blob(&second).unwrap();
+    assert_eq!(store.read_blob(&second).unwrap(), None);
+    assert_eq!(store.list_blob_hashes().unwrap(), [hash]);
 }
 
 #[test]
-fn store_blob_delete() {
-    let (_, store) = scratch("blob-delete");
-    let kept = store.write_blob(UNICODE_CONTENT).unwrap();
-    let doomed = store.write_blob("Another item entirely.").unwrap();
-    store.delete_blob(&doomed).unwrap();
-    assert_eq!(store.read_blob(&doomed).unwrap(), None);
-    assert_eq!(store.list_blob_hashes().unwrap(), [kept]);
-}
-
-#[test]
-fn store_record_round_trip() {
-    let (_, store) = scratch("record-round-trip");
+fn records_round_trip_read_a_torn_one_as_none_delete_and_refuse_empty_data() {
+    let (_, store) = scratch("records");
     let record_id = "00000000-0000-4000-8000-0000000000aa";
+    let error = store.write_record(record_id, "").unwrap_err();
+    assert_eq!(error.to_string(), "Context record data for message \"00000000-0000-4000-8000-0000000000aa\" is empty.");
+    assert!(!store.dir().exists());
     let hash = hash_context_content(UNICODE_CONTENT);
     let data = format!("{{\"version\":0,\"message_id\":\"{record_id}\",\"inputs_hash\":\"{hash}\"}}");
     store.write_record(record_id, &data).unwrap();
@@ -281,81 +244,36 @@ fn store_record_round_trip() {
     assert_eq!(record["version"], 0);
     assert_eq!(record["message_id"], record_id);
     assert_eq!(record["inputs_hash"], hash.as_str());
-    assert_eq!(store.list_record_ids().unwrap(), [record_id]);
-}
-
-#[test]
-fn store_record_tolerates_truncation() {
-    let (_, store) = scratch("record-truncation");
-    let record_id = "00000000-0000-4000-8000-0000000000bb";
-    write_raw(&store.record_file(record_id), "{\"version\":0,\"message_id\":\"00000000");
-    assert_eq!(store.read_record(record_id).unwrap(), None);
-    assert_eq!(store.list_record_ids().unwrap(), [record_id]);
-}
-
-#[test]
-fn store_record_delete() {
-    let (_, store) = scratch("record-delete");
-    let record_id = "00000000-0000-4000-8000-0000000000aa";
-    store.write_record(record_id, "{\"version\":0}").unwrap();
+    let torn_id = "00000000-0000-4000-8000-0000000000bb";
+    write_raw(&store.record_file(torn_id), "{\"version\":0,\"message_id\":\"00000000");
+    assert_eq!(store.read_record(torn_id).unwrap(), None);
+    let mut ids = store.list_record_ids().unwrap();
+    ids.sort();
+    assert_eq!(ids, [record_id, torn_id]);
     store.delete_record(record_id).unwrap();
     assert_eq!(store.read_record(record_id).unwrap(), None);
-    assert!(store.list_record_ids().unwrap().is_empty());
+    assert_eq!(store.list_record_ids().unwrap(), [torn_id]);
 }
 
 #[test]
-fn store_record_rejects_empty_data() {
-    let (_, store) = scratch("record-empty");
-    let error = store.write_record("00000000-0000-4000-8000-0000000000aa", "").unwrap_err();
-    assert_eq!(error.to_string(), "Context record data for message \"00000000-0000-4000-8000-0000000000aa\" is empty.");
-    assert!(!store.dir().exists());
-}
-
-#[test]
-fn store_log_rejects_empty_lines() {
-    let (_, store) = scratch("log-empty");
+fn the_item_log_appends_in_order_past_a_torn_tail_and_refuses_empty_lines() {
+    let (_, store) = scratch("item-log");
     assert!(store.append_item_log(&[format_log_entry_line(1, "h"), String::new()]).is_err());
     assert!(!store.item_log_file().exists());
-}
-
-#[test]
-fn store_log_append_preserves_order() {
-    let (_, store) = scratch("log-order");
     let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     store.append_item_log(&[format_log_entry_line(1, &hash), format_log_entry_line(2, &hash)]).unwrap();
     store.append_item_log(&[format_log_entry_line(3, &hash)]).unwrap();
     assert_eq!(log_seqs(&store), [1, 2, 3]);
-}
-
-#[test]
-fn store_log_skips_torn_tail() {
-    let (_, store) = scratch("log-torn");
-    let hash = store.write_blob(UNICODE_CONTENT).unwrap();
-    store
-        .append_item_log(&[
-            format_log_entry_line(1, &hash),
-            format_log_entry_line(2, &hash),
-            format_log_entry_line(3, &hash),
-        ])
-        .unwrap();
     write_torn_log_line(&store, 4);
     assert_eq!(log_lines(&store).len(), 4);
-    assert_eq!(log_seqs(&store), [1, 2, 3]);
+    assert_eq!(log_seqs(&store), [1, 2, 3], "the torn tail is skipped");
+    store.append_item_log(&[format_log_entry_line(4, &hash)]).unwrap();
+    assert_eq!(log_lines(&store).len(), 5);
+    assert_eq!(log_seqs(&store), [1, 2, 3, 4], "appended past the torn line");
 }
 
 #[test]
-fn store_log_append_after_a_torn_tail_keeps_the_new_lines() {
-    let (_, store) = scratch("log-append-after-torn");
-    let hash = store.write_blob(UNICODE_CONTENT).unwrap();
-    store.append_item_log(&[format_log_entry_line(1, &hash)]).unwrap();
-    write_torn_log_line(&store, 2);
-    store.append_item_log(&[format_log_entry_line(2, &hash)]).unwrap();
-    assert_eq!(log_lines(&store).len(), 3);
-    assert_eq!(log_seqs(&store), [1, 2]);
-}
-
-#[test]
-fn store_log_compaction_preserves_seqs() {
+fn compacting_the_item_log_keeps_the_selected_seqs_and_later_appends() {
     let (_, store) = scratch("log-compaction");
     let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     store
@@ -375,7 +293,7 @@ fn store_log_compaction_preserves_seqs() {
 }
 
 #[test]
-fn store_sweep_respects_grace() {
+fn sweeping_spares_temp_files_within_the_grace() {
     let (_, store) = scratch("sweep-grace");
     write_temp_file(&store.records_dir(), "orphan");
     assert_eq!(store.sweep_temp_files(ashyo::context::CONTEXT_SWEEP_GRACE).unwrap(), 0);
@@ -383,7 +301,7 @@ fn store_sweep_respects_grace() {
 }
 
 #[test]
-fn store_sweep_collects_stale_temps() {
+fn sweeping_collects_stale_temp_files_alone() {
     let (_, store) = scratch("sweep-stale");
     let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     store.append_item_log(&[format_log_entry_line(1, &hash)]).unwrap();
@@ -396,7 +314,7 @@ fn store_sweep_collects_stale_temps() {
 }
 
 #[test]
-fn store_absent_reads_empty() {
+fn an_absent_store_reads_empty_and_is_not_created_by_reading() {
     let (dir, store) = scratch("absent");
     assert!(store.read_item_log().unwrap().is_empty());
     assert!(store.list_blob_hashes().unwrap().is_empty());
@@ -414,7 +332,7 @@ fn store_absent_reads_empty() {
 fn record_send_first_generation() {
     let (_, store) = scratch("record-first");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let user = add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let record = read_record(&store, &message);
@@ -441,7 +359,7 @@ fn record_send_first_generation() {
 fn record_writes_the_snapshot_and_its_frozen_inputs() {
     let (_, store) = scratch("record-snapshot");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = freeze(&chat, &config, RequestType::Completion, None);
     snapshot.backend_count = Some(42);
@@ -476,7 +394,7 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
 /// Six long user turns over a 1300-token context, so the planned snapshot evicts a run.
 fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
     let mut config = config();
-    let mut chat = chat(&mut config, "Be brief.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     for index in 0..6 {
         add_user_turn(&mut chat, &format!("Message {index} {}", "word ".repeat(40)));
     }
@@ -573,7 +491,7 @@ fn a_recorded_eviction_missing_its_kind_policy_or_strategy_reads_back_the_defaul
 fn record_send_overlapping_window_appends_only_new() {
     let (_, store) = scratch("record-overlap");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let first = generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -590,7 +508,7 @@ fn record_send_overlapping_window_appends_only_new() {
 fn record_swipe_skips_its_own_turn() {
     let (_, store) = scratch("record-swipe");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -609,7 +527,7 @@ fn record_swipe_skips_its_own_turn() {
 fn record_settings_change_forks_affected_items() {
     let (_, store) = scratch("record-settings-change");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let first = generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -639,7 +557,7 @@ fn record_settings_change_forks_affected_items() {
 fn record_index_cached_matches_full_scan() {
     let (_, store) = scratch("record-index-cached");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
     assert_eq!(chat.context_item_index, None);
@@ -657,7 +575,7 @@ fn record_index_cached_matches_full_scan() {
 fn record_index_swipe_dedups_against_cache() {
     let (_, store) = scratch("record-index-swipe");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     chat.context_item_index = Some(ItemIndex::default());
     add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
@@ -671,7 +589,7 @@ fn record_index_swipe_dedups_against_cache() {
 fn record_index_fallback_resumes_without_cache() {
     let (_, store) = scratch("record-index-fallback");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     chat.context_item_index = Some(ItemIndex::default());
     add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
@@ -687,7 +605,7 @@ fn record_index_fallback_resumes_without_cache() {
 fn record_of_a_message_in_no_turn_writes_nothing() {
     let (_, store) = scratch("record-no-turn");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     persist_context_record(&store, &mut chat, "nowhere", &snapshot).unwrap();
@@ -700,7 +618,7 @@ fn record_of_a_message_in_no_turn_writes_nothing() {
 fn gc_record_collects_deleted_messages() {
     let (_, store) = scratch("gc-records");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let first = generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -721,7 +639,7 @@ fn gc_record_collects_deleted_messages() {
 fn gc_blob_scrubs_deleted_message_content() {
     let (_, store) = scratch("gc-deleted-content");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -751,7 +669,7 @@ fn gc_blob_scrubs_deleted_message_content() {
 fn gc_blob_scrubs_superseded_content() {
     let (_, store) = scratch("gc-superseded-content");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let user = add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -777,7 +695,7 @@ fn gc_blob_scrubs_superseded_content() {
 fn gc_compaction_preserves_sparse_seqs() {
     let (_, store) = scratch("gc-compaction");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a terse chronicler.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a terse chronicler."));
     add_user_turn(&mut chat, "First question.");
     let first = generate(&store, &config, &mut chat, "First answer.");
     add_user_turn(&mut chat, "Second question.");
@@ -830,7 +748,7 @@ fn gc_compaction_preserves_sparse_seqs() {
 fn gc_compaction_invalidates_item_log_index() {
     let (_, store) = scratch("gc-compaction-index");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a terse chronicler.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a terse chronicler."));
     add_user_turn(&mut chat, "First question.");
     let first = generate(&store, &config, &mut chat, "First answer.");
     chat.context_item_index = Some(index_context_item_log(&store).unwrap());
@@ -849,7 +767,7 @@ fn gc_compaction_invalidates_item_log_index() {
 fn gc_crash_uninterpretable_record_aborts_blob_gc() {
     let (_, store) = scratch("gc-crash");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a stern archivist.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a stern archivist."));
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
     add_user_turn(&mut chat, "Three.");
@@ -881,7 +799,7 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
 fn gc_malformed_ranges_abort_blob_gc() {
     let (_, store) = scratch("gc-malformed-ranges");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a stern archivist.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a stern archivist."));
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
     let orphan = store.write_blob("Unreferenced.").unwrap();
@@ -896,7 +814,7 @@ fn gc_malformed_ranges_abort_blob_gc() {
 fn gc_only_version_zero_is_understood() {
     let (_, store) = scratch("gc-version");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a stern archivist.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a stern archivist."));
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
     let orphan = store.write_blob("Unreferenced.").unwrap();
@@ -913,7 +831,7 @@ fn gc_only_version_zero_is_understood() {
 fn gc_grace_protects_fresh_blobs() {
     let (_, store) = scratch("gc-grace");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a stern archivist.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a stern archivist."));
     add_user_turn(&mut chat, "One.");
     generate(&store, &config, &mut chat, "Two.");
     let orphan = store.write_blob("Written seconds ago.").unwrap();
@@ -927,7 +845,7 @@ fn gc_grace_protects_fresh_blobs() {
 fn gc_empty_store_sweeps_cleanly() {
     let (dir, store) = scratch("gc-empty");
     let mut config = config();
-    let mut chat = chat(&mut config, "Nothing here.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Nothing here."));
     assert_eq!(sweep_chat_context_records(&store, &chat).unwrap(), 0);
     sweep_chat_context_store(&store, &mut chat, NO_GRACE).unwrap();
     assert!(store.list_record_ids().unwrap().is_empty());
@@ -1019,23 +937,11 @@ fn overheads(tree: &TreeNode) -> Vec<&TreeNode> {
     tree.children.iter().filter(|child| matches!(child.kind, TreeNodeKind::Overhead(_))).collect()
 }
 
-fn openrouter_chat(config: &mut Config, model: &str, system_prompt: &str) -> Chat {
-    let mut chat = Chat::new(None);
-    let patch = settings_patch!(
-        connection_provider: Some(Some(openrouter::KEY)),
-        system_prompt: Some(Some(system_prompt.to_owned())),
-    );
-    chat.update_settings(config, &patch).unwrap();
-    let patch = settings_patch!(connection_overrides: map(json!({"model": model})));
-    chat.update_settings(config, &patch).unwrap();
-    chat
-}
-
 #[test]
 fn itemization_reads_the_record_back_after_a_settings_change() {
     let (_, store) = scratch("itemization-settings-change");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let (first, first_snapshot) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &NoCounts, None);
     add_user_turn(&mut chat, "Tell me a story.");
@@ -1109,7 +1015,7 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
 fn itemization_marks_content_whose_blob_is_gone() {
     let (_, store) = scratch("itemization-markers");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let user = add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
     add_user_turn(&mut chat, "Tell me a story.");
@@ -1130,7 +1036,7 @@ fn itemization_marks_content_whose_blob_is_gone() {
 fn itemization_is_unavailable_for_a_human_message() {
     let (_, store) = scratch("itemization-human");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let user = add_user_turn(&mut chat, "Hello there.");
     generate(&store, &config, &mut chat, "Well met, traveler.");
     let itemization = itemize(&store, &chat, &user);
@@ -1144,7 +1050,7 @@ fn itemization_is_unavailable_for_a_human_message() {
 fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
     let (_, store) = scratch("itemization-in-memory");
     let mut config = config();
-    let mut chat = chat(&mut config, "Temporary.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("Temporary."));
     add_user_turn(&mut chat, "No record for this one.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     let message = model_message(&chat, "Held in memory only.");
@@ -1167,7 +1073,7 @@ fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
 fn itemization_falls_back_to_memory_when_the_record_does_not_read_back() {
     let (_, store) = scratch("itemization-unreadable");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &NoCounts, None);
     chat.prompt_snapshots.insert(message.clone(), snapshot.clone());
@@ -1187,7 +1093,7 @@ fn itemization_falls_back_to_memory_when_the_record_does_not_read_back() {
 
 /// Each alternate's prompt snapshot is held in memory; returns the turn's and alternates' ids.
 fn chat_holding_snapshots(config: &mut Config) -> (Chat, String, [String; 2]) {
-    let mut chat = chat(config, "You are a concise storyteller.");
+    let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, config, RequestType::Completion, None);
     let first = model_message(&chat, "Well met.");
@@ -1250,7 +1156,7 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
 fn itemization_reads_back_a_chat_completions_record() {
     let (_, store) = scratch("itemization-chat-completions");
     let mut config = config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", "Answer in one sentence.");
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Mount Everest.", &NoCounts, None);
     let itemization = itemize(&store, &chat, &message);
@@ -1277,7 +1183,7 @@ fn itemization_reads_back_a_chat_completions_record() {
 fn a_chat_completions_record_freezes_no_instruct_values() {
     let (_, store) = scratch("itemization-no-instruct-values");
     let mut config = config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", "Answer in one sentence.");
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let message = generate(&store, &config, &mut chat, "Mount Everest.");
     let record = read_record(&store, &message);
@@ -1294,7 +1200,7 @@ fn a_chat_completions_record_freezes_no_instruct_values() {
 fn chat_completions_inputs_are_immune_to_instruct_template_edits() {
     let (_, store) = scratch("itemization-template-edits");
     let mut config = config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", "Answer in one sentence.");
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Answer in one sentence."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
     let first = generate(&store, &config, &mut chat, "Mount Everest.");
     add_user_turn(&mut chat, "And the deepest ocean trench?");
@@ -1307,7 +1213,7 @@ fn chat_completions_inputs_are_immune_to_instruct_template_edits() {
 fn a_measured_root_reconciles_through_a_remainder() {
     let (_, store) = scratch("itemization-measured-root");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(1234, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &counts, None);
@@ -1340,87 +1246,10 @@ fn a_measured_root_reconciles_through_a_remainder() {
 }
 
 #[test]
-fn the_estimate_path_carries_no_remainder() {
-    let (_, store) = scratch("itemization-estimate-path");
-    let mut config = config();
-    let mut chat = openrouter_chat(&mut config, "test/model-1", "Answer in one sentence.");
-    add_user_turn(&mut chat, "What is the tallest mountain?");
-    let message = generate(&store, &config, &mut chat, "Mount Everest.");
-    let tree = itemized(&store, &chat, &message).tree;
-    assert!(tree_child(&tree, TreeNodeKind::Remainder).is_none());
-    assert_eq!(tree.kind, TreeNodeKind::Root { description: None });
-    assert_eq!(sum_children(&tree), tree.total);
-    assert_eq!(tree.tier, Tier::Estimated);
-    assert_eq!(tree.confidence, 0.5);
-    assert!(tree_child(&tree, TreeNodeKind::Overhead(Overhead::MessageEnvelope)).is_some());
-}
-
-#[test]
-fn tokenized_items_carry_a_bounded_remainder() {
-    let (_, store) = scratch("itemization-tokenized");
-    let mut config = config();
-    let mut chat =
-        openrouter_chat(&mut config, "meta-llama/llama-3.1-8b-instruct", "You are a concise, imaginative storyteller.");
-    add_user_turn(&mut chat, "Hello there.");
-    let counts = Counts(40, Method::Tokenizer);
-    let (message, _) = generate_priced(&store, &config, &mut chat, "Well met.", &counts, None);
-    let tree = itemized(&store, &chat, &message).tree;
-    let remainder = tree_child(&tree, TreeNodeKind::Remainder).unwrap();
-    assert_eq!(tree.method, Method::Tokenizer);
-    assert_eq!(tree.tier, Tier::Counted);
-    let TreeNodeKind::Root { description: Some(description) } = &tree.kind else {
-        panic!("a counted root describes its reconciliation");
-    };
-    assert!(description.contains("Ashyo counted"));
-    assert_eq!(tree.confidence, 0.9);
-    assert_eq!(sum_children(&tree), tree.total);
-    assert_eq!(remainder.confidence, 0.9);
-    let group = tree_child(&tree, TreeNodeKind::Items).unwrap();
-    assert_eq!(group.tier, Tier::Counted);
-    for item in &group.children {
-        assert_eq!(item.method, Method::Tokenizer);
-    }
-    assert_eq!(tree_child(&tree, TreeNodeKind::Overhead(Overhead::MessageEnvelope)).unwrap().tier, Tier::Estimated);
-}
-
-#[test]
-fn the_overview_categorizes_the_prompt() {
-    let (_, store) = scratch("itemization-overview");
-    let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
-    let counts = Counts(1234, Method::TokenCount);
-    add_user_turn(&mut chat, "Hello there.");
-    generate(&store, &config, &mut chat, "Well met, traveler.");
-    add_user_turn(&mut chat, "Tell me a story.");
-    let (message, _) = generate_priced(&store, &config, &mut chat, "Once upon a time.", &counts, None);
-    let overview = itemized(&store, &chat, &message).overview;
-    let categories = &overview.categories;
-    assert_eq!(Overview::LABEL, "Total tokens in prompt");
-    assert_eq!(overview.total, 1234);
-    assert_eq!(overview.tier, Tier::Measured);
-    let keys: Vec<OverviewKey> = categories.iter().map(|category| category.key).collect();
-    assert_eq!(
-        keys,
-        [
-            OverviewKey::TemplateScaffolding,
-            OverviewKey::Category(Category::SystemPrompt),
-            OverviewKey::Category(Category::Injections),
-            OverviewKey::Category(Category::ChatHistory)
-        ]
-    );
-    let labels: Vec<&str> = keys.iter().map(|key| key.label()).collect();
-    assert_eq!(labels, ["Envelope overhead", "System prompt", "Injections", "Chat history"]);
-    assert_eq!((categories[1].count, categories[2].count, categories[3].count), (None, Some(0), Some(3)));
-    assert!(categories.iter().all(|category| category.tier == Tier::Estimated));
-    let sum: i64 = categories.iter().map(|category| category.total).sum();
-    assert_eq!(sum, 1234);
-}
-
-#[test]
 fn an_item_log_entry_writes_its_provenance() {
     let (_, store) = scratch("record-provenance");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let provenances: Vec<String> =
@@ -1438,7 +1267,7 @@ fn an_item_log_entry_writes_its_provenance() {
 fn an_item_log_entrys_provenance_reads_back() {
     let (_, store) = scratch("record-provenance-read-back");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     rewrite_item_log(&store, |entry| {
@@ -1463,7 +1292,7 @@ fn an_item_log_entry_missing_a_provenance_field_does_not_read_back() {
     for key in ["collector", "tier", "trigger", "dependencies"] {
         let (_, store) = scratch(&format!("record-provenance-missing-{key}"));
         let mut config = config();
-        let mut chat = chat(&mut config, "You are a concise storyteller.");
+        let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
         add_user_turn(&mut chat, "Hello there.");
         let message = generate(&store, &config, &mut chat, "Well met, traveler.");
         rewrite_item_log(&store, |entry| {
@@ -1483,7 +1312,7 @@ fn an_item_log_entry_missing_a_provenance_field_does_not_read_back() {
 fn an_item_log_entry_with_an_unknown_trigger_does_not_read_back() {
     let (_, store) = scratch("record-provenance-unknown-trigger");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     rewrite_item_log(&store, |entry| {
@@ -1498,7 +1327,7 @@ fn an_item_log_entry_with_an_unknown_trigger_does_not_read_back() {
 fn provenance_labels_its_collector_and_trigger() {
     let (_, store) = scratch("itemization-provenance");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let itemization = itemize(&store, &chat, &message);
@@ -1525,7 +1354,7 @@ fn provenance_labels_its_collector_and_trigger() {
 fn the_recorded_budget_survives_reconfiguration() {
     let (_, store) = scratch("itemization-budget");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let budget = Some(Budget::new(8192, 512, 0));
     let (message, _) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &NoCounts, budget);
@@ -1550,7 +1379,7 @@ fn the_recorded_budget_survives_reconfiguration() {
 fn an_absent_budget_reads_back_as_none() {
     let (_, store) = scratch("itemization-no-budget");
     let mut config = config();
-    let mut chat = chat(&mut config, "No budget here.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("No budget here."));
     add_user_turn(&mut chat, "Anything at all.");
     let message = generate(&store, &config, &mut chat, "A reply.");
     let itemization = itemize(&store, &chat, &message);
@@ -1564,7 +1393,7 @@ fn an_absent_budget_reads_back_as_none() {
 fn the_measured_count_round_trips_through_the_record() {
     let (_, store) = scratch("itemization-count");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(4321, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
@@ -1584,7 +1413,7 @@ fn the_measured_count_round_trips_through_the_record() {
 fn an_item_log_entry_writes_its_estimate_with_its_unit() {
     let (_, store) = scratch("record-estimate-unit");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
     let estimates = record_item_field(&store, &read_record(&store, &message), "estimate");
@@ -1603,7 +1432,7 @@ fn an_item_log_entry_writes_its_estimate_with_its_unit() {
 fn an_estimate_missing_its_unit_reads_back_in_tokens() {
     let (_, store) = scratch("record-estimate-missing-unit");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let counts = Counts(4321, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
@@ -1631,7 +1460,7 @@ fn example_messages_itemize_with_their_eviction_and_overview() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
     config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     chat.set_setting(&config, Kind::Character, "example_messages", &json!(["{{user}}: An example?"])).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let message = generate(&store, &config, &mut chat, "A reply.");
@@ -1660,7 +1489,7 @@ fn a_priority_eviction_round_trips_through_the_record() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
     config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     let example = "User: Any rooms left?\nNyx: One, upstairs, with a window over the pass. It \
                    creaks in the wind, but the stove is good and the blankets are thick.";
     chat.set_setting(&config, Kind::Character, "example_messages", &json!([example])).unwrap();
@@ -1708,7 +1537,7 @@ impl ProviderCounts for PromptCounter {
 fn the_preflight_passes_reach_the_itemization() {
     let (_, store) = scratch("record-preflight-passes");
     let mut config = config();
-    let mut chat = chat(&mut config, "You are a concise storyteller.");
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     populate_long_transcript(&mut chat, 6);
     chat.set_setting(&config, Kind::Connection, "context_size", &json!(1200)).unwrap();
     chat.set_setting(&config, Kind::TextCompletions, "max_tokens", &json!(1024)).unwrap();
