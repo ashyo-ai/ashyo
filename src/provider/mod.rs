@@ -13,9 +13,7 @@ use serde_json::{Map, Value};
 
 use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, ModelMessage};
-use crate::config::{
-    Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value,
-};
+use crate::config::{Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value};
 use crate::context::{
     COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, RequestType, Snapshot,
     sum_tokenized_context_items,
@@ -27,11 +25,7 @@ use crate::tokenizer::find_canonical_vocabulary;
 use crate::transport::{self, Event};
 
 /// Every provider, in the order a picker offers them; the only list of providers there is.
-pub static ADAPTERS: &[&dyn Adapter] = &[
-    &koboldcpp::Koboldcpp,
-    &codex::Codex,
-    &openrouter::Openrouter,
-];
+pub static ADAPTERS: &[&dyn Adapter] = &[&koboldcpp::Koboldcpp, &codex::Codex, &openrouter::Openrouter];
 
 /// A registered provider's name, as the config and the chat bundles write it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,8 +76,7 @@ impl<'de> Deserialize<'de> for ProviderKey {
     /// An unregistered name is refused.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
-        ProviderKey::parse(&name)
-            .ok_or_else(|| serde::de::Error::custom(format!("unknown provider {name:?}")))
+        ProviderKey::parse(&name).ok_or_else(|| serde::de::Error::custom(format!("unknown provider {name:?}")))
     }
 }
 
@@ -124,11 +117,7 @@ pub trait Adapter: Sync {
     fn parse_error(&self, json: &Value) -> String;
 
     /// Each entry as the request sends it.
-    fn assemble_routing(
-        &self,
-        _chat: &Chat,
-        _config: &Config,
-    ) -> chat::Result<Vec<(String, Value)>> {
+    fn assemble_routing(&self, _chat: &Chat, _config: &Config) -> chat::Result<Vec<(String, Value)>> {
         Ok(Vec::new())
     }
 
@@ -146,24 +135,13 @@ pub trait Adapter: Sync {
 
     /// What to do about the refusal `error` of the request `snapshot` planned: send it again,
     /// plan it again smaller, or fail.
-    fn recover(
-        &self,
-        _connection: &Connection,
-        _error: &transport::Error,
-        _snapshot: &Snapshot,
-    ) -> Recovery {
+    fn recover(&self, _connection: &Connection, _error: &transport::Error, _snapshot: &Snapshot) -> Recovery {
         Recovery::No
     }
 
     /// Logs `account` in by `method`, telling the user what to do through `notify`, whose stop
     /// flag cancels it; a provider without a login refuses.
-    fn login(
-        &self,
-        _runtime: &Runtime,
-        _account: &str,
-        _method: LoginMethod,
-        _notify: &Notify,
-    ) -> runtime::Result<()> {
+    fn login(&self, _runtime: &Runtime, _account: &str, _method: LoginMethod, _notify: &Notify) -> runtime::Result<()> {
         Err(runtime::Error::NoLogin(self.key()))
     }
 
@@ -189,11 +167,7 @@ pub trait Adapter: Sync {
     }
 
     /// The prompt's overhead as the provider prices it.
-    fn estimate_overhead(
-        &self,
-        _runtime: &Runtime,
-        _snapshot: &Snapshot,
-    ) -> Option<Vec<(Overhead, Estimate)>> {
+    fn estimate_overhead(&self, _runtime: &Runtime, _snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
         None
     }
 
@@ -232,11 +206,7 @@ pub trait Adapter: Sync {
     }
 
     /// The whole prompt's count, and the method that counted it.
-    fn count_prompt(
-        &self,
-        _connection: &Connection,
-        _snapshot: &Snapshot,
-    ) -> Option<(i64, Method)> {
+    fn count_prompt(&self, _connection: &Connection, _snapshot: &Snapshot) -> Option<(i64, Method)> {
         None
     }
 
@@ -285,13 +255,8 @@ pub enum CredentialState {
 
 /// The state of an account holding an API key, as every key provider reads it.
 fn key_credential_state(key: ProviderKey, runtime: &Runtime, account: &str) -> CredentialState {
-    let api_key = learned(
-        runtime.api_key(key, account),
-        "Reading the account's API key",
-    );
-    CredentialState::Key {
-        present: api_key.flatten().is_some(),
-    }
+    let api_key = learned(runtime.api_key(key, account), "Reading the account's API key");
+    CredentialState::Key { present: api_key.flatten().is_some() }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -312,11 +277,7 @@ pub struct ModelProvider {
 }
 
 fn endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
-    ProviderEndpoint {
-        intent,
-        path: path.to_owned(),
-        host: None,
-    }
+    ProviderEndpoint { intent, path: path.to_owned(), host: None }
 }
 
 fn maybe_parse(body: &str) -> Value {
@@ -333,10 +294,7 @@ fn parse_answer(body: &str) -> Value {
 
 /// Each sampler under the provider's name for it; a real keeps its fractional part.
 fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
-    let supported = inputs
-        .provider
-        .adapter()
-        .supported_samplers(inputs.protocol);
+    let supported = inputs.provider.adapter().supported_samplers(inputs.protocol);
     inputs
         .samplers
         .iter()
@@ -353,10 +311,7 @@ fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
 /// The last message is left open when continuing.
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
     let continuing = snapshot.request_type == RequestType::CompletionContinue;
-    snapshot
-        .inputs
-        .render_text_completions_prompt(&snapshot.plan.selected_items(), continuing)
-        .unwrap_or_default()
+    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), continuing).unwrap_or_default()
 }
 
 /// The vocabulary `adapter` selects for the inputs' model, by its canonical name.
@@ -366,9 +321,7 @@ pub(crate) fn select_tokenizer_vocabulary(
     inputs: &Inputs,
 ) -> Option<&'static str> {
     let model = inputs.model.as_deref()?;
-    adapter
-        .canonicalize_model_name(runtime, model)
-        .and_then(find_canonical_vocabulary)
+    adapter.canonicalize_model_name(runtime, model).and_then(find_canonical_vocabulary)
 }
 
 // The chat-completions counting a provider without a count endpoint opts into: the vocabulary
@@ -376,9 +329,7 @@ pub(crate) fn select_tokenizer_vocabulary(
 
 /// The ChatML proxy template a vocabulary counts it in, ending with an open assistant turn.
 pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
-    let messages = snapshot
-        .inputs
-        .build_chat_completions_messages(&snapshot.plan.selected_items());
+    let messages = snapshot.inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
     let mut prompt = String::new();
     for message in messages {
         let role = match message.role {
@@ -386,10 +337,7 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
             Role::User => "user",
             Role::Assistant => "assistant",
         };
-        prompt.push_str(&format!(
-            "<|im_start|>{role}\n{}<|im_end|>\n",
-            message.content
-        ));
+        prompt.push_str(&format!("<|im_start|>{role}\n{}<|im_end|>\n", message.content));
     }
     prompt.push_str("<|im_start|>assistant\n");
     trace!("Rendered the proxy prompt: {prompt}");
@@ -398,11 +346,7 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
 
 /// Among the fits of the served providers named `providers`, or of any when it is empty.
 fn envelope_fit(runtime: &Runtime, snapshot: &Snapshot, providers: &[String]) -> Option<Fit> {
-    runtime.providers(|state| {
-        (state.calibration)
-            .select_prompt_envelope_fit(snapshot, providers)
-            .copied()
-    })
+    runtime.providers(|state| (state.calibration).select_prompt_envelope_fit(snapshot, providers).copied())
 }
 
 /// An envelope per selected item plus the fixed overhead, when a fit of `providers`, the served
@@ -415,14 +359,8 @@ pub(crate) fn calibrated_overhead(
     let fit = envelope_fit(runtime, snapshot, providers)?;
     let messages = Ratio::from(snapshot.plan.selected.len() as i64);
     Some(vec![
-        (
-            Overhead::MessageEnvelope,
-            Estimate::measured((fit.envelope * messages).ceil(), Method::Calibrated),
-        ),
-        (
-            Overhead::RequestOverhead,
-            Estimate::measured(fit.fixed.ceil(), Method::Calibrated),
-        ),
+        (Overhead::MessageEnvelope, Estimate::measured((fit.envelope * messages).ceil(), Method::Calibrated)),
+        (Overhead::RequestOverhead, Estimate::measured(fit.fixed.ceil(), Method::Calibrated)),
     ])
 }
 
@@ -458,9 +396,7 @@ pub(crate) fn finalize_from_usage(
     reasoning_tokens_base: u64,
     snapshot: &Snapshot,
 ) {
-    let reasoning = message
-        .reasoning_tokens
-        .saturating_sub(reasoning_tokens_base);
+    let reasoning = message.reasoning_tokens.saturating_sub(reasoning_tokens_base);
     message.completion_tokens = message.completion_tokens.saturating_sub(reasoning);
     runtime.providers(|state| {
         state.calibration.record_prompt_envelope_sample(snapshot);

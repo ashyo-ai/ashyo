@@ -57,10 +57,7 @@ pub enum Error {
 
 impl Error {
     pub(crate) fn unknown_item(kind: Kind, name: &str) -> Error {
-        Error::UnknownItem {
-            kind,
-            name: name.to_owned(),
-        }
+        Error::UnknownItem { kind, name: name.to_owned() }
     }
 
     pub fn path(&self) -> Option<&str> {

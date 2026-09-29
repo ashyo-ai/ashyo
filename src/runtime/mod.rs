@@ -114,10 +114,7 @@ impl Shared {
     /// Its state copies the chat defaults, seeded with their character's greetings.
     fn new_chat(&self, chat: Chat) -> Chat {
         let config = &self.config;
-        let mut chat = Chat {
-            state: config.defaults.clone(),
-            ..chat
-        };
+        let mut chat = Chat { state: config.defaults.clone(), ..chat };
         chat.insert_selected_character_greetings(config)
             .expect("the chat defaults select a character, or its shipped default, that exists");
         chat
@@ -138,9 +135,7 @@ impl Shared {
     }
 
     fn is_temporary(&self, id: &str) -> bool {
-        self.temporary_chat
-            .as_ref()
-            .is_some_and(|chat| chat.id == id)
+        self.temporary_chat.as_ref().is_some_and(|chat| chat.id == id)
     }
 
     fn publish(&self, event: StreamEvent) {
@@ -187,10 +182,7 @@ fn create_parent(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 fn test_runtime(module: &str, name: &str) -> Runtime {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("target/tmp")
-        .join(module)
-        .join(name);
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp").join(module).join(name);
     let _ = fs::remove_dir_all(&root);
     Runtime::prepare(Paths {
         config_file: root.join("config").join("ashyo.json"),
@@ -323,10 +315,7 @@ impl Runtime {
     /// Unsaved; its state copies the chat defaults, seeded with their character's greetings.
     pub fn create_chat(&self, name: Option<String>) -> String {
         let mut shared = self.lock();
-        let chat = shared.new_chat(Chat {
-            context_item_index: Some(Default::default()),
-            ..Chat::new(name)
-        });
+        let chat = shared.new_chat(Chat { context_item_index: Some(Default::default()), ..Chat::new(name) });
         let id = chat.id.clone();
         let chat = shared.opening(chat);
         shared.registered_chats.insert(id.clone(), chat);
@@ -348,8 +337,7 @@ impl Runtime {
 
     /// Stops any generation streaming into it first; fails when no temporary chat is open.
     pub fn discard_temporary_chat(&self, id: &str) -> Result<()> {
-        let streaming = (self.lock().temporary_chat.as_ref())
-            .is_some_and(|chat| chat.id == id && chat.streaming);
+        let streaming = (self.lock().temporary_chat.as_ref()).is_some_and(|chat| chat.id == id && chat.streaming);
         if streaming {
             self.stop_streaming(id)?;
         }
@@ -438,30 +426,16 @@ impl Runtime {
     }
 
     /// Writes nothing for the temporary chat.
-    pub fn persist_context_record(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        snapshot: &Snapshot,
-    ) -> Result<()> {
+    pub fn persist_context_record(&self, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
         self.persist_record(&mut self.lock(), chat_id, message_id, snapshot)
     }
 
     /// [`Runtime::persist_context_record`] under the lock already held.
-    fn persist_record(
-        &self,
-        shared: &mut Shared,
-        chat_id: &str,
-        message_id: &str,
-        snapshot: &Snapshot,
-    ) -> Result<()> {
+    fn persist_record(&self, shared: &mut Shared, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
         if shared.is_temporary(chat_id) {
             return Ok(());
         }
-        let chat = shared
-            .registered_chats
-            .get_mut(chat_id)
-            .ok_or(Error::ChatNotLoaded)?;
+        let chat = shared.registered_chats.get_mut(chat_id).ok_or(Error::ChatNotLoaded)?;
         context::persist_context_record(&self.store(chat_id), chat, message_id, snapshot)?;
         Ok(())
     }
@@ -479,10 +453,7 @@ impl Runtime {
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         let result = change(chat)?;
         if save(&result) && !temporary {
-            let chat = shared
-                .registered_chats
-                .get_mut(id)
-                .expect("the chat is registered");
+            let chat = shared.registered_chats.get_mut(id).expect("the chat is registered");
             catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)?;
         }
         Ok(result)
@@ -495,11 +466,7 @@ impl Runtime {
 
     /// [`Chat::unregister_turns`], saving the chat if any turn was removed.
     pub fn unregister_turns(&self, chat_id: &str, turn_ids: &[&str]) -> Result<Vec<String>> {
-        self.change_chat(
-            chat_id,
-            |chat| Ok(chat.unregister_turns(turn_ids)),
-            |deleted| !deleted.is_empty(),
-        )
+        self.change_chat(chat_id, |chat| Ok(chat.unregister_turns(turn_ids)), |deleted| !deleted.is_empty())
     }
 
     /// Saves the chat; a frontend shifts the turns between the old and new index itself.
@@ -546,10 +513,7 @@ impl Runtime {
         let mut shared = self.lock();
         let shared = &mut *shared;
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let fork = Chat {
-            context_item_index: Some(Default::default()),
-            ..chat.fork(turn_id)?
-        };
+        let fork = Chat { context_item_index: Some(Default::default()), ..chat.fork(turn_id)? };
         let id = fork.id.clone();
         let fork = shared.opening(fork);
         let fork = shared.registered_chats.entry(id.clone()).insert_entry(fork);
@@ -568,12 +532,7 @@ impl Runtime {
     }
 
     /// [`Chat::edit_reasoning`], left for the snapshot task to save.
-    pub fn edit_reasoning(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        reasoning: &str,
-    ) -> Result<TurnView> {
+    pub fn edit_reasoning(&self, chat_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
         self.change_chat(
             chat_id,
             |chat| {
@@ -597,12 +556,7 @@ impl Runtime {
     }
 
     /// Left for the snapshot task to save; refused while a generation streams into the chat.
-    pub fn swipe_turn(
-        &self,
-        chat_id: &str,
-        turn_id: &str,
-        direction: Direction,
-    ) -> Result<TurnView> {
+    pub fn swipe_turn(&self, chat_id: &str, turn_id: &str, direction: Direction) -> Result<TurnView> {
         self.change_chat(
             chat_id,
             |chat| {
@@ -625,11 +579,7 @@ impl Runtime {
                 let turn = message_turn(chat, message_id)?;
                 let deleted = chat.delete_message(message_id)?;
                 let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;
-                Ok(MessageDeletion {
-                    id: turn,
-                    deleted,
-                    turn: view,
-                })
+                Ok(MessageDeletion { id: turn, deleted, turn: view })
             },
             |_| true,
         )
@@ -656,10 +606,7 @@ impl Runtime {
         let mut shared = self.lock();
         let shared = &mut *shared;
         let temporary = shared.is_temporary(chat_id);
-        let mut chat = shared
-            .open_chat(chat_id)
-            .ok_or(Error::ChatNotLoaded)?
-            .clone();
+        let mut chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.clone();
         let mut config = shared.config.clone();
         let result = change(&mut chat, &mut config)?;
         if config != shared.config {
@@ -669,10 +616,7 @@ impl Runtime {
         if temporary {
             shared.temporary_chat = Some(chat);
         } else {
-            let open = shared
-                .registered_chats
-                .get_mut(chat_id)
-                .expect("the chat is open");
+            let open = shared.registered_chats.get_mut(chat_id).expect("the chat is open");
             *open = chat;
             catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, open)?;
         }
@@ -680,11 +624,7 @@ impl Runtime {
     }
 
     /// Also saves the config if the patch replaced its global banned tokens.
-    pub fn update_chat_settings(
-        &self,
-        chat_id: &str,
-        patch: &SettingsPatch,
-    ) -> Result<GreetingChange> {
+    pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
             let only = match chat.turns.as_slice() {
                 [turn] => Some(turn.id.clone()),
@@ -693,9 +633,7 @@ impl Runtime {
             let empty = chat.turns.is_empty();
             chat.update_settings(config, patch)?;
             let removed = only.filter(|id| chat.find_turn(id).is_err());
-            let seeded = (chat.turns.first())
-                .filter(|_| empty || removed.is_some())
-                .map(|turn| TurnView::new(turn, 0));
+            let seeded = (chat.turns.first()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));
             Ok(GreetingChange { removed, seeded })
         })
     }
@@ -709,9 +647,7 @@ impl Runtime {
 
     /// [`Chat::save_preset_as`], then save the config and the chat.
     pub fn save_preset_as(&self, chat_id: &str, kind: Kind, name: &str) -> Result<String> {
-        let saved = self.change_settings(chat_id, |chat, config| {
-            chat.save_preset_as(config, kind, name)
-        })?;
+        let saved = self.change_settings(chat_id, |chat, config| chat.save_preset_as(config, kind, name))?;
         info!("Created library item {kind:?} {saved:?} from chat {chat_id}");
         Ok(saved)
     }
@@ -724,8 +660,7 @@ impl Runtime {
     /// Every site naming it falls to the kind's default or none, through `Runtime::propagate`.
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let referent = Referent::Preset(kind, name.to_owned());
-        self.propagate(referent, Op::Delete, |_, _| Ok(()))
-            .map(drop)
+        self.propagate(referent, Op::Delete, |_, _| Ok(())).map(drop)
     }
 
     /// Writes `state.json` only if normalizing changed it; the temporary chat's stays in memory.
@@ -744,10 +679,7 @@ impl Runtime {
     /// [`Config::import_character_card`], then save the config. Returns the new character's name.
     pub fn import_character_card(&self, body: &[u8]) -> Result<String> {
         let name = self.change_config(|config| config.import_character_card(body))?;
-        info!(
-            "Created library item {:?} {name:?} from a character card",
-            Kind::Character
-        );
+        info!("Created library item {:?} {name:?} from a character card", Kind::Character);
         Ok(name)
     }
 
@@ -805,17 +737,14 @@ impl Runtime {
         values: &Map<String, Value>,
     ) -> Result<String> {
         let Some(name) = name else {
-            let saved =
-                self.change_config(|config| config.create_item(kind, None, new_name, values))?;
+            let saved = self.change_config(|config| config.create_item(kind, None, new_name, values))?;
             info!("Created library item {kind:?} {saved:?}");
             return Ok(saved);
         };
         let referent = Referent::Preset(kind, name.to_owned());
-        self.propagate(
-            referent,
-            Op::Rename(new_name.to_owned()),
-            |config, saved| config.update_item(kind, saved, values),
-        )
+        self.propagate(referent, Op::Rename(new_name.to_owned()), |config, saved| {
+            config.update_item(kind, saved, values)
+        })
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {

@@ -18,12 +18,7 @@ fn is_png(body: &[u8]) -> bool {
 }
 
 fn read_u32(body: &[u8], offset: usize) -> usize {
-    let bytes = [
-        body[offset],
-        body[offset + 1],
-        body[offset + 2],
-        body[offset + 3],
-    ];
+    let bytes = [body[offset], body[offset + 1], body[offset + 2], body[offset + 3]];
     u32::from_be_bytes(bytes) as usize
 }
 
@@ -95,22 +90,14 @@ fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
 
 /// Prefers `ccv3` to `chara`.
 fn extract_png_card(body: &[u8]) -> Result<String> {
-    let text = PNG_CARD_KEYWORDS
-        .iter()
-        .find_map(|keyword| find_png_card_text(body, keyword))
-        .ok_or(Error::PngWithoutCard)?;
-    decode_base64(text)
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or(Error::PngCardUndecodable)
+    let text =
+        PNG_CARD_KEYWORDS.iter().find_map(|keyword| find_png_card_text(body, keyword)).ok_or(Error::PngWithoutCard)?;
+    decode_base64(text).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Error::PngCardUndecodable)
 }
 
 /// A PNG's card, else `body` as UTF-8 text.
 fn resolve_payload(body: &[u8]) -> Result<String> {
-    if is_png(body) {
-        extract_png_card(body)
-    } else {
-        String::from_utf8(body.to_vec()).map_err(|_| Error::NotCardData)
-    }
+    if is_png(body) { extract_png_card(body) } else { String::from_utf8(body.to_vec()).map_err(|_| Error::NotCardData) }
 }
 
 fn normalize_text(text: &str) -> String {
@@ -159,9 +146,7 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .into_iter()
         .chain(alternates)
         .filter_map(|value| match value {
-            Value::String(text) if !trim_whitespace(text).is_empty() => {
-                Some(Value::String(normalize_text(text)))
-            }
+            Value::String(text) if !trim_whitespace(text).is_empty() => Some(Value::String(normalize_text(text))),
             _ => None,
         })
         .collect()

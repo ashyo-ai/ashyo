@@ -4,8 +4,8 @@ use std::io::{self, Stdout, Write};
 use std::panic::{self, PanicHookInfo};
 
 use crossterm::event::{
-    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags,
-    PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use crossterm::terminal::{
     EnterAlternateScreen, LeaveAlternateScreen, SetTitle, disable_raw_mode, enable_raw_mode,
@@ -22,12 +22,7 @@ pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 pub type Screen = Terminal<CrosstermBackend<Stdout>>;
 
 pub fn enter(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
-    execute!(
-        out,
-        EnterAlternateScreen,
-        SetTitle("ashyo"),
-        EnableBracketedPaste
-    )?;
+    execute!(out, EnterAlternateScreen, SetTitle("ashyo"), EnableBracketedPaste)?;
     if enhanced {
         let flags = KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES;
         execute!(out, PushKeyboardEnhancementFlags(flags))?;
@@ -41,12 +36,7 @@ pub fn leave(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     if enhanced {
         execute!(out, PopKeyboardEnhancementFlags)?;
     }
-    execute!(
-        out,
-        DisableBracketedPaste,
-        LeaveAlternateScreen,
-        cursor::Show
-    )
+    execute!(out, DisableBracketedPaste, LeaveAlternateScreen, cursor::Show)
 }
 
 /// Gives the terminal back before the panic is reported, so the report is readable.
@@ -67,12 +57,8 @@ pub fn enhanced() -> bool {
 pub fn init() -> io::Result<(Screen, bool)> {
     enable_raw_mode()?;
     let enhanced = enhanced();
-    panic::set_hook(release_on_panic(
-        move || restore(enhanced),
-        panic::take_hook(),
-    ));
-    let screen = enter(&mut io::stdout(), enhanced)
-        .and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
+    panic::set_hook(release_on_panic(move || restore(enhanced), panic::take_hook()));
+    let screen = enter(&mut io::stdout(), enhanced).and_then(|()| Terminal::new(CrosstermBackend::new(io::stdout())));
     if screen.is_err() {
         restore(enhanced);
     }

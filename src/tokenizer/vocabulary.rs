@@ -29,21 +29,18 @@ pub struct Vocabulary {
 }
 
 fn reject(name: &str, reason: impl Into<String>) -> Error {
-    Error::Rejected {
-        vocabulary: name.to_owned(),
-        reason: reason.into(),
-    }
+    Error::Rejected { vocabulary: name.to_owned(), reason: reason.into() }
 }
 
 /// A sequence is flattened in order.
 fn post_processors(value: Value) -> Vec<Value> {
     match value {
-        Value::Object(mut object) if object.get("type") == Some(&"Sequence".into()) => match object
-            .remove("processors")
-        {
-            Some(Value::Array(nested)) => nested.into_iter().flat_map(post_processors).collect(),
-            _ => Vec::new(),
-        },
+        Value::Object(mut object) if object.get("type") == Some(&"Sequence".into()) => {
+            match object.remove("processors") {
+                Some(Value::Array(nested)) => nested.into_iter().flat_map(post_processors).collect(),
+                _ => Vec::new(),
+            }
+        }
         value => vec![value],
     }
 }
@@ -70,9 +67,7 @@ fn template_overhead_ids(post_processors: &[Value]) -> Vec<u32> {
 impl Vocabulary {
     pub(super) fn load(name: &str, file: Option<&Path>) -> Result<Vocabulary> {
         let file = file.ok_or_else(|| reject(name, "No vocabulary file found."))?;
-        let unreadable = |error: &dyn std::fmt::Display| {
-            reject(name, format!("Unreadable vocabulary file: {error}"))
-        };
+        let unreadable = |error: &dyn std::fmt::Display| reject(name, format!("Unreadable vocabulary file: {error}"));
         let bytes = fs::read(file).map_err(|error| unreadable(&error))?;
         let tokenizer = Tokenizer::from_bytes(&bytes).map_err(|error| unreadable(&error))?;
         let post_processors = tokenizer
@@ -96,12 +91,7 @@ impl Vocabulary {
             })
             .collect();
         added_tokens.sort_by_key(|token| token.id);
-        Ok(Vocabulary {
-            name: name.to_owned(),
-            tokenizer,
-            added_tokens,
-            template_overhead_ids,
-        })
+        Ok(Vocabulary { name: name.to_owned(), tokenizer, added_tokens, template_overhead_ids })
     }
 
     /// The file's stem.
@@ -114,10 +104,7 @@ impl Vocabulary {
         self.tokenizer
             .encode_fast(text, false)
             .map(|encoding| encoding.get_ids().to_vec())
-            .map_err(|error| Error::Encode {
-                vocabulary: self.name.clone(),
-                reason: error.to_string(),
-            })
+            .map_err(|error| Error::Encode { vocabulary: self.name.clone(), reason: error.to_string() })
     }
 
     pub fn count(&self, text: &str) -> Result<usize> {

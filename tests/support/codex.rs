@@ -23,11 +23,8 @@ pub const ACCOUNT: &str = "Work";
 pub const ACCOUNT_ID: &str = "acct-123";
 
 /// Codex's client on any free callback port, polling a device login without waiting.
-pub const CLIENT: OauthClient = OauthClient {
-    callback_ports: &[0],
-    device_poll_floor: Duration::from_millis(10),
-    ..codex::OAUTH_CLIENT
-};
+pub const CLIENT: OauthClient =
+    OauthClient { callback_ports: &[0], device_poll_floor: Duration::from_millis(10), ..codex::OAUTH_CLIENT };
 
 /// A JWT whose payload carries `account_id` where Codex issues it; unsigned, as nothing checks.
 pub fn id_token(account_id: &str) -> String {
@@ -49,9 +46,7 @@ pub fn issued(access: &str, refresh: &str) -> String {
 
 /// A login's entry holding `access`, expiring `expires_in` seconds from now.
 pub fn login_entry(access: &str, expires_in: i64) -> Value {
-    let expires_at = Timestamp::now()
-        .checked_add(SignedDuration::from_secs(expires_in))
-        .unwrap();
+    let expires_at = Timestamp::now().checked_add(SignedDuration::from_secs(expires_in)).unwrap();
     json!({
         "type": "oauth",
         "access_token": access,
@@ -86,9 +81,7 @@ pub fn loopback_provider(runtime: &Runtime, backend: u16, issuer: u16) -> Provid
 pub fn loopback_codex_config(runtime: &Runtime, backend: u16, issuer: u16) -> Config {
     let provider = loopback_provider(runtime, backend, issuer);
     let mut config = runtime.config();
-    let shipped = (config.providers.iter_mut())
-        .find(|shipped| shipped.key == codex::KEY)
-        .unwrap();
+    let shipped = (config.providers.iter_mut()).find(|shipped| shipped.key == codex::KEY).unwrap();
     *shipped = provider;
     config
 }
@@ -103,11 +96,7 @@ pub fn query(url: &str, key: &str) -> Option<String> {
     let (_, query) = url.split_once('?')?;
     query.split('&').find_map(|pair| {
         let (name, value) = pair.split_once('=')?;
-        (name == key).then(|| {
-            percent_encoding::percent_decode_str(value)
-                .decode_utf8_lossy()
-                .into_owned()
-        })
+        (name == key).then(|| percent_encoding::percent_decode_str(value).decode_utf8_lossy().into_owned())
     })
 }
 

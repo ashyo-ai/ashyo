@@ -8,9 +8,8 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead,
-    count_chat_prompt, endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty,
-    parse_answer, request_samplers, value,
+    Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
+    endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer, request_samplers, value,
 };
 use crate::chat::{Chat, ModelMessage, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
@@ -27,17 +26,11 @@ pub const KEY: ProviderKey = ProviderKey("openrouter");
 const PSEUDO_MODELS: &[&str] = &["openrouter/auto", "openrouter/free"];
 
 /// The quantizations OpenRouter routes by, the options of a connection's model quantizations.
-pub const MODEL_QUANTIZATIONS: &[&str] = &[
-    "int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32",
-    "unknown",
-];
+pub const MODEL_QUANTIZATIONS: &[&str] =
+    &["int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"];
 
 /// The connection-preset fields routing takes.
-const FIELDS: &[&str] = &[
-    "model_providers",
-    "model_quantizations",
-    "allow_fallback_providers",
-];
+const FIELDS: &[&str] = &["model_providers", "model_quantizations", "allow_fallback_providers"];
 
 /// The chat-completions samplers OpenRouter takes, each under its own sampler key.
 const SAMPLERS: &[(&str, &str)] = &[
@@ -71,9 +64,7 @@ fn parse_error(json: &Value) -> String {
         return error.clone();
     }
     let message = error.and_then(|error| non_empty(error, "message"));
-    let raw = error
-        .and_then(|error| value(error, "metadata"))
-        .and_then(|metadata| non_empty(metadata, "raw"));
+    let raw = error.and_then(|error| value(error, "metadata")).and_then(|metadata| non_empty(metadata, "raw"));
     let with_message = |text: &str| match message {
         Some(message) => format!("{message}\n{text}"),
         None => text.to_owned(),
@@ -103,10 +94,7 @@ fn encode_chat_request(snapshot: &Snapshot) -> String {
         let routing: Map<String, Value> = inputs.routing.iter().cloned().collect();
         body.insert("provider".to_owned(), Value::Object(routing));
     }
-    body.insert(
-        "plugins".to_owned(),
-        json!([{"id": "context-compression", "enabled": false}]),
-    );
+    body.insert("plugins".to_owned(), json!([{"id": "context-compression", "enabled": false}]));
     let messages: Vec<Value> = inputs
         .build_chat_completions_messages(&snapshot.plan.selected_items())
         .into_iter()
@@ -144,11 +132,7 @@ fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
 pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
     let body = parse_answer(body);
     let mut models = Vec::new();
-    for item in value(&body, "data")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+    for item in value(&body, "data").and_then(Value::as_array).into_iter().flatten() {
         let Some(id) = non_empty(item, "id") else {
             continue;
         };
@@ -181,10 +165,7 @@ pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
         .flatten()
         .filter_map(|item| {
             let slug = non_empty(item, "slug")?;
-            Some(ModelProvider {
-                id: slug.to_owned(),
-                name: non_empty(item, "name").unwrap_or(slug).to_owned(),
-            })
+            Some(ModelProvider { id: slug.to_owned(), name: non_empty(item, "name").unwrap_or(slug).to_owned() })
         })
         .collect()
 }
@@ -192,11 +173,7 @@ pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
 /// The names of the providers the routing is restricted to, by `names` learned from the provider
 /// listing; none when it is not.
 fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>) -> Vec<String> {
-    let only = inputs
-        .routing
-        .iter()
-        .find(|(key, _)| key == "only")
-        .and_then(|(_, slugs)| slugs.as_array());
+    let only = inputs.routing.iter().find(|(key, _)| key == "only").and_then(|(_, slugs)| slugs.as_array());
     only.into_iter()
         .flatten()
         .filter_map(Value::as_str)
@@ -206,20 +183,13 @@ fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>
 
 /// The served providers the snapshot's routing lets answer.
 fn served_providers(runtime: &Runtime, snapshot: &Snapshot) -> Vec<String> {
-    runtime.providers(|state| {
-        envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names)
-    })
+    runtime.providers(|state| envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names))
 }
 
 /// A 400 overflow for a model other than a pseudo model.
 fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
     let refused = matches!(error, Error::RequestFailed { status: 400, .. });
-    refused
-        && snapshot
-            .inputs
-            .model
-            .as_deref()
-            .is_some_and(|model| !PSEUDO_MODELS.contains(&model))
+    refused && snapshot.inputs.model.as_deref().is_some_and(|model| !PSEUDO_MODELS.contains(&model))
 }
 
 impl Adapter for Openrouter {
@@ -289,24 +259,16 @@ impl Adapter for Openrouter {
 
     /// Resolves an alias through the slugs the listings recorded.
     fn canonicalize_model_name(&self, runtime: &Runtime, model: &str) -> Option<&'static str> {
-        runtime.provider_state(KEY, |learned: &mut Learned| {
-            canonicalize_model_name(model, &learned.slugs)
-        })
+        runtime.provider_state(KEY, |learned: &mut Learned| canonicalize_model_name(model, &learned.slugs))
     }
 
-    fn estimate_overhead(
-        &self,
-        runtime: &Runtime,
-        snapshot: &Snapshot,
-    ) -> Option<Vec<(Overhead, Estimate)>> {
+    fn estimate_overhead(&self, runtime: &Runtime, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
         calibrated_overhead(runtime, snapshot, &served_providers(runtime, snapshot))
     }
 
     /// Records their canonical slugs.
     fn decode_model_list(&self, runtime: &Runtime, body: &str) -> Vec<Model> {
-        runtime.provider_state(KEY, |learned: &mut Learned| {
-            decode_model_list(body, &mut learned.slugs)
-        })
+        runtime.provider_state(KEY, |learned: &mut Learned| decode_model_list(body, &mut learned.slugs))
     }
 
     fn decode_model_provider_list(&self, body: &str) -> Vec<ModelProvider> {
@@ -319,10 +281,7 @@ impl Adapter for Openrouter {
         let url = connection.url(EndpointIntent::ModelList).ok()??;
         let body = connection.http_get(&url, "Context window detection failed.");
         let body = learned(body, "Fetching the context size")?;
-        self.decode_model_list(connection.runtime, &body)
-            .into_iter()
-            .find(|entry| entry.id == model)?
-            .context_length
+        self.decode_model_list(connection.runtime, &body).into_iter().find(|entry| entry.id == model)?.context_length
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {

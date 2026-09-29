@@ -303,13 +303,7 @@ node! {
     }
 }
 
-node_default!(
-    Ui,
-    Backend,
-    SamplerGlobals,
-    TextCompletionsSamplers,
-    ChatCompletionsSamplers,
-);
+node_default!(Ui, Backend, SamplerGlobals, TextCompletionsSamplers, ChatCompletionsSamplers,);
 
 /// The sampler defaults per protocol. Code-owned: never in the config file.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -424,9 +418,7 @@ impl ProviderCategory {
     pub fn connection_fields(self) -> &'static [&'static str] {
         match self {
             ProviderCategory::SelfHosted => SELF_HOSTED_FIELDS,
-            ProviderCategory::Subscription | ProviderCategory::OauthSubscription => {
-                SUBSCRIPTION_FIELDS
-            }
+            ProviderCategory::Subscription | ProviderCategory::OauthSubscription => SUBSCRIPTION_FIELDS,
         }
     }
 }
@@ -440,11 +432,8 @@ impl ConnectionPreset {
     /// Known, and claimed by no category and no registered provider.
     pub fn is_universal_field(key: &str) -> bool {
         Self::is_known_field(key)
-            && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS]
-                .iter()
-                .any(|fields| fields.contains(&key))
-            && !ProviderKey::all()
-                .any(|provider| provider.adapter().connection_fields().contains(&key))
+            && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS].iter().any(|fields| fields.contains(&key))
+            && !ProviderKey::all().any(|provider| provider.adapter().connection_fields().contains(&key))
     }
 
     /// Whether `key` is read from and written to the file for a preset of `provider`.

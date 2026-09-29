@@ -5,9 +5,8 @@ use serde_json::{Map, Value};
 
 use super::domain::valid_label;
 use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection,
-    Participants, Prompt, Result, Role, SamplerSelection, Samplers, Selection, State,
-    TemplateSelection, Timestamp, Turn,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection, Participants, Prompt,
+    Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
 };
 use crate::files::read_optional;
 
@@ -34,17 +33,8 @@ const SAMPLER_SELECTION_KEYS: &[&str] = &["preset", "overrides", "hidden_groups"
 const PROMPT_KEYS: &[&str] = &["system_prompt", "context_template", "instruct_template"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
 const PARTICIPANTS_KEYS: &[&str] = &["persona", "character"];
-const TURN_KEYS: &[&str] = &[
-    "kind",
-    "id",
-    "parent",
-    "label",
-    "enabled",
-    "time_created",
-    "time_modified",
-    "active_message",
-    "alternates",
-];
+const TURN_KEYS: &[&str] =
+    &["kind", "id", "parent", "label", "enabled", "time_created", "time_modified", "active_message", "alternates"];
 const MESSAGE_KEYS: &[&str] = &[
     "id",
     "role",
@@ -83,13 +73,8 @@ impl<'a> Object<'a> {
     fn new(value: &'a Value, path: String, known: &[&[&str]]) -> Result<Self> {
         let map = value.as_object().ok_or_else(|| invalid(path.clone()))?;
         let object = Object { map, path };
-        if let Some(key) = map
-            .keys()
-            .find(|key| !known.iter().any(|keys| keys.contains(&key.as_str())))
-        {
-            return Err(Error::UnknownKey {
-                path: object.path(key),
-            });
+        if let Some(key) = map.keys().find(|key| !known.iter().any(|keys| keys.contains(&key.as_str()))) {
+            return Err(Error::UnknownKey { path: object.path(key) });
         }
         Ok(object)
     }
@@ -99,9 +84,7 @@ impl<'a> Object<'a> {
     }
 
     fn get(&self, key: &str) -> Result<&'a Value> {
-        self.map.get(key).ok_or_else(|| Error::MissingKey {
-            path: self.path(key),
-        })
+        self.map.get(key).ok_or_else(|| Error::MissingKey { path: self.path(key) })
     }
 
     /// `decode` rejects a wrong type or value.
@@ -109,30 +92,18 @@ impl<'a> Object<'a> {
         decode(self.get(key)?).ok_or_else(|| invalid(self.path(key)))
     }
 
-    fn nullable<T>(
-        &self,
-        key: &str,
-        decode: impl FnOnce(&'a Value) -> Option<T>,
-    ) -> Result<Option<T>> {
+    fn nullable<T>(&self, key: &str, decode: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>> {
         match self.get(key)? {
             Value::Null => Ok(None),
-            value => decode(value)
-                .map(Some)
-                .ok_or_else(|| invalid(self.path(key))),
+            value => decode(value).map(Some).ok_or_else(|| invalid(self.path(key))),
         }
     }
 
     /// A written value, null included, must decode.
-    fn optional<T>(
-        &self,
-        key: &str,
-        decode: impl FnOnce(&'a Value) -> Option<T>,
-    ) -> Result<Option<T>> {
+    fn optional<T>(&self, key: &str, decode: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>> {
         match self.map.get(key) {
             None => Ok(None),
-            Some(value) => decode(value)
-                .map(Some)
-                .ok_or_else(|| invalid(self.path(key))),
+            Some(value) => decode(value).map(Some).ok_or_else(|| invalid(self.path(key))),
         }
     }
 
@@ -178,10 +149,7 @@ fn strings(object: &Object<'_>, key: &str, valid: impl Fn(&str) -> bool) -> Resu
 }
 
 fn parse_json(text: &str, path: &str) -> Result<Value> {
-    serde_json::from_str(text).map_err(|source| Error::Parse {
-        path: path.to_owned(),
-        source,
-    })
+    serde_json::from_str(text).map_err(|source| Error::Parse { path: path.to_owned(), source })
 }
 
 fn meta(value: &Value) -> Result<Meta> {
@@ -205,10 +173,7 @@ fn meta(value: &Value) -> Result<Meta> {
 
 fn selection(object: &Object<'_>, key: &str) -> Result<Selection> {
     let object = object.object(key, SELECTION_KEYS)?;
-    Ok(Selection {
-        preset: object.nullable("preset", string)?,
-        overrides: object.decode("overrides", overrides)?,
-    })
+    Ok(Selection { preset: object.nullable("preset", string)?, overrides: object.decode("overrides", overrides)? })
 }
 
 fn sampler_selection(object: &Object<'_>, key: &str) -> Result<SamplerSelection> {
@@ -222,9 +187,7 @@ fn sampler_selection(object: &Object<'_>, key: &str) -> Result<SamplerSelection>
 
 fn template_selection(object: &Object<'_>, key: &str) -> Result<TemplateSelection> {
     let object = object.object(key, TEMPLATE_SELECTION_KEYS)?;
-    Ok(TemplateSelection {
-        preset: object.nullable("preset", string)?,
-    })
+    Ok(TemplateSelection { preset: object.nullable("preset", string)? })
 }
 
 fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSelection> {
@@ -236,11 +199,7 @@ fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSe
 }
 
 fn state(value: &Value) -> Result<State> {
-    let object = Object::new(
-        value,
-        "state".to_owned(),
-        &[&["kind"], SETTINGS_KEYS, &["leaf"]],
-    )?;
+    let object = Object::new(value, "state".to_owned(), &[&["kind"], SETTINGS_KEYS, &["leaf"]])?;
     object.kind("state")?;
     let leaf = object.optional("leaf", string)?;
     settings(&object, leaf)
@@ -264,21 +223,12 @@ fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
         persona: participant_selection(&participants, "persona")?,
         character: participant_selection(&participants, "character")?,
     };
-    Ok(State {
-        connection,
-        samplers,
-        prompt,
-        participants,
-        leaf,
-    })
+    Ok(State { connection, samplers, prompt, participants, leaf })
 }
 
 /// Every key required and none other allowed, validated as `state.json` is; the state has no leaf.
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
-    settings(
-        &Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?,
-        None,
-    )
+    settings(&Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?, None)
 }
 
 fn role(value: &Value) -> Option<Role> {
@@ -293,11 +243,7 @@ fn role(value: &Value) -> Option<Role> {
 fn message(value: &Value, path: String) -> Result<Message> {
     let object = Object::new(value, path, &[MESSAGE_KEYS, MODEL_KEYS])?;
     let generated = object.decode("generated", Value::as_bool)?;
-    let object = if generated {
-        object
-    } else {
-        Object::new(value, object.path, &[MESSAGE_KEYS])?
-    };
+    let object = if generated { object } else { Object::new(value, object.path, &[MESSAGE_KEYS])? };
     let id = object.decode("id", string)?;
     let role = object.decode("role", role)?;
     let participant = object.decode("participant", string)?;
@@ -345,12 +291,8 @@ fn turn(value: &Value, path: String) -> Result<Turn> {
     object.kind("turn")?;
     let id = object.decode("id", string)?;
     let parent = object.optional("parent", string)?;
-    let label = object.optional("label", |value| {
-        value
-            .as_str()
-            .filter(|label| valid_label(label))
-            .map(str::to_owned)
-    })?;
+    let label =
+        object.optional("label", |value| value.as_str().filter(|label| valid_label(label)).map(str::to_owned))?;
     let enabled = object.decode("enabled", Value::as_bool)?;
     let time_created = object.decode("time_created", timestamp)?;
     let time_modified = object.nullable("time_modified", timestamp)?;
@@ -372,16 +314,7 @@ fn turn(value: &Value, path: String) -> Result<Turn> {
                 .ok_or_else(|| invalid(object.path("active_message")))?,
         ),
     };
-    Ok(Turn {
-        id,
-        parent,
-        label,
-        enabled,
-        time_created,
-        time_modified,
-        active_message,
-        alternates,
-    })
+    Ok(Turn { id, parent, label, enabled, time_created, time_modified, active_message, alternates })
 }
 
 pub fn parse_meta(text: &str) -> Result<Meta> {
@@ -407,9 +340,8 @@ pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
 }
 
 fn check_tree(turns: &[Turn]) -> Result<()> {
-    let parents: HashMap<&str, Option<&str>> = (turns.iter())
-        .map(|turn| (turn.id.as_str(), turn.parent.as_deref()))
-        .collect();
+    let parents: HashMap<&str, Option<&str>> =
+        (turns.iter()).map(|turn| (turn.id.as_str(), turn.parent.as_deref())).collect();
     let mut rooted: HashSet<&str> = HashSet::new();
     for (index, turn) in turns.iter().enumerate() {
         let mut chain = vec![turn.id.as_str()];
@@ -430,20 +362,15 @@ fn check_tree(turns: &[Turn]) -> Result<()> {
 
 impl Bundle {
     pub fn read(dir: &Path) -> Result<Bundle> {
-        let meta = read_optional(&dir.join("meta.json"))?.ok_or_else(|| Error::NotAChat {
-            dir: dir.to_owned(),
-        })?;
+        let meta = read_optional(&dir.join("meta.json"))?.ok_or_else(|| Error::NotAChat { dir: dir.to_owned() })?;
         let required = |name: &str| {
             let path = dir.join(name);
             read_optional(&path)?.ok_or(Error::MissingFile { path })
         };
         let state = required("state.json")?;
         let messages = required("messages.jsonl")?;
-        let bundle = Bundle {
-            meta: parse_meta(&meta)?,
-            state: parse_state(&state)?,
-            turns: parse_messages(&messages)?,
-        };
+        let bundle =
+            Bundle { meta: parse_meta(&meta)?, state: parse_state(&state)?, turns: parse_messages(&messages)? };
         if let Some(leaf) = &bundle.state.leaf
             && !bundle.turns.iter().any(|turn| &turn.id == leaf)
         {

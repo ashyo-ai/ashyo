@@ -14,20 +14,14 @@ const CONTEXT_GC_INTERVAL: Duration = Duration::from_secs(300);
 
 pub(super) type Task = (&'static str, fn(&Runtime) -> Result<()>);
 
-pub(super) const TASKS: &[Task] = &[
-    ("snapshot-chats", snapshot_chats),
-    ("context-gc", context_gc),
-];
+pub(super) const TASKS: &[Task] = &[("snapshot-chats", snapshot_chats), ("context-gc", context_gc)];
 
 /// Failures and panics are logged, not propagated; `State::lock` takes poisoned locks as-is.
 pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
     match panic::catch_unwind(AssertUnwindSafe(|| task(runtime))) {
         Ok(Ok(())) => {}
         Ok(Err(failure)) => error!("Task {name} failed: {}", Chain(&failure)),
-        Err(payload) => error!(
-            "[ashyo state task {name}] panicked: {}",
-            panic_message(&*payload)
-        ),
+        Err(payload) => error!("[ashyo state task {name}] panicked: {}", panic_message(&*payload)),
     }
 }
 
@@ -57,19 +51,13 @@ fn snapshot_chats(runtime: &Runtime) -> Result<()> {
 fn context_gc(runtime: &Runtime) -> Result<()> {
     let mut shared = runtime.lock();
     let now = Instant::now();
-    if shared
-        .context_gc_last_run
-        .is_some_and(|last| now - last < CONTEXT_GC_INTERVAL)
-    {
+    if shared.context_gc_last_run.is_some_and(|last| now - last < CONTEXT_GC_INTERVAL) {
         return Ok(());
     }
     shared.context_gc_last_run = Some(now);
     for chat in shared.registered_chats.values() {
         let removed = sweep_chat_context_records(&runtime.store(&chat.id), chat)?;
-        info!(
-            "Swept the context records of chat {}: removed {removed}",
-            chat.id
-        );
+        info!("Swept the context records of chat {}: removed {removed}", chat.id);
     }
     Ok(())
 }

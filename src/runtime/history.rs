@@ -31,10 +31,7 @@ struct Line {
 
 impl Line {
     fn encode(entry: &Entry) -> String {
-        let line = Line {
-            text: entry.text.clone(),
-            at: entry.at.to_string(),
-        };
+        let line = Line { text: entry.text.clone(), at: entry.at.to_string() };
         serde_json::to_string(&line).expect("a history line serializes")
     }
 }
@@ -82,10 +79,7 @@ impl History {
             return self.read();
         }
         let limit = limit.max(1);
-        let line = Line::encode(&Entry {
-            text: text.to_owned(),
-            at,
-        });
+        let line = Line::encode(&Entry { text: text.to_owned(), at });
         if let Some(dir) = self.path.parent() {
             fs::create_dir_all(dir).map_err(io_error(&self.path))?;
         }
@@ -118,27 +112,18 @@ impl History {
                 continue;
             };
             if let Ok(at) = line.at.parse() {
-                written.push(Entry {
-                    text: line.text,
-                    at,
-                });
+                written.push(Entry { text: line.text, at });
             }
         }
         let mut seen = HashSet::new();
-        let entries = (written.into_iter().rev())
-            .filter(|entry| seen.insert(entry.text.clone()))
-            .collect();
+        let entries = (written.into_iter().rev()).filter(|entry| seen.insert(entry.text.clone())).collect();
         Ok((entries, lines))
     }
 
     /// Oldest first, through a temporary file renamed into place, so a reader sees one whole file.
     fn rewrite(&self, entries: &[Entry]) -> Result<()> {
-        let text: String = (entries.iter().rev())
-            .map(|entry| Line::encode(entry) + "\n")
-            .collect();
-        let temp = self
-            .path
-            .with_file_name(format!("history-{}.tmp", uuid::Uuid::new_v4()));
+        let text: String = (entries.iter().rev()).map(|entry| Line::encode(entry) + "\n").collect();
+        let temp = self.path.with_file_name(format!("history-{}.tmp", uuid::Uuid::new_v4()));
         let write = || -> io::Result<()> {
             let mut options = OpenOptions::new();
             options.write(true).create_new(true);

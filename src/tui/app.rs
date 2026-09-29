@@ -186,10 +186,7 @@ pub struct Transcript {
 
 impl Transcript {
     fn bottom() -> Transcript {
-        Transcript {
-            pinned: true,
-            ..Transcript::default()
-        }
+        Transcript { pinned: true, ..Transcript::default() }
     }
 }
 
@@ -289,8 +286,7 @@ pub enum Listing {
     Preset(String),
 }
 
-pub type ListModels =
-    Arc<dyn Fn(&Runtime, &Listing) -> ashyo::runtime::Result<Vec<Model>> + Send + Sync>;
+pub type ListModels = Arc<dyn Fn(&Runtime, &Listing) -> ashyo::runtime::Result<Vec<Model>> + Send + Sync>;
 
 pub type ListModelProviders =
     Arc<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>> + Send + Sync>;
@@ -339,13 +335,9 @@ impl App {
             list_models: Arc::new(|runtime, listing| match listing {
                 Listing::Chat(id) => runtime.connection(id)?.list_models(),
                 Listing::Defaults => runtime.default_connection()?.list_models(),
-                Listing::Preset(name) => {
-                    runtime.list_library_connection_models(Some(name), &Map::new())
-                }
+                Listing::Preset(name) => runtime.list_library_connection_models(Some(name), &Map::new()),
             }),
-            list_model_providers: Arc::new(|runtime, key| {
-                runtime.list_model_providers(runtime.config().provider(key))
-            }),
+            list_model_providers: Arc::new(|runtime, key| runtime.list_model_providers(runtime.config().provider(key))),
             read_clipboard: Box::new(super::clipboard::read_tool),
             capture: None,
             output: Vec::new(),
@@ -387,17 +379,13 @@ impl App {
     }
 
     fn open_chats(&self) -> impl Iterator<Item = &Chat> {
-        self.chat
-            .iter()
-            .chain(self.parked.iter().map(|(chat, _)| chat))
+        self.chat.iter().chain(self.parked.iter().map(|(chat, _)| chat))
     }
 
     fn open_chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
         match &mut self.chat {
             Some(chat) if chat.id == id => Some(chat),
-            _ => (self.parked.iter_mut())
-                .map(|(chat, _)| chat)
-                .find(|chat| chat.id == id),
+            _ => (self.parked.iter_mut()).map(|(chat, _)| chat).find(|chat| chat.id == id),
         }
     }
 
@@ -421,11 +409,7 @@ impl App {
         });
         let disk = (listed.items.unwrap_or_default().into_iter())
             .filter(|entry| !open.iter().any(|open| open.id == entry.meta.id))
-            .map(|entry| Entry {
-                id: entry.meta.id.clone(),
-                label: entry.display_name.clone(),
-                entry: Some(entry),
-            })
+            .map(|entry| Entry { id: entry.meta.id.clone(), label: entry.display_name.clone(), entry: Some(entry) })
             .collect();
         (open, disk)
     }
@@ -447,8 +431,7 @@ impl App {
     }
 
     fn close_tree(&mut self) {
-        self.boxes
-            .retain(|surface| !matches!(surface, Surface::Tree(_)));
+        self.boxes.retain(|surface| !matches!(surface, Surface::Tree(_)));
     }
 
     /// A generation running into it is marked switched, so its outcome shows the path afresh too.
@@ -471,29 +454,19 @@ impl App {
     }
 
     fn close_picker(&mut self) {
-        self.boxes
-            .retain(|surface| !matches!(surface, Surface::Picker(_)));
+        self.boxes.retain(|surface| !matches!(surface, Surface::Picker(_)));
     }
 
     fn chat_id(&self) -> Result<String, String> {
-        self.chat
-            .as_ref()
-            .map(|chat| chat.id.clone())
-            .ok_or_else(|| super::input::NO_CHAT.to_owned())
+        self.chat.as_ref().map(|chat| chat.id.clone()).ok_or_else(|| super::input::NO_CHAT.to_owned())
     }
 
     /// The transcript is patched instead; reports the first failure.
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        let entries = self
-            .boxes
-            .iter()
-            .any(|surface| matches!(surface, Surface::Picker(_)))
-            .then(|| self.picker_entries());
-        let mut failure = self
-            .chat
-            .as_mut()
-            .and_then(|chat| chat.refresh(&runtime).err());
+        let entries =
+            self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
+        let mut failure = self.chat.as_mut().and_then(|chat| chat.refresh(&runtime).err());
         for surface in &mut self.boxes {
             let result = match surface {
                 Surface::Settings(settings) => settings.refresh(&runtime),
@@ -505,9 +478,7 @@ impl App {
                     Ok(())
                 }
                 Surface::Tree(tree) => match self.chat.as_ref() {
-                    Some(chat) => (runtime.tree_view(&chat.id))
-                        .map(|view| tree.refresh(view))
-                        .map_err(error),
+                    Some(chat) => (runtime.tree_view(&chat.id)).map(|view| tree.refresh(view)).map_err(error),
                     None => Ok(()),
                 },
                 Surface::Keys(_) | Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
@@ -650,35 +621,25 @@ impl App {
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?).map_err(error)?,
             Action::EditMessage(message, content) => {
-                let turn = runtime
-                    .edit_message(&self.chat_id()?, &message, &content)
-                    .map_err(error)?;
+                let turn = runtime.edit_message(&self.chat_id()?, &message, &content).map_err(error)?;
                 self.put_edited(turn);
             }
             Action::EditReasoning(message, reasoning) => {
-                let turn = runtime
-                    .edit_reasoning(&self.chat_id()?, &message, &reasoning)
-                    .map_err(error)?;
+                let turn = runtime.edit_reasoning(&self.chat_id()?, &message, &reasoning).map_err(error)?;
                 self.put_edited(turn);
             }
             Action::ToggleTurn(turn) => {
-                let turn = runtime
-                    .toggle_turn(&self.chat_id()?, &turn)
-                    .map_err(error)?;
+                let turn = runtime.toggle_turn(&self.chat_id()?, &turn).map_err(error)?;
                 self.put(turn);
             }
             Action::DeleteTurn(turn) => {
-                let turn = runtime
-                    .unregister_turn(&self.chat_id()?, &turn)
-                    .map_err(error)?;
+                let turn = runtime.unregister_turn(&self.chat_id()?, &turn).map_err(error)?;
                 if let Some(chat) = &mut self.chat {
                     chat.remove(&turn.id);
                 }
             }
             Action::DeleteMessage(message) => {
-                let deletion = runtime
-                    .delete_message(&self.chat_id()?, &message)
-                    .map_err(error)?;
+                let deletion = runtime.delete_message(&self.chat_id()?, &message).map_err(error)?;
                 if let Some(chat) = &mut self.chat {
                     match deletion.turn {
                         Some(turn) if !deletion.deleted => chat.put(turn),
@@ -688,9 +649,7 @@ impl App {
             }
             Action::DeleteTurns(turns) => {
                 let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
-                let deleted = runtime
-                    .unregister_turns(&self.chat_id()?, &turns)
-                    .map_err(error)?;
+                let deleted = runtime.unregister_turns(&self.chat_id()?, &turns).map_err(error)?;
                 if let Some(chat) = &mut self.chat {
                     for turn in &deleted {
                         chat.remove(turn);
@@ -699,9 +658,7 @@ impl App {
                 }
             }
             Action::MoveTurn(turn, index) => {
-                let turn = runtime
-                    .move_turn(&self.chat_id()?, &turn, index)
-                    .map_err(error)?;
+                let turn = runtime.move_turn(&self.chat_id()?, &turn, index).map_err(error)?;
                 if let Some(chat) = &mut self.chat {
                     let index = turn.index;
                     chat.put(turn);
@@ -710,17 +667,12 @@ impl App {
                 self.transcript.follow = true;
             }
             Action::CycleTurn(turn, direction) => {
-                let turn = runtime
-                    .swipe_turn(&self.chat_id()?, &turn, direction)
-                    .map_err(error)?;
+                let turn = runtime.swipe_turn(&self.chat_id()?, &turn, direction).map_err(error)?;
                 self.put(turn);
             }
             Action::Itemization(message) => {
-                let itemization = runtime
-                    .read_message_itemization(&self.chat_id()?, &message)
-                    .map_err(error)?;
-                self.boxes
-                    .push(Surface::Itemization(Itemization::new(&itemization)?));
+                let itemization = runtime.read_message_itemization(&self.chat_id()?, &message).map_err(error)?;
+                self.boxes.push(Surface::Itemization(Itemization::new(&itemization)?));
             }
             Action::SwitchLeaf(turn) => {
                 self.close_tree();
@@ -729,9 +681,7 @@ impl App {
                 self.reproject()?;
             }
             Action::LabelTurn(turn, label) => {
-                runtime
-                    .label_turn(&self.chat_id()?, &turn, &label)
-                    .map_err(error)?;
+                runtime.label_turn(&self.chat_id()?, &turn, &label).map_err(error)?;
             }
             Action::ForkChat(turn) => {
                 self.close_tree();
@@ -785,9 +735,7 @@ impl App {
                 self.show(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
-                runtime
-                    .rename_preset(kind, &name, &new_name)
-                    .map_err(error)?;
+                runtime.rename_preset(kind, &name, &new_name).map_err(error)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(kind, new_name);
@@ -822,9 +770,7 @@ impl App {
                         .find(|preset| preset.name == *name)
                         .map(|preset| preset.provider),
                     _ => match self.subject()? {
-                        Some(id) => runtime
-                            .with_chat(&id, |chat| chat.provider(&config))
-                            .map_err(error)?,
+                        Some(id) => runtime.with_chat(&id, |chat| chat.provider(&config)).map_err(error)?,
                         None => config.defaults.provider(&config),
                     },
                 }
@@ -857,25 +803,17 @@ impl App {
                 self.set(target, Value::String(name))?;
             }
             Action::RenameAccount(provider, name, new_name) => {
-                runtime
-                    .rename_account(provider, &name, &new_name)
-                    .map_err(error)?;
+                runtime.rename_account(provider, &name, &new_name).map_err(error)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
             }
             Action::DeleteAccount(provider, name) => {
                 runtime.remove_account(provider, &name).map_err(error)?;
             }
             Action::SetCredential(provider, account, key) => {
-                runtime
-                    .save_api_key(provider, &account, &key)
-                    .map_err(error)?;
+                runtime.save_api_key(provider, &account, &key).map_err(error)?;
                 self.answered(|mode| matches!(mode, Mode::Edit(_)));
             }
-            Action::Login {
-                provider,
-                account,
-                method,
-            } => {
+            Action::Login { provider, account, method } => {
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
                     return Ok(());
                 };
@@ -883,11 +821,7 @@ impl App {
                     return Err(login_under_way(&login.account));
                 }
                 let request = runtime.start_login(provider, &account, method);
-                settings.content.logging_in = Some(PendingLogin {
-                    request,
-                    provider,
-                    account,
-                });
+                settings.content.logging_in = Some(PendingLogin { request, provider, account });
                 settings.content.login_note = None;
             }
             Action::Logout { provider, account } => {
@@ -913,25 +847,20 @@ impl App {
                 let request = runtime.start_request("connection test", move |runtime| {
                     match subject {
                         Some(id) => runtime.test_chat_connection(&id),
-                        None => (runtime.default_connection())
-                            .and_then(|connection| connection.test_connection()),
+                        None => (runtime.default_connection()).and_then(|connection| connection.test_connection()),
                     }
                     .map(|()| Answer::ConnectionTested)
                 });
                 settings.content.testing = Some(request);
             }
-            Action::ResetSamplers => {
-                self.patch(settings_patch!(discard_sampler_overrides: true))?
-            }
+            Action::ResetSamplers => self.patch(settings_patch!(discard_sampler_overrides: true))?,
             Action::Neutralize => self.patch(settings_patch!(use_sampler_defaults: true))?,
             Action::OpenLibrary => {
                 let library = Board::library(&runtime);
                 self.boxes.push(Surface::Library(Box::new(library)));
             }
             Action::NewItem(kind, name) => {
-                let name = runtime
-                    .save_library_object(kind, None, &name, &Map::new())
-                    .map_err(error)?;
+                let name = runtime.save_library_object(kind, None, &name, &Map::new()).map_err(error)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(kind, name);
@@ -1025,10 +954,7 @@ impl App {
         let Some(id) = self.subject()? else {
             return self.runtime.update_defaults(&patch).map_err(error);
         };
-        let change = self
-            .runtime
-            .update_chat_settings(&id, &patch)
-            .map_err(error)?;
+        let change = self.runtime.update_chat_settings(&id, &patch).map_err(error)?;
         self.runtime.start_connection_metadata_refresh(&id);
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) else {
             return Ok(());
@@ -1080,9 +1006,7 @@ impl App {
                 return Ok(());
             }
             Target::Item(kind, name, key) => {
-                self.runtime
-                    .save_library_object(kind, Some(&name), &name, &one(&key, value))
-                    .map_err(error)?;
+                self.runtime.save_library_object(kind, Some(&name), &name, &one(&key, value)).map_err(error)?;
                 return Ok(());
             }
             Target::Credential(provider, account) => {
@@ -1124,9 +1048,7 @@ impl App {
 
     pub fn start_listing(&self, listing: Listing) -> u64 {
         let list = Arc::clone(&self.list_models);
-        self.runtime.start_request("model listing", move |runtime| {
-            list(runtime, &listing).map(Answer::Models)
-        })
+        self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models))
     }
 
     fn generate(&mut self, generate: Generate) -> Outcome {
@@ -1274,10 +1196,7 @@ impl App {
 
     /// Tests re-read views first so what they learned stands; refusals report; stale answers drop.
     pub fn answer(&mut self, request: u64, answer: Result<Answer, String>) {
-        if let Some(Dock {
-            source: Source::Loading(awaited, current),
-            ..
-        }) = &self.dock
+        if let Some(Dock { source: Source::Loading(awaited, current), .. }) = &self.dock
             && *awaited == request
         {
             let current = current.clone();
@@ -1291,9 +1210,10 @@ impl App {
             }
             return;
         }
-        let inspecting = self.boxes.iter().position(|surface| {
-            matches!(surface, Surface::Inspector(inspector) if inspector.loading == Some(request))
-        });
+        let inspecting = self
+            .boxes
+            .iter()
+            .position(|surface| matches!(surface, Surface::Inspector(inspector) if inspector.loading == Some(request)));
         if let Some(at) = inspecting {
             let Surface::Inspector(inspector) = &self.boxes[at] else {
                 return;
@@ -1313,11 +1233,9 @@ impl App {
             }
             return;
         }
-        let login = |settings: &Settings| {
-            pending(settings, request) || settings.logging_out == Some(request)
-        };
-        let logging = (self.boxes.iter())
-            .any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
+        let login = |settings: &Settings| pending(settings, request) || settings.logging_out == Some(request);
+        let logging =
+            (self.boxes.iter()).any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
         if logging {
             for surface in &mut self.boxes {
                 if let Surface::Settings(settings) = surface
@@ -1334,9 +1252,10 @@ impl App {
             }
             return;
         }
-        let testing = self.boxes.iter().any(|surface| {
-            matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request))
-        });
+        let testing = self
+            .boxes
+            .iter()
+            .any(|surface| matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request)));
         if testing {
             self.refresh();
             for surface in &mut self.boxes {
@@ -1425,9 +1344,8 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 impl App {
     /// The first close failure is returned for `main` to report once the terminal is restored.
     pub fn shutdown(&mut self) -> Result<(), String> {
-        let chats: Vec<Chat> = (self.chat.take().into_iter())
-            .chain(self.parked.drain(..).map(|(chat, _)| chat))
-            .collect();
+        let chats: Vec<Chat> =
+            (self.chat.take().into_iter()).chain(self.parked.drain(..).map(|(chat, _)| chat)).collect();
         for chat in &chats {
             if chat.live.is_some() {
                 let _ = self.runtime.stop_streaming(&chat.id);

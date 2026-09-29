@@ -2,9 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::chat::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants,
-    Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Turn,
-    messages_to_string, meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
+    SamplerSelection, Samplers, Selection, State, TemplateSelection, Turn, messages_to_string, meta_to_string,
+    parse_messages, parse_meta, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 
@@ -37,10 +37,7 @@ fn meta() -> Meta {
 
 fn state() -> State {
     State {
-        connection: Selection {
-            preset: Some("Local".to_owned()),
-            overrides: map(json!({"port": 5001})),
-        },
+        connection: Selection { preset: Some("Local".to_owned()), overrides: map(json!({"port": 5001})) },
         samplers: Samplers {
             chat_completions: SamplerSelection {
                 preset: Some("Creative".to_owned()),
@@ -58,18 +55,11 @@ fn state() -> State {
                 preset: Some("Neutral".to_owned()),
                 overrides: map(json!({"content": "Be brief."})),
             },
-            context_template: TemplateSelection {
-                preset: Some("Default".to_owned()),
-            },
-            instruct_template: TemplateSelection {
-                preset: Some("ChatML".to_owned()),
-            },
+            context_template: TemplateSelection { preset: Some("Default".to_owned()) },
+            instruct_template: TemplateSelection { preset: Some("ChatML".to_owned()) },
         },
         participants: Participants {
-            persona: ParticipantSelection {
-                preset: "User".to_owned(),
-                overrides: Map::new(),
-            },
+            persona: ParticipantSelection { preset: "User".to_owned(), overrides: Map::new() },
             character: ParticipantSelection {
                 preset: "Assistant".to_owned(),
                 overrides: map(json!({"description": "Kind."})),
@@ -133,26 +123,10 @@ fn full_bundle() -> Bundle {
         meta: meta(),
         state: state(),
         turns: vec![
-            turn(
-                true,
-                Some(0),
-                vec![human(Role::Assistant, "Assistant", "The scene opens.")],
-            ),
+            turn(true, Some(0), vec![human(Role::Assistant, "Assistant", "The scene opens.")]),
             turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]),
-            turn(
-                true,
-                Some(1),
-                vec![
-                    generated("Hi."),
-                    generated("Hey there."),
-                    generated("Greetings."),
-                ],
-            ),
-            turn(
-                false,
-                Some(0),
-                vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")],
-            ),
+            turn(true, Some(1), vec![generated("Hi."), generated("Hey there."), generated("Greetings.")]),
+            turn(false, Some(0), vec![human(Role::User, "Ünïcödé", "日本語のテキスト — ✓ 🍵")]),
         ],
     }
 }
@@ -188,15 +162,8 @@ fn null_bundle() -> Bundle {
         reply_received_time: None,
         finish_reason: None,
     };
-    let null_selection = || Selection {
-        preset: None,
-        overrides: Map::new(),
-    };
-    let null_sampler = || SamplerSelection {
-        preset: None,
-        overrides: Map::new(),
-        hidden_groups: Vec::new(),
-    };
+    let null_selection = || Selection { preset: None, overrides: Map::new() };
+    let null_sampler = || SamplerSelection { preset: None, overrides: Map::new(), hidden_groups: Vec::new() };
     let mut state = state();
     state.connection = null_selection();
     state.samplers.chat_completions = null_sampler();
@@ -215,17 +182,10 @@ fn null_bundle() -> Bundle {
         },
         state,
         turns: vec![
+            Turn { time_modified: None, ..turn(true, None, Vec::new()) },
             Turn {
                 time_modified: None,
-                ..turn(true, None, Vec::new())
-            },
-            Turn {
-                time_modified: None,
-                ..turn(
-                    true,
-                    Some(0),
-                    vec![Message::Model(null_model), Message::Human(null_human)],
-                )
+                ..turn(true, Some(0), vec![Message::Model(null_model), Message::Human(null_human)])
             },
         ],
     }
@@ -236,10 +196,8 @@ fn round_trip(name: &str, bundle: &Bundle) {
     bundle.write(&dir).unwrap();
     assert_eq!(&Bundle::read(&dir).unwrap(), bundle);
     let names = |dir: &PathBuf| {
-        let mut names: Vec<_> = fs::read_dir(dir)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-            .collect();
+        let mut names: Vec<_> =
+            fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         names
     };
@@ -277,10 +235,7 @@ fn nulls_round_trip() {
 
 #[test]
 fn empty_transcript_round_trips_as_an_empty_file() {
-    let bundle = Bundle {
-        turns: Vec::new(),
-        ..full_bundle()
-    };
+    let bundle = Bundle { turns: Vec::new(), ..full_bundle() };
     let dir = scratch::dir("empty");
     bundle.write(&dir).unwrap();
     assert_eq!(fs::read_to_string(dir.join("messages.jsonl")).unwrap(), "");
@@ -354,10 +309,7 @@ const STATE_TEXT: &str = r#"{
 }"#;
 
 fn small_turns() -> Vec<Turn> {
-    vec![
-        turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]),
-        turn(false, Some(0), vec![generated("Hi.")]),
-    ]
+    vec![turn(true, Some(0), vec![human(Role::User, "User", "Hello.")]), turn(false, Some(0), vec![generated("Hi.")])]
 }
 
 const MESSAGES_TEXT: &str = concat!(
@@ -370,11 +322,7 @@ const MESSAGES_TEXT: &str = concat!(
 #[test]
 fn files_have_the_exact_wire_text() {
     let dir = scratch::dir("wire");
-    let bundle = Bundle {
-        meta: meta(),
-        state: state(),
-        turns: small_turns(),
-    };
+    let bundle = Bundle { meta: meta(), state: state(), turns: small_turns() };
     bundle.write(&dir).unwrap();
     let read = |name| fs::read_to_string(dir.join(name)).unwrap();
     assert_eq!(read("meta.json"), META_TEXT);
@@ -391,14 +339,7 @@ fn tree_bundle() -> Bundle {
     turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
     turns[1].parent = Some(turns[0].id.clone());
     turns[1].label = Some("Kept — ✓".to_owned());
-    Bundle {
-        meta: meta(),
-        state: State {
-            leaf: Some(turns[1].id.clone()),
-            ..state()
-        },
-        turns,
-    }
+    Bundle { meta: meta(), state: State { leaf: Some(turns[1].id.clone()), ..state() }, turns }
 }
 
 #[test]
@@ -408,9 +349,7 @@ fn a_parent_a_label_and_the_leaf_are_written_only_when_set() {
     let messages = messages_to_string(&bundle.turns);
     let lines: Vec<&str> = messages.lines().collect();
     assert!(
-        lines[0].starts_with(
-            r#"{"kind":"turn","id":"a38c453f-749b-4fdd-9b10-1fc566c03e10","enabled":true,"#
-        ),
+        lines[0].starts_with(r#"{"kind":"turn","id":"a38c453f-749b-4fdd-9b10-1fc566c03e10","enabled":true,"#),
         "{}",
         lines[0]
     );
@@ -424,11 +363,7 @@ fn a_parent_a_label_and_the_leaf_are_written_only_when_set() {
     );
     let state = state_to_string(&bundle.state);
     assert!(
-        state.ends_with(concat!(
-            "  },\n",
-            r#"  "leaf": "a38c453f-749b-4fdd-9b10-1fc566c03e11""#,
-            "\n}"
-        )),
+        state.ends_with(concat!("  },\n", r#"  "leaf": "a38c453f-749b-4fdd-9b10-1fc566c03e11""#, "\n}")),
         "{state}"
     );
     assert!(!STATE_TEXT.contains("leaf") && !MESSAGES_TEXT.contains("parent"));
@@ -439,12 +374,9 @@ fn a_parent_a_label_and_the_leaf_are_written_only_when_set() {
 
 #[test]
 fn a_parent_must_name_a_turn_of_the_file_and_never_lead_back_to_its_turn() {
-    for (parent, line) in [
-        (json!("zz"), 1),
-        (json!(null), 1),
-        (json!(5), 1),
-        (json!("a38c453f-749b-4fdd-9b10-1fc566c03e11"), 1),
-    ] {
+    for (parent, line) in
+        [(json!("zz"), 1), (json!(null), 1), (json!(5), 1), (json!("a38c453f-749b-4fdd-9b10-1fc566c03e11"), 1)]
+    {
         let (error, path) = messages_error(|values| {
             values[0]["id"] = json!("a38c453f-749b-4fdd-9b10-1fc566c03e10");
             values[line]["parent"] = parent.clone();
@@ -463,13 +395,7 @@ fn a_parent_must_name_a_turn_of_the_file_and_never_lead_back_to_its_turn() {
 
 #[test]
 fn a_written_label_must_be_one_a_turn_can_hold() {
-    for label in [
-        json!(""),
-        json!(" padded"),
-        json!("two\nlines"),
-        json!("é".repeat(81)),
-        json!(null),
-    ] {
+    for label in [json!(""), json!(" padded"), json!("two\nlines"), json!("é".repeat(81)), json!(null)] {
         let (error, path) = messages_error(|values| {
             values[1]["label"] = label.clone();
         });
@@ -499,11 +425,7 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
 
 #[test]
 fn timestamps_round_trip_exactly() {
-    for text in [
-        "1970-01-01T00:00:00.000000Z",
-        "2026-08-02T10:04:15.282725Z",
-        "2026-12-31T23:59:59.999999Z",
-    ] {
+    for text in ["1970-01-01T00:00:00.000000Z", "2026-08-02T10:04:15.282725Z", "2026-12-31T23:59:59.999999Z"] {
         let meta_text = META_TEXT.replace("2026-08-02T10:04:15.282725Z", text);
         let meta = parse_meta(&meta_text).unwrap();
         assert_eq!(meta.time_created.to_string(), text);
@@ -538,10 +460,7 @@ fn state_value() -> Value {
 }
 
 fn messages_values() -> Vec<Value> {
-    MESSAGES_TEXT
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
+    MESSAGES_TEXT.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
 fn messages_text(values: &[Value]) -> String {
@@ -577,10 +496,7 @@ fn unknown_keys_are_rejected_with_their_path() {
     let mut state = state_value();
     state["prompt"]["context_template"]["overrides"] = json!({});
     let error = parse_state(&state.to_string()).unwrap_err();
-    assert_eq!(
-        error.path(),
-        Some("state.prompt.context_template.overrides")
-    );
+    assert_eq!(error.path(), Some("state.prompt.context_template.overrides"));
 
     let (error, path) = messages_error(|values| {
         alternate(values, 1).insert("extra".to_owned(), json!("Assistant"));
@@ -604,10 +520,7 @@ fn missing_keys_are_rejected_with_their_path() {
     assert_eq!(error.path(), Some("meta.time_saved"));
 
     let mut state = state_value();
-    state["samplers"]["chat_completions"]
-        .as_object_mut()
-        .unwrap()
-        .remove("preset");
+    state["samplers"]["chat_completions"].as_object_mut().unwrap().remove("preset");
     let error = parse_state(&state.to_string()).unwrap_err();
     assert!(matches!(error, Error::MissingKey { .. }));
     assert_eq!(error.path(), Some("state.samplers.chat_completions.preset"));
@@ -643,17 +556,11 @@ fn wrong_types_are_rejected_with_their_path() {
 
     let mut meta = meta_value();
     meta["personas"] = json!(["User", 1]);
-    assert_eq!(
-        parse_meta(&meta.to_string()).unwrap_err().path(),
-        Some("meta.personas[1]")
-    );
+    assert_eq!(parse_meta(&meta.to_string()).unwrap_err().path(), Some("meta.personas[1]"));
 
     let mut meta = meta_value();
     meta["turn_count"] = json!(-1);
-    assert_eq!(
-        parse_meta(&meta.to_string()).unwrap_err().path(),
-        Some("meta.turn_count")
-    );
+    assert_eq!(parse_meta(&meta.to_string()).unwrap_err().path(), Some("meta.turn_count"));
 
     let mut state = state_value();
     state["participants"]["persona"]["preset"] = Value::Null;
@@ -670,10 +577,7 @@ fn wrong_types_are_rejected_with_their_path() {
 
     let mut state = state_value();
     state["connection"]["overrides"] = json!([]);
-    assert_eq!(
-        parse_state(&state.to_string()).unwrap_err().path(),
-        Some("state.connection.overrides")
-    );
+    assert_eq!(parse_state(&state.to_string()).unwrap_err().path(), Some("state.connection.overrides"));
 
     let (error, path) = messages_error(|values| {
         alternate(values, 0).insert("content".to_owned(), json!(null));
@@ -700,12 +604,7 @@ fn wrong_types_are_rejected_with_their_path() {
 
 #[test]
 fn active_message_must_index_an_alternate() {
-    for (active, alternates) in [
-        (json!(1), true),
-        (json!(null), true),
-        (json!(0), false),
-        (json!(-1), true),
-    ] {
+    for (active, alternates) in [(json!(1), true), (json!(null), true), (json!(0), false), (json!(-1), true)] {
         let (error, path) = messages_error(|values| {
             values[1]["active_message"] = active;
             if !alternates {
@@ -740,12 +639,7 @@ fn bad_kinds_are_rejected() {
 
 #[test]
 fn bad_roles_are_rejected() {
-    for role in [
-        json!("system"),
-        json!("narrator"),
-        json!("User"),
-        json!(null),
-    ] {
+    for role in [json!("system"), json!("narrator"), json!("User"), json!(null)] {
         let (error, path) = messages_error(|values| {
             alternate(values, 0).insert("role".to_owned(), role);
         });
@@ -796,10 +690,7 @@ fn a_directory_without_meta_is_not_a_chat() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("state.json"), STATE_TEXT).unwrap();
     fs::write(dir.join("messages.jsonl"), MESSAGES_TEXT).unwrap();
-    assert!(matches!(
-        Bundle::read(&dir).unwrap_err(),
-        Error::NotAChat { .. }
-    ));
+    assert!(matches!(Bundle::read(&dir).unwrap_err(), Error::NotAChat { .. }));
 }
 
 #[test]
@@ -823,15 +714,7 @@ fn keyed_bundle(id: &str, name: Option<&str>, key: &str) -> Bundle {
     state.connection.overrides = map(json!({
         "provider": "openrouter", "protocol": "chat_completions", "api_key": key
     }));
-    Bundle {
-        meta: Meta {
-            id: id.to_owned(),
-            name: name.map(str::to_owned),
-            ..meta()
-        },
-        state,
-        turns: Vec::new(),
-    }
+    Bundle { meta: Meta { id: id.to_owned(), name: name.map(str::to_owned), ..meta() }, state, turns: Vec::new() }
 }
 
 #[test]
@@ -840,39 +723,20 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
     use ashyo::runtime::Runtime;
     let (paths, runtime) = scratch::prepared("held-key");
     let credential = json!({"type": "api_key", "api_key": "other"});
-    runtime
-        .set_credential(openrouter::KEY, "Tea", credential)
-        .unwrap();
-    let ids = [
-        "c0ffee00-0000-4000-8000-000000000001",
-        "c0ffee00-0000-4000-8000-000000000002",
-    ];
+    runtime.set_credential(openrouter::KEY, "Tea", credential).unwrap();
+    let ids = ["c0ffee00-0000-4000-8000-000000000001", "c0ffee00-0000-4000-8000-000000000002"];
     let ids = ids.map(str::to_owned);
     let unnamed = "c0ffee00-0000-4000-8000-000000000003".to_owned();
     bundle::write(&paths, &keyed_bundle(&ids[0], Some("  Tea "), "chat-key"));
     bundle::write(&paths, &keyed_bundle(&ids[1], Some("Coffee"), "chat-key"));
     bundle::write(&paths, &keyed_bundle(&unnamed, None, "third-key"));
-    let overrides =
-        |runtime: &Runtime, id: &str| runtime.open_chat(id).unwrap().state.connection.overrides;
-    let expected = |account: &str| {
-        map(json!({"provider": "openrouter", "protocol": "chat_completions", "account": account}))
-    };
+    let overrides = |runtime: &Runtime, id: &str| runtime.open_chat(id).unwrap().state.connection.overrides;
+    let expected =
+        |account: &str| map(json!({"provider": "openrouter", "protocol": "chat_completions", "account": account}));
     let check = |runtime: &Runtime| {
-        assert_eq!(
-            overrides(runtime, &ids[0]),
-            expected("Tea-2"),
-            "a clash suffixed"
-        );
-        assert_eq!(
-            overrides(runtime, &ids[1]),
-            expected("Tea-2"),
-            "one key, one account"
-        );
-        assert_eq!(
-            overrides(runtime, &unnamed),
-            expected(&unnamed),
-            "an unnamed chat's id"
-        );
+        assert_eq!(overrides(runtime, &ids[0]), expected("Tea-2"), "a clash suffixed");
+        assert_eq!(overrides(runtime, &ids[1]), expected("Tea-2"), "one key, one account");
+        assert_eq!(overrides(runtime, &unnamed), expected(&unnamed), "an unnamed chat's id");
         let mut accounts = vec!["Tea".to_owned(), "Tea-2".to_owned(), unnamed.clone()];
         accounts.sort_by_key(|name| name.to_lowercase());
         assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), accounts);
@@ -882,20 +746,14 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
     };
     check(&runtime);
     let state = |id: &str| fs::read_to_string(paths.chats_dir.join(id).join("state.json")).unwrap();
-    assert!(
-        state(&ids[0]).contains("api_key"),
-        "the load writes no bundle"
-    );
+    assert!(state(&ids[0]).contains("api_key"), "the load writes no bundle");
     drop(runtime);
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     check(&runtime);
     for id in ids.iter().chain([&unnamed]) {
         assert!(runtime.open_chat(id).unwrap().time_modified > meta().time_modified);
         runtime.close_chat(id).unwrap();
-        assert!(
-            !state(id).contains("api_key"),
-            "the next save drops the key"
-        );
+        assert!(!state(id).contains("api_key"), "the next save drops the key");
     }
     drop(runtime);
     check(&Runtime::prepare(paths).unwrap());

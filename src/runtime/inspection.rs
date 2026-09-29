@@ -4,8 +4,8 @@ use serde_json::Value;
 
 use crate::chat::{Chat, HumanMessage, Message, Timestamp, Turn};
 use crate::context::{
-    self, Estimate, Estimator, Overhead, ProviderCounts, RequestType, Snapshot,
-    build_prompt_overview, decode_context_record, effective_context_size, encode_prompt_inspection,
+    self, Estimate, Estimator, Overhead, ProviderCounts, RequestType, Snapshot, build_prompt_overview,
+    decode_context_record, effective_context_size, encode_prompt_inspection,
 };
 use crate::prompt::{Inputs, apply_context_formatting};
 use crate::provider;
@@ -29,16 +29,9 @@ impl ProviderCounts for Recorded<'_> {
 
 impl Connection<'_> {
     /// Leaves out `source_turn` for a swipe, frozen and planned as the generation freezes it.
-    fn inspect_prompt(
-        &self,
-        request_type: RequestType,
-        source_turn: Option<&str>,
-    ) -> Result<String> {
+    fn inspect_prompt(&self, request_type: RequestType, source_turn: Option<&str>) -> Result<String> {
         let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, false)?;
-        let estimator = Estimator {
-            provider: self,
-            vocabularies: &self.runtime.vocabularies,
-        };
+        let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
         let estimate = estimator.build_prompt_estimate(&snapshot);
         Ok(encode_prompt_inspection(&snapshot, &estimate))
     }
@@ -50,10 +43,7 @@ impl Runtime {
         let (mut chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
-            (
-                Runtime::streamable_chat(&mut shared, chat_id)?.clone(),
-                config,
-            )
+            (Runtime::streamable_chat(&mut shared, chat_id)?.clone(), config)
         };
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
         if !content.is_empty() {
@@ -70,8 +60,7 @@ impl Runtime {
             let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?
-            .inspect_prompt(RequestType::CompletionSwipe, Some(turn_id))
+        Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionSwipe, Some(turn_id))
     }
 
     pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<String> {
@@ -88,30 +77,21 @@ impl Runtime {
     /// Its overhead is priced as its provider prices it from what the runtime learned.
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<String> {
         let chat = self.with_chat(chat_id, |chat| chat.clone())?;
-        let estimator = Estimator {
-            provider: &Recorded(self),
-            vocabularies: &self.vocabularies,
-        };
+        let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
         let store = self.store(chat_id);
-        Ok(context::read_message_itemization(
-            &store, &chat, message_id, &estimator,
-        )?)
+        Ok(context::read_message_itemization(&store, &chat, message_id, &estimator)?)
     }
 
     /// The last built prompt's total as the chat holds it; nothing is read from disk.
     pub fn context_usage(&self, chat_id: &str) -> Result<ContextUsage> {
         let config = self.config();
-        let (used, size) = self.with_chat(chat_id, |chat| {
-            (chat.prompt_total, effective_context_size(chat, &config))
-        })?;
+        let (used, size) =
+            self.with_chat(chat_id, |chat| (chat.prompt_total, effective_context_size(chat, &config)))?;
         Ok(ContextUsage { used, size: size? })
     }
 
     pub(super) fn prompt_total(&self, snapshot: &Snapshot) -> i64 {
-        let estimator = Estimator {
-            provider: &Recorded(self),
-            vocabularies: &self.vocabularies,
-        };
+        let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
         build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
     }
 
@@ -124,10 +104,7 @@ impl Runtime {
                 continue;
             }
             if let Some(record) = store.read_record(&id)? {
-                let time = record
-                    .get("time_created")
-                    .and_then(Value::as_str)
-                    .and_then(Timestamp::parse);
+                let time = record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse);
                 records.push((time, record));
             }
         }

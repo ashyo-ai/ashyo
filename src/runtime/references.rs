@@ -110,25 +110,19 @@ impl Referent {
     /// Apply `op`, as it landed in `config`, to `state`; returns whether it changed.
     fn apply(&self, op: &Op, state: &mut State, config: &Config) -> bool {
         match (self, op) {
-            (Referent::Preset(kind, name), Op::Rename(new_name)) => {
-                state.rename_selection(*kind, name, new_name)
-            }
+            (Referent::Preset(kind, name), Op::Rename(new_name)) => state.rename_selection(*kind, name, new_name),
             (Referent::Preset(kind, _), Op::Delete) => state.delete_selection(*kind, config),
             (Referent::Account(provider, name), Op::Rename(new_name)) => {
                 state.rename_account_override(config, *provider, name, new_name)
             }
-            (Referent::Account(provider, name), Op::Delete) => {
-                state.clear_account_override(config, *provider, name)
-            }
+            (Referent::Account(provider, name), Op::Delete) => state.clear_account_override(config, *provider, name),
         }
     }
 }
 
 /// The catalog's name for the chat with `id`, else the id.
 fn label(catalog: &Catalog, id: &str) -> String {
-    catalog
-        .get(id)
-        .map_or_else(|| id.to_owned(), |entry| entry.display_name.clone())
+    catalog.get(id).map_or_else(|| id.to_owned(), |entry| entry.display_name.clone())
 }
 
 impl Runtime {
@@ -166,12 +160,7 @@ impl Runtime {
         let chats_dir = &self.paths.chats_dir;
         let mut failed = Vec::new();
         let mut fail = |id: &str, label: String, failure: chat::Error| {
-            error!(
-                "Chat {id} still names the old {} {:?}: {}",
-                referent.noun(),
-                referent.name(),
-                Chain(&failure)
-            );
+            error!("Chat {id} still names the old {} {:?}: {}", referent.noun(), referent.name(), Chain(&failure));
             failed.push(label);
         };
         for chat in shared.registered_chats.values_mut() {
@@ -189,19 +178,14 @@ impl Runtime {
         drop(guard);
         for (id, label) in closed {
             let dir = chats_dir.join(&id);
-            if let Err(failure) =
-                chat::rewrite_state(&dir, |state| referent.apply(&op, state, &config))
-            {
+            if let Err(failure) = chat::rewrite_state(&dir, |state| referent.apply(&op, state, &config)) {
                 fail(&id, label, failure);
             }
         }
         if failed.is_empty() {
             Ok(saved)
         } else {
-            Err(Error::PropagationIncomplete {
-                noun: referent.noun(),
-                chats: failed,
-            })
+            Err(Error::PropagationIncomplete { noun: referent.noun(), chats: failed })
         }
     }
 }

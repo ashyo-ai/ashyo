@@ -38,16 +38,11 @@ pub struct ChatList {
 /// `query` is a lowercase needle, matched against names, excerpt, and participants, any case.
 fn matches(entry: &CatalogEntry, query: &str) -> bool {
     let meta = &entry.meta;
-    [
-        &entry.display_name,
-        &meta.last_message_excerpt,
-        &meta.persona,
-        &meta.character,
-    ]
-    .into_iter()
-    .chain(&meta.personas)
-    .chain(&meta.characters)
-    .any(|text| text.to_lowercase().contains(query))
+    [&entry.display_name, &meta.last_message_excerpt, &meta.persona, &meta.character]
+        .into_iter()
+        .chain(&meta.personas)
+        .chain(&meta.characters)
+        .any(|text| text.to_lowercase().contains(query))
 }
 
 fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
@@ -56,8 +51,7 @@ fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
         ChatSort::DisplayName => a.display_name.cmp(&b.display_name),
         ChatSort::TimeCreated => a_meta.time_created.cmp(&b_meta.time_created),
         ChatSort::TimeModified => {
-            let modified =
-                |meta: &crate::chat::Meta| meta.time_modified.unwrap_or(meta.time_created);
+            let modified = |meta: &crate::chat::Meta| meta.time_modified.unwrap_or(meta.time_created);
             modified(a_meta).cmp(&modified(b_meta))
         }
         ChatSort::TurnCount => a_meta.turn_count.cmp(&b_meta.turn_count),
@@ -69,10 +63,8 @@ fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
 /// Whitespace in the query collapses; an empty one matches all; equal sorts keep id order.
 pub(crate) fn list_chats(catalog: &Catalog, query: &ChatQuery) -> ChatList {
     let needle = crate::chat::collapse_extra_whitespace(&query.query).to_lowercase();
-    let mut matching: Vec<&CatalogEntry> = catalog
-        .values()
-        .filter(|entry| needle.is_empty() || matches(entry, &needle))
-        .collect();
+    let mut matching: Vec<&CatalogEntry> =
+        catalog.values().filter(|entry| needle.is_empty() || matches(entry, &needle)).collect();
     matching.sort_by(|a, b| a.meta.id.cmp(&b.meta.id));
     matching.sort_by(|a, b| compare(query.sort_by, b, a));
     if query.ascending {
@@ -83,10 +75,7 @@ pub(crate) fn list_chats(catalog: &Catalog, query: &ChatQuery) -> ChatList {
     let start = (query.page.max(1) - 1).saturating_mul(page_size);
     let items = (start < total).then(|| {
         let end = total.min(start + page_size);
-        matching[start..end]
-            .iter()
-            .map(|&entry| entry.clone())
-            .collect()
+        matching[start..end].iter().map(|&entry| entry.clone()).collect()
     });
     ChatList { items, total }
 }

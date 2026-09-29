@@ -13,19 +13,14 @@ use crate::text::is_blank;
 impl State {
     /// Repoint dangling selections to none or the shipped default, then refresh the connection.
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
-        KINDS.into_iter().fold(false, |changed, kind| {
-            self.delete_selection(kind, config) | changed
-        })
+        KINDS.into_iter().fold(false, |changed, kind| self.delete_selection(kind, config) | changed)
     }
 
     /// Resolve a selection of `kind` naming no item to the shipped default, else none, clearing
     /// its overrides but the connection's; the connection is refreshed. Returns whether it changed.
     pub(crate) fn delete_selection(&mut self, kind: Kind, config: &Config) -> bool {
         let before = self.clone();
-        if self
-            .selection(kind)
-            .is_some_and(|name| !config.item_exists(kind, name))
-        {
+        if self.selection(kind).is_some_and(|name| !config.item_exists(kind, name)) {
             self.select(kind, kind.default_name().map(str::to_owned));
             if kind != Kind::Connection {
                 self.clear_overrides(kind);
@@ -54,24 +49,11 @@ fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
 impl Chat {
     /// A none system prompt, context, or instruct template selection becomes the shipped default.
     pub fn from_bundle(bundle: Bundle) -> Chat {
-        let Bundle {
-            meta,
-            mut state,
-            turns,
-        } = bundle;
+        let Bundle { meta, mut state, turns } = bundle;
         let prompt = &mut state.prompt;
-        prompt
-            .system_prompt
-            .preset
-            .get_or_insert_with(|| builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
-        prompt
-            .context_template
-            .preset
-            .get_or_insert_with(|| builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
-        prompt
-            .instruct_template
-            .preset
-            .get_or_insert_with(|| builtin::DEFAULT_INSTRUCT_TEMPLATE.to_owned());
+        prompt.system_prompt.preset.get_or_insert_with(|| builtin::DEFAULT_SYSTEM_PROMPT.to_owned());
+        prompt.context_template.preset.get_or_insert_with(|| builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
+        prompt.instruct_template.preset.get_or_insert_with(|| builtin::DEFAULT_INSTRUCT_TEMPLATE.to_owned());
         Chat {
             id: meta.id,
             name: meta.name,
@@ -130,14 +112,8 @@ impl Chat {
         };
         self.state.connection.overrides.remove(API_KEY);
         self.mark_modified();
-        let holder = (self.name.clone())
-            .filter(|name| !is_blank(name))
-            .unwrap_or_else(|| self.id.clone());
-        key.map(|key| HeldKey {
-            holder,
-            provider,
-            key,
-        })
+        let holder = (self.name.clone()).filter(|name| !is_blank(name)).unwrap_or_else(|| self.id.clone());
+        key.map(|key| HeldKey { holder, provider, key })
     }
 
     /// Writes `state.json` only if normalizing changed anything, creating `dir` if missing.

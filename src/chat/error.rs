@@ -149,10 +149,9 @@ impl fmt::Display for Error {
             Error::LabelTooLong { length } => {
                 write!(f, "Label is {length} characters; at most 80 are allowed.")
             }
-            Error::LabelNotOneLine { label } => write!(
-                f,
-                "Label {label:?} must be one line without control characters."
-            ),
+            Error::LabelNotOneLine { label } => {
+                write!(f, "Label {label:?} must be one line without control characters.")
+            }
             Error::Config(error) => error.fmt(f),
             Error::NoProvider => write!(f, "Choose a connection provider first."),
             Error::NoOverrides { kind } => write!(f, "A chat keeps no {kind} overrides."),
@@ -169,20 +168,15 @@ impl fmt::Display for Error {
                  raise the context size, lower the generation reserve, or shorten them."
             ),
             Error::EmptyContextRecord { message_id } => {
-                write!(
-                    f,
-                    "Context record data for message {message_id:?} is empty."
-                )
+                write!(f, "Context record data for message {message_id:?} is empty.")
             }
-            Error::EmptyContextItemLogLine { lines } => write!(
-                f,
-                "Context item log lines must all be non-empty strings; got {lines:?}."
-            ),
+            Error::EmptyContextItemLogLine { lines } => {
+                write!(f, "Context item log lines must all be non-empty strings; got {lines:?}.")
+            }
             Error::StreamingInProgress => write!(f, "Streaming in progress."),
-            Error::ContinueNeedsTextCompletions => write!(
-                f,
-                "Continuing a message requires a text-completions connection."
-            ),
+            Error::ContinueNeedsTextCompletions => {
+                write!(f, "Continuing a message requires a text-completions connection.")
+            }
             Error::ContinueNotNewest => write!(f, "Only the newest message can be continued."),
             Error::ContinueNotModel => write!(f, "Only a model message can be continued."),
             Error::NothingToContinue => write!(f, "There is nothing to continue."),

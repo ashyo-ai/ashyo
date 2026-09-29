@@ -116,9 +116,7 @@ impl ChatSettings {
             default: kind.default_name() == Some(name),
         };
         let system_prompt = state.setting(config, Kind::SystemPrompt, "content")?;
-        let connection = connection::connection_fields(provider, |field| {
-            connection::chat_value(state, config, field)
-        })?;
+        let connection = connection::connection_fields(provider, |field| connection::chat_value(state, config, field))?;
         let (sampler_preset, sampler_hidden_groups, sampler_presets, samplers) = match protocol {
             Some(protocol) => {
                 let kind = Kind::samplers(protocol);
@@ -136,15 +134,9 @@ impl ChatSettings {
                     })?,
                 )
             }
-            None => (
-                None,
-                Vec::new(),
-                Vec::new(),
-                SamplerFields {
-                    sampler_groups: Vec::new(),
-                    sampler_fields: Vec::new(),
-                },
-            ),
+            None => {
+                (None, Vec::new(), Vec::new(), SamplerFields { sampler_groups: Vec::new(), sampler_fields: Vec::new() })
+            }
         };
         Ok(ChatSettings {
             connection_preset: state
@@ -171,9 +163,7 @@ impl ChatSettings {
                 .map(|persona| participant(Kind::Persona, &persona.name, &persona.description))
                 .collect(),
             characters: (config.characters.iter())
-                .map(|character| {
-                    participant(Kind::Character, &character.name, &character.description)
-                })
+                .map(|character| participant(Kind::Character, &character.name, &character.description))
                 .collect(),
             connection_presets: (config.connection_presets.iter())
                 .map(|preset| ConnectionPresetOption {
@@ -190,20 +180,14 @@ impl ChatSettings {
                 .map(|template| {
                     let mut fields = fields(template);
                     fields.remove("rows");
-                    ContextTemplateOption {
-                        fields,
-                        rows: library::context_rows(&template.rows),
-                    }
+                    ContextTemplateOption { fields, rows: library::context_rows(&template.rows) }
                 })
                 .collect(),
             context_template_fields: library::library_fields(Kind::ContextTemplate),
             instruct_templates: config.instruct_templates.iter().map(fields).collect(),
             instruct_template_fields: library::library_fields(Kind::InstructTemplate),
             system_prompts: (config.system_prompts.iter())
-                .map(|prompt| SystemPromptOption {
-                    name: prompt.name.clone(),
-                    prompt: prompt.content.clone(),
-                })
+                .map(|prompt| SystemPromptOption { name: prompt.name.clone(), prompt: prompt.content.clone() })
                 .collect(),
             connection,
             connection_credential: None,

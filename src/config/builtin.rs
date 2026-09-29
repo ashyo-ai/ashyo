@@ -9,8 +9,7 @@ pub const DEFAULT_SYSTEM_PROMPT: &str = "Default";
 pub const DEFAULT_PERSONA: &str = "User";
 pub const DEFAULT_CHARACTER: &str = "Assistant";
 
-const FILLER: &str =
-    "Let's get started. Please respond based on the information and instructions provided above.";
+const FILLER: &str = "Let's get started. Please respond based on the information and instructions provided above.";
 
 fn s(text: &str) -> String {
     text.to_owned()
@@ -18,9 +17,7 @@ fn s(text: &str) -> String {
 
 /// Each registered provider's shipped descriptor, in registry order.
 pub fn providers() -> Vec<Provider> {
-    ProviderKey::all()
-        .map(|key| key.adapter().shipped())
-        .collect()
+    ProviderKey::all().map(|key| key.adapter().shipped()).collect()
 }
 
 pub fn provider(key: ProviderKey) -> Provider {
@@ -28,11 +25,7 @@ pub fn provider(key: ProviderKey) -> Provider {
 }
 
 fn row(section: ContextSection) -> ContextRow {
-    ContextRow {
-        section,
-        prefix: String::new(),
-        enabled: true,
-    }
+    ContextRow { section, prefix: String::new(), enabled: true }
 }
 
 /// In schema order.
@@ -49,14 +42,7 @@ pub fn context_templates() -> Vec<ContextTemplate> {
         trim_incomplete_sentences: false,
         squash_system_messages: true,
         prompt_post_processing: PromptPostProcessing::None,
-        rows: vec![
-            row(SystemPrompt),
-            row(LoreEarly),
-            row(Persona),
-            row(Character),
-            row(Scenario),
-            row(LoreLate),
-        ],
+        rows: vec![row(SystemPrompt), row(LoreEarly), row(Persona), row(Character), row(Scenario), row(LoreLate)],
     }]
 }
 
@@ -270,27 +256,19 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
 
 /// In schema order.
 pub fn system_prompts() -> Vec<SystemPrompt> {
-    vec![SystemPrompt {
-        name: s(DEFAULT_SYSTEM_PROMPT),
-        content: String::new(),
-    }]
+    vec![SystemPrompt { name: s(DEFAULT_SYSTEM_PROMPT), content: String::new() }]
 }
 
 /// In schema order.
 pub fn personas() -> Vec<Persona> {
-    vec![Persona {
-        name: s(DEFAULT_PERSONA),
-        description: s("A curious human."),
-    }]
+    vec![Persona { name: s(DEFAULT_PERSONA), description: s("A curious human.") }]
 }
 
 /// In schema order.
 pub fn characters() -> Vec<Character> {
     vec![Character {
         name: s(DEFAULT_CHARACTER),
-        description: s(
-            "The assistant gives helpful, detailed, and polite answers to the human's questions.",
-        ),
+        description: s("The assistant gives helpful, detailed, and polite answers to the human's questions."),
         personality: String::new(),
         scenario: String::new(),
         example_messages: Vec::new(),

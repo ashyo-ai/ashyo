@@ -32,11 +32,7 @@ pub(super) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 const EXPIRES_IN_LIMIT: i64 = 365 * 24 * 60 * 60;
 
 /// What a form value keeps unescaped: the unreserved characters.
-const FORM: &AsciiSet = &NON_ALPHANUMERIC
-    .remove(b'-')
-    .remove(b'.')
-    .remove(b'_')
-    .remove(b'~');
+const FORM: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
 /// Everything one provider's issuer needs of a login, as its client registered it.
 #[derive(Debug, Clone, Copy)]
@@ -86,12 +82,7 @@ pub enum Method {
 
 /// The calls the engine makes: every status is an answer with its body, never logged.
 pub trait Http {
-    fn post(
-        &self,
-        url: &str,
-        body: (ContentType, &str),
-        timeout: Duration,
-    ) -> transport::Result<(u16, String)>;
+    fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> transport::Result<(u16, String)>;
 }
 
 /// A login's tokens, as an account's entry holds them.
@@ -129,9 +120,8 @@ impl Tokens {
         if access_token.is_empty() {
             return None;
         }
-        let expires_at = (entry["expires_at"].as_str())
-            .and_then(|text| text.parse().ok())
-            .unwrap_or(Timestamp::UNIX_EPOCH);
+        let expires_at =
+            (entry["expires_at"].as_str()).and_then(|text| text.parse().ok()).unwrap_or(Timestamp::UNIX_EPOCH);
         Some(Tokens {
             access_token,
             refresh_token: text("refresh_token"),
@@ -145,15 +135,9 @@ impl Tokens {
 /// Opens `url` in the desktop's browser through `xdg-open`, never waited on; a failure to start
 /// it is the caller's to report.
 pub fn open_browser(url: &str) -> io::Result<()> {
-    let mut child = Command::new("xdg-open")
-        .arg(url)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
-    thread::Builder::new()
-        .name("ashyo-browser".to_owned())
-        .spawn(move || child.wait())?;
+    let mut child =
+        Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    thread::Builder::new().name("ashyo-browser".to_owned()).spawn(move || child.wait())?;
     Ok(())
 }
 
@@ -206,11 +190,10 @@ fn account_id(id_token: &str, (object, field): (&str, &str)) -> Result<String, S
     if parts.iter().any(|part| part.is_empty()) {
         return Err("the id token is not a three-part JWT".to_owned());
     }
-    let payload = URL_SAFE_NO_PAD
-        .decode(payload)
-        .map_err(|error| format!("the id token's payload is not base64url: {error}"))?;
-    let claims: Value = serde_json::from_slice(&payload)
-        .map_err(|error| format!("the id token's payload is not JSON: {error}"))?;
+    let payload =
+        URL_SAFE_NO_PAD.decode(payload).map_err(|error| format!("the id token's payload is not base64url: {error}"))?;
+    let claims: Value =
+        serde_json::from_slice(&payload).map_err(|error| format!("the id token's payload is not JSON: {error}"))?;
     (claims[object][field].as_str())
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
@@ -219,14 +202,9 @@ fn account_id(id_token: &str, (object, field): (&str, &str)) -> Result<String, S
 
 /// The refresh and id tokens fall back to `previous`'s, and so does
 /// the account id when the id token carries none.
-fn decode_tokens(
-    body: &str,
-    previous: Option<&Tokens>,
-    now: Timestamp,
-    claim: (&str, &str),
-) -> Result<Tokens, String> {
-    let payload: Value = serde_json::from_str(body)
-        .map_err(|error| format!("the token response is not JSON: {error}"))?;
+fn decode_tokens(body: &str, previous: Option<&Tokens>, now: Timestamp, claim: (&str, &str)) -> Result<Tokens, String> {
+    let payload: Value =
+        serde_json::from_str(body).map_err(|error| format!("the token response is not JSON: {error}"))?;
     let text = |key: &str, fallback: Option<&String>| {
         (payload[key].as_str())
             .filter(|text| !text.is_empty())
@@ -248,31 +226,19 @@ fn decode_tokens(
         return Err("the token response omitted a valid expires_in".to_owned());
     }
     if expires_in > EXPIRES_IN_LIMIT {
-        return Err(format!(
-            "the token response's expires_in of {expires_in} seconds exceeds a year"
-        ));
+        return Err(format!("the token response's expires_in of {expires_in} seconds exceeds a year"));
     }
     let expires_at = now
         .checked_add(SignedDuration::from_secs(expires_in))
         .map_err(|error| format!("the token's expiry is out of range: {error}"))?;
     let account_id = match account_id(&id_token, claim) {
         Ok(id) => id,
-        Err(_) if previous.is_some_and(|p| !p.account_id.is_empty()) => {
-            previous.expect("checked").account_id.clone()
-        }
+        Err(_) if previous.is_some_and(|p| !p.account_id.is_empty()) => previous.expect("checked").account_id.clone(),
         Err(reason) => {
-            return Err(format!(
-                "the token response carries no account id: {reason}"
-            ));
+            return Err(format!("the token response carries no account id: {reason}"));
         }
     };
-    Ok(Tokens {
-        access_token,
-        refresh_token,
-        id_token,
-        account_id,
-        expires_at,
-    })
+    Ok(Tokens { access_token, refresh_token, id_token, account_id, expires_at })
 }
 
 /// A login of one account of one provider, at its issuer.
@@ -319,12 +285,9 @@ impl Oauth<'_> {
 
     /// The entry's tokens and generation; none when the account holds no login.
     fn stored(&self) -> Result<Option<(Tokens, u64)>> {
-        let (entry, generation) =
-            (self.store).credential_generation(self.provider, self.account)?;
-        let entry = entry.ok_or_else(|| Error::UnknownAccount {
-            provider: self.provider,
-            account: self.account.to_owned(),
-        })?;
+        let (entry, generation) = (self.store).credential_generation(self.provider, self.account)?;
+        let entry =
+            entry.ok_or_else(|| Error::UnknownAccount { provider: self.provider, account: self.account.to_owned() })?;
         Ok(Tokens::from_entry(&entry).map(|tokens| (tokens, generation)))
     }
 
@@ -332,9 +295,7 @@ impl Oauth<'_> {
     /// refuses every request without.
     fn needs_refresh(&self, tokens: &Tokens, force: bool) -> bool {
         let window = SignedDuration::try_from(self.client.refresh_window).unwrap_or_default();
-        let soon = Timestamp::now()
-            .checked_add(window)
-            .unwrap_or(Timestamp::MAX);
+        let soon = Timestamp::now().checked_add(window).unwrap_or(Timestamp::MAX);
         force || tokens.account_id.is_empty() || tokens.expires_at <= soon
     }
 
@@ -391,11 +352,7 @@ impl Oauth<'_> {
         let refreshed = self.refresh(tokens)?;
         let entry = refreshed.entry();
         (self.store).set_credential(self.provider, self.account, entry, Some(generation))?;
-        info!(
-            "Refreshed the login of {:?} account {:?}",
-            self.provider.label(),
-            self.account
-        );
+        info!("Refreshed the login of {:?} account {:?}", self.provider.label(), self.account);
         Ok(refreshed)
     }
 
@@ -408,17 +365,12 @@ impl Oauth<'_> {
             ("refresh_token", &old.refresh_token),
             ("client_id", self.client.client_id),
         ]);
-        let refreshed = (self.post(
-            call,
-            url,
-            (ContentType::Form, &body),
-            self.client.refresh_timeout,
-            None,
-        ))
-        .and_then(|(status, body)| match is_success(status) {
-            true => self.decode(call, &body, Some(old)),
-            false => Err(failure(call, url, status)),
-        });
+        let refreshed = (self.post(call, url, (ContentType::Form, &body), self.client.refresh_timeout, None)).and_then(
+            |(status, body)| match is_success(status) {
+                true => self.decode(call, &body, Some(old)),
+                false => Err(failure(call, url, status)),
+            },
+        );
         match refreshed {
             Err(error) if old.account_id.is_empty() => Err(Error::Oauth(format!(
                 "The login carries no account id, and refreshing it produced none; log in \
@@ -429,13 +381,7 @@ impl Oauth<'_> {
     }
 
     /// Exchanges an authorization `code` and its PKCE `verifier` for tokens.
-    fn exchange(
-        &self,
-        code: &str,
-        verifier: &str,
-        redirect: &str,
-        stop: &AtomicBool,
-    ) -> Result<Tokens> {
+    fn exchange(&self, code: &str, verifier: &str, redirect: &str, stop: &AtomicBool) -> Result<Tokens> {
         let call = "The authorization code exchange";
         let url = &self.issuer.token;
         let body = form(&[
@@ -446,8 +392,7 @@ impl Oauth<'_> {
             ("code_verifier", verifier),
         ]);
         let body = (ContentType::Form, body.as_str());
-        let (status, answer) =
-            self.post(call, url, body, self.client.request_timeout, Some(stop))?;
+        let (status, answer) = self.post(call, url, body, self.client.request_timeout, Some(stop))?;
         if !is_success(status) {
             return Err(failure(call, url, status));
         }
@@ -455,13 +400,7 @@ impl Oauth<'_> {
     }
 
     /// Saves the tokens a code bought, unless the login was cancelled on either side of it.
-    fn complete(
-        &self,
-        code: &str,
-        verifier: &str,
-        redirect: &str,
-        stop: &AtomicBool,
-    ) -> Result<()> {
+    fn complete(&self, code: &str, verifier: &str, redirect: &str, stop: &AtomicBool) -> Result<()> {
         if stopped(stop) {
             return Err(Error::Cancelled);
         }
@@ -470,11 +409,7 @@ impl Oauth<'_> {
             return Err(Error::Cancelled);
         }
         (self.store).set_credential(self.provider, self.account, tokens.entry(), None)?;
-        info!(
-            "Logged {:?} account {:?} in",
-            self.provider.label(),
-            self.account
-        );
+        info!("Logged {:?} account {:?} in", self.provider.label(), self.account);
         Ok(())
     }
 
@@ -509,9 +444,7 @@ impl Oauth<'_> {
             warn!("Opening the browser for the login failed: {error}");
             notify(format!("Open this URL to log in: {url}"));
         }
-        callback.serve(stop, &state, |code| {
-            self.complete(code, &verifier, &redirect, stop)
-        })
+        callback.serve(stop, &state, |code| self.complete(code, &verifier, &redirect, stop))
     }
 
     fn request_device_code(&self, stop: &AtomicBool) -> Result<DeviceCode> {
@@ -519,30 +452,24 @@ impl Oauth<'_> {
         let url = &self.issuer.device_user_code;
         let body = json!({"client_id": self.client.client_id}).to_string();
         let body = (ContentType::Json, body.as_str());
-        let (status, answer) =
-            self.post(call, url, body, self.client.request_timeout, Some(stop))?;
+        let (status, answer) = self.post(call, url, body, self.client.request_timeout, Some(stop))?;
         if !is_success(status) {
             return Err(failure(call, url, status));
         }
         let malformed = |reason: &str| Error::Oauth(format!("{call} failed at {url}: {reason}."));
-        let payload: Value = serde_json::from_str(&answer)
-            .map_err(|error| malformed(&format!("the answer is not JSON: {error}")))?;
+        let payload: Value =
+            serde_json::from_str(&answer).map_err(|error| malformed(&format!("the answer is not JSON: {error}")))?;
         let text = |key: &str| (payload[key].as_str()).filter(|text| !text.is_empty());
-        let (Some(device_auth_id), Some(user_code)) = (
-            text("device_auth_id"),
-            text("user_code").or_else(|| text("usercode")),
-        ) else {
-            return Err(malformed(
-                "the answer omitted the device id or the user code",
-            ));
+        let (Some(device_auth_id), Some(user_code)) =
+            (text("device_auth_id"), text("user_code").or_else(|| text("usercode")))
+        else {
+            return Err(malformed("the answer omitted the device id or the user code"));
         };
         let seconds = match &payload["interval"] {
             Value::Null => 0,
             Value::String(text) => (text.trim().parse::<u64>())
                 .map_err(|error| malformed(&format!("the interval is not a number: {error}")))?,
-            value => value
-                .as_u64()
-                .ok_or_else(|| malformed("the interval is not a number"))?,
+            value => value.as_u64().ok_or_else(|| malformed("the interval is not a number"))?,
         };
         Ok(DeviceCode {
             device_auth_id: device_auth_id.to_owned(),
@@ -553,11 +480,7 @@ impl Oauth<'_> {
 
     /// The issued code and verifier, or none while the user has not finished: a 403 or 404, or a
     /// poll that timed out.
-    fn poll_device(
-        &self,
-        device: &DeviceCode,
-        stop: &AtomicBool,
-    ) -> Result<Option<(String, String)>> {
+    fn poll_device(&self, device: &DeviceCode, stop: &AtomicBool) -> Result<Option<(String, String)>> {
         let call = "The device login";
         let url = &self.issuer.device_token;
         let body = json!({
@@ -565,9 +488,7 @@ impl Oauth<'_> {
             "user_code": device.user_code,
         })
         .to_string();
-        let answered = self
-            .http
-            .post(url, (ContentType::Json, &body), self.client.request_timeout);
+        let answered = self.http.post(url, (ContentType::Json, &body), self.client.request_timeout);
         let (status, answer) = match answered {
             Ok(answer) => answer,
             Err(_) if stopped(stop) => return Err(Error::Cancelled),
@@ -582,17 +503,9 @@ impl Oauth<'_> {
         }
         let payload: Value = serde_json::from_str(&answer).unwrap_or(Value::Null);
         let text = |key: &str| (payload[key].as_str()).filter(|text| !text.is_empty());
-        match (
-            text("authorization_code"),
-            text("code_verifier"),
-            text("code_challenge"),
-        ) {
-            (Some(code), Some(verifier), Some(_)) => {
-                Ok(Some((code.to_owned(), verifier.to_owned())))
-            }
-            _ => Err(Error::Oauth(format!(
-                "{call} failed at {url}: the answer omitted the PKCE fields."
-            ))),
+        match (text("authorization_code"), text("code_verifier"), text("code_challenge")) {
+            (Some(code), Some(verifier), Some(_)) => Ok(Some((code.to_owned(), verifier.to_owned()))),
+            _ => Err(Error::Oauth(format!("{call} failed at {url}: the answer omitted the PKCE fields."))),
         }
     }
 
@@ -606,9 +519,7 @@ impl Oauth<'_> {
             let now = Instant::now();
             if now >= deadline {
                 let minutes = self.client.device_deadline.as_secs() / 60;
-                return Err(Error::Oauth(format!(
-                    "The device login timed out after {minutes} minutes."
-                )));
+                return Err(Error::Oauth(format!("The device login timed out after {minutes} minutes.")));
             }
             if now >= until {
                 return Ok(());
@@ -621,10 +532,7 @@ impl Oauth<'_> {
     /// polled each interval until the user finishes, the deadline passes, or the login stops.
     pub fn device_login(&self, stop: &AtomicBool, notify: &dyn Fn(String)) -> Result<()> {
         let device = self.request_device_code(stop)?;
-        notify(format!(
-            "Open {} and enter code {}",
-            self.client.device_verification_url, device.user_code
-        ));
+        notify(format!("Open {} and enter code {}", self.client.device_verification_url, device.user_code));
         let deadline = Instant::now() + self.client.device_deadline;
         loop {
             if stopped(stop) {
@@ -644,10 +552,7 @@ impl Oauth<'_> {
         };
         let call = "Revoking the token";
         let url = &self.issuer.revoke;
-        let body = form(&[
-            ("token", &tokens.refresh_token),
-            ("client_id", self.client.client_id),
-        ]);
+        let body = form(&[("token", &tokens.refresh_token), ("client_id", self.client.client_id)]);
         let body = (ContentType::Form, body.as_str());
         let (status, _) = self.post(call, url, body, self.client.revoke_timeout, None)?;
         if !is_success(status) {
@@ -659,34 +564,23 @@ impl Oauth<'_> {
     /// Revokes the login and leaves the account logged out, whatever the revoke did; a failed
     /// revoke is reported after. The removal is conditional on the entry still being the one read.
     pub fn logout(&self) -> Result<()> {
-        let (entry, generation) =
-            (self.store).credential_generation(self.provider, self.account)?;
-        let entry = entry.ok_or_else(|| Error::UnknownAccount {
-            provider: self.provider,
-            account: self.account.to_owned(),
-        })?;
+        let (entry, generation) = (self.store).credential_generation(self.provider, self.account)?;
+        let entry =
+            entry.ok_or_else(|| Error::UnknownAccount { provider: self.provider, account: self.account.to_owned() })?;
         if Tokens::from_entry(&entry).is_none() {
             return Ok(());
         }
         let revoked = self.revoke(&entry);
         let removed = (self.store).remove_credential(self.provider, self.account, generation);
         if removed.is_ok() {
-            info!(
-                "Logged {:?} account {:?} out",
-                self.provider.label(),
-                self.account
-            );
+            info!("Logged {:?} account {:?} out", self.provider.label(), self.account);
         }
         match (revoked, removed) {
             (Ok(()), Ok(())) => Ok(()),
-            (Err(error), Ok(())) => Err(Error::Oauth(format!(
-                "{error} The account is logged out regardless."
-            ))),
+            (Err(error), Ok(())) => Err(Error::Oauth(format!("{error} The account is logged out regardless."))),
             (revoked, Err(Error::Superseded)) => {
                 let revoked = revoked.err().map(|e| format!("{e} ")).unwrap_or_default();
-                Err(Error::Oauth(format!(
-                    "{revoked}The login changed while logging out, so it was left in place."
-                )))
+                Err(Error::Oauth(format!("{revoked}The login changed while logging out, so it was left in place.")))
             }
             (_, Err(error)) => Err(error),
         }
@@ -706,23 +600,14 @@ mod tests {
 
     #[test]
     fn a_form_escapes_all_but_the_unreserved_characters() {
-        let body = form(&[
-            ("scope", "openid profile"),
-            ("redirect_uri", "http://x/a?b=c"),
-        ]);
-        assert_eq!(
-            body,
-            "scope=openid%20profile&redirect_uri=http%3A%2F%2Fx%2Fa%3Fb%3Dc"
-        );
+        let body = form(&[("scope", "openid profile"), ("redirect_uri", "http://x/a?b=c")]);
+        assert_eq!(body, "scope=openid%20profile&redirect_uri=http%3A%2F%2Fx%2Fa%3Fb%3Dc");
     }
 
     #[test]
     fn the_challenge_is_the_verifiers_sha256_in_base64url() {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
-        assert_eq!(
-            challenge(verifier),
-            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-        );
+        assert_eq!(challenge(verifier), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
     }
 
     #[test]
@@ -739,14 +624,10 @@ mod tests {
     fn a_token_response_falls_back_to_the_previous_tokens() {
         let now = Timestamp::UNIX_EPOCH;
         let token = id_token(&json!({"https://example.test/auth": {"account": "acct-1"}}));
-        let body =
-            json!({"access_token": "a", "refresh_token": "r", "id_token": token, "expires_in": 60});
+        let body = json!({"access_token": "a", "refresh_token": "r", "id_token": token, "expires_in": 60});
         let first = decode_tokens(&body.to_string(), None, now, CLAIM).unwrap();
         assert_eq!(first.account_id, "acct-1");
-        assert_eq!(
-            first.expires_at,
-            now.checked_add(SignedDuration::from_secs(60)).unwrap()
-        );
+        assert_eq!(first.expires_at, now.checked_add(SignedDuration::from_secs(60)).unwrap());
         let refreshed = json!({"access_token": "b", "id_token": "not.a.jwt", "expires_in": 60});
         let second = decode_tokens(&refreshed.to_string(), Some(&first), now, CLAIM).unwrap();
         assert_eq!(second.refresh_token, "r");
@@ -757,10 +638,7 @@ mod tests {
             json!({"access_token": "a", "refresh_token": "r", "id_token": token, "expires_in": EXPIRES_IN_LIMIT + 1}),
             json!({"access_token": "a", "refresh_token": "r", "id_token": "x.y.z", "expires_in": 60}),
         ] {
-            assert!(
-                decode_tokens(&bad.to_string(), None, now, CLAIM).is_err(),
-                "{bad}"
-            );
+            assert!(decode_tokens(&bad.to_string(), None, now, CLAIM).is_err(), "{bad}");
         }
     }
 

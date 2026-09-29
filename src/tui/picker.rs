@@ -8,9 +8,7 @@ use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
 use super::format::{self, fitting, truncate, wrap_words};
-use super::scroll::{
-    MARKER_WIDTH, drag_row, draw_empty, draw_lines, draw_list, follow_row, moved, nearest_row,
-};
+use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_lines, draw_list, follow_row, moved, nearest_row};
 use super::theme::{P, band, bold, fg};
 
 /// The catalog entry is none for a chat never saved.
@@ -57,10 +55,7 @@ pub struct Picker {
 fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> {
     let needle = text.to_lowercase();
     let matching = |entries: &'a [Entry]| -> Vec<Row<'a>> {
-        (entries.iter())
-            .filter(|entry| entry.label.to_lowercase().contains(&needle))
-            .map(Row::Chat)
-            .collect()
+        (entries.iter()).filter(|entry| entry.label.to_lowercase().contains(&needle)).map(Row::Chat).collect()
     };
     let (open, disk) = (matching(open), matching(disk));
     let rule = (!open.is_empty() && !disk.is_empty()).then_some(Row::Rule);
@@ -69,14 +64,8 @@ fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> 
 
 impl Picker {
     pub fn new(open: Vec<Entry>, disk: Vec<Entry>) -> Picker {
-        let mut picker = Picker {
-            open: Vec::new(),
-            disk: Vec::new(),
-            text: String::new(),
-            cursor: 0,
-            offset: 0,
-            mode: Mode::Rows,
-        };
+        let mut picker =
+            Picker { open: Vec::new(), disk: Vec::new(), text: String::new(), cursor: 0, offset: 0, mode: Mode::Rows };
         picker.refresh(open, disk);
         picker
     }
@@ -108,9 +97,7 @@ impl Picker {
         let was = self.chosen().map(|entry| entry.id.clone());
         change(self);
         let rows = self.rows();
-        let at = rows
-            .iter()
-            .position(|row| matches!(row, Row::Chat(entry) if Some(&entry.id) == was.as_ref()));
+        let at = rows.iter().position(|row| matches!(row, Row::Chat(entry) if Some(&entry.id) == was.as_ref()));
         let chat = |i: usize| matches!(rows[i], Row::Chat(_));
         self.cursor = at.unwrap_or_else(|| nearest_row(0, 1, rows.len(), chat));
     }
@@ -120,11 +107,7 @@ impl Picker {
         let rows = self.rows();
         let chat = |i: usize| matches!(rows[i], Row::Chat(_));
         let target = self.cursor.saturating_add_signed(delta);
-        self.cursor = if delta < 0 && self.cursor == 0 {
-            0
-        } else {
-            nearest_row(target, delta, rows.len(), chat)
-        };
+        self.cursor = if delta < 0 && self.cursor == 0 { 0 } else { nearest_row(target, delta, rows.len(), chat) };
     }
 
     /// Scrolls the details, or the rows with the highlight brought along, never onto the rule.
@@ -229,11 +212,7 @@ impl Picker {
                 "enter: open, tab: actions, esc: close".to_owned(),
             ],
             Mode::Rows => {
-                let enter = if self.chosen().is_some() {
-                    "open"
-                } else {
-                    "create"
-                };
+                let enter = if self.chosen().is_some() { "open" } else { "create" };
                 let text = &self.text;
                 vec![
                     format!("chats — search: {text} — enter: {enter}, esc: clear"),
@@ -252,10 +231,7 @@ impl Picker {
                 format!("chats — {label} — Delete? [y/N] y: delete, n / esc: keep"),
                 "Delete? [y/N] y: delete, n / esc: keep".to_owned(),
             ],
-            Mode::Details(_) => vec![
-                format!("chats — {label}: details — esc: back"),
-                "details — esc: back".to_owned(),
-            ],
+            Mode::Details(_) => vec![format!("chats — {label}: details — esc: back"), "details — esc: back".to_owned()],
         };
         fitting(columns, &candidates)
     }
@@ -266,10 +242,8 @@ impl Picker {
             return Vec::new();
         };
         let meta = &entry.meta;
-        let mut lines: Vec<Line> = wrap_words(&entry.display_name, columns)
-            .into_iter()
-            .map(|line| Line::styled(line, bold(P.text)))
-            .collect();
+        let mut lines: Vec<Line> =
+            wrap_words(&entry.display_name, columns).into_iter().map(|line| Line::styled(line, bold(P.text))).collect();
         let excerpt = if meta.last_message_excerpt.is_empty() {
             "No message excerpt."
         } else {
@@ -278,11 +252,7 @@ impl Picker {
         lines.push(Line::styled(truncate(excerpt, columns), fg(P.muted)));
         lines.push(Line::default());
         let none = |name: &str| {
-            if name.is_empty() {
-                "None".to_owned()
-            } else {
-                name.to_owned()
-            }
+            if name.is_empty() { "None".to_owned() } else { name.to_owned() }
         };
         for (label, value) in [
             ("Persona", none(&meta.persona)),
@@ -293,10 +263,7 @@ impl Picker {
             ("Modified", format::maybe_time(meta.time_modified)),
             ("Duration", format::duration(meta.duration)),
         ] {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{label}: "), fg(P.muted)),
-                Span::raw(value),
-            ]));
+            lines.push(Line::from(vec![Span::styled(format!("{label}: "), fg(P.muted)), Span::raw(value)]));
         }
         lines
     }
@@ -316,10 +283,7 @@ impl Picker {
             let why = if self.text.is_empty() {
                 "(no known chats)".to_owned()
             } else {
-                format!(
-                    "(nothing here says \"{}\" — enter creates it, esc clears it)",
-                    self.text
-                )
+                format!("(nothing here says \"{}\" — enter creates it, esc clears it)", self.text)
             };
             draw_empty(buffer, window, &why);
             return;

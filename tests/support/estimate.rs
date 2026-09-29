@@ -24,19 +24,14 @@ pub fn vocabulary_knowing_no_slugs(inputs: &Inputs) -> Option<&'static str> {
     if inputs.provider != openrouter::KEY {
         return None;
     }
-    openrouter::canonicalize_model_name(model, &ModelSlugs::default())
-        .and_then(find_canonical_vocabulary)
+    openrouter::canonicalize_model_name(model, &ModelSlugs::default()).and_then(find_canonical_vocabulary)
 }
 
 pub fn vocabularies() -> &'static Vocabularies {
-    static SHIPPED: LazyLock<Vocabularies> =
-        LazyLock::new(|| Vocabularies::new(shipped_tokenizers_dir()));
+    static SHIPPED: LazyLock<Vocabularies> = LazyLock::new(|| Vocabularies::new(shipped_tokenizers_dir()));
     &SHIPPED
 }
 
 pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
-    Estimator {
-        provider,
-        vocabularies: vocabularies(),
-    }
+    Estimator { provider, vocabularies: vocabularies() }
 }

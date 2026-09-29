@@ -63,8 +63,5 @@ pub fn find_canonical_vocabulary(name: &str) -> Option<&'static str> {
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
-    table
-        .iter()
-        .find(|(entry, _)| *entry == key)
-        .map(|&(_, value)| value)
+    table.iter().find(|(entry, _)| *entry == key).map(|&(_, value)| value)
 }

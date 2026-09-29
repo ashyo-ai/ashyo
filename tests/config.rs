@@ -3,8 +3,8 @@ use std::os::unix::fs::PermissionsExt;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, InstructTemplate,
-    MessageTimingDisplay, Persona, Protocol, ReasoningDisplay, StopSequence, Ui, builtin,
+    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, InstructTemplate, MessageTimingDisplay,
+    Persona, Protocol, ReasoningDisplay, StopSequence, Ui, builtin,
 };
 use ashyo::provider::koboldcpp;
 use serde_json::{Value, json};
@@ -27,12 +27,7 @@ fn error_path(value: Value) -> (Error, String) {
 }
 
 fn keys(value: &Value) -> Vec<&str> {
-    value
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect()
+    value.as_object().unwrap().keys().map(String::as_str).collect()
 }
 
 fn kobold_preset(extra: Value) -> Value {
@@ -41,19 +36,12 @@ fn kobold_preset(extra: Value) -> Value {
         "provider": "koboldcpp",
         "protocol": "text_completions"
     });
-    preset
-        .as_object_mut()
-        .unwrap()
-        .extend(extra.as_object().unwrap().clone());
+    preset.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
     preset
 }
 
 fn chatml(config: &mut Config) -> &mut InstructTemplate {
-    config
-        .instruct_templates
-        .iter_mut()
-        .find(|t| t.name == "ChatML")
-        .unwrap()
+    config.instruct_templates.iter_mut().find(|t| t.name == "ChatML").unwrap()
 }
 
 #[test]
@@ -113,20 +101,11 @@ fn the_chat_defaults_default_to_a_new_chat_s_settings() {
     assert_eq!(defaults.connection.preset, None);
     assert_eq!(defaults.samplers.chat_completions.preset, None);
     assert_eq!(defaults.samplers.text_completions.preset, None);
-    assert_eq!(
-        defaults.prompt.system_prompt.preset.as_deref(),
-        Some(builtin::DEFAULT_SYSTEM_PROMPT)
-    );
-    assert_eq!(
-        defaults.participants.persona.preset,
-        builtin::DEFAULT_PERSONA
-    );
+    assert_eq!(defaults.prompt.system_prompt.preset.as_deref(), Some(builtin::DEFAULT_SYSTEM_PROMPT));
+    assert_eq!(defaults.participants.persona.preset, builtin::DEFAULT_PERSONA);
     assert_eq!(defaults.leaf, None);
     assert_eq!(load(json!({"defaults": {}})).unwrap(), Config::default());
-    assert_eq!(
-        load(json!({"defaults": {"connection": {"preset": null}}})).unwrap(),
-        Config::default()
-    );
+    assert_eq!(load(json!({"defaults": {"connection": {"preset": null}}})).unwrap(), Config::default());
 }
 
 #[test]
@@ -157,26 +136,16 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     assert_eq!(state.connection.overrides["port"], json!(5002));
     assert_eq!(state.samplers.chat_completions.hidden_groups, ["penalties"]);
     assert_eq!(state.samplers.chat_completions.preset, None);
-    assert_eq!(
-        state.samplers.text_completions.preset.as_deref(),
-        Some("Precise")
-    );
+    assert_eq!(state.samplers.text_completions.preset.as_deref(), Some("Precise"));
     assert_eq!(state.prompt.system_prompt.preset, None);
-    assert_eq!(
-        state.prompt.context_template.preset.as_deref(),
-        Some(builtin::DEFAULT_CONTEXT_TEMPLATE)
-    );
-    assert_eq!(
-        state.participants.character.preset,
-        builtin::DEFAULT_CHARACTER
-    );
+    assert_eq!(state.prompt.context_template.preset.as_deref(), Some(builtin::DEFAULT_CONTEXT_TEMPLATE));
+    assert_eq!(state.participants.character.preset, builtin::DEFAULT_CHARACTER);
     assert_eq!(config.to_value(), every);
     assert_eq!(load(config.to_value()).unwrap(), config);
 
     let mut config = load(items.clone()).unwrap();
     config.defaults.participants.persona.preset = "Ada".to_owned();
-    config.defaults.prompt.context_template.preset =
-        Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
+    config.defaults.prompt.context_template.preset = Some(builtin::DEFAULT_CONTEXT_TEMPLATE.to_owned());
     let mut expected = items;
     expected["defaults"] = json!({"participants": {"persona": {"preset": "Ada"}}});
     assert_eq!(config.to_value(), expected);
@@ -203,18 +172,12 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     let config = load(every.clone()).unwrap();
     assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
     assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
-    assert_eq!(
-        config.ui.message_timing_display,
-        MessageTimingDisplay::UnderHeader
-    );
+    assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
     assert_eq!(config.to_value(), every);
     let mut config = Config::default();
     config.ui.show_message_token_count = true;
     config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;
-    assert_eq!(
-        config.to_value(),
-        json!({"version": 0, "ui": {"show_message_token_count": true}})
-    );
+    assert_eq!(config.to_value(), json!({"version": 0, "ui": {"show_message_token_count": true}}));
     assert_eq!(
         round_trip(json!({"ui": {"color_scheme": "blue_graphite", "render_markdown": true}})),
         json!({"version": 0})
@@ -229,10 +192,7 @@ fn save_writes_pretty_sparse_json_atomically() {
     config.backend.connect_timeout = 10;
     config.save(&path).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert_eq!(
-        text,
-        "{\n  \"version\": 0,\n  \"backend\": {\n    \"connect_timeout\": 10\n  }\n}"
-    );
+    assert_eq!(text, "{\n  \"version\": 0,\n  \"backend\": {\n    \"connect_timeout\": 10\n  }\n}");
     assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     assert_eq!(Config::load(&path).unwrap(), config);
 }
@@ -288,10 +248,7 @@ fn empty_vectors_singletons_and_untouched_built_ins_are_omitted() {
     config
         .sampler_presets
         .chat_completions
-        .push(ChatCompletionsPreset {
-            name: "cc".to_owned(),
-            samplers: Default::default(),
-        });
+        .push(ChatCompletionsPreset { name: "cc".to_owned(), samplers: Default::default() });
     config.sampler_globals.banned_tokens = vec!["x".to_owned()];
     assert_eq!(
         config.to_value(),
@@ -335,19 +292,13 @@ fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
     assert_eq!(config.backend.connect_timeout, 30);
     assert_eq!(config.personas.len(), 2);
     assert!(config.personas.iter().any(|p| p.name == "User"));
-    assert_eq!(
-        config.instruct_templates.len(),
-        builtin::instruct_templates().len()
-    );
+    assert_eq!(config.instruct_templates.len(), builtin::instruct_templates().len());
 }
 
 #[test]
 fn built_in_in_file_fills_absent_keys_from_its_shipped_values() {
     let mut config = load(json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
-    let shipped = builtin::instruct_templates()
-        .into_iter()
-        .find(|t| t.name == "ChatML")
-        .unwrap();
+    let shipped = builtin::instruct_templates().into_iter().find(|t| t.name == "ChatML").unwrap();
     assert_eq!(chatml(&mut config), &shipped);
     let config = load(json!({"personas": [{"name": "User"}]})).unwrap();
     assert_eq!(config.personas, builtin::personas());
@@ -356,20 +307,11 @@ fn built_in_in_file_fills_absent_keys_from_its_shipped_values() {
 #[test]
 fn a_user_item_is_its_required_keys_plus_changed_fields() {
     let mut config = Config::default();
-    let copy = InstructTemplate {
-        name: "My ChatML".to_owned(),
-        ..chatml(&mut config).clone()
-    };
+    let copy = InstructTemplate { name: "My ChatML".to_owned(), ..chatml(&mut config).clone() };
     config.instruct_templates.push(copy);
-    config.personas.push(Persona {
-        name: "Ada".to_owned(),
-        description: String::new(),
-    });
+    config.personas.push(Persona { name: "Ada".to_owned(), description: String::new() });
     let saved = config.to_value();
-    assert_eq!(
-        saved["personas"],
-        json!([{"name": "Ada", "description": ""}])
-    );
+    assert_eq!(saved["personas"], json!([{"name": "Ada", "description": ""}]));
     assert_eq!(
         saved["instruct_templates"],
         json!([{
@@ -387,15 +329,8 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
         }])
     );
     let loaded = load(saved).unwrap();
-    let copy = loaded
-        .instruct_templates
-        .iter()
-        .find(|t| t.name == "My ChatML")
-        .unwrap();
-    assert_eq!(
-        copy.stop_sequence,
-        Some(StopSequence::Text("<|im_end|>".to_owned()))
-    );
+    let copy = loaded.instruct_templates.iter().find(|t| t.name == "My ChatML").unwrap();
+    assert_eq!(copy.stop_sequence, Some(StopSequence::Text("<|im_end|>".to_owned())));
 }
 
 #[test]
@@ -409,11 +344,7 @@ fn named_vectors_sort_case_insensitively_at_load() {
     .unwrap();
     let names: Vec<&str> = config.personas.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["Alice", "bob", "carol", "User"]);
-    let names: Vec<&str> = config
-        .instruct_templates
-        .iter()
-        .map(|t| t.name.as_str())
-        .collect();
+    let names: Vec<&str> = config.instruct_templates.iter().map(|t| t.name.as_str()).collect();
     let mut sorted = names.clone();
     sorted.sort_by_key(|name| name.to_lowercase());
     assert_eq!(names, sorted);
@@ -438,32 +369,17 @@ fn unknown_keys_are_errors_at_every_level() {
     let cases = [
         (json!({"future": 1}), "config.future"),
         (json!({"backend": {"retries": 3}}), "config.backend.retries"),
-        (
-            json!({"ui": {"message_font_size": "large"}}),
-            "config.ui.message_font_size",
-        ),
-        (
-            json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}),
-            "config.personas[0].mood",
-        ),
-        (
-            json!({"instruct_templates": [{"name": "ChatML", "id": ""}]}),
-            "config.instruct_templates[0].id",
-        ),
+        (json!({"ui": {"message_font_size": "large"}}), "config.ui.message_font_size"),
+        (json!({"personas": [{"name": "Ada", "description": "", "mood": "happy"}]}), "config.personas[0].mood"),
+        (json!({"instruct_templates": [{"name": "ChatML", "id": ""}]}), "config.instruct_templates[0].id"),
         (
             json!({"sampler_presets": {"text_completions": [
                 {"name": "tc", "temperature": 1, "top_z": 0}
             ]}}),
             "config.sampler_presets.text_completions[0].top_z",
         ),
-        (
-            json!({"context_templates": [row_template]}),
-            "config.context_templates[0].rows[0].color",
-        ),
-        (
-            json!({"sampler_presets": {"other": []}}),
-            "config.sampler_presets.other",
-        ),
+        (json!({"context_templates": [row_template]}), "config.context_templates[0].rows[0].color"),
+        (json!({"sampler_presets": {"other": []}}), "config.sampler_presets.other"),
         (
             json!({"connection_presets": [kobold_preset(json!({"legacy": true}))]}),
             "config.connection_presets[0].legacy",
@@ -526,13 +442,7 @@ fn connection_presets_persist_only_their_provider_fields() {
     );
     assert_eq!(
         keys(&saved["connection_presets"][1]),
-        [
-            "name",
-            "provider",
-            "protocol",
-            "model",
-            "allow_fallback_providers"
-        ]
+        ["name", "provider", "protocol", "model", "allow_fallback_providers"]
     );
 }
 
@@ -546,10 +456,7 @@ fn numbers_keep_their_types() {
     assert_eq!(samplers.temperature, 1.0);
     assert_eq!(samplers.dry_multiplier, 2.0);
     let saved = config.to_value();
-    assert_eq!(
-        saved["sampler_presets"]["text_completions"][0]["dry_multiplier"],
-        json!(2)
-    );
+    assert_eq!(saved["sampler_presets"]["text_completions"][0]["dry_multiplier"], json!(2));
     let (_, path) = error_path(json!({"backend": {"read_timeout": 60.0}}));
     assert_eq!(path, "config.backend.read_timeout");
 }
@@ -557,36 +464,15 @@ fn numbers_keep_their_types() {
 #[test]
 fn invalid_values_name_their_path() {
     let cases = [
-        (
-            json!({"backend": {"connect_timeout": 0}}),
-            "config.backend.connect_timeout",
-        ),
+        (json!({"backend": {"connect_timeout": 0}}), "config.backend.connect_timeout"),
         (json!({"backend": "fast"}), "config.backend"),
-        (
-            json!({"ui": {"color_scheme": "red"}}),
-            "config.ui.color_scheme",
-        ),
-        (
-            json!({"ui": {"reasoning_display": "always-expanded"}}),
-            "config.ui.reasoning_display",
-        ),
-        (
-            json!({"ui": {"message_timing_display": "tooltip"}}),
-            "config.ui.message_timing_display",
-        ),
-        (
-            json!({"ui": {"render_markdown": "yes"}}),
-            "config.ui.render_markdown",
-        ),
+        (json!({"ui": {"color_scheme": "red"}}), "config.ui.color_scheme"),
+        (json!({"ui": {"reasoning_display": "always-expanded"}}), "config.ui.reasoning_display"),
+        (json!({"ui": {"message_timing_display": "tooltip"}}), "config.ui.message_timing_display"),
+        (json!({"ui": {"render_markdown": "yes"}}), "config.ui.render_markdown"),
         (json!({"ui": []}), "config.ui"),
-        (
-            json!({"sampler_globals": {"banned_tokens": [1]}}),
-            "config.sampler_globals.banned_tokens",
-        ),
-        (
-            json!({"connection_presets": [kobold_preset(json!({"port": 70000}))]}),
-            "config.connection_presets[0].port",
-        ),
+        (json!({"sampler_globals": {"banned_tokens": [1]}}), "config.sampler_globals.banned_tokens"),
+        (json!({"connection_presets": [kobold_preset(json!({"port": 70000}))]}), "config.connection_presets[0].port"),
         (
             json!({"connection_presets": [kobold_preset(json!({"protocol": "text-completions"}))]}),
             "config.connection_presets[0].protocol",
@@ -607,16 +493,10 @@ fn invalid_values_name_their_path() {
             ]}),
             "config.context_templates[0].rows[0].enabled",
         ),
-        (
-            json!({"personas": [{"name": 7}]}),
-            "config.personas[0].name",
-        ),
+        (json!({"personas": [{"name": 7}]}), "config.personas[0].name"),
         (json!({"personas": {}}), "config.personas"),
         (json!({"defaults": []}), "config.defaults"),
-        (
-            json!({"defaults": {"connection": {"preset": "Nowhere"}}}),
-            "config.defaults.connection.preset",
-        ),
+        (json!({"defaults": {"connection": {"preset": "Nowhere"}}}), "config.defaults.connection.preset"),
         (
             json!({"defaults": {"participants": {"character": {"preset": null}}}}),
             "config.defaults.participants.character.preset",
@@ -651,14 +531,8 @@ fn version_other_than_zero_is_invalid() {
 #[test]
 fn missing_required_keys_are_errors() {
     let cases = [
-        (
-            json!({"personas": [{"name": "Ada"}]}),
-            "config.personas[0].description",
-        ),
-        (
-            json!({"system_prompts": [{"content": "Hi."}]}),
-            "config.system_prompts[0].name",
-        ),
+        (json!({"personas": [{"name": "Ada"}]}), "config.personas[0].description"),
+        (json!({"system_prompts": [{"content": "Hi."}]}), "config.system_prompts[0].name"),
         (
             json!({"context_templates": [{"name": "t", "rows": [{"prefix": ""}]}]}),
             "config.context_templates[0].rows[0].section",
@@ -699,10 +573,7 @@ fn duplicate_names_within_a_vector_are_errors() {
 #[test]
 fn connection_preset_keys_outside_the_provider_field_set_are_errors() {
     let cases = [
-        (
-            kobold_preset(json!({"model": "x"})),
-            "config.connection_presets[0].model",
-        ),
+        (kobold_preset(json!({"model": "x"})), "config.connection_presets[0].model"),
         (
             kobold_preset(json!({"allow_fallback_providers": true})),
             "config.connection_presets[0].allow_fallback_providers",
@@ -762,10 +633,9 @@ fn api_key(value: &str) -> Value {
 /// Every key anywhere in `value`, recursively.
 fn all_keys(value: &Value) -> Vec<String> {
     match value {
-        Value::Object(object) => object
-            .iter()
-            .flat_map(|(key, value)| std::iter::once(key.clone()).chain(all_keys(value)))
-            .collect(),
+        Value::Object(object) => {
+            object.iter().flat_map(|(key, value)| std::iter::once(key.clone()).chain(all_keys(value))).collect()
+        }
         Value::Array(items) => items.iter().flat_map(all_keys).collect(),
         _ => Vec::new(),
     }
@@ -807,25 +677,14 @@ fn a_presets_api_key_becomes_an_account_its_preset_names() {
             preset.unwrap().account.clone()
         };
         assert_eq!(account("Router  One").as_deref(), Some("Router One"));
-        assert_eq!(
-            account("Router Two").as_deref(),
-            Some("Router One"),
-            "one key, one account"
-        );
-        assert_eq!(
-            account("Clash").as_deref(),
-            Some("Clash-2"),
-            "a clash suffixed"
-        );
+        assert_eq!(account("Router Two").as_deref(), Some("Router One"), "one key, one account");
+        assert_eq!(account("Clash").as_deref(), Some("Clash-2"), "a clash suffixed");
         assert_eq!(account("Local").as_deref(), Some("Local"));
         assert_eq!(account("Blank"), None, "a blank key moves nowhere");
         let overrides = &config.defaults.connection.overrides;
         assert_eq!(overrides.get("account"), Some(&json!("Defaults")));
         assert!(!overrides.contains_key("api_key"));
-        assert_eq!(
-            runtime.accounts(openrouter::KEY).unwrap(),
-            ["Clash", "Clash-2", "Defaults", "Router One"]
-        );
+        assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), ["Clash", "Clash-2", "Defaults", "Router One"]);
         assert_eq!(runtime.accounts(koboldcpp::KEY).unwrap(), ["Local"]);
         let key = |provider, name| runtime.api_key(provider, name).unwrap().unwrap();
         assert_eq!(key(openrouter::KEY, "Router One"), "shared");
@@ -836,22 +695,13 @@ fn a_presets_api_key_becomes_an_account_its_preset_names() {
     };
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     check(&runtime);
-    assert_eq!(
-        fs::read_to_string(&paths.config_file).unwrap(),
-        text,
-        "the config is not rewritten by the load"
-    );
+    assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), text, "the config is not rewritten by the load");
     drop(runtime);
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     check(&runtime);
-    assert_eq!(
-        runtime.accounts(openrouter::KEY).unwrap().len(),
-        4,
-        "a second load moves nothing again"
-    );
+    assert_eq!(runtime.accounts(openrouter::KEY).unwrap().len(), 4, "a second load moves nothing again");
     runtime.update_ui(&serde_json::Map::new()).unwrap();
-    let saved: Value =
-        serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
     assert!(!all_keys(&saved).contains(&"api_key".to_owned()), "{saved}");
     assert_eq!(saved["connection_presets"][1]["account"], "Clash-2");
     drop(runtime);

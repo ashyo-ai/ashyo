@@ -4,8 +4,7 @@
 
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Turn};
 
-pub const SYSTEM_PROMPT: &str =
-    "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
+pub const SYSTEM_PROMPT: &str = "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
 
 pub fn model_message(chat: &Chat, content: &str) -> ModelMessage {
     let mut message = ModelMessage::new(chat);
@@ -22,9 +21,7 @@ pub fn add_turn(chat: &mut Chat, message: impl FnOnce(&Chat) -> Message) -> Stri
 
 /// Add a turn of one user message holding `content`; the message's id.
 pub fn add_user_turn(chat: &mut Chat, content: &str) -> String {
-    add_turn(chat, |chat| {
-        Message::Human(HumanMessage::new(chat, content.to_owned()))
-    })
+    add_turn(chat, |chat| Message::Human(HumanMessage::new(chat, content.to_owned())))
 }
 
 /// Add a turn of one model message holding `content`; the message's id.
@@ -39,14 +36,8 @@ pub fn tail_turn_id(chat: &Chat) -> String {
 pub fn populate_standard_transcript(chat: &mut Chat) {
     add_user_turn(chat, "Hello there. How are you today?");
     add_model_turn(chat, "I'm doing well, thank you! How can I help?  \n");
-    add_user_turn(
-        chat,
-        "Tell me a story about a naïve café — with an émoji 😀.",
-    );
-    add_model_turn(
-        chat,
-        "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.",
-    );
+    add_user_turn(chat, "Tell me a story about a naïve café — with an émoji 😀.");
+    add_model_turn(chat, "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.");
 }
 
 pub fn populate_greeting_first_transcript(chat: &mut Chat) {

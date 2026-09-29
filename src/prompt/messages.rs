@@ -16,10 +16,7 @@ pub struct ChatMessage {
 }
 
 fn message(role: Role, content: impl Into<String>) -> ChatMessage {
-    ChatMessage {
-        role,
-        content: content.into(),
-    }
+    ChatMessage { role, content: content.into() }
 }
 
 fn join(previous: &mut ChatMessage, content: &str) {
@@ -59,10 +56,7 @@ fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessa
         Some(first) if first.role == Role::System => 1,
         _ => 0,
     };
-    if messages
-        .get(position)
-        .is_none_or(|next| next.role != Role::User)
-    {
+    if messages.get(position).is_none_or(|next| next.role != Role::User) {
         messages.insert(position, message(Role::User, STRICT_PLACEHOLDER));
     }
     messages
@@ -86,9 +80,7 @@ impl Inputs {
         match self.prompt_post_processing {
             PromptPostProcessing::None => messages,
             PromptPostProcessing::MergeConsecutive => merge_consecutive(messages),
-            PromptPostProcessing::SemiStrict => {
-                restrict_system_messages(merge_consecutive(messages))
-            }
+            PromptPostProcessing::SemiStrict => restrict_system_messages(merge_consecutive(messages)),
             PromptPostProcessing::Strict => {
                 enforce_leading_user_message(restrict_system_messages(merge_consecutive(messages)))
             }

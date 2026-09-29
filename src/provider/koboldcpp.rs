@@ -64,10 +64,7 @@ const SAMPLERS: &[(&str, &str)] = &[
     ("skew", "skew"),
     ("smoothing_curve", "smoothing_curve"),
     ("smoothing_factor", "smoothing_factor"),
-    (
-        "spaces_between_special_tokens",
-        "spaces_between_special_tokens",
-    ),
+    ("spaces_between_special_tokens", "spaces_between_special_tokens"),
     ("stop", "stop_sequence"),
     ("temperature", "temperature"),
     ("tfs", "tfs"),
@@ -109,10 +106,7 @@ fn parse_error(json: &Value) -> String {
 
 fn encode_text_request(snapshot: &Snapshot) -> String {
     let mut body: Map<String, Value> = request_samplers(&snapshot.inputs);
-    body.insert(
-        "prompt".to_owned(),
-        Value::String(render_text_completions_prompt(snapshot)),
-    );
+    body.insert("prompt".to_owned(), Value::String(render_text_completions_prompt(snapshot)));
     Value::Object(body).to_string()
 }
 
@@ -150,9 +144,7 @@ fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
     }
     let probe = token_count(connection, "")?;
     if let Some(offset) = probe {
-        runtime.provider_state(KEY, |counts: &mut Counts| {
-            counts.offsets.insert(url.to_owned(), offset)
-        });
+        runtime.provider_state(KEY, |counts: &mut Counts| counts.offsets.insert(url.to_owned(), offset));
     }
     Ok(probe)
 }
@@ -165,16 +157,12 @@ fn count_fragment_tokens(connection: &Connection, text: &str) -> Option<i64> {
     let url = connection.url(EndpointIntent::TokenCount).ok()??;
     let key = (url, hash_context_content(text));
     let runtime = connection.runtime;
-    let kept = runtime.provider_state(KEY, |counts: &mut Counts| {
-        counts.fragments.get(&key).copied()
-    });
+    let kept = runtime.provider_state(KEY, |counts: &mut Counts| counts.fragments.get(&key).copied());
     if let Some(count) = kept {
         return Some(count);
     }
     let count = Koboldcpp.count_content_tokens(connection, text)?;
-    runtime.provider_state(KEY, |counts: &mut Counts| {
-        counts.fragments.insert(key, count)
-    });
+    runtime.provider_state(KEY, |counts: &mut Counts| counts.fragments.insert(key, count));
     Some(count)
 }
 
@@ -266,13 +254,7 @@ impl Adapter for Koboldcpp {
     }
 
     /// As the text-completions prompt renders the candidate, surrounding fragments included.
-    fn count_item(
-        &self,
-        connection: &Connection,
-        inputs: &Inputs,
-        items: &[Candidate],
-        index: usize,
-    ) -> Option<i64> {
+    fn count_item(&self, connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
         let instruct = inputs.instruct.as_ref()?;
         let item = &items[index];
         if item.kind == CandidateKind::ChatMessage {

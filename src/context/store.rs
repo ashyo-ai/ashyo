@@ -53,17 +53,13 @@ fn collect_temp_files(dir: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 fn written_by(path: &Path, deadline: SystemTime) -> Result<bool> {
-    let modified = fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .map_err(io_error(path))?;
+    let modified = fs::metadata(path).and_then(|metadata| metadata.modified()).map_err(io_error(path))?;
     Ok(modified <= deadline)
 }
 
 fn delete_file(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
-        Err(source) if source.kind() != io::ErrorKind::NotFound => {
-            Err(io_error(path)(source).into())
-        }
+        Err(source) if source.kind() != io::ErrorKind::NotFound => Err(io_error(path)(source).into()),
         _ => Ok(()),
     }
 }
@@ -108,9 +104,7 @@ pub struct Store {
 
 impl Store {
     pub fn new(chat_dir: &Path) -> Store {
-        Store {
-            dir: chat_dir.join("context"),
-        }
+        Store { dir: chat_dir.join("context") }
     }
 
     pub fn dir(&self) -> &Path {
@@ -180,27 +174,21 @@ impl Store {
 
     pub fn write_record(&self, message_id: &str, data: &str) -> Result<()> {
         if data.is_empty() {
-            return Err(Error::EmptyContextRecord {
-                message_id: message_id.to_owned(),
-            });
+            return Err(Error::EmptyContextRecord { message_id: message_id.to_owned() });
         }
         write_atomically(&self.record_file(message_id), data)
     }
 
     /// None also when it does not parse.
     pub fn read_record(&self, message_id: &str) -> Result<Option<Value>> {
-        Ok(read_optional(&self.record_file(message_id))?
-            .and_then(|text| serde_json::from_str(&text).ok()))
+        Ok(read_optional(&self.record_file(message_id))?.and_then(|text| serde_json::from_str(&text).ok()))
     }
 
     /// Skips temporary files.
     pub fn list_record_ids(&self) -> Result<Vec<String>> {
         Ok(list_files(&self.records_dir())?
             .iter()
-            .filter(|file| {
-                file.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
+            .filter(|file| file.extension().is_some_and(|extension| extension == "json"))
             .filter_map(|file| file.file_stem()?.to_str().map(str::to_owned))
             .collect())
     }
@@ -212,16 +200,10 @@ impl Store {
     /// A torn last line is ended first, so it stays a line of its own that reading skips.
     pub fn append_item_log(&self, lines: &[String]) -> Result<()> {
         if lines.iter().any(String::is_empty) {
-            return Err(Error::EmptyContextItemLogLine {
-                lines: lines.to_vec(),
-            });
+            return Err(Error::EmptyContextItemLogLine { lines: lines.to_vec() });
         }
         let file = self.item_log_file();
-        let mut text = if ends_torn(&file).map_err(io_error(&file))? {
-            "\n".to_owned()
-        } else {
-            String::new()
-        };
+        let mut text = if ends_torn(&file).map_err(io_error(&file))? { "\n".to_owned() } else { String::new() };
         for line in lines {
             text.push_str(line);
             text.push('\n');
@@ -239,19 +221,13 @@ impl Store {
     /// Skips torn or unparsable lines.
     pub fn read_item_log(&self) -> Result<Vec<Value>> {
         let text = read_optional(&self.item_log_file())?.unwrap_or_default();
-        Ok(parse_item_log(&text)
-            .into_iter()
-            .map(|(_, entry)| entry)
-            .collect())
+        Ok(parse_item_log(&text).into_iter().map(|(_, entry)| entry).collect())
     }
 
     /// Skips torn or unparsable lines.
     pub fn read_item_log_lines(&self) -> Result<Vec<String>> {
         let text = read_optional(&self.item_log_file())?.unwrap_or_default();
-        Ok(parse_item_log(&text)
-            .into_iter()
-            .map(|(line, _)| line.to_owned())
-            .collect())
+        Ok(parse_item_log(&text).into_iter().map(|(line, _)| line.to_owned()).collect())
     }
 
     /// Drops torn and unparsable lines; returns how many it keeps; an absent log stays absent.

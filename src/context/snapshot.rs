@@ -33,18 +33,11 @@ impl Plan {
     /// A plan selecting every one of `candidates`, rejecting none.
     pub fn new(candidates: Vec<Candidate>) -> Plan {
         let selected = (0..candidates.len()).collect();
-        Plan {
-            candidates,
-            selected,
-            rejected: Vec::new(),
-        }
+        Plan { candidates, selected, rejected: Vec::new() }
     }
 
     pub fn selected_items(&self) -> Vec<Candidate> {
-        self.selected
-            .iter()
-            .map(|&index| self.candidates[index].clone())
-            .collect()
+        self.selected.iter().map(|&index| self.candidates[index].clone()).collect()
     }
 }
 
@@ -84,13 +77,7 @@ impl Snapshot {
         skipped_turn: Option<&str>,
     ) -> Result<Snapshot> {
         let candidates = collect_context_candidates(chat, config, &inputs, skipped_turn)?;
-        Ok(Snapshot::from_plan(
-            Plan::new(candidates),
-            inputs,
-            budget,
-            request_type,
-            skipped_turn,
-        ))
+        Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
     }
 
     pub fn from_plan(

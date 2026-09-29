@@ -24,44 +24,14 @@ pub struct LibraryKind {
 
 /// In the order the library lists them.
 pub fn library_kinds() -> Vec<LibraryKind> {
-    let kind = |key, label, singular, sampler| LibraryKind {
-        key,
-        label,
-        singular,
-        sampler,
-    };
+    let kind = |key, label, singular, sampler| LibraryKind { key, label, singular, sampler };
     vec![
-        kind(
-            Kind::Connection,
-            "Connection presets",
-            "Connection preset",
-            false,
-        ),
-        kind(
-            Kind::ChatCompletions,
-            "Sampler presets (chat)",
-            "Sampler preset",
-            true,
-        ),
-        kind(
-            Kind::TextCompletions,
-            "Sampler presets (text)",
-            "Sampler preset",
-            true,
-        ),
+        kind(Kind::Connection, "Connection presets", "Connection preset", false),
+        kind(Kind::ChatCompletions, "Sampler presets (chat)", "Sampler preset", true),
+        kind(Kind::TextCompletions, "Sampler presets (text)", "Sampler preset", true),
         kind(Kind::SystemPrompt, "System prompts", "System prompt", false),
-        kind(
-            Kind::ContextTemplate,
-            "Context templates",
-            "Context template",
-            false,
-        ),
-        kind(
-            Kind::InstructTemplate,
-            "Instruct templates",
-            "Instruct template",
-            false,
-        ),
+        kind(Kind::ContextTemplate, "Context templates", "Context template", false),
+        kind(Kind::InstructTemplate, "Instruct templates", "Instruct template", false),
         kind(Kind::Persona, "Personas", "Persona", false),
         kind(Kind::Character, "Characters", "Character", false),
     ]
@@ -131,37 +101,19 @@ pub struct ItemValue {
 }
 
 fn field(key: &'static str, label: &'static str, control: Control) -> LibraryField<()> {
-    LibraryField {
-        key,
-        label,
-        control,
-        entry_label: None,
-        text_only: false,
-        chat_only: false,
-        options: &[],
-        value: (),
-    }
+    LibraryField { key, label, control, entry_label: None, text_only: false, chat_only: false, options: &[], value: () }
 }
 
 fn text_only(field: LibraryField<()>) -> LibraryField<()> {
-    LibraryField {
-        text_only: true,
-        ..field
-    }
+    LibraryField { text_only: true, ..field }
 }
 
 fn chat_only(field: LibraryField<()>) -> LibraryField<()> {
-    LibraryField {
-        chat_only: true,
-        ..field
-    }
+    LibraryField { chat_only: true, ..field }
 }
 
 fn text_list(key: &'static str, label: &'static str, entry: &'static str) -> LibraryField<()> {
-    LibraryField {
-        entry_label: Some(entry),
-        ..field(key, label, Control::TextList)
-    }
+    LibraryField { entry_label: Some(entry), ..field(key, label, Control::TextList) }
 }
 
 const fn option(value: &'static str, label: &'static str) -> LabeledOption {
@@ -176,11 +128,8 @@ const PROMPT_POST_PROCESSING: &[LabeledOption] = &[
     option("single_user", "Single user message"),
 ];
 
-const INCLUDE_NAMES: &[LabeledOption] = &[
-    option("always", "Always"),
-    option("never", "Never"),
-    option("past_participants", "Past participants"),
-];
+const INCLUDE_NAMES: &[LabeledOption] =
+    &[option("always", "Always"), option("never", "Never"), option("past_participants", "Past participants")];
 
 /// None for a connection or sampler preset, which have their own specs.
 pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
@@ -190,34 +139,18 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
         Kind::SystemPrompt => vec![field("content", "System prompt", TextArea)],
         Kind::ContextTemplate => vec![
             field("rows", "Rows", Control::ContextRows),
-            chat_only(field(
-                "squash_system_messages",
-                "Squash system messages",
-                Boolean,
-            )),
+            chat_only(field("squash_system_messages", "Squash system messages", Boolean)),
             chat_only(LibraryField {
                 options: PROMPT_POST_PROCESSING,
                 ..field("prompt_post_processing", "Prompt post-processing", Enum)
             }),
             text_only(field("example_separator", "Example separator", Text)),
             text_only(field("chat_start", "Chat start", Text)),
-            text_only(field(
-                "separators_as_stop_strings",
-                "Separators as stop strings",
-                Boolean,
-            )),
-            text_only(field(
-                "names_as_stop_strings",
-                "Names as stop strings",
-                Boolean,
-            )),
+            text_only(field("separators_as_stop_strings", "Separators as stop strings", Boolean)),
+            text_only(field("names_as_stop_strings", "Names as stop strings", Boolean)),
             field("normalize_whitespace", "Normalize whitespace", Boolean),
             field("trim_spaces", "Trim spaces", Boolean),
-            field(
-                "trim_incomplete_sentences",
-                "Trim incomplete sentences",
-                Boolean,
-            ),
+            field("trim_incomplete_sentences", "Trim incomplete sentences", Boolean),
         ],
         Kind::Persona => vec![field("description", "Description", TextArea)],
         Kind::Character => vec![
@@ -228,35 +161,16 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             text_list("example_messages", "Example messages", "Example"),
         ],
         Kind::InstructTemplate => vec![
-            field(
-                "sequences_as_stop_strings",
-                "Sequences as stop strings",
-                Boolean,
-            ),
-            field(
-                "wrap_sequences_with_newlines",
-                "Wrap sequences in newlines",
-                Boolean,
-            ),
-            LibraryField {
-                options: INCLUDE_NAMES,
-                ..field("include_names", "Include names", Enum)
-            },
-            field(
-                "system_uses_user_format",
-                "System uses the same format as user",
-                Boolean,
-            ),
+            field("sequences_as_stop_strings", "Sequences as stop strings", Boolean),
+            field("wrap_sequences_with_newlines", "Wrap sequences in newlines", Boolean),
+            LibraryField { options: INCLUDE_NAMES, ..field("include_names", "Include names", Enum) },
+            field("system_uses_user_format", "System uses the same format as user", Boolean),
             field("user_prefix", "User prefix", Text),
             field("user_suffix", "User suffix", Text),
             field("user_filler_message", "User filler message", TextArea),
             field("assistant_prefix", "Assistant prefix", Text),
             field("assistant_suffix", "Assistant suffix", Text),
-            field(
-                "turn_end_assistant_prefix",
-                "Assistant prefix for turn end",
-                Text,
-            ),
+            field("turn_end_assistant_prefix", "Assistant prefix for turn end", Text),
             field("system_prefix", "System prefix", Text),
             field("system_suffix", "System suffix", Text),
             field("story_string_prefix", "Story string prefix", Text),
@@ -265,11 +179,7 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             field("reasoning_prefix", "Reasoning prefix", Text),
             field("reasoning_suffix", "Reasoning suffix", Text),
             field("reasoning_separator", "Reasoning separator", Text),
-            field(
-                "generation_emits_empty_reasoning",
-                "Emit empty reasoning at turn end",
-                Boolean,
-            ),
+            field("generation_emits_empty_reasoning", "Emit empty reasoning at turn end", Boolean),
         ],
     }
 }
@@ -291,10 +201,7 @@ fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValu
             value: serde_json::to_value(rows).expect("rows encode as JSON"),
         };
     }
-    ItemValue {
-        display: display(&value, Some(field.control), field.options),
-        value,
-    }
+    ItemValue { display: display(&value, Some(field.control), field.options), value }
 }
 
 /// Also the providers and protocols to choose from, and the fields the provider takes.
@@ -333,14 +240,7 @@ pub enum LibraryItem {
 }
 
 pub(super) fn provider_options(config: &Config) -> Vec<NamedOption<ProviderKey>> {
-    config
-        .providers
-        .iter()
-        .map(|provider| NamedOption {
-            value: provider.key,
-            name: provider.key.label(),
-        })
-        .collect()
+    config.providers.iter().map(|provider| NamedOption { value: provider.key, name: provider.key.label() }).collect()
 }
 
 pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<Protocol>> {
@@ -348,10 +248,7 @@ pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<P
         .map(Provider::protocols)
         .unwrap_or_default()
         .into_iter()
-        .map(|protocol| NamedOption {
-            value: protocol,
-            name: protocol.label(),
-        })
+        .map(|protocol| NamedOption { value: protocol, name: protocol.label() })
         .collect()
 }
 
@@ -366,18 +263,14 @@ pub(crate) fn library_item(
 ) -> Result<LibraryItem> {
     config.check_item(kind, name)?;
     let fields = config.current_fields(kind, name)?;
-    let item_name = fields
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let item_name = fields.get("name").and_then(Value::as_str).map(str::to_owned);
     match kind {
         Kind::Connection => {
             let own = Option::<ProviderKey>::decode(&fields["provider"]).flatten();
             let key = provider.unwrap_or(own);
             let provider = key.map(|key| config.provider(key));
             let preset_protocol = Option::<Protocol>::decode(&fields["protocol"]).flatten();
-            let protocol =
-                provider.and_then(|provider| provider.protocol(protocol.or(preset_protocol)));
+            let protocol = provider.and_then(|provider| provider.protocol(protocol.or(preset_protocol)));
             let mut fields = fields;
             if key != own {
                 fields.insert("account".to_owned(), Value::Null);

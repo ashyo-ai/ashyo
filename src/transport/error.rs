@@ -49,17 +49,9 @@ impl fmt::Display for Error {
                 "{label} is not accepting connections ({}). Is the server running?",
                 message.as_deref().unwrap_or("connection refused")
             ),
-            Error::EndpointUnavailable {
-                label,
-                message,
-                seconds,
-                ..
-            } => {
+            Error::EndpointUnavailable { label, message, seconds, .. } => {
                 let plural = if *seconds == 1 { "" } else { "s" };
-                write!(
-                    f,
-                    "{label} did not accept a connection within {seconds} second{plural}"
-                )?;
+                write!(f, "{label} did not accept a connection within {seconds} second{plural}")?;
                 if let Some(message) = message {
                     write!(f, " ({message})")?;
                 }

@@ -11,23 +11,15 @@ fn text(data: &Value, key: &str) -> String {
 }
 
 fn count(data: Option<&Value>, key: &str) -> u64 {
-    data.and_then(|data| value(data, key))
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
+    data.and_then(|data| value(data, key)).and_then(Value::as_u64).unwrap_or(0)
 }
 
 fn content(text: String) -> Event {
-    Event::Delta(Delta {
-        content: text,
-        ..Delta::default()
-    })
+    Event::Delta(Delta { content: text, ..Delta::default() })
 }
 
 fn reasoning(text: String) -> Event {
-    Event::Delta(Delta {
-        reasoning: text,
-        ..Delta::default()
-    })
+    Event::Delta(Delta { reasoning: text, ..Delta::default() })
 }
 
 /// The finished response's usage and model, with `finish_reason`, served by OpenAI; the last
@@ -57,11 +49,7 @@ fn failure(data: &Value) -> String {
     let field = |key: &str| {
         (non_empty(error, key).map(str::to_owned))
             .or_else(|| value(error, key).filter(|v| v.is_number()).map(plain))
-            .or_else(|| {
-                nested
-                    .and_then(|nested| non_empty(nested, key))
-                    .map(str::to_owned)
-            })
+            .or_else(|| nested.and_then(|nested| non_empty(nested, key)).map(str::to_owned))
     };
     let message = field("message").unwrap_or_else(|| "The response failed.".to_owned());
     match field("code") {
@@ -77,19 +65,13 @@ pub fn decode_event(event: Option<&str>) -> Result<Event> {
         return Ok(Event::Done);
     };
     let data: Value = serde_json::from_str(event).map_err(Error::Decode)?;
-    let kind = value(&data, "type")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let kind = value(&data, "type").and_then(Value::as_str).unwrap_or_default();
     Ok(match kind {
         "response.output_text.delta" => content(text(&data, "delta")),
-        "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-            reasoning(text(&data, "delta"))
-        }
+        "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => reasoning(text(&data, "delta")),
         // A part's deltas carry no break before the next, so every part after the first opens a
         // blank line.
-        "response.reasoning_summary_part.added"
-            if value(&data, "summary_index").and_then(Value::as_u64) > Some(0) =>
-        {
+        "response.reasoning_summary_part.added" if value(&data, "summary_index").and_then(Value::as_u64) > Some(0) => {
             reasoning("\n\n".to_owned())
         }
         "response.completed" => finished(&data, Some("stop".to_owned())),

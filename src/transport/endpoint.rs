@@ -32,9 +32,7 @@ pub(crate) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 const POLL_INTEREST: u64 = 600_000;
 
 pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -104,22 +102,15 @@ pub(crate) enum GateStep {
 
 /// The seconds to wait after the `attempt`th failed probe: doubling from 1, capped at 30.
 pub fn probe_backoff(attempt: u32) -> u64 {
-    let factor = 1u64
-        .checked_shl(attempt.saturating_sub(1))
-        .unwrap_or(u64::MAX);
-    PROBE_BACKOFF_BASE
-        .saturating_mul(factor)
-        .min(PROBE_BACKOFF_CAP)
+    let factor = 1u64.checked_shl(attempt.saturating_sub(1)).unwrap_or(u64::MAX);
+    PROBE_BACKOFF_BASE.saturating_mul(factor).min(PROBE_BACKOFF_CAP)
 }
 
 /// The host and port of `url`, the port defaulting by scheme.
 pub(crate) fn address(url: &str) -> Result<(String, u16)> {
     let invalid = || Error::InvalidUrl(url.to_owned());
     let uri: Uri = url.parse().map_err(|_| invalid())?;
-    let host = uri
-        .host()
-        .filter(|host| !host.is_empty())
-        .ok_or_else(invalid)?;
+    let host = uri.host().filter(|host| !host.is_empty()).ok_or_else(invalid)?;
     let host = host.trim_start_matches('[').trim_end_matches(']');
     let port = match (uri.port_u16(), uri.scheme_str()) {
         (Some(port), _) => port,
@@ -132,9 +123,7 @@ pub(crate) fn address(url: &str) -> Result<(String, u16)> {
 
 fn probe_failure(error: &io::Error) -> Verdict {
     match error.kind() {
-        io::ErrorKind::ConnectionRefused => {
-            Verdict::Failed(Cause::Refused, "connection refused".to_owned())
-        }
+        io::ErrorKind::ConnectionRefused => Verdict::Failed(Cause::Refused, "connection refused".to_owned()),
         io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
             Verdict::Failed(Cause::HostUnreachable, "host unreachable".to_owned())
         }
@@ -232,15 +221,8 @@ impl Endpoint {
             Verdict::Failed(cause, message) => {
                 self.attempt += 1;
                 let backoff = probe_backoff(self.attempt);
-                warn!(
-                    "{} failed probe {} ({message}); the next is due in {backoff} s",
-                    self.label, self.attempt
-                );
-                self.set_status(if cause.is_hard() {
-                    Status::Refused
-                } else {
-                    Status::NoAnswer
-                });
+                warn!("{} failed probe {} ({message}); the next is due in {backoff} s", self.label, self.attempt);
+                self.set_status(if cause.is_hard() { Status::Refused } else { Status::NoAnswer });
                 self.cause = Some(cause);
                 self.cause_message = Some(message);
                 self.next_probe_at = Some(now + 1000 * backoff);
@@ -278,13 +260,11 @@ impl Endpoint {
     }
 
     fn stale_result(&self, now: u64) -> bool {
-        self.last_result_at
-            .is_none_or(|at| now.saturating_sub(at) > FRESHNESS)
+        self.last_result_at.is_none_or(|at| now.saturating_sub(at) > FRESHNESS)
     }
 
     fn fresh(&self, now: u64) -> bool {
-        self.last_connected_at
-            .is_some_and(|at| now.saturating_sub(at) <= FRESHNESS)
+        self.last_connected_at.is_some_and(|at| now.saturating_sub(at) <= FRESHNESS)
     }
 
     fn hard_failure(&self, since: u64) -> bool {
@@ -292,11 +272,7 @@ impl Endpoint {
     }
 
     fn refused(&self) -> Error {
-        Error::EndpointRefused {
-            label: self.label.clone(),
-            cause: self.cause,
-            message: self.cause_message.clone(),
-        }
+        Error::EndpointRefused { label: self.label.clone(), cause: self.cause, message: self.cause_message.clone() }
     }
 
     fn unavailable(&self, seconds: u64) -> Error {
@@ -310,11 +286,7 @@ impl Endpoint {
 
     /// Refused if `hard_fail_only` and the endpoint is refused, else unavailable.
     pub(crate) fn deadline_error(&self, seconds: u64, hard_fail_only: bool) -> Error {
-        if hard_fail_only && self.status == Status::Refused {
-            self.refused()
-        } else {
-            self.unavailable(seconds)
-        }
+        if hard_fail_only && self.status == Status::Refused { self.refused() } else { self.unavailable(seconds) }
     }
 
     /// Hard failures count from `FRESHNESS` before `start`; a stale result probes past the backoff.
@@ -366,23 +338,15 @@ impl Endpoint {
         let plural = if seconds == 1 { "" } else { "s" };
         self.set_status(Status::Unverified);
         self.cause = Some(Cause::Stalled);
-        self.cause_message = Some(format!(
-            "no data for {seconds} second{plural}; the request was aborted"
-        ));
+        self.cause_message = Some(format!("no data for {seconds} second{plural}; the request was aborted"));
         self.last_result_at = Some(now);
     }
 
     /// Probes if neither connected nor probing, used within `POLL_INTEREST`, and past its backoff.
     pub(crate) fn poll(&mut self, now: u64) -> Option<u64> {
-        let interested = self
-            .last_used_at
-            .is_some_and(|used| now.saturating_sub(used) <= POLL_INTEREST);
+        let interested = self.last_used_at.is_some_and(|used| now.saturating_sub(used) <= POLL_INTEREST);
         let idle = !matches!(self.status, Status::Connected | Status::Probing);
-        if idle && interested {
-            self.ensure_probe_scheduled(now, false)
-        } else {
-            None
-        }
+        if idle && interested { self.ensure_probe_scheduled(now, false) } else { None }
     }
 
     pub fn report(&self) -> EndpointReport {

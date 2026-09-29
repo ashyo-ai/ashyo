@@ -33,9 +33,9 @@ use http::{Answer, closed_port, events, serve, serve_whole};
 use json::map;
 use scratch::runtime;
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn,
-    fixture, loopback_openrouter_config, populate, set_connection, stage_account, stage_instruct,
-    stage_stub_account, wait_refreshed,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn, fixture,
+    loopback_openrouter_config, populate, set_connection, stage_account, stage_instruct, stage_stub_account,
+    wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 
@@ -45,9 +45,7 @@ fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
 }
 
 fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Value {
-    let payload = runtime
-        .read_message_itemization(chat_id, message_id)
-        .unwrap();
+    let payload = runtime.read_message_itemization(chat_id, message_id).unwrap();
     serde_json::from_str(&payload).unwrap()
 }
 
@@ -75,18 +73,13 @@ fn paths(requests: &Receiver<(String, String)>) -> Vec<String> {
 }
 
 fn koboldcpp_stream(tokens: &[&str]) -> Vec<String> {
-    let mut chunks: Vec<String> = tokens
-        .iter()
-        .map(|token| format!("data: {}\n\n", json!({"token": token})))
-        .collect();
+    let mut chunks: Vec<String> = tokens.iter().map(|token| format!("data: {}\n\n", json!({"token": token}))).collect();
     chunks.push("data: {}\n\n".to_owned());
     chunks
 }
 
 /// Serves `stub-model`, counting one token per character plus one for any text.
-fn koboldcpp(
-    generate: impl Fn() -> Answer + Send + Sync + 'static,
-) -> (u16, Receiver<(String, String)>) {
+fn koboldcpp(generate: impl Fn() -> Answer + Send + Sync + 'static) -> (u16, Receiver<(String, String)>) {
     serve(move |path, body| match path {
         "/api/v1/model" => Answer::Body(200, r#"{"result":"koboldcpp/stub-model"}"#.to_owned()),
         "/api/extra/tokencount" => {
@@ -109,12 +102,7 @@ fn openrouter_stream(content: &str, usage: Option<Value>, provider: Option<&str>
     openrouter_served(content, usage, provider, None)
 }
 
-fn openrouter_served(
-    content: &str,
-    usage: Option<Value>,
-    provider: Option<&str>,
-    model: Option<&str>,
-) -> Vec<String> {
+fn openrouter_served(content: &str, usage: Option<Value>, provider: Option<&str>, model: Option<&str>) -> Vec<String> {
     let mut event = map(json!({
         "choices": [{"delta": {"content": content}, "finish_reason": "stop"}],
     }));
@@ -127,10 +115,7 @@ fn openrouter_served(
     if let Some(model) = model {
         event.insert("model".to_owned(), json!(model));
     }
-    vec![
-        format!("data: {}\n\n", Value::Object(event)),
-        "data: [DONE]\n\n".to_owned(),
-    ]
+    vec![format!("data: {}\n\n", Value::Object(event)), "data: [DONE]\n\n".to_owned()]
 }
 
 /// Answers each completion with what `generate` answers for the call's number, from 1.
@@ -150,14 +135,7 @@ fn openrouter(
 // Staging.
 
 fn stage_context(runtime: &Runtime, values: Value) {
-    runtime
-        .save_library_object(
-            Kind::ContextTemplate,
-            Some("Default"),
-            "Default",
-            &map(values),
-        )
-        .unwrap();
+    runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &map(values)).unwrap();
 }
 
 fn stage(runtime: &Runtime) {
@@ -233,9 +211,7 @@ fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     let config = loopback_openrouter_config(runtime, port);
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Connection::new(runtime, &chat(runtime, id), &config)
-        .unwrap()
-        .stream(generation);
+    Connection::new(runtime, &chat(runtime, id), &config).unwrap().stream(generation);
     events.try_iter().collect()
 }
 
@@ -251,9 +227,7 @@ fn deltas(events: &[StreamEvent]) -> Vec<(&str, &str)> {
     events
         .iter()
         .filter_map(|event| match event {
-            StreamEvent::Delta {
-                content, reasoning, ..
-            } => Some((content.as_str(), reasoning.as_str())),
+            StreamEvent::Delta { content, reasoning, .. } => Some((content.as_str(), reasoning.as_str())),
             _ => None,
         })
         .collect()
@@ -270,10 +244,7 @@ fn sequence(events: &[StreamEvent]) -> Vec<(&'static str, &str)> {
             StreamEvent::Delta { turn_id, .. } => ("delta", turn_id.as_str()),
             StreamEvent::Finished { turn, .. } => ("finished", turn.id.as_str()),
             StreamEvent::Stopped { turn, .. } => ("stopped", turn.id.as_str()),
-            StreamEvent::Discarded { turn, .. } => (
-                "discarded",
-                turn.as_ref().map_or("", |turn| turn.id.as_str()),
-            ),
+            StreamEvent::Discarded { turn, .. } => ("discarded", turn.as_ref().map_or("", |turn| turn.id.as_str())),
             StreamEvent::Failed { .. } => ("failed", ""),
             event => panic!("not a generation's event: {event:?}"),
         })
@@ -287,22 +258,13 @@ fn turn_of<'a>(events: &'a [StreamEvent], index: usize, name: &str) -> &'a TurnV
         | (StreamEvent::Update { turn, .. }, "update")
         | (StreamEvent::Finished { turn, .. }, "finished")
         | (StreamEvent::Stopped { turn, .. }, "stopped")
-        | (
-            StreamEvent::Discarded {
-                turn: Some(turn), ..
-            },
-            "discarded",
-        ) => turn,
+        | (StreamEvent::Discarded { turn: Some(turn), .. }, "discarded") => turn,
         (event, _) => panic!("not {name}: {event:?}"),
     }
 }
 
 fn turn_ids(runtime: &Runtime, id: &str) -> Vec<String> {
-    chat(runtime, id)
-        .turns
-        .into_iter()
-        .map(|turn| turn.id)
-        .collect()
+    chat(runtime, id).turns.into_iter().map(|turn| turn.id).collect()
 }
 
 /// Must be the last event.
@@ -332,19 +294,14 @@ fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
     let chat = chat(&runtime, &id);
     let turn = chat.turns.last().unwrap();
     match outcome(&events) {
-        StreamEvent::Finished {
-            chat_id,
-            turn: finished,
-        } => {
+        StreamEvent::Finished { chat_id, turn: finished } => {
             assert_eq!(chat_id, &id);
             assert_eq!(finished, &runtime.turn_view(&id, &turn.id).unwrap());
         }
         event => panic!("{event:?}"),
     }
     assert!(events.iter().all(|event| match event {
-        StreamEvent::Delta {
-            chat_id, turn_id, ..
-        } => (chat_id, turn_id) == (&id, &turn.id),
+        StreamEvent::Delta { chat_id, turn_id, .. } => (chat_id, turn_id) == (&id, &turn.id),
         _ => true,
     }));
     assert_eq!(chat.item_count(), 2);
@@ -356,19 +313,13 @@ fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.content, "Hello there.");
     assert_eq!(message.role, Role::Assistant);
-    assert_eq!(
-        message.participant,
-        chat.state.participants.character.preset
-    );
+    assert_eq!(message.participant, chat.state.participants.character.preset);
     assert_eq!(message.provider.as_deref(), Some("KoboldCPP"));
     assert_eq!(message.model.as_deref(), Some("stub-model"));
     assert_eq!(message.completion_tokens, 13);
     assert_eq!(message.content_tokens, Some(12));
     assert!(message.content_hash.is_some());
-    assert_eq!(
-        (message.reasoning_tokens, message.reasoning_hash),
-        (0, None)
-    );
+    assert_eq!((message.reasoning_tokens, message.reasoning_hash), (0, None));
     assert!(message.reply_received_time.is_some());
     assert!(message.content_duration >= 0.0);
     assert_eq!(message.finish_reason, None);
@@ -396,17 +347,12 @@ fn a_send_emits_its_turn_events_in_order() {
     let mut expected = vec![("append", sent), ("update", sent), ("start", reply)];
     expected.extend(earlier.iter().map(|turn| ("update", turn)));
     expected.extend([("delta", reply), ("delta", reply), ("finished", reply)]);
-    let expected: Vec<(&str, &str)> = (expected.into_iter())
-        .map(|(name, id)| (name, id.as_str()))
-        .collect();
+    let expected: Vec<(&str, &str)> = (expected.into_iter()).map(|(name, id)| (name, id.as_str())).collect();
     assert_eq!(sequence(&events), expected);
     let appended = turn_of(&events, 0, "append");
     assert_eq!(appended.index, 4);
     let message = appended.message.as_ref().unwrap();
-    assert_eq!(
-        (message.content.as_str(), message.content_tokens),
-        ("Hi.", None)
-    );
+    assert_eq!((message.content.as_str(), message.content_tokens), ("Hi.", None));
     let counted = turn_of(&events, 1, "update");
     assert_eq!(counted.message.as_ref().unwrap().content_tokens, Some(3));
     let started = turn_of(&events, 2, "start");
@@ -475,19 +421,12 @@ fn an_empty_reply_is_discarded() {
     let id = koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert!(deltas(&events).is_empty());
-    assert!(
-        matches!(outcome(&events), StreamEvent::Discarded { chat_id, turn: None } if *chat_id == id)
-    );
+    assert!(matches!(outcome(&events), StreamEvent::Discarded { chat_id, turn: None } if *chat_id == id));
     let sent = tail_turn(&runtime, &id).id;
     let reply = turn_of(&events, 2, "start").id.clone();
     assert_eq!(
         sequence(&events),
-        [
-            ("append", sent.as_str()),
-            ("update", sent.as_str()),
-            ("start", reply.as_str()),
-            ("discarded", "")
-        ]
+        [("append", sent.as_str()), ("update", sent.as_str()), ("start", reply.as_str()), ("discarded", "")]
     );
     assert_eq!(chat(&runtime, &id).item_count(), 1);
     assert_idle(&runtime, &id);
@@ -505,11 +444,7 @@ fn a_temporary_chat_records_nothing() {
         system_prompt: Some(Some("Temporary.".to_owned())),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
-    set_connection(
-        &runtime,
-        &id,
-        json!({"address": "127.0.0.1", "port": port, "context_size": 8192}),
-    );
+    set_connection(&runtime, &id, json!({"address": "127.0.0.1", "port": port, "context_size": 8192}));
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
@@ -517,12 +452,7 @@ fn a_temporary_chat_records_nothing() {
     let payload = itemize(&runtime, &id, &message.id);
     assert_eq!(payload["status"], "in_memory");
     assert_eq!(payload["turn_id"], tail_turn(&runtime, &id).id.as_str());
-    assert!(
-        payload["artifact"]
-            .as_str()
-            .unwrap()
-            .contains("Hello there.")
-    );
+    assert!(payload["artifact"].as_str().unwrap().contains("Hello there."));
     assert_eq!(payload["items"].as_array().unwrap().len(), 2);
 }
 
@@ -536,25 +466,14 @@ fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
-    assert!(
-        chat(&runtime, &id)
-            .prompt_snapshots
-            .contains_key(&message.id)
-    );
+    assert!(chat(&runtime, &id).prompt_snapshots.contains_key(&message.id));
     assert_eq!(itemize(&runtime, &id, &message.id)["status"], "recorded");
     let record = read_record(name, &id, &message.id).unwrap();
     let store = Store::new(&scratch::chats_dir(name).join(&id));
-    store
-        .delete_blob(record["inputs_hash"].as_str().unwrap())
-        .unwrap();
+    store.delete_blob(record["inputs_hash"].as_str().unwrap()).unwrap();
     let payload = itemize(&runtime, &id, &message.id);
     assert_eq!(payload["status"], "in_memory");
-    assert!(
-        payload["artifact"]
-            .as_str()
-            .unwrap()
-            .contains("Hello there.")
-    );
+    assert!(payload["artifact"].as_str().unwrap().contains("Hello there."));
     runtime.close_chat(&id).unwrap();
     runtime.open_chat(&id).unwrap();
     assert_eq!(itemize(&runtime, &id, &message.id)["status"], "unavailable");
@@ -607,10 +526,7 @@ fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
 fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
     let runtime = runtime("reasoning");
     stage(&runtime);
-    stage_instruct(
-        &runtime,
-        json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}),
-    );
+    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
     let chunks = koboldcpp_stream(&["<thi", "nk>Plan", " it.</th", "ink>Answer."]);
     let delay = Duration::from_millis(150);
     let (port, _requests) = koboldcpp(move || {
@@ -619,10 +535,7 @@ fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
     });
     let id = koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
-    assert_eq!(
-        deltas(&events),
-        [("", "Plan"), ("", " it."), ("Answer.", "")]
-    );
+    assert_eq!(deltas(&events), [("", "Plan"), ("", " it."), ("Answer.", "")]);
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.content, "Answer.");
     assert_eq!(message.reasoning, "Plan it.");
@@ -631,11 +544,9 @@ fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
     assert!(message.reasoning_duration >= 0.1, "{message:?}");
     assert!(message.content_duration >= 0.1, "{message:?}");
     let reasoning = events.iter().find_map(|event| match event {
-        StreamEvent::Delta {
-            reasoning_duration,
-            reply_received_time,
-            ..
-        } => Some((*reasoning_duration, *reply_received_time)),
+        StreamEvent::Delta { reasoning_duration, reply_received_time, .. } => {
+            Some((*reasoning_duration, *reply_received_time))
+        }
         _ => None,
     });
     assert_eq!(reasoning, Some((0.0, message.reply_received_time)));
@@ -645,10 +556,7 @@ fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
 fn a_held_back_delimiter_start_is_flushed_when_the_stream_ends() {
     let runtime = runtime("reasoning-flush");
     stage(&runtime);
-    stage_instruct(
-        &runtime,
-        json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}),
-    );
+    stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
     let (port, _requests) = koboldcpp_tokens(&["Hi <th"]);
     let id = koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
@@ -665,10 +573,7 @@ fn reasoning_is_not_split_without_both_delimiters() {
     let id = koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "Hello there.");
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(
-        (message.content.as_str(), message.reasoning.as_str()),
-        ("<think>Plan.", "")
-    );
+    assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("<think>Plan.", ""));
 }
 
 // Logging.
@@ -691,8 +596,7 @@ fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
     let reports = logs::reports_since(mark, &id);
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(
-        reports[0]
-            .starts_with("ERROR ashyo::runtime::streaming Could not write the context record"),
+        reports[0].starts_with("ERROR ashyo::runtime::streaming Could not write the context record"),
         "{}",
         reports[0]
     );
@@ -711,17 +615,8 @@ fn a_refused_generation_is_logged_once_without_the_api_key() {
     let message = "No endpoints found matching your data policy.";
     assert_eq!(failure(&events), message);
     let reports = logs::reports_since(mark, message);
-    assert_eq!(
-        reports,
-        [format!(
-            "ERROR ashyo::runtime::streaming Generation in chat {id} failed: {message}"
-        )]
-    );
-    assert!(
-        logs::lines_since(mark)
-            .iter()
-            .all(|line| !line.contains(STUB_KEY))
-    );
+    assert_eq!(reports, [format!("ERROR ashyo::runtime::streaming Generation in chat {id} failed: {message}")]);
+    assert!(logs::lines_since(mark).iter().all(|line| !line.contains(STUB_KEY)));
 }
 
 // Swiping.
@@ -738,9 +633,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
     let turn = tail_turn(&runtime, &id);
     let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
     let events = run(&runtime, generation);
-    assert!(
-        matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id)
-    );
+    assert!(matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id));
     let swiped = tail_turn(&runtime, &id);
     assert_eq!(swiped.id, turn.id);
     assert_eq!(swiped.item_count(), 2);
@@ -751,10 +644,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["request_type"], "completion_swipe");
     assert_eq!(record["skipped_turn_id"], json!(turn.id));
-    let (_, prompt) = requests
-        .try_iter()
-        .find(|(path, _)| path == "/api/extra/generate/stream")
-        .unwrap();
+    let (_, prompt) = requests.try_iter().find(|(path, _)| path == "/api/extra/generate/stream").unwrap();
     assert!(!prompt.contains("First take."));
 }
 
@@ -775,15 +665,10 @@ fn a_swipe_starts_with_its_preview_and_finishes_with_the_swiped_turn() {
     let mut expected = vec![("start", swiped)];
     expected.extend(earlier.iter().map(|turn| ("update", turn)));
     expected.extend([("delta", swiped), ("delta", swiped), ("finished", swiped)]);
-    let expected: Vec<(&str, &str)> = (expected.into_iter())
-        .map(|(name, id)| (name, id.as_str()))
-        .collect();
+    let expected: Vec<(&str, &str)> = (expected.into_iter()).map(|(name, id)| (name, id.as_str())).collect();
     assert_eq!(sequence(&events), expected);
     let preview = turn_of(&events, 0, "start");
-    assert_eq!(
-        (preview.index, preview.active_message, preview.message_count),
-        (3, Some(1), 2)
-    );
+    assert_eq!((preview.index, preview.active_message, preview.message_count), (3, Some(1), 2));
     let message = preview.message.as_ref().unwrap();
     assert_eq!(message.content, "");
     assert_ne!(message.id, source.message.as_ref().unwrap().id);
@@ -876,9 +761,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
     let turn_count = chat(&runtime, &id).item_count();
     let generation = runtime.prepare_chat_continue(&id, &turn.id).unwrap();
     let events = run(&runtime, generation);
-    assert!(
-        matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id)
-    );
+    assert!(matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id));
     let message = tail_model_message(&runtime, &id);
     assert_eq!(
         message.content,
@@ -914,17 +797,10 @@ fn a_continue_trims_the_message_and_grows_its_usage_and_durations() {
     assert_eq!(message.id, message_id);
     assert_eq!(message.content, "Some. More.");
     assert!(message.content_duration >= 5.0);
-    assert_eq!(
-        message.completion_tokens,
-        "Some. More.".chars().count() as u64 + 1
-    );
-    let delta = events
-        .iter()
-        .find(|event| matches!(event, StreamEvent::Delta { .. }));
+    assert_eq!(message.completion_tokens, "Some. More.".chars().count() as u64 + 1);
+    let delta = events.iter().find(|event| matches!(event, StreamEvent::Delta { .. }));
     match delta {
-        Some(StreamEvent::Delta {
-            content_duration, ..
-        }) => assert!(*content_duration >= 5.0),
+        Some(StreamEvent::Delta { content_duration, .. }) => assert!(*content_duration >= 5.0),
         event => panic!("{event:?}"),
     }
 }
@@ -945,14 +821,8 @@ fn a_continue_starts_with_the_trimmed_turn_and_its_deltas_extend_it() {
     let events = run(&runtime, generation);
     let mut expected = vec![("start", continued)];
     expected.extend(earlier.iter().map(|turn| ("update", turn)));
-    expected.extend([
-        ("delta", continued),
-        ("delta", continued),
-        ("finished", continued),
-    ]);
-    let expected: Vec<(&str, &str)> = (expected.into_iter())
-        .map(|(name, id)| (name, id.as_str()))
-        .collect();
+    expected.extend([("delta", continued), ("delta", continued), ("finished", continued)]);
+    let expected: Vec<(&str, &str)> = (expected.into_iter()).map(|(name, id)| (name, id.as_str())).collect();
     assert_eq!(sequence(&events), expected);
     let started = turn_of(&events, 0, "start");
     assert_eq!((started.index, started.message_count), (4, 1));
@@ -969,10 +839,7 @@ fn a_continue_starts_with_the_trimmed_turn_and_its_deltas_extend_it() {
 
 fn continue_failure(runtime: &Runtime, id: &str) -> String {
     let turn = tail_turn(runtime, id);
-    runtime
-        .prepare_chat_continue(id, &turn.id)
-        .unwrap_err()
-        .to_string()
+    runtime.prepare_chat_continue(id, &turn.id).unwrap_err().to_string()
 }
 
 #[test]
@@ -981,10 +848,7 @@ fn a_continue_refuses_a_chat_completions_connection() {
     stage(&runtime);
     let id = openrouter_chat(&runtime, LLAMA, json!({}));
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        continue_failure(&runtime, &id),
-        "Continuing a message requires a text-completions connection."
-    );
+    assert_eq!(continue_failure(&runtime, &id), "Continuing a message requires a text-completions connection.");
 }
 
 #[test]
@@ -995,10 +859,7 @@ fn a_continue_refuses_a_turn_before_the_tail() {
     populate(&runtime, &id, populate_standard_transcript);
     let turn = chat(&runtime, &id).turns[1].id.clone();
     let error = runtime.prepare_chat_continue(&id, &turn).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Only the newest message can be continued."
-    );
+    assert_eq!(error.to_string(), "Only the newest message can be continued.");
 }
 
 #[test]
@@ -1008,10 +869,7 @@ fn a_continue_refuses_a_user_message() {
     let id = koboldcpp_chat(&runtime, 5001);
     populate(&runtime, &id, populate_standard_transcript);
     add_user_turn(&runtime, &id, "One more question.");
-    assert_eq!(
-        continue_failure(&runtime, &id),
-        "Only a model message can be continued."
-    );
+    assert_eq!(continue_failure(&runtime, &id), "Only a model message can be continued.");
 }
 
 #[test]
@@ -1021,18 +879,12 @@ fn a_continue_refuses_an_empty_message() {
     let id = koboldcpp_chat(&runtime, 5001);
     populate(&runtime, &id, populate_standard_transcript);
     add_model_turn(&runtime, &id, "   ");
-    assert_eq!(
-        continue_failure(&runtime, &id),
-        "There is nothing to continue."
-    );
+    assert_eq!(continue_failure(&runtime, &id), "There is nothing to continue.");
 }
 
 // Stopping, and the streaming flag.
 
-fn spawn(
-    runtime: &Arc<Runtime>,
-    generation: Generation,
-) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
+fn spawn(runtime: &Arc<Runtime>, generation: Generation) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
     let events = runtime.stream_events();
     let streaming = Arc::clone(runtime);
     let worker = thread::spawn(move || streaming.stream(generation));
@@ -1042,12 +894,7 @@ fn spawn(
 /// Holds the stream open for five seconds after `tokens`.
 fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
     koboldcpp(move || {
-        let chunks = tokens.iter().map(|token| {
-            (
-                Duration::ZERO,
-                format!("data: {}\n\n", json!({"token": token})),
-            )
-        });
+        let chunks = tokens.iter().map(|token| (Duration::ZERO, format!("data: {}\n\n", json!({"token": token}))));
         Answer::Events(chunks.collect(), Duration::from_secs(5))
     })
 }
@@ -1055,11 +902,7 @@ fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String,
 const WAIT: Duration = Duration::from_secs(5);
 
 /// Runs the reply off-thread, returning the events, the sent turn's among them, and the thread.
-fn spawn_send(
-    runtime: &Arc<Runtime>,
-    id: &str,
-    content: &str,
-) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
+fn spawn_send(runtime: &Arc<Runtime>, id: &str, content: &str) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, content).unwrap();
     let streaming = Arc::clone(runtime);
@@ -1099,20 +942,11 @@ fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
     let [sent, reply] = &turn_ids(&runtime, &id)[..] else {
         panic!("a sent turn and a reply");
     };
-    let expected = [
-        ("append", sent),
-        ("update", sent),
-        ("start", reply),
-        ("delta", reply),
-        ("stopped", reply),
-    ];
+    let expected = [("append", sent), ("update", sent), ("start", reply), ("delta", reply), ("stopped", reply)];
     let expected: Vec<(&str, &str)> = expected.map(|(name, id)| (name, id.as_str())).to_vec();
     assert_eq!(sequence(&received), expected);
     assert!(matches!(&received[4], StreamEvent::Stopped { chat_id, .. } if *chat_id == id));
-    assert_eq!(
-        turn_of(&received, 4, "stopped"),
-        &runtime.turn_view(&id, reply).unwrap()
-    );
+    assert_eq!(turn_of(&received, 4, "stopped"), &runtime.turn_view(&id, reply).unwrap());
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.content, "Partial reply.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
@@ -1141,11 +975,7 @@ fn switching_the_leaf_stops_the_generation_and_keeps_its_reply_on_its_branch() {
     assert_eq!(reply.index, 2, "at its place on its own branch");
     let chat = chat(&runtime, &id);
     assert_eq!(chat.find_turn(&reply.id).unwrap().parent, Some(sent));
-    assert_eq!(
-        chat.leaf(),
-        Some(earlier.as_str()),
-        "the leaf where it was switched"
-    );
+    assert_eq!(chat.leaf(), Some(earlier.as_str()), "the leaf where it was switched");
     assert_eq!(chat.item_count(), 1);
     assert_idle(&runtime, &id);
 }
@@ -1170,12 +1000,7 @@ fn stopping_before_any_text_discards_the_reply() {
     };
     assert_eq!(
         sequence(&events),
-        [
-            ("append", sent.as_str()),
-            ("update", sent.as_str()),
-            ("start", reply.as_str()),
-            ("discarded", "")
-        ]
+        [("append", sent.as_str()), ("update", sent.as_str()), ("start", reply.as_str()), ("discarded", "")]
     );
     assert_eq!(chat(&runtime, &id).item_count(), 1);
 }
@@ -1201,10 +1026,7 @@ fn a_streaming_chat_refuses_another_generation_and_closing() {
         assert_eq!(error.to_string(), "Streaming in progress.");
     }
     let error = runtime.close_chat(&id).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Cannot close chat while streaming is in progress."
-    );
+    assert_eq!(error.to_string(), "Cannot close chat while streaming is in progress.");
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
     runtime.close_chat(&id).unwrap();
@@ -1225,10 +1047,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
     runtime.delete_chat(&id).unwrap();
     worker.join().unwrap();
     assert!(asked_to_abort(&requests));
-    assert!(matches!(
-        runtime.with_chat(&id, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     let events: Vec<StreamEvent> = events.try_iter().collect();
     match &events[..] {
         [StreamEvent::Failed { error, .. }] => assert_eq!(error.to_string(), "Chat not loaded."),
@@ -1245,11 +1064,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     let id = runtime.create_temporary_chat(None);
     let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));
     runtime.update_chat_settings(&id, &patch).unwrap();
-    set_connection(
-        &runtime,
-        &id,
-        json!({"address": "127.0.0.1", "port": port, "context_size": 8192}),
-    );
+    set_connection(&runtime, &id, json!({"address": "127.0.0.1", "port": port, "context_size": 8192}));
     let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
     let (events, worker) = spawn(&runtime, generation);
     until_delta(&events);
@@ -1284,16 +1099,10 @@ fn a_send_fills_a_missing_context_size() {
     let runtime = runtime(name);
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&["OK."]);
-    let id = open_chat(
-        &runtime,
-        koboldcpp::KEY,
-        json!({"address": "127.0.0.1", "port": port}),
-    );
+    let id = open_chat(&runtime, koboldcpp::KEY, json!({"address": "127.0.0.1", "port": port}));
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    let size = chat(&runtime, &id)
-        .setting(&runtime.config(), Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
     let message = tail_model_message(&runtime, &id);
     let record = read_record(name, &id, &message.id).unwrap();
@@ -1310,16 +1119,10 @@ fn a_send_without_a_window_fails() {
         "/api/extra/true_max_context_length" => Answer::Body(200, "not json at all".to_owned()),
         _ => Answer::Body(404, String::new()),
     });
-    let id = open_chat(
-        &runtime,
-        koboldcpp::KEY,
-        json!({"address": "127.0.0.1", "port": port}),
-    );
+    let id = open_chat(&runtime, koboldcpp::KEY, json!({"address": "127.0.0.1", "port": port}));
     let events = send(&runtime, &id, "Hello there.");
     assert!(failure(&events).contains("context window"));
-    let size = chat(&runtime, &id)
-        .setting(&runtime.config(), Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, Value::Null);
     assert_idle(&runtime, &id);
 }
@@ -1334,13 +1137,9 @@ fn an_openrouter_refusal_fails_with_its_message() {
     let (port, _requests, _calls) = openrouter(move |_| Answer::Body(404, error.clone()));
     let id = openrouter_chat(&runtime, "test/model-1", json!({}));
     let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(
-        failure(&events),
-        "No endpoints found matching your data policy."
-    );
+    assert_eq!(failure(&events), "No endpoints found matching your data policy.");
     assert_idle(&runtime, &id);
-    let (port, _requests, _calls) =
-        openrouter(|_| Answer::Body(502, "upstream exploded".to_owned()));
+    let (port, _requests, _calls) = openrouter(|_| Answer::Body(502, "upstream exploded".to_owned()));
     let events = send_openrouter(&runtime, &id, port);
     assert_eq!(failure(&events), "upstream exploded");
 }
@@ -1371,10 +1170,7 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
     let payload = itemize(&runtime, &id, &message.id);
     assert_eq!(payload["status"], "recorded");
-    assert_eq!(
-        payload["overflow_retry"],
-        "Maximum context length exceeded."
-    );
+    assert_eq!(payload["overflow_retry"], "Maximum context length exceeded.");
     assert_idle(&runtime, &id);
 }
 
@@ -1413,12 +1209,7 @@ fn openrouter_usage_is_stored_with_the_record() {
     stage(&runtime);
     let (port, _requests, _calls) = openrouter(|_| {
         let usage = json!({"prompt_tokens": 112});
-        events(openrouter_served(
-            "OK.",
-            Some(usage),
-            Some("DeepInfra"),
-            Some("test/model-1b"),
-        ))
+        events(openrouter_served("OK.", Some(usage), Some("DeepInfra"), Some("test/model-1b")))
     });
     let id = openrouter_chat(&runtime, "test/model-1", json!({}));
     send_openrouter(&runtime, &id, port);
@@ -1437,10 +1228,7 @@ fn openrouter_usage_is_stored_with_the_record() {
     let message = tail_model_message(&runtime, &id);
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], Value::Null);
-    assert_eq!(
-        itemize(&runtime, &id, &message.id)["backend_count"],
-        Value::Null
-    );
+    assert_eq!(itemize(&runtime, &id, &message.id)["backend_count"], Value::Null);
 }
 
 #[test]
@@ -1457,10 +1245,7 @@ fn openrouter_reasoning_is_not_counted_twice() {
     let id = openrouter_chat(&runtime, "test/model-1", json!({}));
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(
-        (message.completion_tokens, message.reasoning_tokens),
-        (112, 30)
-    );
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (112, 30));
 }
 
 #[test]
@@ -1468,21 +1253,10 @@ fn a_send_learns_the_names_of_the_providers_it_routes_to() {
     let runtime = runtime("provider-names");
     stage(&runtime);
     let (port, requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
-    let id = openrouter_chat(
-        &runtime,
-        "test/model-1",
-        json!({"model_providers": ["alpha"]}),
-    );
+    let id = openrouter_chat(&runtime, "test/model-1", json!({"model_providers": ["alpha"]}));
     send_openrouter(&runtime, &id, port);
     send_openrouter(&runtime, &id, port);
-    assert_eq!(
-        paths(&requests),
-        [
-            "/api/v1/providers",
-            "/api/v1/chat/completions",
-            "/api/v1/chat/completions"
-        ]
-    );
+    assert_eq!(paths(&requests), ["/api/v1/providers", "/api/v1/chat/completions", "/api/v1/chat/completions"]);
     let id = openrouter_chat(&runtime, "test/model-1", json!({}));
     let (port, requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
     send_openrouter(&runtime, &id, port);
@@ -1492,15 +1266,8 @@ fn a_send_learns_the_names_of_the_providers_it_routes_to() {
 /// The item estimate sum and selected count of the next reply's prompt under `config`.
 fn prompt_items(runtime: &Runtime, id: &str, config: &Config) -> (i64, i64) {
     let adapter = Connection::new(runtime, &chat(runtime, id), config).unwrap();
-    let snapshot = adapter
-        .freeze_prompt_snapshot(RequestType::Completion, None, false)
-        .unwrap();
-    let items = snapshot
-        .plan
-        .selected_items()
-        .iter()
-        .map(|item| item.estimate.value.unwrap())
-        .sum();
+    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
+    let items = snapshot.plan.selected_items().iter().map(|item| item.estimate.value.unwrap()).sum();
     (items, snapshot.plan.selected.len() as i64)
 }
 
@@ -1518,18 +1285,11 @@ fn generate_with_overhead(
     let prompt_tokens = items + fixed + envelope * messages;
     let (port, _requests, _calls) = openrouter(move |_| {
         let usage = json!({"prompt_tokens": prompt_tokens});
-        events(openrouter_served(
-            "A reply.",
-            Some(usage),
-            Some(provider),
-            model,
-        ))
+        events(openrouter_served("A reply.", Some(usage), Some(provider), model))
     });
     let config = loopback_openrouter_config(runtime, port);
     let generation = runtime.prepare_chat_send(id, "").unwrap();
-    Connection::new(runtime, &chat(runtime, id), &config)
-        .unwrap()
-        .stream(generation);
+    Connection::new(runtime, &chat(runtime, id), &config).unwrap().stream(generation);
 }
 
 #[test]
@@ -1542,9 +1302,7 @@ fn two_generations_calibrate_the_envelope() {
     add_user_turn(&runtime, &id, "And then?");
     let config = loopback_openrouter_config(&runtime, 1);
     let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
-    let snapshot = adapter
-        .freeze_prompt_snapshot(RequestType::Completion, None, false)
-        .unwrap();
+    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
     let messages = snapshot.plan.selected.len() as i64;
     assert_eq!(messages, 6);
     let overhead: Vec<(Option<i64>, Method)> = adapter
@@ -1553,21 +1311,10 @@ fn two_generations_calibrate_the_envelope() {
         .iter()
         .map(|(_, estimate)| (estimate.value, estimate.method))
         .collect();
-    assert_eq!(
-        overhead,
-        [
-            (Some(5 * messages), Method::Calibrated),
-            (Some(10), Method::Calibrated)
-        ]
-    );
+    assert_eq!(overhead, [(Some(5 * messages), Method::Calibrated), (Some(10), Method::Calibrated)]);
     let second = chat(&runtime, &id).turns[3].alternates[0].id().to_owned();
     let tree = itemize(&runtime, &id, &second)["tree"].clone();
-    let fixed = tree["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["name"] == "request_overhead")
-        .unwrap();
+    let fixed = tree["children"].as_array().unwrap().iter().find(|node| node["name"] == "request_overhead").unwrap();
     assert_eq!(fixed["total"], 10);
     assert_eq!(fixed["method"], "calibrated");
     assert_eq!(fixed["label"], "Request overhead");
@@ -1578,34 +1325,17 @@ fn a_rerouted_or_unreported_generation_calibrates_nothing() {
     let runtime = runtime("calibration-skips");
     stage(&runtime);
     let id = openrouter_chat(&runtime, LLAMA, json!({}));
-    generate_with_overhead(
-        &runtime,
-        &id,
-        (10, 5),
-        "Alpha",
-        Some("other/fallback-model"),
-    );
-    generate_with_overhead(
-        &runtime,
-        &id,
-        (20, 5),
-        "Alpha",
-        Some("other/fallback-model"),
-    );
+    generate_with_overhead(&runtime, &id, (10, 5), "Alpha", Some("other/fallback-model"));
+    generate_with_overhead(&runtime, &id, (20, 5), "Alpha", Some("other/fallback-model"));
     let config = loopback_openrouter_config(&runtime, 1);
     let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
-    let snapshot = adapter
-        .freeze_prompt_snapshot(RequestType::Completion, None, false)
-        .unwrap();
+    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
     assert!(adapter.estimate_overhead(&snapshot).is_none());
-    let (port, _requests, _calls) =
-        openrouter(|_| events(openrouter_stream("No usage.", None, Some("Alpha"))));
+    let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("No usage.", None, Some("Alpha"))));
     send_openrouter(&runtime, &id, port);
     send_openrouter(&runtime, &id, port);
     let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
-    let snapshot = adapter
-        .freeze_prompt_snapshot(RequestType::Completion, None, false)
-        .unwrap();
+    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
     assert!(adapter.estimate_overhead(&snapshot).is_none());
 }
 
@@ -1657,10 +1387,7 @@ fn a_generation_sends_the_key_of_its_effective_account() {
     ];
     for id in &chats {
         let events = send_openrouter(&runtime, id, port);
-        assert!(
-            matches!(events.last(), Some(StreamEvent::Finished { .. })),
-            "{events:?}"
-        );
+        assert!(matches!(events.last(), Some(StreamEvent::Finished { .. })), "{events:?}");
     }
     let key = |key: &str| Some(key.to_owned());
     assert_eq!(
@@ -1680,18 +1407,10 @@ fn a_generation_without_its_accounts_key_asks_the_backend_nothing() {
     let refusal = |runtime: &Runtime| failure(&send_openrouter(runtime, &id, port));
     assert_eq!(refusal(&runtime), "API key is required.", "no account");
     set_connection(&runtime, &id, json!({"account": "Gone"}));
-    assert_eq!(
-        refusal(&runtime),
-        "OpenRouter has no account named \"Gone\".",
-        "an account the provider lacks"
-    );
+    assert_eq!(refusal(&runtime), "OpenRouter has no account named \"Gone\".", "an account the provider lacks");
     runtime.add_account(openrouter::KEY, "Empty").unwrap();
     set_connection(&runtime, &id, json!({"account": "Empty"}));
-    assert_eq!(
-        refusal(&runtime),
-        "API key is required.",
-        "an account holding none"
-    );
+    assert_eq!(refusal(&runtime), "API key is required.", "an account holding none");
     assert!(requests.try_iter().next().is_none());
 }
 
@@ -1717,20 +1436,13 @@ fn codex_stream(content: &str) -> String {
         }),
     ]
     .iter()
-    .map(|event| {
-        format!(
-            "event: {}\ndata: {event}\n\n",
-            event["type"].as_str().unwrap()
-        )
-    })
+    .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
     .collect()
 }
 
 /// Codex's backend on loopback, answering the `n`th generation request, counted from 1, as
 /// `generate` does; each request is handed over whole.
-fn codex_backend(
-    generate: impl Fn(usize) -> Answer + Send + Sync + 'static,
-) -> (u16, Receiver<http::Request>) {
+fn codex_backend(generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> (u16, Receiver<http::Request>) {
     let calls = AtomicUsize::new(0);
     serve_whole(move |path, _| match path {
         "/backend-api/codex/responses" => generate(calls.fetch_add(1, Ordering::SeqCst) + 1),
@@ -1761,9 +1473,7 @@ fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<Str
     let config = codex_support::loopback_codex_config(runtime, backend, issuer);
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Connection::new(runtime, &chat(runtime, id), &config)
-        .unwrap()
-        .stream(generation);
+    Connection::new(runtime, &chat(runtime, id), &config).unwrap().stream(generation);
     events.try_iter().collect()
 }
 
@@ -1776,9 +1486,7 @@ fn a_codex_generation_streams_its_responses_events_and_learns_from_the_usage() {
     let id = codex_chat(&runtime);
     let margin = |runtime: &Runtime| {
         let connection = runtime.connection(&id).unwrap();
-        let snapshot = connection
-            .freeze_prompt_snapshot(RequestType::Completion, None, false)
-            .unwrap();
+        let snapshot = connection.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
         snapshot.budget.unwrap().margin
     };
     assert_eq!(margin(&runtime), 500);
@@ -1789,19 +1497,12 @@ fn a_codex_generation_streams_its_responses_events_and_learns_from_the_usage() {
     assert_eq!(message.content, "Hi there.");
     assert_eq!(message.reasoning, "Thinking.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
-    assert_eq!(
-        (message.completion_tokens, message.reasoning_tokens),
-        (15, 25)
-    );
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (15, 25));
     assert_eq!(message.model.as_deref(), Some("gpt-5.3-codex"));
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], 120);
     assert_eq!(record["served_provider"], "openai");
-    assert_ne!(
-        margin(&runtime),
-        500,
-        "the parity is learned from the reported count"
-    );
+    assert_ne!(margin(&runtime), 500, "the parity is learned from the reported count");
     let request = requests.try_iter().next().unwrap();
     assert_eq!(request.bearer().as_deref(), Some("access-1"));
     let head = request.head.to_lowercase();
@@ -1821,10 +1522,7 @@ fn a_codex_generation_ends_at_its_completed_event_though_the_connection_stays_op
     let started = std::time::Instant::now();
     let events = send_codex(&runtime, &id, backend, closed_port());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "finished at the event, not at the connection's close"
-    );
+    assert!(started.elapsed() < Duration::from_secs(10), "finished at the event, not at the connection's close");
     assert_eq!(tail_model_message(&runtime, &id).content, "Held.");
     assert_idle(&runtime, &id);
 }
@@ -1836,10 +1534,7 @@ fn a_codex_401_refreshes_the_login_and_resends_once_before_an_overflow_replans()
     let (issuer, refreshes) = codex_issuer();
     let (backend, requests) = codex_backend(|call| match call {
         1 => rejection("Unauthorized.", 401),
-        2 => rejection(
-            "Your input exceeds the context window: context_length_exceeded.",
-            400,
-        ),
+        2 => rejection("Your input exceeds the context window: context_length_exceeded.", 400),
         _ => Answer::Body(200, codex_stream("Recovered.")),
     });
     let id = codex_chat(&runtime);
@@ -1877,13 +1572,8 @@ fn a_codex_generation_without_a_login_asks_the_backend_nothing() {
     let config = codex_support::loopback_codex_config(&runtime, backend, closed_port());
     let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
     let events = runtime.stream_events();
-    Connection::new(&runtime, &chat(&runtime, &id), &config)
-        .unwrap()
-        .stream(generation);
+    Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap().stream(generation);
     let events: Vec<StreamEvent> = events.try_iter().collect();
-    assert_eq!(
-        failure(&events),
-        "OpenAI Codex is not logged in; log in from the connection settings' Login row."
-    );
+    assert_eq!(failure(&events), "OpenAI Codex is not logged in; log in from the connection settings' Login row.");
     assert_eq!(requests.try_iter().count(), 0);
 }

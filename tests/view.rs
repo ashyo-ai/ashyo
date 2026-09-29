@@ -1,6 +1,4 @@
-use ashyo::chat::{
-    Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string,
-};
+use ashyo::chat::{Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::provider::{Model, ModelProvider};
@@ -9,8 +7,7 @@ use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, appearance_fields,
-    library_kinds,
+    ChatQuery, ChatSort, LibraryItem, MessageDeletion, TransportView, TurnView, appearance_fields, library_kinds,
 };
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -71,12 +68,7 @@ fn field<'a>(payload: &'a Value, array: &str, key: &str) -> &'a Value {
 }
 
 fn field_keys(payload: &Value, array: &str) -> Vec<String> {
-    payload[array]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|field| field["key"].as_str().unwrap().to_owned())
-        .collect()
+    payload[array].as_array().unwrap().iter().map(|field| field["key"].as_str().unwrap().to_owned()).collect()
 }
 
 fn group_keys(payload: &Value, array: &str) -> Vec<String> {
@@ -91,34 +83,18 @@ fn group_keys(payload: &Value, array: &str) -> Vec<String> {
 
 /// Besides those of its value.
 fn structure_keys(field: &Value, value_keys: &[&str]) -> Vec<String> {
-    let mut keys: Vec<String> = field
-        .as_object()
-        .unwrap()
-        .keys()
-        .filter(|key| !value_keys.contains(&key.as_str()))
-        .cloned()
-        .collect();
+    let mut keys: Vec<String> =
+        field.as_object().unwrap().keys().filter(|key| !value_keys.contains(&key.as_str())).cloned().collect();
     keys.sort();
     keys
 }
 
-const CHAT_VALUE_KEYS: &[&str] = &[
-    "value",
-    "inherited_value",
-    "override_value",
-    "overridden",
-    "secret_present",
-    "inherited_secret_present",
-];
+const CHAT_VALUE_KEYS: &[&str] =
+    &["value", "inherited_value", "override_value", "overridden", "secret_present", "inherited_secret_present"];
 
 const LIBRARY_VALUE_KEYS: &[&str] = &["value", "secret_present", "display"];
 
-fn library_item(
-    runtime: &Runtime,
-    kind: Kind,
-    name: Option<&str>,
-    provider: Option<Option<ProviderKey>>,
-) -> Value {
+fn library_item(runtime: &Runtime, kind: Kind, name: Option<&str>, provider: Option<Option<ProviderKey>>) -> Value {
     to_json(&runtime.library_item(kind, name, provider, None).unwrap())
 }
 
@@ -129,12 +105,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
     let (_, runtime) = runtime("connection-agreement");
     let id = chat(&runtime, "Router");
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
-    let item = library_item(
-        &runtime,
-        Kind::Connection,
-        None,
-        Some(Some(openrouter::KEY)),
-    );
+    let item = library_item(&runtime, Kind::Connection, None, Some(Some(openrouter::KEY)));
     let keys = field_keys(&settings, "connection_fields");
     assert_eq!(keys, field_keys(&item, "connection_fields"));
     for key in &keys {
@@ -145,10 +116,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
         );
     }
     assert_eq!(group_keys(&settings, "connection_groups"), keys);
-    assert_eq!(
-        group_keys(&item, "connection_groups"),
-        field_keys(&item, "connection_fields")
-    );
+    assert_eq!(group_keys(&item, "connection_groups"), field_keys(&item, "connection_fields"));
 }
 
 #[test]
@@ -156,21 +124,10 @@ fn model_quantizations_offer_the_vocabulary() {
     let (_, runtime) = runtime("quantizations");
     let id = chat(&runtime, "Router");
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
-    let item = library_item(
-        &runtime,
-        Kind::Connection,
-        None,
-        Some(Some(openrouter::KEY)),
-    );
-    let options = field(&item, "connection_fields", "model_quantizations")["options"]
-        .as_array()
-        .unwrap();
+    let item = library_item(&runtime, Kind::Connection, None, Some(Some(openrouter::KEY)));
+    let options = field(&item, "connection_fields", "model_quantizations")["options"].as_array().unwrap();
     assert!(!options.is_empty());
-    assert!(
-        options
-            .iter()
-            .all(|option| option["value"] == option["name"])
-    );
+    assert!(options.iter().all(|option| option["value"] == option["name"]));
     assert_eq!(
         &field(&settings, "connection_fields", "model_quantizations")["options"],
         &Value::Array(options.clone())
@@ -210,10 +167,7 @@ fn chat_sampler_fields_are_grouped_and_related() {
     let (_, runtime) = runtime("sampler-structure");
     let id = chat(&runtime, "Local");
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
-    assert_eq!(
-        group_keys(&settings, "sampler_groups"),
-        field_keys(&settings, "sampler_fields")
-    );
+    assert_eq!(group_keys(&settings, "sampler_groups"), field_keys(&settings, "sampler_fields"));
     let max_tokens = field(&settings, "sampler_fields", "max_tokens");
     assert_eq!(max_tokens["integer"], true);
     assert_eq!(max_tokens["min"], 1);
@@ -226,10 +180,7 @@ fn chat_sampler_fields_are_grouped_and_related() {
 fn library_sampler_fields_display_their_values() {
     let (_, runtime) = runtime("sampler-library");
     let item = library_item(&runtime, Kind::TextCompletions, None, None);
-    assert_eq!(
-        group_keys(&item, "sampler_groups"),
-        field_keys(&item, "sampler_fields")
-    );
+    assert_eq!(group_keys(&item, "sampler_groups"), field_keys(&item, "sampler_fields"));
     let temperature = field(&item, "sampler_fields", "temperature");
     assert_eq!(temperature["value"], json!(1.0));
     assert_eq!(temperature["display"], "1.0");
@@ -241,10 +192,7 @@ fn a_library_enum_displays_its_option_label() {
     let item = library_item(&runtime, Kind::InstructTemplate, Some("Plain"), None);
     let include_names = field(&item, "fields", "include_names");
     let options = include_names["options"].as_array().unwrap();
-    let chosen = options
-        .iter()
-        .find(|option| option["value"] == include_names["value"])
-        .unwrap();
+    let chosen = options.iter().find(|option| option["value"] == include_names["value"]).unwrap();
     assert!(!options.is_empty());
     assert_eq!(include_names["display"], chosen["label"]);
     assert_eq!(include_names["display"], "Always");
@@ -264,27 +212,12 @@ fn a_context_template_shows_its_rows() {
     let shipped = library_item(&runtime, Kind::ContextTemplate, None, None);
     let rows = field(&shipped, "fields", "rows");
     assert_eq!(rows["display"], "6 of 6 enabled");
-    let locked: Vec<&Value> = (rows["value"].as_array().unwrap().iter())
-        .map(|row| &row["locked"])
-        .collect();
+    let locked: Vec<&Value> = (rows["value"].as_array().unwrap().iter()).map(|row| &row["locked"]).collect();
     assert_eq!(locked, [false, true, false, false, false, true]);
-    let controls: Vec<&Value> = (item["fields"].as_array().unwrap().iter())
-        .map(|field| &field["control"])
-        .collect();
+    let controls: Vec<&Value> = (item["fields"].as_array().unwrap().iter()).map(|field| &field["control"]).collect();
     assert_eq!(
         controls,
-        [
-            "context-rows",
-            "boolean",
-            "enum",
-            "text",
-            "text",
-            "boolean",
-            "boolean",
-            "boolean",
-            "boolean",
-            "boolean"
-        ]
+        ["context-rows", "boolean", "enum", "text", "text", "boolean", "boolean", "boolean", "boolean", "boolean"]
     );
 }
 
@@ -329,9 +262,7 @@ fn the_library_kinds_name_their_items() {
 fn the_appearance_fields_encode_as_pinned() {
     let boolean = |key: &str, label: &str, description: &str| json!({"key": key, "label": label, "description": description, "control": "boolean"});
     let options = |options: &[(&str, &str)]| {
-        (options.iter())
-            .map(|(value, label)| json!({"value": value, "label": label}))
-            .collect::<Vec<_>>()
+        (options.iter()).map(|(value, label)| json!({"value": value, "label": label})).collect::<Vec<_>>()
     };
     assert_eq!(
         to_json(&appearance_fields()),
@@ -387,13 +318,8 @@ fn every_appearance_field_is_a_ui_preference_with_its_values_as_options() {
             options => options.iter().map(|option| json!(option.value)).collect(),
         };
         for value in values {
-            config
-                .update_ui(&map(json!({field.key: value.clone()})))
-                .unwrap();
-            assert_eq!(
-                config.to_value()["ui"].get(field.key).unwrap_or(&value),
-                &value
-            );
+            config.update_ui(&map(json!({field.key: value.clone()}))).unwrap();
+            assert_eq!(config.to_value()["ui"].get(field.key).unwrap_or(&value), &value);
         }
     }
 }
@@ -401,9 +327,7 @@ fn every_appearance_field_is_a_ui_preference_with_its_values_as_options() {
 #[test]
 fn an_unknown_library_item_is_refused() {
     let (_, runtime) = runtime("unknown-item");
-    let error = runtime
-        .library_item(Kind::Persona, Some("Nobody"), None, None)
-        .unwrap_err();
+    let error = runtime.library_item(Kind::Persona, Some("Nobody"), None, None).unwrap_err();
     assert_eq!(error.to_string(), "No persona is named \"Nobody\".");
 }
 
@@ -412,9 +336,7 @@ fn an_unknown_library_item_is_refused() {
 #[test]
 fn a_system_prompt_item_encodes_as_pinned() {
     let (_, runtime) = runtime("system-prompt-item");
-    let item = runtime
-        .library_item(Kind::SystemPrompt, Some("Neutral"), None, None)
-        .unwrap();
+    let item = runtime.library_item(Kind::SystemPrompt, Some("Neutral"), None, None).unwrap();
     assert!(matches!(item, LibraryItem::Fields(_)));
     assert_eq!(
         to_json(&item),
@@ -478,9 +400,7 @@ fn chat_connection_fields_encode_as_pinned() {
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let credential = json!({"type": "api_key", "api_key": "work-key"});
-    runtime
-        .set_credential(openrouter::KEY, "Work", credential)
-        .unwrap();
+    runtime.set_credential(openrouter::KEY, "Work", credential).unwrap();
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
     assert_eq!(
         group_keys(&settings, "connection_groups"),
@@ -500,10 +420,7 @@ fn chat_connection_fields_encode_as_pinned() {
                 "value": "Work", "inherited_value": "Personal", "override_value": "Work",
                 "overridden": true, "secret_present": false, "inherited_secret_present": false})
     );
-    assert_eq!(
-        settings["connection_credential"],
-        json!({"key": {"account": "Work", "present": true}})
-    );
+    assert_eq!(settings["connection_credential"], json!({"key": {"account": "Work", "present": true}}));
     assert_eq!(
         field(&settings, "connection_fields", "model"),
         &json!({"key": "model", "label": "Model", "control": "model-picker", "nullable": false,
@@ -598,10 +515,7 @@ fn chat_settings_list_the_choices() {
              "protocol": "chat_completions", "protocol_label": "Chat Completions"}
         ])
     );
-    assert_eq!(
-        pick("connection_protocols"),
-        json!([{"value": "chat_completions", "name": "Chat Completions"}])
-    );
+    assert_eq!(pick("connection_protocols"), json!([{"value": "chat_completions", "name": "Chat Completions"}]));
     assert_eq!(
         pick("system_prompts"),
         json!([{"name": "Default", "prompt": ""}, {"name": "Neutral", "prompt": "Be brief."}])
@@ -624,11 +538,7 @@ fn chat_settings_list_the_choices() {
         &json!({"key": "chat_start", "label": "Chat start", "control": "text", "text_only": true})
     );
     assert_eq!(
-        field(
-            &settings,
-            "context_template_fields",
-            "prompt_post_processing"
-        )["options"][1],
+        field(&settings, "context_template_fields", "prompt_post_processing")["options"][1],
         json!({"value": "merge_consecutive", "label": "Merge consecutive"})
     );
     assert_eq!(field_keys(&settings, "instruct_template_fields").len(), 19);
@@ -641,10 +551,7 @@ fn a_text_completions_chat_serializes_its_prompt_and_continues() {
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.prompt_serialized);
     assert!(settings.can_continue);
-    assert_eq!(
-        settings.connection_protocol,
-        Some(Protocol::TextCompletions)
-    );
+    assert_eq!(settings.connection_protocol, Some(Protocol::TextCompletions));
     assert!(runtime.chat_view(&id).unwrap().can_continue);
 }
 
@@ -720,10 +627,7 @@ fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
             character: "Assistant".to_owned(),
             characters: Vec::new(),
         },
-        state: State {
-            leaf,
-            ..participants_state("User", "Assistant")
-        },
+        state: State { leaf, ..participants_state("User", "Assistant") },
         turns,
     }
 }
@@ -733,13 +637,7 @@ fn a_chat_encodes_as_pinned() {
     let (paths, runtime) = runtime("chat-view");
     let turns = vec![
         turn("t1", vec![human("m1", "Hello.")]),
-        turn(
-            "t2",
-            vec![
-                Message::Model(model("m2", "Hi.")),
-                Message::Model(model("m3", "Hey.")),
-            ],
-        ),
+        turn("t2", vec![Message::Model(model("m2", "Hi.")), Message::Model(model("m3", "Hey."))]),
     ];
     write(&paths, &bundle("c1", turns));
     let runtime = {
@@ -782,10 +680,7 @@ fn a_chat_encodes_as_pinned() {
     );
     let turn = runtime.turn_view("c1", "t1").unwrap();
     assert_eq!(turn.index, 0);
-    assert!(matches!(
-        runtime.turn_view("c1", "nope"),
-        Err(Error::Chat(ashyo::chat::Error::TurnNotFound))
-    ));
+    assert!(matches!(runtime.turn_view("c1", "nope"), Err(Error::Chat(ashyo::chat::Error::TurnNotFound))));
 }
 
 #[test]
@@ -796,13 +691,7 @@ fn the_tree_encodes_every_turn_on_every_branch_and_the_leaf_as_pinned() {
     empty.active_message = None;
     let turns = vec![
         turn("t1", vec![human("m1", "Hello,\n\n  there.")]),
-        turn(
-            "t2",
-            vec![
-                Message::Model(model("m2", "Hi.")),
-                Message::Model(model("m3", "Hey.")),
-            ],
-        ),
+        turn("t2", vec![Message::Model(model("m2", "Hi.")), Message::Model(model("m3", "Hey."))]),
         turn("t3", vec![human("m4", "Tell me a story.")]),
     ];
     write(&paths, &bundle("c1", turns));
@@ -851,10 +740,7 @@ fn the_tree_encodes_every_turn_on_every_branch_and_the_leaf_as_pinned() {
             "leaf": "x1"
         })
     );
-    assert!(matches!(
-        runtime.tree_view("nope"),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.tree_view("nope"), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -864,10 +750,7 @@ fn the_temporary_chat_is_marked() {
     let view = runtime.chat_view(&id).unwrap();
     assert!(view.temporary);
     assert!(view.turns.is_empty());
-    assert!(matches!(
-        runtime.chat_view("nope"),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.chat_view("nope"), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -877,43 +760,28 @@ fn the_frontend_view_hides_stale_counts() {
     message.completion_tokens = 7;
     message.reasoning = "Thinking.".to_owned();
     message.reasoning_tokens = 3;
-    let turns = vec![
-        turn("t1", vec![human("m1", "Hello.")]),
-        turn("t2", vec![Message::Model(message)]),
-    ];
+    let turns = vec![turn("t1", vec![human("m1", "Hello.")]), turn("t2", vec![Message::Model(message)])];
     write(&paths, &bundle("c1", turns));
     drop(runtime);
     let runtime = Runtime::prepare(paths).unwrap();
     runtime.open_chat("c1").unwrap();
     let tokens = || {
-        let model = runtime
-            .turn_view("c1", "t2")
-            .unwrap()
-            .message
-            .unwrap()
-            .model
-            .unwrap();
+        let model = runtime.turn_view("c1", "t2").unwrap().message.unwrap().model.unwrap();
         (model.completion_tokens, model.reasoning_tokens)
     };
     assert_eq!(tokens(), (Some(7), Some(3)));
     let stamp = |chat: &mut ashyo::chat::Chat| {
-        let Message::Model(message) = &mut chat.turns[1].alternates[0] else {
-            unreachable!()
-        };
+        let Message::Model(message) = &mut chat.turns[1].alternates[0] else { unreachable!() };
         message.content_hash = Some(hash_context_content("A reply."));
         message.reasoning_hash = Some(hash_context_content("Thinking."));
     };
     runtime.with_chat("c1", stamp).unwrap();
     assert_eq!(tokens(), (Some(7), Some(3)));
-    runtime
-        .edit_message("c1", "m2", "An edited reply.")
-        .unwrap();
+    runtime.edit_message("c1", "m2", "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
     let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
         chat.change_message("m2", |message| {
-            let Message::Model(message) = message else {
-                unreachable!()
-            };
+            let Message::Model(message) = message else { unreachable!() };
             message.edit_reasoning("Edited thinking.".to_owned());
         })
     };
@@ -931,10 +799,7 @@ fn the_frontend_view_hides_stale_counts() {
 #[test]
 fn a_human_message_hides_its_edited_content_count() {
     let (paths, runtime) = runtime("stale-human");
-    write(
-        &paths,
-        &bundle("c1", vec![turn("t1", vec![human("m1", "Hello.")])]),
-    );
+    write(&paths, &bundle("c1", vec![turn("t1", vec![human("m1", "Hello.")])]));
     drop(runtime);
     let runtime = Runtime::prepare(paths).unwrap();
     runtime.open_chat("c1").unwrap();
@@ -951,21 +816,11 @@ fn a_human_message_hides_its_edited_content_count() {
 
 fn listed(runtime: &Runtime, query: &ChatQuery) -> Vec<String> {
     let list = runtime.list_chats(query);
-    list.items
-        .unwrap_or_default()
-        .iter()
-        .map(|entry| entry.meta.id.clone())
-        .collect()
+    list.items.unwrap_or_default().iter().map(|entry| entry.meta.id.clone()).collect()
 }
 
 fn query(sort_by: ChatSort, ascending: bool, text: &str) -> ChatQuery {
-    ChatQuery {
-        page: 1,
-        page_size: 20,
-        sort_by,
-        ascending,
-        query: text.to_owned(),
-    }
+    ChatQuery { page: 1, page_size: 20, sort_by, ascending, query: text.to_owned() }
 }
 
 #[test]
@@ -989,31 +844,12 @@ fn the_chat_list_filters_sorts_and_pages() {
         write(&paths, bundle);
     }
     let runtime = Runtime::prepare(paths).unwrap();
-    assert_eq!(
-        listed(&runtime, &query(ChatSort::TimeModified, false, "")),
-        ["a", "c", "b"]
-    );
-    assert_eq!(
-        listed(&runtime, &query(ChatSort::TurnCount, true, "")),
-        ["b", "c", "a"]
-    );
-    assert_eq!(
-        listed(&runtime, &query(ChatSort::DisplayName, true, "")),
-        ["c", "a", "b"]
-    );
-    assert_eq!(
-        listed(&runtime, &query(ChatSort::TurnCount, false, "  tEA ")),
-        ["a", "c"]
-    );
-    assert_eq!(
-        listed(&runtime, &query(ChatSort::TurnCount, false, "nyx")),
-        ["b"]
-    );
-    let page = ChatQuery {
-        page: 2,
-        page_size: 2,
-        ..query(ChatSort::TurnCount, false, "")
-    };
+    assert_eq!(listed(&runtime, &query(ChatSort::TimeModified, false, "")), ["a", "c", "b"]);
+    assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, true, "")), ["b", "c", "a"]);
+    assert_eq!(listed(&runtime, &query(ChatSort::DisplayName, true, "")), ["c", "a", "b"]);
+    assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, false, "  tEA ")), ["a", "c"]);
+    assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, false, "nyx")), ["b"]);
+    let page = ChatQuery { page: 2, page_size: 2, ..query(ChatSort::TurnCount, false, "") };
     let list = runtime.list_chats(&page);
     assert_eq!(list.total, 3);
     assert_eq!(listed(&runtime, &page), ["b"]);
@@ -1073,46 +909,26 @@ fn the_transport_view_encodes_as_pinned() {
     let status = TransportStatus {
         now: 1000,
         endpoints: vec![
-            EndpointReport {
-                last_connected_at: Some(990),
-                ..report("a:1", Status::Connected)
-            },
-            EndpointReport {
-                probe_started_at: Some(995),
-                ..report("b:2", Status::Probing)
-            },
+            EndpointReport { last_connected_at: Some(990), ..report("a:1", Status::Connected) },
+            EndpointReport { probe_started_at: Some(995), ..report("b:2", Status::Probing) },
             EndpointReport {
                 cause_message: Some("refused".to_owned()),
                 attempt: 2,
                 next_probe_at: Some(3000),
                 ..report("c:3", Status::Refused)
             },
-            EndpointReport {
-                next_probe_at: Some(2000),
-                ..report("d:4", Status::NoAnswer)
-            },
+            EndpointReport { next_probe_at: Some(2000), ..report("d:4", Status::NoAnswer) },
             report("e:5", Status::Unverified),
             report("f:6", Status::Connected),
         ],
     };
-    let detail = |label: &str,
-                  status: &str,
-                  status_label: &str,
-                  template: Value,
-                  anchor: Value,
-                  direction: Value| {
+    let detail = |label: &str, status: &str, status_label: &str, template: Value, anchor: Value, direction: Value| {
         json!({"label": label, "status": status, "status_label": status_label, "cause": null,
                "attempt": 0, "detail_template": template, "detail_anchor": anchor,
                "detail_direction": direction, "last_activity_at": 900})
     };
-    let mut refused = detail(
-        "c:3",
-        "refused",
-        "Refused",
-        json!("next check in {seconds}s"),
-        json!(3000),
-        json!("until"),
-    );
+    let mut refused =
+        detail("c:3", "refused", "Refused", json!("next check in {seconds}s"), json!(3000), json!("until"));
     refused["cause"] = json!("refused");
     refused["attempt"] = json!(2);
     assert_eq!(
@@ -1166,85 +982,30 @@ fn stream_events_encode_as_pinned() {
                         "message_count": 0});
     let with_turn = |event: &str| {
         let mut expected = json!({"event": event, "chat_id": "c1"});
-        expected
-            .as_object_mut()
-            .unwrap()
-            .extend(map(fields.clone()));
+        expected.as_object_mut().unwrap().extend(map(fields.clone()));
         expected
     };
     let chat_id = || "c1".to_owned();
     let events = [
-        (
-            "start",
-            StreamEvent::Start {
-                chat_id: chat_id(),
-                turn: turn.clone(),
-            },
-        ),
-        (
-            "append",
-            StreamEvent::Append {
-                chat_id: chat_id(),
-                turn: turn.clone(),
-            },
-        ),
-        (
-            "update",
-            StreamEvent::Update {
-                chat_id: chat_id(),
-                turn: turn.clone(),
-            },
-        ),
-        (
-            "finished",
-            StreamEvent::Finished {
-                chat_id: chat_id(),
-                turn: turn.clone(),
-            },
-        ),
-        (
-            "stopped",
-            StreamEvent::Stopped {
-                chat_id: chat_id(),
-                turn: turn.clone(),
-            },
-        ),
-        (
-            "discarded",
-            StreamEvent::Discarded {
-                chat_id: chat_id(),
-                turn: Some(turn.clone()),
-            },
-        ),
+        ("start", StreamEvent::Start { chat_id: chat_id(), turn: turn.clone() }),
+        ("append", StreamEvent::Append { chat_id: chat_id(), turn: turn.clone() }),
+        ("update", StreamEvent::Update { chat_id: chat_id(), turn: turn.clone() }),
+        ("finished", StreamEvent::Finished { chat_id: chat_id(), turn: turn.clone() }),
+        ("stopped", StreamEvent::Stopped { chat_id: chat_id(), turn: turn.clone() }),
+        ("discarded", StreamEvent::Discarded { chat_id: chat_id(), turn: Some(turn.clone()) }),
     ];
     for (name, event) in events {
         assert_eq!(to_json(&event), with_turn(name));
     }
-    let discarded = StreamEvent::Discarded {
-        chat_id: chat_id(),
-        turn: None,
-    };
-    assert_eq!(
-        to_json(&discarded),
-        json!({"event": "discarded", "chat_id": "c1"})
-    );
-    let failed = StreamEvent::Failed {
-        chat_id: "c1".to_owned(),
-        error: Error::ChatNotLoaded,
-    };
-    assert_eq!(
-        to_json(&failed),
-        json!({"event": "failed", "chat_id": "c1", "message": "Error: Chat not loaded."})
-    );
+    let discarded = StreamEvent::Discarded { chat_id: chat_id(), turn: None };
+    assert_eq!(to_json(&discarded), json!({"event": "discarded", "chat_id": "c1"}));
+    let failed = StreamEvent::Failed { chat_id: "c1".to_owned(), error: Error::ChatNotLoaded };
+    assert_eq!(to_json(&failed), json!({"event": "failed", "chat_id": "c1", "message": "Error: Chat not loaded."}));
 }
 
 #[test]
 fn provider_request_events_encode_as_pinned() {
-    let model = Model {
-        id: "test/model-1".to_owned(),
-        name: "Model One".to_owned(),
-        context_length: Some(8192),
-    };
+    let model = Model { id: "test/model-1".to_owned(), name: "Model One".to_owned(), context_length: Some(8192) };
     let answers = [
         (
             Answer::Models(vec![model]),
@@ -1252,10 +1013,7 @@ fn provider_request_events_encode_as_pinned() {
                                "context_length": 8192}]}),
         ),
         (
-            Answer::ModelProviders(vec![ModelProvider {
-                id: "chutes".to_owned(),
-                name: "Chutes".to_owned(),
-            }]),
+            Answer::ModelProviders(vec![ModelProvider { id: "chutes".to_owned(), name: "Chutes".to_owned() }]),
             json!({"model_providers": [{"id": "chutes", "name": "Chutes"}]}),
         ),
         (Answer::ConnectionTested, json!("connection_tested")),
@@ -1266,25 +1024,11 @@ fn provider_request_events_encode_as_pinned() {
             json!({"event": "answered", "request": 3, "answer": expected})
         );
     }
-    let refused = StreamEvent::Refused {
-        request: 3,
-        error: Error::ChatNotLoaded,
-    };
-    assert_eq!(
-        to_json(&refused),
-        json!({"event": "refused", "request": 3, "message": "Error: Chat not loaded."})
-    );
-    let refreshed = StreamEvent::Refreshed {
-        chat_id: "c1".to_owned(),
-    };
-    assert_eq!(
-        to_json(&refreshed),
-        json!({"event": "refreshed", "chat_id": "c1"})
-    );
-    let failed = StreamEvent::RefreshFailed {
-        chat_id: "c1".to_owned(),
-        error: Error::ChatNotLoaded,
-    };
+    let refused = StreamEvent::Refused { request: 3, error: Error::ChatNotLoaded };
+    assert_eq!(to_json(&refused), json!({"event": "refused", "request": 3, "message": "Error: Chat not loaded."}));
+    let refreshed = StreamEvent::Refreshed { chat_id: "c1".to_owned() };
+    assert_eq!(to_json(&refreshed), json!({"event": "refreshed", "chat_id": "c1"}));
+    let failed = StreamEvent::RefreshFailed { chat_id: "c1".to_owned(), error: Error::ChatNotLoaded };
     assert_eq!(
         to_json(&failed),
         json!({"event": "refresh_failed", "chat_id": "c1", "message": "Error: Chat not loaded."})
@@ -1301,43 +1045,22 @@ fn a_message_deletion_encodes_as_pinned() {
         message_count: 0,
         message: None,
     };
-    let kept = MessageDeletion {
-        id: "t1".to_owned(),
-        deleted: false,
-        turn: Some(turn),
-    };
+    let kept = MessageDeletion { id: "t1".to_owned(), deleted: false, turn: Some(turn) };
     assert_eq!(
         to_json(&kept),
         json!({"id": "t1", "deleted": false, "turn": {"id": "t1", "index": 0, "enabled": true,
                "active_message": null, "message_count": 0}})
     );
-    let gone = MessageDeletion {
-        id: "t1".to_owned(),
-        deleted: true,
-        turn: None,
-    };
+    let gone = MessageDeletion { id: "t1".to_owned(), deleted: true, turn: None };
     assert_eq!(to_json(&gone), json!({"id": "t1", "deleted": true}));
 }
 
 #[test]
 fn model_lists_encode_as_pinned() {
-    let model = ashyo::provider::Model {
-        id: "m/one".to_owned(),
-        name: "One".to_owned(),
-        context_length: Some(4096),
-    };
-    assert_eq!(
-        to_json(&model),
-        json!({"id": "m/one", "name": "One", "context_length": 4096})
-    );
-    let provider = ashyo::provider::ModelProvider {
-        id: "chutes".to_owned(),
-        name: "Chutes".to_owned(),
-    };
-    assert_eq!(
-        to_json(&provider),
-        json!({"id": "chutes", "name": "Chutes"})
-    );
+    let model = ashyo::provider::Model { id: "m/one".to_owned(), name: "One".to_owned(), context_length: Some(4096) };
+    assert_eq!(to_json(&model), json!({"id": "m/one", "name": "One", "context_length": 4096}));
+    let provider = ashyo::provider::ModelProvider { id: "chutes".to_owned(), name: "Chutes".to_owned() };
+    assert_eq!(to_json(&provider), json!({"id": "chutes", "name": "Chutes"}));
 }
 
 #[test]
@@ -1371,13 +1094,7 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
     let local = to_json(&runtime.chat_settings(&chat(&runtime, "Local")).unwrap());
     assert_eq!(
         field_keys(&local, "connection_fields"),
-        [
-            "address",
-            "port",
-            "account",
-            "context_size",
-            "context_size_auto_update"
-        ]
+        ["address", "port", "account", "context_size", "context_size_auto_update"]
     );
     let auto_update = field(&local, "connection_fields", "context_size_auto_update");
     assert_eq!(auto_update["control"], "boolean");
@@ -1389,23 +1106,16 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
     assert!(keys.contains(&"model".to_owned()));
     let quantizations = field(&router, "connection_fields", "model_quantizations");
     assert_eq!(quantizations["control"], "multi-select");
-    let values: Vec<&Value> = (quantizations["options"].as_array().unwrap().iter())
-        .map(|option| &option["value"])
-        .collect();
+    let values: Vec<&Value> =
+        (quantizations["options"].as_array().unwrap().iter()).map(|option| &option["value"]).collect();
     assert_eq!(
         values,
-        [
-            "int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32",
-            "unknown"
-        ]
+        ["int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"]
     );
     let providers = field(&router, "connection_fields", "model_providers");
     assert_eq!(providers["control"], "model-provider-picker");
     assert_eq!(providers.get("options"), None);
-    assert_eq!(
-        field(&router, "connection_fields", "allow_fallback_providers")["value"],
-        true
-    );
+    assert_eq!(field(&router, "connection_fields", "allow_fallback_providers")["value"], true);
 }
 
 #[test]
@@ -1417,16 +1127,13 @@ fn a_saved_routing_preset_shows_its_routing() {
         "model_providers": ["chutes"],
         "allow_fallback_providers": false
     }));
-    let name = runtime
-        .save_library_object(Kind::Connection, None, "Routing preset", &values)
-        .unwrap();
+    let name = runtime.save_library_object(Kind::Connection, None, "Routing preset", &values).unwrap();
     let item = library_item(&runtime, Kind::Connection, Some(&name), None);
     let providers = field(&item, "connection_fields", "model_providers");
     assert_eq!(providers["value"], json!(["chutes"]));
     assert_eq!(providers["display"], "chutes");
-    let titles: Vec<&Value> = (item["connection_groups"].as_array().unwrap().iter())
-        .map(|group| &group["title"])
-        .collect();
+    let titles: Vec<&Value> =
+        (item["connection_groups"].as_array().unwrap().iter()).map(|group| &group["title"]).collect();
     assert!(titles.contains(&&json!("Routing")));
 }
 
@@ -1435,53 +1142,25 @@ fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = runtime("template-fields");
     let settings = to_json(&runtime.chat_settings(&runtime.create_chat(None)).unwrap());
     let marked = |marker: &str| -> Vec<String> {
-        (settings["context_template_fields"]
-            .as_array()
-            .unwrap()
-            .iter())
-        .filter(|field| field.get(marker) == Some(&json!(true)))
-        .map(|field| field["key"].as_str().unwrap().to_owned())
-        .collect()
+        (settings["context_template_fields"].as_array().unwrap().iter())
+            .filter(|field| field.get(marker) == Some(&json!(true)))
+            .map(|field| field["key"].as_str().unwrap().to_owned())
+            .collect()
     };
     assert_eq!(
         marked("text_only"),
-        [
-            "example_separator",
-            "chat_start",
-            "separators_as_stop_strings",
-            "names_as_stop_strings"
-        ]
+        ["example_separator", "chat_start", "separators_as_stop_strings", "names_as_stop_strings"]
     );
-    assert_eq!(
-        marked("chat_only"),
-        ["squash_system_messages", "prompt_post_processing"]
-    );
+    assert_eq!(marked("chat_only"), ["squash_system_messages", "prompt_post_processing"]);
     let shipped = &settings["context_templates"][0];
     assert_eq!(shipped["name"], "Default");
     assert_eq!(shipped["example_separator"], "");
     let rows = shipped["rows"].as_array().unwrap();
     let column = |key: &str| -> Vec<Value> { rows.iter().map(|row| row[key].clone()).collect() };
-    assert_eq!(
-        column("section"),
-        [
-            "system_prompt",
-            "lore_early",
-            "persona",
-            "character",
-            "scenario",
-            "lore_late"
-        ]
-    );
+    assert_eq!(column("section"), ["system_prompt", "lore_early", "persona", "character", "scenario", "lore_late"]);
     assert_eq!(
         column("section_label"),
-        [
-            "System prompt",
-            "Lore (early)",
-            "Persona",
-            "Character",
-            "Scenario",
-            "Lore (late)"
-        ]
+        ["System prompt", "Lore (early)", "Persona", "Character", "Scenario", "Lore (late)"]
     );
     assert_eq!(column("locked"), [false, true, false, false, false, true]);
     assert_eq!(column("enabled"), [true; 6]);

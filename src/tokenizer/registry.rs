@@ -15,10 +15,7 @@ pub struct Vocabularies {
 
 impl Vocabularies {
     pub fn new(shipped_dir: PathBuf) -> Vocabularies {
-        Vocabularies {
-            shipped_dir,
-            cache: Mutex::new(HashMap::new()),
-        }
+        Vocabularies { shipped_dir, cache: Mutex::new(HashMap::new()) }
     }
 
     /// Later requests get the same vocabulary or rejection; the cache stays locked while loading.

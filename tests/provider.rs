@@ -6,19 +6,15 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
 use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
-use ashyo::config::{
-    Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory,
-};
+use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
-    Estimate, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
-    ensure_chat_context_size, hash_context_content, update_chat_connection_context_size,
+    Estimate, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store, ensure_chat_context_size,
+    hash_context_content, update_chat_connection_context_size,
 };
 use ashyo::provider::openrouter::{
     self, ModelSlugs, canonicalize_model_name, decode_model_list, decode_model_provider_list,
 };
-use ashyo::provider::{
-    ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt,
-};
+use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt};
 use ashyo::runtime::{Connection, Error as RuntimeError, Runtime};
 use ashyo::settings_patch;
 use ashyo::tokenizer::find_canonical_vocabulary;
@@ -42,21 +38,18 @@ mod staging;
 #[path = "support/transcript.rs"]
 mod transcript;
 
-use codex_support::{
-    ACCOUNT as CODEX_ACCOUNT, ACCOUNT_ID as CODEX_ACCOUNT_ID, loopback_codex_config, stage_login,
-};
+use codex_support::{ACCOUNT as CODEX_ACCOUNT, ACCOUNT_ID as CODEX_ACCOUNT_ID, loopback_codex_config, stage_login};
 use estimate::estimator;
 use http::{closed_port, serve, serve_whole};
 use json::map;
 use scratch::runtime;
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, fixture,
-    loopback_openrouter_config, populate, set_connection, stage_account, stage_instruct,
-    stage_stub_account, wait_refreshed,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, fixture, loopback_openrouter_config,
+    populate, set_connection, stage_account, stage_instruct, stage_stub_account, wait_refreshed,
 };
 use transcript::{
-    SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript,
-    populate_past_participant_transcript, populate_standard_transcript,
+    SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_past_participant_transcript,
+    populate_standard_transcript,
 };
 
 /// The fixture `name`, kept for a backend to answer with for the rest of the run.
@@ -65,9 +58,7 @@ fn static_fixture(name: &str) -> &'static str {
 }
 
 fn golden(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/goldens")
-        .join(format!("{name}.golden"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("{name}.golden"));
     fs::read_to_string(path).unwrap()
 }
 
@@ -112,9 +103,7 @@ fn stage_rows(runtime: &Runtime, rows: Value) {
         "trim_spaces": false,
         "names_as_stop_strings": false,
     }));
-    runtime
-        .save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values)
-        .unwrap();
+    runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values).unwrap();
 }
 
 fn stage(runtime: &Runtime, values: Value) {
@@ -140,12 +129,7 @@ fn stage_mistral(runtime: &Runtime) {
     );
 }
 
-fn open_chat(
-    runtime: &Runtime,
-    provider: ProviderKey,
-    system_prompt: Option<&str>,
-    connection: Value,
-) -> String {
+fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option<&str>, connection: Value) -> String {
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
         connection_provider: Some(Some(provider)),
@@ -166,12 +150,7 @@ fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> 
 fn openrouter_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
     let mut values = map(json!({"model": "test/model-1"}));
     values.extend(map(connection));
-    open_chat(
-        runtime,
-        openrouter::KEY,
-        system_prompt,
-        Value::Object(values),
-    )
+    open_chat(runtime, openrouter::KEY, system_prompt, Value::Object(values))
 }
 
 fn update(runtime: &Runtime, id: &str, patch: SettingsPatch) {
@@ -180,19 +159,12 @@ fn update(runtime: &Runtime, id: &str, patch: SettingsPatch) {
 
 /// Panics on a candidate not yet estimated.
 fn estimated_candidates(snapshot: &Snapshot) -> i64 {
-    snapshot
-        .plan
-        .candidates
-        .iter()
-        .map(|item| item.estimate.value.unwrap())
-        .sum()
+    snapshot.plan.candidates.iter().map(|item| item.estimate.value.unwrap()).sum()
 }
 
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
     let adapter = runtime.connection(id).unwrap();
-    adapter
-        .freeze_prompt_snapshot(RequestType::Completion, None, false)
-        .unwrap()
+    adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap()
 }
 
 fn encode(runtime: &Runtime, id: &str) -> String {
@@ -207,9 +179,7 @@ fn tail_turn_id(runtime: &Runtime, id: &str) -> String {
 fn encode_swipe(runtime: &Runtime, id: &str) -> String {
     let tail = tail_turn_id(runtime, id);
     let adapter = runtime.connection(id).unwrap();
-    let snapshot = adapter
-        .freeze_prompt_snapshot(RequestType::CompletionSwipe, Some(&tail), false)
-        .unwrap();
+    let snapshot = adapter.freeze_prompt_snapshot(RequestType::CompletionSwipe, Some(&tail), false).unwrap();
     encode_request(&snapshot)
 }
 
@@ -228,12 +198,7 @@ fn encode_request(snapshot: &Snapshot) -> String {
 }
 
 /// Whether the snapshot's provider plans again after `error`.
-fn recoverable_overflow(
-    runtime: &Runtime,
-    id: &str,
-    error: &TransportError,
-    snapshot: &Snapshot,
-) -> bool {
+fn recoverable_overflow(runtime: &Runtime, id: &str, error: &TransportError, snapshot: &Snapshot) -> bool {
     let connection = runtime.connection(id).unwrap();
     let adapter = snapshot.inputs.provider.adapter();
     adapter.recover(&connection, error, snapshot) == Recovery::Replan
@@ -241,9 +206,7 @@ fn recoverable_overflow(
 
 fn finalize(connection: &Connection, message: &mut ModelMessage, base: u64, snapshot: &Snapshot) {
     let adapter = connection.adapter();
-    adapter
-        .finalize(connection, message, base, snapshot)
-        .unwrap();
+    adapter.finalize(connection, message, base, snapshot).unwrap();
 }
 
 /// OpenRouter's vocabulary for `model` once the listings taught `slugs`.
@@ -271,22 +234,11 @@ fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
     stage(&runtime, json!({}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
+    assert_eq!(encode(&runtime, &id), golden("01_kobold_text_baseline_send"));
+    assert_eq!(encode_swipe(&runtime, &id), golden("02_kobold_text_baseline_swipe"));
+    assert_eq!(runtime.inspect_chat_send(&id, "").unwrap(), golden("03_kobold_text_inspect_send"));
     assert_eq!(
-        encode(&runtime, &id),
-        golden("01_kobold_text_baseline_send")
-    );
-    assert_eq!(
-        encode_swipe(&runtime, &id),
-        golden("02_kobold_text_baseline_swipe")
-    );
-    assert_eq!(
-        runtime.inspect_chat_send(&id, "").unwrap(),
-        golden("03_kobold_text_inspect_send")
-    );
-    assert_eq!(
-        runtime
-            .inspect_chat_swipe(&id, &tail_turn_id(&runtime, &id))
-            .unwrap(),
+        runtime.inspect_chat_swipe(&id, &tail_turn_id(&runtime, &id)).unwrap(),
         golden("04_kobold_text_inspect_swipe")
     );
 }
@@ -306,10 +258,7 @@ fn koboldcpp_past_participants_send_as_their_golden() {
     stage(&runtime, json!({"include_names": "past_participants"}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_past_participant_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("06_kobold_text_past_participants")
-    );
+    assert_eq!(encode(&runtime, &id), golden("06_kobold_text_past_participants"));
 }
 
 #[test]
@@ -341,22 +290,13 @@ fn koboldcpp_mistral_filler_sends_as_its_goldens() {
     stage_mistral(&runtime);
     let port = closed_port();
     let empty = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
-    assert_eq!(
-        encode(&runtime, &empty),
-        golden("10_kobold_text_filler_empty_chat")
-    );
+    assert_eq!(encode(&runtime, &empty), golden("10_kobold_text_filler_empty_chat"));
     let greeting = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
     populate(&runtime, &greeting, populate_greeting_first_transcript);
-    assert_eq!(
-        encode(&runtime, &greeting),
-        golden("08_kobold_text_mistral_filler_triggered")
-    );
+    assert_eq!(encode(&runtime, &greeting), golden("08_kobold_text_mistral_filler_triggered"));
     let standard = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
     populate(&runtime, &standard, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &standard),
-        golden("09_kobold_text_mistral_filler_untriggered")
-    );
+    assert_eq!(encode(&runtime, &standard), golden("09_kobold_text_mistral_filler_untriggered"));
 }
 
 #[test]
@@ -375,10 +315,7 @@ fn koboldcpp_turn_end_names_always_sends_as_its_golden() {
     );
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("11_kobold_text_turn_end_names_always")
-    );
+    assert_eq!(encode(&runtime, &id), golden("11_kobold_text_turn_end_names_always"));
 }
 
 #[test]
@@ -411,10 +348,7 @@ fn koboldcpp_injection_rows_send_as_their_golden() {
     );
     update(&runtime, &id, patch);
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("12_kobold_text_injection_rows")
-    );
+    assert_eq!(encode(&runtime, &id), golden("12_kobold_text_injection_rows"));
 }
 
 #[test]
@@ -433,25 +367,12 @@ fn a_saved_context_template_reorders_and_enables_its_rows_as_its_golden() {
         {"section": "lore_late", "prefix": "", "enabled": true},
     ]);
     runtime
-        .save_library_object(
-            Kind::ContextTemplate,
-            Some("Default"),
-            "Default",
-            &map(json!({"rows": rows})),
-        )
+        .save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &map(json!({"rows": rows})))
         .unwrap();
     add_user_turn(&runtime, &id, "Hello.");
     let config = runtime.config();
-    let template = config
-        .context_templates
-        .iter()
-        .find(|template| template.name == "Default")
-        .unwrap();
-    let saved: Vec<(ContextSection, bool)> = template
-        .rows
-        .iter()
-        .map(|row| (row.section, row.enabled))
-        .collect();
+    let template = config.context_templates.iter().find(|template| template.name == "Default").unwrap();
+    let saved: Vec<(ContextSection, bool)> = template.rows.iter().map(|row| (row.section, row.enabled)).collect();
     assert_eq!(
         saved,
         [
@@ -464,10 +385,7 @@ fn a_saved_context_template_reorders_and_enables_its_rows_as_its_golden() {
         ]
     );
     let body = decode(&encode(&runtime, &id));
-    assert_eq!(
-        body["prompt"].as_str().unwrap(),
-        golden("context-template/save.reorders-and-enables-rows")
-    );
+    assert_eq!(body["prompt"].as_str().unwrap(), golden("context-template/save.reorders-and-enables-rows"));
 }
 
 #[test]
@@ -493,10 +411,7 @@ fn koboldcpp_banned_tokens_and_stop_strings_send_as_their_golden() {
     );
     update(&runtime, &id, patch);
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("14_kobold_text_banned_and_stop")
-    );
+    assert_eq!(encode(&runtime, &id), golden("14_kobold_text_banned_and_stop"));
 }
 
 #[test]
@@ -506,10 +421,7 @@ fn koboldcpp_connection_test_sends_as_its_golden() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     let patch = settings_patch!(sampler_overrides: map(json!({"temperature": 0.5})));
     update(&runtime, &id, patch);
-    assert_eq!(
-        encode_connection_test(&runtime, &id),
-        golden("15_kobold_text_connection_test")
-    );
+    assert_eq!(encode_connection_test(&runtime, &id), golden("15_kobold_text_connection_test"));
 }
 
 #[test]
@@ -520,10 +432,7 @@ fn koboldcpp_budgeted_send_is_its_golden() {
     set_connection(&runtime, &id, json!({"context_size": 4096}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("21_kobold_text_budget_send"));
-    assert_eq!(
-        runtime.inspect_chat_send(&id, "").unwrap(),
-        golden("22_kobold_text_inspect_budget")
-    );
+    assert_eq!(runtime.inspect_chat_send(&id, "").unwrap(), golden("22_kobold_text_inspect_budget"));
 }
 
 #[test]
@@ -534,10 +443,7 @@ fn koboldcpp_eviction_counted_by_the_backend_sends_as_its_golden() {
     let id = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
     set_connection(&runtime, &id, json!({"context_size": 1200}));
     populate(&runtime, &id, |chat| populate_long_transcript(chat, 6));
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("26_kobold_text_eviction_send")
-    );
+    assert_eq!(encode(&runtime, &id), golden("26_kobold_text_eviction_send"));
 }
 
 #[test]
@@ -546,18 +452,9 @@ fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("16_openrouter_chat_baseline_send")
-    );
-    assert_eq!(
-        encode_swipe(&runtime, &id),
-        golden("17_openrouter_chat_baseline_swipe")
-    );
-    assert_eq!(
-        runtime.inspect_chat_send(&id, "").unwrap(),
-        golden("18_openrouter_chat_inspect_send")
-    );
+    assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
+    assert_eq!(encode_swipe(&runtime, &id), golden("17_openrouter_chat_baseline_swipe"));
+    assert_eq!(runtime.inspect_chat_send(&id, "").unwrap(), golden("18_openrouter_chat_inspect_send"));
 }
 
 #[test]
@@ -566,10 +463,7 @@ fn openrouter_empty_system_prompt_sends_as_its_golden() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, None, json!({}));
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("19_openrouter_chat_empty_system")
-    );
+    assert_eq!(encode(&runtime, &id), golden("19_openrouter_chat_empty_system"));
 }
 
 #[test]
@@ -577,10 +471,7 @@ fn openrouter_connection_test_sends_as_its_golden() {
     let runtime = runtime("golden-openrouter-connection-test");
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
-    assert_eq!(
-        encode_connection_test(&runtime, &id),
-        golden("20_openrouter_chat_connection_test")
-    );
+    assert_eq!(encode_connection_test(&runtime, &id), golden("20_openrouter_chat_connection_test"));
 }
 
 #[test]
@@ -594,21 +485,12 @@ fn openrouter_routing_sends_as_its_goldens() {
     });
     let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), routing);
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("23_openrouter_chat_routing_full")
-    );
-    assert_eq!(
-        encode_connection_test(&runtime, &id),
-        golden("24_openrouter_chat_routing_connection_test")
-    );
+    assert_eq!(encode(&runtime, &id), golden("23_openrouter_chat_routing_full"));
+    assert_eq!(encode_connection_test(&runtime, &id), golden("24_openrouter_chat_routing_connection_test"));
     let routing = json!({"allow_fallback_providers": false});
     let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), routing);
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("25_openrouter_chat_routing_no_fallbacks")
-    );
+    assert_eq!(encode(&runtime, &id), golden("25_openrouter_chat_routing_no_fallbacks"));
 }
 
 // Routing.
@@ -638,10 +520,7 @@ fn defaults_emit_no_provider_block_and_turn_compression_off() {
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     let body = decode(&encode(&runtime, &id));
     assert_eq!(body.get("provider"), None);
-    assert_eq!(
-        body["plugins"],
-        json!([{"id": "context-compression", "enabled": false}])
-    );
+    assert_eq!(body["plugins"], json!([{"id": "context-compression", "enabled": false}]));
 }
 
 #[test]
@@ -650,20 +529,9 @@ fn routing_follows_the_api_shape() {
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
-    set_connection(
-        &runtime,
-        &id,
-        json!({"model_providers": ["chutes", "atlas-cloud"]}),
-    );
-    assert_eq!(
-        routing_pairs(&encode(&runtime, &id)),
-        [pair("only", json!(["chutes", "atlas-cloud"]))]
-    );
-    set_connection(
-        &runtime,
-        &id,
-        json!({"model_quantizations": ["fp8"], "allow_fallback_providers": false}),
-    );
+    set_connection(&runtime, &id, json!({"model_providers": ["chutes", "atlas-cloud"]}));
+    assert_eq!(routing_pairs(&encode(&runtime, &id)), [pair("only", json!(["chutes", "atlas-cloud"]))]);
+    set_connection(&runtime, &id, json!({"model_quantizations": ["fp8"], "allow_fallback_providers": false}));
     assert_eq!(
         routing_pairs(&encode(&runtime, &id)),
         [
@@ -672,15 +540,8 @@ fn routing_follows_the_api_shape() {
             pair("quantizations", json!(["fp8"])),
         ]
     );
-    set_connection(
-        &runtime,
-        &id,
-        json!({"model_providers": [], "model_quantizations": []}),
-    );
-    assert_eq!(
-        routing_pairs(&encode(&runtime, &id)),
-        [pair("allow_fallbacks", json!(false))]
-    );
+    set_connection(&runtime, &id, json!({"model_providers": [], "model_quantizations": []}));
+    assert_eq!(routing_pairs(&encode(&runtime, &id)), [pair("allow_fallbacks", json!(false))]);
 }
 
 #[test]
@@ -710,9 +571,7 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     let snapshot = freeze(&runtime, &id);
     let message = add_model_turn(&runtime, &id, "Mount Everest.");
-    runtime
-        .persist_context_record(&id, &message, &snapshot)
-        .unwrap();
+    runtime.persist_context_record(&id, &message, &snapshot).unwrap();
     set_connection(
         &runtime,
         &id,
@@ -722,19 +581,13 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     let record = store.read_record(&message).unwrap().unwrap();
     let hash = record["inputs_hash"].as_str().unwrap();
     let inputs = decode(&store.read_blob(hash).unwrap().unwrap());
-    assert_eq!(
-        inputs["routing"],
-        json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]})
-    );
+    assert_eq!(inputs["routing"], json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]}));
     let payload = decode(&runtime.read_message_itemization(&id, &message).unwrap());
     assert_eq!(payload["status"], "recorded");
     assert_eq!(payload["routing"], inputs["routing"]);
     assert_eq!(
         routing_pairs(&encode(&runtime, &id)),
-        [
-            pair("only", json!(["novita", "deepinfra"])),
-            pair("quantizations", json!(["fp8"])),
-        ]
+        [pair("only", json!(["novita", "deepinfra"])), pair("quantizations", json!(["fp8"])),]
     );
 }
 
@@ -763,11 +616,7 @@ fn the_provider_list_decodes_slugs_and_names() {
     let named = |id: &str, name: &str| (id.to_owned(), name.to_owned());
     assert_eq!(
         providers,
-        [
-            named("atlas-cloud", "AtlasCloud"),
-            named("chutes", "Chutes"),
-            named("nameless", "nameless"),
-        ]
+        [named("atlas-cloud", "AtlasCloud"), named("chutes", "Chutes"), named("nameless", "nameless"),]
     );
 }
 
@@ -777,50 +626,31 @@ fn the_provider_list_decodes_slugs_and_names() {
 fn each_provider_reads_its_error_message() {
     let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
     let koboldcpp = |json: &Value| koboldcpp::KEY.adapter().parse_error(json);
-    assert_eq!(
-        openrouter(&decode(&fixture("error.json"))),
-        "No endpoints found matching your data policy."
-    );
-    assert_eq!(
-        koboldcpp(&decode(KOBOLDCPP_ERROR_BODY)),
-        "Model failed to load."
-    );
+    assert_eq!(openrouter(&decode(&fixture("error.json"))), "No endpoints found matching your data policy.");
+    assert_eq!(koboldcpp(&decode(KOBOLDCPP_ERROR_BODY)), "Model failed to load.");
     assert_eq!(openrouter(&json!({})), "");
     assert_eq!(koboldcpp(&json!({})), "KoboldCPP returned an error.");
     assert_eq!(koboldcpp(&json!({"detail": "Not found."})), "Not found.");
     assert_eq!(koboldcpp(&json!({"error": "Busy."})), "Busy.");
     assert_eq!(openrouter(&json!({"error": "Denied."})), "Denied.");
-    let raw = |message: Value, raw: &str| {
-        openrouter(&json!({"error": {"message": message, "metadata": {"raw": raw}}}))
-    };
+    let raw = |message: Value, raw: &str| openrouter(&json!({"error": {"message": message, "metadata": {"raw": raw}}}));
     assert_eq!(
-        raw(
-            json!("Provider returned error"),
-            r#"{"error":"Context too long."}"#
-        ),
+        raw(json!("Provider returned error"), r#"{"error":"Context too long."}"#),
         "Provider returned error\nContext too long."
     );
     assert_eq!(
         raw(json!("Provider returned error"), "upstream exploded"),
         "Provider returned error\nupstream exploded"
     );
-    assert_eq!(
-        raw(Value::Null, r#"{"error":"Inner."}"#),
-        r#"{"error":"Inner."}"#
-    );
+    assert_eq!(raw(Value::Null, r#"{"error":"Inner."}"#), r#"{"error":"Inner."}"#);
 }
 
-fn rejecting(
-    status: u16,
-    body: &'static str,
-) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync {
+fn rejecting(status: u16, body: &'static str) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync {
     move |_, _| (status, body.to_owned())
 }
 
 fn send_failure_message(runtime: &Runtime, adapter: &Connection) -> String {
-    let (request, _) = adapter
-        .build_provider_request(RequestType::Completion, None, false)
-        .unwrap();
+    let (request, _) = adapter.build_provider_request(RequestType::Completion, None, false).unwrap();
     runtime.send_request(&request).unwrap_err().to_string()
 }
 
@@ -835,25 +665,16 @@ fn a_refused_send_reads_the_providers_error() {
     let connection = json!({"model": "test/model-1", "account": STUB_ACCOUNT});
     let chat = loopback_openrouter_chat(&config, connection);
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
-    assert_eq!(
-        send_failure_message(&runtime, &adapter),
-        "No endpoints found matching your data policy."
-    );
+    assert_eq!(send_failure_message(&runtime, &adapter), "No endpoints found matching your data policy.");
     let (port, _requests) = serve(rejecting(502, "upstream exploded"));
     let config = loopback_openrouter_config(&runtime, port);
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
-    assert_eq!(
-        send_failure_message(&runtime, &adapter),
-        "upstream exploded"
-    );
+    assert_eq!(send_failure_message(&runtime, &adapter), "upstream exploded");
     let (port, _requests) = serve(rejecting(503, KOBOLDCPP_ERROR_BODY));
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
-    assert_eq!(
-        send_failure_message(&runtime, &adapter),
-        "Model failed to load."
-    );
+    assert_eq!(send_failure_message(&runtime, &adapter), "Model failed to load.");
 }
 
 #[test]
@@ -864,36 +685,21 @@ fn a_failed_connection_test_reads_the_providers_error() {
     let (port, _requests) = serve(rejecting(404, error));
     let config = loopback_openrouter_config(&runtime, port);
     stage_stub_account(&runtime);
-    let chat = loopback_openrouter_chat(
-        &config,
-        json!({"model": "test/model-1", "account": STUB_ACCOUNT}),
-    );
+    let chat = loopback_openrouter_chat(&config, json!({"model": "test/model-1", "account": STUB_ACCOUNT}));
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
-    assert_eq!(
-        adapter.test_connection().unwrap_err().to_string(),
-        "No endpoints found matching your data policy."
-    );
+    assert_eq!(adapter.test_connection().unwrap_err().to_string(), "No endpoints found matching your data policy.");
     let (port, _requests) = serve(rejecting(503, KOBOLDCPP_ERROR_BODY));
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
-    assert_eq!(
-        runtime.test_chat_connection(&id).unwrap_err().to_string(),
-        "Model failed to load."
-    );
+    assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "Model failed to load.");
 }
 
 #[test]
 fn the_connection_test_needs_a_provider_and_a_subscriptions_api_key() {
     let runtime = runtime("connection-test-requirements");
     let id = runtime.create_chat(None);
-    assert_eq!(
-        runtime.test_chat_connection(&id).unwrap_err().to_string(),
-        "Choose a connection provider first."
-    );
+    assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "Choose a connection provider first.");
     let id = openrouter_chat(&runtime, None, json!({}));
-    assert_eq!(
-        runtime.test_chat_connection(&id).unwrap_err().to_string(),
-        "API key is required."
-    );
+    assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "API key is required.");
 }
 
 #[test]
@@ -909,22 +715,11 @@ fn a_passing_connection_test_refreshes_the_context_size() {
     });
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     runtime.test_chat_connection(&id).unwrap();
-    let paths: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
-    assert_eq!(
-        paths,
-        [
-            "/api/extra/generate/stream",
-            "/api/extra/true_max_context_length"
-        ]
-    );
+    let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
+    assert_eq!(paths, ["/api/extra/generate/stream", "/api/extra/true_max_context_length"]);
     let chat = runtime.open_chat(&id).unwrap();
     let config = runtime.config();
-    let size = chat
-        .setting(&config, Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat.setting(&config, Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
 }
 
@@ -962,9 +757,8 @@ fn only_an_openrouter_400_for_a_routed_model_is_a_recoverable_overflow() {
     let id = openrouter_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
-    let recovers = |id: &str, error: &TransportError, snapshot: &Snapshot| {
-        recoverable_overflow(&runtime, id, error, snapshot)
-    };
+    let recovers =
+        |id: &str, error: &TransportError, snapshot: &Snapshot| recoverable_overflow(&runtime, id, error, snapshot);
     assert!(recovers(&id, &rejection(400), &snapshot));
     assert!(!recovers(&id, &rejection(503), &snapshot));
     for pseudo in ["openrouter/auto", "openrouter/free"] {
@@ -985,16 +779,11 @@ fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     let id = openrouter_chat(&runtime, Some("Be brief."), connection);
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
-    let (_, snapshot) = adapter
-        .build_provider_request(RequestType::Completion, None, false)
-        .unwrap();
+    let (_, snapshot) = adapter.build_provider_request(RequestType::Completion, None, false).unwrap();
     assert_eq!(snapshot.overflow_retry, None);
     let recovered = adapter.recover(&rejection(400), &snapshot, None).unwrap();
     let (_, retry) = recovered.unwrap();
-    assert_eq!(
-        retry.overflow_retry.as_deref(),
-        Some("Maximum context length exceeded.")
-    );
+    assert_eq!(retry.overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_eq!(retry.request_type, RequestType::Completion);
     assert_ne!(retry.id, snapshot.id);
     let refused = adapter.recover(&rejection(503), &snapshot, None).unwrap();
@@ -1017,10 +806,7 @@ fn openrouter_reasoning_is_not_counted_twice() {
     message.reasoning_tokens = 30;
     let adapter = runtime.connection(&id).unwrap();
     finalize(&adapter, &mut message, 0, &snapshot);
-    assert_eq!(
-        (message.completion_tokens, message.reasoning_tokens),
-        (112, 30)
-    );
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (112, 30));
     message.completion_tokens = 142;
     finalize(&adapter, &mut message, 30, &snapshot);
     assert_eq!(message.completion_tokens, 142);
@@ -1059,38 +845,20 @@ fn openrouter_usage_calibrates_the_envelope() {
         finalize(&adapter, &mut message, 0, snapshot);
     };
     let mut two = freeze(&runtime, &id);
-    assert!(
-        two.plan
-            .candidates
-            .iter()
-            .all(|item| item.estimate.method == Method::Tokenizer)
-    );
+    assert!(two.plan.candidates.iter().all(|item| item.estimate.method == Method::Tokenizer));
     sample(&mut two, 20);
     add_model_turn(&runtime, &id, "Hi.");
     add_user_turn(&runtime, &id, "How are you?");
     let mut four = freeze(&runtime, &id);
     sample(&mut four, 30);
     let adapter = runtime.connection(&id).unwrap();
-    let snapshot = adapter
-        .freeze_prompt_snapshot(RequestType::Completion, None, false)
-        .unwrap();
+    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
     let overhead = adapter.estimate_overhead(&snapshot).unwrap();
-    let values: Vec<(Option<i64>, Method)> = overhead
-        .iter()
-        .map(|(_, estimate)| (estimate.value, estimate.method))
-        .collect();
-    assert_eq!(
-        values,
-        [
-            (Some(20), Method::Calibrated),
-            (Some(10), Method::Calibrated)
-        ]
-    );
+    let values: Vec<(Option<i64>, Method)> =
+        overhead.iter().map(|(_, estimate)| (estimate.value, estimate.method)).collect();
+    assert_eq!(values, [(Some(20), Method::Calibrated), (Some(10), Method::Calibrated)]);
     let items = estimated_candidates(&snapshot);
-    assert_eq!(
-        snapshot.measured_count,
-        Some(Estimate::measured(items + 30, Method::Tokenizer))
-    );
+    assert_eq!(snapshot.measured_count, Some(Estimate::measured(items + 30, Method::Tokenizer)));
 }
 
 /// `LLAMA` via provider `Alpha`: a fixed 10 plus 5 per message beyond a prompt's items.
@@ -1146,9 +914,7 @@ fn a_pinned_provider_slug_selects_the_fit_of_its_learned_name() {
     let providers = r#"{"data":[{"slug":"alpha","name":"Alpha"}]}"#;
     let (port, _requests) = serve(move |_, _| (200, providers.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
-    runtime
-        .list_model_providers(config.provider(openrouter::KEY))
-        .unwrap();
+    runtime.list_model_providers(config.provider(openrouter::KEY)).unwrap();
     sample_alpha_envelope(&runtime);
     let id = pinned_alpha_chat(&runtime);
     assert_eq!(
@@ -1184,10 +950,7 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     message.reasoning = "Greet.".to_owned();
     let connection = runtime.connection(&id).unwrap();
     finalize(&connection, &mut message, 0, &snapshot);
-    assert_eq!(
-        (message.completion_tokens, message.reasoning_tokens),
-        (4, 7)
-    );
+    assert_eq!((message.completion_tokens, message.reasoning_tokens), (4, 7));
 }
 
 // The backend's other endpoints.
@@ -1199,10 +962,7 @@ fn stopping_koboldcpp_signals_its_abort_endpoint() {
     let id = koboldcpp_chat(&runtime, port, None);
     let connection = runtime.connection(&id).unwrap();
     koboldcpp::KEY.adapter().abort_generation(&connection);
-    assert_eq!(
-        received(&requests),
-        [("/api/extra/abort".to_owned(), "{}".to_owned())]
-    );
+    assert_eq!(received(&requests), [("/api/extra/abort".to_owned(), "{}".to_owned())]);
     let id = koboldcpp_chat(&runtime, closed_port(), None);
     let connection = runtime.connection(&id).unwrap();
     koboldcpp::KEY.adapter().abort_generation(&connection);
@@ -1217,17 +977,11 @@ fn the_provider_names_the_model_it_serves() {
     });
     let id = koboldcpp_chat(&runtime, port, None);
     let connection = runtime.connection(&id).unwrap();
-    let model = koboldcpp::KEY
-        .adapter()
-        .provider_model(&connection)
-        .unwrap();
+    let model = koboldcpp::KEY.adapter().provider_model(&connection).unwrap();
     assert_eq!(model.as_deref(), Some("stub-model"));
     let id = openrouter_chat(&runtime, None, json!({}));
     let connection = runtime.connection(&id).unwrap();
-    let model = openrouter::KEY
-        .adapter()
-        .provider_model(&connection)
-        .unwrap();
+    let model = openrouter::KEY.adapter().provider_model(&connection).unwrap();
     assert_eq!(model.as_deref(), Some("test/model-1"));
 }
 
@@ -1239,9 +993,7 @@ fn koboldcpp_resolves_its_max_context_endpoint() {
     let id = koboldcpp_chat(&runtime, 5001, None);
     let chat = runtime.open_chat(&id).unwrap();
     assert_eq!(
-        chat.endpoint_url(&runtime.config(), EndpointIntent::MaxContext)
-            .unwrap()
-            .as_deref(),
+        chat.endpoint_url(&runtime.config(), EndpointIntent::MaxContext).unwrap().as_deref(),
         Some("http://127.0.0.1:5001/api/extra/true_max_context_length")
     );
 }
@@ -1255,25 +1007,16 @@ fn koboldcpp_reads_the_launched_window() {
     let runtime = runtime("retrieval-koboldcpp");
     let (port, _requests) = max_context(r#"{"value":13312}"#);
     let id = koboldcpp_chat(&runtime, port, None);
-    assert_eq!(
-        runtime.connection(&id).unwrap().max_context_size(),
-        Some(13312)
-    );
+    assert_eq!(runtime.connection(&id).unwrap().max_context_size(), Some(13312));
 }
 
 fn context_lengths(body: &str) -> Vec<Option<i64>> {
-    decode_model_list(body, &mut ModelSlugs::default())
-        .into_iter()
-        .map(|model| model.context_length)
-        .collect()
+    decode_model_list(body, &mut ModelSlugs::default()).into_iter().map(|model| model.context_length).collect()
 }
 
 #[test]
 fn openrouter_prefers_the_top_providers_window() {
-    assert_eq!(
-        context_lengths(&fixture("models.json")),
-        [Some(262144), Some(2000000), Some(8192)]
-    );
+    assert_eq!(context_lengths(&fixture("models.json")), [Some(262144), Some(2000000), Some(8192)]);
 }
 
 #[test]
@@ -1287,18 +1030,13 @@ fn openrouter_reads_the_selected_models_window() {
         let mut connection = map(connection);
         connection.insert("account".to_owned(), json!(STUB_ACCOUNT));
         let chat = loopback_openrouter_chat(&config, Value::Object(connection));
-        Connection::new(&runtime, &chat, &config)
-            .unwrap()
-            .max_context_size()
+        Connection::new(&runtime, &chat, &config).unwrap().max_context_size()
     };
     assert_eq!(size(json!({"model": "test/model-1"})), Some(262144));
     assert_eq!(size(json!({"model": "openrouter/auto"})), Some(2000000));
     assert_eq!(size(json!({"model": "test/absent"})), None);
     assert_eq!(size(json!({})), None);
-    let paths: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
+    let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
     assert_eq!(paths, ["/api/v1/models"; 3]);
 }
 
@@ -1308,9 +1046,7 @@ fn prefill(runtime: &Runtime, id: &str) -> Option<i64> {
     let mut chat = runtime.open_chat(id).unwrap();
     let adapter = runtime.connection(id).unwrap();
     update_chat_connection_context_size(&mut chat, &config, &adapter).unwrap();
-    let size = chat
-        .setting(&config, Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat.setting(&config, Kind::Connection, "context_size").unwrap();
     size.value.as_i64()
 }
 
@@ -1339,9 +1075,7 @@ fn a_generation_fills_a_missing_window_or_refuses_without_one() {
     let id = koboldcpp_chat(&runtime, port, None);
     let mut chat = runtime.open_chat(&id).unwrap();
     ensure_chat_context_size(&mut chat, &config, &runtime.connection(&id).unwrap()).unwrap();
-    let size = chat
-        .setting(&config, Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat.setting(&config, Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
     let (port, _requests) = max_context("not json at all");
     let id = koboldcpp_chat(&runtime, port, None);
@@ -1361,9 +1095,7 @@ fn opening_a_chat_fills_its_window() {
     runtime.open_chat(&id).unwrap();
     wait_refreshed(&events, &id);
     let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
-    let size = chat
-        .setting(&runtime.config(), Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat.setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
 }
 
@@ -1377,39 +1109,20 @@ fn koboldcpp_counts_each_item_less_its_empty_text_count_and_stamps_messages() {
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     let message = add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
-    let estimates: Vec<(Option<i64>, Method)> = snapshot
-        .plan
-        .candidates
-        .iter()
-        .map(|item| (item.estimate.value, item.estimate.method))
-        .collect();
+    let estimates: Vec<(Option<i64>, Method)> =
+        snapshot.plan.candidates.iter().map(|item| (item.estimate.value, item.estimate.method)).collect();
     let system = "Be brief.".chars().count() as i64;
     let user = "User:\nHello there.\n\n".chars().count() as i64;
-    assert_eq!(
-        estimates,
-        [
-            (Some(system), Method::TokenCount),
-            (Some(user), Method::TokenCount)
-        ]
-    );
+    assert_eq!(estimates, [(Some(system), Method::TokenCount), (Some(user), Method::TokenCount)]);
     let prompt = "Be brief.\n\nUser:\nHello there.\n\nAssistant:\n";
     let measured = prompt.chars().count() as i64 + 1;
-    assert_eq!(
-        snapshot.measured_count,
-        Some(Estimate::measured(measured, Method::TokenCount))
-    );
+    assert_eq!(snapshot.measured_count, Some(Estimate::measured(measured, Method::TokenCount)));
     let chat = runtime.open_chat(&id).unwrap();
     let stamped = chat.find_message(&message).unwrap();
     assert_eq!(stamped.content_tokens().0, Some(12));
-    let counted: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(_, body)| counted_prompt(&body))
-        .collect();
+    let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
     freeze(&runtime, &id);
-    let recounted: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(_, body)| counted_prompt(&body))
-        .collect();
+    let recounted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
     assert!(counted.contains(&"Hello there.".to_owned()));
     assert_eq!(recounted, [prompt]);
 }
@@ -1421,13 +1134,7 @@ fn koboldcpp_items_fall_back_to_estimates_when_the_backend_cannot_count() {
     let id = koboldcpp_chat(&runtime, closed_port(), Some("Be brief."));
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
-    assert!(
-        snapshot
-            .plan
-            .candidates
-            .iter()
-            .all(|item| item.estimate.method == Method::ByteClasses)
-    );
+    assert!(snapshot.plan.candidates.iter().all(|item| item.estimate.method == Method::ByteClasses));
     assert_eq!(snapshot.measured_count, None);
 }
 
@@ -1457,30 +1164,15 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
         .map(|item| item.estimate.value)
         .collect();
     let count = |text: &str| Some(text.chars().count() as i64);
-    assert_eq!(
-        turns,
-        [
-            count("User:\nHello.\n\n"),
-            count("Assistant:\nA reply.\n\n")
-        ]
-    );
+    assert_eq!(turns, [count("User:\nHello.\n\n"), count("Assistant:\nA reply.\n\n")]);
     let chat = runtime.open_chat(&id).unwrap();
     let stamp = |message_id: &str| {
         let (tokens, hash) = chat.find_message(message_id).unwrap().content_tokens();
         (tokens, hash.map(str::to_owned))
     };
-    assert_eq!(
-        stamp(&user),
-        (Some(6), Some(hash_context_content("Hello.")))
-    );
-    assert_eq!(
-        stamp(&model),
-        (Some(8), Some(hash_context_content("A reply.")))
-    );
-    let counted: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(_, body)| counted_prompt(&body))
-        .collect();
+    assert_eq!(stamp(&user), (Some(6), Some(hash_context_content("Hello."))));
+    assert_eq!(stamp(&model), (Some(8), Some(hash_context_content("A reply."))));
+    let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
     assert_eq!(
         counted,
         [
@@ -1508,29 +1200,14 @@ fn koboldcpp_content_counts_skip_empty_text_and_fail_to_none_after_the_offset() 
     });
     let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     let connection = runtime.connection(&id).unwrap();
-    let count = |text| {
-        koboldcpp::KEY
-            .adapter()
-            .count_content_tokens(&connection, text)
-    };
+    let count = |text| koboldcpp::KEY.adapter().count_content_tokens(&connection, text);
     assert_eq!(count(""), None);
     assert!(received(&requests).is_empty());
     assert_eq!(count("The road is long."), Some(7));
     assert_eq!(count("Beyond the village."), Some(10));
     assert_eq!(count("After the well runs dry."), None);
-    let counted: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(_, body)| counted_prompt(&body))
-        .collect();
-    assert_eq!(
-        counted,
-        [
-            "",
-            "The road is long.",
-            "Beyond the village.",
-            "After the well runs dry."
-        ]
-    );
+    let counted: Vec<String> = received(&requests).into_iter().map(|(_, body)| counted_prompt(&body)).collect();
+    assert_eq!(counted, ["", "The road is long.", "Beyond the village.", "After the well runs dry."]);
 }
 
 // OpenRouter's counts and canonical slugs.
@@ -1541,10 +1218,7 @@ fn the_model_list_resolves_aliases() {
     let model = "mistralai/mistral-large";
     assert_eq!(vocabulary(model, &slugs), None);
     decode_model_list(&fixture("models-alias.json"), &mut slugs);
-    assert_eq!(
-        canonicalize_model_name(model, &slugs),
-        Some("mistral-large-2411")
-    );
+    assert_eq!(canonicalize_model_name(model, &slugs), Some("mistral-large-2411"));
     assert_eq!(vocabulary(model, &slugs), Some("mistral"));
 }
 
@@ -1574,10 +1248,7 @@ fn listing_openrouter_models_records_their_slugs_for_counting() {
     let models = adapter.list_models().unwrap();
     assert_eq!(models[0].name, "Mistral Large");
     let after = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
-    assert_eq!(
-        after.unwrap().measured_count.unwrap().method,
-        Method::Tokenizer
-    );
+    assert_eq!(after.unwrap().measured_count.unwrap().method, Method::Tokenizer);
 }
 
 #[test]
@@ -1604,10 +1275,7 @@ fn openrouter_counts_through_the_selected_vocabulary() {
     let snapshot = freeze(&runtime, &id);
     let vocabulary = runtime.vocabulary("llama3").unwrap();
     let count = vocabulary.count(&render_proxy_prompt(&snapshot)).unwrap() as i64;
-    assert_eq!(
-        snapshot.measured_count,
-        Some(Estimate::measured(count, Method::Tokenizer))
-    );
+    assert_eq!(snapshot.measured_count, Some(Estimate::measured(count, Method::Tokenizer)));
     set_connection(&runtime, &id, json!({"model": "anthropic/claude-sonnet-5"}));
     assert_eq!(freeze(&runtime, &id).measured_count, None);
 }
@@ -1623,17 +1291,9 @@ fn openrouter_lists_its_models() {
     stage_stub_account(&runtime);
     let chat = loopback_openrouter_chat(&config, json!({"account": STUB_ACCOUNT}));
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
-    let names: Vec<String> = adapter
-        .list_models()
-        .unwrap()
-        .into_iter()
-        .map(|model| model.name)
-        .collect();
+    let names: Vec<String> = adapter.list_models().unwrap().into_iter().map(|model| model.name).collect();
     assert_eq!(names, ["Model One", "Auto Router", "Model Three"]);
-    let paths: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
+    let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
     assert_eq!(paths, ["/api/v1/models"]);
 }
 
@@ -1642,14 +1302,9 @@ fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names()
     let runtime = runtime("listing-model-providers");
     stage(&runtime, json!({}));
     let providers = static_fixture("providers.json");
-    let reply = [
-        r#"data: {"choices":[{"delta":{"content":"OK."},"finish_reason":"stop"}]}"#,
-        "",
-        "data: [DONE]",
-        "",
-        "",
-    ]
-    .join("\n");
+    let reply =
+        [r#"data: {"choices":[{"delta":{"content":"OK."},"finish_reason":"stop"}]}"#, "", "data: [DONE]", "", ""]
+            .join("\n");
     let (port, requests) = serve(move |path, _| match path {
         "/api/v1/providers" => (200, providers.to_owned()),
         _ => (200, reply.clone()),
@@ -1662,27 +1317,14 @@ fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names()
         .map(|provider| (provider.id, provider.name))
         .collect();
     let named = |id: &str, name: &str| (id.to_owned(), name.to_owned());
-    assert_eq!(
-        listed,
-        [
-            named("atlas-cloud", "AtlasCloud"),
-            named("chutes", "Chutes"),
-            named("nameless", "nameless"),
-        ]
-    );
+    assert_eq!(listed, [named("atlas-cloud", "AtlasCloud"), named("chutes", "Chutes"), named("nameless", "nameless"),]);
     stage_stub_account(&runtime);
-    let routed =
-        json!({"account": STUB_ACCOUNT, "context_size": 8192, "model_providers": ["chutes"]});
+    let routed = json!({"account": STUB_ACCOUNT, "context_size": 8192, "model_providers": ["chutes"]});
     let id = openrouter_chat(&runtime, None, routed);
     let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
     let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
-    Connection::new(&runtime, &chat, &config)
-        .unwrap()
-        .stream(generation);
-    let paths: Vec<String> = received(&requests)
-        .into_iter()
-        .map(|(path, _)| path)
-        .collect();
+    Connection::new(&runtime, &chat, &config).unwrap().stream(generation);
+    let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
     assert_eq!(paths, ["/api/v1/providers", "/api/v1/chat/completions"]);
 }
 
@@ -1697,10 +1339,7 @@ fn koboldcpp_lists_no_models_or_model_providers() {
     );
     let config = runtime.config();
     assert_eq!(
-        runtime
-            .list_model_providers(config.provider(koboldcpp::KEY))
-            .unwrap_err()
-            .to_string(),
+        runtime.list_model_providers(config.provider(koboldcpp::KEY)).unwrap_err().to_string(),
         "Model providers are not available for provider \"KoboldCPP\"."
     );
 }
@@ -1709,29 +1348,18 @@ fn koboldcpp_lists_no_models_or_model_providers() {
 fn a_library_connection_lists_its_models_with_its_values_applied() {
     let runtime = runtime("listing-library");
     assert_eq!(
-        runtime
-            .list_library_connection_models(None, &Map::new())
-            .unwrap_err()
-            .to_string(),
+        runtime.list_library_connection_models(None, &Map::new()).unwrap_err().to_string(),
         "Choose a connection provider first."
     );
     let values = map(json!({"provider": "koboldcpp"}));
     assert_eq!(
-        runtime
-            .list_library_connection_models(None, &values)
-            .unwrap_err()
-            .to_string(),
+        runtime.list_library_connection_models(None, &values).unwrap_err().to_string(),
         "Model picker is not available for provider \"KoboldCPP\"."
     );
     let values = map(json!({"provider": "koboldcpp", "protocol": "text_completions"}));
-    let name = runtime
-        .save_library_object(Kind::Connection, None, "Local", &values)
-        .unwrap();
+    let name = runtime.save_library_object(Kind::Connection, None, "Local", &values).unwrap();
     assert_eq!(
-        runtime
-            .list_library_connection_models(Some(&name), &Map::new())
-            .unwrap_err()
-            .to_string(),
+        runtime.list_library_connection_models(Some(&name), &Map::new()).unwrap_err().to_string(),
         "Model picker is not available for provider \"KoboldCPP\"."
     );
 }
@@ -1739,20 +1367,10 @@ fn a_library_connection_lists_its_models_with_its_values_applied() {
 #[test]
 fn only_openrouter_connections_hold_the_routing_fields() {
     let config = Config::default();
-    for key in [
-        "model_providers",
-        "model_quantizations",
-        "allow_fallback_providers",
-    ] {
+    for key in ["model_providers", "model_quantizations", "allow_fallback_providers"] {
         assert!(!ConnectionPreset::is_universal_field(key));
-        assert!(ConnectionPreset::persists(
-            key,
-            config.provider(openrouter::KEY)
-        ));
-        assert!(!ConnectionPreset::persists(
-            key,
-            config.provider(koboldcpp::KEY)
-        ));
+        assert!(ConnectionPreset::persists(key, config.provider(openrouter::KEY)));
+        assert!(!ConnectionPreset::persists(key, config.provider(koboldcpp::KEY)));
     }
     assert!(ConnectionPreset::is_universal_field("context_size"));
 }
@@ -1766,15 +1384,9 @@ fn a_connection_preset_keeps_its_routing() {
         "model_providers": ["chutes"],
         "allow_fallback_providers": false,
     }));
-    let name = runtime
-        .save_library_object(Kind::Connection, None, "Routing preset", &values)
-        .unwrap();
+    let name = runtime.save_library_object(Kind::Connection, None, "Routing preset", &values).unwrap();
     let config = runtime.config();
-    let preset = config
-        .connection_presets
-        .iter()
-        .find(|preset| preset.name == name)
-        .unwrap();
+    let preset = config.connection_presets.iter().find(|preset| preset.name == name).unwrap();
     assert_eq!(preset.model_providers, ["chutes"]);
     assert!(!preset.allow_fallback_providers);
 }
@@ -1792,9 +1404,7 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
     chat_id.set(id.clone()).unwrap();
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     assert!(runtime.with_chat(&id, |_| ()).is_err());
-    let state = scratch::chats_dir("retrieval-closed")
-        .join(&id)
-        .join("state.json");
+    let state = scratch::chats_dir("retrieval-closed").join(&id).join("state.json");
     assert!(!fs::read_to_string(state).unwrap().contains("context_size"));
 }
 
@@ -1820,9 +1430,7 @@ fn a_chat_closed_and_reopened_while_its_metadata_is_fetched_learns_nothing() {
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     wait_refreshed(&events, &id);
     let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
-    let size = chat
-        .setting(&runtime.config(), Kind::Connection, "context_size")
-        .unwrap();
+    let size = chat.setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(8192));
     let reports = logs::reports_since(mark, &id);
     assert_eq!(reports.len(), 1);
@@ -1862,9 +1470,7 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     let runtime = runtime("inspect-send");
     stage(&runtime, json!({}));
     let values = map(json!({"rows": [{"section": "system_prompt"}], "trim_spaces": true}));
-    runtime
-        .save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values)
-        .unwrap();
+    runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &values).unwrap();
     let id = koboldcpp_chat(&runtime, closed_port(), Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let before = runtime.open_chat(&id).unwrap();
@@ -1876,10 +1482,7 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
     let chat_dir = scratch::chats_dir("inspect-send").join(&id);
     assert!(!Store::new(&chat_dir).dir().exists());
-    assert_eq!(
-        runtime.inspect_chat_send(&id, "   ").unwrap(),
-        runtime.inspect_chat_send(&id, "").unwrap()
-    );
+    assert_eq!(runtime.inspect_chat_send(&id, "   ").unwrap(), runtime.inspect_chat_send(&id, "").unwrap());
 }
 
 #[test]
@@ -1892,19 +1495,12 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let inspection = decode(&runtime.inspect_chat_continue(&id, &tail).unwrap());
     let artifact = inspection["artifact"].as_str().unwrap();
     assert!(artifact.ends_with("Its first customer was the sunrise itself."));
-    let names: Vec<&Value> = inspection["tree"]["children"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|node| &node["name"])
-        .collect();
+    let names: Vec<&Value> =
+        inspection["tree"]["children"].as_array().unwrap().iter().map(|node| &node["name"]).collect();
     assert_eq!(names, ["items", "story_string", "filler_message"]);
     let first = runtime.open_chat(&id).unwrap().turns[0].id.clone();
     let error = runtime.inspect_chat_continue(&id, &first).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Only the newest message can be continued."
-    );
+    assert_eq!(error.to_string(), "Only the newest message can be continued.");
 }
 
 #[test]
@@ -1918,13 +1514,8 @@ fn inspecting_refuses_as_generating_does() {
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
     let error = runtime.inspect_chat_continue(&id, &tail).unwrap_err();
-    assert_eq!(
-        error.to_string(),
-        "Continuing a message requires a text-completions connection."
-    );
-    runtime
-        .with_chat(&id, |chat| chat.streaming = true)
-        .unwrap();
+    assert_eq!(error.to_string(), "Continuing a message requires a text-completions connection.");
+    runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
     let error = runtime.inspect_chat_swipe(&id, &tail).unwrap_err();
     assert_eq!(error.to_string(), "Streaming in progress.");
 }
@@ -1933,11 +1524,7 @@ fn inspecting_refuses_as_generating_does() {
 fn an_impossible_window_inspects_as_over_budget() {
     let runtime = runtime("inspect-impossible-window");
     stage(&runtime, json!({}));
-    let id = koboldcpp_chat(
-        &runtime,
-        closed_port(),
-        Some("You are a concise storyteller."),
-    );
+    let id = koboldcpp_chat(&runtime, closed_port(), Some("You are a concise storyteller."));
     add_user_turn(&runtime, &id, "Hello there.");
     set_connection(&runtime, &id, json!({"context_size": 100}));
     set_samplers(&runtime, &id, json!({"max_tokens": 256}));
@@ -1956,10 +1543,7 @@ fn a_measured_count_reaches_the_inspection() {
     let id = koboldcpp_chat(&runtime, port, Some(SYSTEM_PROMPT));
     populate(&runtime, &id, populate_standard_transcript);
     let count = inspect(&runtime, &id)["count"].clone();
-    assert_eq!(
-        count,
-        json!({"unit": "tokens", "value": 1234, "method": "token_count", "confidence": 1.0})
-    );
+    assert_eq!(count, json!({"unit": "tokens", "value": 1234, "method": "token_count", "confidence": 1.0}));
 }
 
 #[test]
@@ -2005,34 +1589,22 @@ fn openrouter_exceptions_canonicalize_inspected_models() {
     let canonical = |model| canonicalize_model_name(model, &ModelSlugs::default());
     assert_eq!(canonical("thedrummer/rocinante-12b"), Some("mistral-nemo"));
     assert_eq!(canonical("microsoft/wizardlm-2-8x22b"), Some("mixtral"));
-    assert_eq!(
-        canonical("deepseek/deepseek-r1-distill-llama-70b"),
-        Some("llama-3")
-    );
+    assert_eq!(canonical("deepseek/deepseek-r1-distill-llama-70b"), Some("llama-3"));
     assert_eq!(canonical("gryphe/mythomax-l2-13b"), Some("llama-2"));
     assert_eq!(canonical("mancer/weaver"), Some("llama-2"));
-    assert_eq!(
-        vocabulary("thedrummer/rocinante-12b", &ModelSlugs::default()),
-        Some("mistral-tekken")
-    );
+    assert_eq!(vocabulary("thedrummer/rocinante-12b", &ModelSlugs::default()), Some("mistral-tekken"));
 }
 
 #[test]
 fn openrouter_fragments_parse_publisher_generations() {
     let canonical = |model| canonicalize_model_name(model, &ModelSlugs::default());
-    assert_eq!(
-        canonical("meta-llama/llama-3.1-8b-instruct"),
-        Some("llama-3")
-    );
+    assert_eq!(canonical("meta-llama/llama-3.1-8b-instruct"), Some("llama-3"));
     assert_eq!(canonical("google/gemma-4-31b-it:free"), Some("gemma-4"));
     assert_eq!(canonical("google/gemini-2.5-flash"), Some("gemini-2"));
     assert_eq!(canonical("openai/gpt-5.4-mini:batch"), Some("gpt-5"));
     assert_eq!(canonical("openai/o3-mini-high"), Some("o3"));
     assert_eq!(canonical("mistralai/ministral-8b-2512"), Some("ministral"));
-    assert_eq!(
-        canonical("mistralai/mixtral-8x22b-instruct"),
-        Some("mixtral")
-    );
+    assert_eq!(canonical("mistralai/mixtral-8x22b-instruct"), Some("mixtral"));
     assert_eq!(canonical("z-ai/glm-5.2"), Some("glm-5"));
     assert_eq!(canonical("qwen/qwen3.6-35b-a3b"), Some("qwen-3.6"));
     assert_eq!(canonical("moonshotai/kimi-k2.7-code"), Some("kimi-k2"));
@@ -2040,10 +1612,7 @@ fn openrouter_fragments_parse_publisher_generations() {
 
 #[test]
 fn openrouter_model_ids_are_lowercased() {
-    assert_eq!(
-        canonicalize_model_name("Meta-Llama/Llama-3.1-8B-Instruct", &ModelSlugs::default()),
-        Some("llama-3")
-    );
+    assert_eq!(canonicalize_model_name("Meta-Llama/Llama-3.1-8B-Instruct", &ModelSlugs::default()), Some("llama-3"));
 }
 
 #[test]
@@ -2053,10 +1622,7 @@ fn the_longest_openrouter_fragment_wins() {
     assert_eq!(canonical("openai/gpt-4.1-nano"), Some("gpt-4.1"));
     assert_eq!(canonical("openai/gpt-4-turbo"), Some("gpt-4"));
     assert_eq!(canonical("cohere/command-r7b-12-2024"), Some("command-r7b"));
-    assert_eq!(
-        canonical("cohere/command-r-plus-08-2024"),
-        Some("command-r")
-    );
+    assert_eq!(canonical("cohere/command-r-plus-08-2024"), Some("command-r"));
     assert_eq!(canonical("qwen/qwen3.5-27b"), Some("qwen-3.5"));
     assert_eq!(canonical("qwen/qwen3-coder-next"), Some("qwen-3"));
 }
@@ -2081,10 +1647,7 @@ fn a_provider_without_canonicalization_selects_no_vocabulary() {
     let model = "meta-llama/llama-3.1-8b-instruct";
     assert_eq!(adapter.canonicalize_model_name(&runtime, model), None);
     let adapter = openrouter::KEY.adapter();
-    assert_eq!(
-        adapter.canonicalize_model_name(&runtime, model),
-        Some("llama-3")
-    );
+    assert_eq!(adapter.canonicalize_model_name(&runtime, model), Some("llama-3"));
 }
 
 // The registry.
@@ -2097,9 +1660,7 @@ fn the_registry_lists_each_provider_once_with_what_it_needs() {
     let unique: HashSet<ProviderKey> = keys.iter().copied().collect();
     assert_eq!(unique.len(), keys.len());
     let config = Config::default();
-    let shipped: Vec<ProviderKey> = (config.providers.iter())
-        .map(|provider| provider.key)
-        .collect();
+    let shipped: Vec<ProviderKey> = (config.providers.iter()).map(|provider| provider.key).collect();
     assert_eq!(shipped, keys);
     for adapter in ADAPTERS {
         let key = adapter.key();
@@ -2117,10 +1678,7 @@ fn the_registry_lists_each_provider_once_with_what_it_needs() {
         }
         for &field in adapter.connection_fields() {
             assert!(ConnectionPreset::is_known_field(field), "{key:?}: {field}");
-            assert!(
-                !ConnectionPreset::is_universal_field(field),
-                "{key:?}: {field}"
-            );
+            assert!(!ConnectionPreset::is_universal_field(field), "{key:?}: {field}");
         }
     }
 }
@@ -2133,18 +1691,9 @@ fn a_provider_key_is_its_registered_name() {
         let read: ProviderKey = serde_json::from_value(json!(key.name())).unwrap();
         assert_eq!(read, key);
     }
-    assert_eq!(
-        serde_json::to_value(koboldcpp::KEY).unwrap(),
-        json!("koboldcpp")
-    );
-    assert_eq!(
-        serde_json::to_value(openrouter::KEY).unwrap(),
-        json!("openrouter")
-    );
-    assert_eq!(
-        serde_json::to_value(codex::KEY).unwrap(),
-        json!("openai-codex")
-    );
+    assert_eq!(serde_json::to_value(koboldcpp::KEY).unwrap(), json!("koboldcpp"));
+    assert_eq!(serde_json::to_value(openrouter::KEY).unwrap(), json!("openrouter"));
+    assert_eq!(serde_json::to_value(codex::KEY).unwrap(), json!("openai-codex"));
     assert_eq!(ProviderKey::parse("ollama"), None);
     assert_eq!(ProviderKey::parse("KoboldCPP"), None);
     assert!(serde_json::from_value::<ProviderKey>(json!("ollama")).is_err());
@@ -2167,15 +1716,11 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 #[test]
 fn no_source_file_outside_the_provider_module_names_a_provider() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let names: Vec<String> = ProviderKey::all()
-        .flat_map(|key| [key.name(), key.label()])
-        .map(str::to_lowercase)
-        .collect();
+    let names: Vec<String> =
+        ProviderKey::all().flat_map(|key| [key.name(), key.label()]).map(str::to_lowercase).collect();
     let mut named = Vec::new();
     for path in files(&src) {
-        if path.starts_with(src.join("provider"))
-            || path.file_name().is_some_and(|name| name == "tests.rs")
-        {
+        if path.starts_with(src.join("provider")) || path.file_name().is_some_and(|name| name == "tests.rs") {
             continue;
         }
         let Ok(text) = fs::read_to_string(&path) else {
@@ -2212,38 +1757,24 @@ fn the_connection_test_and_the_model_listing_read_the_account() {
     assert_eq!(personal.list_models().unwrap().len(), 3);
     let none = connection(Value::Null);
     let gone = connection(json!("Gone"));
-    for (connection, refusal) in [
-        (&none, "API key is required."),
-        (&gone, "OpenRouter has no account named \"Gone\"."),
-    ] {
-        assert_eq!(
-            connection.test_connection().unwrap_err().to_string(),
-            refusal
-        );
+    for (connection, refusal) in [(&none, "API key is required."), (&gone, "OpenRouter has no account named \"Gone\".")]
+    {
+        assert_eq!(connection.test_connection().unwrap_err().to_string(), refusal);
         assert_eq!(connection.list_models().unwrap_err().to_string(), refusal);
     }
-    let sent: Vec<(String, Option<String>)> = (requests.try_iter())
-        .map(|request| (request.path.clone(), request.bearer()))
-        .collect();
+    let sent: Vec<(String, Option<String>)> =
+        (requests.try_iter()).map(|request| (request.path.clone(), request.bearer())).collect();
     let personal = Some("personal-key".to_owned());
     assert_eq!(
         sent,
-        [
-            ("/api/v1/chat/completions".to_owned(), personal.clone()),
-            ("/api/v1/models".to_owned(), personal)
-        ]
+        [("/api/v1/chat/completions".to_owned(), personal.clone()), ("/api/v1/models".to_owned(), personal)]
     );
-    for (account, refusal) in [
-        (Value::Null, "API key is required."),
-        (json!("Gone"), "OpenRouter has no account named \"Gone\"."),
-    ] {
+    for (account, refusal) in
+        [(Value::Null, "API key is required."), (json!("Gone"), "OpenRouter has no account named \"Gone\".")]
+    {
         let values = map(json!({"provider": "openrouter", "account": account}));
         let listed = runtime.list_library_connection_models(None, &values);
-        assert_eq!(
-            listed.unwrap_err().to_string(),
-            refusal,
-            "the library's listing"
-        );
+        assert_eq!(listed.unwrap_err().to_string(), refusal, "the library's listing");
     }
 }
 
@@ -2260,10 +1791,7 @@ fn a_provider_needing_no_key_sends_its_accounts_or_none() {
     stage_account(&runtime, koboldcpp::KEY, "Home", "home-key");
     runtime.test_chat_connection(&id).unwrap();
     set_connection(&runtime, &id, json!({"account": "Gone"}));
-    assert_eq!(
-        runtime.test_chat_connection(&id).unwrap_err().to_string(),
-        "KoboldCPP has no account named \"Gone\"."
-    );
+    assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "KoboldCPP has no account named \"Gone\".");
     let bearers: Vec<Option<String>> = (requests.try_iter())
         .filter(|request| request.path == "/api/extra/generate/stream")
         .map(|request| request.bearer())
@@ -2304,12 +1832,7 @@ fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value)
 }
 
 /// The chat's connection with Codex on loopback.
-fn codex_connection<'a>(
-    runtime: &'a Runtime,
-    id: &str,
-    backend: u16,
-    issuer: u16,
-) -> Connection<'a> {
+fn codex_connection<'a>(runtime: &'a Runtime, id: &str, backend: u16, issuer: u16) -> Connection<'a> {
     let config = loopback_codex_config(runtime, backend, issuer);
     let chat = runtime.with_chat(id, |chat| chat.clone()).unwrap();
     Connection::new(runtime, &chat, &config).unwrap()
@@ -2318,66 +1841,33 @@ fn codex_connection<'a>(
 #[test]
 fn codex_ships_its_backend_and_issuer_and_takes_a_login_and_a_model() {
     let adapter = codex::KEY.adapter();
-    assert_eq!(
-        (codex::KEY.name(), adapter.label()),
-        ("openai-codex", "OpenAI Codex")
-    );
+    assert_eq!((codex::KEY.name(), adapter.label()), ("openai-codex", "OpenAI Codex"));
     let config = Config::default();
     let provider = config.provider(codex::KEY);
     assert_eq!(provider.category, ProviderCategory::OauthSubscription);
     assert!(!provider.category.auth_required());
     assert_eq!(provider.connection_fields(), ["model"]);
     let urls: Vec<(EndpointIntent, String)> = (provider.endpoints.iter())
-        .map(|endpoint| {
-            (
-                endpoint.intent,
-                provider.endpoint_url(endpoint.intent).unwrap(),
-            )
-        })
+        .map(|endpoint| (endpoint.intent, provider.endpoint_url(endpoint.intent).unwrap()))
         .collect();
     let url = |intent, url: &str| (intent, url.to_owned());
     assert_eq!(
         urls,
         [
-            url(
-                EndpointIntent::ChatCompletions,
-                "https://chatgpt.com/backend-api/codex/responses"
-            ),
-            url(
-                EndpointIntent::ModelList,
-                "https://chatgpt.com/backend-api/codex/models?client_version=99.0.0"
-            ),
-            url(
-                EndpointIntent::Authorize,
-                "https://auth.openai.com/oauth/authorize"
-            ),
+            url(EndpointIntent::ChatCompletions, "https://chatgpt.com/backend-api/codex/responses"),
+            url(EndpointIntent::ModelList, "https://chatgpt.com/backend-api/codex/models?client_version=99.0.0"),
+            url(EndpointIntent::Authorize, "https://auth.openai.com/oauth/authorize"),
             url(EndpointIntent::Token, "https://auth.openai.com/oauth/token"),
-            url(
-                EndpointIntent::Revoke,
-                "https://auth.openai.com/oauth/revoke"
-            ),
-            url(
-                EndpointIntent::DeviceUserCode,
-                "https://auth.openai.com/api/accounts/deviceauth/usercode"
-            ),
-            url(
-                EndpointIntent::DeviceToken,
-                "https://auth.openai.com/api/accounts/deviceauth/token"
-            ),
+            url(EndpointIntent::Revoke, "https://auth.openai.com/oauth/revoke"),
+            url(EndpointIntent::DeviceUserCode, "https://auth.openai.com/api/accounts/deviceauth/usercode"),
+            url(EndpointIntent::DeviceToken, "https://auth.openai.com/api/accounts/deviceauth/token"),
         ]
     );
     assert_eq!(
         adapter.supported_samplers(Protocol::ChatCompletions),
-        [
-            ("reasoning_effort", "reasoning.effort"),
-            ("verbosity", "text.verbosity")
-        ]
+        [("reasoning_effort", "reasoning.effort"), ("verbosity", "text.verbosity")]
     );
-    assert!(
-        adapter
-            .supported_samplers(Protocol::TextCompletions)
-            .is_empty()
-    );
+    assert!(adapter.supported_samplers(Protocol::TextCompletions).is_empty());
     assert_eq!(provider.protocols(), [Protocol::ChatCompletions]);
 }
 
@@ -2388,10 +1878,7 @@ fn codex_sends_its_golden_body_and_its_login_in_the_headers() {
     stage_login(&runtime, CODEX_ACCOUNT, 3600);
     let id = codex_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
-    assert_eq!(
-        encode(&runtime, &id),
-        golden("27_codex_responses_baseline_send")
-    );
+    assert_eq!(encode(&runtime, &id), golden("27_codex_responses_baseline_send"));
     let connection = codex_connection(&runtime, &id, closed_port(), closed_port());
     let headers = codex::KEY.adapter().headers(&connection).unwrap();
     let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
@@ -2408,11 +1895,7 @@ fn codex_sends_its_golden_body_and_its_login_in_the_headers() {
     let id = codex_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let body = decode(&encode(&runtime, &id));
-    assert_eq!(
-        body.get("instructions"),
-        None,
-        "no system message, no instructions"
-    );
+    assert_eq!(body.get("instructions"), None, "no system message, no instructions");
 }
 
 #[test]
@@ -2429,36 +1912,13 @@ fn codex_places_its_two_samplers_and_sends_no_other() {
     })));
     update(&runtime, &id, patch);
     let body = decode(&encode(&runtime, &id));
-    assert_eq!(
-        body["reasoning"],
-        json!({"effort": "high", "summary": "auto"})
-    );
+    assert_eq!(body["reasoning"], json!({"effort": "high", "summary": "auto"}));
     assert_eq!(body["text"], json!({"verbosity": "low"}));
-    let keys: Vec<&str> = body
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(String::as_str)
-        .collect();
-    assert_eq!(
-        keys,
-        [
-            "model",
-            "instructions",
-            "input",
-            "stream",
-            "store",
-            "reasoning",
-            "text"
-        ]
-    );
+    let keys: Vec<&str> = body.as_object().unwrap().keys().map(String::as_str).collect();
+    assert_eq!(keys, ["model", "instructions", "input", "stream", "store", "reasoning", "text"]);
     let test = decode(&encode_connection_test(&runtime, &id));
     assert_eq!(test["input"][0]["content"][0]["text"], "Reply with OK.");
-    assert_eq!(
-        test.get("max_tokens"),
-        None,
-        "the one-token override falls away"
-    );
+    assert_eq!(test.get("max_tokens"), None, "the one-token override falls away");
 }
 
 #[test]
@@ -2512,23 +1972,14 @@ fn codex_decodes_its_stream_fixtures() {
         "type": "response.incomplete",
         "response": {"incomplete_details": {"reason": "max_output_tokens"}},
     }));
-    assert_eq!(
-        incomplete.finish_reason.as_deref(),
-        Some("max_output_tokens")
-    );
+    assert_eq!(incomplete.finish_reason.as_deref(), Some("max_output_tokens"));
     let failed = json!({
         "type": "response.failed",
         "response": {"error": {"code": "server_error", "message": "The model failed."}},
     });
-    assert_eq!(
-        decode(failed),
-        Event::Failed("The model failed. (server_error)".to_owned())
-    );
+    assert_eq!(decode(failed), Event::Failed("The model failed. (server_error)".to_owned()));
     let error = json!({"type": "error", "code": "rate_limit_exceeded", "message": "Slow down."});
-    assert_eq!(
-        decode(error),
-        Event::Failed("Slow down. (rate_limit_exceeded)".to_owned())
-    );
+    assert_eq!(decode(error), Event::Failed("Slow down. (rate_limit_exceeded)".to_owned()));
     let other = delta(json!({"type": "response.output_item.added", "item": {}}));
     assert_eq!(other, Delta::default());
     assert_eq!(codex::decode_event(None).unwrap(), Event::Done);
@@ -2538,10 +1989,7 @@ fn codex_decodes_its_stream_fixtures() {
 fn codex_reads_its_errors_and_replans_only_an_overflow() {
     let adapter = codex::KEY.adapter();
     let read = |body: Value| adapter.parse_error(&body);
-    assert_eq!(
-        read(json!({"error": {"message": "Bad model."}})),
-        "Bad model."
-    );
+    assert_eq!(read(json!({"error": {"message": "Bad model."}})), "Bad model.");
     assert_eq!(read(json!({"message": "Not found."})), "Not found.");
     assert_eq!(read(json!({"detail": "x"})), r#"{"detail":"x"}"#);
     let runtime = runtime("codex-overflow");
@@ -2550,11 +1998,8 @@ fn codex_reads_its_errors_and_replans_only_an_overflow() {
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let connection = codex_connection(&runtime, &id, closed_port(), closed_port());
-    let refused = |status, body: &str| TransportError::RequestFailed {
-        message: String::new(),
-        status,
-        body: body.to_owned(),
-    };
+    let refused =
+        |status, body: &str| TransportError::RequestFailed { message: String::new(), status, body: body.to_owned() };
     let recover = |error| adapter.recover(&connection, &error, &snapshot);
     for body in [
         r#"{"error":{"code":"context_length_exceeded","message":"Too long."}}"#,
@@ -2563,23 +2008,11 @@ fn codex_reads_its_errors_and_replans_only_an_overflow() {
     ] {
         assert_eq!(recover(refused(400, body)), Recovery::Replan, "{body}");
     }
-    assert_eq!(
-        recover(refused(400, r#"{"error":{"message":"Bad."}}"#)),
-        Recovery::No
-    );
-    assert_eq!(
-        recover(refused(500, "context_length_exceeded")),
-        Recovery::No
-    );
-    let resent = Snapshot {
-        resent: true,
-        ..snapshot.clone()
-    };
+    assert_eq!(recover(refused(400, r#"{"error":{"message":"Bad."}}"#)), Recovery::No);
+    assert_eq!(recover(refused(500, "context_length_exceeded")), Recovery::No);
+    let resent = Snapshot { resent: true, ..snapshot.clone() };
     let unauthorized = refused(401, "");
-    assert_eq!(
-        adapter.recover(&connection, &unauthorized, &resent),
-        Recovery::No
-    );
+    assert_eq!(adapter.recover(&connection, &unauthorized, &resent), Recovery::No);
 }
 
 const CODEX_MODELS: &str = r#"{"models":[
@@ -2600,22 +2033,13 @@ fn codex_lists_its_models_but_the_hidden_and_reads_the_window() {
     let id = codex_chat(&runtime, None, json!({}));
     let connection = codex_connection(&runtime, &id, backend, closed_port());
     let models = connection.list_models().unwrap();
-    let listed: Vec<(&str, &str, Option<i64>)> = (models.iter())
-        .map(|model| (model.id.as_str(), model.name.as_str(), model.context_length))
-        .collect();
-    assert_eq!(
-        listed,
-        [
-            ("gpt-5.3-codex", "GPT 5.3 Codex", Some(272_000)),
-            ("gpt-5.2", "GPT 5.2", Some(400_000)),
-        ]
-    );
+    let listed: Vec<(&str, &str, Option<i64>)> =
+        (models.iter()).map(|model| (model.id.as_str(), model.name.as_str(), model.context_length)).collect();
+    assert_eq!(listed, [("gpt-5.3-codex", "GPT 5.3 Codex", Some(272_000)), ("gpt-5.2", "GPT 5.2", Some(400_000)),]);
     assert_eq!(connection.max_context_size(), Some(272_000));
     let request = requests.recv().unwrap();
     assert_eq!(request.bearer().as_deref(), Some("access-1"));
-    assert!(
-        (request.head.to_lowercase()).contains(&format!("chatgpt-account-id: {CODEX_ACCOUNT_ID}"))
-    );
+    assert!((request.head.to_lowercase()).contains(&format!("chatgpt-account-id: {CODEX_ACCOUNT_ID}")));
 }
 
 #[test]
@@ -2635,32 +2059,17 @@ fn codex_refuses_a_connection_test_and_a_listing_without_a_login() {
     }
     let id = codex_chat(&runtime, None, json!({"account": "Gone"}));
     let connection = codex_connection(&runtime, &id, backend, closed_port());
-    assert_eq!(
-        connection.test_connection().unwrap_err().to_string(),
-        "OpenAI Codex has no account named \"Gone\"."
-    );
-    assert!(
-        received(&requests).is_empty(),
-        "the backend was asked nothing"
-    );
+    assert_eq!(connection.test_connection().unwrap_err().to_string(), "OpenAI Codex has no account named \"Gone\".");
+    assert!(received(&requests).is_empty(), "the backend was asked nothing");
 }
 
 #[test]
 fn codex_counts_its_slugs_by_the_shared_fragments_vocabulary() {
     let runtime = runtime("codex-vocabulary");
     let adapter = codex::KEY.adapter();
-    assert_eq!(
-        adapter.canonicalize_model_name(&runtime, "gpt-5.3-codex"),
-        Some("gpt-5")
-    );
-    assert_eq!(
-        adapter.canonicalize_model_name(&runtime, "GPT-5.1-Codex-Max"),
-        Some("gpt-5")
-    );
-    assert_eq!(
-        adapter.canonicalize_model_name(&runtime, "codex-mini"),
-        None
-    );
+    assert_eq!(adapter.canonicalize_model_name(&runtime, "gpt-5.3-codex"), Some("gpt-5"));
+    assert_eq!(adapter.canonicalize_model_name(&runtime, "GPT-5.1-Codex-Max"), Some("gpt-5"));
+    assert_eq!(adapter.canonicalize_model_name(&runtime, "codex-mini"), None);
     assert!(find_canonical_vocabulary("gpt-5").is_some());
     stage(&runtime, json!({}));
     let id = codex_chat(&runtime, Some("Be brief."), json!({}));
@@ -2669,14 +2078,7 @@ fn codex_counts_its_slugs_by_the_shared_fragments_vocabulary() {
     let snapshot = freeze(&runtime, &id);
     let (count, method) = connection.count_prompt(&snapshot).unwrap();
     assert_eq!(method, Method::Tokenizer);
-    assert_eq!(
-        connection
-            .adapter()
-            .provider_model(&connection)
-            .unwrap()
-            .as_deref(),
-        Some("gpt-5.3-codex")
-    );
+    assert_eq!(connection.adapter().provider_model(&connection).unwrap().as_deref(), Some("gpt-5.3-codex"));
     let vocabulary = runtime.vocabulary("gpt-oss").unwrap();
     let proxy = vocabulary.count(&render_proxy_prompt(&snapshot)).unwrap();
     assert_eq!(count, i64::try_from(proxy).unwrap());
@@ -2704,11 +2106,7 @@ fn codex_usage_calibrates_the_envelope_served_by_openai_and_drops_reasoning() {
     };
     let mut two = freeze(&runtime, &id);
     sample(&mut two, 20);
-    assert_ne!(
-        freeze(&runtime, &id).budget.unwrap().margin,
-        500,
-        "parity learned"
-    );
+    assert_ne!(freeze(&runtime, &id).budget.unwrap().margin, 500, "parity learned");
     add_model_turn(&runtime, &id, "Hi.");
     add_user_turn(&runtime, &id, "How are you?");
     let mut four = freeze(&runtime, &id);
@@ -2716,14 +2114,7 @@ fn codex_usage_calibrates_the_envelope_served_by_openai_and_drops_reasoning() {
     let adapter = runtime.connection(&id).unwrap();
     let snapshot = freeze(&runtime, &id);
     let overhead = adapter.estimate_overhead(&snapshot).unwrap();
-    let values: Vec<(Option<i64>, Method)> = (overhead.iter())
-        .map(|(_, estimate)| (estimate.value, estimate.method))
-        .collect();
-    assert_eq!(
-        values,
-        [
-            (Some(20), Method::Calibrated),
-            (Some(10), Method::Calibrated)
-        ]
-    );
+    let values: Vec<(Option<i64>, Method)> =
+        (overhead.iter()).map(|(_, estimate)| (estimate.value, estimate.method)).collect();
+    assert_eq!(values, [(Some(20), Method::Calibrated), (Some(10), Method::Calibrated)]);
 }

@@ -6,9 +6,7 @@ use std::path::PathBuf;
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol, ProviderKey};
 use ashyo::context::collect_context_candidates;
-use ashyo::prompt::{
-    Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting,
-};
+use ashyo::prompt::{Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -32,16 +30,12 @@ fn config() -> Config {
         "trim_spaces": false,
         "names_as_stop_strings": false
     });
-    config
-        .update_item(Kind::ContextTemplate, "Default", &map(values))
-        .unwrap();
+    config.update_item(Kind::ContextTemplate, "Default", &map(values)).unwrap();
     config
 }
 
 fn stage_context(config: &mut Config, values: Value) {
-    config
-        .update_item(Kind::ContextTemplate, "Default", &map(values))
-        .unwrap();
+    config.update_item(Kind::ContextTemplate, "Default", &map(values)).unwrap();
 }
 
 /// A chat on `provider` with the system prompt overridden to `system_prompt` when given.
@@ -64,15 +58,12 @@ fn set_instruct_value(chat: &Chat, config: &mut Config, key: &str, value: Value)
     let name = chat.instruct_template(config).unwrap().name.clone();
     let mut values = Map::new();
     values.insert(key.to_owned(), value);
-    config
-        .update_item(Kind::InstructTemplate, &name, &values)
-        .unwrap();
+    config.update_item(Kind::InstructTemplate, &name, &values).unwrap();
 }
 
 /// Set the selected character's example-message blocks.
 fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
-    chat.set_setting(config, Kind::Character, "example_messages", &json!(blocks))
-        .unwrap();
+    chat.set_setting(config, Kind::Character, "example_messages", &json!(blocks)).unwrap();
 }
 
 fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
@@ -82,15 +73,11 @@ fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 
 fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    inputs
-        .render_text_completions_prompt(&candidates(chat, config), continuing)
-        .unwrap()
+    inputs.render_text_completions_prompt(&candidates(chat, config), continuing).unwrap()
 }
 
 fn golden(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/goldens/instruct")
-        .join(format!("{name}.golden"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/instruct").join(format!("{name}.golden"));
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
@@ -139,46 +126,22 @@ fn check_goldens(
 
 #[test]
 fn baseline_renders_every_template_as_its_golden() {
-    check_goldens(
-        TEMPLATES,
-        "baseline",
-        Some(SYSTEM_PROMPT),
-        |chat, _| populate_standard_transcript(chat),
-        false,
-    );
+    check_goldens(TEMPLATES, "baseline", Some(SYSTEM_PROMPT), |chat, _| populate_standard_transcript(chat), false);
 }
 
 #[test]
 fn continuing_leaves_the_last_message_open_without_a_generation_prefix() {
-    check_goldens(
-        &TEMPLATES[..2],
-        "continue",
-        Some(SYSTEM_PROMPT),
-        |chat, _| populate_standard_transcript(chat),
-        true,
-    );
+    check_goldens(&TEMPLATES[..2], "continue", Some(SYSTEM_PROMPT), |chat, _| populate_standard_transcript(chat), true);
 }
 
 #[test]
 fn an_empty_chat_renders_the_story_string_filler_and_generation_prefix() {
-    check_goldens(
-        TEMPLATES,
-        "empty-chat",
-        Some(SYSTEM_PROMPT),
-        |_, _| {},
-        false,
-    );
+    check_goldens(TEMPLATES, "empty-chat", Some(SYSTEM_PROMPT), |_, _| {}, false);
 }
 
 #[test]
 fn an_empty_system_prompt_renders_no_story_string() {
-    check_goldens(
-        TEMPLATES,
-        "empty-system",
-        None,
-        |chat, _| populate_standard_transcript(chat),
-        false,
-    );
+    check_goldens(TEMPLATES, "empty-system", None, |chat, _| populate_standard_transcript(chat), false);
 }
 
 #[test]
@@ -245,32 +208,21 @@ fn the_history_is_built_from_the_path_after_a_switch() {
 
     let mut branch = self::chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut branch, "Hello there. How are you today?");
-    add_model_turn(
-        &mut branch,
-        "I'm doing well, thank you! How can I help?  \n",
-    );
+    add_model_turn(&mut branch, "I'm doing well, thank you! How can I help?  \n");
     add_user_turn(&mut branch, "Tell me about the moon instead.");
     let rendered = render(&chat, &config, false);
     assert_eq!(rendered, render(&branch, &config, false));
     assert!(!rendered.contains("café"), "{rendered}");
 
     chat.switch_leaf(Some(&tail)).unwrap();
-    assert_eq!(
-        render(&chat, &config, false),
-        story,
-        "the old branch is kept"
-    );
+    assert_eq!(render(&chat, &config, false), story, "the old branch is kept");
 }
 
 /// The default instruct template with a story-string suffix and the context template's `rows`.
 fn rows_chat(config: &mut Config, rows: Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     config
-        .update_item(
-            Kind::InstructTemplate,
-            "Raw role labels",
-            &map(json!({"story_string_suffix": "\n\n"})),
-        )
+        .update_item(Kind::InstructTemplate, "Raw role labels", &map(json!({"story_string_suffix": "\n\n"})))
         .unwrap();
     chat(config, koboldcpp::KEY, Some("Stay in character."))
 }
@@ -285,23 +237,12 @@ fn rows_render_in_row_order_with_prefixes_and_expanded_tokens() {
         {"section": "character", "prefix": "About {{char}}:\n"}
     ]);
     let mut chat = rows_chat(&mut config, rows);
-    for (key, value) in [
-        ("personality", "Warm and wry."),
-        ("scenario", "A rainy border town."),
-    ] {
-        chat.set_setting(&config, Kind::Character, key, &json!(value))
-            .unwrap();
+    for (key, value) in [("personality", "Warm and wry."), ("scenario", "A rainy border town.")] {
+        chat.set_setting(&config, Kind::Character, key, &json!(value)).unwrap();
     }
     add_user_turn(&mut chat, "Hello.");
-    set_examples(
-        &mut chat,
-        &config,
-        &["{{user}}: Any rooms left?\n{{char}}: One, upstairs."],
-    );
-    assert_eq!(
-        render(&chat, &config, false),
-        golden("rows.injection-order-and-newlines")
-    );
+    set_examples(&mut chat, &config, &["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]);
+    assert_eq!(render(&chat, &config, false), golden("rows.injection-order-and-newlines"));
 }
 
 #[test]
@@ -315,10 +256,7 @@ fn disabled_and_empty_rows_render_nothing() {
     ]);
     let mut chat = rows_chat(&mut config, rows);
     add_user_turn(&mut chat, "Hello.");
-    assert_eq!(
-        render(&chat, &config, false),
-        golden("rows.disabled-and-empty-rows-emit-nothing")
-    );
+    assert_eq!(render(&chat, &config, false), golden("rows.disabled-and-empty-rows-emit-nothing"));
 }
 
 #[test]
@@ -330,10 +268,7 @@ fn no_rendered_rows_leave_out_the_story_string_suffix() {
     ]);
     let mut chat = rows_chat(&mut config, rows);
     add_user_turn(&mut chat, "Hello.");
-    assert_eq!(
-        render(&chat, &config, false),
-        golden("rows.no-emitted-rows-suppress-wrap")
-    );
+    assert_eq!(render(&chat, &config, false), golden("rows.no-emitted-rows-suppress-wrap"));
 }
 
 #[test]
@@ -349,11 +284,7 @@ fn separators_precede_each_example_block_and_the_chat() {
     );
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
-    set_examples(
-        &mut chat,
-        &config,
-        &["{{user}}: One?\n{{char}}: Two.", "Narration."],
-    );
+    set_examples(&mut chat, &config, &["{{user}}: One?\n{{char}}: Two.", "Narration."]);
     let expected = "The assistant gives helpful, detailed, and polite answers to the human's \
                     questions.***\nUser:\nOne?\n\nAssistant:\nTwo.\n\n***\nSystem:\nNarration.\
                     \n\n---\nUser:\nHello.\n\nAssistant:\n";
@@ -363,33 +294,15 @@ fn separators_precede_each_example_block_and_the_chat() {
 // Freezing.
 
 fn instruct_values(config: &Config, name: &str) -> InstructValues {
-    let template = config
-        .instruct_templates
-        .iter()
-        .find(|template| template.name == name)
-        .unwrap();
+    let template = config.instruct_templates.iter().find(|template| template.name == name).unwrap();
     template.into()
 }
 
 #[test]
 fn freezing_takes_the_selected_templates_and_participants() {
     let mut config = config();
-    config
-        .create_item(
-            Kind::Persona,
-            None,
-            "Ada",
-            &map(json!({"description": "Me."})),
-        )
-        .unwrap();
-    config
-        .create_item(
-            Kind::Character,
-            None,
-            "Aria",
-            &map(json!({"description": "Her."})),
-        )
-        .unwrap();
+    config.create_item(Kind::Persona, None, "Ada", &map(json!({"description": "Me."}))).unwrap();
+    config.create_item(Kind::Character, None, "Aria", &map(json!({"description": "Her."}))).unwrap();
     stage_context(
         &mut config,
         json!({"example_separator": "***", "chat_start": "---",
@@ -417,8 +330,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
     assert_eq!(inputs.character, "Aria");
 
     let mut chat = self::chat(&mut config, openrouter::KEY, None);
-    chat.set_setting(&config, Kind::Connection, "model", &json!("test/model-1"))
-        .unwrap();
+    chat.set_setting(&config, Kind::Connection, "model", &json!("test/model-1")).unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert_eq!(inputs.provider, openrouter::KEY);
     assert_eq!(inputs.model.as_deref(), Some("test/model-1"));
@@ -437,9 +349,7 @@ fn frozen_inputs_ignore_later_changes() {
     let selected = candidates(&chat, &config);
     set_instruct_value(&chat, &mut config, "user_prefix", json!("Human:\n"));
     stage_context(&mut config, json!({"rows": []}));
-    let rendered = inputs
-        .render_text_completions_prompt(&selected, false)
-        .unwrap();
+    let rendered = inputs.render_text_completions_prompt(&selected, false).unwrap();
     assert_eq!(rendered, golden("raw-role-labels.baseline"));
     assert_ne!(render(&chat, &config, false), rendered);
 }
@@ -448,10 +358,7 @@ fn frozen_inputs_ignore_later_changes() {
 fn freezing_needs_a_provider() {
     let config = config();
     let chat = Chat::new(None);
-    assert!(matches!(
-        Inputs::freeze(&chat, &config),
-        Err(chat::Error::NoProvider)
-    ));
+    assert!(matches!(Inputs::freeze(&chat, &config), Err(chat::Error::NoProvider)));
 }
 
 /// In the settings' canonical JSON: an integral real written as an integer.
@@ -487,12 +394,7 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequence
     });
     assert_eq!(sampler_pairs(&inputs), expected);
     let names: Vec<&str> = inputs.samplers.iter().map(|(n, _)| n.as_str()).collect();
-    let expected_names: Vec<&str> = expected
-        .as_object()
-        .unwrap()
-        .keys()
-        .map(|k| k.as_str())
-        .collect();
+    let expected_names: Vec<&str> = expected.as_object().unwrap().keys().map(|k| k.as_str()).collect();
     assert_eq!(names, expected_names);
 }
 
@@ -513,10 +415,7 @@ fn samplers_read_overrides_and_join_the_global_banned_tokens_first() {
     let samplers = sampler_pairs(&Inputs::freeze(&chat, &config).unwrap());
     assert_eq!(samplers["banned_tokens"], json!(["a", "b"]));
     assert_eq!(samplers["sampler_seed"], json!(7));
-    assert_eq!(
-        samplers["stop_sequence"],
-        json!(["END", "User:", "Assistant:", "System:"])
-    );
+    assert_eq!(samplers["stop_sequence"], json!(["END", "User:", "Assistant:", "System:"]));
     assert!(samplers.get("grammar").is_none());
 }
 
@@ -546,9 +445,7 @@ fn messages_chat(config: &mut Config, rows: Value) -> Chat {
 }
 
 fn build_messages(chat: &Chat, config: &Config) -> Vec<ChatMessage> {
-    Inputs::freeze(chat, config)
-        .unwrap()
-        .build_chat_completions_messages(&candidates(chat, config))
+    Inputs::freeze(chat, config).unwrap().build_chat_completions_messages(&candidates(chat, config))
 }
 
 const NARRATION: &str = "Pure narration with no speakers.";
@@ -556,16 +453,12 @@ const NARRATION: &str = "Pure narration with no speakers.";
 #[test]
 fn squashing_merges_the_leading_system_messages() {
     let mut config = config();
-    let rows =
-        json!([{"section": "system_prompt"}, {"section": "persona"}, {"section": "character"}]);
+    let rows = json!([{"section": "system_prompt"}, {"section": "persona"}, {"section": "character"}]);
     let mut chat = messages_chat(&mut config, rows);
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
-    assert_eq!(
-        roles(&messages),
-        [Role::System, Role::Assistant, Role::User]
-    );
+    assert_eq!(roles(&messages), [Role::System, Role::Assistant, Role::User]);
     assert_eq!(
         messages[0].content,
         "Be brief.\n\nA curious human.\n\nThe assistant gives helpful, detailed, and polite \
@@ -603,10 +496,7 @@ fn row_candidates_take_their_row_prefix_with_expanded_tokens() {
     let mut chat = messages_chat(&mut config, rows);
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
-    assert_eq!(
-        messages[0].content,
-        "Be brief.\n\nUser's persona: A curious human."
-    );
+    assert_eq!(messages[0].content, "Be brief.\n\nUser's persona: A curious human.");
 }
 
 #[test]
@@ -614,20 +504,13 @@ fn merge_consecutive_joins_runs_of_one_role() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
     let mut chat = messages_chat(&mut config, rows);
-    stage_context(
-        &mut config,
-        json!({"prompt_post_processing": "merge_consecutive"}),
-    );
+    stage_context(&mut config, json!({"prompt_post_processing": "merge_consecutive"}));
     add_user_turn(&mut chat, "Hello.");
     add_user_turn(&mut chat, "Anyone?");
     set_examples(&mut chat, &config, &[NARRATION]);
     let messages = build_messages(&chat, &config);
     assert_eq!(roles(&messages), [Role::System, Role::User]);
-    assert!(
-        messages[0]
-            .content
-            .ends_with("\n\nPure narration with no speakers.")
-    );
+    assert!(messages[0].content.ends_with("\n\nPure narration with no speakers."));
     assert_eq!(messages[1].content, "Hello.\n\nAnyone?");
 }
 
@@ -636,22 +519,13 @@ fn semi_strict_demotes_later_system_messages() {
     let mut config = config();
     let rows = json!([{"section": "system_prompt"}, {"section": "character"}]);
     let mut chat = messages_chat(&mut config, rows);
-    stage_context(
-        &mut config,
-        json!({"prompt_post_processing": "semi_strict"}),
-    );
+    stage_context(&mut config, json!({"prompt_post_processing": "semi_strict"}));
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
     set_examples(&mut chat, &config, &["{{user}}: A question?", NARRATION]);
     let messages = build_messages(&chat, &config);
-    assert_eq!(
-        roles(&messages),
-        [Role::System, Role::User, Role::Assistant, Role::User]
-    );
-    assert_eq!(
-        messages[1].content,
-        "A question?\n\nPure narration with no speakers."
-    );
+    assert_eq!(roles(&messages), [Role::System, Role::User, Role::Assistant, Role::User]);
+    assert_eq!(messages[1].content, "A question?\n\nPure narration with no speakers.");
 }
 
 #[test]
@@ -662,10 +536,7 @@ fn strict_inserts_a_leading_user_message() {
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
-    assert_eq!(
-        roles(&messages),
-        [Role::System, Role::User, Role::Assistant, Role::User]
-    );
+    assert_eq!(roles(&messages), [Role::System, Role::User, Role::Assistant, Role::User]);
     assert_eq!(messages[1].content, "[Start a new chat]");
 
     let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
@@ -678,19 +549,13 @@ fn strict_inserts_a_leading_user_message() {
 fn single_user_collapses_everything_into_one_user_message() {
     let mut config = config();
     let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
-    stage_context(
-        &mut config,
-        json!({"prompt_post_processing": "single_user"}),
-    );
+    stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
     add_model_turn(&mut chat, "Welcome, traveler.");
     add_user_turn(&mut chat, "Hello.");
     let messages = build_messages(&chat, &config);
     assert_eq!(
         messages,
-        [ChatMessage {
-            role: Role::User,
-            content: "Be brief.\n\nWelcome, traveler.\n\nHello.".to_owned()
-        }]
+        [ChatMessage { role: Role::User, content: "Be brief.\n\nWelcome, traveler.\n\nHello.".to_owned() }]
     );
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert!(inputs.build_chat_completions_messages(&[]).is_empty());
@@ -701,48 +566,28 @@ fn single_user_collapses_everything_into_one_user_message() {
 #[test]
 fn editing_a_message_formats_its_content_as_the_context_template_sets() {
     let mut config = config();
-    stage_context(
-        &mut config,
-        json!({"normalize_whitespace": true, "trim_spaces": true}),
-    );
+    stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
     let id = add_model_turn(&mut chat, "A reply.");
-    chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ")
-        .unwrap();
-    assert_eq!(
-        chat.find_message(&id).unwrap().content(),
-        "spaced\n\nout reply"
-    );
+    chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ").unwrap();
+    assert_eq!(chat.find_message(&id).unwrap().content(), "spaced\n\nout reply");
     assert!(chat.time_modified.is_some());
     assert!(chat.turns[1].time_modified.is_some());
 
     stage_context(&mut config, json!({"normalize_whitespace": false}));
-    chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ")
-        .unwrap();
-    assert_eq!(
-        chat.find_message(&id).unwrap().content(),
-        "spaced\n\n\n\nout reply"
-    );
-    assert!(matches!(
-        chat.edit_message(&config, "zz", "x"),
-        Err(chat::Error::MessageNotFound)
-    ));
+    chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ").unwrap();
+    assert_eq!(chat.find_message(&id).unwrap().content(), "spaced\n\n\n\nout reply");
+    assert!(matches!(chat.edit_message(&config, "zz", "x"), Err(chat::Error::MessageNotFound)));
 }
 
 #[test]
 fn formatting_output_trims_an_incomplete_last_sentence() {
     let mut config = config();
-    stage_context(
-        &mut config,
-        json!({"trim_spaces": true, "trim_incomplete_sentences": true}),
-    );
+    stage_context(&mut config, json!({"trim_spaces": true, "trim_incomplete_sentences": true}));
     let template = &config.context_templates[0];
     let format = |text, output| apply_context_formatting(template, text, output);
-    assert_eq!(
-        format("\"It holds.\" She checked the rope again and then", true),
-        "\"It holds.\""
-    );
+    assert_eq!(format("\"It holds.\" She checked the rope again and then", true), "\"It holds.\"");
     assert_eq!(format("No terminator here", true), "No terminator here");
     assert_eq!(format("Wait… “Really?”» and", true), "Wait… “Really?”»");
     assert_eq!(format(" Done. and ", false), "Done. and");
@@ -753,8 +598,5 @@ fn normalizing_keeps_at_most_two_line_feeds_in_a_row_and_trims() {
     let mut config = config();
     stage_context(&mut config, json!({"normalize_whitespace": true}));
     let template = &config.context_templates[0];
-    assert_eq!(
-        apply_context_formatting(template, "\n a\n\n\n\nb\r\n\n\nc \t", false),
-        "a\n\nb\r\n\nc"
-    );
+    assert_eq!(apply_context_formatting(template, "\n a\n\n\n\nb\r\n\n\nc \t", false), "a\n\nb\r\n\nc");
 }

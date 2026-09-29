@@ -20,9 +20,7 @@ const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 fn loopback_runtime(name: &str, port: u16) -> Runtime {
     let runtime = test_runtime("provider", name);
     let mut shared = runtime.lock();
-    let provider = (shared.config.providers.iter_mut())
-        .find(|provider| provider.key == openrouter::KEY)
-        .unwrap();
+    let provider = (shared.config.providers.iter_mut()).find(|provider| provider.key == openrouter::KEY).unwrap();
     provider.address = "127.0.0.1".to_owned();
     provider.port = Some(port.into());
     provider.ssl = false;
@@ -59,10 +57,8 @@ fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16
                     header.clear();
                 }
                 let (status, body) = handler(&path);
-                let head = format!(
-                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                    body.len()
-                );
+                let head =
+                    format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = stream.write_all(head.as_bytes());
                 let _ = stream.write_all(body.as_bytes());
             });
@@ -103,8 +99,5 @@ fn a_chat_reopened_while_its_metadata_is_fetched_records_no_provider_names() {
     assert!(runtime.model_provider_names_missing());
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     let names = runtime.lock().providers.model_provider_names.clone();
-    assert_eq!(
-        names,
-        HashMap::from([("chutes".to_owned(), "Chutes".to_owned())])
-    );
+    assert_eq!(names, HashMap::from([("chutes".to_owned(), "Chutes".to_owned())]));
 }

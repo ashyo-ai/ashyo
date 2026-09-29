@@ -19,10 +19,7 @@ fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
     match section {
         ContextSection::SystemPrompt => &[CandidateKind::SystemPrompt],
         ContextSection::Persona => &[CandidateKind::Persona],
-        ContextSection::Character => &[
-            CandidateKind::CharacterDescription,
-            CandidateKind::CharacterPersonality,
-        ],
+        ContextSection::Character => &[CandidateKind::CharacterDescription, CandidateKind::CharacterPersonality],
         ContextSection::Scenario => &[CandidateKind::Scenario],
         ContextSection::LoreEarly | ContextSection::LoreLate => &[],
     }
@@ -39,12 +36,7 @@ struct Speech<'a> {
 
 impl<'a> From<&'a Candidate> for Speech<'a> {
     fn from(item: &'a Candidate) -> Self {
-        Speech {
-            kind: item.kind,
-            role: item.role,
-            participant: item.participant.as_deref(),
-            content: &item.content,
-        }
+        Speech { kind: item.kind, role: item.role, participant: item.participant.as_deref(), content: &item.content }
     }
 }
 
@@ -122,8 +114,7 @@ impl Inputs {
             Role::User => &self.persona,
             Role::System | Role::Assistant => &self.character,
         };
-        item.participant
-            .is_some_and(|participant| participant != current)
+        item.participant.is_some_and(|participant| participant != current)
     }
 
     fn include_speaker_name(&self, instruct: &InstructValues, item: Speech) -> bool {
@@ -139,11 +130,7 @@ impl Inputs {
 impl InstructValues {
     /// Only when sequences are wrapped.
     fn separator(&self) -> &'static str {
-        if self.wrap_sequences_with_newlines {
-            "\n"
-        } else {
-            ""
-        }
+        if self.wrap_sequences_with_newlines { "\n" } else { "" }
     }
 
     /// `system` takes the user prefix when the system uses the user format; the filler is `user`.
@@ -252,20 +239,12 @@ impl InstructValues {
     }
 
     /// The filler goes before a first message not from `user`, or at the end when there is none.
-    fn write_messages(
-        &self,
-        out: &mut String,
-        inputs: &Inputs,
-        items: &[&Candidate],
-        open_tail: bool,
-    ) {
+    fn write_messages(&self, out: &mut String, inputs: &Inputs, items: &[&Candidate], open_tail: bool) {
         let mut chat_message_seen = false;
         let mut previous_example_parent: Option<&str> = None;
         for (index, item) in items.iter().enumerate() {
             if item.kind == CandidateKind::CharacterExampleMessages {
-                if !inputs.example_separator.is_empty()
-                    && item.parent_id.as_deref() != previous_example_parent
-                {
+                if !inputs.example_separator.is_empty() && item.parent_id.as_deref() != previous_example_parent {
                     out.push_str(&inputs.example_separator);
                     out.push('\n');
                 }
@@ -334,12 +313,7 @@ impl InstructValues {
     }
 
     /// `items` hold no candidate a row renders; `open_tail` leaves the last message open.
-    pub fn render_messages(
-        &self,
-        inputs: &Inputs,
-        items: &[&Candidate],
-        open_tail: bool,
-    ) -> String {
+    pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate], open_tail: bool) -> String {
         let mut out = String::new();
         self.write_messages(&mut out, inputs, items, open_tail);
         out
@@ -354,16 +328,9 @@ impl InstructValues {
 
 impl Inputs {
     /// `continuing` leaves the last message open, with no generation prefix; none for chat inputs.
-    pub fn render_text_completions_prompt(
-        &self,
-        selected: &[Candidate],
-        continuing: bool,
-    ) -> Option<String> {
+    pub fn render_text_completions_prompt(&self, selected: &[Candidate], continuing: bool) -> Option<String> {
         let instruct = self.instruct.as_ref()?;
-        let items: Vec<&Candidate> = selected
-            .iter()
-            .filter(|item| !item.kind.is_context_row())
-            .collect();
+        let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
         let mut out = instruct.render_story_string(self, selected);
         instruct.write_messages(&mut out, self, &items, continuing);
         if !continuing {

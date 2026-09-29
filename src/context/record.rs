@@ -10,8 +10,8 @@ use crate::config::{ContextRow, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 
 use super::{
-    Budget, Estimate, EvictionPolicy, EvictionRun, EvictionStrategy, Plan, Provenance,
-    RejectionKind, Snapshot, Store, hash_context_content,
+    Budget, Estimate, EvictionPolicy, EvictionRun, EvictionStrategy, Plan, Provenance, RejectionKind, Snapshot, Store,
+    hash_context_content,
 };
 
 const CONTEXT_RECORD_VERSION: u64 = 0;
@@ -25,10 +25,7 @@ pub struct ItemIndex {
 
 impl Default for ItemIndex {
     fn default() -> Self {
-        ItemIndex {
-            seqs: HashMap::new(),
-            next_seq: 1,
-        }
+        ItemIndex { seqs: HashMap::new(), next_seq: 1 }
     }
 }
 
@@ -39,9 +36,7 @@ fn make_item_log_line(seq: u64, tuple: &str) -> String {
 /// The digits after its first colon.
 fn item_log_line_seq(line: &str) -> Option<u64> {
     let rest = &line[line.find(':')? + 1..];
-    let digits = rest
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(rest.len());
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
     rest[..digits].parse().ok()
 }
 
@@ -63,11 +58,7 @@ pub fn index_context_item_log(store: &Store) -> Result<ItemIndex> {
 }
 
 /// `cache` is absent while the log is written, so a failed append leaves it absent.
-fn resolve_context_item_seqs(
-    store: &Store,
-    cache: &mut Option<ItemIndex>,
-    tuples: &[String],
-) -> Result<Vec<u64>> {
+fn resolve_context_item_seqs(store: &Store, cache: &mut Option<ItemIndex>, tuples: &[String]) -> Result<Vec<u64>> {
     let cached = cache.take();
     let was_cached = cached.is_some();
     let mut index = match cached {
@@ -139,12 +130,7 @@ fn collect_context_item_tuples(store: &Store, snapshot: &Snapshot) -> Result<Vec
         .plan
         .selected_items()
         .iter()
-        .map(|item| {
-            Ok(encode_context_item_tuple(
-                item,
-                &store.write_blob(&item.content)?,
-            ))
-        })
+        .map(|item| Ok(encode_context_item_tuple(item, &store.write_blob(&item.content)?)))
         .collect()
 }
 
@@ -242,17 +228,11 @@ fn encode_context_record(
         .collect();
     let items: Vec<Value> = ranges.iter().map(|&(from, to)| json!([from, to])).collect();
     fields.extend([
-        (
-            "preflight_passes".to_owned(),
-            json!(snapshot.preflight_passes),
-        ),
+        ("preflight_passes".to_owned(), json!(snapshot.preflight_passes)),
         ("overflow_retry".to_owned(), json!(snapshot.overflow_retry)),
         ("backend_count".to_owned(), json!(snapshot.backend_count)),
         ("served_model".to_owned(), json!(snapshot.served_model)),
-        (
-            "served_provider".to_owned(),
-            json!(snapshot.served_provider),
-        ),
+        ("served_provider".to_owned(), json!(snapshot.served_provider)),
         ("rejected".to_owned(), Value::Array(rejected)),
         ("items".to_owned(), Value::Array(items)),
     ]);
@@ -260,12 +240,7 @@ fn encode_context_record(
 }
 
 /// A message in no turn of the chat is not recorded; the chat's item index is kept current.
-pub fn persist_context_record(
-    store: &Store,
-    chat: &mut Chat,
-    message_id: &str,
-    snapshot: &Snapshot,
-) -> Result<()> {
+pub fn persist_context_record(store: &Store, chat: &mut Chat, message_id: &str, snapshot: &Snapshot) -> Result<()> {
     let Ok(turn) = chat.message_turn(message_id) else {
         return Ok(());
     };
@@ -273,13 +248,8 @@ pub fn persist_context_record(
     let tuples = collect_context_item_tuples(store, snapshot)?;
     let seqs = resolve_context_item_seqs(store, &mut chat.context_item_index, &tuples)?;
     let inputs_hash = store.write_blob(&encode_serialization_inputs(&snapshot.inputs))?;
-    let record = encode_context_record(
-        message_id,
-        &turn_id,
-        snapshot,
-        &inputs_hash,
-        &collapse_context_item_ranges(&seqs),
-    );
+    let record =
+        encode_context_record(message_id, &turn_id, snapshot, &inputs_hash, &collapse_context_item_ranges(&seqs));
     store.write_record(message_id, &record)
 }
 
@@ -291,31 +261,19 @@ const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later ed
 
 /// None when absent, null, or not a `T`.
 fn field<T: DeserializeOwned>(data: &Value, key: &str) -> Option<T> {
-    data.get(key)
-        .filter(|value| !value.is_null())
-        .and_then(|value| T::deserialize(value).ok())
+    data.get(key).filter(|value| !value.is_null()).and_then(|value| T::deserialize(value).ok())
 }
 
 /// None when it is not an object.
 fn entries(data: &Value, key: &str) -> Vec<(String, Value)> {
     data.get(key)
         .and_then(Value::as_object)
-        .map(|object| {
-            object
-                .iter()
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect()
-        })
+        .map(|object| object.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
         .unwrap_or_default()
 }
 
 /// A missing blob reads as deleted if the chat lost it, superseded if edited, else unavailable.
-fn resolve_context_item_content(
-    store: &Store,
-    chat: &Chat,
-    entry: &Value,
-    hash: &str,
-) -> Result<String> {
+fn resolve_context_item_content(store: &Store, chat: &Chat, entry: &Value, hash: &str) -> Result<String> {
     if let Some(content) = store.read_blob(hash)? {
         return Ok(content);
     }
@@ -358,11 +316,9 @@ fn decode_context_provenance(data: &Value) -> Option<Provenance> {
 
 /// None when its kind, role, or provenance does not decode.
 fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Option<Candidate>> {
-    let (Some(kind), Some(role), Some(provenance)) = (
-        field(entry, "kind"),
-        field(entry, "role"),
-        entry.get("provenance").and_then(decode_context_provenance),
-    ) else {
+    let (Some(kind), Some(role), Some(provenance)) =
+        (field(entry, "kind"), field(entry, "role"), entry.get("provenance").and_then(decode_context_provenance))
+    else {
         return Ok(None);
     };
     let collector = provenance.collector;
@@ -372,32 +328,16 @@ fn decode_context_item(store: &Store, chat: &Chat, entry: &Value) -> Result<Opti
         source_id: field(entry, "source_id"),
         participant: field(entry, "participant"),
         parent_id: field(entry, "parent_id"),
-        estimate: entry
-            .get("estimate")
-            .map(decode_context_estimate)
-            .unwrap_or_default(),
+        estimate: entry.get("estimate").map(decode_context_estimate).unwrap_or_default(),
         provenance,
-        ..Candidate::new(
-            kind,
-            role,
-            content,
-            field(entry, "priority").unwrap_or_default(),
-            collector,
-        )
+        ..Candidate::new(kind, role, content, field(entry, "priority").unwrap_or_default(), collector)
     }))
 }
 
 /// Skips sequence numbers whose entry is absent or does not decode.
-fn resolve_context_record_items(
-    store: &Store,
-    chat: &Chat,
-    record: &Value,
-) -> Result<Vec<Candidate>> {
-    let log: HashMap<u64, Value> = store
-        .read_item_log()?
-        .into_iter()
-        .filter_map(|entry| Some((entry.get("seq")?.as_u64()?, entry)))
-        .collect();
+fn resolve_context_record_items(store: &Store, chat: &Chat, record: &Value) -> Result<Vec<Candidate>> {
+    let log: HashMap<u64, Value> =
+        store.read_item_log()?.into_iter().filter_map(|entry| Some((entry.get("seq")?.as_u64()?, entry))).collect();
     let mut items = Vec::new();
     for (from, to) in field::<Vec<(u64, u64)>>(record, "items").unwrap_or_default() {
         for seq in from..=to {
@@ -441,8 +381,7 @@ fn decode_serialization_inputs(data: &Value) -> Option<Inputs> {
         example_separator: field(data, "example_separator").unwrap_or_default(),
         chat_start: field(data, "chat_start").unwrap_or_default(),
         squash_system_messages: field(data, "squash_system_messages").unwrap_or_default(),
-        prompt_post_processing: field(data, "prompt_post_processing")
-            .unwrap_or(PromptPostProcessing::None),
+        prompt_post_processing: field(data, "prompt_post_processing").unwrap_or(PromptPostProcessing::None),
         persona: field(data, "persona_name").unwrap_or_default(),
         character: field(data, "character_name").unwrap_or_default(),
     })
@@ -470,54 +409,30 @@ fn decode_context_eviction(data: &Value) -> EvictionRun {
 }
 
 /// Every item comes back selected; none unless version 0 with inputs, identity, request, time.
-pub fn decode_context_record(
-    store: &Store,
-    chat: &Chat,
-    record: &Value,
-) -> Result<Option<Snapshot>> {
+pub fn decode_context_record(store: &Store, chat: &Chat, record: &Value) -> Result<Option<Snapshot>> {
     if record.get("version").and_then(Value::as_u64) != Some(CONTEXT_RECORD_VERSION) {
         return Ok(None);
     }
-    let Some(blob) = field::<String>(record, "inputs_hash")
-        .map(|hash| store.read_blob(&hash))
-        .transpose()?
-        .flatten()
+    let Some(blob) = field::<String>(record, "inputs_hash").map(|hash| store.read_blob(&hash)).transpose()?.flatten()
     else {
         return Ok(None);
     };
-    let inputs = serde_json::from_str(&blob)
-        .ok()
-        .and_then(|data| decode_serialization_inputs(&data));
-    let time_created =
-        field::<String>(record, "time_created").and_then(|text| Timestamp::parse(&text));
-    let (Some(inputs), Some(id), Some(request_type), Some(time_created)) = (
-        inputs,
-        field(record, "snapshot_id"),
-        field(record, "request_type"),
-        time_created,
-    ) else {
+    let inputs = serde_json::from_str(&blob).ok().and_then(|data| decode_serialization_inputs(&data));
+    let time_created = field::<String>(record, "time_created").and_then(|text| Timestamp::parse(&text));
+    let (Some(inputs), Some(id), Some(request_type), Some(time_created)) =
+        (inputs, field(record, "snapshot_id"), field(record, "request_type"), time_created)
+    else {
         return Ok(None);
     };
-    let rejected = record
-        .get("rejected")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(decode_context_eviction)
-        .collect();
-    let plan = Plan {
-        rejected,
-        ..Plan::new(resolve_context_record_items(store, chat, record)?)
-    };
+    let rejected =
+        record.get("rejected").and_then(Value::as_array).into_iter().flatten().map(decode_context_eviction).collect();
+    let plan = Plan { rejected, ..Plan::new(resolve_context_record_items(store, chat, record)?) };
     Ok(Some(Snapshot {
         id,
         plan,
         inputs,
         budget: record.get("budget").and_then(decode_context_budget),
-        measured_count: record
-            .get("count")
-            .filter(|count| !count.is_null())
-            .map(decode_context_estimate),
+        measured_count: record.get("count").filter(|count| !count.is_null()).map(decode_context_estimate),
         backend_count: field(record, "backend_count"),
         served_model: field(record, "served_model"),
         served_provider: field(record, "served_provider"),

@@ -7,9 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{
-    self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn,
-};
+use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
 use ashyo::prompt::Inputs;
@@ -61,10 +59,7 @@ fn bundle_with_times(id: &str, time_modified: Option<&str>, time_saved: Option<&
 
 /// Selects the shipped persona and character, so opening it changes nothing.
 fn openable(mut bundle: Bundle) -> Bundle {
-    bundle.state.participants = Participants {
-        persona: participant("User"),
-        character: participant("Assistant"),
-    };
+    bundle.state.participants = Participants { persona: participant("User"), character: participant("Assistant") };
     bundle.meta.persona = "User".to_owned();
     bundle.meta.character = "Assistant".to_owned();
     bundle
@@ -118,21 +113,14 @@ fn the_catalog_holds_every_chat_and_skips_the_rest() {
     write(&paths, &bundle("not-json", None));
     fs::write(paths.chats_dir.join("not-json").join("meta.json"), "{").unwrap();
     write(&paths, &bundle("bad-shape", None));
-    fs::write(
-        paths.chats_dir.join("bad-shape").join("meta.json"),
-        r#"{"kind":"meta"}"#,
-    )
-    .unwrap();
+    fs::write(paths.chats_dir.join("bad-shape").join("meta.json"), r#"{"kind":"meta"}"#).unwrap();
     fs::write(paths.chats_dir.join("meta.json"), "{}").unwrap();
 
     let mark = logs::mark();
     let catalog = Runtime::prepare(paths.clone()).unwrap().catalog();
     for id in ["not-json", "bad-shape"] {
         let skipped = format!("Skipped chat {id}: metadata file has invalid JSON.");
-        assert_eq!(
-            logs::reports_since(mark, &skipped),
-            [format!("WARN ashyo::runtime::catalog {skipped}")]
-        );
+        assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     }
     let mut ids: Vec<&str> = catalog.keys().map(String::as_str).collect();
     ids.sort_unstable();
@@ -160,11 +148,8 @@ fn file_size_counts_every_file_recursively() {
     let nested = dir.join("context").join("blobs");
     fs::create_dir_all(&nested).unwrap();
     fs::write(nested.join("blob"), "0123456789").unwrap();
-    let expected = ["meta.json", "state.json", "messages.jsonl"]
-        .iter()
-        .map(|name| file_len(&dir.join(name)))
-        .sum::<u64>()
-        + 10;
+    let expected =
+        ["meta.json", "state.json", "messages.jsonl"].iter().map(|name| file_len(&dir.join(name))).sum::<u64>() + 10;
     let catalog = Runtime::prepare(paths).unwrap().catalog();
     assert_eq!(catalog["a"].file_size, expected);
 }
@@ -191,9 +176,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
     runtime.open_chat("unmodified").unwrap();
     let before = runtime.catalog();
     let never_saved = runtime.create_chat(None);
-    runtime
-        .with_chat(&never_saved, Chat::mark_modified)
-        .unwrap();
+    runtime.with_chat(&never_saved, Chat::mark_modified).unwrap();
     let untouched = runtime.create_chat(None);
     let looping = run_loop(&runtime);
     wait_until("the snapshot task never ran", || {
@@ -211,10 +194,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
         assert_eq!(saved, chat.to_bundle());
         assert_eq!(catalog[id].meta, saved.meta);
     }
-    assert_eq!(
-        fs::read_to_string(paths.chats_dir.join("unmodified/meta.json")).unwrap(),
-        unmodified_meta
-    );
+    assert_eq!(fs::read_to_string(paths.chats_dir.join("unmodified/meta.json")).unwrap(), unmodified_meta);
     assert_eq!(catalog["unmodified"], before["unmodified"]);
     assert!(!paths.chats_dir.join(&untouched).exists());
     assert!(!catalog.contains_key(&untouched));
@@ -287,15 +267,11 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
             let turn_id = turn.id.clone();
             chat.register_turn(turn);
             let reply = ModelMessage::new(chat);
-            chat.append_message(&turn_id, Message::Model(reply))
-                .unwrap();
+            chat.append_message(&turn_id, Message::Model(reply)).unwrap();
         })
         .unwrap();
     runtime.close_chat(&id).unwrap();
-    assert!(matches!(
-        runtime.with_chat(&id, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     let bundle = saved(&paths, &id);
     assert!(bundle.meta.time_saved.is_some());
     assert_eq!(bundle.meta.turn_count, 1);
@@ -310,14 +286,8 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     runtime.delete_chat(&id).unwrap();
     assert!(!paths.chats_dir.join(&id).exists());
     assert!(runtime.catalog().is_empty());
-    assert!(matches!(
-        runtime.with_chat(&id, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
-    for error in [
-        runtime.delete_chat(&id).unwrap_err(),
-        runtime.open_chat(&id).unwrap_err(),
-    ] {
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
+    for error in [runtime.delete_chat(&id).unwrap_err(), runtime.open_chat(&id).unwrap_err()] {
         assert!(matches!(error, Error::ChatNotFound));
         assert_eq!(error.to_string(), "Chat not found.");
     }
@@ -364,10 +334,7 @@ fn opening_an_open_chat_normalizes_it_and_writes_its_state() {
         .unwrap();
     let chat = runtime.open_chat("a").unwrap();
     assert_eq!(chat.state.participants.persona.preset, "User");
-    assert_eq!(
-        chat.state.prompt.system_prompt.preset.as_deref(),
-        Some("Default")
-    );
+    assert_eq!(chat.state.prompt.system_prompt.preset.as_deref(), Some("Default"));
     assert_eq!(saved(&paths, "a").state, chat.state);
 
     let id = runtime.create_chat(None);
@@ -411,16 +378,12 @@ fn operations_that_save_write_the_chat() {
             }
         })
         .unwrap();
-    let turn_ids =
-        |bundle: Bundle| -> Vec<String> { bundle.turns.into_iter().map(|turn| turn.id).collect() };
+    let turn_ids = |bundle: Bundle| -> Vec<String> { bundle.turns.into_iter().map(|turn| turn.id).collect() };
 
     assert_eq!(runtime.rename_chat(&id, " Tea  time ").unwrap(), "Tea time");
     assert_eq!(saved(&paths, &id).meta.name.as_deref(), Some("Tea time"));
     assert_eq!(runtime.catalog()[&id].display_name, "Tea time");
-    assert!(matches!(
-        runtime.rename_chat(&id, " "),
-        Err(Error::Chat(chat::Error::NameRequired))
-    ));
+    assert!(matches!(runtime.rename_chat(&id, " "), Err(Error::Chat(chat::Error::NameRequired))));
 
     let moved = runtime.move_turn(&id, "a", 2).unwrap();
     assert_eq!(moved, runtime.turn_view(&id, "a").unwrap());
@@ -436,15 +399,9 @@ fn operations_that_save_write_the_chat() {
     assert_eq!((turn.index, turn.message_count), (2, 1));
     assert_eq!(saved(&paths, &id).turns[2].alternates.len(), 1);
     let gone = runtime.delete_message(&id, "a1").unwrap();
-    assert_eq!(
-        (gone.id.as_str(), gone.deleted, gone.turn),
-        ("a", true, None)
-    );
+    assert_eq!((gone.id.as_str(), gone.deleted, gone.turn), ("a", true, None));
     assert_eq!(turn_ids(saved(&paths, &id)), ["b", "c"]);
-    assert!(matches!(
-        runtime.delete_message(&id, "a1"),
-        Err(Error::Chat(chat::Error::MessageNotFound))
-    ));
+    assert!(matches!(runtime.delete_message(&id, "a1"), Err(Error::Chat(chat::Error::MessageNotFound))));
 
     assert_eq!(runtime.unregister_turn(&id, "b").unwrap().id, "b");
     assert_eq!(turn_ids(saved(&paths, &id)), ["c"]);
@@ -507,10 +464,7 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
 
     let error = runtime.switch_leaf(&id, Some("zz")).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    assert!(matches!(
-        runtime.switch_leaf("zz", None),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.switch_leaf("zz", None), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -518,17 +472,11 @@ fn a_turn_registered_after_a_switch_starts_a_branch_the_transcript_shows() {
     let runtime = scratch::runtime("switch-branch");
     let id = chat_of_three(&runtime);
     runtime.switch_leaf(&id, Some("b")).unwrap();
-    runtime
-        .with_chat(&id, |chat| chat.register_turn(turn("x", &["x1"])))
-        .unwrap();
+    runtime.with_chat(&id, |chat| chat.register_turn(turn("x", &["x1"]))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), ["a", "b", "x"]);
     let view = runtime.turn_view(&id, "x").unwrap();
     assert_eq!(view.index, 2);
-    assert_eq!(
-        runtime.turn_view(&id, "c").unwrap().index,
-        2,
-        "on its own branch"
-    );
+    assert_eq!(runtime.turn_view(&id, "c").unwrap().index, 2, "on its own branch");
     runtime.unregister_turn(&id, "b").unwrap();
     assert_eq!(transcript_ids(&runtime, &id), ["a", "x"]);
     let chat = runtime.open_chat(&id).unwrap();
@@ -569,21 +517,11 @@ fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
     assert_eq!(saved(&paths, &id), before, "the original is left as it was");
     assert_eq!(transcript_ids(&runtime, &id), ["a", "b", "c"]);
 
-    runtime
-        .with_chat(&id, |chat| chat.streaming = true)
-        .unwrap();
+    runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
     let error = runtime.fork_chat(&id, "b").unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Chat(chat::Error::StreamingInProgress)
-    ));
-    runtime
-        .with_chat(&id, |chat| chat.streaming = false)
-        .unwrap();
-    assert!(matches!(
-        runtime.fork_chat(&id, "zz"),
-        Err(Error::Chat(chat::Error::TurnNotFound))
-    ));
+    assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
+    runtime.with_chat(&id, |chat| chat.streaming = false).unwrap();
+    assert!(matches!(runtime.fork_chat(&id, "zz"), Err(Error::Chat(chat::Error::TurnNotFound))));
     assert_eq!(runtime.catalog().len(), 2, "a refused fork makes no chat");
 }
 
@@ -591,27 +529,15 @@ fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
 fn editing_a_message_formats_it_with_the_configs_context_template_without_saving() {
     let (paths, runtime) = scratch::prepared("edit-message");
     let id = runtime.create_chat(None);
-    runtime
-        .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
-        .unwrap();
+    runtime.with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, "a1", "  Hello.\n").unwrap();
     assert_eq!(turn, runtime.turn_view(&id, "a").unwrap());
     assert_eq!(turn.message.unwrap().content, "Hello.");
-    let content = runtime
-        .with_chat(&id, |chat| {
-            chat.find_message("a1").unwrap().content().to_owned()
-        })
-        .unwrap();
+    let content = runtime.with_chat(&id, |chat| chat.find_message("a1").unwrap().content().to_owned()).unwrap();
     assert_eq!(content, "Hello.");
     assert!(!paths.chats_dir.join(&id).exists());
-    assert!(matches!(
-        runtime.edit_message(&id, "zz", "x"),
-        Err(Error::Chat(chat::Error::MessageNotFound))
-    ));
-    assert!(matches!(
-        runtime.edit_message("zz", "a1", "x"),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.edit_message(&id, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.edit_message("zz", "a1", "x"), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -643,9 +569,7 @@ fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving() {
     assert!(!toggled.enabled);
     assert!(runtime.toggle_turn(&id, "a").unwrap().enabled);
 
-    let edited = runtime
-        .edit_reasoning(&id, "b1", "Thought it through.")
-        .unwrap();
+    let edited = runtime.edit_reasoning(&id, "b1", "Thought it through.").unwrap();
     assert_eq!(edited.id, runtime.open_chat(&id).unwrap().turns[1].id);
     assert_eq!(edited, runtime.turn_view(&id, &edited.id).unwrap());
     let model = edited.message.unwrap().model.unwrap();
@@ -653,25 +577,15 @@ fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving() {
 
     assert_eq!(saved(&paths, &id), saved_before);
     let chat = runtime.open_chat(&id).unwrap();
-    assert!(
-        chat.time_modified > chat.time_saved,
-        "left for the snapshot task"
-    );
+    assert!(chat.time_modified > chat.time_saved, "left for the snapshot task");
 
-    for error in [
-        runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err(),
-        runtime.toggle_turn(&id, "zz").unwrap_err(),
-    ] {
+    for error in
+        [runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err(), runtime.toggle_turn(&id, "zz").unwrap_err()]
+    {
         assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     }
-    assert!(matches!(
-        runtime.edit_reasoning(&id, "zz", "x"),
-        Err(Error::Chat(chat::Error::MessageNotFound))
-    ));
-    assert!(matches!(
-        runtime.swipe_turn("zz", "a", Direction::Right),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.edit_reasoning(&id, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.swipe_turn("zz", "a", Direction::Right), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -686,10 +600,7 @@ fn swiping_refuses_while_the_chat_streams() {
         .unwrap();
     let before = runtime.open_chat(&id).unwrap();
     let error = runtime.swipe_turn(&id, "a", Direction::Right).unwrap_err();
-    assert!(matches!(
-        error,
-        Error::Chat(chat::Error::StreamingInProgress)
-    ));
+    assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
     assert_eq!(error.to_string(), "Streaming in progress.");
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
 }
@@ -698,9 +609,7 @@ fn swiping_refuses_while_the_chat_streams() {
 fn editing_the_reasoning_of_a_human_message_refuses_and_changes_nothing() {
     let runtime = scratch::runtime("reasoning-human");
     let id = runtime.create_chat(None);
-    runtime
-        .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
-        .unwrap();
+    runtime.with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"]))).unwrap();
     let before = runtime.open_chat(&id).unwrap();
     let error = runtime.edit_reasoning(&id, "a1", "Why.").unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::ReasoningNotModel)));
@@ -721,50 +630,27 @@ fn a_settings_patch_returns_the_greetings_turn_it_seeded_and_took_out() {
     let runtime = scratch::runtime("settings-seeding");
     let values = serde_json::json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
     let values = values.as_object().unwrap();
-    runtime
-        .save_library_object(ashyo::config::Kind::Character, None, "Nyx", values)
-        .unwrap();
+    runtime.save_library_object(ashyo::config::Kind::Character, None, "Nyx", values).unwrap();
     let values = serde_json::json!({"description": "Owl.", "greetings": ["Hoo."]});
-    runtime
-        .save_library_object(
-            ashyo::config::Kind::Character,
-            None,
-            "Hoot",
-            values.as_object().unwrap(),
-        )
-        .unwrap();
+    runtime.save_library_object(ashyo::config::Kind::Character, None, "Hoot", values.as_object().unwrap()).unwrap();
     let id = runtime.create_chat(None);
     let persona = settings_patch!(persona: Some("User".to_owned()));
     let unchanged = GreetingChange::default();
-    assert_eq!(
-        runtime.update_chat_settings(&id, &persona).unwrap(),
-        unchanged
-    );
+    assert_eq!(runtime.update_chat_settings(&id, &persona).unwrap(), unchanged);
     let character = |name: &str| settings_patch!(character: Some(name.to_owned()));
-    let seeded = runtime
-        .update_chat_settings(&id, &character("Nyx"))
-        .unwrap();
+    let seeded = runtime.update_chat_settings(&id, &character("Nyx")).unwrap();
     assert_eq!(seeded.removed, None);
     let seeded = seeded.seeded.unwrap();
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id.clone();
     assert_eq!(seeded, runtime.turn_view(&id, &turn_id).unwrap());
     assert_eq!((seeded.index, seeded.message_count), (0, 2));
     assert_eq!(seeded.message.unwrap().content, "Hi.");
-    assert_eq!(
-        runtime
-            .update_chat_settings(&id, &character("Nyx"))
-            .unwrap(),
-        unchanged
-    );
-    let change = runtime
-        .update_chat_settings(&id, &character("Hoot"))
-        .unwrap();
+    assert_eq!(runtime.update_chat_settings(&id, &character("Nyx")).unwrap(), unchanged);
+    let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
     assert_eq!(change.removed.as_deref(), Some(turn_id.as_str()));
     let seeded = change.seeded.unwrap();
     assert_eq!(seeded.message.unwrap().content, "Hoo.");
-    let change = runtime
-        .update_chat_settings(&id, &character("Assistant"))
-        .unwrap();
+    let change = runtime.update_chat_settings(&id, &character("Assistant")).unwrap();
     assert_eq!(change.removed, Some(seeded.id));
     assert_eq!(change.seeded, None);
     assert!(runtime.open_chat(&id).unwrap().turns.is_empty());
@@ -796,8 +682,7 @@ fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
     let config = runtime.config();
     let chat = runtime.open_chat(id).unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let snapshot =
-        Snapshot::new(&chat, &config, inputs, None, RequestType::Completion, None).unwrap();
+    let snapshot = Snapshot::new(&chat, &config, inputs, None, RequestType::Completion, None).unwrap();
     let message_id = runtime
         .with_chat(id, |chat| {
             let mut message = ModelMessage::new(chat);
@@ -807,9 +692,7 @@ fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
             message_id
         })
         .unwrap();
-    runtime
-        .persist_context_record(id, &message_id, &snapshot)
-        .unwrap();
+    runtime.persist_context_record(id, &message_id, &snapshot).unwrap();
     message_id
 }
 
@@ -828,10 +711,7 @@ fn sorted(mut ids: Vec<String>) -> Vec<String> {
 fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
     let (paths, runtime) = scratch::prepared("context-lifecycle");
     let id = runtime.create_chat(None);
-    assert_eq!(
-        runtime.open_chat(&id).unwrap().context_item_index,
-        Some(ItemIndex::default())
-    );
+    assert_eq!(runtime.open_chat(&id).unwrap().context_item_index, Some(ItemIndex::default()));
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
     let first = record_reply(&runtime, &id, "Very well.");
@@ -845,28 +725,18 @@ fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
 
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
     runtime.close_chat(&id).unwrap();
-    assert!(matches!(
-        runtime.with_chat(&id, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_eq!(record_ids(&store), expected);
 
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
     let reopened = runtime.open_chat(&id).unwrap();
     assert_eq!(record_ids(&store), expected);
-    assert_eq!(
-        reopened.context_item_index,
-        Some(index_context_item_log(&store).unwrap())
-    );
+    assert_eq!(reopened.context_item_index, Some(index_context_item_log(&store).unwrap()));
     let payload = runtime.read_message_itemization(&id, &second).unwrap();
     let payload: Value = serde_json::from_str(&payload).unwrap();
     assert_eq!(payload["status"], "recorded");
-    let contents: Vec<&str> = payload["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|item| item["content"].as_str().unwrap())
-        .collect();
+    let contents: Vec<&str> =
+        payload["items"].as_array().unwrap().iter().map(|item| item["content"].as_str().unwrap()).collect();
     assert!(contents.ends_with(&["Begin.", "Very well.", "Continue."]));
 }
 
@@ -881,9 +751,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let store = Store::new(&paths.chats_dir.join(&id));
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
     let looping = run_loop(&runtime);
-    wait_until("the context-gc task never ran", || {
-        store.read_record(STALE_RECORD_ID).unwrap().is_none()
-    });
+    wait_until("the context-gc task never ran", || store.read_record(STALE_RECORD_ID).unwrap().is_none());
     runtime.stop();
     looping.join().unwrap();
     assert_eq!(record_ids(&store), [reply]);
@@ -900,19 +768,13 @@ fn a_failed_task_is_logged_once() {
     fs::write(store.records_dir(), "not a directory").unwrap();
     let mark = logs::mark();
     let looping = run_loop(&runtime);
-    wait_until("the failure was never logged", || {
-        !logs::reports_since(mark, &id).is_empty()
-    });
+    wait_until("the failure was never logged", || !logs::reports_since(mark, &id).is_empty());
     thread::sleep(Duration::from_millis(350));
     runtime.stop();
     looping.join().unwrap();
     let reports = logs::reports_since(mark, &id);
     assert_eq!(reports.len(), 1, "{reports:?}");
-    assert!(
-        reports[0].starts_with("ERROR ashyo::runtime::tasks Task context-gc failed: "),
-        "{}",
-        reports[0]
-    );
+    assert!(reports[0].starts_with("ERROR ashyo::runtime::tasks Task context-gc failed: "), "{}", reports[0]);
 }
 
 #[test]
@@ -920,30 +782,20 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     let paths = scratch::paths("temporary");
     let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
     let id = runtime.create_temporary_chat(Some("Scratch".to_owned()));
-    assert_eq!(
-        runtime.open_chat(&id).unwrap().name.as_deref(),
-        Some("Scratch")
-    );
+    assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Scratch"));
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Hello.");
     let reply = record_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
-    runtime
-        .move_turn(&id, &runtime.open_chat(&id).unwrap().turns[0].id, 1)
-        .unwrap();
+    runtime.move_turn(&id, &runtime.open_chat(&id).unwrap().turns[0].id, 1).unwrap();
     runtime.edit_message(&id, &reply, "Still nothing.").unwrap();
     assert!(runtime.delete_message(&id, &reply).unwrap().deleted);
-    assert_eq!(
-        runtime.open_chat(&id).unwrap().name.as_deref(),
-        Some("Other")
-    );
+    assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Other"));
 
     let registered = runtime.create_chat(None);
     runtime.with_chat(&registered, Chat::mark_modified).unwrap();
     let looping = run_loop(&runtime);
-    wait_until("the snapshot task never ran", || {
-        runtime.catalog().contains_key(&registered)
-    });
+    wait_until("the snapshot task never ran", || runtime.catalog().contains_key(&registered));
     runtime.stop();
     looping.join().unwrap();
     assert!(!paths.chats_dir.join(&id).exists());
@@ -952,10 +804,7 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
 
     runtime.close_chat(&id).unwrap();
     assert!(!paths.chats_dir.join(&id).exists());
-    assert!(matches!(
-        runtime.with_chat(&id, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert!(matches!(runtime.open_chat(&id), Err(Error::ChatNotFound)));
 }
 
@@ -966,59 +815,34 @@ fn discarding_the_temporary_chat_needs_one_open() {
     assert!(matches!(error, Error::ChatNotFound));
     let replaced = runtime.create_temporary_chat(None);
     let current = runtime.create_temporary_chat(None);
-    assert!(matches!(
-        runtime.with_chat(&replaced, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
+    assert!(matches!(runtime.with_chat(&replaced, |_| ()), Err(Error::ChatNotLoaded)));
     runtime.discard_temporary_chat(&replaced).unwrap();
     assert!(runtime.with_chat(&current, |_| ()).is_ok());
     runtime.discard_temporary_chat(&current).unwrap();
-    assert!(matches!(
-        runtime.with_chat(&current, |_| ()),
-        Err(Error::ChatNotLoaded)
-    ));
-    assert!(matches!(
-        runtime.discard_temporary_chat(&current),
-        Err(Error::ChatNotFound)
-    ));
+    assert!(matches!(runtime.with_chat(&current, |_| ()), Err(Error::ChatNotLoaded)));
+    assert!(matches!(runtime.discard_temporary_chat(&current), Err(Error::ChatNotFound)));
 }
 
 #[test]
 fn a_ui_update_is_saved_and_kept() {
     let (paths, runtime) = scratch::prepared("ui-update");
-    runtime
-        .update_ui(&map(
-            json!({"color_scheme": "rose_mist", "show_message_indices": false}),
-        ))
-        .unwrap();
+    runtime.update_ui(&map(json!({"color_scheme": "rose_mist", "show_message_indices": false}))).unwrap();
     let mut expected = Config::default();
     expected.ui.color_scheme = ColorScheme::RoseMist;
     expected.ui.show_message_indices = false;
     assert_eq!(runtime.config(), expected);
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
-    runtime
-        .update_ui(&map(json!({"color_scheme": "blue_graphite"})))
-        .unwrap();
-    let saved: Value =
-        serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
-    assert_eq!(
-        saved,
-        json!({"version": 0, "ui": {"show_message_indices": false}})
-    );
+    runtime.update_ui(&map(json!({"color_scheme": "blue_graphite"}))).unwrap();
+    let saved: Value = serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
+    assert_eq!(saved, json!({"version": 0, "ui": {"show_message_indices": false}}));
 }
 
 #[test]
 fn a_refused_ui_update_keeps_nothing() {
     let (paths, runtime) = scratch::prepared("ui-refused");
     let cases = [
-        (
-            json!({"render_markdown": false, "color_scheme": "red"}),
-            "config.ui.color_scheme",
-        ),
-        (
-            json!({"render_markdown": false, "message_font_size": "large"}),
-            "config.ui.message_font_size",
-        ),
+        (json!({"render_markdown": false, "color_scheme": "red"}), "config.ui.color_scheme"),
+        (json!({"render_markdown": false, "message_font_size": "large"}), "config.ui.message_font_size"),
     ];
     for (change, path) in cases {
         let Error::Config(error) = runtime.update_ui(&map(change)).unwrap_err() else {
@@ -1034,9 +858,7 @@ fn a_refused_ui_update_keeps_nothing() {
 fn a_ui_update_that_fails_to_save_keeps_nothing() {
     let (paths, runtime) = scratch::prepared("ui-unsaved");
     fs::create_dir_all(paths.config_file.with_extension("tmp")).unwrap();
-    let error = runtime
-        .update_ui(&map(json!({"render_markdown": false})))
-        .unwrap_err();
+    let error = runtime.update_ui(&map(json!({"render_markdown": false}))).unwrap_err();
     assert!(matches!(error, Error::Config(_)), "{error}");
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
@@ -1062,47 +884,32 @@ impl HeldBackend {
         thread::spawn(move || {
             for stream in listener.incoming() {
                 let mut stream = stream.unwrap();
-                let (arrive, gate, arrived) =
-                    (arrive.clone(), Arc::clone(&gate), Arc::clone(&arrived));
+                let (arrive, gate, arrived) = (arrive.clone(), Arc::clone(&gate), Arc::clone(&arrived));
                 thread::spawn(move || {
                     let mut reader = BufReader::new(&stream);
                     let mut line = String::new();
                     if reader.read_line(&mut line).unwrap_or(0) == 0 {
                         return;
                     }
-                    while reader.read_line(&mut line).unwrap_or(0) > 0
-                        && !line.ends_with("\r\n\r\n")
-                    {}
-                    let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 {
-                        first
-                    } else {
-                        later
-                    };
+                    while reader.read_line(&mut line).unwrap_or(0) > 0 && !line.ends_with("\r\n\r\n") {}
+                    let value = if arrived.fetch_add(1, Ordering::SeqCst) == 0 { first } else { later };
                     let _ = arrive.send(());
                     let (open, opened) = &*gate;
                     let open = open.lock().unwrap();
                     drop(opened.wait_while(open, |open| !*open).unwrap());
                     let body = format!(r#"{{"value":{value}}}"#);
-                    let head = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                        body.len()
-                    );
+                    let head =
+                        format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                     let _ = stream.write_all(head.as_bytes());
                     let _ = stream.write_all(body.as_bytes());
                 });
             }
         });
-        HeldBackend {
-            port,
-            arrivals,
-            release,
-        }
+        HeldBackend { port, arrivals, release }
     }
 
     fn arrived(&self) {
-        self.arrivals
-            .recv_timeout(Duration::from_secs(10))
-            .expect("a request arrives");
+        self.arrivals.recv_timeout(Duration::from_secs(10)).expect("a request arrives");
     }
 
     fn release(&self) {
@@ -1125,19 +932,11 @@ fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
 
 fn context_size(runtime: &Runtime, id: &str) -> Value {
     let config = runtime.config();
-    runtime
-        .with_chat(id, |chat| {
-            chat.setting(&config, Kind::Connection, "context_size")
-                .unwrap()
-                .value
-        })
-        .unwrap()
+    runtime.with_chat(id, |chat| chat.setting(&config, Kind::Connection, "context_size").unwrap().value).unwrap()
 }
 
 fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
-    events
-        .recv_timeout(Duration::from_secs(10))
-        .expect("an event arrives")
+    events.recv_timeout(Duration::from_secs(10)).expect("an event arrives")
 }
 
 #[test]
@@ -1150,11 +949,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
     backend.arrived();
     let config = runtime.config();
     let size = chat.setting(&config, Kind::Connection, "context_size");
-    assert_eq!(
-        size.unwrap().value,
-        Value::Null,
-        "opened with nothing learned"
-    );
+    assert_eq!(size.unwrap().value, Value::Null, "opened with nothing learned");
     backend.release();
     assert!(matches!(
         next_event(&events),
@@ -1182,24 +977,14 @@ fn a_refresh_answers_only_the_opening_it_was_started_for() {
     ));
     let deadline = Instant::now() + Duration::from_secs(10);
     while logs::reports_since(mark, &id).is_empty() {
-        assert!(
-            Instant::now() < deadline,
-            "the stale answer was not dropped"
-        );
+        assert!(Instant::now() < deadline, "the stale answer was not dropped");
         thread::sleep(Duration::from_millis(5));
     }
     let reports = logs::reports_since(mark, &id);
     assert!(reports[0].starts_with("WARN "), "{reports:?}");
     assert!(reports[0].contains("learned nothing"), "{reports:?}");
-    assert_eq!(
-        context_size(&runtime, &id),
-        json!(8192),
-        "the reopening's answer, the first opening's dropped"
-    );
-    assert!(
-        events.try_recv().is_err(),
-        "nothing sent for the first opening"
-    );
+    assert_eq!(context_size(&runtime, &id), json!(8192), "the reopening's answer, the first opening's dropped");
+    assert!(events.try_recv().is_err(), "nothing sent for the first opening");
 }
 
 #[test]
@@ -1211,18 +996,12 @@ fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
     match next_event(&events) {
         StreamEvent::Refused { request, error } => {
             assert_eq!(request, panicked);
-            assert_eq!(
-                error.to_string(),
-                "The listing panicked.",
-                "a failed answer"
-            );
+            assert_eq!(error.to_string(), "The listing panicked.", "a failed answer");
         }
         event => panic!("not a refusal: {event:?}"),
     }
     let entry = "[ashyo worker listing] panicked: a worker panicked on purpose";
-    let line = (logs::lines_since(mark).into_iter())
-        .find(|line| line.contains(entry))
-        .expect("the panic is logged");
+    let line = (logs::lines_since(mark).into_iter()).find(|line| line.contains(entry)).expect("the panic is logged");
     assert!(line.starts_with("ERROR "), "{line}");
     let request = runtime.start_request("after", |_| Ok(Answer::ConnectionTested));
     assert!(matches!(
@@ -1231,8 +1010,5 @@ fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
             if answered == request
     ));
     let id = runtime.create_chat(None);
-    assert!(
-        runtime.with_chat(&id, |_| ()).is_ok(),
-        "the runtime's lock is taken still"
-    );
+    assert!(runtime.with_chat(&id, |_| ()).is_ok(), "the runtime's lock is taken still");
 }

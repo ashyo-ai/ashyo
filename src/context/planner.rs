@@ -5,17 +5,13 @@ use log::{Level, debug, log_enabled};
 use crate::chat::{Error, Result};
 use crate::prompt::{Candidate, CandidateKind, Role};
 
-use super::{
-    Budget, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, RequestType, Snapshot,
-};
+use super::{Budget, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, RequestType, Snapshot};
 
 /// Applies while seeding and again while verifying.
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
 
 fn find_last_chat_message(candidates: &[Candidate], role: Role) -> Option<usize> {
-    candidates
-        .iter()
-        .rposition(|item| item.kind == CandidateKind::ChatMessage && item.role == role)
+    candidates.iter().rposition(|item| item.kind == CandidateKind::ChatMessage && item.role == role)
 }
 
 /// Lowest priority first; never the last user message, nor the last assistant one when continuing.
@@ -27,23 +23,14 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
         RequestType::Completion | RequestType::CompletionSwipe => None,
     };
     let mut droppable: Vec<usize> = (0..candidates.len())
-        .filter(|&index| {
-            candidates[index].kind.is_evictable()
-                && Some(index) != pinned
-                && Some(index) != continued
-        })
+        .filter(|&index| candidates[index].kind.is_evictable() && Some(index) != pinned && Some(index) != continued)
         .collect();
     droppable.sort_by_key(|&index| candidates[index].priority);
     droppable
 }
 
 /// All of them if they cannot shed `over` by their estimates.
-fn extend_context_eviction(
-    candidates: &[Candidate],
-    droppable: &[usize],
-    drop_count: usize,
-    over: i64,
-) -> usize {
+fn extend_context_eviction(candidates: &[Candidate], droppable: &[usize], drop_count: usize, over: i64) -> usize {
     let mut shed = 0;
     let mut index = drop_count;
     while index < droppable.len() && shed < over {
@@ -60,23 +47,13 @@ fn record_context_evictions(snapshot: &mut Snapshot, droppable: &[usize], drop_c
     let (examples, messages): (Vec<usize>, Vec<usize>) = droppable[..drop_count]
         .iter()
         .partition(|&&index| candidates[index].kind == CandidateKind::CharacterExampleMessages);
-    let items = |indices: &[usize]| -> Vec<&Candidate> {
-        indices.iter().map(|&index| &candidates[index]).collect()
-    };
+    let items = |indices: &[usize]| -> Vec<&Candidate> { indices.iter().map(|&index| &candidates[index]).collect() };
     let mut rejected = Vec::new();
     if !examples.is_empty() {
-        rejected.push(EvictionRun::new(
-            &items(&examples),
-            EvictionPolicy::Budget,
-            EvictionStrategy::Priority,
-        ));
+        rejected.push(EvictionRun::new(&items(&examples), EvictionPolicy::Budget, EvictionStrategy::Priority));
     }
     for run in messages.chunk_by(|&previous, &next| next == previous + 1) {
-        rejected.push(EvictionRun::new(
-            &items(run),
-            EvictionPolicy::Budget,
-            EvictionStrategy::OldestFirst,
-        ));
+        rejected.push(EvictionRun::new(&items(run), EvictionPolicy::Budget, EvictionStrategy::OldestFirst));
     }
     plan.rejected = rejected;
 }
@@ -87,11 +64,7 @@ fn check_context_plan_fits(snapshot: &Snapshot, budget: &Budget) -> Result<()> {
         return Ok(());
     };
     let used = measured.value.unwrap_or(0);
-    let limit = if measured.method == Method::TokenCount {
-        budget.effective
-    } else {
-        budget.effective + budget.margin
-    };
+    let limit = if measured.method == Method::TokenCount { budget.effective } else { budget.effective + budget.margin };
     if used > limit {
         return Err(Error::PromptOverBudget { used, limit });
     }
@@ -107,22 +80,14 @@ impl Estimator<'_> {
         let selected = snapshot.plan.selected_items();
         for (position, &index) in snapshot.plan.selected.iter().enumerate() {
             if selected[position].kind.is_context_row() {
-                snapshot.plan.candidates[index].estimate =
-                    self.estimate_item(&snapshot.inputs, &selected, position);
+                snapshot.plan.candidates[index].estimate = self.estimate_item(&snapshot.inputs, &selected, position);
             }
         }
     }
 
-    fn apply_context_eviction(
-        &self,
-        snapshot: &mut Snapshot,
-        droppable: &[usize],
-        drop_count: usize,
-    ) {
+    fn apply_context_eviction(&self, snapshot: &mut Snapshot, droppable: &[usize], drop_count: usize) {
         let dropped = &droppable[..drop_count];
-        snapshot.plan.selected = (0..snapshot.plan.candidates.len())
-            .filter(|index| !dropped.contains(index))
-            .collect();
+        snapshot.plan.selected = (0..snapshot.plan.candidates.len()).filter(|index| !dropped.contains(index)).collect();
         self.refresh_context_row_estimates(snapshot);
     }
 
@@ -142,12 +107,7 @@ impl Estimator<'_> {
     }
 
     /// Stops when it fits `effective`, nothing is left to drop, or the passes run out.
-    fn seed_context_plan(
-        &self,
-        snapshot: &mut Snapshot,
-        droppable: &[usize],
-        effective: i64,
-    ) -> usize {
+    fn seed_context_plan(&self, snapshot: &mut Snapshot, droppable: &[usize], effective: i64) -> usize {
         let mut drop_count = 0;
         for _ in 0..MAX_PREFLIGHT_PASSES {
             let over = self.build_prompt_estimate(snapshot).total - effective;
@@ -189,11 +149,7 @@ impl Estimator<'_> {
     }
 
     /// `overflow_retry` plans a margin less after a too-long refusal; with no budget, measures.
-    pub fn plan_prompt_snapshot(
-        &self,
-        snapshot: &mut Snapshot,
-        overflow_retry: bool,
-    ) -> Result<()> {
+    pub fn plan_prompt_snapshot(&self, snapshot: &mut Snapshot, overflow_retry: bool) -> Result<()> {
         let Some(budget) = snapshot.budget else {
             self.measure_prompt_snapshot(snapshot);
             debug!(
@@ -204,14 +160,9 @@ impl Estimator<'_> {
             return Ok(());
         };
         let droppable = collect_droppable_context_items(snapshot);
-        let effective = if overflow_retry {
-            budget.effective - budget.margin
-        } else {
-            budget.effective
-        };
+        let effective = if overflow_retry { budget.effective - budget.margin } else { budget.effective };
         let seeded = self.seed_context_plan(snapshot, &droppable, effective);
-        let (drop_count, passes) =
-            self.verify_context_plan(snapshot, &droppable, seeded, effective);
+        let (drop_count, passes) = self.verify_context_plan(snapshot, &droppable, seeded, effective);
         snapshot.preflight_passes = passes;
         record_context_evictions(snapshot, &droppable, drop_count);
         if log_enabled!(Level::Debug) {
@@ -220,11 +171,7 @@ impl Estimator<'_> {
                  {:?} in {passes} passes; evicted {drop_count} of {} droppable in {} runs",
                 snapshot.plan.candidates.len(),
                 budget.context_size,
-                if overflow_retry {
-                    " after an overflow"
-                } else {
-                    ""
-                },
+                if overflow_retry { " after an overflow" } else { "" },
                 self.build_prompt_estimate(snapshot).total,
                 snapshot.measured_count.and_then(|count| count.value),
                 droppable.len(),

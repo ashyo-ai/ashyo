@@ -137,10 +137,7 @@ impl MessageView {
                     model: message.model.clone(),
                     reasoning: message.reasoning.clone(),
                     completion_tokens: current(Some(message.completion_tokens), content_current),
-                    reasoning_tokens: current(
-                        Some(message.reasoning_tokens),
-                        count_current(hash, &message.reasoning),
-                    ),
+                    reasoning_tokens: current(Some(message.reasoning_tokens), count_current(hash, &message.reasoning)),
                     reasoning_hash: message.reasoning_hash.clone(),
                     content_duration: message.content_duration,
                     reasoning_duration: message.reasoning_duration,
@@ -192,15 +189,8 @@ impl ChatView {
             time_created: chat.time_created,
             time_modified: chat.time_modified,
             temporary,
-            can_continue: chat
-                .protocol(config)
-                .is_some_and(|protocol| protocol.continues_message()),
-            turns: chat
-                .path()
-                .into_iter()
-                .enumerate()
-                .map(|(index, turn)| TurnView::new(turn, index))
-                .collect(),
+            can_continue: chat.protocol(config).is_some_and(|protocol| protocol.continues_message()),
+            turns: chat.path().into_iter().enumerate().map(|(index, turn)| TurnView::new(turn, index)).collect(),
         }
     }
 }
@@ -215,16 +205,11 @@ impl TreeView {
                     parent: turn.parent.clone(),
                     role: message.map(Message::role),
                     participant: message.map(|message| message.participant().to_owned()),
-                    content: message
-                        .map(|message| collapse_extra_whitespace(message.content()))
-                        .unwrap_or_default(),
+                    content: message.map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default(),
                     label: turn.label.clone(),
                 }
             })
             .collect();
-        TreeView {
-            turns,
-            leaf: chat.leaf().map(str::to_owned),
-        }
+        TreeView { turns, leaf: chat.leaf().map(str::to_owned) }
     }
 }

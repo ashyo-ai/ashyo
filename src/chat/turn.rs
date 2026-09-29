@@ -160,9 +160,7 @@ impl Turn {
     }
 
     pub(super) fn message_index(&self, id: &str) -> Option<usize> {
-        self.alternates
-            .iter()
-            .position(|message| message.id() == id)
+        self.alternates.iter().position(|message| message.id() == id)
     }
 
     pub fn active(&self) -> Option<&Message> {
@@ -175,12 +173,7 @@ impl Turn {
 
     /// Keeps the active alternate active; panics if `index` exceeds the alternate count.
     pub fn insert_item(&mut self, index: usize, message: Message) {
-        container::insert(
-            &mut self.alternates,
-            &mut self.active_message,
-            index,
-            message,
-        );
+        container::insert(&mut self.alternates, &mut self.active_message, index, message);
         self.mark_modified();
     }
 

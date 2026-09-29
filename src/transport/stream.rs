@@ -85,36 +85,24 @@ pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
     if let Some(error) = value(&data, "error") {
         return Ok(Event::Failed(error_message(error)));
     }
-    let mut delta = Delta {
-        model: string(&data, "model"),
-        provider: string(&data, "provider"),
-        ..Delta::default()
-    };
+    let mut delta = Delta { model: string(&data, "model"), provider: string(&data, "provider"), ..Delta::default() };
     if let Some(Value::String(token)) = value(&data, "token") {
         delta.content = token.clone();
         return Ok(Event::Delta(delta));
     }
-    let Some(choice) = value(&data, "choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-    else {
+    let Some(choice) = value(&data, "choices").and_then(Value::as_array).and_then(|choices| choices.first()) else {
         return Ok(Event::Done);
     };
     let choice_delta = value(choice, "delta");
     let content = value(choice, "text").or_else(|| choice_delta.and_then(|d| value(d, "content")));
-    delta.content = content
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    delta.reasoning = choice_delta
-        .and_then(|d| string(d, "reasoning"))
-        .unwrap_or_default();
+    delta.content = content.and_then(Value::as_str).unwrap_or_default().to_owned();
+    delta.reasoning = choice_delta.and_then(|d| string(d, "reasoning")).unwrap_or_default();
     delta.finish_reason = string(choice, "finish_reason");
     if let Some(usage) = value(&data, "usage") {
         delta.completion_tokens = count(usage, "completion_tokens");
         delta.prompt_tokens = count(usage, "prompt_tokens");
-        delta.reasoning_tokens = value(usage, "completion_tokens_details")
-            .map_or(0, |details| count(details, "reasoning_tokens"));
+        delta.reasoning_tokens =
+            value(usage, "completion_tokens_details").map_or(0, |details| count(details, "reasoning_tokens"));
     }
     Ok(Event::Delta(delta))
 }

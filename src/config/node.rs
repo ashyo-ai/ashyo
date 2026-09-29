@@ -48,10 +48,7 @@ pub(crate) fn decode<T: Scalar>(
     post: impl Fn(T) -> T,
     valid: impl Fn(&T) -> bool,
 ) -> Result<T> {
-    T::decode(value)
-        .map(post)
-        .filter(|value| valid(value))
-        .ok_or_else(|| invalid(field_path(path, key)))
+    T::decode(value).map(post).filter(|value| valid(value)).ok_or_else(|| invalid(field_path(path, key)))
 }
 
 pub(crate) fn as_object<'a>(value: &'a Value, path: &str) -> Result<&'a Map<String, Value>> {
@@ -62,15 +59,9 @@ pub(crate) fn as_array<'a>(value: &'a Value, path: &str) -> Result<&'a Vec<Value
     value.as_array().ok_or_else(|| invalid(path))
 }
 
-pub(crate) fn check_keys(
-    object: &Map<String, Value>,
-    path: &str,
-    known: impl Fn(&str) -> bool,
-) -> Result<()> {
+pub(crate) fn check_keys(object: &Map<String, Value>, path: &str, known: impl Fn(&str) -> bool) -> Result<()> {
     match object.keys().find(|key| !known(key)) {
-        Some(key) => Err(Error::UnknownKey {
-            path: field_path(path, key),
-        }),
+        Some(key) => Err(Error::UnknownKey { path: field_path(path, key) }),
         None => Ok(()),
     }
 }
@@ -90,11 +81,7 @@ pub(crate) fn load_vec<T: Node>(value: &Value, path: &str) -> Result<Vec<T>> {
         .collect()
 }
 
-pub(crate) fn save_node<T: Node>(
-    node: &T,
-    base: Option<&T>,
-    allow: Allow<'_>,
-) -> Map<String, Value> {
+pub(crate) fn save_node<T: Node>(node: &T, base: Option<&T>, allow: Allow<'_>) -> Map<String, Value> {
     let mut out = Map::new();
     node.save_fields(base, &mut out, allow);
     out
@@ -113,12 +100,7 @@ pub(crate) fn default_fields<T: Node>() -> Map<String, Value> {
 }
 
 pub(crate) fn vec_value<T: Node>(nodes: &[T]) -> Value {
-    Value::Array(
-        nodes
-            .iter()
-            .map(|node| Value::Object(fields(node)))
-            .collect(),
-    )
+    Value::Array(nodes.iter().map(|node| Value::Object(fields(node))).collect())
 }
 
 pub(crate) trait Item: Node + Clone {

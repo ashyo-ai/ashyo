@@ -3,8 +3,8 @@ use serde_json::Value;
 
 use crate::chat::{Chat, Error, Result};
 use crate::config::{
-    Config, ContextRow, IncludeNames, InstructTemplate, Kind, PromptPostProcessing, Protocol,
-    ProviderKey, sampler_active,
+    Config, ContextRow, IncludeNames, InstructTemplate, Kind, PromptPostProcessing, Protocol, ProviderKey,
+    sampler_active,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,12 +76,7 @@ pub struct Inputs {
 }
 
 /// Text completions follow the global banned tokens and use the chat's stop sequences.
-fn samplers(
-    chat: &Chat,
-    config: &Config,
-    provider: ProviderKey,
-    protocol: Protocol,
-) -> Result<Vec<(String, Value)>> {
+fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Protocol) -> Result<Vec<(String, Value)>> {
     let supported = provider.adapter().supported_samplers(protocol);
     let mut samplers = Vec::new();
     for key in config.sampler_keys(protocol) {
@@ -92,12 +87,8 @@ fn samplers(
         if protocol == Protocol::TextCompletions {
             match key.as_str() {
                 "banned_tokens" => {
-                    let mut tokens: Vec<Value> = config
-                        .sampler_globals
-                        .banned_tokens
-                        .iter()
-                        .map(|token| Value::from(token.as_str()))
-                        .collect();
+                    let mut tokens: Vec<Value> =
+                        config.sampler_globals.banned_tokens.iter().map(|token| Value::from(token.as_str())).collect();
                     tokens.extend(value.as_array().into_iter().flatten().cloned());
                     value = Value::Array(tokens);
                 }
@@ -119,11 +110,7 @@ impl Inputs {
         let protocol = chat.protocol(config).ok_or(Error::NoProvider)?;
         let text = protocol == Protocol::TextCompletions;
         let context = chat.context_template(config)?;
-        let instruct = if text {
-            Some(chat.instruct_template(config)?)
-        } else {
-            None
-        };
+        let instruct = if text { Some(chat.instruct_template(config)?) } else { None };
         let model = chat.setting(config, Kind::Connection, "model")?.value;
         Ok(Inputs {
             provider,
@@ -137,11 +124,7 @@ impl Inputs {
             example_separator: context.example_separator.clone(),
             chat_start: context.chat_start.clone(),
             squash_system_messages: context.squash_system_messages,
-            prompt_post_processing: if text {
-                PromptPostProcessing::None
-            } else {
-                context.prompt_post_processing
-            },
+            prompt_post_processing: if text { PromptPostProcessing::None } else { context.prompt_post_processing },
             persona: chat.persona(config)?.name.clone(),
             character: chat.character(config)?.name.clone(),
         })

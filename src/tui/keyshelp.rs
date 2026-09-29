@@ -24,20 +24,13 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "alt+h (composer focused)",
             "open the history dock on everything sent, newest first with its age; typing narrows it, enter puts the highlighted entry in the composer, esc closes it",
         ),
-        entry(
-            "ctrl+p (empty composer)",
-            "open the model picker, as a bare /model does",
-        ),
+        entry("ctrl+p (empty composer)", "open the model picker, as a bare /model does"),
         entry(
             "/ (first in the message)",
             "open the completion dock on the commands; tab completes, enter runs the highlighted command, esc dismisses it until the next edit",
         ),
     ];
-    entries.extend(
-        COMMANDS
-            .iter()
-            .map(|command| (label(command), description(command, inspector).to_owned())),
-    );
+    entries.extend(COMMANDS.iter().map(|command| (label(command), description(command, inspector).to_owned())));
     entries.extend([
         entry(
             "ctrl+up / ctrl+down",
@@ -257,10 +250,7 @@ pub fn lines(width: usize, enhanced: bool, inspector: bool) -> Vec<String> {
         return lines;
     }
     for (keys, description) in &entries {
-        for (i, line) in wrap_words(description, description_width)
-            .into_iter()
-            .enumerate()
-        {
+        for (i, line) in wrap_words(description, description_width).into_iter().enumerate() {
             let key = if i == 0 { keys.as_str() } else { "" };
             let pad = " ".repeat(key_width + gap - self::width(key));
             lines.push(format!("{key}{pad}{line}"));

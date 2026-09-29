@@ -28,32 +28,18 @@ fn trim_incomplete_sentence(text: &str) -> &str {
         return text;
     };
     let start = end + text[end..].chars().next().map_or(0, char::len_utf8);
-    let cut = text[start..]
-        .find(|char| !SENTENCE_CLOSERS.contains(&char))
-        .map_or(text.len(), |index| start + index);
+    let cut = text[start..].find(|char| !SENTENCE_CLOSERS.contains(&char)).map_or(text.len(), |index| start + index);
     &text[..cut]
 }
 
 /// Model output also loses an incomplete trailing sentence.
 pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: bool) -> String {
-    let text = if template.normalize_whitespace {
-        normalize_whitespace(text)
-    } else {
-        text.to_owned()
-    };
-    let text = if output && template.trim_incomplete_sentences {
-        trim_incomplete_sentence(&text).to_owned()
-    } else {
-        text
-    };
-    if template.trim_spaces {
-        trim_whitespace(&text).to_owned()
-    } else {
-        text
-    }
+    let text = if template.normalize_whitespace { normalize_whitespace(text) } else { text.to_owned() };
+    let text =
+        if output && template.trim_incomplete_sentences { trim_incomplete_sentence(&text).to_owned() } else { text };
+    if template.trim_spaces { trim_whitespace(&text).to_owned() } else { text }
 }
 
 pub fn expand_participant_names(text: &str, persona: &str, character: &str) -> String {
-    text.replace("{{user}}", persona)
-        .replace("{{char}}", character)
+    text.replace("{{user}}", persona).replace("{{char}}", character)
 }

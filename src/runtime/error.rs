@@ -66,9 +66,7 @@ impl From<chat::Error> for Error {
 impl From<auth::Error> for Error {
     fn from(error: auth::Error) -> Self {
         match error {
-            auth::Error::UnknownAccount { provider, account } => {
-                Error::UnknownAccount { provider, account }
-            }
+            auth::Error::UnknownAccount { provider, account } => Error::UnknownAccount { provider, account },
             auth::Error::Superseded => Error::CredentialSuperseded,
             error => Error::Auth(error),
         }
@@ -92,11 +90,9 @@ impl fmt::Display for Error {
             Error::Transport(error) => error.fmt(f),
             Error::Auth(error) => error.fmt(f),
             Error::ApiKeyRequired => write!(f, "API key is required."),
-            Error::NotLoggedIn(provider) => write!(
-                f,
-                "{} is not logged in; log in from the connection settings' Login row.",
-                provider.label()
-            ),
+            Error::NotLoggedIn(provider) => {
+                write!(f, "{} is not logged in; log in from the connection settings' Login row.", provider.label())
+            }
             Error::NoLogin(provider) => write!(f, "{} has no login.", provider.label()),
             Error::UnknownAccount { provider, account } => {
                 write!(f, "{} has no account named {account:?}.", provider.label())
@@ -104,27 +100,20 @@ impl fmt::Display for Error {
             Error::CredentialSuperseded => {
                 write!(f, "The credential changed while it was being replaced.")
             }
-            Error::ModelPickerUnavailable(provider) => write!(
-                f,
-                "Model picker is not available for provider {:?}.",
-                provider.label()
-            ),
-            Error::ModelProvidersUnavailable(provider) => write!(
-                f,
-                "Model providers are not available for provider {:?}.",
-                provider.label()
-            ),
+            Error::ModelPickerUnavailable(provider) => {
+                write!(f, "Model picker is not available for provider {:?}.", provider.label())
+            }
+            Error::ModelProvidersUnavailable(provider) => {
+                write!(f, "Model providers are not available for provider {:?}.", provider.label())
+            }
             Error::NotStreaming => write!(f, "Chat is not streaming."),
             Error::ClosingWhileStreaming => {
                 write!(f, "Cannot close chat while streaming is in progress.")
             }
             Error::Panicked(name) => write!(f, "The {name} panicked."),
-            Error::PropagationIncomplete { noun, chats } => write!(
-                f,
-                "Done, but {} chat(s) still name the old {noun}: {}.",
-                chats.len(),
-                chats.join(", ")
-            ),
+            Error::PropagationIncomplete { noun, chats } => {
+                write!(f, "Done, but {} chat(s) still name the old {noun}: {}.", chats.len(), chats.join(", "))
+            }
         }
     }
 }

@@ -58,19 +58,13 @@ pub fn find(rows: &Rows, query: &str) -> Vec<usize> {
 }
 
 fn plain(key: &KeyEvent) -> bool {
-    !key.modifiers
-        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+    !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
 impl App {
     pub fn transcript_rows(&self) -> Rows {
         match &self.chat {
-            Some(chat) => chat.rows(
-                self.text_width(),
-                self.focus == Focus::Transcript,
-                self.now(),
-                &self.ui,
-            ),
+            Some(chat) => chat.rows(self.text_width(), self.focus == Focus::Transcript, self.now(), &self.ui),
             None => Rows::default(),
         }
     }
@@ -100,15 +94,9 @@ impl App {
         let from = if on_screen(&spans[marked]) {
             marked
         } else {
-            let after = (spans.iter())
-                .position(|span| span.start > top)
-                .unwrap_or(spans.len());
+            let after = (spans.iter()).position(|span| span.start > top).unwrap_or(spans.len());
             let anchor = after.saturating_sub(1);
-            if delta < 0 && spans[anchor].start < top {
-                anchor + 1
-            } else {
-                anchor
-            }
+            if delta < 0 && spans[anchor].start < top { anchor + 1 } else { anchor }
         };
         let next = from.saturating_add_signed(delta).min(spans.len() - 1);
         chat.set_mark(next);
@@ -204,9 +192,7 @@ impl App {
 
     /// Every row saying it is a match; a search for nothing clears the highlights.
     fn commit_search(&mut self) {
-        let query = (self.search.take())
-            .map(|editor| editor.text().to_owned())
-            .unwrap_or_default();
+        let query = (self.search.take()).map(|editor| editor.text().to_owned()).unwrap_or_default();
         let rows = self.transcript_rows();
         self.transcript.matches = find(&rows, &query);
         self.transcript.query = query;
@@ -248,8 +234,7 @@ impl App {
 
     /// Focus returns where it came from unless the user moved it or the quit prompt holds it.
     pub fn close_docked(&mut self) {
-        if self.docked.take().is_some() && self.focus == Focus::Prompt && self.quit_prompt.is_none()
-        {
+        if self.docked.take().is_some() && self.focus == Focus::Prompt && self.quit_prompt.is_none() {
             self.set_focus(self.docked_return);
         }
     }
@@ -277,15 +262,8 @@ impl App {
                 match key.code {
                     KeyCode::Tab | KeyCode::Down | KeyCode::Up if plain && !actions.is_empty() => {
                         let count = actions.len();
-                        let step = if key.code == KeyCode::Up {
-                            count - 1
-                        } else {
-                            1
-                        };
-                        self.docked = Some(Docked::Actions {
-                            turn,
-                            cursor: (cursor + step) % count,
-                        });
+                        let step = if key.code == KeyCode::Up { count - 1 } else { 1 };
+                        self.docked = Some(Docked::Actions { turn, cursor: (cursor + step) % count });
                     }
                     KeyCode::Enter if plain => match actions.get(cursor) {
                         Some(&action) => self.run_action(&turn, action),

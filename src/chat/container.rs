@@ -32,12 +32,7 @@ pub(super) fn append<T>(items: &mut Vec<T>, active: &mut Option<usize>, item: T)
 }
 
 /// The active item stays active; returns false, changing nothing, when `from` equals `to`.
-pub(super) fn relocate<T>(
-    items: &mut [T],
-    active: &mut Option<usize>,
-    from: usize,
-    to: usize,
-) -> bool {
+pub(super) fn relocate<T>(items: &mut [T], active: &mut Option<usize>, from: usize, to: usize) -> bool {
     if from == to {
         return false;
     }

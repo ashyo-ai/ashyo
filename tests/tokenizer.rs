@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
-    AddedToken, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file,
-    shipped_tokenizers_dir,
+    AddedToken, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file, shipped_tokenizers_dir,
 };
 use serde_json::Value;
 
@@ -52,14 +51,8 @@ fn the_canonical_table_maps_generations_to_vocabularies() {
     assert_eq!(find_canonical_vocabulary("qwen-3"), Some("qwen1.5"));
     assert_eq!(find_canonical_vocabulary("qwen-3.7"), Some("qwen3.5"));
     assert_eq!(find_canonical_vocabulary("o3"), Some("gpt-oss"));
-    assert_eq!(
-        find_canonical_vocabulary("mistral-large-2411"),
-        Some("mistral")
-    );
-    assert_eq!(
-        find_canonical_vocabulary("mistral-large-2512"),
-        Some("mistral-tekken")
-    );
+    assert_eq!(find_canonical_vocabulary("mistral-large-2411"), Some("mistral"));
+    assert_eq!(find_canonical_vocabulary("mistral-large-2512"), Some("mistral-tekken"));
     assert_eq!(find_canonical_vocabulary("nerdstash-2"), Some("nerdstash2"));
     assert_eq!(find_canonical_vocabulary("gemini-4"), None);
     assert_eq!(find_canonical_vocabulary("claude"), None);
@@ -88,20 +81,12 @@ fn every_canonical_vocabulary_is_shipped() {
         "qwen-1.5",
         "qwen-3.5",
     ];
-    let mut vocabularies: Vec<_> = names
-        .iter()
-        .map(|name| find_canonical_vocabulary(name).unwrap())
-        .collect();
+    let mut vocabularies: Vec<_> = names.iter().map(|name| find_canonical_vocabulary(name).unwrap()).collect();
     vocabularies.sort_unstable();
     vocabularies.dedup();
     assert_eq!(vocabularies.len(), 18);
     for name in vocabularies {
-        assert!(
-            shipped_tokenizers_dir()
-                .join(format!("{name}.json"))
-                .is_file(),
-            "{name}"
-        );
+        assert!(shipped_tokenizers_dir().join(format!("{name}.json")).is_file(), "{name}");
     }
 }
 
@@ -111,10 +96,7 @@ fn every_canonical_vocabulary_is_shipped() {
 fn a_vocabulary_resolves_to_the_shipped_set() {
     let shipped = shipped_tokenizers_dir();
     assert!(shipped.ends_with("data/tokenizers"));
-    assert_eq!(
-        resolve_tokenizer_file(&shipped, "llama1"),
-        Some(shipped.join("llama1.json"))
-    );
+    assert_eq!(resolve_tokenizer_file(&shipped, "llama1"), Some(shipped.join("llama1.json")));
     assert_eq!(resolve_tokenizer_file(&shipped, "no-such-vocabulary"), None);
     assert_eq!(resolve_tokenizer_file(&shipped, "SOURCES"), None);
 }
@@ -132,16 +114,9 @@ fn the_runtime_loads_from_its_shipped_vocabularies() {
     let vocabulary = runtime.vocabulary("llama1").unwrap();
     assert_eq!(vocabulary.name(), "llama1");
     assert_eq!(vocabulary.template_overhead_ids(), [1]);
-    assert!(Arc::ptr_eq(
-        &vocabulary,
-        &runtime.vocabulary("llama1").unwrap()
-    ));
+    assert!(Arc::ptr_eq(&vocabulary, &runtime.vocabulary("llama1").unwrap()));
     let missing = runtime.vocabulary("llama3").unwrap_err();
-    fs::copy(
-        shipped_tokenizers_dir().join("llama3.json"),
-        paths.shipped_tokenizers_dir.join("llama3.json"),
-    )
-    .unwrap();
+    fs::copy(shipped_tokenizers_dir().join("llama3.json"), paths.shipped_tokenizers_dir.join("llama3.json")).unwrap();
     assert_eq!(runtime.vocabulary("llama3").unwrap_err(), missing);
 }
 
@@ -163,20 +138,11 @@ fn a_vocabulary_reads_its_added_tokens_by_id() {
     };
     assert_eq!(
         vocabulary.added_tokens(),
-        [
-            token(151643, "<|endoftext|>"),
-            token(151644, "<|im_start|>"),
-            token(151645, "<|im_end|>"),
-        ]
+        [token(151643, "<|endoftext|>"), token(151644, "<|im_start|>"), token(151645, "<|im_end|>"),]
     );
     assert!(vocabulary.template_overhead_ids().is_empty());
     let normalized = vocabularies.get("llama1").unwrap();
-    assert!(
-        normalized
-            .added_tokens()
-            .iter()
-            .all(|token| token.normalized)
-    );
+    assert!(normalized.added_tokens().iter().all(|token| token.normalized));
 }
 
 #[test]
@@ -189,19 +155,11 @@ fn every_shipped_vocabulary_keeps_its_declared_added_tokens_in_file_order() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|token| {
-                (
-                    token["id"].as_u64().unwrap(),
-                    token["content"].as_str().unwrap(),
-                )
-            })
+            .map(|token| (token["id"].as_u64().unwrap(), token["content"].as_str().unwrap()))
             .collect();
         let vocabulary = vocabularies.get(name).unwrap();
-        let loaded: Vec<(u64, &str)> = vocabulary
-            .added_tokens()
-            .iter()
-            .map(|token| (u64::from(token.id), token.content.as_str()))
-            .collect();
+        let loaded: Vec<(u64, &str)> =
+            vocabulary.added_tokens().iter().map(|token| (u64::from(token.id), token.content.as_str())).collect();
         assert_eq!(loaded, declared, "{name}");
     }
 }
@@ -221,18 +179,12 @@ fn template_overhead_is_read_from_the_template_and_left_out_of_content() {
         let vocabulary = vocabularies.get(name).unwrap();
         assert_eq!(vocabulary.template_overhead_ids(), ids, "{name}");
         for id in ids {
-            assert!(
-                !vocabulary.encode("Hello there.").unwrap().contains(id),
-                "{name}"
-            );
+            assert!(!vocabulary.encode("Hello there.").unwrap().contains(id), "{name}");
         }
     }
     let llama3 = vocabularies.get("llama3").unwrap();
     assert!(llama3.encode("").unwrap().is_empty());
-    assert_eq!(
-        llama3.count("Hello there.").unwrap(),
-        llama3.encode("Hello there.").unwrap().len()
-    );
+    assert_eq!(llama3.count("Hello there.").unwrap(), llama3.encode("Hello there.").unwrap().len());
 }
 
 #[test]
@@ -255,10 +207,7 @@ fn an_unreadable_or_refused_file_is_rejected() {
     fs::write(dir.join("llama3.json"), invalid).unwrap();
     let vocabularies = Vocabularies::new(dir);
     for name in ["llama1", "llama3"] {
-        assert!(
-            reason(&vocabularies, name).starts_with("Unreadable vocabulary file: "),
-            "{name}"
-        );
+        assert!(reason(&vocabularies, name).starts_with("Unreadable vocabulary file: "), "{name}");
     }
 }
 
@@ -272,15 +221,8 @@ fn the_cache_keeps_both_outcomes() {
     let vocabulary = vocabularies.get("llama1").unwrap();
     let rejection = vocabularies.get("llama3").unwrap_err();
     fs::write(dir.join("llama1.json"), "{").unwrap();
-    fs::copy(
-        shipped_tokenizers_dir().join("llama3.json"),
-        dir.join("llama3.json"),
-    )
-    .unwrap();
-    assert!(Arc::ptr_eq(
-        &vocabulary,
-        &vocabularies.get("llama1").unwrap()
-    ));
+    fs::copy(shipped_tokenizers_dir().join("llama3.json"), dir.join("llama3.json")).unwrap();
+    assert!(Arc::ptr_eq(&vocabulary, &vocabularies.get("llama1").unwrap()));
     assert_eq!(vocabularies.get("llama3").unwrap_err(), rejection);
     let fresh = Vocabularies::new(dir);
     assert!(fresh.get("llama1").is_err());
@@ -316,10 +258,7 @@ fn every_shipped_vocabulary_loads() {
     let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
         .unwrap()
         .map(|entry| entry.unwrap().path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort_unstable();
@@ -360,27 +299,16 @@ fn shipped_vocabularies_encode_their_goldens() {
     let mut mismatches = Vec::new();
     for &name in SHIPPED {
         let vocabulary = vocabularies.get(name).unwrap();
-        let added: Vec<&str> = vocabulary
-            .added_tokens()
-            .iter()
-            .take(3)
-            .map(|token| token.content.as_str())
-            .collect();
+        let added: Vec<&str> = vocabulary.added_tokens().iter().take(3).map(|token| token.content.as_str()).collect();
         let added_case = format!("before {} after", added.join(" mid "));
         let mut rendered = String::new();
         for text in GOLDEN_CORPUS.iter().copied().chain([added_case.as_str()]) {
-            let ids: Vec<String> = vocabulary
-                .encode(text)
-                .unwrap()
-                .iter()
-                .map(u32::to_string)
-                .collect();
+            let ids: Vec<String> = vocabulary.encode(text).unwrap().iter().map(u32::to_string).collect();
             rendered.push_str(&ids.join(" "));
             rendered.push('\n');
         }
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/goldens")
-            .join(format!("tokenizer_{name}.golden"));
+        let path =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("tokenizer_{name}.golden"));
         if rendered != fs::read_to_string(&path).unwrap() {
             mismatches.push(name);
         }

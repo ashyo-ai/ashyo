@@ -42,18 +42,11 @@ pub(crate) fn write_atomic_with_mode(path: &Path, text: &str, mode: u32) -> Resu
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let (mut file, temp) = loop {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos());
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         let count = WRITES.fetch_add(1, Ordering::Relaxed);
         let unique = format!(".{name}-{}-{count}-{nanos}.tmp", process::id());
         let temp = dir.map_or_else(|| PathBuf::from(&unique), |dir| dir.join(&unique));
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&temp)
-        {
+        match OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp) {
             Ok(file) => break (file, temp),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(io_error(path)(error)),
@@ -97,9 +90,4 @@ macro_rules! from_file_error {
     };
 }
 
-from_file_error!(
-    crate::auth::Error,
-    crate::chat::Error,
-    crate::config::Error,
-    crate::runtime::Error
-);
+from_file_error!(crate::auth::Error, crate::chat::Error, crate::config::Error, crate::runtime::Error);

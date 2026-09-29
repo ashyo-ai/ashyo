@@ -79,11 +79,7 @@ fn sorted_builtins<T: node::Shipped>() -> Vec<T> {
 
 /// `$XDG_CONFIG_HOME/ashyo/ashyo.json`, else `$HOME/.config/ashyo/ashyo.json`.
 pub fn default_path() -> Result<PathBuf> {
-    let absolute = |name| {
-        env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-    };
+    let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let base = absolute("XDG_CONFIG_HOME")
         .or_else(|| absolute("HOME").map(|home| home.join(".config")))
         .ok_or(Error::NoConfigDir)?;

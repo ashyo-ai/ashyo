@@ -33,11 +33,7 @@ fn directory_size(dir: &Path) -> Result<u64> {
     for entry in fs::read_dir(dir).map_err(io_error(dir))? {
         let path = entry.map_err(io_error(dir))?.path();
         let metadata = fs::metadata(&path).map_err(io_error(&path))?;
-        size += if metadata.is_dir() {
-            directory_size(&path)?
-        } else {
-            metadata.len()
-        };
+        size += if metadata.is_dir() { directory_size(&path)? } else { metadata.len() };
     }
     Ok(size)
 }
@@ -51,27 +47,14 @@ pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) ->
         Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(source) => return Err(io_error(&meta_path)(source).into()),
     };
-    let meta = String::from_utf8(bytes)
-        .ok()
-        .and_then(|text| chat::parse_meta(&text).ok());
+    let meta = String::from_utf8(bytes).ok().and_then(|text| chat::parse_meta(&text).ok());
     let Some(meta) = meta else {
         warn!("Skipped chat {id}: metadata file has invalid JSON.");
         return Ok(());
     };
-    let display_name = meta
-        .name
-        .clone()
-        .unwrap_or_else(|| format!("{} / {}", meta.persona, meta.character));
+    let display_name = meta.name.clone().unwrap_or_else(|| format!("{} / {}", meta.persona, meta.character));
     let file_size = directory_size(&dir)?;
-    catalog.insert(
-        meta.id.clone(),
-        CatalogEntry {
-            meta,
-            display_name,
-            path: dir,
-            file_size,
-        },
-    );
+    catalog.insert(meta.id.clone(), CatalogEntry { meta, display_name, path: dir, file_size });
     Ok(())
 }
 

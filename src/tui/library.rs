@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 
 use super::app::Action;
 use super::board::{
-    Act, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named,
-    account_run, removal, removals,
+    Act, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run, removal,
+    removals,
 };
 use super::field::{self, Field, Row, Target, limits};
 use super::theme::P;
@@ -71,9 +71,8 @@ impl Library {
         self.provider = None;
         for (index, kind) in self.kinds.iter().enumerate() {
             let names = config.item_names(kind.key);
-            let shown = (self.shown[index].take())
-                .filter(|name| names.contains(name))
-                .or_else(|| names.first().cloned());
+            let shown =
+                (self.shown[index].take()).filter(|name| names.contains(name)).or_else(|| names.first().cloned());
             self.items[index] = match &shown {
                 None => Vec::new(),
                 Some(name) => match runtime.library_item(kind.key, Some(name), None, None) {
@@ -96,9 +95,7 @@ impl Library {
     }
 
     fn singular(&self, kind: Kind) -> &'static str {
-        (self.kinds.iter())
-            .find(|k| k.key == kind)
-            .map_or("item", |k| k.singular)
+        (self.kinds.iter()).find(|k| k.key == kind).map_or("item", |k| k.singular)
     }
 }
 
@@ -131,18 +128,11 @@ impl Content for Library {
                 Row::info(NEW_ITEM, "").kind(kind.key),
             ];
         };
-        let options = (self.names[index].iter())
-            .map(|name| (Value::String(name.clone()), name.clone()))
-            .collect();
+        let options = (self.names[index].iter()).map(|name| (Value::String(name.clone()), name.clone())).collect();
         let item = Row::field(
             kind.singular,
             name.clone(),
-            Field::new(
-                Target::Shown(kind.key),
-                Control::Enum,
-                Value::String(name.clone()),
-            )
-            .options(options),
+            Field::new(Target::Shown(kind.key), Control::Enum, Value::String(name.clone())).options(options),
         )
         .kind(kind.key);
         let mut rows = vec![item];
@@ -227,18 +217,10 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                         let entries: Vec<String> = (value.as_array().into_iter().flatten())
                             .enumerate()
                             .map(|(index, text)| {
-                                format!(
-                                    "{entry} {}: {}",
-                                    index + 1,
-                                    text.as_str().unwrap_or_default()
-                                )
+                                format!("{entry} {}: {}", index + 1, text.as_str().unwrap_or_default())
                             })
                             .collect();
-                        if entries.is_empty() {
-                            "None".to_owned()
-                        } else {
-                            entries.join("\n")
-                        }
+                        if entries.is_empty() { "None".to_owned() } else { entries.join("\n") }
                     }
                     _ => field.value.display.clone(),
                 };
@@ -247,8 +229,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                         .map(|row| json!({"section": row["section"], "prefix": row["prefix"], "enabled": row["enabled"]}))
                         .collect();
                 }
-                let edit = Field::new(target(field.key), field.control, value)
-                    .options(field::choices(field.options));
+                let edit = Field::new(target(field.key), field.control, value).options(field::choices(field.options));
                 rows.push(Row::field(field.label, shown, edit));
             }
         }
@@ -256,14 +237,10 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
             let fields = &item.fields.sampler_fields;
             for group in &item.fields.sampler_groups {
                 rows.push(Row::heading(group.title));
-                for field in fields
-                    .iter()
-                    .filter(|field| group.keys.contains(&field.key))
-                {
-                    let edit =
-                        Field::new(target(field.key), field.control, field.value.value.clone())
-                            .integer(field.integer)
-                            .options(field::sampler_options(field));
+                for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
+                    let edit = Field::new(target(field.key), field.control, field.value.value.clone())
+                        .integer(field.integer)
+                        .options(field::sampler_options(field));
                     let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));
                 }
@@ -273,40 +250,26 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
             rows.push(Row::heading("Route"));
             let mut providers = vec![(Value::Null, "None".to_owned())];
             providers.extend(field::choices(&item.connection_providers));
-            let provider = Field::new(
-                target("provider"),
-                Control::Enum,
-                json!(item.connection_provider),
-            );
+            let provider = Field::new(target("provider"), Control::Enum, json!(item.connection_provider));
             rows.push(Row::field(
                 "Provider",
                 item.connection_provider_label.unwrap_or("None"),
                 provider.options(providers),
             ));
             if let Some(label) = item.connection_protocol_label {
-                let protocol = Field::new(
-                    target("protocol"),
-                    Control::Enum,
-                    json!(item.connection_protocol),
-                );
+                let protocol = Field::new(target("protocol"), Control::Enum, json!(item.connection_protocol));
                 let protocols = field::choices(&item.connection_protocols);
                 rows.push(Row::field("Protocol", label, protocol.options(protocols)));
             }
             let fields = &item.fields.connection_fields;
             for group in &item.fields.connection_groups {
                 rows.push(Row::heading(group.title));
-                for field in fields
-                    .iter()
-                    .filter(|field| group.keys.contains(&field.key))
-                {
-                    let edit =
-                        Field::new(target(field.key), field.control, field.value.value.clone())
-                            .integer(field.integer)
-                            .options(field::choices(&field.options));
+                for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
+                    let edit = Field::new(target(field.key), field.control, field.value.value.clone())
+                        .integer(field.integer)
+                        .options(field::choices(&field.options));
                     let shown = match field.control {
-                        Control::ModelProviderPicker
-                            if field.value.value.as_array().is_none_or(Vec::is_empty) =>
-                        {
+                        Control::ModelProviderPicker if field.value.value.as_array().is_none_or(Vec::is_empty) => {
                             field::ANY_PROVIDER.to_owned()
                         }
                         _ => field.value.display.clone(),

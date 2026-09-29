@@ -157,28 +157,18 @@ fn current_fields<T: Item>(
 
 fn decode_field<T: Node>(_: &[T], key: &str, value: &Value, path: &str) -> Result<Value> {
     if key == "name" {
-        return Err(Error::NotOverridable {
-            key: key.to_owned(),
-        });
+        return Err(Error::NotOverridable { key: key.to_owned() });
     }
-    T::decode_field(key, value, path).unwrap_or_else(|| {
-        Err(Error::UnknownKey {
-            path: format!("{path}.{key}"),
-        })
-    })
+    T::decode_field(key, value, path).unwrap_or_else(|| Err(Error::UnknownKey { path: format!("{path}.{key}") }))
 }
 
 fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
     if key == "name" {
-        Err(Error::NotOverridable {
-            key: key.to_owned(),
-        })
+        Err(Error::NotOverridable { key: key.to_owned() })
     } else if T::is_known(key) {
         Ok(())
     } else {
-        Err(Error::UnknownKey {
-            path: format!("{path}.{key}"),
-        })
+        Err(Error::UnknownKey { path: format!("{path}.{key}") })
     }
 }
 
@@ -188,28 +178,16 @@ fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Re
     if name.is_empty() {
         return Err(Error::NameRequired);
     }
-    let taken = items
-        .iter()
-        .enumerate()
-        .any(|(index, item)| item.name() == name && Some(index) != allowed);
+    let taken = items.iter().enumerate().any(|(index, item)| item.name() == name && Some(index) != allowed);
     if taken {
-        return Err(Error::NameTaken {
-            name: name.to_owned(),
-        });
+        return Err(Error::NameTaken { name: name.to_owned() });
     }
     Ok(name.to_owned())
 }
 
 /// Rejects `name`.
-fn decode_values<T: Node>(
-    items: &[T],
-    values: &Map<String, Value>,
-    path: &str,
-) -> Result<Map<String, Value>> {
-    values
-        .iter()
-        .map(|(key, value)| Ok((key.clone(), decode_field(items, key, value, path)?)))
-        .collect()
+fn decode_values<T: Node>(items: &[T], values: &Map<String, Value>, path: &str) -> Result<Map<String, Value>> {
+    values.iter().map(|(key, value)| Ok((key.clone(), decode_field(items, key, value, path)?))).collect()
 }
 
 fn create<T: Item>(
@@ -234,23 +212,14 @@ fn rename<T: Item>(items: &mut [T], kind: Kind, name: &str, new_name: &str) -> R
     let index = index_of(items, kind, name)?;
     let new_name = validate_name(items, new_name, Some(index))?;
     if new_name != name && kind.is_builtin(name) {
-        return Err(Error::RenameBuiltin {
-            kind,
-            name: name.to_owned(),
-        });
+        return Err(Error::RenameBuiltin { kind, name: name.to_owned() });
     }
     items[index].set_name(new_name.clone());
     sort_by_name(items);
     Ok(new_name)
 }
 
-fn update<T: Item>(
-    items: &mut [T],
-    kind: Kind,
-    name: &str,
-    values: &Map<String, Value>,
-    path: &str,
-) -> Result<()> {
+fn update<T: Item>(items: &mut [T], kind: Kind, name: &str, values: &Map<String, Value>, path: &str) -> Result<()> {
     let index = index_of(items, kind, name)?;
     let path = format!("{path}[{index}]");
     let values = decode_values(items, values, &path)?;
@@ -293,13 +262,7 @@ impl Config {
     }
 
     /// Validated as a load validates it; `name` is not settable this way.
-    pub(crate) fn decode_field(
-        &self,
-        kind: Kind,
-        key: &str,
-        value: &Value,
-        path: &str,
-    ) -> Result<Value> {
+    pub(crate) fn decode_field(&self, kind: Kind, key: &str, value: &Value, path: &str) -> Result<Value> {
         with_items!(self, kind, &items => decode_field(items, key, value, path))
     }
 
@@ -356,12 +319,7 @@ impl Config {
     }
 
     /// A connection preset whose provider changes names no account, unless `values` names one.
-    pub fn update_item(
-        &mut self,
-        kind: Kind,
-        name: &str,
-        values: &Map<String, Value>,
-    ) -> Result<()> {
+    pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
         self.drop_foreign_account(kind, name, provider, values);

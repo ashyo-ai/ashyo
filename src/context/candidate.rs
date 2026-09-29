@@ -6,8 +6,7 @@ use serde_json::Value;
 use crate::chat::{Chat, Result};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind};
 use crate::prompt::{
-    Candidate, CandidateKind, Inputs, Role, apply_context_formatting, expand_participant_names,
-    trim_whitespace,
+    Candidate, CandidateKind, Inputs, Role, apply_context_formatting, expand_participant_names, trim_whitespace,
 };
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
@@ -51,12 +50,7 @@ pub struct Provenance {
 impl Provenance {
     /// Always included, with no tier and no dependencies.
     pub fn new(collector: Collector) -> Provenance {
-        Provenance {
-            collector,
-            trigger: Trigger::default(),
-            tier: None,
-            dependencies: Vec::new(),
-        }
+        Provenance { collector, trigger: Trigger::default(), tier: None, dependencies: Vec::new() }
     }
 }
 
@@ -130,17 +124,9 @@ fn collect_example_message_candidates(
     persona: &str,
     character: &str,
 ) {
-    let blocks = blocks
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
+    let blocks = blocks.as_array().into_iter().flatten().filter_map(Value::as_str);
     for (index, block) in blocks.enumerate() {
-        let expanded = apply_context_formatting(
-            template,
-            &expand_participant_names(block, persona, character),
-            false,
-        );
+        let expanded = apply_context_formatting(template, &expand_participant_names(block, persona, character), false);
         let example = |role, content, participant: Option<&str>| Candidate {
             source_id: Some(character.to_owned()),
             participant: participant.map(str::to_owned),
@@ -190,24 +176,13 @@ fn collect_context_row_candidates(
                 Kind::Persona => &inputs.persona,
                 _ => &inputs.character,
             };
-            collect_system_candidate(
-                candidates,
-                template,
-                kind,
-                CONTEXT_ROW_PRIORITY,
-                collector,
-                source_id,
-                &content,
-            );
+            collect_system_candidate(candidates, template, kind, CONTEXT_ROW_PRIORITY, collector, source_id, &content);
             Ok(())
         };
         match row.section {
-            ContextSection::Persona => collect(
-                CandidateKind::Persona,
-                Collector::Persona,
-                Kind::Persona,
-                "description",
-            )?,
+            ContextSection::Persona => {
+                collect(CandidateKind::Persona, Collector::Persona, Kind::Persona, "description")?
+            }
             ContextSection::Character => {
                 collect(
                     CandidateKind::CharacterDescription,
@@ -221,36 +196,20 @@ fn collect_context_row_candidates(
                     Kind::Character,
                     "personality",
                 )?;
-                let blocks = chat
-                    .setting(config, Kind::Character, "example_messages")?
-                    .value;
-                collect_example_message_candidates(
-                    candidates,
-                    template,
-                    &blocks,
-                    &inputs.persona,
-                    &inputs.character,
-                );
+                let blocks = chat.setting(config, Kind::Character, "example_messages")?.value;
+                collect_example_message_candidates(candidates, template, &blocks, &inputs.persona, &inputs.character);
             }
-            ContextSection::Scenario => collect(
-                CandidateKind::Scenario,
-                Collector::Scenario,
-                Kind::Character,
-                "scenario",
-            )?,
-            ContextSection::SystemPrompt | ContextSection::LoreEarly | ContextSection::LoreLate => {
+            ContextSection::Scenario => {
+                collect(CandidateKind::Scenario, Collector::Scenario, Kind::Character, "scenario")?
             }
+            ContextSection::SystemPrompt | ContextSection::LoreEarly | ContextSection::LoreLate => {}
         }
     }
     Ok(())
 }
 
 /// Each enabled turn's active message but `skipped_turn`'s, parented to its turn.
-fn collect_chat_message_candidates(
-    candidates: &mut Vec<Candidate>,
-    chat: &Chat,
-    skipped_turn: Option<&str>,
-) {
+fn collect_chat_message_candidates(candidates: &mut Vec<Candidate>, chat: &Chat, skipped_turn: Option<&str>) {
     for turn in chat.path() {
         if !turn.enabled || skipped_turn == Some(turn.id.as_str()) {
             continue;

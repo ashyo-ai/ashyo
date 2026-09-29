@@ -43,9 +43,7 @@ impl Notify {
     /// What the user must do, such as where to enter a code.
     pub fn notice(&self, text: String) {
         let request = self.request;
-        self.runtime
-            .lock()
-            .publish(StreamEvent::Notice { request, text });
+        self.runtime.lock().publish(StreamEvent::Notice { request, text });
     }
 
     /// Set once the request is cancelled.
@@ -69,10 +67,7 @@ impl Runtime {
                 let worked = panic::catch_unwind(AssertUnwindSafe(|| work(&runtime)));
                 let worked = worked
                     .inspect_err(|payload| {
-                        error!(
-                            "[ashyo worker {name}] panicked: {}",
-                            panic_message(&**payload)
-                        );
+                        error!("[ashyo worker {name}] panicked: {}", panic_message(&**payload));
                     })
                     .ok();
                 done(&runtime, worked);
@@ -109,14 +104,8 @@ impl Runtime {
         let request = move |runtime: &Runtime| request(runtime, number);
         self.spawn_worker(name, request, move |runtime, answered| {
             let event = match answered.unwrap_or(Err(Error::Panicked(name))) {
-                Ok(answer) => StreamEvent::Answered {
-                    request: number,
-                    answer,
-                },
-                Err(error) => StreamEvent::Refused {
-                    request: number,
-                    error,
-                },
+                Ok(answer) => StreamEvent::Answered { request: number, answer },
+                Err(error) => StreamEvent::Refused { request: number, error },
             };
             let mut shared = runtime.lock();
             shared.stops.remove(&number);
@@ -143,15 +132,8 @@ impl Runtime {
         let flag = Arc::clone(&stop);
         self.start_numbered("login", Some(stop), move |runtime, request| {
             transport::cancel_calls_on_this_thread(Arc::clone(&flag));
-            info!(
-                "Logging {:?} account {account:?} in by {method:?}",
-                provider.label()
-            );
-            let notify = Notify {
-                runtime: runtime.handle(),
-                request,
-                stop: flag,
-            };
+            info!("Logging {:?} account {account:?} in by {method:?}", provider.label());
+            let notify = Notify { runtime: runtime.handle(), request, stop: flag };
             (provider.adapter()).login(runtime, &account, method, &notify)?;
             Ok(Answer::LoggedIn)
         })

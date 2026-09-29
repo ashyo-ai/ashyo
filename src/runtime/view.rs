@@ -2,19 +2,13 @@
 
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
-use crate::view::{
-    self, ChatList, ChatQuery, ChatSettings, ChatView, LibraryItem, TransportView, TreeView,
-    TurnView,
-};
+use crate::view::{self, ChatList, ChatQuery, ChatSettings, ChatView, LibraryItem, TransportView, TreeView, TurnView};
 
 use super::{Error, Result, Runtime};
 
 /// On any branch, at its index on its branch.
 pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
-    Ok(TurnView::new(
-        chat.find_turn(turn_id)?,
-        chat.turn_position(turn_id)?,
-    ))
+    Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
 }
 
 impl Runtime {

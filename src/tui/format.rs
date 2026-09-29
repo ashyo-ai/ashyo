@@ -7,21 +7,13 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// In the system's time zone, as `March 4, 2026, 9:05`.
 pub fn time(timestamp: Timestamp) -> String {
-    timestamp
-        .0
-        .to_zoned(TimeZone::system())
-        .strftime("%B %-d, %Y, %-H:%M")
-        .to_string()
+    timestamp.0.to_zoned(TimeZone::system()).strftime("%B %-d, %Y, %-H:%M").to_string()
 }
 
 /// Local time: `Mar 4, 2026, 9:05:07`; `unknown` without one.
 pub fn timestamp(timestamp: Option<Timestamp>) -> String {
     match timestamp {
-        Some(timestamp) => timestamp
-            .0
-            .to_zoned(TimeZone::system())
-            .strftime("%b %-d, %Y, %-H:%M:%S")
-            .to_string(),
+        Some(timestamp) => timestamp.0.to_zoned(TimeZone::system()).strftime("%b %-d, %Y, %-H:%M:%S").to_string(),
         None => "unknown".to_owned(),
     }
 }
@@ -42,9 +34,7 @@ pub fn fixed(value: f64, digits: usize) -> String {
     }
     // Near a tie, round the exact decimal expansion, which Rust writes out in full.
     let exact = format!("{value:.1100}");
-    let keep = exact
-        .find('.')
-        .map_or(exact.len(), |point| point + 1 + digits);
+    let keep = exact.find('.').map_or(exact.len(), |point| point + 1 + digits);
     let mut kept = exact.as_bytes()[..keep].to_vec();
     if exact.as_bytes().get(keep).is_some_and(|&next| next >= b'5') {
         let mut at = kept.len();
@@ -87,11 +77,7 @@ pub fn size(bytes: u64) -> String {
         value /= 1024.0;
         unit = next;
     }
-    if unit == "B" {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {unit}")
-    }
+    if unit == "B" { format!("{bytes} B") } else { format!("{value:.1} {unit}") }
 }
 
 /// Fixed-width units, leading zero units blank; `—` for none.
@@ -99,39 +85,22 @@ pub fn duration(seconds: u64) -> String {
     if seconds == 0 {
         return "—".to_owned();
     }
-    let values = [
-        seconds / 86400,
-        seconds % 86400 / 3600,
-        seconds % 3600 / 60,
-        seconds % 60,
-    ];
+    let values = [seconds / 86400, seconds % 86400 / 3600, seconds % 3600 / 60, seconds % 60];
     let first = values.iter().position(|&value| value > 0).unwrap_or(3);
     (values.iter().zip(['d', 'h', 'm', 's']).enumerate())
-        .map(|(i, (value, unit))| {
-            if i < first {
-                "   ".to_owned()
-            } else {
-                format!("{value:>2}{unit}")
-            }
-        })
+        .map(|(i, (value, unit))| if i < first { "   ".to_owned() } else { format!("{value:>2}{unit}") })
         .collect::<Vec<_>>()
         .join(" ")
 }
 
 /// Plural unless one.
 pub fn count(count: usize, noun: &str) -> String {
-    if count == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{count} {noun}s")
-    }
+    if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") }
 }
 
 /// A word longer than `width` is broken.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
-    (wrap_ranges(text, width).into_iter())
-        .map(|range| text[range].to_owned())
-        .collect()
+    (wrap_ranges(text, width).into_iter()).map(|range| text[range].to_owned()).collect()
 }
 
 pub fn width(text: &str) -> usize {

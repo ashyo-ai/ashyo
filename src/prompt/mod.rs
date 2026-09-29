@@ -79,13 +79,7 @@ pub struct Candidate {
 }
 
 impl Candidate {
-    pub fn new(
-        kind: CandidateKind,
-        role: Role,
-        content: String,
-        priority: i32,
-        collector: Collector,
-    ) -> Candidate {
+    pub fn new(kind: CandidateKind, role: Role, content: String, priority: i32, collector: Collector) -> Candidate {
         Candidate {
             kind,
             source_id: None,

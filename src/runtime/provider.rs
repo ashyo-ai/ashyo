@@ -10,9 +10,9 @@ use serde_json::{Map, Value, json};
 use crate::chat::{self, Chat, Message};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
-    Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan,
-    ProviderCounts, RequestType, Snapshot, collect_system_prompt_candidate,
-    fetch_chat_connection_context_size, freeze_context_budget, hash_context_content,
+    Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, RequestType,
+    Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, freeze_context_budget,
+    hash_context_content,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
@@ -45,23 +45,13 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
 }
 
 /// None when it failed, logged at `warn` as `what` learning nothing.
-pub(crate) fn learned<T, E: std::error::Error + 'static>(
-    result: Result<T, E>,
-    what: &str,
-) -> Option<T> {
-    result
-        .inspect_err(|error| warn!("{what} learned nothing: {}", Chain(error)))
-        .ok()
+pub(crate) fn learned<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
+    result.inspect_err(|error| warn!("{what} learned nothing: {}", Chain(error))).ok()
 }
 
 /// None when it failed, logged at `warn` as `what` falling back a rung.
-pub(crate) fn counted<T, E: std::error::Error + 'static>(
-    result: Result<T, E>,
-    what: &str,
-) -> Option<T> {
-    result
-        .inspect_err(|error| warn!("{what} fell back a rung: {}", Chain(error)))
-        .ok()
+pub(crate) fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
+    result.inspect_err(|error| warn!("{what} fell back a rung: {}", Chain(error))).ok()
 }
 
 /// A count as a message keeps it, none below zero.
@@ -135,9 +125,7 @@ impl<'a> Connection<'a> {
         };
         match key {
             Some(key) => Ok(key),
-            None if self.config.provider(self.key).category.auth_required() => {
-                Err(Error::ApiKeyRequired)
-            }
+            None if self.config.provider(self.key).category.auth_required() => Err(Error::ApiKeyRequired),
             None => Ok(String::new()),
         }
     }
@@ -155,12 +143,7 @@ impl<'a> Connection<'a> {
     }
 
     /// [`Runtime::http_post`] of a JSON body with the adapter's headers.
-    pub(crate) fn http_post(
-        &self,
-        url: &str,
-        content: &str,
-        error_message: &str,
-    ) -> Result<String> {
+    pub(crate) fn http_post(&self, url: &str, content: &str, error_message: &str) -> Result<String> {
         let headers = self.adapter().headers(self)?;
         let body = (ContentType::Json, content);
         Ok(self.runtime.http_post(url, &headers, body, error_message)?)
@@ -168,21 +151,12 @@ impl<'a> Connection<'a> {
 
     /// With the adapter's headers; reads an error body and the stream as the provider does.
     fn request(&self, prompt: String) -> Result<Request> {
-        let protocol = self
-            .chat
-            .protocol(&self.config)
-            .ok_or(chat::Error::NoProvider)?;
-        let url = self
-            .url(protocol_intent(protocol))?
-            .expect("a provider has an endpoint for each protocol it speaks");
+        let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
+        let url = self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks");
         let adapter = self.adapter();
-        let request = Request::new(
-            &self.config.backend,
-            &url,
-            adapter.headers(self)?,
-            prompt,
-            move |json: &Value| adapter.parse_error(json),
-        );
+        let request = Request::new(&self.config.backend, &url, adapter.headers(self)?, prompt, move |json: &Value| {
+            adapter.parse_error(json)
+        });
         Ok(request.decoding(move |event| adapter.decode_event(event)))
     }
 
@@ -202,10 +176,7 @@ impl<'a> Connection<'a> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let budget = freeze_context_budget(chat, config, &inputs, &parity)?;
         let mut snapshot = Snapshot::new(chat, config, inputs, budget, request_type, skipped_turn)?;
-        let estimator = Estimator {
-            provider: self,
-            vocabularies: &self.runtime.vocabularies,
-        };
+        let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
         estimator.estimate_prompt_snapshot(&mut snapshot);
         estimator.plan_prompt_snapshot(&mut snapshot, overflow_retry)?;
         Ok(snapshot)
@@ -235,15 +206,11 @@ impl<'a> Connection<'a> {
         match self.adapter().recover(self, error, snapshot) {
             Recovery::Resend if !snapshot.resent && !replanned => {
                 let request = self.request(self.adapter().encode_request(snapshot))?;
-                let retry = Snapshot {
-                    resent: true,
-                    ..snapshot.clone()
-                };
+                let retry = Snapshot { resent: true, ..snapshot.clone() };
                 Ok(Some((request, retry)))
             }
             Recovery::Replan if !replanned => {
-                let (request, mut retry) =
-                    self.build_provider_request(snapshot.request_type, source_turn, true)?;
+                let (request, mut retry) = self.build_provider_request(snapshot.request_type, source_turn, true)?;
                 retry.overflow_retry = Some(error.to_string());
                 retry.resent = snapshot.resent;
                 Ok(Some((request, retry)))
@@ -254,10 +221,7 @@ impl<'a> Connection<'a> {
 
     /// Text completions add the system prompt; the samplers are overridden to allow a single token.
     pub fn connection_test_snapshot(&self) -> Result<Snapshot> {
-        let protocol = self
-            .chat
-            .protocol(&self.config)
-            .ok_or(chat::Error::NoProvider)?;
+        let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         let mut candidates = Vec::new();
         if protocol == Protocol::TextCompletions {
             collect_system_prompt_candidate(&mut candidates, &self.chat, &self.config)?;
@@ -280,13 +244,7 @@ impl<'a> Connection<'a> {
         };
         selection.overrides = Map::from_iter([("max_tokens".to_owned(), json!(1))]);
         let inputs = Inputs::freeze(&chat, &self.config)?;
-        Ok(Snapshot::from_plan(
-            Plan::new(candidates),
-            inputs,
-            None,
-            RequestType::Completion,
-            None,
-        ))
+        Ok(Snapshot::from_plan(Plan::new(candidates), inputs, None, RequestType::Completion, None))
     }
 
     /// A provider that needs a credential refuses to without one, as every request does.
@@ -322,11 +280,8 @@ impl<'a> Connection<'a> {
             return i64::try_from(count).ok();
         }
         let count = self.adapter().count_content_tokens(self, content)?;
-        self.stamps
-            .borrow_mut()
-            .insert(id.to_owned(), (count, hash.clone()));
-        self.runtime
-            .stamp_content_tokens(&self.chat.id, id, stored_count(count), hash);
+        self.stamps.borrow_mut().insert(id.to_owned(), (count, hash.clone()));
+        self.runtime.stamp_content_tokens(&self.chat.id, id, stored_count(count), hash);
         Some(count)
     }
 }
@@ -372,12 +327,8 @@ impl Runtime {
         f: impl FnOnce(&mut T) -> R,
     ) -> R {
         self.providers(|state| {
-            let slot = (state.slots)
-                .entry(key)
-                .or_insert_with(|| Box::new(T::default()));
-            f(slot
-                .downcast_mut()
-                .expect("an adapter's slot holds the state it made it with"))
+            let slot = (state.slots).entry(key).or_insert_with(|| Box::new(T::default()));
+            f(slot.downcast_mut().expect("an adapter's slot holds the state it made it with"))
         })
     }
 
@@ -397,13 +348,7 @@ impl Runtime {
     }
 
     /// Only if the content still hashes to `hash`; returns whether it did.
-    pub(super) fn stamp_content_tokens(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        tokens: u64,
-        hash: String,
-    ) -> bool {
+    pub(super) fn stamp_content_tokens(&self, chat_id: &str, message_id: &str, tokens: u64, hash: String) -> bool {
         let mut shared = self.lock();
         let Some(chat) = shared.open_chat(chat_id) else {
             return false;
@@ -423,24 +368,18 @@ impl Runtime {
     }
 
     /// At the provider's own address without an API key.
-    pub(super) fn fetch_model_provider_list(
-        &self,
-        provider: &Provider,
-    ) -> Result<Option<Vec<ModelProvider>>> {
+    pub(super) fn fetch_model_provider_list(&self, provider: &Provider) -> Result<Option<Vec<ModelProvider>>> {
         let Some(url) = provider.endpoint_url(EndpointIntent::ModelProviderList) else {
             return Ok(None);
         };
         let body = self.http_get(&url, &[], "Model provider listing failed.")?;
-        Ok(Some(
-            provider.key.adapter().decode_model_provider_list(&body),
-        ))
+        Ok(Some(provider.key.adapter().decode_model_provider_list(&body)))
     }
 
     /// Records their names; a provider without a model-provider-list endpoint refuses.
     pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
-        let providers = self
-            .fetch_model_provider_list(provider)?
-            .ok_or(Error::ModelProvidersUnavailable(provider.key))?;
+        let providers =
+            self.fetch_model_provider_list(provider)?.ok_or(Error::ModelProvidersUnavailable(provider.key))?;
         self.record_model_provider_names(&providers);
         Ok(providers)
     }
@@ -473,11 +412,9 @@ impl Runtime {
         if connection.chat.opening != opening {
             return Ok(false);
         }
-        let size =
-            fetch_chat_connection_context_size(&connection.chat, &connection.config, &connection);
+        let size = fetch_chat_connection_context_size(&connection.chat, &connection.config, &connection);
         let providers = if self.model_provider_names_missing() {
-            let fetched =
-                self.fetch_model_provider_list(connection.config.provider(connection.key));
+            let fetched = self.fetch_model_provider_list(connection.config.provider(connection.key));
             learned(fetched, "Fetching the model providers").flatten()
         } else {
             None

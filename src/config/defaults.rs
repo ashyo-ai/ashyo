@@ -77,22 +77,15 @@ pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<(State,
     let held = match (key, defaults.provider(config)) {
         (None, _) => None,
         (Some(key), None) => {
-            defaults
-                .connection
-                .overrides
-                .insert(API_KEY.to_owned(), key);
+            defaults.connection.overrides.insert(API_KEY.to_owned(), key);
             None
         }
-        (Some(Value::String(key)), Some(provider)) if !is_blank(&key) => Some(HeldKey {
-            holder: HOLDER.to_owned(),
-            provider,
-            key,
-        }),
+        (Some(Value::String(key)), Some(provider)) if !is_blank(&key) => {
+            Some(HeldKey { holder: HOLDER.to_owned(), provider, key })
+        }
         (Some(Value::String(_) | Value::Null), Some(_)) => None,
         (Some(_), Some(_)) => {
-            return Err(Error::InvalidValue {
-                path: format!("{PATH}.connection.overrides.{API_KEY}"),
-            });
+            return Err(Error::InvalidValue { path: format!("{PATH}.connection.overrides.{API_KEY}") });
         }
     };
     Ok((defaults, held))

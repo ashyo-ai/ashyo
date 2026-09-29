@@ -3,10 +3,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::ProviderKey;
-use super::node::{
-    Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, load_node,
-    sort_by_name,
-};
+use super::node::{Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, load_node, sort_by_name};
 use super::schema::*;
 use super::value::{normalize_optional_string, version_valid};
 use super::{Config, Error, Result, VERSION, builtin, defaults};
@@ -53,20 +50,14 @@ fn items<T: Item>(
             let base = builtins.iter().find(|builtin| Some(builtin.name()) == name);
             let item: T = load_node(element, base, &path)?;
             if items.iter().any(|other| other.name() == item.name()) {
-                return Err(Error::DuplicateName {
-                    name: item.name().to_owned(),
-                    path: field_path(&path, "name"),
-                });
+                return Err(Error::DuplicateName { name: item.name().to_owned(), path: field_path(&path, "name") });
             }
             items.push(item);
         }
     }
     let file_count = items.len();
     for builtin in builtins {
-        if !items[..file_count]
-            .iter()
-            .any(|item| item.name() == builtin.name())
-        {
+        if !items[..file_count].iter().any(|item| item.name() == builtin.name()) {
             items.push(builtin);
         }
     }
@@ -101,16 +92,12 @@ pub(crate) const API_KEY: &str = "api_key";
 fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
     for key in ["name", "provider", "protocol"] {
         if !object.contains_key(key) {
-            return Err(Error::MissingKey {
-                path: field_path(path, key),
-            });
+            return Err(Error::MissingKey { path: field_path(path, key) });
         }
     }
     let key: ProviderKey = decode(&object["provider"], path, "provider", |key| key, |_| true)?;
     let provider = builtin::provider(key);
-    check_keys(object, path, |key| {
-        key == API_KEY || ConnectionPreset::persists(key, &provider)
-    })
+    check_keys(object, path, |key| key == API_KEY || ConnectionPreset::persists(key, &provider))
 }
 
 /// The presets, each `api_key` taken out of them as a held key; a blank one is dropped.
@@ -128,16 +115,11 @@ fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset
             let Some(key) = object.remove(API_KEY) else {
                 continue;
             };
-            let key: Option<String> =
-                decode(&key, &path, API_KEY, normalize_optional_string, |_| true)?;
+            let key: Option<String> = decode(&key, &path, API_KEY, normalize_optional_string, |_| true)?;
             let name: String = decode(&object["name"], &path, "name", |name| name, |_| true)?;
             let provider = decode(&object["provider"], &path, "provider", |key| key, |_| true)?;
             if let Some(key) = key {
-                held.push(HeldKey {
-                    holder: name,
-                    provider,
-                    key,
-                });
+                held.push(HeldKey { holder: name, provider, key });
             }
         }
     }
@@ -159,22 +141,11 @@ fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
         None => &empty,
     };
     check_keys(object, PATH, |key| SAMPLER_PRESET_KEYS.contains(&key))?;
-    let text_completions = items(
-        object.get("text_completions"),
-        &field_path(PATH, "text_completions"),
-        Vec::new(),
-        no_check,
-    )?;
-    let chat_completions = items(
-        object.get("chat_completions"),
-        &field_path(PATH, "chat_completions"),
-        Vec::new(),
-        no_check,
-    )?;
-    Ok(SamplerPresets {
-        text_completions,
-        chat_completions,
-    })
+    let text_completions =
+        items(object.get("text_completions"), &field_path(PATH, "text_completions"), Vec::new(), no_check)?;
+    let chat_completions =
+        items(object.get("chat_completions"), &field_path(PATH, "chat_completions"), Vec::new(), no_check)?;
+    Ok(SamplerPresets { text_completions, chat_completions })
 }
 
 impl Config {
@@ -238,10 +209,7 @@ impl Config {
         };
         let (defaults, key) = defaults::load(root, &config)?;
         config.defaults = defaults;
-        let held = HeldKeys {
-            presets,
-            defaults: key,
-        };
+        let held = HeldKeys { presets, defaults: key };
         Ok((config, held))
     }
 }

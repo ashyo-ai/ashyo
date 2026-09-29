@@ -6,8 +6,8 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::{
-    Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
-    Selection, State, TemplateSelection, Timestamp, Turn,
+    Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
+    TemplateSelection, Timestamp, Turn,
 };
 use crate::config::{Config, Protocol, builtin};
 use crate::context::{ItemIndex, Snapshot};
@@ -47,9 +47,7 @@ fn check_label(label: &str) -> Result<()> {
         return Err(Error::LabelTooLong { length });
     }
     if label.chars().any(char::is_control) {
-        return Err(Error::LabelNotOneLine {
-            label: label.to_owned(),
-        });
+        return Err(Error::LabelNotOneLine { label: label.to_owned() });
     }
     Ok(())
 }
@@ -60,38 +58,23 @@ pub(super) fn valid_label(label: &str) -> bool {
 
 /// Collapses spaces, tabs, line feeds, carriage returns, and form feeds; trims both ends.
 pub(crate) fn collapse_extra_whitespace(text: &str) -> String {
-    text.split(WHITESPACE)
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ")
+    text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 fn selection() -> Selection {
-    Selection {
-        preset: None,
-        overrides: Default::default(),
-    }
+    Selection { preset: None, overrides: Default::default() }
 }
 
 fn sampler_selection() -> SamplerSelection {
-    SamplerSelection {
-        preset: None,
-        overrides: Default::default(),
-        hidden_groups: Vec::new(),
-    }
+    SamplerSelection { preset: None, overrides: Default::default(), hidden_groups: Vec::new() }
 }
 
 fn template_selection(name: &str) -> TemplateSelection {
-    TemplateSelection {
-        preset: Some(name.to_owned()),
-    }
+    TemplateSelection { preset: Some(name.to_owned()) }
 }
 
 fn participant_selection(name: &str) -> ParticipantSelection {
-    ParticipantSelection {
-        preset: name.to_owned(),
-        overrides: Default::default(),
-    }
+    ParticipantSelection { preset: name.to_owned(), overrides: Default::default() }
 }
 
 impl Default for State {
@@ -99,15 +82,9 @@ impl Default for State {
     fn default() -> State {
         State {
             connection: selection(),
-            samplers: Samplers {
-                chat_completions: sampler_selection(),
-                text_completions: sampler_selection(),
-            },
+            samplers: Samplers { chat_completions: sampler_selection(), text_completions: sampler_selection() },
             prompt: Prompt {
-                system_prompt: Selection {
-                    preset: Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned()),
-                    ..selection()
-                },
+                system_prompt: Selection { preset: Some(builtin::DEFAULT_SYSTEM_PROMPT.to_owned()), ..selection() },
                 context_template: template_selection(builtin::DEFAULT_CONTEXT_TEMPLATE),
                 instruct_template: template_selection(builtin::DEFAULT_INSTRUCT_TEMPLATE),
             },
@@ -148,10 +125,7 @@ impl Chat {
 
     /// Only text completions continues, and only the tail turn's non-blank model message.
     pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
-        if !self
-            .protocol(config)
-            .is_some_and(Protocol::continues_message)
-        {
+        if !self.protocol(config).is_some_and(Protocol::continues_message) {
             return Err(Error::ContinueNeedsTextCompletions);
         }
         if self.tail_turn().is_none_or(|tail| tail.id != turn.id) {
@@ -171,9 +145,8 @@ impl Chat {
     }
 
     fn path_indices(&self) -> Vec<usize> {
-        let at: HashMap<&str, usize> = (self.turns.iter().enumerate())
-            .map(|(index, turn)| (turn.id.as_str(), index))
-            .collect();
+        let at: HashMap<&str, usize> =
+            (self.turns.iter().enumerate()).map(|(index, turn)| (turn.id.as_str(), index)).collect();
         let mut path = Vec::new();
         let mut step = self.leaf();
         while let Some(&index) = step.and_then(|id| at.get(id)) {
@@ -185,9 +158,7 @@ impl Chat {
     }
 
     pub fn path(&self) -> Vec<&Turn> {
-        (self.path_indices().into_iter())
-            .map(|index| &self.turns[index])
-            .collect()
+        (self.path_indices().into_iter()).map(|index| &self.turns[index]).collect()
     }
 
     pub fn item_count(&self) -> usize {
@@ -195,10 +166,7 @@ impl Chat {
     }
 
     fn turn_index(&self, id: &str) -> Result<usize> {
-        self.turns
-            .iter()
-            .position(|turn| turn.id == id)
-            .ok_or(Error::TurnNotFound)
+        self.turns.iter().position(|turn| turn.id == id).ok_or(Error::TurnNotFound)
     }
 
     pub fn find_turn(&self, id: &str) -> Result<&Turn> {
@@ -260,9 +228,7 @@ impl Chat {
     pub fn insert_item(&mut self, index: usize, mut turn: Turn) {
         let path = self.path_indices();
         assert!(index <= path.len(), "insertion index out of range");
-        turn.parent = index
-            .checked_sub(1)
-            .map(|above| self.turns[path[above]].id.clone());
+        turn.parent = index.checked_sub(1).map(|above| self.turns[path[above]].id.clone());
         match path.get(index) {
             Some(&below) => {
                 self.turns[below].parent = Some(turn.id.clone());
@@ -279,20 +245,14 @@ impl Chat {
     /// The turn stays in the chat, unchanged, while another branch still hangs from it.
     fn take_out_of_path(&mut self, id: &str) -> Result<Turn> {
         let path = self.path_indices();
-        let position = (path.iter())
-            .position(|&index| self.turns[index].id == id)
-            .ok_or(Error::TurnNotFound)?;
+        let position = (path.iter()).position(|&index| self.turns[index].id == id).ok_or(Error::TurnNotFound)?;
         let index = path[position];
         let parent = self.turns[index].parent.clone();
         match path.get(position + 1) {
             Some(&next) => self.turns[next].parent = parent,
             None => self.state.leaf = parent,
         }
-        let turn = if self.hangs_from(id) {
-            self.turns[index].clone()
-        } else {
-            self.remove_turn(index)
-        };
+        let turn = if self.hangs_from(id) { self.turns[index].clone() } else { self.remove_turn(index) };
         self.mark_modified();
         Ok(turn)
     }
@@ -412,9 +372,7 @@ impl Chat {
     }
 
     pub fn move_turn(&mut self, id: &str, index: usize) -> Result<()> {
-        let from = (self.path().iter())
-            .position(|turn| turn.id == id)
-            .ok_or(Error::TurnNotFound)?;
+        let from = (self.path().iter()).position(|turn| turn.id == id).ok_or(Error::TurnNotFound)?;
         if index >= self.item_count() {
             return Err(Error::InvalidTurnIndex);
         }
@@ -453,10 +411,7 @@ impl Chat {
         }
         turns.reverse();
         let mut chat = Chat::new(self.name.clone());
-        chat.state = State {
-            leaf: Some(turn_id.to_owned()),
-            ..self.state.clone()
-        };
+        chat.state = State { leaf: Some(turn_id.to_owned()), ..self.state.clone() };
         chat.turns = turns;
         Ok(chat)
     }
@@ -501,11 +456,7 @@ impl Chat {
     }
 
     /// A replacement message takes the original's prompt snapshot with it.
-    pub fn change_message<R>(
-        &mut self,
-        id: &str,
-        change: impl FnOnce(&mut Message) -> R,
-    ) -> Result<R> {
+    pub fn change_message<R>(&mut self, id: &str, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
         let (turn, message) = self.message_position(id)?;
         let turn = &mut self.turns[turn];
         let result = change(&mut turn.alternates[message]);
@@ -551,11 +502,7 @@ impl Chat {
     }
 
     /// `None` when the turn is not the tail turn.
-    fn swipe_message(
-        &mut self,
-        id: &str,
-        cycle: fn(&mut Turn) -> bool,
-    ) -> Result<Option<&Message>> {
+    fn swipe_message(&mut self, id: &str, cycle: fn(&mut Turn) -> bool) -> Result<Option<&Message>> {
         let (turn, _) = self.message_position(id)?;
         if self.leaf() != Some(self.turns[turn].id.as_str()) {
             return Ok(None);
@@ -593,12 +540,7 @@ impl Chat {
 
     /// Rounded half to even.
     pub fn duration(&self) -> u64 {
-        let seconds: f64 = self
-            .turns
-            .iter()
-            .filter_map(Turn::active)
-            .map(Message::duration)
-            .sum();
+        let seconds: f64 = self.turns.iter().filter_map(Turn::active).map(Message::duration).sum();
         seconds.round_ties_even() as u64
     }
 }

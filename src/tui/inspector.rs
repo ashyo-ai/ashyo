@@ -31,9 +31,7 @@ fn parse(json: &str) -> Result<Value, String> {
 }
 
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
-    (wrap(text, width).into_iter())
-        .map(|line| Line::styled(line, style))
-        .collect()
+    (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
 }
 
 /// The window less the blank and the bar.
@@ -103,11 +101,7 @@ impl Inspector {
 
     /// The title dropped first when it does not fit, then the subtitle.
     pub fn title(&self, columns: usize) -> String {
-        let keys = if self.loading.is_some() {
-            "esc: cancel"
-        } else {
-            "enter: send, esc: cancel"
-        };
+        let keys = if self.loading.is_some() { "esc: cancel" } else { "enter: send, esc: cancel" };
         let mut candidates = Vec::new();
         if self.subtitle.is_empty() {
             candidates.push(format!("{} — {keys}", self.title));
@@ -137,12 +131,7 @@ impl Inspector {
     /// The loading row, muted, until the artifact is there.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         if self.loading.is_some() {
-            buffer.set_line(
-                window.x,
-                window.y,
-                &Line::styled(LOADING, fg(P.muted)),
-                window.width,
-            );
+            buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
             return;
         }
         let lines = wrapped(&self.artifact, text_width(window), Style::new());
@@ -192,9 +181,7 @@ impl Itemization {
     }
 
     fn items(&self) -> &[Value] {
-        self.itemization["items"]
-            .as_array()
-            .map_or(&[], Vec::as_slice)
+        self.itemization["items"].as_array().map_or(&[], Vec::as_slice)
     }
 
     /// In tab order; none when it itemizes nothing, Prompt as sent only when it holds the prompt.
@@ -216,19 +203,10 @@ impl Itemization {
             _ => "esc: close",
         };
         if self.views().is_empty() {
-            return fitting(
-                columns,
-                &[format!("Prompt itemization — {keys}"), keys.to_owned()],
-            );
+            return fitting(columns, &[format!("Prompt itemization — {keys}"), keys.to_owned()]);
         }
         let view = self.view.name();
-        fitting(
-            columns,
-            &[
-                format!("Prompt itemization — {view} — {keys}"),
-                format!("{view} — {keys}"),
-            ],
-        )
+        fitting(columns, &[format!("Prompt itemization — {view} — {keys}"), format!("{view} — {keys}")])
     }
 
     /// Tab cycles views, Esc closes; in the breakdown ↑ ↓ move and Enter opens or folds the item.
@@ -237,20 +215,14 @@ impl Itemization {
         match key.code {
             KeyCode::Esc => return Command::Back,
             KeyCode::Tab if !views.is_empty() => {
-                let at = views
-                    .iter()
-                    .position(|view| *view == self.view)
-                    .unwrap_or(0);
+                let at = views.iter().position(|view| *view == self.view).unwrap_or(0);
                 self.view = views[(at + 1) % views.len()];
                 self.offset = 0;
             }
             KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
                 let last = self.items().len().saturating_sub(1);
-                self.cursor = if key.code == KeyCode::Up {
-                    self.cursor.saturating_sub(1)
-                } else {
-                    (self.cursor + 1).min(last)
-                };
+                self.cursor =
+                    if key.code == KeyCode::Up { self.cursor.saturating_sub(1) } else { (self.cursor + 1).min(last) };
                 self.follow = true;
             }
             KeyCode::Enter if self.view == View::Breakdown => {
@@ -271,11 +243,7 @@ impl Itemization {
     fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let it = &self.itemization;
         let mut lines = wrapped(&text(&it["status_label"]), width, bold(P.text));
-        lines.extend(wrapped(
-            &text(&it["status_description"]),
-            width,
-            fg(P.muted),
-        ));
+        lines.extend(wrapped(&text(&it["status_description"]), width, fg(P.muted)));
         lines.push(Line::default());
         if self.views().is_empty() {
             lines.push(Line::raw("Nothing to show for this message."));
@@ -308,10 +276,7 @@ impl Itemization {
     fn overview(&self, width: usize) -> Vec<Line<'static>> {
         let it = &self.itemization;
         let row = |label: &str, value: String| {
-            Line::from(vec![
-                Span::styled(format!("{label}: "), fg(P.muted)),
-                Span::raw(value),
-            ])
+            Line::from(vec![Span::styled(format!("{label}: "), fg(P.muted)), Span::raw(value)])
         };
         let mut lines = Vec::new();
         let model = text(&it["model"]);
@@ -327,14 +292,7 @@ impl Itemization {
             ("Model", model.clone()),
             ("Instruct template", text(&it["instruct_template_name"])),
             ("Served by", text(&it["served_provider"])),
-            (
-                "Served model",
-                if served_model == model {
-                    String::new()
-                } else {
-                    served_model
-                },
-            ),
+            ("Served model", if served_model == model { String::new() } else { served_model }),
             ("Persona", text(&it["persona_name"])),
             ("Character", text(&it["character_name"])),
             ("Generated", generated),
@@ -354,29 +312,17 @@ impl Itemization {
                 _ => label,
             };
             let value = category["total"].as_f64().unwrap_or(0.0);
-            let share = if total > 0.0 {
-                value / total * 100.0
-            } else {
-                0.0
-            };
-            lines.push(row(
-                &label,
-                format!("{} tokens ({share:.0}%)", thousands(value)),
-            ));
+            let share = if total > 0.0 { value / total * 100.0 } else { 0.0 };
+            lines.push(row(&label, format!("{} tokens ({share:.0}%)", thousands(value))));
             for child in category["children"].as_array().into_iter().flatten() {
                 let value = child["total"].as_f64().unwrap_or(0.0);
-                lines.push(row(
-                    &format!("  {}", text(&child["label"])),
-                    thousands(value),
-                ));
+                lines.push(row(&format!("  {}", text(&child["label"])), thousands(value)));
             }
         }
         let budget = &it["budget"];
         let rows = budget["rows"].as_array().map_or(&[][..], Vec::as_slice);
-        let effective = (rows.iter())
-            .find(|row| row["key"] == "effective")
-            .and_then(|row| row["value"].as_f64())
-            .unwrap_or(0.0);
+        let effective =
+            (rows.iter()).find(|row| row["key"] == "effective").and_then(|row| row["value"].as_f64()).unwrap_or(0.0);
         lines.push(Line::default());
         lines.push(Line::styled("Budget", bold(P.text)));
         if effective > 0.0 {
@@ -391,31 +337,17 @@ impl Itemization {
         let bolded = |line: Line<'static>| line.style(Style::new().add_modifier(Modifier::BOLD));
         lines.push(bolded(row(&text(&overview["label"]), thousands(total))));
         for budget_row in rows {
-            let line = row(
-                &text(&budget_row["label"]),
-                thousands(budget_row["value"].as_f64().unwrap_or(0.0)),
-            );
-            lines.push(if budget_row["key"] == "remaining" {
-                bolded(line)
-            } else {
-                line
-            });
+            let line = row(&text(&budget_row["label"]), thousands(budget_row["value"].as_f64().unwrap_or(0.0)));
+            lines.push(if budget_row["key"] == "remaining" { bolded(line) } else { line });
         }
         if budget["over"].as_bool() == Some(true) {
             lines.push(Line::styled("Over budget", bold(P.error)));
         }
         for rejection in it["rejected"].as_array().into_iter().flatten() {
-            let label = format!(
-                "{} ({})",
-                text(&rejection["kind_label"]),
-                rejection["count"].as_u64().unwrap_or(0)
-            );
+            let label = format!("{} ({})", text(&rejection["kind_label"]), rejection["count"].as_u64().unwrap_or(0));
             let tokens = rejection["estimate_sum"].as_f64().unwrap_or(0.0);
             lines.push(row(&label, format!("{} tokens", thousands(tokens))));
-            lines.push(Line::styled(
-                format!("  {}", text(&rejection["policy_label"])),
-                fg(P.muted),
-            ));
+            lines.push(Line::styled(format!("  {}", text(&rejection["policy_label"])), fg(P.muted)));
         }
         lines
     }
@@ -448,11 +380,7 @@ impl Itemization {
             lines.push(header);
             if open {
                 lines.push(Line::styled(
-                    format!(
-                        "  {} · {}",
-                        text(&item["origin_label"]),
-                        text(&item["eviction_label"])
-                    ),
+                    format!("  {} · {}", text(&item["origin_label"]), text(&item["eviction_label"])),
                     fg(P.muted),
                 ));
                 for line in wrap(&content, width.saturating_sub(2)) {

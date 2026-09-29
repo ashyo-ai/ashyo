@@ -7,10 +7,7 @@ use crate::provider::fragments::canonical_fragment;
 /// OpenRouter ids naming no generation, mapped to the model each was inspected to be.
 const MODEL_EXCEPTIONS: &[(&str, &str)] = &[
     ("anthracite-org/magnum-v4-72b", "qwen-2.5"),
-    (
-        "cognitivecomputations/dolphin-mistral-24b-venice-edition",
-        "mistral-small-3",
-    ),
+    ("cognitivecomputations/dolphin-mistral-24b-venice-edition", "mistral-small-3"),
     ("deepseek/deepseek-chat", "deepseek-3"),
     ("deepseek/deepseek-r1-distill-llama-70b", "llama-3"),
     ("gryphe/mythomax-l2-13b", "llama-2"),
@@ -43,18 +40,12 @@ impl ModelSlugs {
     }
 
     pub fn resolve(&self, model: &str) -> Option<&str> {
-        self.slugs
-            .get(model)
-            .map(String::as_str)
-            .filter(|slug| *slug != model)
+        self.slugs.get(model).map(String::as_str).filter(|slug| *slug != model)
     }
 }
 
 fn lookup(table: &[(&str, &'static str)], key: &str) -> Option<&'static str> {
-    table
-        .iter()
-        .find(|(entry, _)| *entry == key)
-        .map(|&(_, value)| value)
+    table.iter().find(|(entry, _)| *entry == key).map(|&(_, value)| value)
 }
 
 fn strip_model_variant(model: &str) -> &str {

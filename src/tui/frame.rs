@@ -53,24 +53,15 @@ pub struct Layout {
 
 impl Layout {
     /// The prompt is capped at 40% and never takes the transcript's five rows; the composer's five.
-    pub fn new(
-        height: u16,
-        active: bool,
-        prompt: Option<(u16, usize)>,
-        text: usize,
-        rows: usize,
-    ) -> Layout {
+    pub fn new(height: u16, active: bool, prompt: Option<(u16, usize)>, text: usize, rows: usize) -> Layout {
         let height = i32::from(height);
         let activity = if active { 2 } else { 0 };
         let mut avail = height - 1 - activity;
-        let mut layout = Layout {
-            activity: activity as u16,
-            ..Layout::default()
-        };
+        let mut layout = Layout { activity: activity as u16, ..Layout::default() };
         if let Some((chrome, content)) = prompt {
             let chrome = i32::from(chrome);
-            let cap = ((f64::from(height) * PROMPT_CAP) as i32)
-                .min(avail - MIN_TRANSCRIPT_ROWS - (COMPOSER_CHROME + 1));
+            let cap =
+                ((f64::from(height) * PROMPT_CAP) as i32).min(avail - MIN_TRANSCRIPT_ROWS - (COMPOSER_CHROME + 1));
             let rows = (chrome + content as i32).clamp(chrome, chrome.max(cap));
             layout.prompt = rows as u16;
             layout.prompt_content = (rows - chrome) as u16;
@@ -117,21 +108,10 @@ pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let x = w.saturating_sub(width) / 2;
     let y = h.saturating_sub(height) / 2;
     let border = Rect::new(x + 1, y, width.saturating_sub(2), height).intersection(screen);
-    let content = Rect::new(
-        border.x + 2,
-        border.y + 1,
-        border.width.saturating_sub(4),
-        border.height.saturating_sub(2),
-    );
-    let title = Rect {
-        height: 1,
-        ..content
-    };
-    let window = Rect {
-        y: content.y + 2,
-        height: content.height.saturating_sub(2),
-        ..content
-    };
+    let content =
+        Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
+    let title = Rect { height: 1, ..content };
+    let window = Rect { y: content.y + 2, height: content.height.saturating_sub(2), ..content };
     (border, title, window)
 }
 
@@ -178,10 +158,7 @@ impl App {
                 return (self.docked_actions(turn).iter().enumerate())
                     .map(|(i, action)| {
                         if i == *cursor {
-                            Line::from(vec![
-                                Span::styled(MARKER, bold(P.accent)),
-                                Span::raw(action.label()),
-                            ])
+                            Line::from(vec![Span::styled(MARKER, bold(P.accent)), Span::raw(action.label())])
                         } else {
                             Line::raw(format!("  {}", action.label()))
                         }
@@ -206,13 +183,7 @@ impl App {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
-        Layout::new(
-            self.size.1,
-            self.live().is_some(),
-            prompt,
-            self.composer_text_rows(),
-            dock,
-        )
+        Layout::new(self.size.1, self.live().is_some(), prompt, self.composer_text_rows(), dock)
     }
 
     /// The rows a dock opening now would have: none when the terminal has no room for one.
@@ -259,19 +230,12 @@ impl App {
         let status = match &self.search {
             Some(editor) => {
                 let mut line = editor.row(0..editor.text().len(), true);
-                line.spans
-                    .splice(0..0, [Span::styled("find", fg(P.accent)), Span::raw(" / ")]);
+                line.spans.splice(0..0, [Span::styled("find", fg(P.accent)), Span::raw(" / ")]);
                 line
             }
             None => status::line(self.chat.as_ref(), self.notice.as_ref(), area.width.into()),
         };
-        put(
-            frame.buffer_mut(),
-            0,
-            self.layout.status_top(),
-            &status,
-            area.width,
-        );
+        put(frame.buffer_mut(), 0, self.layout.status_top(), &status, area.width);
         self.render_box(frame);
     }
 
@@ -286,10 +250,7 @@ impl App {
         if w < MIN_WIDTH {
             short.push(format!("{MIN_WIDTH} columns (have {w})"));
         }
-        let text = format!(
-            "Terminal too small: need at least {}. Please resize.",
-            short.join(" and ")
-        );
+        let text = format!("Terminal too small: need at least {}. Please resize.", short.join(" and "));
         let lines: Vec<Line> = wrap_words(&text, w.into())
             .into_iter()
             .map(|line| Line::styled(line, fg(P.error)).alignment(Alignment::Center))
@@ -321,16 +282,9 @@ impl App {
                 view.offset = follow_row(view.offset, cursor, visible, total);
                 view.pinned = view.offset >= last;
             } else if let Some(start) = marked {
-                let end = start
-                    + rows.rows[start..]
-                        .iter()
-                        .take_while(|row| row.marked)
-                        .count();
-                view.offset = if end - start > visible {
-                    start
-                } else {
-                    view.offset.min(start).max(end.saturating_sub(visible))
-                };
+                let end = start + rows.rows[start..].iter().take_while(|row| row.marked).count();
+                view.offset =
+                    if end - start > visible { start } else { view.offset.min(start).max(end.saturating_sub(visible)) };
                 view.pinned = view.offset >= last;
             }
         }
@@ -356,10 +310,7 @@ impl App {
                 let from = width(&shown[..found.start]).min(usize::from(text)) as u16;
                 let to = width(&shown[..found.end]).min(usize::from(text)) as u16;
                 let style = if n == 0 && current == Some(index) {
-                    Style::new()
-                        .bg(P.selected_bg)
-                        .fg(P.accent)
-                        .add_modifier(Modifier::BOLD)
+                    Style::new().bg(P.selected_bg).fg(P.accent).add_modifier(Modifier::BOLD)
                 } else {
                     Style::new().bg(P.selected_bg).fg(P.text)
                 };
@@ -372,21 +323,12 @@ impl App {
                 let to = if index == end.0 { end.1 + 1 } else { row_width };
                 let to = to.min(row_width).min(usize::from(text));
                 if from < to {
-                    let cells =
-                        Rect::new(TRANSCRIPT_GUTTER + from as u16, y, (to - from) as u16, 1);
+                    let cells = Rect::new(TRANSCRIPT_GUTTER + from as u16, y, (to - from) as u16, 1);
                     buffer.set_style(cells, Style::new().bg(P.selection));
                 }
             }
         }
-        scrollbar(
-            buffer,
-            Rect {
-                height: self.layout.transcript,
-                ..region
-            },
-            view.offset,
-            total,
-        );
+        scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.offset, total);
         view.rows = rows;
     }
 
@@ -461,13 +403,7 @@ impl App {
         self.rule(buffer, top + 1 + self.layout.body);
         if let Some(lines) = self.chat.as_ref().and_then(|chat| chat.selection_lines()) {
             for (i, line) in lines.iter().take(body).enumerate() {
-                put(
-                    buffer,
-                    COMPOSER_GUTTER,
-                    top + 1 + i as u16,
-                    line,
-                    text as u16,
-                );
+                put(buffer, COMPOSER_GUTTER, top + 1 + i as u16, line, text as u16);
             }
             return;
         }
@@ -479,22 +415,11 @@ impl App {
         let hint = (self.dock.is_none() && editor.cursor() == editor.text().len())
             .then(|| argument_hint(COMMANDS, editor.text()))
             .flatten();
-        for (i, range) in rows
-            .iter()
-            .skip(self.composer_offset)
-            .take(body)
-            .enumerate()
-        {
+        for (i, range) in rows.iter().skip(self.composer_offset).take(body).enumerate() {
             let y = top + 1 + i as u16;
             if self.composer_offset + i == 0 {
                 let color = if focused { P.accent } else { P.muted };
-                put(
-                    buffer,
-                    0,
-                    y,
-                    &Line::styled("❯ ", fg(color)),
-                    COMPOSER_GUTTER,
-                );
+                put(buffer, 0, y, &Line::styled("❯ ", fg(color)), COMPOSER_GUTTER);
             }
             let mut line = editor.row(range.clone(), focused);
             if let Some(hint) = &hint
@@ -548,23 +473,14 @@ impl App {
                 if tail_column > 0 {
                     let taken = spans_width(&spans);
                     let tail = format!("{:>tail_width$}", row.tail);
-                    spans.push(Span::raw(
-                        " ".repeat((text - tail_width).saturating_sub(taken)),
-                    ));
+                    spans.push(Span::raw(" ".repeat((text - tail_width).saturating_sub(taken))));
                     spans.push(Span::styled(tail, fg(P.muted)));
                 }
                 Line::from(spans)
             })
             .collect();
         let area = Rect::new(0, top, w, self.layout.dock);
-        draw_list(
-            buffer,
-            area,
-            &lines,
-            dock.offset,
-            Some(dock.cursor),
-            Some(band()),
-        );
+        draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()));
     }
 
     fn render_box(&mut self, frame: &mut Frame) {
@@ -575,20 +491,10 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        let cleared = Rect {
-            x: border.x.saturating_sub(1),
-            width: border.width + 2,
-            ..border
-        }
-        .intersection(screen);
+        let cleared = Rect { x: border.x.saturating_sub(1), width: border.width + 2, ..border }.intersection(screen);
         frame.render_widget(Clear, cleared);
         frame.buffer_mut().set_style(cleared, theme::screen());
-        frame.render_widget(
-            Block::bordered()
-                .border_set(border::ROUNDED)
-                .border_style(fg(P.border_accent)),
-            border,
-        );
+        frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
         let heading = match surface {
             Surface::Keys(offset) => {
                 let width = usize::from(window.width.saturating_sub(2));
@@ -628,12 +534,6 @@ impl App {
         };
         let heading = truncate(heading, title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);
-        put(
-            frame.buffer_mut(),
-            title.x,
-            title.y,
-            &Line::styled(heading, style),
-            title.width,
-        );
+        put(frame.buffer_mut(), title.x, title.y, &Line::styled(heading, style), title.width);
     }
 }

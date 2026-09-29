@@ -3,17 +3,13 @@
 use std::time::Duration;
 
 use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
-use crossterm::event::{
-    Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
+use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use serde_json::Value;
 
 use super::app::{Action, App, Capture, Command, Drag, Focus, Listing, Report, Selection, Surface};
 use super::clipboard;
-use super::commands::{
-    CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE,
-};
+use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
 use super::completion::{Dock, Source};
 use super::editor::EditKind;
 use super::field::Target;
@@ -62,9 +58,7 @@ fn byte_after(text: &str, column: usize) -> usize {
 /// Stops at the slash starting the last segment, so a press takes back one segment.
 fn slash_segment(before: &str) -> Option<usize> {
     let end = before.trim_end().len();
-    let start = before[..end]
-        .rfind(char::is_whitespace)
-        .map_or(0, |i| i + 1);
+    let start = before[..end].rfind(char::is_whitespace).map_or(0, |i| i + 1);
     let word = &before[start..end];
     if !word.starts_with('/') {
         return None;
@@ -177,9 +171,7 @@ impl App {
                 self.capture = Some(Capture::Arriving(String::new()));
                 true
             }
-            Some(Capture::Arriving(reply))
-                if control(key, 'g') || (alt && key.code == KeyCode::Char('\\')) =>
-            {
+            Some(Capture::Arriving(reply)) if control(key, 'g') || (alt && key.code == KeyCode::Char('\\')) => {
                 if let Some(text) = clipboard::answer(&reply) {
                     self.paste(&text);
                 }
@@ -204,11 +196,7 @@ impl App {
             KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if let Some(back) = self.quit_prompt.take() {
                     // Resolved meanwhile, what was docked has no focus to go back to.
-                    let back = if back == Focus::Prompt && self.docked.is_none() {
-                        self.docked_return
-                    } else {
-                        back
-                    };
+                    let back = if back == Focus::Prompt && self.docked.is_none() { self.docked_return } else { back };
                     self.set_focus(back);
                 }
             }
@@ -240,11 +228,7 @@ impl App {
             let (from, to) = match &source.rendered {
                 None => {
                     let text = &rows.texts[source.text][source.range.clone()];
-                    let from = if index == start.0 {
-                        byte_at(text, start.1.saturating_sub(source.indent))
-                    } else {
-                        0
-                    };
+                    let from = if index == start.0 { byte_at(text, start.1.saturating_sub(source.indent)) } else { 0 };
                     let to = if index == end.0 {
                         byte_after(text, (end.1 + 1).saturating_sub(source.indent))
                     } else {
@@ -255,9 +239,7 @@ impl App {
                 Some(rendered) => {
                     let range = &source.range;
                     let from = match start.1.checked_sub(source.indent) {
-                        Some(column) if index == start.0 => {
-                            rendered.at(column).map_or(range.end, |said| said.start)
-                        }
+                        Some(column) if index == start.0 => rendered.at(column).map_or(range.end, |said| said.start),
                         _ => range.start,
                     };
                     let to = match end.1.checked_sub(source.indent) {
@@ -273,11 +255,7 @@ impl App {
                 _ => slices.push((source.text, from, to)),
             }
         }
-        slices
-            .iter()
-            .filter_map(|&(text, from, to)| rows.texts[text].get(from..to))
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        slices.iter().filter_map(|&(text, from, to)| rows.texts[text].get(from..to)).collect::<Vec<_>>().join("\n\n")
     }
 
     fn clear_selection(&mut self) {
@@ -441,10 +419,7 @@ impl App {
 
     /// The history is read again first, since another Ashyo may have sent since.
     fn open_history_dock(&mut self) {
-        if self.focus != Focus::Composer
-            || self.dock.as_ref().is_some_and(Dock::is_history)
-            || self.dock_room() == 0
-        {
+        if self.focus != Focus::Composer || self.dock.as_ref().is_some_and(Dock::is_history) || self.dock_room() == 0 {
             return;
         }
         match self.runtime.history().read() {
@@ -597,8 +572,7 @@ impl App {
             return;
         }
         self.set_focus(Focus::Composer);
-        self.composer
-            .edit(EditKind::Other, |editor| editor.insert_str(text));
+        self.composer.edit(EditKind::Other, |editor| editor.insert_str(text));
         self.derive_dock();
     }
 
@@ -609,10 +583,7 @@ impl App {
             order.push(Focus::Prompt);
         }
         order.push(Focus::Composer);
-        let at = order
-            .iter()
-            .position(|&focus| focus == self.focus)
-            .unwrap_or(order.len() - 1);
+        let at = order.iter().position(|&focus| focus == self.focus).unwrap_or(order.len() - 1);
         let to = at.saturating_add_signed(delta).min(order.len() - 1);
         self.set_focus(order[to]);
     }
@@ -698,19 +669,9 @@ impl App {
         if target == offset {
             return;
         }
-        let row = if rows > 0 {
-            target + visible - 1
-        } else {
-            target
-        };
-        let (_, column) = self
-            .composer
-            .editor
-            .place(width, self.composer.editor.cursor());
-        let at = self
-            .composer
-            .editor
-            .position(width, row.min(total - 1), column);
+        let row = if rows > 0 { target + visible - 1 } else { target };
+        let (_, column) = self.composer.editor.place(width, self.composer.editor.cursor());
+        let at = self.composer.editor.position(width, row.min(total - 1), column);
         let text = self.composer.text().to_owned();
         self.composer.editor.set(text, at);
         self.composer_offset = target;
@@ -718,11 +679,7 @@ impl App {
 
     /// Left and right answer the chat on an empty composer; word delete in a command stops at `/`.
     fn composer_key(&mut self, key: KeyEvent) {
-        if self
-            .chat
-            .as_ref()
-            .is_some_and(|chat| chat.selecting.is_some())
-        {
+        if self.chat.as_ref().is_some_and(|chat| chat.selecting.is_some()) {
             return;
         }
         if plain(&key, KeyCode::Enter) {
@@ -740,18 +697,14 @@ impl App {
         if arrow && self.history_key(key.code == KeyCode::Up) {
             return;
         }
-        if let Some(command) =
-            (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text()))
-        {
+        if let Some(command) = (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text())) {
             return self.run(command);
         }
         let word_back = key.code == KeyCode::Backspace
             && (key.modifiers == KeyModifiers::CONTROL || key.modifiers == KeyModifiers::ALT);
         let editor = &self.composer.editor;
         if word_back && editor.selection().is_none() {
-            let line = editor.text()[..editor.cursor()]
-                .rfind('\n')
-                .map_or(0, |i| i + 1);
+            let line = editor.text()[..editor.cursor()].rfind('\n').map_or(0, |i| i + 1);
             let cursor = editor.cursor();
             if let Some(stop) = slash_segment(&editor.text()[line..cursor]) {
                 self.composer.edit(EditKind::Delete, |editor| {
@@ -898,9 +851,7 @@ impl App {
         let top = self.layout.composer_top() + 1;
         let row = self.composer_offset + usize::from(y.saturating_sub(top));
         let column = usize::from(x.saturating_sub(2));
-        self.composer
-            .editor
-            .position(self.text_width(), row, column)
+        self.composer.editor.position(self.text_width(), row, column)
     }
 
     /// The activity row focuses the transcript and selects nothing; nothing while a box is up.
@@ -915,11 +866,7 @@ impl App {
             self.set_focus(Focus::Transcript);
             if self.chat.is_some() && y < layout.transcript {
                 let cell = self.transcript_cell(x, y);
-                self.selection = Selection {
-                    anchor: cell,
-                    head: cell,
-                    on: false,
-                };
+                self.selection = Selection { anchor: cell, head: cell, on: false };
                 self.drag = Some(Drag::Transcript);
             }
         } else if y < layout.composer_top() {

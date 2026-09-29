@@ -70,14 +70,7 @@ pub fn entry_age(at: Timestamp, now: Timestamp) -> String {
 
 impl Dock {
     fn open(source: Source, rows: Vec<Row>) -> Dock {
-        Dock {
-            source,
-            rows,
-            cursor: 0,
-            offset: 0,
-            command: None,
-            prefix: String::new(),
-        }
+        Dock { source, rows, cursor: 0, offset: 0, command: None, prefix: String::new() }
     }
 
     /// Case-insensitive; none when nothing matches.
@@ -99,24 +92,15 @@ impl Dock {
     pub fn models(models: Vec<Model>, current: Option<String>, filter: &str) -> Dock {
         let filter = filter.trim().to_lowercase();
         let rows = (models.iter())
-            .filter(|model| {
-                model.id.to_lowercase().contains(&filter)
-                    || model.name.to_lowercase().contains(&filter)
-            })
+            .filter(|model| model.id.to_lowercase().contains(&filter) || model.name.to_lowercase().contains(&filter))
             .take(MODEL_ROWS)
             .map(|model| {
-                let mark = if current.as_ref() == Some(&model.id) {
-                    CURRENT_MODEL
-                } else {
-                    ""
-                };
+                let mark = if current.as_ref() == Some(&model.id) { CURRENT_MODEL } else { "" };
                 Row {
                     value: model.id.clone(),
                     label: format!("{}{mark}", model.name),
                     description: model.id.clone(),
-                    tail: (model.context_length)
-                        .map(|length| format!("{length} context"))
-                        .unwrap_or_default(),
+                    tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
                 }
             })
             .collect();
@@ -186,21 +170,14 @@ impl Dock {
                 .collect();
             (rows, Some(command), prefix)
         };
-        (!rows.is_empty()).then(|| Dock {
-            command,
-            prefix: prefix.to_owned(),
-            ..Dock::open(Source::Commands, rows)
-        })
+        (!rows.is_empty()).then(|| Dock { command, prefix: prefix.to_owned(), ..Dock::open(Source::Commands, rows) })
     }
 
     pub fn step(&mut self, delta: isize, visible: usize) {
         if self.rows.is_empty() {
             return;
         }
-        self.cursor = self
-            .cursor
-            .saturating_add_signed(delta)
-            .min(self.rows.len() - 1);
+        self.cursor = self.cursor.saturating_add_signed(delta).min(self.rows.len() - 1);
         self.offset = follow_row(self.offset, self.cursor, visible, self.rows.len());
     }
 

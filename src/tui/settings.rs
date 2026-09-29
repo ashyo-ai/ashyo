@@ -5,16 +5,16 @@ use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::Runtime;
 use ashyo::transport::Status;
 use ashyo::view::{
-    ChatSettings, Control, CredentialRow, Direction, LibraryField, SamplerChatValue, SamplerField,
-    TransportView, appearance_fields,
+    ChatSettings, Control, CredentialRow, Direction, LibraryField, SamplerChatValue, SamplerField, TransportView,
+    appearance_fields,
 };
 use ratatui::text::Line;
 use serde_json::{Map, Value, json};
 
 use super::app::Action;
 use super::board::{
-    Act, Answer, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named,
-    account_run, removal, removals,
+    Act, Answer, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run,
+    removal, removals,
 };
 use super::field::{self, Field, Row, Target, limits, notes, show, truncate};
 use super::theme::{P, fg};
@@ -67,13 +67,8 @@ pub enum Category {
     Participants,
 }
 
-pub const CATEGORIES: [Category; 5] = [
-    Category::Appearance,
-    Category::Connection,
-    Category::Samplers,
-    Category::Prompt,
-    Category::Participants,
-];
+pub const CATEGORIES: [Category; 5] =
+    [Category::Appearance, Category::Connection, Category::Samplers, Category::Prompt, Category::Participants];
 
 impl Category {
     pub fn name(self) -> &'static str {
@@ -132,9 +127,7 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> Result<Read, String> {
                 .with_chat(id, |chat| chat.setting(&config, kind, "description"))
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string()),
-            None => (config.defaults)
-                .setting(&config, kind, "description")
-                .map_err(|e| e.to_string()),
+            None => (config.defaults).setting(&config, kind, "description").map_err(|e| e.to_string()),
         }
     };
     let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
@@ -196,12 +189,7 @@ impl Board<Settings> {
     }
 
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
-        self.mode = Mode::Switch {
-            kind,
-            name,
-            answers: self.content.answers(kind),
-            answer: 0,
-        };
+        self.mode = Mode::Switch { kind, name, answers: self.content.answers(kind), answer: 0 };
     }
 }
 
@@ -238,9 +226,7 @@ impl Content for Settings {
         };
         match &field.target {
             Target::Select(kind) => self.preset_actions(*kind),
-            Target::Ui(_) | Target::Item(..) | Target::HiddenGroup(_) | Target::GlobalBans => {
-                Vec::new()
-            }
+            Target::Ui(_) | Target::Item(..) | Target::HiddenGroup(_) | Target::GlobalBans => Vec::new(),
             _ => {
                 let mut acts = account_actions(row);
                 if row.overridden {
@@ -261,16 +247,10 @@ impl Content for Settings {
         Some(Run::Do(match (act, kind) {
             (Act::Save, Some(kind)) => Action::SavePreset(kind),
             (Act::SaveAs, Some(_)) => {
-                return Some(Run::Ask(Mode::Name {
-                    ask: Ask::SaveAs,
-                    text: "Untitled".to_owned(),
-                }));
+                return Some(Run::Ask(Mode::Name { ask: Ask::SaveAs, text: "Untitled".to_owned() }));
             }
             (Act::Rename, Some(kind)) => {
-                return Some(Run::Ask(Mode::Name {
-                    ask: Ask::Rename,
-                    text: self.selected(kind).unwrap_or_default(),
-                }));
+                return Some(Run::Ask(Mode::Name { ask: Ask::Rename, text: self.selected(kind).unwrap_or_default() }));
             }
             (Act::Delete, Some(_)) => return Some(Run::Ask(Mode::Delete)),
             (Act::ResetAll, _) => Action::ResetSamplers,
@@ -306,10 +286,9 @@ impl Content for Settings {
             _ => None,
         };
         let (question, line) = match (noun, kind.default_name()) {
-            (Some(noun), Some(default)) => (
-                format!("Delete {name}?"),
-                Some(format!("Chats using this {noun} will switch to {default}.")),
-            ),
+            (Some(noun), Some(default)) => {
+                (format!("Delete {name}?"), Some(format!("Chats using this {noun} will switch to {default}.")))
+            }
             _ => ("Delete preset?".to_owned(), None),
         };
         Some((question, line, Action::DeletePreset(kind, name)))
@@ -334,9 +313,7 @@ impl Settings {
         Some(match category {
             Category::Appearance => return None,
             Category::Connection => self.changes(Kind::Connection),
-            Category::Samplers => {
-                (s.connection_protocol).map_or(0, |protocol| self.changes(Kind::samplers(protocol)))
-            }
+            Category::Samplers => (s.connection_protocol).map_or(0, |protocol| self.changes(Kind::samplers(protocol))),
             Category::Prompt => self.changes(Kind::SystemPrompt),
             Category::Participants => self.changes(Kind::Persona) + self.changes(Kind::Character),
         })
@@ -368,8 +345,7 @@ impl Settings {
         if selected.is_some() {
             acts.push(Act::Rename);
         }
-        let default = matches!(kind, Kind::Persona | Kind::Character)
-            && selected.as_deref() == kind.default_name();
+        let default = matches!(kind, Kind::Persona | Kind::Character) && selected.as_deref() == kind.default_name();
         if selected.is_some() && !default {
             acts.push(Act::Delete);
         }
@@ -420,13 +396,11 @@ impl Settings {
             Kind::Connection => {
                 let fields = s.connection.connection_fields.iter();
                 let (provider, protocol) = self.route_overridden();
-                fields.filter(|field| field.value.overridden).count()
-                    + usize::from(provider)
-                    + usize::from(protocol)
+                fields.filter(|field| field.value.overridden).count() + usize::from(provider) + usize::from(protocol)
             }
-            Kind::ChatCompletions | Kind::TextCompletions => (s.samplers.sampler_fields.iter())
-                .filter(|field| field.value.overridden)
-                .count(),
+            Kind::ChatCompletions | Kind::TextCompletions => {
+                (s.samplers.sampler_fields.iter()).filter(|field| field.value.overridden).count()
+            }
             Kind::SystemPrompt => usize::from(s.system_prompt.is_some()),
             Kind::ContextTemplate | Kind::InstructTemplate => 0,
             Kind::Persona => usize::from(self.descriptions[0].value != self.descriptions[0].base),
@@ -440,8 +414,7 @@ impl Settings {
 
     fn route_overridden(&self) -> (bool, bool) {
         let s = &self.settings;
-        let preset = (s.connection_presets.iter())
-            .find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
+        let preset = (s.connection_presets.iter()).find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
         match preset {
             Some(preset) => (
                 s.connection_provider != Some(preset.provider),
@@ -454,15 +427,8 @@ impl Settings {
     /// `none` labels the choice of no item.
     fn selector(&self, kind: Kind, names: Vec<(String, String)>, none: Option<&str>) -> Row {
         let selected = self.selected(kind);
-        let mut options: Vec<(Value, String)> = none
-            .map(|none| (Value::Null, none.to_owned()))
-            .into_iter()
-            .collect();
-        options.extend(
-            names
-                .into_iter()
-                .map(|(name, label)| (Value::String(name), label)),
-        );
+        let mut options: Vec<(Value, String)> = none.map(|none| (Value::Null, none.to_owned())).into_iter().collect();
+        options.extend(names.into_iter().map(|(name, label)| (Value::String(name), label)));
         let value = selected.clone().map_or(Value::Null, Value::String);
         let shown = selected.unwrap_or_else(|| none.unwrap_or("None").to_owned());
         let empty = options.iter().all(|(value, _)| value.is_null());
@@ -483,22 +449,14 @@ impl Settings {
         rows.push(self.selector(Kind::Connection, presets, Some("None")));
         rows.push(Row::heading("Route"));
         let (provider_overridden, protocol_overridden) = self.route_overridden();
-        let preset = (s.connection_presets.iter())
-            .find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
+        let preset = (s.connection_presets.iter()).find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
         let mut providers = vec![(Value::Null, "No provider selected".to_owned())];
         providers.extend(field::choices(&s.connection_providers));
-        let provider_label = s
-            .connection_provider
-            .map_or("No provider selected", |p| p.label());
+        let provider_label = s.connection_provider.map_or("No provider selected", |p| p.label());
         let mut provider = Row::field(
             "Provider",
             provider_label,
-            Field::new(
-                Target::Provider,
-                Control::Enum,
-                json!(s.connection_provider),
-            )
-            .options(providers),
+            Field::new(Target::Provider, Control::Enum, json!(s.connection_provider)).options(providers),
         )
         .kind(Kind::Connection)
         .overridden(provider_overridden);
@@ -509,9 +467,8 @@ impl Settings {
         if let Some(protocol) = s.connection_protocol {
             let edit = Field::new(Target::Protocol, Control::Enum, json!(protocol))
                 .options(field::choices(&s.connection_protocols));
-            let mut row = Row::field("Protocol", protocol.label(), edit)
-                .kind(Kind::Connection)
-                .overridden(protocol_overridden);
+            let mut row =
+                Row::field("Protocol", protocol.label(), edit).kind(Kind::Connection).overridden(protocol_overridden);
             if let Some(preset) = preset.filter(|_| protocol_overridden) {
                 row = row.note(format!("Inherits: {}", preset.protocol_label));
             }
@@ -520,10 +477,7 @@ impl Settings {
         let fields = &s.connection.connection_fields;
         for group in &s.connection.connection_groups {
             rows.push(Row::heading(group.title));
-            for field in fields
-                .iter()
-                .filter(|field| group.keys.contains(&field.key))
-            {
+            for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                 let value = &field.value;
                 let secret = field.control == Control::Secret;
                 let key_text = |present: bool| if present { "Saved key" } else { "No key" };
@@ -542,26 +496,15 @@ impl Settings {
                 });
                 let options = field::choices(&field.options);
                 let hint = (field.control == Control::MultiSelect).then(|| {
-                    let labels: Vec<&str> =
-                        options.iter().map(|(_, label)| label.as_str()).collect();
+                    let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_str()).collect();
                     format!("one per line, of: {}", labels.join(", "))
                 });
-                let edited = if secret {
-                    Value::Null
-                } else {
-                    value.value.clone()
-                };
+                let edited = if secret { Value::Null } else { value.value.clone() };
                 let edit = Field::new(Target::Connection(field.key), field.control, edited)
                     .integer(field.integer)
                     .options(options);
-                let row = Row::field(field.label, shown, edit)
-                    .kind(Kind::Connection)
-                    .overridden(value.overridden);
-                rows.push(row.note_if(notes([
-                    inherited,
-                    limits(field.min, field.max, field.step),
-                    hint,
-                ])));
+                let row = Row::field(field.label, shown, edit).kind(Kind::Connection).overridden(value.overridden);
+                rows.push(row.note_if(notes([inherited, limits(field.min, field.max, field.step), hint])));
                 if field.control == Control::Account {
                     rows.extend(self.credential_row());
                 }
@@ -580,11 +523,7 @@ impl Settings {
             rows.push(Row::heading("Endpoints"));
         }
         for endpoint in &self.transport.endpoints {
-            let detail = match (
-                endpoint.detail_template,
-                endpoint.detail_anchor,
-                endpoint.detail_direction,
-            ) {
+            let detail = match (endpoint.detail_template, endpoint.detail_anchor, endpoint.detail_direction) {
                 (Some(template), Some(anchor), Some(direction)) => {
                     let now = self.transport.now as i64;
                     let anchor = anchor as i64;
@@ -627,8 +566,7 @@ impl Settings {
             }
             CredentialRow::Login { account, logged_in } => {
                 let login = self.logging_in.as_ref();
-                let pending = login
-                    .is_some_and(|login| login.provider == provider && login.account == *account);
+                let pending = login.is_some_and(|login| login.provider == provider && login.account == *account);
                 let (shown, state) = match (login, pending, logged_in) {
                     (_, true, _) => (LOGGING_IN, LOGIN_PENDING),
                     (_, false, true) => (LOGGED_IN, LOGIN_DONE),
@@ -646,10 +584,7 @@ impl Settings {
             }
             CredentialRow::NoAccount => Row::info(CREDENTIAL, "None").note(NO_ACCOUNT),
             CredentialRow::UnknownAccount(account) => Row::info(CREDENTIAL, "Unknown account")
-                .note(format!(
-                    "{} has no account named {account}; choose another or add it.",
-                    provider.label()
-                )),
+                .note(format!("{} has no account named {account}; choose another or add it.", provider.label())),
         })
     }
 
@@ -660,44 +595,28 @@ impl Settings {
         };
         let kind = Kind::samplers(protocol);
         let mut rows = vec![Row::heading(format!("Preset ({})", protocol.label()))];
-        let presets = (s.sampler_presets.iter())
-            .map(|name| (name.clone(), name.clone()))
-            .collect();
+        let presets = (s.sampler_presets.iter()).map(|name| (name.clone(), name.clone())).collect();
         rows.push(self.selector(kind, presets, Some("None")));
         let fields = &s.samplers.sampler_fields;
         for group in &s.samplers.sampler_groups {
-            let hidden = s
-                .sampler_hidden_groups
-                .iter()
-                .any(|title| title == group.title);
+            let hidden = s.sampler_hidden_groups.iter().any(|title| title == group.title);
             let count = group.keys.len();
             rows.push(Row::heading(group.title));
             rows.push(Row::field(
                 format!("{count} fields"),
                 if hidden { "Hidden" } else { "Shown" },
-                Field::new(
-                    Target::HiddenGroup(group.title),
-                    Control::Boolean,
-                    Value::Bool(hidden),
-                ),
+                Field::new(Target::HiddenGroup(group.title), Control::Boolean, Value::Bool(hidden)),
             ));
             if hidden {
                 continue;
             }
-            for field in fields
-                .iter()
-                .filter(|field| group.keys.contains(&field.key))
-            {
+            for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                 rows.push(sampler_row(kind, field));
                 for related in &field.value.related {
                     let value = json!(s.global_banned_tokens);
                     rows.push(
-                        Row::field(
-                            related.label,
-                            show(&value),
-                            Field::new(Target::GlobalBans, related.control, value),
-                        )
-                        .note("applied under every text-completions sampler preset"),
+                        Row::field(related.label, show(&value), Field::new(Target::GlobalBans, related.control, value))
+                            .note("applied under every text-completions sampler preset"),
                     );
                 }
             }
@@ -708,33 +627,21 @@ impl Settings {
     fn prompt_rows(&self) -> Vec<Row> {
         let s = &self.settings;
         let mut rows = vec![Row::heading("System prompt")];
-        let prompts = (s.system_prompts.iter())
-            .map(|p| (p.name.clone(), p.name.clone()))
-            .collect();
+        let prompts = (s.system_prompts.iter()).map(|p| (p.name.clone(), p.name.clone())).collect();
         rows.push(self.selector(Kind::SystemPrompt, prompts, Some("None")));
-        let content = s
-            .system_prompt
-            .as_deref()
-            .unwrap_or(&s.system_prompt_default);
+        let content = s.system_prompt.as_deref().unwrap_or(&s.system_prompt_default);
         let preview = if content.is_empty() {
             "No system prompt.".to_owned()
         } else {
             content.lines().take(6).collect::<Vec<_>>().join("\n")
         };
-        let mut row = Row::field(
-            "System prompt",
-            preview,
-            Field::new(Target::SystemPrompt, Control::TextArea, json!(content)),
-        )
-        .kind(Kind::SystemPrompt)
-        .overridden(s.system_prompt.is_some());
+        let mut row =
+            Row::field("System prompt", preview, Field::new(Target::SystemPrompt, Control::TextArea, json!(content)))
+                .kind(Kind::SystemPrompt)
+                .overridden(s.system_prompt.is_some());
         if s.system_prompt.is_some() {
             let count = s.system_prompt_default.chars().count();
-            let preset = if count == 0 {
-                "None".to_owned()
-            } else {
-                format!("{count} characters")
-            };
+            let preset = if count == 0 { "None".to_owned() } else { format!("{count} characters") };
             row = row.note(format!("Preset: {preset}"));
         }
         rows.push(row);
@@ -761,8 +668,7 @@ impl Settings {
                 .collect::<Vec<_>>()
                 .join("\n");
             for spec in &s.context_template_fields {
-                let mut row =
-                    template_row(Kind::ContextTemplate, &s.context_template, spec, &fields);
+                let mut row = template_row(Kind::ContextTemplate, &s.context_template, spec, &fields);
                 if spec.control == Control::ContextRows {
                     row.value = Some(context_rows.clone());
                 }
@@ -780,12 +686,7 @@ impl Settings {
                 .find(|t| t.get("name").and_then(Value::as_str) == Some(&s.instruct_template))
             {
                 for spec in &s.instruct_template_fields {
-                    rows.push(template_row(
-                        Kind::InstructTemplate,
-                        &s.instruct_template,
-                        spec,
-                        fields,
-                    ));
+                    rows.push(template_row(Kind::InstructTemplate, &s.instruct_template, spec, fields));
                 }
             }
         }
@@ -795,29 +696,20 @@ impl Settings {
     fn participant_rows(&self) -> Vec<Row> {
         let s = &self.settings;
         let mut rows = Vec::new();
-        for (index, (kind, title, options)) in [
-            (Kind::Persona, "Persona", &s.personas),
-            (Kind::Character, "Character", &s.characters),
-        ]
-        .into_iter()
-        .enumerate()
+        for (index, (kind, title, options)) in
+            [(Kind::Persona, "Persona", &s.personas), (Kind::Character, "Character", &s.characters)]
+                .into_iter()
+                .enumerate()
         {
             rows.push(Row::heading(title));
-            let names = options
-                .iter()
-                .map(|o| (o.name.clone(), o.name.clone()))
-                .collect();
+            let names = options.iter().map(|o| (o.name.clone(), o.name.clone())).collect();
             rows.push(self.selector(kind, names, None));
             let setting = &self.descriptions[index];
             let overridden = setting.value != setting.base;
             let mut row = Row::field(
                 "Description",
                 show(&setting.value),
-                Field::new(
-                    Target::Participant(kind, "description"),
-                    Control::TextArea,
-                    setting.value.clone(),
-                ),
+                Field::new(Target::Participant(kind, "description"), Control::TextArea, setting.value.clone()),
             )
             .kind(kind)
             .overridden(overridden);
@@ -842,38 +734,20 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
             .join(" > ")
     };
     let order = (!field.order.is_empty()).then(|| {
-        let entries: Vec<String> = (field.order.iter().enumerate())
-            .map(|(index, label)| format!("{index} {label}"))
-            .collect();
+        let entries: Vec<String> =
+            (field.order.iter().enumerate()).map(|(index, label)| format!("{index} {label}")).collect();
         format!("a JSON list of: {}", entries.join(", "))
     });
-    let default = value
-        .overridden
-        .then(|| format!("Default: {}", truncate(&show(&value.default_value))));
-    let edit = Field::new(
-        Target::Sampler(field.key),
-        field.control,
-        value.value.clone(),
-    )
-    .integer(field.integer)
-    .options(field::sampler_options(field));
-    let row = Row::field(field.label.clone(), shown, edit)
-        .kind(kind)
-        .overridden(value.overridden);
-    row.note_if(notes([
-        default,
-        limits(field.min, field.max, field.step),
-        order,
-    ]))
+    let default = value.overridden.then(|| format!("Default: {}", truncate(&show(&value.default_value))));
+    let edit = Field::new(Target::Sampler(field.key), field.control, value.value.clone())
+        .integer(field.integer)
+        .options(field::sampler_options(field));
+    let row = Row::field(field.label.clone(), shown, edit).kind(kind).overridden(value.overridden);
+    row.note_if(notes([default, limits(field.min, field.max, field.step), order]))
 }
 
 /// Edited in the library.
-fn template_row(
-    kind: Kind,
-    name: &str,
-    spec: &LibraryField<()>,
-    fields: &Map<String, Value>,
-) -> Row {
+fn template_row(kind: Kind, name: &str, spec: &LibraryField<()>, fields: &Map<String, Value>) -> Row {
     let value = fields.get(spec.key).cloned().unwrap_or(Value::Null);
     let shown = spec
         .options
@@ -889,7 +763,5 @@ fn template_row(
     };
     let target = Target::Item(kind, name.to_owned(), spec.key.to_owned());
     let edit = Field::new(target, spec.control, value).options(field::choices(spec.options));
-    Row::field(spec.label, shown, edit)
-        .kind(kind)
-        .note_if(applies)
+    Row::field(spec.label, shown, edit).kind(kind).note_if(applies)
 }

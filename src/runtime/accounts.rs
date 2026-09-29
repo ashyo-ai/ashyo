@@ -17,20 +17,12 @@ use super::{Result, Runtime};
 /// The account holding `held`'s key, made when none does; logged when one is made or named.
 fn adopt(store: &auth::Store, held: &HeldKey) -> Result<String> {
     let account = store.adopt_key(held.provider, &held.holder, &held.key)?;
-    info!(
-        "Moved the API key of {:?} to {:?} account {account:?}",
-        held.holder,
-        held.provider.label()
-    );
+    info!("Moved the API key of {:?} to {:?} account {account:?}", held.holder, held.provider.label());
     Ok(account)
 }
 
 /// Each preset and the defaults name the account their API key moved to.
-pub(super) fn adopt_config_keys(
-    store: &auth::Store,
-    config: &mut Config,
-    held: HeldKeys,
-) -> Result<()> {
+pub(super) fn adopt_config_keys(store: &auth::Store, config: &mut Config, held: HeldKeys) -> Result<()> {
     for held in &held.presets {
         let account = adopt(store, held)?;
         let preset = (config.connection_presets.iter_mut())
@@ -74,18 +66,9 @@ impl Runtime {
     }
 
     /// Creates the account when the provider has none by that name.
-    pub fn set_credential(
-        &self,
-        provider: ProviderKey,
-        account: &str,
-        credential: Value,
-    ) -> Result<()> {
-        self.auth
-            .set_credential(provider, account, credential, None)?;
-        info!(
-            "Saved the credential of {:?} account {account:?}",
-            provider.label()
-        );
+    pub fn set_credential(&self, provider: ProviderKey, account: &str, credential: Value) -> Result<()> {
+        self.auth.set_credential(provider, account, credential, None)?;
+        info!("Saved the credential of {:?} account {account:?}", provider.label());
         Ok(())
     }
 
@@ -99,25 +82,14 @@ impl Runtime {
         generation: u64,
     ) -> Result<()> {
         (self.auth).set_credential(provider, account, credential, Some(generation))?;
-        info!(
-            "Replaced the credential of {:?} account {account:?}",
-            provider.label()
-        );
+        info!("Replaced the credential of {:?} account {account:?}", provider.label());
         Ok(())
     }
 
     /// The account stays, holding nothing; refused as [`Runtime::replace_credential`] is.
-    pub fn remove_credential(
-        &self,
-        provider: ProviderKey,
-        account: &str,
-        generation: u64,
-    ) -> Result<()> {
+    pub fn remove_credential(&self, provider: ProviderKey, account: &str, generation: u64) -> Result<()> {
         self.auth.remove_credential(provider, account, generation)?;
-        info!(
-            "Removed the credential of {:?} account {account:?}",
-            provider.label()
-        );
+        info!("Removed the credential of {:?} account {account:?}", provider.label());
         Ok(())
     }
 
@@ -155,23 +127,16 @@ impl Runtime {
             self.spawn_worker("revoke", revoke, |_, _| {});
         }
         let referent = Referent::Account(provider, name.to_owned());
-        self.propagate(referent, Op::Delete, |_, _| Ok(()))
-            .map(drop)
+        self.propagate(referent, Op::Delete, |_, _| Ok(())).map(drop)
     }
 
     /// The API key the account holds, none when it holds none; an account the provider lacks is
     /// refused.
     pub fn api_key(&self, provider: ProviderKey, account: &str) -> Result<Option<String>> {
-        let entry =
-            self.credential(provider, account)?
-                .ok_or_else(|| super::Error::UnknownAccount {
-                    provider,
-                    account: account.to_owned(),
-                })?;
-        let key = (entry["type"] == API_KEY)
-            .then(|| entry[API_KEY].as_str())
-            .flatten()
-            .filter(|key| !is_blank(key));
+        let entry = self
+            .credential(provider, account)?
+            .ok_or_else(|| super::Error::UnknownAccount { provider, account: account.to_owned() })?;
+        let key = (entry["type"] == API_KEY).then(|| entry[API_KEY].as_str()).flatten().filter(|key| !is_blank(key));
         Ok(key.map(str::to_owned))
     }
 
@@ -191,12 +156,10 @@ impl Runtime {
             return Ok(Some(CredentialRow::UnknownAccount(account.to_owned())));
         }
         let account = account.to_owned();
-        Ok(Some(
-            match provider.adapter().credential_state(self, &account) {
-                CredentialState::Key { present } => CredentialRow::Key { account, present },
-                CredentialState::Login { logged_in } => CredentialRow::Login { account, logged_in },
-            },
-        ))
+        Ok(Some(match provider.adapter().credential_state(self, &account) {
+            CredentialState::Key { present } => CredentialRow::Key { account, present },
+            CredentialState::Login { logged_in } => CredentialRow::Login { account, logged_in },
+        }))
     }
 
     /// Saves `key` to the account, or with a blank one leaves it holding nothing.

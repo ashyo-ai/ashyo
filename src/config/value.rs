@@ -44,11 +44,7 @@ impl Scalar for f64 {
 
     fn encode(&self) -> Value {
         const EXACT: f64 = 9_007_199_254_740_992.0;
-        if self.fract() == 0.0 && self.abs() < EXACT {
-            Value::from(*self as i64)
-        } else {
-            Value::from(*self)
-        }
+        if self.fract() == 0.0 && self.abs() < EXACT { Value::from(*self as i64) } else { Value::from(*self) }
     }
 
     fn encode_exact(&self) -> Value {
@@ -109,27 +105,15 @@ impl<T: Scalar> Scalar for Vec<T> {
 
 impl<T: Scalar> Scalar for BTreeMap<String, T> {
     fn decode(value: &Value) -> Option<Self> {
-        value
-            .as_object()?
-            .iter()
-            .map(|(key, value)| T::decode(value).map(|value| (key.clone(), value)))
-            .collect()
+        value.as_object()?.iter().map(|(key, value)| T::decode(value).map(|value| (key.clone(), value))).collect()
     }
 
     fn encode(&self) -> Value {
-        Value::Object(
-            self.iter()
-                .map(|(key, value)| (key.clone(), value.encode()))
-                .collect(),
-        )
+        Value::Object(self.iter().map(|(key, value)| (key.clone(), value.encode())).collect())
     }
 
     fn encode_exact(&self) -> Value {
-        Value::Object(
-            self.iter()
-                .map(|(key, value)| (key.clone(), value.encode_exact()))
-                .collect(),
-        )
+        Value::Object(self.iter().map(|(key, value)| (key.clone(), value.encode_exact())).collect())
     }
 }
 
@@ -207,7 +191,5 @@ pub(crate) fn openai_penalty(value: &f64) -> bool {
 }
 
 pub(crate) fn logit_bias(value: &Option<BTreeMap<String, f64>>) -> bool {
-    value
-        .as_ref()
-        .is_none_or(|biases| biases.values().all(|bias| (-100.0..=100.0).contains(bias)))
+    value.as_ref().is_none_or(|biases| biases.values().all(|bias| (-100.0..=100.0).contains(bias)))
 }

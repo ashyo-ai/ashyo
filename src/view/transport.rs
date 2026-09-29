@@ -37,43 +37,20 @@ pub struct EndpointView {
 impl EndpointView {
     fn new(report: &EndpointReport) -> EndpointView {
         let (status_label, detail) = match report.status {
-            Status::Connected => (
-                "Connected",
-                Some((
-                    "verified {seconds}s ago",
-                    report.last_connected_at,
-                    Direction::Since,
-                )),
-            ),
-            Status::Probing => (
-                "Checking",
-                Some((
-                    "waiting {seconds}s for an answer",
-                    report.probe_started_at,
-                    Direction::Since,
-                )),
-            ),
-            Status::Refused => (
-                "Refused",
-                Some((
-                    "next check in {seconds}s",
-                    report.next_probe_at,
-                    Direction::Until,
-                )),
-            ),
-            Status::NoAnswer => (
-                "No answer",
-                Some((
-                    "next check in {seconds}s",
-                    report.next_probe_at,
-                    Direction::Until,
-                )),
-            ),
+            Status::Connected => {
+                ("Connected", Some(("verified {seconds}s ago", report.last_connected_at, Direction::Since)))
+            }
+            Status::Probing => {
+                ("Checking", Some(("waiting {seconds}s for an answer", report.probe_started_at, Direction::Since)))
+            }
+            Status::Refused => ("Refused", Some(("next check in {seconds}s", report.next_probe_at, Direction::Until))),
+            Status::NoAnswer => {
+                ("No answer", Some(("next check in {seconds}s", report.next_probe_at, Direction::Until)))
+            }
             Status::Unverified => ("Not connected", None),
         };
-        let detail = detail.and_then(|(template, anchor, direction)| {
-            anchor.map(|anchor| (template, anchor, direction))
-        });
+        let detail =
+            detail.and_then(|(template, anchor, direction)| anchor.map(|anchor| (template, anchor, direction)));
         EndpointView {
             label: report.label.clone(),
             status: report.status,
@@ -90,9 +67,6 @@ impl EndpointView {
 
 impl From<&TransportStatus> for TransportView {
     fn from(status: &TransportStatus) -> TransportView {
-        TransportView {
-            now: status.now,
-            endpoints: status.endpoints.iter().map(EndpointView::new).collect(),
-        }
+        TransportView { now: status.now, endpoints: status.endpoints.iter().map(EndpointView::new).collect() }
     }
 }

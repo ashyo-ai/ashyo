@@ -22,12 +22,7 @@ pub fn count(tokens: i64) -> String {
     if tokens < 1000 {
         return tokens.to_string();
     }
-    let trim = |number: String| {
-        number
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    };
+    let trim = |number: String| number.trim_end_matches('0').trim_end_matches('.').to_owned();
     let thousands = (tokens as f64 / 100.0).round() / 10.0;
     if thousands < 1000.0 {
         format!("{}k", trim(format!("{thousands:.1}")))
@@ -38,11 +33,7 @@ pub fn count(tokens: i64) -> String {
 
 /// Right-aligned in six cells, so what follows stands in one column.
 fn aligned(tokens: i64) -> String {
-    let count = if tokens <= 0 {
-        "0".to_owned()
-    } else {
-        count(tokens)
-    };
+    let count = if tokens <= 0 { "0".to_owned() } else { count(tokens) };
     format!("{count:>6}")
 }
 
@@ -68,10 +59,7 @@ pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
         spans.push(Span::styled(part, fg(color).bg(P.selected_bg)));
         rail -= 1;
     }
-    spans.push(Span::styled(
-        "░".repeat(rail),
-        fg(P.selected_bg).bg(P.selected_bg),
-    ));
+    spans.push(Span::styled("░".repeat(rail), fg(P.selected_bg).bg(P.selected_bg)));
     spans
 }
 
@@ -99,32 +87,18 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
         if let Some(reference) = reference {
             left.push(vec![Span::styled(reference, fg(P.accent))]);
         }
-        if let Some((used, size)) = status
-            .usage
-            .and_then(|usage| usage.used.zip(usage.size))
-            .filter(|&(_, size)| size > 0)
+        if let Some((used, size)) =
+            status.usage.and_then(|usage| usage.used.zip(usage.size)).filter(|&(_, size)| size > 0)
         {
             let percent = used.max(0) as f64 * 100.0 / size as f64;
-            right = Some((
-                percent,
-                format!(
-                    " {} / {} ({}%)",
-                    aligned(used),
-                    count(size),
-                    percent.floor() as i64
-                ),
-            ));
+            right = Some((percent, format!(" {} / {} ({}%)", aligned(used), count(size), percent.floor() as i64)));
         }
     }
     let joined = |pieces: &[Vec<Span<'static>>]| {
         let mut spans = Vec::new();
         for (i, piece) in pieces.iter().enumerate() {
             if i > 0 {
-                spans.extend([
-                    Span::styled(" ", base),
-                    Span::styled("·", fg(P.muted)),
-                    Span::styled(" ", base),
-                ]);
+                spans.extend([Span::styled(" ", base), Span::styled("·", fg(P.muted)), Span::styled(" ", base)]);
             }
             spans.extend(piece.iter().cloned());
         }
@@ -133,10 +107,7 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
     let mut spans = joined(&left);
     let left_width = spans_width(&spans);
     let gap = if left.is_empty() { 0 } else { RIGHT_GAP };
-    if right
-        .as_ref()
-        .is_some_and(|(_, text)| left_width + gap + width(text) + suffix_width > columns)
-    {
+    if right.as_ref().is_some_and(|(_, text)| left_width + gap + width(text) + suffix_width > columns) {
         right = None;
     }
     while left.len() > 1 && spans_width(&spans) + suffix_width > columns {
@@ -145,9 +116,7 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
     }
     if let Some((percent, text)) = right {
         let left_width = spans_width(&spans);
-        let cells = columns
-            .saturating_sub(left_width + width(&text) + gap + suffix_width)
-            .min(MAX_BAR_CELLS);
+        let cells = columns.saturating_sub(left_width + width(&text) + gap + suffix_width).min(MAX_BAR_CELLS);
         let tail = [bar(percent, cells), vec![Span::styled(text, base)]].concat();
         let pad = columns.saturating_sub(left_width + spans_width(&tail) + suffix_width);
         spans.push(Span::styled(" ".repeat(pad.max(gap)), base));

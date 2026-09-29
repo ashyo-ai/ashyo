@@ -14,9 +14,7 @@ pub use vocabulary::{AddedToken, Vocabulary};
 
 /// The repository's `data/tokenizers`, located from the build-time manifest directory.
 pub fn shipped_tokenizers_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("data")
-        .join("tokenizers")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("data").join("tokenizers")
 }
 
 /// `<shipped_dir>/<name>.json` if it exists.

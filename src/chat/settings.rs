@@ -7,8 +7,8 @@ use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, 
 use crate::config::node::Item;
 use crate::config::value::Scalar;
 use crate::config::{
-    self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona,
-    Protocol, Provider, ProviderEndpoint, ProviderKey, StopSequence,
+    self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol, Provider,
+    ProviderEndpoint, ProviderKey, StopSequence,
 };
 use crate::prompt::{apply_context_formatting, expand_participant_names};
 use crate::text::is_blank;
@@ -113,18 +113,11 @@ fn overrides_path(kind: Kind) -> String {
 }
 
 fn unknown_key(kind: Kind, key: &str) -> Error {
-    Error::UnknownKey {
-        path: format!("{}.{key}", overrides_path(kind)),
-    }
+    Error::UnknownKey { path: format!("{}.{key}", overrides_path(kind)) }
 }
 
 /// The item of `items` named `selection`, or else the one named `default`.
-fn current<'a, T: Item>(
-    items: &'a [T],
-    kind: Kind,
-    selection: Option<&str>,
-    default: &str,
-) -> Result<&'a T> {
+fn current<'a, T: Item>(items: &'a [T], kind: Kind, selection: Option<&str>, default: &str) -> Result<&'a T> {
     let find = |name: &str| items.iter().find(|item| item.name() == name);
     selection
         .and_then(find)
@@ -168,9 +161,8 @@ impl State {
 
     /// None selects a persona's or character's shipped default, as one is always selected.
     pub(super) fn select(&mut self, kind: Kind, name: Option<String>) {
-        let participant = |name: Option<String>| {
-            name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned())
-        };
+        let participant =
+            |name: Option<String>| name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned());
         match kind {
             Kind::Connection => self.connection.preset = name,
             Kind::ChatCompletions => self.samplers.chat_completions.preset = name,
@@ -215,9 +207,7 @@ impl State {
             if let Some(name) = self.selection(kind)
                 && !config.item_exists(kind, name)
             {
-                return Err(config::Error::InvalidValue {
-                    path: format!("{path}.preset"),
-                });
+                return Err(config::Error::InvalidValue { path: format!("{path}.preset") });
             }
             let Ok(overrides) = self.overrides_mut(kind) else {
                 continue;
@@ -226,9 +216,7 @@ impl State {
             for (key, value) in overrides.iter_mut() {
                 *value = match config.decode_field(kind, key, value, &path) {
                     Err(config::Error::NotOverridable { key }) => {
-                        return Err(config::Error::UnknownKey {
-                            path: format!("{path}.{key}"),
-                        });
+                        return Err(config::Error::UnknownKey { path: format!("{path}.{key}") });
                     }
                     result => result?,
                 };
@@ -249,12 +237,7 @@ impl State {
     /// Whether the connection's `account` override names `name` at `provider`.
     fn overrides_account(&self, config: &Config, provider: ProviderKey, name: &str) -> bool {
         self.provider(config) == Some(provider)
-            && self
-                .connection
-                .overrides
-                .get(ACCOUNT)
-                .and_then(Value::as_str)
-                == Some(name)
+            && self.connection.overrides.get(ACCOUNT).and_then(Value::as_str) == Some(name)
     }
 
     /// The `account` override naming `name` at `provider` names `new_name`, or goes when that is
@@ -274,12 +257,7 @@ impl State {
     }
 
     /// The `account` override naming `name` at `provider` names none; returns whether it changed.
-    pub(crate) fn clear_account_override(
-        &mut self,
-        config: &Config,
-        provider: ProviderKey,
-        name: &str,
-    ) -> bool {
+    pub(crate) fn clear_account_override(&mut self, config: &Config, provider: ProviderKey, name: &str) -> bool {
         if !self.overrides_account(config, provider, name) {
             return false;
         }
@@ -297,9 +275,7 @@ impl State {
         if base.is_ok_and(|base| base == account) {
             self.connection.overrides.remove(ACCOUNT);
         } else {
-            self.connection
-                .overrides
-                .insert(ACCOUNT.to_owned(), account);
+            self.connection.overrides.insert(ACCOUNT.to_owned(), account);
         }
     }
 
@@ -350,11 +326,8 @@ impl State {
     /// The override else base, and the base; a connection field left null takes the provider's.
     pub fn setting(&self, config: &Config, kind: Kind, key: &str) -> Result<Setting> {
         let base = self.base_value(config, kind, key)?;
-        let value = self
-            .overrides(kind)
-            .and_then(|overrides| overrides.get(key))
-            .cloned()
-            .unwrap_or_else(|| base.clone());
+        let value =
+            self.overrides(kind).and_then(|overrides| overrides.get(key)).cloned().unwrap_or_else(|| base.clone());
         Ok(Setting { value, base })
     }
 
@@ -363,13 +336,7 @@ impl State {
     }
 
     /// A value equal to the base value removes the override instead; returns the decoded value.
-    fn set_value(
-        &mut self,
-        config: &Config,
-        kind: Kind,
-        key: &str,
-        value: &Value,
-    ) -> Result<Value> {
+    fn set_value(&mut self, config: &Config, kind: Kind, key: &str, value: &Value) -> Result<Value> {
         self.overrides_mut(kind)?;
         let decoded = config.decode_field(kind, key, value, &overrides_path(kind))?;
         let base = self.base_value(config, kind, key)?;
@@ -411,12 +378,8 @@ impl State {
 
     /// Override the protocol with one the provider speaks; a provider naming no provider errs.
     pub(super) fn refresh_connection(&mut self, config: &Config) -> Result<()> {
-        let provider =
-            Option::<ProviderKey>::decode(&self.provider_value(config)).ok_or_else(|| {
-                Error::InvalidValue {
-                    path: format!("{}.provider", overrides_path(Kind::Connection)),
-                }
-            })?;
+        let provider = Option::<ProviderKey>::decode(&self.provider_value(config))
+            .ok_or_else(|| Error::InvalidValue { path: format!("{}.provider", overrides_path(Kind::Connection)) })?;
         if provider.is_some()
             && let Some(protocol) = self.protocol(config)
         {
@@ -480,23 +443,12 @@ impl State {
     }
 
     /// As [`State::set_value`]; a refused value errors in the field's label's terms.
-    fn set_sampler_value(
-        &mut self,
-        config: &Config,
-        protocol: Protocol,
-        key: &str,
-        value: &Value,
-    ) -> Result<()> {
+    fn set_sampler_value(&mut self, config: &Config, protocol: Protocol, key: &str, value: &Value) -> Result<()> {
         match self.set_value(config, Kind::samplers(protocol), key, value) {
-            Err(Error::Config(config::Error::InvalidValue { path })) => {
-                Err(match view::sampler_field(protocol, key) {
-                    Some(field) => Error::InvalidSetting {
-                        path,
-                        message: view::check_sampler_value(&field, value),
-                    },
-                    None => config::Error::InvalidValue { path }.into(),
-                })
-            }
+            Err(Error::Config(config::Error::InvalidValue { path })) => Err(match view::sampler_field(protocol, key) {
+                Some(field) => Error::InvalidSetting { path, message: view::check_sampler_value(&field, value) },
+                None => config::Error::InvalidValue { path }.into(),
+            }),
             result => result.map(drop),
         }
     }
@@ -508,11 +460,7 @@ impl State {
             || patch.use_sampler_defaults
             || !patch.sampler_overrides.is_empty();
         let Some(protocol) = self.protocol(config) else {
-            return if changes {
-                Err(Error::NoProvider)
-            } else {
-                Ok(())
-            };
+            return if changes { Err(Error::NoProvider) } else { Ok(()) };
         };
         let kind = Kind::samplers(protocol);
         let changed = match &patch.sampler_preset {
@@ -540,9 +488,7 @@ impl State {
         }
         if let Some(groups) = &patch.sampler_hidden_groups {
             if let Some(index) = groups.iter().position(String::is_empty) {
-                return Err(Error::InvalidValue {
-                    path: format!("{}.hidden_groups[{index}]", state_path(kind)),
-                });
+                return Err(Error::InvalidValue { path: format!("{}.hidden_groups[{index}]", state_path(kind)) });
             }
             let selection = match protocol {
                 Protocol::ChatCompletions => &mut self.samplers.chat_completions,
@@ -590,31 +536,17 @@ impl State {
     }
 
     /// Address and port come from the connection when among the provider's connection fields.
-    fn connection_url(
-        &self,
-        config: &Config,
-        provider: &Provider,
-        endpoint: &ProviderEndpoint,
-    ) -> Result<String> {
+    fn connection_url(&self, config: &Config, provider: &Provider, endpoint: &ProviderEndpoint) -> Result<String> {
         let fields = provider.connection_fields();
         let value = |key: &str| {
-            if fields.contains(&key) {
-                self.value(config, Kind::Connection, key)
-            } else {
-                Ok(provider.field(key))
-            }
+            if fields.contains(&key) { self.value(config, Kind::Connection, key) } else { Ok(provider.field(key)) }
         };
         Ok(provider.url(&value("address")?, &value("port")?, endpoint))
     }
 
     /// The item of `kind` in `items` selected, or the kind's shipped default.
     fn current<'a, T: Item>(&self, items: &'a [T], kind: Kind) -> Result<&'a T> {
-        current(
-            items,
-            kind,
-            self.selection(kind),
-            kind.default_name().unwrap_or_default(),
-        )
+        current(items, kind, self.selection(kind), kind.default_name().unwrap_or_default())
     }
 
     /// The context template selected, or the shipped default.
@@ -638,11 +570,7 @@ impl State {
     }
 
     /// All [`Chat::update_settings`] does but seed greetings and mark a chat modified.
-    pub(crate) fn update_settings(
-        &mut self,
-        config: &mut Config,
-        patch: &SettingsPatch,
-    ) -> Result<()> {
+    pub(crate) fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
         if let Some(tokens) = &patch.global_banned_tokens {
             config.sampler_globals.banned_tokens = tokens.clone();
         }
@@ -683,12 +611,7 @@ impl State {
     }
 
     /// Add the selected item (or default) plus the overrides as `name`, select it, clear overrides.
-    pub(crate) fn save_preset_as(
-        &mut self,
-        config: &mut Config,
-        kind: Kind,
-        name: &str,
-    ) -> Result<String> {
+    pub(crate) fn save_preset_as(&mut self, config: &mut Config, kind: Kind, name: &str) -> Result<String> {
         self.check_preset_savable(config, kind)?;
         let overrides: Map<String, Value> = self.overrides_mut(kind)?.clone();
         let name = config.create_item(kind, self.selection(kind), name, &overrides)?;
@@ -705,13 +628,7 @@ impl Chat {
     }
 
     /// Validated as the config does; a value equal to the item's removes the override instead.
-    pub fn set_setting(
-        &mut self,
-        config: &Config,
-        kind: Kind,
-        key: &str,
-        value: &Value,
-    ) -> Result<Value> {
+    pub fn set_setting(&mut self, config: &Config, kind: Kind, key: &str, value: &Value) -> Result<Value> {
         self.state.set_value(config, kind, key, value)
     }
 
@@ -732,10 +649,7 @@ impl Chat {
     /// None when the provider has no endpoint with `intent`.
     pub fn endpoint_url(&self, config: &Config, intent: EndpointIntent) -> Result<Option<String>> {
         let provider = config.provider(self.provider(config).ok_or(Error::NoProvider)?);
-        provider
-            .endpoint(intent)
-            .map(|endpoint| self.state.connection_url(config, provider, endpoint))
-            .transpose()
+        provider.endpoint(intent).map(|endpoint| self.state.connection_url(config, provider, endpoint)).transpose()
     }
 
     /// The context template the chat selects, or the shipped default.
@@ -802,7 +716,8 @@ impl Chat {
 
     /// Every alternate a human message with the assistant role, which only a greeting is.
     fn holds_only_greetings(&self) -> bool {
-        let greeting = |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
+        let greeting =
+            |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
         matches!(self.turns.as_slice(), [turn] if turn.alternates.iter().all(greeting))
     }
 
@@ -812,8 +727,7 @@ impl Chat {
         let character = self.state.participants.character.preset.clone();
         self.state.update_settings(config, patch)?;
         if patch.character.is_some() {
-            if self.state.participants.character.preset != character && self.holds_only_greetings()
-            {
+            if self.state.participants.character.preset != character && self.holds_only_greetings() {
                 self.turns.clear();
                 self.state.leaf = None;
             }
@@ -831,19 +745,11 @@ impl Chat {
         let character = self.character(config)?;
         let persona = &self.persona(config)?.name;
         let template = self.context_template(config)?;
-        let mut messages = character
-            .greetings
-            .iter()
-            .filter(|greeting| !is_blank(greeting))
-            .map(|greeting| {
-                let text = expand_participant_names(greeting, persona, &character.name);
-                let content = apply_context_formatting(template, &text, false);
-                Message::Human(HumanMessage::with_participant(
-                    Role::Assistant,
-                    character.name.clone(),
-                    content,
-                ))
-            });
+        let mut messages = character.greetings.iter().filter(|greeting| !is_blank(greeting)).map(|greeting| {
+            let text = expand_participant_names(greeting, persona, &character.name);
+            let content = apply_context_formatting(template, &text, false);
+            Message::Human(HumanMessage::with_participant(Role::Assistant, character.name.clone(), content))
+        });
         let Some(first) = messages.next() else {
             return Ok(());
         };
@@ -864,12 +770,7 @@ impl Chat {
     }
 
     /// Add the selected item plus the overrides as `name`, select it, and mark the chat modified.
-    pub fn save_preset_as(
-        &mut self,
-        config: &mut Config,
-        kind: Kind,
-        name: &str,
-    ) -> Result<String> {
+    pub fn save_preset_as(&mut self, config: &mut Config, kind: Kind, name: &str) -> Result<String> {
         let name = self.state.save_preset_as(config, kind, name)?;
         self.mark_modified();
         Ok(name)

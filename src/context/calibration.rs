@@ -27,17 +27,11 @@ impl Ratio {
     /// `denominator` must not be zero.
     fn new(numerator: i128, denominator: i128) -> Ratio {
         let divisor = gcd(numerator, denominator) * denominator.signum();
-        Ratio {
-            numerator: numerator / divisor,
-            denominator: denominator / divisor,
-        }
+        Ratio { numerator: numerator / divisor, denominator: denominator / divisor }
     }
 
     pub fn abs(self) -> Ratio {
-        Ratio {
-            numerator: self.numerator.abs(),
-            ..self
-        }
+        Ratio { numerator: self.numerator.abs(), ..self }
     }
 
     pub fn ceil(self) -> i64 {
@@ -47,10 +41,7 @@ impl Ratio {
 
 impl From<i64> for Ratio {
     fn from(value: i64) -> Ratio {
-        Ratio {
-            numerator: value.into(),
-            denominator: 1,
-        }
+        Ratio { numerator: value.into(), denominator: 1 }
     }
 }
 
@@ -80,10 +71,7 @@ impl Mul for Ratio {
     type Output = Ratio;
 
     fn mul(self, other: Ratio) -> Ratio {
-        Ratio::new(
-            self.numerator * other.numerator,
-            self.denominator * other.denominator,
-        )
+        Ratio::new(self.numerator * other.numerator, self.denominator * other.denominator)
     }
 }
 
@@ -91,10 +79,7 @@ impl Div for Ratio {
     type Output = Ratio;
 
     fn div(self, other: Ratio) -> Ratio {
-        Ratio::new(
-            self.numerator * other.denominator,
-            self.denominator * other.numerator,
-        )
+        Ratio::new(self.numerator * other.denominator, self.denominator * other.numerator)
     }
 }
 
@@ -144,8 +129,7 @@ fn fit_envelope_samples(samples: &[Sample]) -> Option<Fit> {
         return None;
     }
     let size = Ratio::from(samples.len() as i64);
-    let sum =
-        |value: fn(&Sample) -> Ratio| samples.iter().map(value).fold(Ratio::from(0), Add::add);
+    let sum = |value: fn(&Sample) -> Ratio| samples.iter().map(value).fold(Ratio::from(0), Add::add);
     let mean_messages = sum(|sample| Ratio::from(sample.messages)) / size;
     let mean_overhead = sum(|sample| Ratio::from(sample.overhead)) / size;
     let mut variance = Ratio::from(0);
@@ -157,11 +141,7 @@ fn fit_envelope_samples(samples: &[Sample]) -> Option<Fit> {
     }
     let envelope = covariance / variance;
     let fixed = mean_overhead - envelope * mean_messages;
-    let fit = Fit {
-        fixed,
-        envelope,
-        residual: Ratio::from(0),
-    };
+    let fit = Fit { fixed, envelope, residual: Ratio::from(0) };
     let residual = samples
         .iter()
         .map(|sample| (Ratio::from(sample.overhead) - fit.predict(sample.messages)).abs())
@@ -172,18 +152,12 @@ fn fit_envelope_samples(samples: &[Sample]) -> Option<Fit> {
 fn all_tokenized_context_items(snapshot: &Snapshot) -> bool {
     let plan = &snapshot.plan;
     !plan.selected.is_empty()
-        && plan
-            .selected
-            .iter()
-            .all(|&index| plan.candidates[index].estimate.method == Method::Tokenizer)
+        && plan.selected.iter().all(|&index| plan.candidates[index].estimate.method == Method::Tokenizer)
 }
 
 pub fn sum_tokenized_context_items(snapshot: &Snapshot) -> i64 {
     let plan = &snapshot.plan;
-    plan.selected
-        .iter()
-        .map(|&index| plan.candidates[index].estimate.value.unwrap_or(0))
-        .sum()
+    plan.selected.iter().map(|&index| plan.candidates[index].estimate.value.unwrap_or(0)).sum()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,32 +171,18 @@ impl Calibration {
     }
 
     /// Keeps only the newest samples and refits.
-    pub fn record_envelope_sample(
-        &mut self,
-        model: &str,
-        provider: &str,
-        messages: i64,
-        overhead: i64,
-    ) {
+    pub fn record_envelope_sample(&mut self, model: &str, provider: &str, messages: i64, overhead: i64) {
         let envelope = self
             .envelopes
             .entry((model.to_owned(), provider.to_owned()))
-            .or_insert_with(|| Envelope {
-                samples: Vec::new(),
-                fit: None,
-            });
+            .or_insert_with(|| Envelope { samples: Vec::new(), fit: None });
         envelope.samples.insert(0, Sample { messages, overhead });
         envelope.samples.truncate(ENVELOPE_SAMPLE_LIMIT);
         envelope.fit = fit_envelope_samples(&envelope.samples);
     }
 
     /// Prefers `providers`' fits unless none; the largest prediction wins, the first among equals.
-    pub fn select_envelope_fit(
-        &self,
-        model: &str,
-        providers: &[String],
-        messages: i64,
-    ) -> Option<&Fit> {
+    pub fn select_envelope_fit(&self, model: &str, providers: &[String], messages: i64) -> Option<&Fit> {
         let mut best: Option<&Fit> = None;
         for ((fit_model, provider), envelope) in &self.envelopes {
             let Some(fit) = &envelope.fit else {
@@ -239,11 +199,7 @@ impl Calibration {
     }
 
     /// Only when a vocabulary counted every selected item.
-    pub fn select_prompt_envelope_fit(
-        &self,
-        snapshot: &Snapshot,
-        providers: &[String],
-    ) -> Option<&Fit> {
+    pub fn select_prompt_envelope_fit(&self, snapshot: &Snapshot, providers: &[String]) -> Option<&Fit> {
         if !all_tokenized_context_items(snapshot) {
             return None;
         }
@@ -253,11 +209,9 @@ impl Calibration {
 
     /// Needs a backend count, a provider serving the asked model, and every item tokenized.
     pub fn record_prompt_envelope_sample(&mut self, snapshot: &Snapshot) {
-        let (Some(backend), Some(provider), Some(model)) = (
-            snapshot.backend_count,
-            &snapshot.served_provider,
-            &snapshot.inputs.model,
-        ) else {
+        let (Some(backend), Some(provider), Some(model)) =
+            (snapshot.backend_count, &snapshot.served_provider, &snapshot.inputs.model)
+        else {
             return;
         };
         let served = snapshot.served_model.as_ref();

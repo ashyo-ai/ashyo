@@ -142,10 +142,7 @@ pub fn removals(field: &Field) -> Vec<Act> {
 
 /// The account an Account row names, if any.
 pub fn account(row: &Row) -> Option<(&Field, &str)> {
-    let field = row
-        .field
-        .as_ref()
-        .filter(|f| f.control == Control::Account)?;
+    let field = row.field.as_ref().filter(|f| f.control == Control::Account)?;
     Some((field, field.value.as_str()?))
 }
 
@@ -161,26 +158,15 @@ pub fn account_actions(row: &Row) -> Vec<Act> {
 pub fn account_run(row: &Row, act: &Act) -> Option<Run> {
     let (_, name) = account(row)?;
     match act {
-        Act::RenameAccount => Some(Run::Ask(Mode::Name {
-            ask: Ask::Rename,
-            text: name.to_owned(),
-        })),
+        Act::RenameAccount => Some(Run::Ask(Mode::Name { ask: Ask::Rename, text: name.to_owned() })),
         Act::DeleteAccount => Some(Run::Ask(Mode::Delete)),
         _ => None,
     }
 }
 
 /// An account renamed, or one added and named in the row's field.
-pub fn account_named(
-    row: &Row,
-    provider: Option<ProviderKey>,
-    ask: Ask,
-    text: String,
-) -> Option<Action> {
-    let field = row
-        .field
-        .as_ref()
-        .filter(|f| f.control == Control::Account)?;
+pub fn account_named(row: &Row, provider: Option<ProviderKey>, ask: Ask, text: String) -> Option<Action> {
+    let field = row.field.as_ref().filter(|f| f.control == Control::Account)?;
     let provider = provider?;
     match ask {
         Ask::Account => Some(Action::AddAccount(provider, text, field.target.clone())),
@@ -193,17 +179,10 @@ pub fn account_named(
 }
 
 /// The question, by the account's name, with what presets and chats naming it are left with.
-pub fn account_deletion(
-    row: &Row,
-    provider: Option<ProviderKey>,
-) -> Option<(String, Option<String>, Action)> {
+pub fn account_deletion(row: &Row, provider: Option<ProviderKey>) -> Option<(String, Option<String>, Action)> {
     let (_, name) = account(row)?;
     let action = Action::DeleteAccount(provider?, name.to_owned());
-    Some((
-        format!("Delete {name}?"),
-        Some(ACCOUNT_DELETION.to_owned()),
-        action,
-    ))
+    Some((format!("Delete {name}?"), Some(ACCOUNT_DELETION.to_owned()), action))
 }
 
 /// Sets `field` to its list less the model provider with `id`.
@@ -292,15 +271,7 @@ pub struct List {
 impl List {
     /// The narrowing text empty and nothing loading.
     fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
-        List {
-            field,
-            choosing,
-            choices,
-            text: String::new(),
-            cursor,
-            offset: 0,
-            loading: None,
-        }
+        List { field, choosing, choices, text: String::new(), cursor, offset: 0, loading: None }
     }
 
     /// The highlight on the field's value.
@@ -313,17 +284,12 @@ impl List {
                 tail: String::new(),
             })
             .collect();
-        let cursor = (field.options.iter())
-            .position(|(value, _)| *value == field.value)
-            .unwrap_or(0);
+        let cursor = (field.options.iter()).position(|(value, _)| *value == field.value).unwrap_or(0);
         List::new(field, Choosing::Options, choices, cursor)
     }
 
     fn loading(field: Field, choosing: Choosing, request: u64) -> List {
-        List {
-            loading: Some(request),
-            ..List::new(field, choosing, Vec::new(), 0)
-        }
+        List { loading: Some(request), ..List::new(field, choosing, Vec::new(), 0) }
     }
 
     /// The accounts, `None`, then [`ADD_ACCOUNT`]; the highlight on the field's.
@@ -334,14 +300,11 @@ impl List {
             description: String::new(),
             tail: String::new(),
         };
-        let mut choices: Vec<Choice> = (accounts.iter())
-            .map(|name| choice(Value::String(name.clone()), name))
-            .collect();
+        let mut choices: Vec<Choice> =
+            (accounts.iter()).map(|name| choice(Value::String(name.clone()), name)).collect();
         choices.push(choice(Value::Null, "None"));
         choices.push(choice(Value::Null, ADD_ACCOUNT));
-        let cursor = (choices.iter())
-            .position(|choice| choice.value == field.value)
-            .unwrap_or(0);
+        let cursor = (choices.iter()).position(|choice| choice.value == field.value).unwrap_or(0);
         List::new(field, Choosing::Accounts, choices, cursor)
     }
 
@@ -357,10 +320,7 @@ impl List {
             Some(LOGIN_PENDING) => vec![choice("cancel", CANCEL_LOGIN)],
             Some(LOGIN_DONE) => vec![choice("logout", LOG_OUT)],
             Some(LOGIN_BLOCKED) => Vec::new(),
-            _ => vec![
-                choice("browser", LOG_IN_BROWSER),
-                choice("device", LOG_IN_DEVICE),
-            ],
+            _ => vec![choice("browser", LOG_IN_BROWSER), choice("device", LOG_IN_DEVICE)],
         };
         List::new(field, Choosing::Login, choices, 0)
     }
@@ -375,16 +335,10 @@ impl List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice> = (models.into_iter())
             .map(|model| {
-                let mark = if model.id == current {
-                    CURRENT_MODEL
-                } else {
-                    ""
-                };
+                let mark = if model.id == current { CURRENT_MODEL } else { "" };
                 Choice {
                     label: format!("{}{mark}", model.name),
-                    tail: (model.context_length)
-                        .map(|length| format!("{length} context"))
-                        .unwrap_or_default(),
+                    tail: (model.context_length).map(|length| format!("{length} context")).unwrap_or_default(),
                     value: Value::String(model.id.clone()),
                     description: model.id,
                 }
@@ -403,17 +357,8 @@ impl List {
             .map(|provider| {
                 let mut list = listed.clone();
                 list.push(Value::from(provider.id.as_str()));
-                let description = if provider.id == provider.name {
-                    String::new()
-                } else {
-                    provider.id
-                };
-                Choice {
-                    value: Value::Array(list),
-                    label: provider.name,
-                    description,
-                    tail: String::new(),
-                }
+                let description = if provider.id == provider.name { String::new() } else { provider.id };
+                Choice { value: Value::Array(list), label: provider.name, description, tail: String::new() }
             })
             .collect();
         List::new(field, Choosing::Providers, choices, 0)
@@ -427,8 +372,7 @@ impl List {
         let text = self.text.trim().to_lowercase();
         (self.choices.iter())
             .filter(|choice| {
-                choice.label.to_lowercase().contains(&text)
-                    || choice.description.to_lowercase().contains(&text)
+                choice.label.to_lowercase().contains(&text) || choice.description.to_lowercase().contains(&text)
             })
             .take(MODEL_ROWS)
             .collect()
@@ -535,11 +479,7 @@ fn row_line(row: &Row, columns: usize) -> Line<'static> {
     let value = format::truncate(&value, columns - name_width - 1);
     let gap = columns - name_width - width(&value);
     let style = row.color.map_or_else(Default::default, fg);
-    Line::from(vec![
-        Span::raw(name),
-        Span::raw(" ".repeat(gap)),
-        Span::styled(value, style),
-    ])
+    Line::from(vec![Span::raw(name), Span::raw(" ".repeat(gap)), Span::styled(value, style)])
 }
 
 impl<C: Content> Board<C> {
@@ -675,12 +615,7 @@ impl<C: Content> Board<C> {
             Mode::Act(at) => self.act_key(key, at),
             Mode::Name { ask, text } => self.name_key(key, ask, text),
             Mode::Delete => self.delete_key(key),
-            Mode::Switch {
-                kind,
-                name,
-                answers,
-                answer,
-            } => self.switch_key(key, kind, name, answers, answer),
+            Mode::Switch { kind, name, answers, answer } => self.switch_key(key, kind, name, answers, answer),
             Mode::List(list) => self.list_key(key, list, visible),
             Mode::Edit(editor) => self.edit_key(key, editor),
         }
@@ -697,9 +632,7 @@ impl<C: Content> Board<C> {
             KeyCode::PageUp => self.page(-(visible as isize)),
             KeyCode::PageDown => self.page(visible as isize),
             KeyCode::Enter if self.on_rows => return self.change(),
-            KeyCode::Tab
-                if self.on_rows && key.modifiers.is_empty() && !self.actions().is_empty() =>
-            {
+            KeyCode::Tab if self.on_rows && key.modifiers.is_empty() && !self.actions().is_empty() => {
                 self.mode = Mode::Act(0);
             }
             _ => {}
@@ -797,9 +730,7 @@ impl<C: Content> Board<C> {
         }
         let at = at % acts.len();
         match key.code {
-            KeyCode::Tab if key.modifiers.is_empty() => {
-                self.mode = Mode::Act((at + 1) % acts.len())
-            }
+            KeyCode::Tab if key.modifiers.is_empty() => self.mode = Mode::Act((at + 1) % acts.len()),
             KeyCode::Enter if key.modifiers.is_empty() => return self.run(acts[at].clone()),
             KeyCode::Esc => {}
             _ => self.mode = Mode::Act(at),
@@ -879,12 +810,7 @@ impl<C: Content> Board<C> {
         match key.code {
             KeyCode::Tab if key.modifiers.is_empty() => {
                 let answer = (answer + 1) % answers.len().max(1);
-                self.mode = Mode::Switch {
-                    kind,
-                    name,
-                    answers,
-                    answer,
-                };
+                self.mode = Mode::Switch { kind, name, answers, answer };
             }
             KeyCode::Enter if key.modifiers.is_empty() => match answers.get(answer) {
                 Some(Answer::Discard) => return Command::Do(Action::Select(kind, name, true)),
@@ -892,14 +818,7 @@ impl<C: Content> Board<C> {
                 _ => {}
             },
             KeyCode::Esc => {}
-            _ => {
-                self.mode = Mode::Switch {
-                    kind,
-                    name,
-                    answers,
-                    answer,
-                }
-            }
+            _ => self.mode = Mode::Switch { kind, name, answers, answer },
         }
         Command::None
     }
@@ -914,18 +833,11 @@ impl<C: Content> Board<C> {
             KeyCode::PageUp => list.offset = list.offset.saturating_sub(visible),
             KeyCode::PageDown => list.offset += visible,
             KeyCode::Enter if list.adds_account() => {
-                self.mode = Mode::Name {
-                    ask: Ask::Account,
-                    text: String::new(),
-                };
+                self.mode = Mode::Name { ask: Ask::Account, text: String::new() };
                 return Command::None;
             }
             KeyCode::Enter => {
-                let Some(choice) = list
-                    .shown()
-                    .get(list.cursor)
-                    .map(|choice| choice.value.clone())
-                else {
+                let Some(choice) = list.shown().get(list.cursor).map(|choice| choice.value.clone()) else {
                     self.mode = Mode::List(list);
                     return Command::None;
                 };
@@ -970,9 +882,7 @@ impl<C: Content> Board<C> {
                 let text = editor.text().to_owned();
                 self.mode = Mode::Edit(editor);
                 return Command::Do(match (field.parse(&text), field.target) {
-                    (_, Target::Credential(provider, account)) => {
-                        Action::SetCredential(provider, account, text)
-                    }
+                    (_, Target::Credential(provider, account)) => Action::SetCredential(provider, account, text),
                     (Ok(value), target) => Action::Set(target, value),
                     (Err(reason), _) => Action::Report(Report::Failure(reason)),
                 });
@@ -1014,38 +924,23 @@ impl<C: Content> Board<C> {
             Mode::Act(at) => {
                 let acts = self.actions();
                 let act = acts.get(at % acts.len().max(1)).map(Act::label);
-                let keys = if acts.len() > 1 {
-                    "enter: run, tab: next, esc: back"
-                } else {
-                    "enter: run, esc: back"
-                };
+                let keys = if acts.len() > 1 { "enter: run, tab: next, esc: back" } else { "enter: run, esc: back" };
                 let act = act.unwrap_or_default();
                 (Some(format!("{label}: {act}")), keys.to_owned())
             }
             Mode::Name { ask, text } => {
                 let (noun, verb) = ask.words();
-                (
-                    Some(format!("{noun}: {text}")),
-                    format!("enter: {verb}, esc: cancel"),
-                )
+                (Some(format!("{noun}: {text}")), format!("enter: {verb}, esc: cancel"))
             }
             Mode::Delete => {
                 let deletion = self.current().and_then(|row| self.content.deletion(row));
                 let question = deletion.map(|(question, _, _)| question);
-                (
-                    Some(format!("{} [y/N]", question.unwrap_or_default())),
-                    "y: delete, n / esc: keep".to_owned(),
-                )
+                (Some(format!("{} [y/N]", question.unwrap_or_default())), "y: delete, n / esc: keep".to_owned())
             }
-            Mode::Switch {
-                answers, answer, ..
-            } => {
+            Mode::Switch { answers, answer, .. } => {
                 let answer = answers.get(answer % answers.len().max(1));
                 (
-                    Some(format!(
-                        "Unsaved changes: {}",
-                        answer.map_or("", |answer| answer.label())
-                    )),
+                    Some(format!("Unsaved changes: {}", answer.map_or("", |answer| answer.label()))),
                     "enter: answer, tab: next, esc: cancel".to_owned(),
                 )
             }
@@ -1055,29 +950,17 @@ impl<C: Content> Board<C> {
                     Choosing::Models if !list.text.is_empty() => "enter: set, esc: clear",
                     Choosing::Models => "enter: set, esc: back",
                     Choosing::Providers => "enter: add, esc: back",
-                    Choosing::Options | Choosing::Accounts | Choosing::Login => {
-                        "enter: choose, esc: back"
-                    }
+                    Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
                 };
-                let topic = if list.text.is_empty() {
-                    label.to_owned()
-                } else {
-                    format!("{label} — search: {}", list.text)
-                };
+                let topic =
+                    if list.text.is_empty() { label.to_owned() } else { format!("{label} — search: {}", list.text) };
                 (Some(topic), keys.to_owned())
             }
-            Mode::Edit(_) => (
-                Some(format!("{label}: editing")),
-                "enter: save, esc: cancel".to_owned(),
-            ),
+            Mode::Edit(_) => (Some(format!("{label}: editing")), "enter: save, esc: cancel".to_owned()),
         };
         let name = C::NAME;
         let candidates = match topic {
-            Some(topic) => vec![
-                format!("{name} — {topic} — {keys}"),
-                format!("{topic} — {keys}"),
-                keys,
-            ],
+            Some(topic) => vec![format!("{name} — {topic} — {keys}"), format!("{topic} — {keys}"), keys],
             None => vec![format!("{name} — {keys}"), keys],
         };
         fitting(columns, &candidates)
@@ -1102,28 +985,19 @@ impl<C: Content> Board<C> {
             Mode::Switch { name, answers, .. } => {
                 let name = name.as_deref().unwrap_or("None");
                 if answers.contains(&Answer::SaveThen) {
-                    format!(
-                        "Switching to {name} will discard the current changes unless you save them first."
-                    )
+                    format!("Switching to {name} will discard the current changes unless you save them first.")
                 } else {
-                    format!(
-                        "Switching to {name} will discard the current changes. No selected item to save into."
-                    )
+                    format!("Switching to {name} will discard the current changes. No selected item to save into.")
                 }
             }
-            Mode::Name {
-                ask: Ask::Import, ..
-            } => CARD_PATH.to_owned(),
-            _ => (self.current())
-                .and_then(|row| row.note.clone())
-                .unwrap_or_default(),
+            Mode::Name { ask: Ask::Import, .. } => CARD_PATH.to_owned(),
+            _ => (self.current()).and_then(|row| row.note.clone()).unwrap_or_default(),
         }
     }
 
     /// Also the highlighted row's first line and the line the window follows, the edit cursor's.
     fn row_lines(&mut self, columns: usize) -> (Vec<Line<'static>>, usize, usize) {
-        let mut lines: Vec<Line<'static>> =
-            self.content.status(self.category).into_iter().collect();
+        let mut lines: Vec<Line<'static>> = self.content.status(self.category).into_iter().collect();
         let (mut marked, mut followed) = (0, 0);
         for (i, row) in self.rows.iter().enumerate() {
             if i != self.cursor {
@@ -1138,29 +1012,17 @@ impl<C: Content> Board<C> {
             };
             let name = row_name(row);
             let inline = width(&name) + 2;
-            let (x, below) = if columns >= inline + 8 {
-                (inline, false)
-            } else {
-                (4, true)
-            };
+            let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };
             let field_width = columns.saturating_sub(x).max(1);
             editor.set_width(field_width);
             let secret = (row.field.as_ref()).is_some_and(|field| field.control == Control::Secret);
-            let shown = if secret {
-                editor.masked()
-            } else {
-                editor.clone()
-            };
+            let shown = if secret { editor.masked() } else { editor.clone() };
             if below {
                 lines.push(Line::raw(name.clone()));
             }
             followed = lines.len() + shown.cursor_row(field_width);
             for (r, range) in shown.layout(field_width).into_iter().enumerate() {
-                let lead = if r == 0 && !below {
-                    format!("{name}  ")
-                } else {
-                    " ".repeat(x)
-                };
+                let lead = if r == 0 && !below { format!("{name}  ") } else { " ".repeat(x) };
                 let mut line = shown.row(range, true);
                 line.spans.insert(0, Span::raw(lead));
                 lines.push(line);
@@ -1174,37 +1036,18 @@ impl<C: Content> Board<C> {
         let category_width = self.category_width(window.width);
         let categories = Rect::new(window.x, window.y, category_width, lists);
         let divider = window.x + category_width;
-        let right = Rect::new(
-            divider + 1,
-            window.y,
-            window.width.saturating_sub(category_width + 1),
-            lists,
-        );
+        let right = Rect::new(divider + 1, window.y, window.width.saturating_sub(category_width + 1), lists);
         let visible = usize::from(lists);
         let names: Vec<Line> = (self.content.categories().into_iter().enumerate())
-            .map(|(i, name)| {
-                if self.content.offered(i) {
-                    Line::raw(name)
-                } else {
-                    Line::styled(name, fg(P.muted))
-                }
-            })
+            .map(|(i, name)| if self.content.offered(i) { Line::raw(name) } else { Line::styled(name, fg(P.muted)) })
             .collect();
         let follow = std::mem::take(&mut self.follow);
         if follow && !self.on_rows {
-            self.category_offset =
-                follow_row(self.category_offset, self.category, visible, names.len());
+            self.category_offset = follow_row(self.category_offset, self.category, visible, names.len());
         }
         self.category_offset = (self.category_offset).min(names.len().saturating_sub(visible));
         let chosen = (!self.on_rows).then_some(self.category);
-        draw_list(
-            buffer,
-            categories,
-            &names,
-            self.category_offset,
-            chosen,
-            Some(band()),
-        );
+        draw_list(buffer, categories, &names, self.category_offset, chosen, Some(band()));
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
@@ -1250,11 +1093,7 @@ fn login(field: Field, choice: &Value) -> Command {
     let Target::Login(provider, account) = field.target else {
         return Command::None;
     };
-    let method = |method| Action::Login {
-        provider,
-        account: account.clone(),
-        method,
-    };
+    let method = |method| Action::Login { provider, account: account.clone(), method };
     Command::Do(match choice.as_str() {
         Some("browser") => method(Method::Browser),
         Some("device") => method(Method::Device),

@@ -80,11 +80,7 @@ struct CategoryEntry {
 const LABEL_HEADER: &[Fact] = &[Fact::Label];
 
 const fn kind(kind: CandidateKind) -> KindEntry {
-    KindEntry {
-        kind,
-        evictable: false,
-        header: LABEL_HEADER,
-    }
+    KindEntry { kind, evictable: false, header: LABEL_HEADER }
 }
 
 /// The categories, in overview order.
@@ -144,10 +140,7 @@ const _: () = {
             let mut l = j + 1;
             while k < CATEGORIES.len() {
                 while l < CATEGORIES[k].kinds.len() {
-                    assert!(
-                        CATEGORIES[k].kinds[l].kind as usize != kind,
-                        "Duplicate context item kind."
-                    );
+                    assert!(CATEGORIES[k].kinds[l].kind as usize != kind, "Duplicate context item kind.");
                     l += 1;
                 }
                 k += 1;
@@ -157,31 +150,19 @@ const _: () = {
         }
         i += 1;
     }
-    assert!(
-        fallbacks == 1,
-        "Exactly one context item category must be the fallback."
-    );
+    assert!(fallbacks == 1, "Exactly one context item category must be the fallback.");
 };
 
 fn find_kind(kind: CandidateKind) -> Option<(&'static CategoryEntry, &'static KindEntry)> {
-    CATEGORIES.iter().find_map(|category| {
-        category
-            .kinds
-            .iter()
-            .find(|entry| entry.kind == kind)
-            .map(|entry| (category, entry))
-    })
+    CATEGORIES
+        .iter()
+        .find_map(|category| category.kinds.iter().find(|entry| entry.kind == kind).map(|entry| (category, entry)))
 }
 
 /// The category of `kind`: its declared one, else the fallback.
 fn category_entry(kind: CandidateKind) -> &'static CategoryEntry {
     find_kind(kind).map_or_else(
-        || {
-            CATEGORIES
-                .iter()
-                .find(|category| category.fallback)
-                .expect("the declaration holds a fallback category")
-        },
+        || CATEGORIES.iter().find(|category| category.fallback).expect("the declaration holds a fallback category"),
         |(category, _)| category,
     )
 }
@@ -238,11 +219,7 @@ impl Candidate {
         Presentation {
             category: category.category,
             origin: category.origin,
-            eviction: if self.kind.is_evictable() {
-                Eviction::Overflow
-            } else {
-                Eviction::Never
-            },
+            eviction: if self.kind.is_evictable() { Eviction::Overflow } else { Eviction::Never },
             header: self.header(chat),
         }
     }
@@ -265,10 +242,7 @@ pub struct GroupChild<'a> {
     pub items: Vec<&'a Candidate>,
 }
 
-fn collect_group_children<'a>(
-    category: &CategoryEntry,
-    items: &[&'a Candidate],
-) -> Vec<GroupChild<'a>> {
+fn collect_group_children<'a>(category: &CategoryEntry, items: &[&'a Candidate]) -> Vec<GroupChild<'a>> {
     if !category.children {
         return Vec::new();
     }
@@ -281,32 +255,20 @@ fn collect_group_children<'a>(
     kinds
         .into_iter()
         .filter_map(|kind| {
-            let children: Vec<&Candidate> = items
-                .iter()
-                .copied()
-                .filter(|item| item.kind == kind)
-                .collect();
-            (!children.is_empty()).then_some(GroupChild {
-                kind,
-                items: children,
-            })
+            let children: Vec<&Candidate> = items.iter().copied().filter(|item| item.kind == kind).collect();
+            (!children.is_empty()).then_some(GroupChild { kind, items: children })
         })
         .collect()
 }
 
 /// One group per category in declaration order, empty ones included.
-pub fn collect_context_item_groups<'a>(
-    items: impl IntoIterator<Item = &'a Candidate>,
-) -> Vec<Group<'a>> {
+pub fn collect_context_item_groups<'a>(items: impl IntoIterator<Item = &'a Candidate>) -> Vec<Group<'a>> {
     let items: Vec<&Candidate> = items.into_iter().collect();
     CATEGORIES
         .iter()
         .map(|category| {
-            let members: Vec<&Candidate> = items
-                .iter()
-                .copied()
-                .filter(|item| item.kind.category() == category.category)
-                .collect();
+            let members: Vec<&Candidate> =
+                items.iter().copied().filter(|item| item.kind.category() == category.category).collect();
             Group {
                 category: category.category,
                 count: category.count.then_some(members.len()),

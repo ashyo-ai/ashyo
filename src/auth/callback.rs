@@ -35,8 +35,7 @@ const ALREADY_CLAIMED: &str = "Ashyo already received this login's authorization
 const LOGIN_OVER: &str = "Ashyo's login ended before this callback arrived. Start it again from Ashyo's connection \
      settings.";
 
-const LOGIN_FAILED: &str =
-    "Ashyo's login failed before it finished. Return to Ashyo for the reason.";
+const LOGIN_FAILED: &str = "Ashyo's login failed before it finished. Return to Ashyo for the reason.";
 
 const STATE_MISMATCH: &str = "OAuth state mismatch";
 
@@ -48,9 +47,7 @@ struct Arrival {
 
 impl Arrival {
     fn get(&self, key: &str) -> Option<&str> {
-        (self.query.iter())
-            .find(|(name, _)| name == key)
-            .map(|(_, value)| value.as_str())
+        (self.query.iter()).find(|(name, _)| name == key).map(|(_, value)| value.as_str())
     }
 }
 
@@ -82,10 +79,7 @@ fn read_arrival(stream: &mut TcpStream) -> Option<Arrival> {
             (decode(key), decode(value))
         })
         .collect();
-    Some(Arrival {
-        path: path.to_owned(),
-        query,
-    })
+    Some(Arrival { path: path.to_owned(), query })
 }
 
 /// Plain text, the connection closed after it.
@@ -161,9 +155,7 @@ impl Shared {
     }
 
     fn take(&self, by: u8) -> bool {
-        (self.claim)
-            .compare_exchange(UNCLAIMED, by, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
+        (self.claim).compare_exchange(UNCLAIMED, by, Ordering::SeqCst, Ordering::SeqCst).is_ok()
     }
 }
 
@@ -179,11 +171,7 @@ fn answer(mut stream: TcpStream, shared: &Shared, claimed: &Sender<Claimed>) {
     if !same_state(arrival.get("state"), &shared.state) {
         return respond(&mut stream, 400, STATE_MISMATCH);
     }
-    let by = if arrival.path == "/cancel" {
-        BY_CANCEL
-    } else {
-        BY_CALLBACK
-    };
+    let by = if arrival.path == "/cancel" { BY_CANCEL } else { BY_CALLBACK };
     if !shared.take(by) {
         return respond(&mut stream, 409, shared.refused());
     }
@@ -228,11 +216,7 @@ impl Callback {
                     continue;
                 }
             };
-            let bound = |error: io::Error| {
-                Error::Oauth(format!(
-                    "Listening for the login's callback failed: {error}"
-                ))
-            };
+            let bound = |error: io::Error| Error::Oauth(format!("Listening for the login's callback failed: {error}"));
             let port = primary.local_addr().map_err(bound)?.port();
             let mut families = vec![primary];
             families.extend(TcpListener::bind((Ipv6Addr::LOCALHOST, port)).ok());
@@ -241,10 +225,7 @@ impl Callback {
             }
             return Ok(Callback { families, port });
         }
-        Err(Error::Oauth(format!(
-            "Listening for the login's callback failed on every port: {}.",
-            failures.join("; ")
-        )))
+        Err(Error::Oauth(format!("Listening for the login's callback failed on every port: {}.", failures.join("; "))))
     }
 
     pub(super) fn port(&self) -> u16 {
@@ -290,12 +271,7 @@ impl Callback {
     /// Waits looking at `stop` every 100 ms. The claiming page is told the outcome; later
     /// arrivals are refused 409 at once, the exchange running or not, and the listener closes a
     /// second after the outcome.
-    pub(super) fn serve(
-        self,
-        stop: &AtomicBool,
-        state: &str,
-        complete: impl FnOnce(&str) -> Result<()>,
-    ) -> Result<()> {
+    pub(super) fn serve(self, stop: &AtomicBool, state: &str, complete: impl FnOnce(&str) -> Result<()>) -> Result<()> {
         let shared = Arc::new(Shared {
             state: state.to_owned(),
             claim: AtomicU8::new(UNCLAIMED),
@@ -307,11 +283,7 @@ impl Callback {
         thread::Builder::new()
             .name("ashyo-login-callback".to_owned())
             .spawn(move || self.listen(listening, claims))
-            .map_err(|error| {
-                Error::Oauth(format!(
-                    "Listening for the login's callback failed: {error}"
-                ))
-            })?;
+            .map_err(|error| Error::Oauth(format!("Listening for the login's callback failed: {error}")))?;
         let outcome = loop {
             if stop.load(Ordering::SeqCst) && shared.take(BY_END) {
                 break Err(Error::Cancelled);
@@ -326,9 +298,7 @@ impl Callback {
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
-                    break Err(Error::Oauth(
-                        "The login's callback stopped listening.".to_owned(),
-                    ));
+                    break Err(Error::Oauth("The login's callback stopped listening.".to_owned()));
                 }
             }
         };
@@ -337,10 +307,7 @@ impl Callback {
             (Err(_), BY_CALLBACK) => LOGIN_FAILED,
             (Err(_), _) => LOGIN_OVER,
         };
-        *shared
-            .refusal
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(refusal);
+        *shared.refusal.lock().unwrap_or_else(PoisonError::into_inner) = Some(refusal);
         *shared.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
         outcome
     }

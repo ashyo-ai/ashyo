@@ -44,9 +44,7 @@ impl Sidecar {
 
     /// The accounts of `provider`, as the file orders them.
     pub fn accounts(&self, provider: &str) -> Vec<String> {
-        self.provider(provider)
-            .map(|accounts| accounts.keys().cloned().collect())
-            .unwrap_or_default()
+        self.provider(provider).map(|accounts| accounts.keys().cloned().collect()).unwrap_or_default()
     }
 
     pub fn entry(&self, provider: &str, account: &str) -> Option<&Value> {
@@ -55,10 +53,7 @@ impl Sidecar {
 
     /// The accounts of `provider`, made on first use.
     fn provider_mut(&mut self, provider: &str) -> &mut Map<String, Value> {
-        let providers = self
-            .root
-            .entry(ACCOUNTS)
-            .or_insert_with(|| Value::Object(Map::new()));
+        let providers = self.root.entry(ACCOUNTS).or_insert_with(|| Value::Object(Map::new()));
         let providers = providers.as_object_mut().expect("a loaded envelope");
         providers
             .entry(provider)
@@ -76,17 +71,12 @@ impl Sidecar {
 
 /// The envelope, or where it is not one; every other key is kept as it is.
 fn envelope(value: Value, path: &Path) -> Result<Sidecar> {
-    let invalid = |at: &str| Error::Envelope {
-        path: path.to_owned(),
-        at: at.to_owned(),
-    };
+    let invalid = |at: &str| Error::Envelope { path: path.to_owned(), at: at.to_owned() };
     let Value::Object(root) = value else {
         return Err(invalid("the top level"));
     };
     if root.get("version").and_then(Value::as_u64) != Some(VERSION) {
-        return Err(Error::Version {
-            path: path.to_owned(),
-        });
+        return Err(Error::Version { path: path.to_owned() });
     }
     if let Some(providers) = root.get(ACCOUNTS) {
         let providers = providers.as_object().ok_or_else(|| invalid(ACCOUNTS))?;
@@ -104,9 +94,7 @@ fn envelope(value: Value, path: &Path) -> Result<Sidecar> {
 }
 
 fn is_credential(entry: &Value) -> bool {
-    entry
-        .as_object()
-        .is_some_and(|entry| entry.get("type").is_some_and(Value::is_string))
+    entry.as_object().is_some_and(|entry| entry.get("type").is_some_and(Value::is_string))
 }
 
 /// Trimmed, inner whitespace collapsed, non-blank.
@@ -119,10 +107,7 @@ fn account_name(name: &str) -> Result<String> {
 }
 
 fn unknown(provider: ProviderKey, account: &str) -> Error {
-    Error::UnknownAccount {
-        provider,
-        account: account.to_owned(),
-    }
+    Error::UnknownAccount { provider, account: account.to_owned() }
 }
 
 type Generations = HashMap<(String, String), u64>;
@@ -138,11 +123,7 @@ pub struct Store {
 
 impl Store {
     pub fn new(path: PathBuf) -> Store {
-        Store {
-            path,
-            generations: Mutex::new(HashMap::new()),
-            refreshing: Mutex::new(()),
-        }
+        Store { path, generations: Mutex::new(HashMap::new()), refreshing: Mutex::new(()) }
     }
 
     pub fn path(&self) -> &Path {
@@ -160,24 +141,16 @@ impl Store {
             result => result.map_err(io_error(path))?,
         };
         if !metadata.file_type().is_file() {
-            return Err(Error::NotRegular {
-                path: path.to_owned(),
-            });
+            return Err(Error::NotRegular { path: path.to_owned() });
         }
         let mode = metadata.mode() & 0o777;
         if mode & 0o077 != 0 {
-            return Err(Error::Permissions {
-                path: path.to_owned(),
-                mode,
-            });
+            return Err(Error::Permissions { path: path.to_owned(), mode });
         }
         let Some(text) = read_optional(path)? else {
             return Ok(Sidecar::default());
         };
-        let value = serde_json::from_str(&text).map_err(|source| Error::Parse {
-            path: path.to_owned(),
-            source,
-        })?;
+        let value = serde_json::from_str(&text).map_err(|source| Error::Parse { path: path.to_owned(), source })?;
         envelope(value, path)
     }
 
@@ -187,18 +160,12 @@ impl Store {
         if let Some(dir) = self.path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             create_dir_with_mode(dir, 0o700)?;
         }
-        Ok(write_atomic_with_mode(
-            &self.path,
-            &sidecar.to_text(),
-            0o600,
-        )?)
+        Ok(write_atomic_with_mode(&self.path, &sidecar.to_text(), 0o600)?)
     }
 
     /// Poisoning is ignored: every change lands whole in the file or not at all.
     fn lock(&self) -> MutexGuard<'_, Generations> {
-        self.generations
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.generations.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// `change` edits the file under the store's lock; it is written when it returns true, the
@@ -234,11 +201,7 @@ impl Store {
 
     /// The entry and its generation read together, so a write conditional on the generation is
     /// conditional on that entry.
-    pub(crate) fn credential_generation(
-        &self,
-        provider: ProviderKey,
-        account: &str,
-    ) -> Result<(Option<Value>, u64)> {
+    pub(crate) fn credential_generation(&self, provider: ProviderKey, account: &str) -> Result<(Option<Value>, u64)> {
         let generations = self.lock();
         let entry = self.load()?.entry(provider.name(), account).cloned();
         let key = (provider.name().to_owned(), account.to_owned());
@@ -248,9 +211,7 @@ impl Store {
     /// Held across a refresh's network call, so refreshes run one at a time; poisoning is ignored,
     /// a refresh landing whole or not at all.
     pub(crate) fn refresh_slot(&self) -> MutexGuard<'_, ()> {
-        self.refreshing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.refreshing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The count of the entry's writes this process made, a conditional write's token.
@@ -274,25 +235,18 @@ impl Store {
         let key = (provider.name().to_owned(), account.clone());
         self.change(|sidecar, generations| {
             check_generation(generations, &key, generation)?;
-            sidecar
-                .provider_mut(provider.name())
-                .insert(account, credential);
+            sidecar.provider_mut(provider.name()).insert(account, credential);
             Ok(((), vec![key]))
         })
     }
 
     /// The account stays, holding no credential; only if the entry is unchanged since `generation`.
-    pub(crate) fn remove_credential(
-        &self,
-        provider: ProviderKey,
-        account: &str,
-        generation: u64,
-    ) -> Result<()> {
+    pub(crate) fn remove_credential(&self, provider: ProviderKey, account: &str, generation: u64) -> Result<()> {
         let key = (provider.name().to_owned(), account.to_owned());
         self.change(|sidecar, generations| {
             check_generation(generations, &key, Some(generation))?;
-            let entry = (sidecar.provider_mut(provider.name()).get_mut(account))
-                .ok_or_else(|| unknown(provider, account))?;
+            let entry =
+                (sidecar.provider_mut(provider.name()).get_mut(account)).ok_or_else(|| unknown(provider, account))?;
             *entry = json!({"type": NO_CREDENTIAL});
             Ok(((), vec![key]))
         })
@@ -313,12 +267,7 @@ impl Store {
     }
 
     /// Refuses a missing account or a name another account has; returns the name as taken.
-    pub(crate) fn rename_account(
-        &self,
-        provider: ProviderKey,
-        from: &str,
-        to: &str,
-    ) -> Result<String> {
+    pub(crate) fn rename_account(&self, provider: ProviderKey, from: &str, to: &str) -> Result<String> {
         let to = account_name(to)?;
         self.change(|sidecar, _| {
             let accounts = sidecar.provider_mut(provider.name());
@@ -346,17 +295,10 @@ impl Store {
     pub(crate) fn remove_account(&self, provider: ProviderKey, name: &str) -> Result<()> {
         self.change(|sidecar, _| {
             let accounts = sidecar.provider_mut(provider.name());
-            accounts
-                .shift_remove(name)
-                .ok_or_else(|| unknown(provider, name))?;
+            accounts.shift_remove(name).ok_or_else(|| unknown(provider, name))?;
             if accounts.is_empty() {
-                let providers = sidecar
-                    .root
-                    .get_mut(ACCOUNTS)
-                    .and_then(Value::as_object_mut);
-                providers
-                    .expect("a loaded envelope")
-                    .shift_remove(provider.name());
+                let providers = sidecar.root.get_mut(ACCOUNTS).and_then(Value::as_object_mut);
+                providers.expect("a loaded envelope").shift_remove(provider.name());
             }
             Ok(((), vec![(provider.name().to_owned(), name.to_owned())]))
         })
@@ -368,9 +310,8 @@ impl Store {
         let base = account_name(name).unwrap_or_else(|_| "Account".to_owned());
         self.change(|sidecar, _| {
             let accounts = sidecar.provider_mut(provider.name());
-            let holding = accounts.iter().find(|(_, entry)| {
-                entry["type"] == API_KEY && entry[API_KEY].as_str() == Some(key)
-            });
+            let holding =
+                accounts.iter().find(|(_, entry)| entry["type"] == API_KEY && entry[API_KEY].as_str() == Some(key));
             if let Some((name, _)) = holding {
                 return Ok((name.clone(), Vec::new()));
             }
@@ -389,15 +330,9 @@ impl Store {
 }
 
 /// None writes unconditionally.
-fn check_generation(
-    generations: &Generations,
-    key: &(String, String),
-    generation: Option<u64>,
-) -> Result<()> {
+fn check_generation(generations: &Generations, key: &(String, String), generation: Option<u64>) -> Result<()> {
     match generation {
-        Some(generation) if generations.get(key).copied().unwrap_or(0) != generation => {
-            Err(Error::Superseded)
-        }
+        Some(generation) if generations.get(key).copied().unwrap_or(0) != generation => Err(Error::Superseded),
         _ => Ok(()),
     }
 }

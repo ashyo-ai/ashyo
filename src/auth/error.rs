@@ -53,23 +53,16 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Error::NotRegular { path } => write!(
-                f,
-                "{}: the credentials file must be a regular file, not a symlink",
-                path.display()
-            ),
-            Error::Permissions { path, mode } => write!(
-                f,
-                "{}: permissions {mode:04o} expose credentials; require 0600",
-                path.display()
-            ),
+            Error::NotRegular { path } => {
+                write!(f, "{}: the credentials file must be a regular file, not a symlink", path.display())
+            }
+            Error::Permissions { path, mode } => {
+                write!(f, "{}: permissions {mode:04o} expose credentials; require 0600", path.display())
+            }
             Error::Parse { path, source } => write!(f, "{}: {source}", path.display()),
-            Error::Version { path } => write!(
-                f,
-                "{}: unsupported credentials file version; require {}",
-                path.display(),
-                super::VERSION
-            ),
+            Error::Version { path } => {
+                write!(f, "{}: unsupported credentials file version; require {}", path.display(), super::VERSION)
+            }
             Error::Envelope { path, at } => {
                 write!(f, "{}: invalid credentials at {at}", path.display())
             }

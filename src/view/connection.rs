@@ -3,9 +3,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::field::{
-    Control, Group, NamedOption, Number, Spec, display, grouped, is_false, secret_present, valued,
-};
+use super::field::{Control, Group, NamedOption, Number, Spec, display, grouped, is_false, secret_present, valued};
 use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
 
@@ -71,12 +69,7 @@ fn field(key: &'static str, label: &'static str, control: Control) -> Connection
     }
 }
 
-fn integer(
-    key: &'static str,
-    label: &'static str,
-    min: i64,
-    max: Option<i64>,
-) -> ConnectionField<()> {
+fn integer(key: &'static str, label: &'static str, min: i64, max: Option<i64>) -> ConnectionField<()> {
     ConnectionField {
         nullable: true,
         integer: true,
@@ -93,40 +86,17 @@ fn spec() -> Spec<ConnectionField<()>> {
         (
             "Endpoint",
             Some(8),
-            vec![
-                field("address", "Address", Control::Text),
-                integer("port", "Port", 1, Some(65535)),
-            ],
+            vec![field("address", "Address", Control::Text), integer("port", "Port", 1, Some(65535))],
         ),
-        (
-            "Authentication",
-            None,
-            vec![field("account", "Account", Control::Account)],
-        ),
-        (
-            "Model",
-            None,
-            vec![field("model", "Model", Control::ModelPicker)],
-        ),
+        ("Authentication", None, vec![field("account", "Account", Control::Account)]),
+        ("Model", None, vec![field("model", "Model", Control::ModelPicker)]),
         (
             "Routing",
             None,
             vec![
-                field(
-                    "model_providers",
-                    "Model providers",
-                    Control::ModelProviderPicker,
-                ),
-                field(
-                    "model_quantizations",
-                    "Model quantizations",
-                    Control::MultiSelect,
-                ),
-                field(
-                    "allow_fallback_providers",
-                    "Allow fallback providers",
-                    Control::Boolean,
-                ),
+                field("model_providers", "Model providers", Control::ModelProviderPicker),
+                field("model_quantizations", "Model quantizations", Control::MultiSelect),
+                field("allow_fallback_providers", "Allow fallback providers", Control::Boolean),
             ],
         ),
         (
@@ -134,11 +104,7 @@ fn spec() -> Spec<ConnectionField<()>> {
             Some(8),
             vec![
                 integer("context_size", "Context size", 1, None),
-                field(
-                    "context_size_auto_update",
-                    "Auto-update on connect",
-                    Control::Boolean,
-                ),
+                field("context_size_auto_update", "Auto-update on connect", Control::Boolean),
             ],
         ),
     ]
@@ -149,40 +115,25 @@ pub(super) fn connection_fields<V>(
     provider: Option<&Provider>,
     value: impl FnMut(&ConnectionField<()>) -> Result<V>,
 ) -> Result<ConnectionFields<V>> {
-    let persists = |field: &ConnectionField<()>| {
-        provider.is_some_and(|provider| ConnectionPreset::persists(field.key, provider))
-    };
+    let persists =
+        |field: &ConnectionField<()>| provider.is_some_and(|provider| ConnectionPreset::persists(field.key, provider));
     let mut spec = spec();
     if let Some(provider) = provider {
         let adapter = provider.key.adapter();
         for field in spec.iter_mut().flat_map(|(_, _, fields)| fields) {
             let options = adapter.field_options(field.key).unwrap_or_default();
-            field.options = (options.iter())
-                .map(|&option| NamedOption {
-                    value: option,
-                    name: option,
-                })
-                .collect();
+            field.options = (options.iter()).map(|&option| NamedOption { value: option, name: option }).collect();
         }
     }
     let (connection_groups, connection_fields) = grouped(spec, persists, value)?;
-    Ok(ConnectionFields {
-        connection_groups,
-        connection_fields,
-    })
+    Ok(ConnectionFields { connection_groups, connection_fields })
 }
 
 valued! { ConnectionField { key, label, control, nullable, integer, min, max, step, options } }
 
-pub(super) fn chat_value(
-    state: &State,
-    config: &Config,
-    field: &ConnectionField<()>,
-) -> Result<ChatValue> {
+pub(super) fn chat_value(state: &State, config: &Config, field: &ConnectionField<()>) -> Result<ChatValue> {
     let setting = state.setting(config, Kind::Connection, field.key)?;
-    let overridden = state
-        .overrides(Kind::Connection)
-        .and_then(|overrides| overrides.get(field.key));
+    let overridden = state.overrides(Kind::Connection).and_then(|overrides| overrides.get(field.key));
     if field.control == Control::Secret {
         return Ok(ChatValue {
             value: Value::Null,

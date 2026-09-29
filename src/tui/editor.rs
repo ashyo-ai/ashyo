@@ -38,11 +38,7 @@ impl Editor {
     /// The cursor at its end.
     pub fn new(text: impl Into<String>) -> Editor {
         let text = text.into();
-        Editor {
-            cursor: text.len(),
-            text,
-            ..Editor::default()
-        }
+        Editor { cursor: text.len(), text, ..Editor::default() }
     }
 
     pub fn text(&self) -> &str {
@@ -117,19 +113,14 @@ impl Editor {
     }
 
     fn next_boundary(&self, at: usize) -> usize {
-        self.text[at..]
-            .chars()
-            .next()
-            .map_or(at, |c| at + c.len_utf8())
+        self.text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
     }
 
     /// Past the spaces, then past the word.
     fn word_forward(&self, at: usize) -> usize {
         let rest = &self.text[at..];
         let word = rest.find(|c| !space(c)).unwrap_or(rest.len());
-        let end = rest[word..]
-            .find(space)
-            .map_or(rest.len(), |end| word + end);
+        let end = rest[word..].find(space).map_or(rest.len(), |end| word + end);
         at + end
     }
 
@@ -137,9 +128,7 @@ impl Editor {
     fn word_backward(&self, at: usize) -> usize {
         let before = &self.text[..at];
         let word = before.trim_end_matches(space);
-        word.rfind(space).map_or(0, |i| {
-            i + word[i..].chars().next().map_or(1, char::len_utf8)
-        })
+        word.rfind(space).map_or(0, |i| i + word[i..].chars().next().map_or(1, char::len_utf8))
     }
 
     pub fn layout(&self, width: usize) -> Vec<Range<usize>> {
@@ -152,10 +141,7 @@ impl Editor {
 
     pub fn place(&self, width: usize, at: usize) -> (usize, usize) {
         let rows = self.layout(width);
-        let row = rows
-            .iter()
-            .rposition(|range| range.start <= at)
-            .unwrap_or(0);
+        let row = rows.iter().rposition(|range| range.start <= at).unwrap_or(0);
         let range = &rows[row];
         let end = at.clamp(range.start, range.end);
         (row, self::width(&self.text[range.start..end]))
@@ -200,9 +186,7 @@ impl Editor {
 
     fn line_bounds(&self) -> (usize, usize) {
         let start = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
-        let end = self.text[self.cursor..]
-            .find('\n')
-            .map_or(self.text.len(), |i| self.cursor + i);
+        let end = self.text[self.cursor..].find('\n').map_or(self.text.len(), |i| self.cursor + i);
         (start, end)
     }
 
@@ -253,44 +237,24 @@ impl Editor {
             }
             KeyCode::Char(c) if !control && !alt => {
                 self.insert_str(c.encode_utf8(&mut [0; 4]));
-                return Some(if space(c) {
-                    EditKind::Space
-                } else {
-                    EditKind::Word
-                });
+                return Some(if space(c) { EditKind::Space } else { EditKind::Word });
             }
             KeyCode::Backspace => {
-                let to = if word {
-                    self.word_backward(self.cursor)
-                } else {
-                    self.previous_boundary(self.cursor)
-                };
+                let to = if word { self.word_backward(self.cursor) } else { self.previous_boundary(self.cursor) };
                 self.delete_to(to);
                 return Some(EditKind::Delete);
             }
             KeyCode::Delete => {
-                let to = if word {
-                    self.word_forward(self.cursor)
-                } else {
-                    self.next_boundary(self.cursor)
-                };
+                let to = if word { self.word_forward(self.cursor) } else { self.next_boundary(self.cursor) };
                 self.delete_to(to);
                 return Some(EditKind::Delete);
             }
             KeyCode::Left => {
-                let to = if word {
-                    self.word_backward(self.cursor)
-                } else {
-                    self.previous_boundary(self.cursor)
-                };
+                let to = if word { self.word_backward(self.cursor) } else { self.previous_boundary(self.cursor) };
                 self.go(to, shift);
             }
             KeyCode::Right => {
-                let to = if word {
-                    self.word_forward(self.cursor)
-                } else {
-                    self.next_boundary(self.cursor)
-                };
+                let to = if word { self.word_forward(self.cursor) } else { self.next_boundary(self.cursor) };
                 self.go(to, shift);
             }
             KeyCode::Up if !word => self.go(self.vertical(false), shift),
@@ -341,7 +305,6 @@ impl Editor {
     fn cursor_starts_next(&self, at: usize) -> bool {
         let width = self.width.unwrap_or(usize::MAX);
         let rows = self.layout(width);
-        rows.windows(2)
-            .any(|pair| pair[0].end == at && pair[1].start == at)
+        rows.windows(2).any(|pair| pair[0].end == at && pair[1].start == at)
     }
 }

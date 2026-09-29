@@ -19,9 +19,7 @@ fn partial_delimiter_length(buffer: &str, delimiter: &str) -> usize {
     let most = buffer.len().min(delimiter.len().saturating_sub(1));
     (1..=most)
         .rev()
-        .find(|&n| {
-            delimiter.is_char_boundary(n) && buffer.as_bytes().ends_with(&delimiter.as_bytes()[..n])
-        })
+        .find(|&n| delimiter.is_char_boundary(n) && buffer.as_bytes().ends_with(&delimiter.as_bytes()[..n]))
         .unwrap_or(0)
 }
 
@@ -47,11 +45,7 @@ impl ReasoningParser {
         let mut buffer = std::mem::take(&mut self.partial_delimiter) + text;
         let (mut content, mut reasoning) = (String::new(), String::new());
         loop {
-            let (delimiter, sink) = if self.in_reasoning {
-                (suffix, &mut reasoning)
-            } else {
-                (prefix, &mut content)
-            };
+            let (delimiter, sink) = if self.in_reasoning { (suffix, &mut reasoning) } else { (prefix, &mut content) };
             if let Some(position) = buffer.find(delimiter.as_str()) {
                 sink.push_str(&buffer[..position]);
                 buffer.drain(..position + delimiter.len());
@@ -71,11 +65,7 @@ impl ReasoningParser {
             return None;
         }
         let held = std::mem::take(&mut self.partial_delimiter);
-        Some(if self.in_reasoning {
-            (String::new(), held)
-        } else {
-            (held, String::new())
-        })
+        Some(if self.in_reasoning { (String::new(), held) } else { (held, String::new()) })
     }
 }
 

@@ -10,10 +10,9 @@ use crate::report::Chain;
 use crate::tokenizer::{Vocabularies, Vocabulary};
 
 use super::{
-    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier,
-    TokenWeight, collect_context_item_groups, combine_context_estimate_confidence,
-    combine_context_estimate_method, combine_context_estimate_tiers, estimate_token_weight,
-    measure_token_weight, sum_context_estimates,
+    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier, TokenWeight,
+    collect_context_item_groups, combine_context_estimate_confidence, combine_context_estimate_method,
+    combine_context_estimate_tiers, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -128,14 +127,8 @@ pub struct OverviewChild {
 }
 
 /// None when no row renders it.
-pub fn measure_context_row_item_weight(
-    inputs: &Inputs,
-    items: &[Candidate],
-    index: usize,
-) -> TokenWeight {
-    inputs
-        .render_context_row_item(items, index)
-        .map_or_else(TokenWeight::default, |text| measure_token_weight(&text))
+pub fn measure_context_row_item_weight(inputs: &Inputs, items: &[Candidate], index: usize) -> TokenWeight {
+    inputs.render_context_row_item(items, index).map_or_else(TokenWeight::default, |text| measure_token_weight(&text))
 }
 
 /// Text completions render prefix, content, suffix, or the row's text; chat, the content.
@@ -161,10 +154,7 @@ impl Estimator<'_> {
         self.vocabularies
             .get(name)
             .inspect_err(|error| {
-                warn!(
-                    "Counting with vocabulary {name} fell back a rung: {}",
-                    Chain(error)
-                );
+                warn!("Counting with vocabulary {name} fell back a rung: {}", Chain(error));
             })
             .ok()
     }
@@ -174,11 +164,7 @@ impl Estimator<'_> {
         let count = vocabulary
             .count(text)
             .inspect_err(|error| {
-                warn!(
-                    "Counting with vocabulary {} fell back a rung: {}",
-                    vocabulary.name(),
-                    Chain(error)
-                );
+                warn!("Counting with vocabulary {} fell back a rung: {}", vocabulary.name(), Chain(error));
             })
             .ok()?;
         i64::try_from(count).ok()
@@ -195,17 +181,14 @@ impl Estimator<'_> {
         {
             return Estimate::measured(count, Method::Tokenizer);
         }
-        estimate_token_weight(
-            text.map_or_else(TokenWeight::default, |text| measure_token_weight(&text)),
-        )
+        estimate_token_weight(text.map_or_else(TokenWeight::default, |text| measure_token_weight(&text)))
     }
 
     /// Estimate every candidate of the snapshot's plan among all its candidates.
     pub fn estimate_prompt_snapshot(&self, snapshot: &mut Snapshot) {
         let candidates = &snapshot.plan.candidates;
-        let estimates: Vec<Estimate> = (0..candidates.len())
-            .map(|index| self.estimate_item(&snapshot.inputs, candidates, index))
-            .collect();
+        let estimates: Vec<Estimate> =
+            (0..candidates.len()).map(|index| self.estimate_item(&snapshot.inputs, candidates, index)).collect();
         for (candidate, estimate) in snapshot.plan.candidates.iter_mut().zip(estimates) {
             candidate.estimate = estimate;
         }
@@ -221,59 +204,39 @@ impl Estimator<'_> {
         let Some(instruct) = &inputs.instruct else {
             let messages = inputs.build_chat_completions_messages(&selected);
             let tokens = messages.len() as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
-            return vec![(
-                Overhead::MessageEnvelope,
-                Estimate::estimated(tokens, Method::FixedOverhead),
-            )];
+            return vec![(Overhead::MessageEnvelope, Estimate::estimated(tokens, Method::FixedOverhead))];
         };
         let continuing = snapshot.request_type == RequestType::CompletionContinue;
-        let items: Vec<&Candidate> = selected
-            .iter()
-            .filter(|item| !item.kind.is_context_row())
-            .collect();
+        let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
         let story_string = instruct.render_story_string(inputs, &selected);
         let messages = instruct.render_messages(inputs, &items, continuing);
-        let item_weight: TokenWeight = items
-            .iter()
-            .map(|item| measure_token_weight(&instruct.render_message(inputs, item)))
-            .sum();
+        let item_weight: TokenWeight =
+            items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
         let row_weight: TokenWeight = (0..selected.len())
             .filter(|&index| selected[index].kind.is_context_row())
             .map(|index| measure_context_row_item_weight(inputs, &selected, index))
             .sum();
         let mut overhead = vec![
-            (
-                Overhead::StoryString,
-                estimate_token_weight(measure_token_weight(&story_string) - row_weight),
-            ),
-            (
-                Overhead::FillerMessage,
-                estimate_token_weight(measure_token_weight(&messages) - item_weight),
-            ),
+            (Overhead::StoryString, estimate_token_weight(measure_token_weight(&story_string) - row_weight)),
+            (Overhead::FillerMessage, estimate_token_weight(measure_token_weight(&messages) - item_weight)),
         ];
         if !continuing {
             let prefix = instruct.render_generation_prefix(inputs);
-            overhead.push((
-                Overhead::GenerationPrefix,
-                estimate_token_weight(measure_token_weight(&prefix)),
-            ));
+            overhead.push((Overhead::GenerationPrefix, estimate_token_weight(measure_token_weight(&prefix))));
         }
         overhead
     }
 
     /// None when the provider cannot count the whole prompt.
     pub fn measure_prompt_snapshot(&self, snapshot: &mut Snapshot) {
-        snapshot.measured_count = self
-            .provider
-            .count_prompt(snapshot)
-            .map(|(tokens, method)| Estimate::measured(tokens, method));
+        snapshot.measured_count =
+            self.provider.count_prompt(snapshot).map(|(tokens, method)| Estimate::measured(tokens, method));
     }
 
     pub fn build_prompt_estimate(&self, snapshot: &Snapshot) -> PromptEstimate {
         let overhead = self.estimate_overhead(snapshot);
         let items: Vec<Estimate> = selected_estimates(snapshot);
-        let overhead_estimates: Vec<Estimate> =
-            overhead.iter().map(|&(_, estimate)| estimate).collect();
+        let overhead_estimates: Vec<Estimate> = overhead.iter().map(|&(_, estimate)| estimate).collect();
         let estimates: Vec<Estimate> = items.iter().chain(&overhead_estimates).copied().collect();
         PromptEstimate {
             method: combine_context_estimate_method(&estimates),
@@ -289,10 +252,7 @@ impl Estimator<'_> {
 /// The estimates of the snapshot's selected candidates, in prompt order.
 fn selected_estimates(snapshot: &Snapshot) -> Vec<Estimate> {
     let plan = &snapshot.plan;
-    plan.selected
-        .iter()
-        .map(|&index| plan.candidates[index].estimate)
-        .collect()
+    plan.selected.iter().map(|&index| plan.candidates[index].estimate).collect()
 }
 
 fn leaf(kind: TreeNodeKind, total: i64, estimate: &Estimate) -> TreeNode {
@@ -320,10 +280,7 @@ pub fn build_prompt_tree(snapshot: &Snapshot, estimate: &PromptEstimate) -> Tree
         .enumerate()
         .map(|(index, &candidate)| {
             let item = &plan.candidates[candidate];
-            let label = item
-                .participant
-                .clone()
-                .unwrap_or_else(|| item.kind.label().to_owned());
+            let label = item.participant.clone().unwrap_or_else(|| item.kind.label().to_owned());
             let value = item.estimate.value.unwrap_or(0);
             leaf(TreeNodeKind::Item { index, label }, value, &item.estimate)
         })
@@ -345,21 +302,13 @@ pub fn build_prompt_tree(snapshot: &Snapshot, estimate: &PromptEstimate) -> Tree
         Some(measured) => {
             let count = measured.value.unwrap_or(0);
             let entries = sum_tree_children(&children);
-            let counter = if measured.method == Method::TokenCount {
-                "The backend"
-            } else {
-                "Ashyo"
-            };
-            let description = format!(
-                "{counter} counted {count} tokens; the itemized entries sum to ≈{entries}."
-            );
+            let counter = if measured.method == Method::TokenCount { "The backend" } else { "Ashyo" };
+            let description = format!("{counter} counted {count} tokens; the itemized entries sum to ≈{entries}.");
             let mut remainder = leaf(TreeNodeKind::Remainder, count - entries, measured);
             remainder.method = Method::Remainder;
             children.push(remainder);
             TreeNode {
-                kind: TreeNodeKind::Root {
-                    description: Some(description),
-                },
+                kind: TreeNodeKind::Root { description: Some(description) },
                 total: count,
                 method: measured.method,
                 tier: measured.tier(),
@@ -401,12 +350,8 @@ pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> 
                 .children
                 .iter()
                 .map(|child| {
-                    let estimates: Vec<Estimate> =
-                        child.items.iter().map(|item| item.estimate).collect();
-                    OverviewChild {
-                        kind: child.kind,
-                        total: sum_context_estimates(&estimates),
-                    }
+                    let estimates: Vec<Estimate> = child.items.iter().map(|item| item.estimate).collect();
+                    OverviewChild { kind: child.kind, total: sum_context_estimates(&estimates) }
                 })
                 .collect(),
         });
@@ -416,11 +361,7 @@ pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> 
             let count = measured.value.unwrap_or(0);
             let sum: i64 = categories.iter().map(|category| category.total).sum();
             categories[0].total += count - sum;
-            Overview {
-                total: count,
-                tier: measured.tier(),
-                categories,
-            }
+            Overview { total: count, tier: measured.tier(), categories }
         }
         None => Overview {
             total: estimate.total,

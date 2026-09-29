@@ -26,9 +26,7 @@ pub const STUB_KEY: &str = "stub-key";
 /// The account of `provider` named `account` holds the API key `key`.
 pub fn stage_account(runtime: &Runtime, provider: ProviderKey, account: &str, key: &str) {
     let credential = json!({"type": "api_key", "api_key": key});
-    runtime
-        .set_credential(provider, account, credential)
-        .unwrap();
+    runtime.set_credential(provider, account, credential).unwrap();
 }
 
 /// OpenRouter's account [`STUB_ACCOUNT`], holding [`STUB_KEY`].
@@ -36,13 +34,10 @@ pub fn stage_stub_account(runtime: &Runtime) {
     stage_account(runtime, openrouter::KEY, STUB_ACCOUNT, STUB_KEY);
 }
 
-pub const KOBOLDCPP_ERROR_BODY: &str =
-    r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
+pub const KOBOLDCPP_ERROR_BODY: &str = r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
 
 pub fn fixture(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/openrouter")
-        .join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openrouter").join(name);
     fs::read_to_string(path).unwrap()
 }
 
@@ -67,19 +62,13 @@ pub fn stage_instruct(runtime: &Runtime, values: Value) {
     }));
     instruct.extend(map(values));
     let name = "Raw role labels";
-    runtime
-        .save_library_object(Kind::InstructTemplate, Some(name), name, &instruct)
-        .unwrap();
+    runtime.save_library_object(Kind::InstructTemplate, Some(name), name, &instruct).unwrap();
 }
 
 /// The config of `runtime` with OpenRouter reached over plain HTTP on the loopback `port`.
 pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
     let mut config = runtime.config();
-    let provider = config
-        .providers
-        .iter_mut()
-        .find(|provider| provider.key == openrouter::KEY)
-        .unwrap();
+    let provider = config.providers.iter_mut().find(|provider| provider.key == openrouter::KEY).unwrap();
     provider.address = "127.0.0.1".to_owned();
     provider.port = Some(port.into());
     provider.ssl = false;
@@ -92,21 +81,15 @@ pub fn set_connection(runtime: &Runtime, id: &str, values: Value) {
 }
 
 pub fn add_turn(runtime: &Runtime, id: &str, message: impl FnOnce(&Chat) -> Message) -> String {
-    runtime
-        .with_chat(id, |chat| transcript::add_turn(chat, message))
-        .unwrap()
+    runtime.with_chat(id, |chat| transcript::add_turn(chat, message)).unwrap()
 }
 
 pub fn add_user_turn(runtime: &Runtime, id: &str, content: &str) -> String {
-    runtime
-        .with_chat(id, |chat| transcript::add_user_turn(chat, content))
-        .unwrap()
+    runtime.with_chat(id, |chat| transcript::add_user_turn(chat, content)).unwrap()
 }
 
 pub fn add_model_turn(runtime: &Runtime, id: &str, content: &str) -> String {
-    runtime
-        .with_chat(id, |chat| transcript::add_model_turn(chat, content))
-        .unwrap()
+    runtime.with_chat(id, |chat| transcript::add_model_turn(chat, content)).unwrap()
 }
 
 pub fn populate(runtime: &Runtime, id: &str, populate: impl FnOnce(&mut Chat)) {

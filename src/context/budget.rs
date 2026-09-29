@@ -23,12 +23,7 @@ pub struct Budget {
 
 impl Budget {
     pub fn new(context_size: i64, generation_reserve: i64, margin: i64) -> Budget {
-        Budget {
-            context_size,
-            generation_reserve,
-            margin,
-            effective: context_size - generation_reserve - margin,
-        }
+        Budget { context_size, generation_reserve, margin, effective: context_size - generation_reserve - margin }
     }
 }
 
@@ -44,24 +39,13 @@ pub struct PromptBudget {
 
 /// Through the chat's overrides.
 pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64>> {
-    Ok(chat
-        .setting(config, Kind::Connection, "context_size")?
-        .value
-        .as_i64())
+    Ok(chat.setting(config, Kind::Connection, "context_size")?.value.as_i64())
 }
 
 /// Only when the connection has none or updates it automatically, and the report is positive.
-pub fn fetch_chat_connection_context_size(
-    chat: &Chat,
-    config: &Config,
-    provider: &dyn ProviderCounts,
-) -> Option<i64> {
-    let auto_update = chat
-        .setting(config, Kind::Connection, "context_size_auto_update")
-        .ok()?
-        .value
-        .as_bool()
-        .unwrap_or(false);
+pub fn fetch_chat_connection_context_size(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Option<i64> {
+    let auto_update =
+        chat.setting(config, Kind::Connection, "context_size_auto_update").ok()?.value.as_bool().unwrap_or(false);
     if effective_context_size(chat, config).ok()?.is_none() || auto_update {
         provider.max_context_size().filter(|&size| size > 0)
     } else {
@@ -81,11 +65,7 @@ pub fn update_chat_connection_context_size(
 }
 
 /// An error when there is still none after asking `provider`.
-pub fn ensure_chat_context_size(
-    chat: &mut Chat,
-    config: &Config,
-    provider: &dyn ProviderCounts,
-) -> Result<()> {
+pub fn ensure_chat_context_size(chat: &mut Chat, config: &Config, provider: &dyn ProviderCounts) -> Result<()> {
     if effective_context_size(chat, config)?.is_none() {
         update_chat_connection_context_size(chat, config, provider)?;
         if effective_context_size(chat, config)?.is_none() {
@@ -132,10 +112,8 @@ impl ParityDeltas {
 
     /// Rekey every delta learned under the instruct template `name` to `new_name`.
     pub fn rename_instruct_template(&mut self, name: &str, new_name: &str) {
-        let keys: Vec<ParityKey> = (self.deltas.keys())
-            .filter(|key| key.instruct_template.as_deref() == Some(name))
-            .cloned()
-            .collect();
+        let keys: Vec<ParityKey> =
+            (self.deltas.keys()).filter(|key| key.instruct_template.as_deref() == Some(name)).cloned().collect();
         for mut key in keys {
             let delta = self.deltas.remove(&key).expect("the key was just listed");
             key.instruct_template = Some(new_name.to_owned());
@@ -144,19 +122,16 @@ impl ParityDeltas {
     }
 
     pub fn reconcile_prompt_parity(&mut self, snapshot: &Snapshot) {
-        if let (Some(expected), Some(actual)) = (
-            snapshot.measured_count.and_then(|count| count.value),
-            snapshot.backend_count,
-        ) {
+        if let (Some(expected), Some(actual)) =
+            (snapshot.measured_count.and_then(|count| count.value), snapshot.backend_count)
+        {
             self.record(&snapshot.inputs, actual - expected);
         }
     }
 
     /// The learned delta, else the provider's estimator margin; never below zero.
     fn margin(&self, inputs: &Inputs) -> i64 {
-        self.delta(inputs)
-            .unwrap_or_else(|| inputs.provider.adapter().estimator_margin(inputs.protocol))
-            .max(0)
+        self.delta(inputs).unwrap_or_else(|| inputs.provider.adapter().estimator_margin(inputs.protocol)).max(0)
     }
 }
 
@@ -170,16 +145,9 @@ pub fn freeze_context_budget(
     let Some(context_size) = effective_context_size(chat, config)? else {
         return Ok(None);
     };
-    let reserve = chat
-        .setting(config, Kind::samplers(inputs.protocol), "max_tokens")?
-        .value
-        .as_i64()
-        .unwrap_or_default();
-    Ok(Some(Budget::new(
-        context_size,
-        reserve,
-        parity.margin(inputs),
-    )))
+    let reserve =
+        chat.setting(config, Kind::samplers(inputs.protocol), "max_tokens")?.value.as_i64().unwrap_or_default();
+    Ok(Some(Budget::new(context_size, reserve, parity.margin(inputs))))
 }
 
 pub fn build_prompt_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Option<PromptBudget> {
@@ -188,10 +156,5 @@ pub fn build_prompt_budget(snapshot: &Snapshot, estimate: &PromptEstimate) -> Op
         Some(count) => count.value.unwrap_or_default(),
         None => estimate.total,
     };
-    Some(PromptBudget {
-        budget,
-        used,
-        remaining: budget.effective - used,
-        over: used > budget.effective,
-    })
+    Some(PromptBudget { budget, used, remaining: budget.effective - used, over: used > budget.effective })
 }

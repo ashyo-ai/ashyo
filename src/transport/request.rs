@@ -74,14 +74,8 @@ impl Request {
     }
 
     /// The stream decodes as `decode` reads each event.
-    pub fn decoding(
-        self,
-        decode: impl Fn(Option<&str>) -> Result<Event> + Send + Sync + 'static,
-    ) -> Request {
-        Request {
-            decode: Box::new(decode),
-            ..self
-        }
+    pub fn decoding(self, decode: impl Fn(Option<&str>) -> Result<Event> + Send + Sync + 'static) -> Request {
+        Request { decode: Box::new(decode), ..self }
     }
 
     /// The body it sends.

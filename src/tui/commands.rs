@@ -19,12 +19,7 @@ pub struct Command {
 
 impl Command {
     const fn bare(name: &'static str, description: &'static str) -> Command {
-        Command {
-            name,
-            argument: None,
-            kind: Kind::None,
-            description,
-        }
+        Command { name, argument: None, kind: Kind::None, description }
     }
 
     /// Whether taking the name from the dock leaves a space for an argument after it.
@@ -57,12 +52,7 @@ pub const COMMANDS: &[Command] = &[
         kind: Kind::Text,
         description: "Open the model picker, or switch straight to one model for later turns",
     },
-    Command {
-        name: RENAME,
-        argument: Some("<title>"),
-        kind: Kind::Text,
-        description: "Rename the chat",
-    },
+    Command { name: RENAME, argument: Some("<title>"), kind: Kind::Text, description: "Rename the chat" },
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
     Command::bare(TREE, "Open the turn tree"),
     Command {
@@ -85,11 +75,7 @@ const INSPECTOR_ON: &str = "Inspector: on";
 
 /// State-carrying commands read their state.
 pub fn description(command: &Command, inspector: bool) -> &'static str {
-    if command.name == INSPECTOR && inspector {
-        INSPECTOR_ON
-    } else {
-        command.description
-    }
+    if command.name == INSPECTOR && inspector { INSPECTOR_ON } else { command.description }
 }
 
 pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {

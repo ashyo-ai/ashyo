@@ -10,9 +10,7 @@ use log::LevelFilter;
 static CONFIGURE: Once = Once::new();
 
 fn path() -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("log")
-        .join(concat!(env!("CARGO_CRATE_NAME"), ".log"))
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("log").join(concat!(env!("CARGO_CRATE_NAME"), ".log"))
 }
 
 fn configure() {
@@ -22,11 +20,7 @@ fn configure() {
         let file = File::create(&path).unwrap();
         fern::Dispatch::new()
             .format(|out, message, record| {
-                out.finish(format_args!(
-                    "{} {} {message}",
-                    record.level(),
-                    record.target()
-                ));
+                out.finish(format_args!("{} {} {message}", record.level(), record.target()));
             })
             .level(LevelFilter::Warn)
             .level_for("ashyo", LevelFilter::Trace)

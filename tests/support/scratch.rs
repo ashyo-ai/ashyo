@@ -9,9 +9,7 @@ use ashyo::runtime::{Paths, Runtime};
 
 /// As it is, not made fresh.
 fn root(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(env!("CARGO_CRATE_NAME"))
-        .join(name)
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(env!("CARGO_CRATE_NAME")).join(name)
 }
 
 fn layout(root: &Path) -> Paths {

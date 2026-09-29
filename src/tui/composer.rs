@@ -37,8 +37,7 @@ impl Composer {
             return;
         }
         let joins = kind != EditKind::Other
-            && (Some(kind) == self.last
-                || (kind == EditKind::Space && self.last == Some(EditKind::Word)));
+            && (Some(kind) == self.last || (kind == EditKind::Space && self.last == Some(EditKind::Word)));
         if !joins {
             self.undo.push(before);
             if self.undo.len() > HISTORY_LIMIT {
@@ -83,11 +82,7 @@ impl Composer {
     }
 
     fn step(&mut self, forward: bool) {
-        let (from, to) = if forward {
-            (&mut self.redo, &mut self.undo)
-        } else {
-            (&mut self.undo, &mut self.redo)
-        };
+        let (from, to) = if forward { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         let Some((text, cursor)) = from.pop() else {
             return;
         };

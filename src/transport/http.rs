@@ -12,8 +12,7 @@ use log::{debug, trace};
 use ureq::http::Response;
 use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{
-    Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector,
-    TcpConnector, Transport,
+    Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
 };
 use ureq::{Agent, Body, BodyReader, RequestBuilder};
 
@@ -46,10 +45,7 @@ fn cancellation() -> Option<Arc<AtomicBool>> {
 }
 
 fn cancelled_error() -> ureq::Error {
-    ureq::Error::Io(io::Error::new(
-        io::ErrorKind::ConnectionAborted,
-        "the request was cancelled",
-    ))
+    ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was cancelled"))
 }
 
 /// Bounds each socket read: ureq bounds only phases, so a silent stream would hold a read forever.
@@ -59,11 +55,7 @@ struct ReadBound;
 impl<In: Transport> Connector<In> for ReadBound {
     type Out = BoundedReads<In>;
 
-    fn connect(
-        &self,
-        details: &ConnectionDetails,
-        chained: Option<In>,
-    ) -> Result<Option<Self::Out>, ureq::Error> {
+    fn connect(&self, details: &ConnectionDetails, chained: Option<In>) -> Result<Option<Self::Out>, ureq::Error> {
         let bound = details.config.timeouts().recv_response;
         Ok(chained.map(|inner| BoundedReads { inner, bound }))
     }
@@ -78,30 +70,19 @@ struct BoundedReads<T> {
 
 impl<T: Transport> BoundedReads<T> {
     /// A timed-out slice is no failure until `timeout` passes, then fails as one wait of it would.
-    fn await_input_sliced(
-        &mut self,
-        timeout: NextTimeout,
-        cancel: &AtomicBool,
-    ) -> Result<bool, ureq::Error> {
-        let deadline = timeout
-            .not_zero()
-            .and_then(|limit| Instant::now().checked_add(*limit));
+    fn await_input_sliced(&mut self, timeout: NextTimeout, cancel: &AtomicBool) -> Result<bool, ureq::Error> {
+        let deadline = timeout.not_zero().and_then(|limit| Instant::now().checked_add(*limit));
         loop {
             if cancel.load(Ordering::SeqCst) {
                 return Err(cancelled_error());
             }
             let slice = deadline.map_or(WAIT_INTERVAL, |deadline| {
-                deadline
-                    .saturating_duration_since(Instant::now())
-                    .min(WAIT_INTERVAL)
+                deadline.saturating_duration_since(Instant::now()).min(WAIT_INTERVAL)
             });
             if slice.is_zero() {
                 return Err(ureq::Error::Timeout(timeout.reason));
             }
-            let slice = NextTimeout {
-                after: slice.into(),
-                reason: timeout.reason,
-            };
+            let slice = NextTimeout { after: slice.into(), reason: timeout.reason };
             match self.inner.await_input(slice) {
                 Err(ureq::Error::Timeout(_)) => {}
                 result => return result,
@@ -124,10 +105,7 @@ impl<T: Transport> Transport for BoundedReads<T> {
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
         let timeout = match self.bound.map(Into::into) {
-            Some(bound) if timeout.after > bound => NextTimeout {
-                after: bound,
-                reason: timeout.reason,
-            },
+            Some(bound) if timeout.after > bound => NextTimeout { after: bound, reason: timeout.reason },
             _ => timeout,
         };
         match cancellation() {
@@ -147,10 +125,8 @@ impl<T: Transport> Transport for BoundedReads<T> {
 
 /// Statuses are answers, not errors; connects time out after 10 s; the read bound sits under TLS.
 pub(crate) fn agent() -> Agent {
-    let config = Agent::config_builder()
-        .http_status_as_error(false)
-        .timeout_connect(Some(GATED_CONNECT_TIMEOUT))
-        .build();
+    let config =
+        Agent::config_builder().http_status_as_error(false).timeout_connect(Some(GATED_CONNECT_TIMEOUT)).build();
     let connector =
         ().chain(ConnectProxyConnector::default())
             .chain(TcpConnector::default())
@@ -181,9 +157,7 @@ impl ContentType {
 
 /// Each of `headers`, in order.
 fn headers<B>(builder: RequestBuilder<B>, headers: &[(String, String)]) -> RequestBuilder<B> {
-    (headers.iter()).fold(builder, |builder, (name, value)| {
-        builder.header(name, value)
-    })
+    (headers.iter()).fold(builder, |builder, (name, value)| builder.header(name, value))
 }
 
 fn classify<T>(error: ureq::Error) -> Reply<T> {
@@ -205,11 +179,7 @@ struct Call<'a> {
 
 impl<'a> Call<'a> {
     fn start(method: &'static str, url: &'a str) -> Call<'a> {
-        Call {
-            method,
-            url,
-            start: Instant::now(),
-        }
+        Call { method, url, start: Instant::now() }
     }
 
     /// Log the call's answer, or that it got none.
@@ -260,12 +230,7 @@ fn read_all(body: Body) -> Result<String, ureq::Error> {
 }
 
 /// Receiving the response and its body each time out after `read_timeout`.
-pub(crate) fn get(
-    agent: &Agent,
-    url: &str,
-    sent: &[(String, String)],
-    read_timeout: Duration,
-) -> Reply<String> {
+pub(crate) fn get(agent: &Agent, url: &str, sent: &[(String, String)], read_timeout: Duration) -> Reply<String> {
     let call = Call::start("GET", url);
     let request = headers(agent.get(url), sent)
         .header("Content-Type", ContentType::Json.mime())
@@ -292,9 +257,7 @@ pub(crate) fn post(
         .timeout_recv_response(Some(read_timeout))
         .timeout_recv_body(Some(read_timeout))
         .build();
-    finish(&call, request.send(content), |body| {
-        read_logged(&call, body)
-    })
+    finish(&call, request.send(content), |body| read_logged(&call, body))
 }
 
 /// A JSON body; the streamed body times out only per read, after `read_timeout` without data.
@@ -340,11 +303,7 @@ pub(crate) fn post_secret(
     };
     let status = response.status().as_u16();
     call.log(Some(status));
-    let body = response
-        .into_body()
-        .into_with_config()
-        .limit(SECRET_BODY_LIMIT)
-        .read_to_string();
+    let body = response.into_body().into_with_config().limit(SECRET_BODY_LIMIT).read_to_string();
     match body {
         Ok(body) => Reply::Ok((status, body)),
         Err(error) => classify(error),

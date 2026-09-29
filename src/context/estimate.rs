@@ -81,12 +81,7 @@ pub struct Estimate {
 
 impl Estimate {
     pub fn estimated(tokens: i64, method: Method) -> Estimate {
-        Estimate {
-            unit: Unit::Tokens,
-            value: Some(tokens),
-            method,
-            confidence: ESTIMATED_CONFIDENCE,
-        }
+        Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence: ESTIMATED_CONFIDENCE }
     }
 
     /// Tokenized confidence for a vocabulary's count or calibrated prediction, else measured.
@@ -95,12 +90,7 @@ impl Estimate {
             Method::Tokenizer | Method::Calibrated => TOKENIZED_CONFIDENCE,
             _ => MEASURED_CONFIDENCE,
         };
-        Estimate {
-            unit: Unit::Tokens,
-            value: Some(tokens),
-            method,
-            confidence,
-        }
+        Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence }
     }
 
     /// The tier of the estimate's method.
@@ -194,10 +184,7 @@ pub fn estimate_token_weight(weight: TokenWeight) -> Estimate {
 
 /// One not yet estimated counts none.
 pub fn sum_context_estimates(estimates: &[Estimate]) -> i64 {
-    estimates
-        .iter()
-        .map(|estimate| estimate.value.unwrap_or(0))
-        .sum()
+    estimates.iter().map(|estimate| estimate.value.unwrap_or(0)).sum()
 }
 
 /// Unknown when there are none.
@@ -212,14 +199,7 @@ pub fn combine_context_estimate_method(estimates: &[Estimate]) -> Method {
 
 /// At most 1; 0 when there are none.
 pub fn combine_context_estimate_confidence(estimates: &[Estimate]) -> f64 {
-    if estimates.is_empty() {
-        0.0
-    } else {
-        estimates
-            .iter()
-            .map(|estimate| estimate.confidence)
-            .fold(1.0, f64::min)
-    }
+    if estimates.is_empty() { 0.0 } else { estimates.iter().map(|estimate| estimate.confidence).fold(1.0, f64::min) }
 }
 
 pub fn combine_context_estimate_tiers(estimates: &[Estimate]) -> Tier {

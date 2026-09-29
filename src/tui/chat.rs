@@ -80,11 +80,7 @@ pub struct Rows {
 
 impl Rows {
     fn push(&mut self, line: Line<'static>) {
-        self.rows.push(Row {
-            line,
-            source: None,
-            marked: false,
-        });
+        self.rows.push(Row { line, source: None, marked: false });
     }
 
     /// Every row copies its slice of `text`.
@@ -94,12 +90,7 @@ impl Rows {
             let shown = format!("{}{}", " ".repeat(indent), &text[range.clone()]);
             self.rows.push(Row {
                 line: Line::styled(shown, style),
-                source: Some(Source {
-                    text: index,
-                    range,
-                    indent,
-                    rendered: None,
-                }),
+                source: Some(Source { text: index, range, indent, rendered: None }),
                 marked: false,
             });
         }
@@ -114,10 +105,7 @@ impl Rows {
             let lead = line.lead_width();
             let columns = width.saturating_sub(indent + lead);
             let margin = Span::raw(" ".repeat(indent));
-            let source = line
-                .source
-                .clone()
-                .filter(|source| text.get(source.clone()).is_some());
+            let source = line.source.clone().filter(|source| text.get(source.clone()).is_some());
             if line.rule {
                 let mut spans = vec![margin];
                 spans.extend(line.lead.iter().cloned());
@@ -130,11 +118,7 @@ impl Rows {
             let last = ranges.len().saturating_sub(1);
             for (row, range) in ranges.into_iter().enumerate() {
                 let mut spans = vec![margin.clone()];
-                spans.extend(
-                    if row == 0 { &line.lead } else { &line.hang }
-                        .iter()
-                        .cloned(),
-                );
+                spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
                 let shown = slice(&line.spans, range.clone());
                 let taken = format::spans_width(&shown);
                 spans.extend(shown);
@@ -165,17 +149,10 @@ impl Rows {
                         text: index,
                         range: start..end.max(start),
                         indent: indent + lead,
-                        rendered: Some(Rendered {
-                            cells,
-                            line: line_source.clone(),
-                        }),
+                        rendered: Some(Rendered { cells, line: line_source.clone() }),
                     }
                 });
-                self.rows.push(Row {
-                    line: Line::from(spans),
-                    source,
-                    marked: false,
-                });
+                self.rows.push(Row { line: Line::from(spans), source, marked: false });
             }
         }
         self.texts.push(text.to_owned());
@@ -207,10 +184,7 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
         let end = at + span.content.len();
         let (from, to) = (range.start.max(at), range.end.min(end));
         if from < to {
-            out.push(Span::styled(
-                span.content[from - at..to - at].to_owned(),
-                span.style,
-            ));
+            out.push(Span::styled(span.content[from - at..to - at].to_owned(), span.style));
         }
         at = end;
     }
@@ -375,10 +349,7 @@ impl Chat {
 
     /// Its own name, else its persona and character.
     pub fn name(&self) -> &str {
-        self.view
-            .name
-            .as_deref()
-            .unwrap_or(&self.status.participants)
+        self.view.name.as_deref().unwrap_or(&self.status.participants)
     }
 
     /// Read the path afresh, each report kept, at most after its last turn.
@@ -450,9 +421,7 @@ impl Chat {
     }
 
     fn message_mut(&mut self, id: &str) -> Option<&mut MessageView> {
-        (self.view.turns.iter_mut())
-            .filter_map(|turn| turn.message.as_mut())
-            .find(|message| message.id == id)
+        (self.view.turns.iter_mut()).filter_map(|turn| turn.message.as_mut()).find(|message| message.id == id)
     }
 
     /// Adds a continue's delta: text, reasoning, durations so far, and reply time.
@@ -487,30 +456,19 @@ impl Chat {
 
     /// The tail turn if its active message is the assistant's: the swipe footer's turn.
     fn swipeable(&self) -> Option<&TurnView> {
-        self.turns().last().filter(|turn| {
-            turn.message
-                .as_ref()
-                .is_some_and(|m| m.role == Role::Assistant)
-        })
+        self.turns().last().filter(|turn| turn.message.as_ref().is_some_and(|m| m.role == Role::Assistant))
     }
 
     /// The connection continues, the tail message was generated, and it is not blank.
     fn continuable(&self, turn: &TurnView) -> bool {
         self.view.can_continue
             && self.turns().last().is_some_and(|last| last.id == turn.id)
-            && turn
-                .message
-                .as_ref()
-                .is_some_and(|message| message.generated && !blank(&message.content))
+            && turn.message.as_ref().is_some_and(|message| message.generated && !blank(&message.content))
     }
 
     /// Generate `generate`, or inspect its prompt first with the inspector on.
     pub fn generate(&self, generate: Generate) -> Command {
-        Command::Do(if self.inspector {
-            Action::Inspect(generate)
-        } else {
-            Action::Generate(generate)
-        })
+        Command::Do(if self.inspector { Action::Inspect(generate) } else { Action::Generate(generate) })
     }
 
     /// Swipe to the previous or next alternate, generating a new one past the last.
@@ -518,9 +476,7 @@ impl Chat {
         let Some(turn) = self.swipeable() else {
             return Command::None;
         };
-        let last = turn
-            .active_message
-            .is_some_and(|active| active + 1 == turn.message_count);
+        let last = turn.active_message.is_some_and(|active| active + 1 == turn.message_count);
         if direction == Direction::Right && last {
             self.generate(Generate::Swipe(turn.id.clone()))
         } else {
@@ -609,26 +565,18 @@ impl Chat {
 
     /// Opens the field in the card, cursor at the end.
     fn start_edit(&mut self, turn_id: &str, reasoning: bool) {
-        let Some(message) = (self.turns().iter())
-            .find(|turn| turn.id == turn_id)
-            .and_then(|turn| turn.message.as_ref())
+        let Some(message) =
+            (self.turns().iter()).find(|turn| turn.id == turn_id).and_then(|turn| turn.message.as_ref())
         else {
             return;
         };
         let text = if reasoning {
-            message
-                .model
-                .as_ref()
-                .map_or_else(String::new, |model| model.reasoning.clone())
+            message.model.as_ref().map_or_else(String::new, |model| model.reasoning.clone())
         } else {
             message.content.clone()
         };
-        self.edit = Some(Edit {
-            turn: turn_id.to_owned(),
-            message: message.id.clone(),
-            reasoning,
-            editor: Editor::new(text),
-        });
+        self.edit =
+            Some(Edit { turn: turn_id.to_owned(), message: message.id.clone(), reasoning, editor: Editor::new(text) });
     }
 
     /// Enter saves, Esc reverts, Tab swallowed; None for bindings.
@@ -662,10 +610,7 @@ impl Chat {
 
     /// Turns with a message.
     fn selectable(&self) -> Vec<String> {
-        (self.turns().iter())
-            .filter(|turn| turn.message.is_some())
-            .map(|turn| turn.id.clone())
-            .collect()
+        (self.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id.clone()).collect()
     }
 
     /// Tick the marked message, or untick it, and make it the anchor.
@@ -719,14 +664,10 @@ impl Chat {
     pub fn composer_key(&self, key: KeyEvent, text: &str) -> Option<Command> {
         let live = self.live.is_some();
         match key.code {
-            KeyCode::Enter if key.modifiers.is_empty() => Some(if live {
-                Command::None
-            } else {
-                self.generate(Generate::Send(text.to_owned()))
-            }),
-            KeyCode::Left if key.modifiers.is_empty() && text.is_empty() && !live => {
-                Some(self.swipe(Direction::Left))
+            KeyCode::Enter if key.modifiers.is_empty() => {
+                Some(if live { Command::None } else { self.generate(Generate::Send(text.to_owned())) })
             }
+            KeyCode::Left if key.modifiers.is_empty() && text.is_empty() && !live => Some(self.swipe(Direction::Left)),
             KeyCode::Right if key.modifiers.is_empty() && text.is_empty() && !live => {
                 Some(self.swipe(Direction::Right))
             }
@@ -739,13 +680,7 @@ impl Chat {
         let count = self.selecting.as_ref()?.ticked.len();
         Some([
             Line::from(format!("{count} selected.")),
-            Line::styled(
-                format!(
-                    "enter: Delete {}   esc: Cancel",
-                    format::count(count, "message")
-                ),
-                fg(P.muted),
-            ),
+            Line::styled(format!("enter: Delete {}   esc: Cancel", format::count(count, "message")), fg(P.muted)),
         ])
     }
 
@@ -754,10 +689,8 @@ impl Chat {
         let live = self.live.as_ref();
         let flags = Flags::new(ui);
         let marked = self.marked();
-        let swiping =
-            |turn: &TurnView| live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
-        let sending =
-            live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
+        let swiping = |turn: &TurnView| live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
+        let sending = live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
         // The last card with reasoning: a send's new turn last.
         let last = match sending {
             Some(live) if !live.reasoning.is_empty() => Some(self.turns().len()),
@@ -771,11 +704,7 @@ impl Chat {
         let mut rows = Rows::default();
         let mut number = 0;
         let notes = |rows: &mut Rows, after: usize| {
-            for note in self
-                .notes
-                .iter()
-                .filter(|note| note.after.min(self.turns().len()) == after)
-            {
+            for note in self.notes.iter().filter(|note| note.after.min(self.turns().len()) == after) {
                 note_rows(rows, &note.report, width);
                 rows.push(Line::default());
             }
@@ -788,16 +717,7 @@ impl Chat {
             let start = rows.rows.len();
             let swiping = swiping(turn);
             let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
-            let card = Card {
-                turn: shown,
-                number,
-                swiping,
-                width,
-                focused,
-                now,
-                ui,
-                last: last == Some(index),
-            };
+            let card = Card { turn: shown, number, swiping, width, focused, now, ui, last: last == Some(index) };
             self.card(&mut rows, &card);
             if marked == Some(index) {
                 for row in &mut rows.rows[start..] {
@@ -844,10 +764,8 @@ impl Chat {
         if self.turns().is_empty() && live.is_none() {
             rows.push(Line::styled("No messages yet.", fg(P.muted)));
         }
-        let shown: Vec<&str> = (self.turns().iter())
-            .filter_map(|turn| turn.message.as_ref())
-            .map(|message| message.id.as_str())
-            .collect();
+        let shown: Vec<&str> =
+            (self.turns().iter()).filter_map(|turn| turn.message.as_ref()).map(|message| message.id.as_str()).collect();
         self.renders.borrow_mut().retain(|(id, _), _| match id {
             Some(id) => shown.contains(&id.as_str()),
             None => live.is_some(),
@@ -858,8 +776,7 @@ impl Chat {
     /// Keeps the rendering, fed only what it adds while it streams.
     fn render(&self, rows: &mut Rows, said: Said, indent: usize, width: usize, flags: Flags) {
         let mut renders = self.renders.borrow_mut();
-        let rendering =
-            (renders.entry(said.which)).or_insert_with(|| Rendering::new(flags, said.base));
+        let rendering = (renders.entry(said.which)).or_insert_with(|| Rendering::new(flags, said.base));
         rendering.update(said.text, said.base, flags, said.streaming);
         rows.lines(said.text, &rendering.lines(), indent, width);
     }
@@ -877,16 +794,7 @@ impl Chat {
     }
 
     fn card(&self, rows: &mut Rows, card: &Card) {
-        let Card {
-            turn,
-            number,
-            swiping,
-            width,
-            focused,
-            now,
-            ui,
-            last,
-        } = *card;
+        let Card { turn, number, swiping, width, focused, now, ui, last } = *card;
         let flags = Flags::new(ui);
         let Some(message) = &turn.message else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
@@ -915,11 +823,7 @@ impl Chat {
             header.push(Span::styled(message.participant.clone(), role_style));
         }
         if ui.show_message_timestamps {
-            let edited = if message.time_modified.is_some() {
-                "*"
-            } else {
-                ""
-            };
+            let edited = if message.time_modified.is_some() { "*" } else { "" };
             let time = format::time(message.time_modified.unwrap_or(message.time_created));
             let piece = format!("{}{time}{edited}", apart(&header));
             header.push(Span::styled(piece, fg(P.muted)));
@@ -964,10 +868,7 @@ impl Chat {
             header.push(Span::styled(piece, fg(P.muted)));
         }
         if !turn.enabled {
-            header.push(Span::styled(
-                format!("{}Disabled", apart(&header)),
-                fg(P.warning),
-            ));
+            header.push(Span::styled(format!("{}Disabled", apart(&header)), fg(P.warning)));
         }
         rows.push(Line::from(header));
         if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
@@ -985,10 +886,7 @@ impl Chat {
         let continued = Generate::Continue(turn.id.clone());
         let streaming = match swiping {
             Some(live) => live.received,
-            None => self
-                .live
-                .as_ref()
-                .is_some_and(|live| live.generate == continued),
+            None => self.live.as_ref().is_some_and(|live| live.generate == continued),
         };
         let id = swiping.is_none().then(|| message.id.clone());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
@@ -1011,10 +909,7 @@ impl Chat {
             };
             let open = self.open.unwrap_or(by_display) || editing_reasoning.is_some();
             let toggle = if open { "▾" } else { "▸" };
-            rows.push(Line::styled(
-                format!("  {toggle} {summary}"),
-                fg(P.muted).add_modifier(Modifier::ITALIC),
-            ));
+            rows.push(Line::styled(format!("  {toggle} {summary}"), fg(P.muted).add_modifier(Modifier::ITALIC)));
             if open && editing_reasoning.is_none() {
                 let said = Said {
                     which: (id.clone(), true),
@@ -1031,20 +926,13 @@ impl Chat {
         match edit.filter(|edit| !edit.reasoning) {
             Some(edit) => rows.field(edit, edit.indent(), width, focused),
             None => {
-                let said = Said {
-                    which: (id, false),
-                    text: &content,
-                    streaming,
-                    base: Style::new(),
-                };
+                let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
                 self.body(rows, said, width, flags);
             }
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
             let (active, count) = match swiping {
-                Some(live) if live.turn.is_none() => {
-                    (turn.message_count + 1, turn.message_count + 1)
-                }
+                Some(live) if live.turn.is_none() => (turn.message_count + 1, turn.message_count + 1),
                 _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),
             };
             rows.push(Line::styled(format!("  ‹ {active}/{count} ›"), fg(P.muted)));
@@ -1107,10 +995,7 @@ impl Timing {
             .map(|received| received.0.duration_since(self.queued.0).as_secs_f64())
             .filter(|&seconds| seconds >= 0.0);
         let mut lines = vec![
-            format!(
-                "Generation queued: {}",
-                format::timestamp(Some(self.queued))
-            ),
+            format!("Generation queued: {}", format::timestamp(Some(self.queued))),
             format!("Reply received: {}", format::timestamp(self.received)),
             format!("Time to first token: {}", format::seconds(first_token)),
             format!("Generation time: {}", format::seconds(positive(content))),

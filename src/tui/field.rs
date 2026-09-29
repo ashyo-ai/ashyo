@@ -48,13 +48,7 @@ pub struct Field {
 
 impl Field {
     pub fn new(target: Target, control: Control, value: Value) -> Field {
-        Field {
-            target,
-            control,
-            value,
-            integer: false,
-            options: Vec::new(),
-        }
+        Field { target, control, value, integer: false, options: Vec::new() }
     }
 
     pub fn options(self, options: Vec<(Value, String)>) -> Field {
@@ -105,12 +99,9 @@ impl Field {
                 };
                 number.ok_or_else(|| format!("{text:?} is not a number."))
             }
-            control if lines(control) => Ok(Value::from(
-                text.lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty())
-                    .collect::<Vec<_>>(),
-            )),
+            control if lines(control) => {
+                Ok(Value::from(text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>()))
+            }
             Control::Json | Control::Orderable | Control::ContextRows => {
                 serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}."))
             }
@@ -121,13 +112,7 @@ impl Field {
 
 /// Whether a value of `control` is a list of text edited one entry per line.
 fn lines(control: Control) -> bool {
-    matches!(
-        control,
-        Control::TextList
-            | Control::BannedTokens
-            | Control::MultiSelect
-            | Control::ModelProviderPicker
-    )
+    matches!(control, Control::TextList | Control::BannedTokens | Control::MultiSelect | Control::ModelProviderPicker)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -147,37 +132,20 @@ pub struct Row {
 
 impl Row {
     pub fn heading(label: impl Into<String>) -> Row {
-        Row {
-            label: label.into(),
-            value: None,
-            note: None,
-            overridden: false,
-            kind: None,
-            field: None,
-            color: None,
-        }
+        Row { label: label.into(), value: None, note: None, overridden: false, kind: None, field: None, color: None }
     }
 
     /// A row showing `value`, not edited.
     pub fn info(label: impl Into<String>, value: impl Into<String>) -> Row {
-        Row {
-            value: Some(value.into()),
-            ..Row::heading(label)
-        }
+        Row { value: Some(value.into()), ..Row::heading(label) }
     }
 
     pub fn field(label: impl Into<String>, value: impl Into<String>, field: Field) -> Row {
-        Row {
-            field: Some(field),
-            ..Row::info(label, value)
-        }
+        Row { field: Some(field), ..Row::info(label, value) }
     }
 
     pub fn note(self, note: impl Into<String>) -> Row {
-        Row {
-            note: Some(note.into()),
-            ..self
-        }
+        Row { note: Some(note.into()), ..self }
     }
 
     pub fn note_if(self, note: Option<String>) -> Row {
@@ -188,10 +156,7 @@ impl Row {
     }
 
     pub fn kind(self, kind: Kind) -> Row {
-        Row {
-            kind: Some(kind),
-            ..self
-        }
+        Row { kind: Some(kind), ..self }
     }
 
     pub fn overridden(self, overridden: bool) -> Row {
@@ -199,10 +164,7 @@ impl Row {
     }
 
     pub fn color(self, color: Color) -> Row {
-        Row {
-            color: Some(color),
-            ..self
-        }
+        Row { color: Some(color), ..self }
     }
 
     pub fn is_heading(&self) -> bool {
@@ -219,11 +181,9 @@ pub fn show(value: &Value) -> String {
         Value::Bool(true) => "Enabled".to_owned(),
         Value::Bool(false) => "Disabled".to_owned(),
         Value::Array(items) if items.is_empty() => "None".to_owned(),
-        Value::Array(items) if items.iter().all(Value::is_string) => items
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join("\n"),
+        Value::Array(items) if items.iter().all(Value::is_string) => {
+            items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
+        }
         other => other.to_string(),
     }
 }
@@ -264,10 +224,7 @@ pub fn notes<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
 
 /// Options named by `labels`, each its own value.
 pub fn named_options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<(Value, String)> {
-    labels
-        .into_iter()
-        .map(|label| (Value::from(label), label.to_owned()))
-        .collect()
+    labels.into_iter().map(|label| (Value::from(label), label.to_owned())).collect()
 }
 
 pub trait Choice {
@@ -286,9 +243,7 @@ impl Choice for LabeledOption {
     }
 }
 
-pub fn choices<'a, C: Choice + 'a>(
-    options: impl IntoIterator<Item = &'a C>,
-) -> Vec<(Value, String)> {
+pub fn choices<'a, C: Choice + 'a>(options: impl IntoIterator<Item = &'a C>) -> Vec<(Value, String)> {
     options.into_iter().map(Choice::choice).collect()
 }
 
@@ -298,10 +253,7 @@ pub fn sampler_options<V>(field: &SamplerField<V>) -> Vec<(Value, String)> {
         return Vec::new();
     }
     let unset = field.nullable.then(|| (Value::Null, "Unset".to_owned()));
-    unset
-        .into_iter()
-        .chain(named_options(field.options.iter().copied()))
-        .collect()
+    unset.into_iter().chain(named_options(field.options.iter().copied())).collect()
 }
 
 /// The row after `cursor` in `direction` that is not a heading, if any.

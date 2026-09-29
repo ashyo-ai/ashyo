@@ -31,11 +31,7 @@ pub fn sweep_chat_context_records(store: &Store, chat: &Chat) -> Result<usize> {
 }
 
 /// Returns whether its shape is understood: its items are ranges of two sequence numbers.
-fn mark_context_record_references(
-    record: &Value,
-    hashes: &mut HashSet<String>,
-    seqs: &mut HashSet<u64>,
-) -> bool {
+fn mark_context_record_references(record: &Value, hashes: &mut HashSet<String>, seqs: &mut HashSet<u64>) -> bool {
     if let Some(hash) = record.get("inputs_hash").and_then(Value::as_str) {
         hashes.insert(hash.to_owned());
     }
@@ -56,11 +52,7 @@ fn mark_context_record_references(
 }
 
 /// Deletes versionless (crash-torn) records; returns whether all are version 0 and understood.
-fn mark_context_store_references(
-    store: &Store,
-    hashes: &mut HashSet<String>,
-    seqs: &mut HashSet<u64>,
-) -> Result<bool> {
+fn mark_context_store_references(store: &Store, hashes: &mut HashSet<String>, seqs: &mut HashSet<u64>) -> Result<bool> {
     let mut understood = true;
     for message_id in store.list_record_ids()? {
         let record = store.read_record(&message_id)?;
@@ -85,23 +77,17 @@ fn mark_context_item_log_references(
     hashes: &mut HashSet<String>,
     seqs: &HashSet<u64>,
 ) -> Result<(usize, usize)> {
-    let live_content: HashSet<String> = chat_messages(chat)
-        .map(|message| hash_context_content(message.content()))
-        .collect();
+    let live_content: HashSet<String> =
+        chat_messages(chat).map(|message| hash_context_content(message.content())).collect();
     let entries = store.read_item_log()?;
     let mut retained = 0;
     for entry in &entries {
-        if !entry
-            .get("seq")
-            .and_then(Value::as_u64)
-            .is_some_and(|seq| seqs.contains(&seq))
-        {
+        if !entry.get("seq").and_then(Value::as_u64).is_some_and(|seq| seqs.contains(&seq)) {
             continue;
         }
         retained += 1;
         if let Some(hash) = entry.get("content_hash").and_then(Value::as_str)
-            && (entry.get("kind").and_then(Value::as_str) != Some("chat_message")
-                || live_content.contains(hash))
+            && (entry.get("kind").and_then(Value::as_str) != Some("chat_message") || live_content.contains(hash))
         {
             hashes.insert(hash.to_owned());
         }
@@ -121,10 +107,7 @@ pub fn sweep_chat_context_store(store: &Store, chat: &mut Chat, grace: Duration)
         let (numerator, denominator) = CONTEXT_LOG_COMPACTION_RATIO;
         if total > 0 && (total - retained) * denominator >= total * numerator {
             let kept = store.compact_item_log(|entry| {
-                entry
-                    .get("seq")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|seq| seqs.contains(&seq))
+                entry.get("seq").and_then(Value::as_u64).is_some_and(|seq| seqs.contains(&seq))
             })?;
             entries = total.saturating_sub(kept);
             chat.context_item_index = None;

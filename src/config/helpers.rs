@@ -23,9 +23,7 @@ impl Provider {
     }
 
     pub fn endpoint(&self, intent: EndpointIntent) -> Option<&ProviderEndpoint> {
-        self.endpoints
-            .iter()
-            .find(|endpoint| endpoint.intent == intent)
+        self.endpoints.iter().find(|endpoint| endpoint.intent == intent)
     }
 
     /// The protocols the provider has an endpoint for, in endpoint order.
@@ -43,9 +41,7 @@ impl Provider {
     /// `requested` if the provider speaks it, else the first protocol it speaks.
     pub fn protocol(&self, requested: Option<Protocol>) -> Option<Protocol> {
         let protocols = self.protocols();
-        requested
-            .filter(|protocol| protocols.contains(protocol))
-            .or_else(|| protocols.first().copied())
+        requested.filter(|protocol| protocols.contains(protocol)).or_else(|| protocols.first().copied())
     }
 
     /// A null port is left out: the provider's scheme, then the endpoint's path; an endpoint with
@@ -78,10 +74,7 @@ impl Provider {
 
 impl Config {
     pub fn provider(&self, key: ProviderKey) -> &Provider {
-        self.providers
-            .iter()
-            .find(|provider| provider.key == key)
-            .expect("every provider key is shipped")
+        self.providers.iter().find(|provider| provider.key == key).expect("every provider key is shipped")
     }
 
     /// An unknown key or invalid value is refused with its path, e.g. `config.ui.color_scheme`.
@@ -108,14 +101,9 @@ impl Config {
         }
     }
 
-    fn account_holders(
-        &mut self,
-        provider: ProviderKey,
-        name: &str,
-    ) -> impl Iterator<Item = &mut ConnectionPreset> {
-        (self.connection_presets.iter_mut()).filter(move |preset| {
-            preset.provider == provider && preset.account.as_deref() == Some(name)
-        })
+    fn account_holders(&mut self, provider: ProviderKey, name: &str) -> impl Iterator<Item = &mut ConnectionPreset> {
+        (self.connection_presets.iter_mut())
+            .filter(move |preset| preset.provider == provider && preset.account.as_deref() == Some(name))
     }
 
     /// The sampler keys of `protocol`, in schema order.

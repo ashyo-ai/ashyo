@@ -125,13 +125,11 @@ impl Tree {
     }
 
     fn content(&self, node: usize) -> &str {
-        node.checked_sub(1)
-            .map_or("", |i| self.tree.turns[i].content.as_str())
+        node.checked_sub(1).map_or("", |i| self.tree.turns[i].content.as_str())
     }
 
     fn label_of(&self, node: usize) -> Option<&str> {
-        node.checked_sub(1)
-            .and_then(|i| self.tree.turns[i].label.as_deref())
+        node.checked_sub(1).and_then(|i| self.tree.turns[i].label.as_deref())
     }
 
     fn role(&self, node: usize) -> Option<Role> {
@@ -160,9 +158,8 @@ impl Tree {
 
     /// A turn naming no turn hangs from the root.
     fn parents(&self) -> Vec<Option<usize>> {
-        let index: HashMap<&str, usize> = (self.tree.turns.iter().enumerate())
-            .map(|(i, turn)| (turn.id.as_str(), i + 1))
-            .collect();
+        let index: HashMap<&str, usize> =
+            (self.tree.turns.iter().enumerate()).map(|(i, turn)| (turn.id.as_str(), i + 1)).collect();
         let turns = self.tree.turns.iter().map(|turn| {
             let parent = turn.parent.as_deref().and_then(|id| index.get(id).copied());
             Some(parent.unwrap_or(ROOT))
@@ -205,15 +202,8 @@ impl Tree {
             let below = mine.iter().any(|&child| hit[child]);
             hit[node] = (self.shows(node) && (!searching || says[node])) || below;
             shown[node] = hit[node] && (self.shows(node) || (below && self.view == View::Labels));
-            kids[node] = (mine.iter())
-                .flat_map(|&child| {
-                    if shown[child] {
-                        vec![child]
-                    } else {
-                        kids[child].clone()
-                    }
-                })
-                .collect();
+            kids[node] =
+                (mine.iter()).flat_map(|&child| if shown[child] { vec![child] } else { kids[child].clone() }).collect();
         }
         let mut on_path = vec![false; count];
         let mut step = Some(self.leaf());
@@ -236,29 +226,17 @@ impl Tree {
         let open = |node: usize| {
             self.opened.contains(&self.key(node))
                 || (bodies[node].iter()).any(|&member| {
-                    (searching && says[member])
-                        || (self.view == View::Labels && self.label_of(member).is_some())
+                    (searching && says[member]) || (self.view == View::Labels && self.label_of(member).is_some())
                 })
         };
         let mut rows = Vec::new();
         let mut work: Vec<(usize, usize, bool)> = if shown[ROOT] {
             vec![(ROOT, 0, true)]
         } else {
-            kids[ROOT]
-                .iter()
-                .rev()
-                .map(|&node| (node, 0, true))
-                .collect()
+            kids[ROOT].iter().rev().map(|&node| (node, 0, true)).collect()
         };
         while let Some((node, depth, branch)) = work.pop() {
-            let mut row = TreeRow {
-                node,
-                depth,
-                branch,
-                fold: Fold::None,
-                turn: None,
-                target: node,
-            };
+            let mut row = TreeRow { node, depth, branch, fold: Fold::None, turn: None, target: node };
             let collapsed = self.collapsed.contains(&self.key(node));
             let body = &bodies[node];
             let last = body.last().copied().unwrap_or(node);
@@ -339,8 +317,7 @@ impl Tree {
             KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => Some(c),
             _ => None,
         };
-        let control =
-            |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
+        let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         let rows = self.rows();
         let chosen = rows.get(self.cursor).copied();
         if self.label.is_some() {
@@ -415,12 +392,7 @@ impl Tree {
     }
 
     /// Enter labels the chosen row's turn with the trimmed text, nothing when empty; Esc cancels.
-    fn label_key(
-        &mut self,
-        key: KeyEvent,
-        chosen: Option<TreeRow>,
-        typed: Option<char>,
-    ) -> Command {
+    fn label_key(&mut self, key: KeyEvent, chosen: Option<TreeRow>, typed: Option<char>) -> Command {
         match key.code {
             KeyCode::Esc => self.label = None,
             KeyCode::Enter => {
@@ -487,10 +459,7 @@ impl Tree {
             return vec![Span::styled(head, fg(color))];
         }
         head.push(':');
-        vec![
-            Span::styled(head, fg(color)),
-            Span::raw(format!(" {content}")),
-        ]
+        vec![Span::styled(head, fg(color)), Span::raw(format!(" {content}"))]
     }
 
     /// The last column is the bar's; rows are cut with `…`; with no row, why not.
@@ -518,14 +487,7 @@ impl Tree {
             })
             .collect();
         let band = Style::new().bg(P.selected_bg);
-        draw_list(
-            buffer,
-            window,
-            &lines,
-            self.offset,
-            Some(self.cursor),
-            Some(band),
-        );
+        draw_list(buffer, window, &lines, self.offset, Some(self.cursor), Some(band));
     }
 }
 

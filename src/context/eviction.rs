@@ -37,11 +37,7 @@ pub struct EvictionRun {
 }
 
 impl EvictionRun {
-    pub fn new(
-        items: &[&Candidate],
-        policy: EvictionPolicy,
-        strategy: EvictionStrategy,
-    ) -> EvictionRun {
+    pub fn new(items: &[&Candidate], policy: EvictionPolicy, strategy: EvictionStrategy) -> EvictionRun {
         let estimates: Vec<Estimate> = items.iter().map(|item| item.estimate).collect();
         EvictionRun {
             first_source_id: items.first().and_then(|item| item.source_id.clone()),

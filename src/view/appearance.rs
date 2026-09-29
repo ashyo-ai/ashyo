@@ -18,18 +18,8 @@ const fn option(value: &'static str, label: &'static str) -> LabeledOption {
     LabeledOption { value, label }
 }
 
-const fn boolean(
-    key: &'static str,
-    label: &'static str,
-    description: &'static str,
-) -> AppearanceField {
-    AppearanceField {
-        key,
-        label,
-        description,
-        control: Control::Boolean,
-        options: &[],
-    }
+const fn boolean(key: &'static str, label: &'static str, description: &'static str) -> AppearanceField {
+    AppearanceField { key, label, description, control: Control::Boolean, options: &[] }
 }
 
 const fn choice(
@@ -38,13 +28,7 @@ const fn choice(
     description: &'static str,
     options: &'static [LabeledOption],
 ) -> AppearanceField {
-    AppearanceField {
-        key,
-        label,
-        description,
-        control: Control::Enum,
-        options,
-    }
+    AppearanceField { key, label, description, control: Control::Enum, options }
 }
 
 const APPEARANCE_FIELDS: &[AppearanceField] = &[
@@ -63,40 +47,17 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
             option("mist", "Mist"),
         ],
     ),
-    boolean(
-        "show_message_timestamps",
-        "Show message timestamps",
-        "Show the timestamp in each message header.",
-    ),
-    boolean(
-        "show_message_indices",
-        "Show message indices",
-        "Show the numeric message index in each message header.",
-    ),
-    boolean(
-        "show_message_token_count",
-        "Show message token count",
-        "Show generated token counts when available.",
-    ),
-    boolean(
-        "show_message_duration",
-        "Show message duration",
-        "Show generation duration when available.",
-    ),
+    boolean("show_message_timestamps", "Show message timestamps", "Show the timestamp in each message header."),
+    boolean("show_message_indices", "Show message indices", "Show the numeric message index in each message header."),
+    boolean("show_message_token_count", "Show message token count", "Show generated token counts when available."),
+    boolean("show_message_duration", "Show message duration", "Show generation duration when available."),
     choice(
         "message_timing_display",
         "Message timing",
         "Draw the timing lines under each message header when available.",
-        &[
-            option("hidden", "Hidden"),
-            option("under_header", "Under header"),
-        ],
+        &[option("hidden", "Hidden"), option("under_header", "Under header")],
     ),
-    boolean(
-        "render_markdown",
-        "Render markdown",
-        "Enable markdown rendering for message and reasoning text.",
-    ),
+    boolean("render_markdown", "Render markdown", "Enable markdown rendering for message and reasoning text."),
     choice(
         "reasoning_display",
         "Reasoning display",
@@ -112,11 +73,7 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
         "Highlight dialogue",
         "Render dialogue in a distinct color from prose and action text.",
     ),
-    boolean(
-        "highlight_code_syntax",
-        "Code block syntax highlighting",
-        "Enable syntax highlighting for code blocks.",
-    ),
+    boolean("highlight_code_syntax", "Code block syntax highlighting", "Enable syntax highlighting for code blocks."),
 ];
 
 pub fn appearance_fields() -> &'static [AppearanceField] {

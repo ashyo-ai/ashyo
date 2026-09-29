@@ -8,18 +8,12 @@ use ashyo::runtime::{self};
 mod scratch;
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/cards")
-        .join(name);
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards").join(name);
     fs::read(path).unwrap()
 }
 
 fn character<'a>(config: &'a Config, name: &str) -> &'a Character {
-    config
-        .characters
-        .iter()
-        .find(|character| character.name == name)
-        .unwrap()
+    config.characters.iter().find(|character| character.name == name).unwrap()
 }
 
 fn import(body: &[u8]) -> (Config, String) {
@@ -36,9 +30,8 @@ fn base64(bytes: &[u8]) -> String {
     const DIGITS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::new();
     for group in bytes.chunks(3) {
-        let bits = group.iter().enumerate().fold(0u32, |bits, (index, &byte)| {
-            bits | u32::from(byte) << (16 - 8 * index)
-        });
+        let bits =
+            group.iter().enumerate().fold(0u32, |bits, (index, &byte)| bits | u32::from(byte) << (16 - 8 * index));
         for index in 0..4 {
             if index <= group.len() {
                 text.push(char::from(DIGITS[(bits >> (18 - 6 * index) & 63) as usize]));
@@ -73,14 +66,8 @@ fn png_with_text(chunks: &[(&str, &[u8])]) -> Vec<u8> {
 
 /// Each keyword's card JSON base64-encoded.
 fn png_card(cards: &[(&str, &[u8])]) -> Vec<u8> {
-    let encoded: Vec<(&str, String)> = cards
-        .iter()
-        .map(|(keyword, json)| (*keyword, base64(json)))
-        .collect();
-    let chunks: Vec<(&str, &[u8])> = encoded
-        .iter()
-        .map(|(keyword, text)| (*keyword, text.as_bytes()))
-        .collect();
+    let encoded: Vec<(&str, String)> = cards.iter().map(|(keyword, json)| (*keyword, base64(json))).collect();
+    let chunks: Vec<(&str, &[u8])> = encoded.iter().map(|(keyword, text)| (*keyword, text.as_bytes())).collect();
     png_with_text(&chunks)
 }
 
@@ -93,23 +80,13 @@ fn a_v2_card_lands_the_canonical_fields() {
     let (config, name) = import(&fixture("v2.json"));
     assert_eq!(name, "Nyx");
     let nyx = character(&config, "Nyx");
-    assert_eq!(
-        nyx.description,
-        "A night-courier who knows every mountain pass. {{char}} rides at dusk."
-    );
+    assert_eq!(nyx.description, "A night-courier who knows every mountain pass. {{char}} rides at dusk.");
     assert_eq!(nyx.personality, "Wry and watchful.");
     assert_eq!(nyx.scenario, "A rain-soaked border town at dusk.");
-    assert_eq!(
-        nyx.example_messages,
-        strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."])
-    );
+    assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
     assert_eq!(
         nyx.greetings,
-        strings(&[
-            "You made it after all.",
-            "Back again?",
-            "{{char}} waits for {{user}} by the gate."
-        ])
+        strings(&["You made it after all.", "Back again?", "{{char}} waits for {{user}} by the gate."])
     );
 }
 
@@ -118,10 +95,7 @@ fn a_v1_card_has_its_fields_at_the_top_level() {
     let (config, _) = import(&fixture("v1.json"));
     let nyx = character(&config, "Nyx");
     assert_eq!(nyx.personality, "Wry and watchful.");
-    assert_eq!(
-        nyx.example_messages,
-        strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."])
-    );
+    assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
     assert_eq!(nyx.greetings, strings(&["You made it after all."]));
 }
 
@@ -133,17 +107,13 @@ fn a_v3_card_lands_its_fields_and_nothing_else() {
     assert_eq!(vesper.description, "An archivist of drowned libraries.");
     assert_eq!(vesper.personality, "Precise, curious.");
     assert_eq!(vesper.scenario, "A flooded reading room.");
-    assert_eq!(
-        vesper.example_messages,
-        strings(&["User: Hello.\nVesper: Mind the water."])
-    );
+    assert_eq!(vesper.example_messages, strings(&["User: Hello.\nVesper: Mind the water."]));
     assert!(vesper.greetings.is_empty());
 }
 
 #[test]
 fn line_endings_are_normalized() {
-    let body =
-        br#"{"name":"Crin","description":"One.\r\nTwo.\rThree.","first_mes":"Hi.\r\nThere."}"#;
+    let body = br#"{"name":"Crin","description":"One.\r\nTwo.\rThree.","first_mes":"Hi.\r\nThere."}"#;
     let (config, _) = import(body);
     let crin = character(&config, "Crin");
     assert_eq!(crin.description, "One.\nTwo.\nThree.");
@@ -167,10 +137,7 @@ fn non_string_fields_are_empty() {
 fn example_messages_split_into_trimmed_blocks_at_each_marker_in_any_case() {
     let body = br#"{"name":"Ada","mes_example":"  Lead.\n<START>\nOne.\n<start> \n <START>Two.\n<StArT>"}"#;
     let (config, _) = import(body);
-    assert_eq!(
-        character(&config, "Ada").example_messages,
-        strings(&["Lead.", "One.", "Two."])
-    );
+    assert_eq!(character(&config, "Ada").example_messages, strings(&["Lead.", "One.", "Two."]));
 }
 
 #[test]
@@ -189,10 +156,7 @@ fn a_png_chara_chunk_lands_the_fields() {
 
 #[test]
 fn a_png_prefers_the_ccv3_chunk() {
-    let png = png_card(&[
-        ("chara", &fixture("v2.json")),
-        ("ccv3", &fixture("v3.json")),
-    ]);
+    let png = png_card(&[("chara", &fixture("v2.json")), ("ccv3", &fixture("v3.json"))]);
     let (config, name) = import(&png);
     assert_eq!(name, "Vesper");
     assert!(!config.item_exists(Kind::Character, "Nyx"));
@@ -212,10 +176,7 @@ fn a_png_without_a_card_chunk_is_an_error() {
     let error = import_error(&png_with_text(&[("Comment", b"eyJ9")]));
     assert!(matches!(error, Error::PngWithoutCard));
     assert_eq!(error.to_string(), "The PNG has no embedded character card.");
-    assert!(matches!(
-        import_error(&png_card(&[])),
-        Error::PngWithoutCard
-    ));
+    assert!(matches!(import_error(&png_card(&[])), Error::PngWithoutCard));
 }
 
 #[test]
@@ -223,10 +184,7 @@ fn undecodable_png_card_data_is_an_error() {
     for text in [&b"e30"[..], b"e3=0", b"e30===", b"=e30", b"e3!0", b"/w=="] {
         let error = import_error(&png_with_text(&[("chara", text)]));
         assert!(matches!(error, Error::PngCardUndecodable), "{text:?}");
-        assert_eq!(
-            error.to_string(),
-            "The PNG character card data could not be decoded."
-        );
+        assert_eq!(error.to_string(), "The PNG character card data could not be decoded.");
     }
 }
 
@@ -234,10 +192,7 @@ fn undecodable_png_card_data_is_an_error() {
 fn a_body_neither_png_nor_text_is_an_error() {
     let error = import_error(&[0xff, 0xfe, b'{', b'}']);
     assert!(matches!(error, Error::NotCardData));
-    assert_eq!(
-        error.to_string(),
-        "Not a character card: expected JSON or a PNG card."
-    );
+    assert_eq!(error.to_string(), "Not a character card: expected JSON or a PNG card.");
 }
 
 #[test]
@@ -245,10 +200,7 @@ fn a_card_that_is_not_a_json_object_is_an_error() {
     for body in [&b"[1,2,3]"[..], b"{\"name\":", b"", b"\"Nyx\""] {
         let error = import_error(body);
         assert!(matches!(error, Error::CardNotObject), "{body:?}");
-        assert_eq!(
-            error.to_string(),
-            "Not a character card: expected a JSON object."
-        );
+        assert_eq!(error.to_string(), "Not a character card: expected a JSON object.");
     }
     let empty = png_with_text(&[("chara", b"")]);
     assert!(matches!(import_error(&empty), Error::CardNotObject));
@@ -271,9 +223,7 @@ fn a_nameless_card_is_an_error() {
 #[test]
 fn a_card_whose_name_is_taken_is_an_error() {
     let (mut config, _) = import(&fixture("v2.json"));
-    let error = config
-        .import_character_card(&fixture("v2.json"))
-        .unwrap_err();
+    let error = config.import_character_card(&fixture("v2.json")).unwrap_err();
     assert!(matches!(error, Error::NameTaken { .. }));
     assert_eq!(error.to_string(), "Name already exists.");
 }
@@ -281,9 +231,7 @@ fn a_card_whose_name_is_taken_is_an_error() {
 #[test]
 fn the_runtime_saves_an_imported_character_in_the_config() {
     let (paths, runtime) = scratch::prepared("import");
-    let name = runtime
-        .import_character_card(&png_card(&[("chara", &fixture("v2.json"))]))
-        .unwrap();
+    let name = runtime.import_character_card(&png_card(&[("chara", &fixture("v2.json"))])).unwrap();
     assert_eq!(name, "Nyx");
     let (expected, _) = import(&fixture("v2.json"));
     assert_eq!(runtime.config(), expected);
@@ -293,13 +241,8 @@ fn the_runtime_saves_an_imported_character_in_the_config() {
 #[test]
 fn a_failed_runtime_import_changes_nothing() {
     let (paths, runtime) = scratch::prepared("failed");
-    let error = runtime
-        .import_character_card(br#"{"description":"x"}"#)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        runtime::Error::Config(Error::CardWithoutName)
-    ));
+    let error = runtime.import_character_card(br#"{"description":"x"}"#).unwrap_err();
+    assert!(matches!(error, runtime::Error::Config(Error::CardWithoutName)));
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
 }
@@ -309,19 +252,10 @@ fn a_library_save_round_trips_the_greetings() {
     let (paths, runtime) = scratch::prepared("save-greetings");
     let name = runtime.import_character_card(&fixture("v2.json")).unwrap();
     let values = serde_json::json!({"greetings": ["Well met."]});
-    let saved = runtime
-        .save_library_object(
-            Kind::Character,
-            Some(&name),
-            "Nyx 2",
-            values.as_object().unwrap(),
-        )
-        .unwrap();
+    let saved =
+        runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();
     assert_eq!(saved, "Nyx 2");
-    assert_eq!(
-        character(&runtime.config(), "Nyx 2").greetings,
-        ["Well met."]
-    );
+    assert_eq!(character(&runtime.config(), "Nyx 2").greetings, ["Well met."]);
     let reloaded = Config::load(&paths.config_file).unwrap();
     assert_eq!(character(&reloaded, "Nyx 2").greetings, ["Well met."]);
 }

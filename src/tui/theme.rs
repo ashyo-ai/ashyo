@@ -45,11 +45,7 @@ const fn mix(color: u32, percent: u32, base: u32) -> Color {
         let (a, b) = ((color >> shift) & 0xff, (base >> shift) & 0xff);
         ((a * percent + b * (100 - percent) + 50) / 100) as u8
     }
-    Color::Rgb(
-        channel(color, percent, base, 16),
-        channel(color, percent, base, 8),
-        channel(color, percent, base, 0),
-    )
+    Color::Rgb(channel(color, percent, base, 16), channel(color, percent, base, 8), channel(color, percent, base, 0))
 }
 
 impl Source {

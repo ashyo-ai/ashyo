@@ -7,10 +7,9 @@ use crate::config::Protocol;
 use crate::prompt::{Candidate, CandidateKind};
 
 use super::{
-    Category, Collector, Estimate, Estimator, Eviction, EvictionStrategy, Method, Origin, Overhead,
-    OverviewKey, PromptEstimate, Provenance, RejectionKind, RequestType, Snapshot, Store, Tier,
-    TreeNode, TreeNodeKind, Trigger, build_prompt_budget, build_prompt_overview, build_prompt_tree,
-    decode_context_record,
+    Category, Collector, Estimate, Estimator, Eviction, EvictionStrategy, Method, Origin, Overhead, OverviewKey,
+    PromptEstimate, Provenance, RejectionKind, RequestType, Snapshot, Store, Tier, TreeNode, TreeNodeKind, Trigger,
+    build_prompt_budget, build_prompt_overview, build_prompt_tree, decode_context_record,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,9 +39,7 @@ impl Status {
     fn description(self) -> &'static str {
         match self {
             Status::Recorded => "Frozen when this message was generated and read back from disk.",
-            Status::InMemory => {
-                "Held in memory. No record was written, so it is lost when the app restarts."
-            }
+            Status::InMemory => "Held in memory. No record was written, so it is lost when the app restarts.",
             Status::Unavailable => "No itemization was recorded for this message.",
         }
     }
@@ -80,9 +77,7 @@ fn tier_label(tier: Tier) -> &'static str {
 fn tier_description(tier: Tier) -> &'static str {
     match tier {
         Tier::Measured => "The backend reported this count for the exact bytes sent.",
-        Tier::Counted => {
-            "Ashyo tokenized this content; the provider's chat template is approximated."
-        }
+        Tier::Counted => "Ashyo tokenized this content; the provider's chat template is approximated.",
         Tier::Estimated => "Approximated from content statistics; the true count varies by model.",
     }
 }
@@ -142,10 +137,7 @@ fn encode_provenance(provenance: &Provenance) -> Value {
     let mut trigger = Map::new();
     if let Value::Object(fields) = json!(provenance.trigger) {
         trigger.insert("kind".to_owned(), fields["kind"].clone());
-        trigger.insert(
-            "kind_label".to_owned(),
-            json!(trigger_label(&provenance.trigger)),
-        );
+        trigger.insert("kind_label".to_owned(), json!(trigger_label(&provenance.trigger)));
         trigger.extend(fields.into_iter().filter(|(key, _)| key != "kind"));
     }
     json!({
@@ -187,10 +179,9 @@ fn strategy_label(strategy: EvictionStrategy) -> &'static str {
 /// Text-completions gives the prompt; chat-completions the messages as an indented JSON array.
 fn build_prompt_artifact(snapshot: &Snapshot) -> (String, &'static str) {
     match snapshot.inputs.protocol {
-        Protocol::TextCompletions => (
-            crate::provider::render_text_completions_prompt(snapshot),
-            "text_completions_prompt",
-        ),
+        Protocol::TextCompletions => {
+            (crate::provider::render_text_completions_prompt(snapshot), "text_completions_prompt")
+        }
         Protocol::ChatCompletions => {
             let messages: Vec<Value> = snapshot
                 .inputs
@@ -198,8 +189,7 @@ fn build_prompt_artifact(snapshot: &Snapshot) -> (String, &'static str) {
                 .into_iter()
                 .map(|message| json!({"role": message.role, "content": message.content}))
                 .collect();
-            let artifact =
-                serde_json::to_string_pretty(&messages).expect("messages encode as JSON");
+            let artifact = serde_json::to_string_pretty(&messages).expect("messages encode as JSON");
             (artifact, "chat_completions_messages")
         }
     }
@@ -222,10 +212,7 @@ fn encode_tree_node(node: &TreeNode) -> Value {
         ("method_label".to_owned(), json!(method_label(node.method))),
         ("tier".to_owned(), json!(node.tier)),
         ("tier_label".to_owned(), json!(tier_label(node.tier))),
-        (
-            "tier_description".to_owned(),
-            json!(tier_description(node.tier)),
-        ),
+        ("tier_description".to_owned(), json!(tier_description(node.tier))),
         ("confidence".to_owned(), json!(node.confidence)),
     ]);
     match &node.kind {
@@ -440,12 +427,7 @@ fn encode_itemization(
         let inputs = &snapshot.inputs;
         let estimate = estimator.build_prompt_estimate(snapshot);
         let (artifact, kind) = build_prompt_artifact(snapshot);
-        let items: Vec<Value> = snapshot
-            .plan
-            .selected_items()
-            .iter()
-            .map(|item| encode_item(item, chat))
-            .collect();
+        let items: Vec<Value> = snapshot.plan.selected_items().iter().map(|item| encode_item(item, chat)).collect();
         let samplers: Map<String, Value> = inputs.samplers.iter().cloned().collect();
         let routing: Map<String, Value> = inputs.routing.iter().cloned().collect();
         let prompt = json!({
@@ -496,39 +478,15 @@ pub fn read_message_itemization(
         && let Some(snapshot) = decode_context_record(store, chat, &record)?
     {
         let turn_id = record.get("turn_id").and_then(Value::as_str);
-        return Ok(encode_itemization(
-            Status::Recorded,
-            message_id,
-            turn_id,
-            Some(&snapshot),
-            chat,
-            estimator,
-        ));
+        return Ok(encode_itemization(Status::Recorded, message_id, turn_id, Some(&snapshot), chat, estimator));
     }
     let held = match chat.find_message(message_id) {
         Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id),
         _ => None,
     };
     if let Some(snapshot) = held {
-        let turn_id = chat
-            .message_turn(message_id)
-            .ok()
-            .map(|turn| turn.id.as_str());
-        return Ok(encode_itemization(
-            Status::InMemory,
-            message_id,
-            turn_id,
-            Some(snapshot),
-            chat,
-            estimator,
-        ));
+        let turn_id = chat.message_turn(message_id).ok().map(|turn| turn.id.as_str());
+        return Ok(encode_itemization(Status::InMemory, message_id, turn_id, Some(snapshot), chat, estimator));
     }
-    Ok(encode_itemization(
-        Status::Unavailable,
-        message_id,
-        None,
-        None,
-        chat,
-        estimator,
-    ))
+    Ok(encode_itemization(Status::Unavailable, message_id, None, None, chat, estimator))
 }

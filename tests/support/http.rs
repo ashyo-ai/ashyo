@@ -13,9 +13,7 @@ pub fn closed_port() -> u16 {
     let mut address = libc::sockaddr_in {
         sin_family: libc::AF_INET as libc::sa_family_t,
         sin_port: 0,
-        sin_addr: libc::in_addr {
-            s_addr: u32::from(Ipv4Addr::LOCALHOST).to_be(),
-        },
+        sin_addr: libc::in_addr { s_addr: u32::from(Ipv4Addr::LOCALHOST).to_be() },
         sin_zero: [0; 8],
     };
     let mut length = mem::size_of::<libc::sockaddr_in>() as libc::socklen_t;
@@ -24,10 +22,7 @@ pub fn closed_port() -> u16 {
         let socket = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0);
         assert!(socket >= 0);
         assert_eq!(libc::bind(socket, (&raw const address).cast(), length), 0);
-        assert_eq!(
-            libc::getsockname(socket, (&raw mut address).cast(), &mut length),
-            0
-        );
+        assert_eq!(libc::getsockname(socket, (&raw mut address).cast(), &mut length), 0);
     }
     u16::from_be(address.sin_port)
 }
@@ -57,8 +52,7 @@ pub fn read_request(stream: &TcpStream) -> Option<Request> {
         .lines()
         .find_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then(|| value.trim().parse::<usize>().ok())?
+            name.eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().ok())?
         })
         .unwrap_or(0);
     let mut body = vec![0; length];
@@ -89,16 +83,12 @@ pub fn events(chunks: Vec<String>) -> Answer {
 fn answer(stream: &mut TcpStream, answer: Answer) {
     match answer {
         Answer::Body(status, body) => {
-            let head = format!(
-                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
+            let head = format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
             let _ = stream.write_all(head.as_bytes());
             let _ = stream.write_all(body.as_bytes());
         }
         Answer::Events(chunks, hold) => {
-            let head =
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
             let _ = stream.write_all(head.as_bytes());
             for (delay, chunk) in chunks {
                 thread::sleep(delay);
@@ -168,8 +158,7 @@ impl Request {
         self.head.lines().find_map(|line| {
             let (name, value) = line.split_once(':')?;
             let value = value.trim();
-            name.eq_ignore_ascii_case("authorization")
-                .then(|| value.strip_prefix("Bearer ").map(str::to_owned))?
+            name.eq_ignore_ascii_case("authorization").then(|| value.strip_prefix("Bearer ").map(str::to_owned))?
         })
     }
 }

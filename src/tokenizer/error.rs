@@ -17,16 +17,10 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::Rejected { vocabulary, reason } => {
-                write!(
-                    f,
-                    "Tokenizer vocabulary {vocabulary:?} is unusable: {reason}"
-                )
+                write!(f, "Tokenizer vocabulary {vocabulary:?} is unusable: {reason}")
             }
             Error::Encode { vocabulary, reason } => {
-                write!(
-                    f,
-                    "Tokenizer vocabulary {vocabulary:?} failed to encode: {reason}"
-                )
+                write!(f, "Tokenizer vocabulary {vocabulary:?} failed to encode: {reason}")
             }
         }
     }

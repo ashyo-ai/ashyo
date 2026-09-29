@@ -19,11 +19,7 @@ pub const WHEEL_STEP: isize = 3;
 /// Whether the bar's cell on `row` is the thumb's rather than the track's.
 fn thumb(row: usize, offset: usize, visible: usize, total: usize) -> bool {
     let length = (visible * visible / total).max(1);
-    let start = if total > visible {
-        offset * (visible - length) / (total - visible)
-    } else {
-        0
-    };
+    let start = if total > visible { offset * (visible - length) / (total - visible) } else { 0 };
     (start..start + length).contains(&row)
 }
 
@@ -35,14 +31,9 @@ pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
     }
     let x = area.right() - 1;
     for row in 0..visible {
-        let (symbol, style) = if thumb(row, offset, visible, total) {
-            ("█", fg(P.accent))
-        } else {
-            ("│", fg(P.border))
-        };
-        buffer[(x, area.y + row as u16)]
-            .set_symbol(symbol)
-            .set_style(style);
+        let (symbol, style) =
+            if thumb(row, offset, visible, total) { ("█", fg(P.accent)) } else { ("│", fg(P.border)) };
+        buffer[(x, area.y + row as u16)].set_symbol(symbol).set_style(style);
     }
 }
 
@@ -94,9 +85,7 @@ pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usi
 }
 
 pub fn moved(offset: usize, rows: isize, visible: usize, total: usize) -> usize {
-    offset
-        .saturating_add_signed(rows)
-        .min(total.saturating_sub(visible))
+    offset.saturating_add_signed(rows).min(total.saturating_sub(visible))
 }
 
 /// Keeps `offset` while `cursor` is in the window, else the nearest bringing it to an edge.
@@ -117,12 +106,7 @@ pub fn drag_row(cursor: usize, offset: usize, visible: usize, total: usize) -> u
 }
 
 /// Looks the way the move went first (`direction` < 0 is up).
-pub fn nearest_row(
-    index: usize,
-    direction: isize,
-    total: usize,
-    selectable: impl Fn(usize) -> bool,
-) -> usize {
+pub fn nearest_row(index: usize, direction: isize, total: usize, selectable: impl Fn(usize) -> bool) -> usize {
     if total == 0 {
         return 0;
     }
@@ -141,7 +125,5 @@ pub fn nearest_row(
         }
         None
     };
-    walk(index, step)
-        .or_else(|| walk(index, -step))
-        .unwrap_or(index)
+    walk(index, step).or_else(|| walk(index, -step)).unwrap_or(index)
 }

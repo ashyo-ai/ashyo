@@ -124,11 +124,7 @@ pub(super) fn grouped<F: Valued, V>(
         if kept.is_empty() {
             continue;
         }
-        groups.push(Group {
-            title,
-            compact_size,
-            keys: kept.iter().map(Valued::key).collect(),
-        });
+        groups.push(Group { title, compact_size, keys: kept.iter().map(Valued::key).collect() });
         for field in kept {
             let value = value(&field)?;
             valued.push(field.with_value(value));
@@ -146,11 +142,7 @@ pub(super) fn secret_present(value: &Value) -> bool {
 }
 
 /// Enum label, Yes/No, Saved key/No key, text-list count, `None` if empty, else JSON-ish text.
-pub(super) fn display(
-    value: &Value,
-    control: Option<Control>,
-    options: &[LabeledOption],
-) -> String {
+pub(super) fn display(value: &Value, control: Option<Control>, options: &[LabeledOption]) -> String {
     if control == Some(Control::Enum) && !options.is_empty() {
         return options
             .iter()
@@ -158,20 +150,10 @@ pub(super) fn display(
             .map_or_else(|| plain(value), |option| option.label.to_owned());
     }
     if value.is_boolean() || control == Some(Control::Boolean) {
-        return if *value == Value::Bool(false) {
-            "No"
-        } else {
-            "Yes"
-        }
-        .to_owned();
+        return if *value == Value::Bool(false) { "No" } else { "Yes" }.to_owned();
     }
     if control == Some(Control::Secret) {
-        return if secret_present(value) {
-            "Saved key"
-        } else {
-            "No key"
-        }
-        .to_owned();
+        return if secret_present(value) { "Saved key" } else { "No key" }.to_owned();
     }
     if control == Some(Control::TextList) {
         return match value.as_array().map_or(0, Vec::len) {
@@ -188,11 +170,7 @@ pub(super) fn display(
             json[1..json.len() - 1].to_owned()
         }
         Value::Array(items) if items.is_empty() => "None".to_owned(),
-        Value::Array(items) => items
-            .iter()
-            .map(|item| display(item, None, &[]))
-            .collect::<Vec<_>>()
-            .join(", "),
+        Value::Array(items) => items.iter().map(|item| display(item, None, &[])).collect::<Vec<_>>().join(", "),
         other => other.to_string(),
     }
 }

@@ -10,8 +10,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, CredentialState, Model, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
-    finalize_from_usage, fragments::canonical_fragment, non_empty, parse_answer, request_samplers,
-    value,
+    finalize_from_usage, fragments::canonical_fragment, non_empty, parse_answer, request_samplers, value,
 };
 use crate::auth::{self, Issuer, Method, Oauth, OauthClient, Tokens};
 use crate::chat::ModelMessage;
@@ -36,17 +35,10 @@ const ORIGINATOR: &str = "ashyo";
 
 /// The chat-completions samplers the Codex CLI's own request carries, under their dotted places
 /// in the Responses body.
-const SAMPLERS: &[(&str, &str)] = &[
-    ("reasoning_effort", "reasoning.effort"),
-    ("verbosity", "text.verbosity"),
-];
+const SAMPLERS: &[(&str, &str)] = &[("reasoning_effort", "reasoning.effort"), ("verbosity", "text.verbosity")];
 
 /// The phrases an overflow's 400 names: OpenAI's code, then the prose its upstreams use.
-const OVERFLOW_PHRASES: &[&str] = &[
-    "context_length_exceeded",
-    "maximum context length",
-    "context length exceeded",
-];
+const OVERFLOW_PHRASES: &[&str] = &["context_length_exceeded", "maximum context length", "context length exceeded"];
 
 /// The Codex CLI's login, pinned at `openai/codex@f60dfe80b5c97be25e7c69b3792c0bf4bfcd3c50`
 /// (`codex-rs/login/src/server.rs`, `device_code_auth.rs`).
@@ -74,11 +66,7 @@ pub const OAUTH_CLIENT: OauthClient = OauthClient {
 pub struct Codex;
 
 fn issuer_endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
-    ProviderEndpoint {
-        intent,
-        path: path.to_owned(),
-        host: Some(ISSUER.to_owned()),
-    }
+    ProviderEndpoint { intent, path: path.to_owned(), host: Some(ISSUER.to_owned()) }
 }
 
 /// The issuer's endpoints as `provider` places them.
@@ -168,14 +156,9 @@ fn encode_responses_request(snapshot: &Snapshot) -> String {
     body.insert("stream".to_owned(), Value::Bool(true));
     body.insert("store".to_owned(), Value::Bool(false));
     body.insert("reasoning".to_owned(), Value::Object(Map::new()));
-    for (name, value) in request_samplers(inputs)
-        .into_iter()
-        .filter(|(_, v)| !v.is_null())
-    {
+    for (name, value) in request_samplers(inputs).into_iter().filter(|(_, v)| !v.is_null()) {
         let (object, key) = name.split_once('.').unwrap_or((&name, ""));
-        let object = body
-            .entry(object)
-            .or_insert_with(|| Value::Object(Map::new()));
+        let object = body.entry(object).or_insert_with(|| Value::Object(Map::new()));
         if let Some(object) = object.as_object_mut() {
             object.insert(key.to_owned(), value);
         }
@@ -195,11 +178,9 @@ pub fn decode_model_list(body: &str) -> Vec<Model> {
         .filter(|row| value(row, "visibility").and_then(Value::as_str) != Some("hide"))
         .filter_map(|row| {
             let id = text(row, "slug").or_else(|| text(row, "id"))?;
-            let name =
-                text(row, "display_name").map_or_else(|| id.clone(), |n| n.replace('-', " "));
+            let name = text(row, "display_name").map_or_else(|| id.clone(), |n| n.replace('-', " "));
             Some(Model {
-                context_length: window(row, "context_window")
-                    .or_else(|| window(row, "max_context_window")),
+                context_length: window(row, "context_window").or_else(|| window(row, "max_context_window")),
                 id,
                 name,
             })
@@ -218,15 +199,8 @@ impl Adapter for Codex {
 
     /// Logged in when the account holds a login's tokens; read without asking the issuer.
     fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
-        let entry = learned(
-            runtime.credential(KEY, account),
-            "Reading the account's login",
-        );
-        CredentialState::Login {
-            logged_in: (entry.flatten().as_ref())
-                .and_then(Tokens::from_entry)
-                .is_some(),
-        }
+        let entry = learned(runtime.credential(KEY, account), "Reading the account's login");
+        CredentialState::Login { logged_in: (entry.flatten().as_ref()).and_then(Tokens::from_entry).is_some() }
     }
 
     fn shipped(&self) -> Provider {
@@ -266,10 +240,7 @@ impl Adapter for Codex {
 
     /// The login's, refreshed when due.
     fn headers(&self, connection: &Connection) -> Result<Vec<(String, String)>> {
-        Ok(request_headers(
-            &tokens(connection, false)?,
-            &connection.chat.id,
-        ))
+        Ok(request_headers(&tokens(connection, false)?, &connection.chat.id))
     }
 
     fn decode_event(&self, event: Option<&str>) -> transport::Result<Event> {
@@ -277,36 +248,21 @@ impl Adapter for Codex {
     }
 
     /// A 401 not yet resent refreshes the login and resends; a 400 naming the window replans.
-    fn recover(
-        &self,
-        connection: &Connection,
-        error: &transport::Error,
-        snapshot: &Snapshot,
-    ) -> Recovery {
+    fn recover(&self, connection: &Connection, error: &transport::Error, snapshot: &Snapshot) -> Recovery {
         match error {
-            transport::Error::RequestFailed { status: 401, .. } if !snapshot.resent => {
-                match tokens(connection, true) {
-                    Ok(_) => Recovery::Resend,
-                    Err(failure) => {
-                        warn!("Refreshing the login after a 401 failed: {failure}");
-                        Recovery::No
-                    }
+            transport::Error::RequestFailed { status: 401, .. } if !snapshot.resent => match tokens(connection, true) {
+                Ok(_) => Recovery::Resend,
+                Err(failure) => {
+                    warn!("Refreshing the login after a 401 failed: {failure}");
+                    Recovery::No
                 }
-            }
-            transport::Error::RequestFailed {
-                status: 400, body, ..
-            } if names_overflow(body) => Recovery::Replan,
+            },
+            transport::Error::RequestFailed { status: 400, body, .. } if names_overflow(body) => Recovery::Replan,
             _ => Recovery::No,
         }
     }
 
-    fn login(
-        &self,
-        runtime: &Runtime,
-        account: &str,
-        method: Method,
-        notify: &Notify,
-    ) -> Result<()> {
+    fn login(&self, runtime: &Runtime, account: &str, method: Method, notify: &Notify) -> Result<()> {
         let provider = runtime.config().provider(KEY).clone();
         let oauth = oauth(runtime, &provider, account);
         let notice = |text: String| notify.notice(text);
@@ -332,11 +288,7 @@ impl Adapter for Codex {
         canonical_fragment(&model.to_lowercase())
     }
 
-    fn estimate_overhead(
-        &self,
-        runtime: &Runtime,
-        snapshot: &Snapshot,
-    ) -> Option<Vec<(Overhead, Estimate)>> {
+    fn estimate_overhead(&self, runtime: &Runtime, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
         calibrated_overhead(runtime, snapshot, &[SERVED_PROVIDER.to_owned()])
     }
 
@@ -350,16 +302,10 @@ impl Adapter for Codex {
         let url = connection.url(EndpointIntent::ModelList).ok()??;
         let body = connection.http_get(&url, "Context window detection failed.");
         let body = learned(body, "Fetching the context size")?;
-        (decode_model_list(&body).into_iter())
-            .find(|entry| entry.id == model)?
-            .context_length
+        (decode_model_list(&body).into_iter()).find(|entry| entry.id == model)?.context_length
     }
 
-    fn count_prompt(
-        &self,
-        connection: &Connection,
-        snapshot: &Snapshot,
-    ) -> Option<(i64, CountMethod)> {
+    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, CountMethod)> {
         count_chat_prompt(connection, snapshot, &[SERVED_PROVIDER.to_owned()])
     }
 

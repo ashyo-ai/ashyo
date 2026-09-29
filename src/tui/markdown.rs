@@ -197,15 +197,11 @@ impl Markdown {
             reference_definitions: ReferenceDefinitionsMode::Invalidate,
             ..Options::default()
         };
-        let pulldown = PulldownOptions::ENABLE_TABLES
-            | PulldownOptions::ENABLE_STRIKETHROUGH
-            | PulldownOptions::ENABLE_TASKLISTS;
+        let pulldown =
+            PulldownOptions::ENABLE_TABLES | PulldownOptions::ENABLE_STRIKETHROUGH | PulldownOptions::ENABLE_TASKLISTS;
         Markdown {
             stream: MdStream::new(options),
-            adapter: PulldownAdapter::new(PulldownAdapterOptions {
-                pulldown,
-                prefer_display_for_pending: true,
-            }),
+            adapter: PulldownAdapter::new(PulldownAdapterOptions { pulldown, prefer_display_for_pending: true }),
             normal: Normal::default(),
             blocks: Vec::new(),
             pending: Vec::new(),
@@ -255,11 +251,7 @@ impl Rendering {
             base,
             text: String::new(),
             finished: false,
-            body: if flags.markdown {
-                Body::Markdown(Box::new(Markdown::new()))
-            } else {
-                Body::Plain(Vec::new())
-            },
+            body: if flags.markdown { Body::Markdown(Box::new(Markdown::new())) } else { Body::Plain(Vec::new()) },
         }
     }
 
@@ -486,11 +478,7 @@ impl Walk {
                     let trimmed = text.trim();
                     let quoted = (trimmed.starts_with('"') && trimmed.ends_with('"'))
                         || (trimmed.starts_with('“') && trimmed.ends_with('”'));
-                    let patch = if !self.dialogue && !quoted {
-                        look::action()
-                    } else {
-                        look::emphasis()
-                    };
+                    let patch = if !self.dialogue && !quoted { look::action() } else { look::emphasis() };
                     let style = style.patch(patch);
                     self.children(children, style, out);
                     self.flush(style, out);
@@ -588,12 +576,7 @@ fn plain(text: &str, flags: Flags, base: Style) -> Vec<Line> {
         }
         let rendered = inline_lines(&inlines, base, flags.dialogue);
         for ((spans, map), source) in rendered.into_iter().zip(sources) {
-            lines.push(Line {
-                spans,
-                source: Some(source),
-                map,
-                ..Line::default()
-            });
+            lines.push(Line { spans, source: Some(source), map, ..Line::default() });
         }
     }
     lines
@@ -603,11 +586,7 @@ fn plain(text: &str, flags: Flags, base: Style) -> Vec<Line> {
 fn paragraphs(text: &str) -> Vec<&str> {
     let bytes = text.as_bytes();
     let newline = |at: usize| -> Option<usize> {
-        let at = if bytes.get(at) == Some(&b'\r') {
-            at + 1
-        } else {
-            at
-        };
+        let at = if bytes.get(at) == Some(&b'\r') { at + 1 } else { at };
         (bytes.get(at) == Some(&b'\n')).then_some(at + 1)
     };
     let mut pieces = Vec::new();
@@ -692,11 +671,7 @@ struct Renderer<'a> {
 }
 
 /// Each line mapped back to the lines of `text` it came from; the block is its bytes `range`.
-fn render(
-    events: &[Event<'static>],
-    (text, range): (&str, Range<usize>),
-    (flags, base): (Flags, Style),
-) -> Vec<Line> {
+fn render(events: &[Event<'static>], (text, range): (&str, Range<usize>), (flags, base): (Flags, Style)) -> Vec<Line> {
     #[cfg(test)]
     RENDERED_BLOCKS.with(|count| count.set(count.get() + 1));
     let mut renderer = Renderer {
@@ -727,10 +702,7 @@ fn render(
 impl Renderer<'_> {
     /// Text changed by parsing (an escape, an entity) is not found and adds nothing.
     fn locate(&mut self, said: &str) -> Vec<At> {
-        let Some(at) = self.raw[self.cursor..]
-            .find(said)
-            .filter(|_| !said.is_empty())
-        else {
+        let Some(at) = self.raw[self.cursor..].find(said).filter(|_| !said.is_empty()) else {
             return nowhere(said.chars().count());
         };
         let found = self.cursor + at..self.cursor + at + said.len();
@@ -750,9 +722,7 @@ impl Renderer<'_> {
         };
         let raw = self.raw;
         let start = raw[..span.start].rfind('\n').map_or(0, |at| at + 1);
-        let end = raw[span.end..]
-            .find('\n')
-            .map_or(raw.len(), |at| span.end + at);
+        let end = raw[span.end..].find('\n').map_or(raw.len(), |at| span.end + at);
         let mut lines = Vec::new();
         let mut at = start;
         for line in raw[start..end].split('\n') {
@@ -760,21 +730,12 @@ impl Renderer<'_> {
             lines.push(Some(self.offset + at..self.offset + at + said.len()));
             at += line.len() + 1;
         }
-        if lines.len() == count {
-            lines
-        } else {
-            vec![Some(self.offset + start..self.offset + end); count]
-        }
+        if lines.len() == count { lines } else { vec![Some(self.offset + start..self.offset + end); count] }
     }
 
     fn style(&self) -> Style {
-        let quoted =
-            (self.containers.iter()).any(|container| matches!(container, Container::Quote));
-        if quoted {
-            self.base.patch(look::quote())
-        } else {
-            self.base
-        }
+        let quoted = (self.containers.iter()).any(|container| matches!(container, Container::Quote));
+        if quoted { self.base.patch(look::quote()) } else { self.base }
     }
 
     /// An item's marker on its first line, else its indent; and before the rows it wraps onto.
@@ -787,11 +748,7 @@ impl Renderer<'_> {
                     lead.push(Span::styled("│ ", look::mark()));
                     hang.push(Span::styled("│ ", look::mark()));
                 }
-                Container::Item {
-                    marker,
-                    width,
-                    started,
-                } => {
+                Container::Item { marker, width, started } => {
                     if first && !*started {
                         lead.extend(marker.iter().cloned());
                         *started = true;
@@ -816,19 +773,8 @@ impl Renderer<'_> {
         let (mut lead, mut hang) = self.leads(true);
         let width = format::spans_width(&before);
         lead.extend(before.iter().cloned());
-        hang.push(Span::styled(
-            " ".repeat(width),
-            before.last().map_or(Style::new(), |span| span.style),
-        ));
-        self.lines.push(Line {
-            lead,
-            hang,
-            spans,
-            fill,
-            rule: false,
-            source,
-            map,
-        });
+        hang.push(Span::styled(" ".repeat(width), before.last().map_or(Style::new(), |span| span.style)));
+        self.lines.push(Line { lead, hang, spans, fill, rule: false, source, map });
     }
 
     /// After a blank line if one ended before it.
@@ -836,11 +782,7 @@ impl Renderer<'_> {
         self.flush_inline();
         if std::mem::take(&mut self.gap) {
             let (_, hang) = self.leads(false);
-            self.lines.push(Line {
-                lead: hang.clone(),
-                hang,
-                ..Line::default()
-            });
+            self.lines.push(Line { lead: hang.clone(), hang, ..Line::default() });
         }
     }
 
@@ -884,10 +826,7 @@ impl Renderer<'_> {
             }
             None => {
                 let style = self.style();
-                (
-                    inline_lines(&inlines, style, self.flags.dialogue),
-                    Vec::new(),
-                )
+                (inline_lines(&inlines, style, self.flags.dialogue), Vec::new())
             }
         };
         let sources = self.source_lines(span, rendered.len());
@@ -937,12 +876,11 @@ impl Renderer<'_> {
                     let inlines = std::mem::take(&mut self.inlines);
                     let mut out = Lines::new();
                     flatten(&inlines, Style::new(), &mut out);
-                    let cell =
-                        (out.0.into_iter()).fold((Vec::new(), Vec::new()), |mut cell, line| {
-                            cell.0.extend(line.0);
-                            cell.1.extend(line.1);
-                            cell
-                        });
+                    let cell = (out.0.into_iter()).fold((Vec::new(), Vec::new()), |mut cell, line| {
+                        cell.0.extend(line.0);
+                        cell.1.extend(line.1);
+                        cell
+                    });
                     let table = self.table.as_mut().expect("a table is gathered");
                     table.row.push(cell);
                 }
@@ -957,12 +895,7 @@ impl Renderer<'_> {
             Event::Rule => {
                 self.begin_block();
                 let (lead, hang) = self.leads(true);
-                self.lines.push(Line {
-                    lead,
-                    hang,
-                    rule: true,
-                    ..Line::default()
-                });
+                self.lines.push(Line { lead, hang, rule: true, ..Line::default() });
                 self.end_block();
             }
             Event::TaskListMarker(checked) => {
@@ -1008,10 +941,7 @@ impl Renderer<'_> {
             }
             Event::Code(code) => {
                 let at = self.locate(code);
-                self.push(Inline::Fixed(
-                    look::code(),
-                    vec![Inline::Text(code.to_string(), at)],
-                ));
+                self.push(Inline::Fixed(look::code(), vec![Inline::Text(code.to_string(), at)]));
             }
             Event::SoftBreak | Event::HardBreak => self.push(Inline::Break),
             Event::Start(Tag::Emphasis) => self.frames.push((Frame::Emphasis, Vec::new())),
@@ -1020,20 +950,14 @@ impl Renderer<'_> {
                 self.frames.push((Frame::Strikethrough, Vec::new()));
             }
             Event::Start(Tag::Link { dest_url, .. }) => {
-                self.frames
-                    .push((Frame::Link(dest_url.to_string()), Vec::new()));
+                self.frames.push((Frame::Link(dest_url.to_string()), Vec::new()));
             }
             Event::Start(Tag::Image { dest_url, .. }) => {
-                self.frames
-                    .push((Frame::Image(dest_url.to_string()), Vec::new()));
+                self.frames.push((Frame::Image(dest_url.to_string()), Vec::new()));
             }
-            Event::End(
-                TagEnd::Emphasis
-                | TagEnd::Strong
-                | TagEnd::Strikethrough
-                | TagEnd::Link
-                | TagEnd::Image,
-            ) => self.end_frame(),
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link | TagEnd::Image) => {
+                self.end_frame()
+            }
             _ => {}
         }
     }
@@ -1085,16 +1009,10 @@ impl Renderer<'_> {
             Tag::CodeBlock(kind) => {
                 self.begin_block();
                 let language = match kind {
-                    CodeBlockKind::Fenced(info) => {
-                        info.split_whitespace().next().unwrap_or("").to_owned()
-                    }
+                    CodeBlockKind::Fenced(info) => info.split_whitespace().next().unwrap_or("").to_owned(),
                     CodeBlockKind::Indented => String::new(),
                 };
-                self.fence = Some(Fence {
-                    language,
-                    text: String::new(),
-                    at: Vec::new(),
-                });
+                self.fence = Some(Fence { language, text: String::new(), at: Vec::new() });
             }
             Tag::HtmlBlock => {
                 self.begin_block();
@@ -1184,16 +1102,13 @@ impl Renderer<'_> {
     /// Highlighted when the flags say and `syntect` knows the language, else plain.
     fn fence_lines(&mut self, fence: &Fence) {
         let text = fence.text.strip_suffix('\n').unwrap_or(&fence.text);
-        let highlighted = (self.flags.code && !fence.language.is_empty())
-            .then(|| highlight(text, &fence.language))
-            .flatten();
+        let highlighted =
+            (self.flags.code && !fence.language.is_empty()).then(|| highlight(text, &fence.language)).flatten();
         let (lines, background) = match highlighted {
             Some(highlighted) => highlighted,
             None => {
                 let style = self.base.bg(look::fence());
-                let lines = (text.split('\n'))
-                    .map(|line| vec![Span::styled(line.to_owned(), style)])
-                    .collect();
+                let lines = (text.split('\n')).map(|line| vec![Span::styled(line.to_owned(), style)]).collect();
                 (lines, look::fence())
             }
         };
@@ -1214,18 +1129,10 @@ impl Renderer<'_> {
     /// `│` between cells, the header bold over a rule.
     fn table_lines(&mut self, table: Table) {
         let width = |cell: &Spans| format::spans_width(&cell.0);
-        let columns = (table.rows.iter())
-            .chain([&table.head])
-            .map(Vec::len)
-            .max()
-            .unwrap_or(0);
+        let columns = (table.rows.iter()).chain([&table.head]).map(Vec::len).max().unwrap_or(0);
         let widths: Vec<usize> = (0..columns)
             .map(|column| {
-                (table.rows.iter().chain([&table.head]))
-                    .filter_map(|row| row.get(column))
-                    .map(width)
-                    .max()
-                    .unwrap_or(0)
+                (table.rows.iter().chain([&table.head])).filter_map(|row| row.get(column)).map(width).max().unwrap_or(0)
             })
             .collect();
         let style = self.style();
@@ -1265,10 +1172,7 @@ impl Renderer<'_> {
         };
         let head = row_line(&table.head, look::header());
         self.line(head, Vec::new(), None, table.head_source.clone());
-        let rule = (widths.iter())
-            .map(|&width| "─".repeat(width))
-            .collect::<Vec<_>>()
-            .join("─┼─");
+        let rule = (widths.iter()).map(|&width| "─".repeat(width)).collect::<Vec<_>>().join("─┼─");
         let count = rule.chars().count();
         let rule = (vec![Span::styled(rule, border)], nowhere(count));
         self.line(rule, Vec::new(), None, None);
@@ -1283,10 +1187,7 @@ impl Renderer<'_> {
 fn highlight(text: &str, language: &str) -> Option<(Vec<Vec<Span<'static>>>, Color)> {
     let (syntaxes, theme) = &*CODE;
     let syntax = syntaxes.find_syntax_by_token(language)?;
-    let background = theme
-        .settings
-        .background
-        .map_or(look::fence(), |c| Color::Rgb(c.r, c.g, c.b));
+    let background = theme.settings.background.map_or(look::fence(), |c| Color::Rgb(c.r, c.g, c.b));
     let mut highlighter = HighlightLines::new(syntax, theme);
     let mut lines = Vec::new();
     for line in LinesWithEndings::from(text) {
@@ -1295,11 +1196,7 @@ fn highlight(text: &str, language: &str) -> Option<(Vec<Vec<Span<'static>>>, Col
             .filter_map(|(style, piece)| {
                 let piece = piece.trim_end_matches('\n');
                 let mut look = Style::new()
-                    .fg(Color::Rgb(
-                        style.foreground.r,
-                        style.foreground.g,
-                        style.foreground.b,
-                    ))
+                    .fg(Color::Rgb(style.foreground.r, style.foreground.g, style.foreground.b))
                     .bg(background);
                 if style.font_style.contains(FontStyle::BOLD) {
                     look = look.add_modifier(Modifier::BOLD);
