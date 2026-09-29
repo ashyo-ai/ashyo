@@ -1,12 +1,13 @@
 //! The accounts in `auth.json`, each operation under the store's own lock, never the state's.
 
-use log::info;
+use log::{info, warn};
 use serde_json::{Value, json};
 
-use crate::auth::{self, API_KEY};
+use crate::auth::{self, API_KEY, OAUTH};
 use crate::chat::Chat;
 use crate::config::{Config, HeldKey, HeldKeys, ProviderKey};
 use crate::provider::CredentialState;
+use crate::report::Chain;
 use crate::text::is_blank;
 use crate::view::CredentialRow;
 
@@ -135,8 +136,24 @@ impl Runtime {
     }
 
     /// Its entry goes, and every preset, the defaults, and every chat naming it name none,
-    /// through `Runtime::propagate`.
+    /// through `Runtime::propagate`. A login it holds is revoked first on a worker, from the entry
+    /// read before it goes, which nothing waits on; a failed revoke is logged and ignored.
     pub fn remove_account(&self, provider: ProviderKey, name: &str) -> Result<()> {
+        let entry = self.credential(provider, name)?;
+        if let Some(entry) = entry.filter(|entry| entry["type"] == OAUTH) {
+            let account = name.to_owned();
+            let revoke = move |runtime: &Runtime| {
+                if let Err(error) = provider.adapter().revoke(runtime, &entry) {
+                    warn!(
+                        "Revoking the login of removed {:?} account {account:?} failed, so the \
+                         issuer may keep it: {}",
+                        provider.label(),
+                        Chain(&error)
+                    );
+                }
+            };
+            self.spawn_worker("revoke", revoke, |_, _| {});
+        }
         let referent = Referent::Account(provider, name.to_owned());
         self.propagate(referent, Op::Delete, |_, _| Ok(()))
             .map(drop)

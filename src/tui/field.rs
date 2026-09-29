@@ -32,6 +32,8 @@ pub enum Target {
     Ui(&'static str),
     /// The credential of the provider's account with the name, saved to `auth.json`.
     Credential(ProviderKey, String),
+    /// The login of the provider's account with the name, whose list logs it in or out.
+    Login(ProviderKey, String),
 }
 
 /// A field as a row edits it: where its value goes, how, and the value it holds.

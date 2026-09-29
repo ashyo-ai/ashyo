@@ -65,6 +65,8 @@ pub struct Snapshot {
     pub preflight_passes: usize,
     /// Why the backend refused the prompt as too long, when replanned after that refusal.
     pub overflow_retry: Option<String>,
+    /// Whether the request was sent again, fresh headers on the same body, after a refusal.
+    pub resent: bool,
     pub request_type: RequestType,
     /// The turn a swipe leaves out of the prompt.
     pub skipped_turn_id: Option<String>,
@@ -109,6 +111,7 @@ impl Snapshot {
             served_provider: None,
             preflight_passes: 0,
             overflow_retry: None,
+            resent: false,
             request_type,
             skipped_turn_id: skipped_turn.map(str::to_owned),
             time_created: Timestamp::now(),

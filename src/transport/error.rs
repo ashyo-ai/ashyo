@@ -24,6 +24,8 @@ pub enum Error {
     RequestFailed {
         message: String,
         status: u16,
+        /// The response body as it came.
+        body: String,
     },
     Timeout {
         label: String,

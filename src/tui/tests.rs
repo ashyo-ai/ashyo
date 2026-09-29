@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
 use ashyo::config::{ColorScheme, Kind};
 use ashyo::provider::ModelProvider;
-use ashyo::provider::{koboldcpp, openrouter};
+use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, Control, TurnView};
@@ -28,7 +28,10 @@ use serde_json::{Map, Value, json};
 use super::app::{
     Action, App, Docked, Focus, Generate, ListModels, Listing, Live, Report, Surface,
 };
-use super::board::{ACCOUNT_DELETION, ADD_ACCOUNT, Board, List, Mode as BoardMode, NOTHING_TO_ADD};
+use super::board::{
+    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, LOG_IN_BROWSER, LOG_IN_DEVICE, LOG_OUT,
+    List, Mode as BoardMode, NOTHING_TO_ADD,
+};
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
 use super::completion::Source;
@@ -41,7 +44,7 @@ use super::inspector::Itemization;
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
-use super::settings::{CATEGORIES, Category, NO_ACCOUNT, Settings};
+use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::theme::{P, palette};
 use super::tree::Tree;
@@ -7551,5 +7554,259 @@ fn the_librarys_connection_preset_chooses_among_accounts_without_a_key_row() {
     assert_eq!(
         app.runtime.accounts(koboldcpp::KEY).unwrap(),
         Vec::<String>::new()
+    );
+}
+
+/// The shown chat on Codex for its account `Work`, its issuer on the loopback `issuer`; the
+/// settings open on its connection.
+fn on_codex(app: &mut App, issuer: u16) {
+    let runtime = Arc::clone(&app.runtime);
+    let mut provider = runtime.config().provider(codex::KEY).clone();
+    for endpoint in &mut provider.endpoints {
+        if endpoint.host.is_some() {
+            endpoint.host = Some(format!("127.0.0.1:{issuer}"));
+        }
+    }
+    provider.ssl = false;
+    runtime.set_provider(provider);
+    runtime.add_account(codex::KEY, "Work").unwrap();
+    let id = shown_chat(app).id.clone();
+    let patch = settings_patch!(connection_provider: Some(Some(codex::KEY)));
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let values = Map::from_iter([("account".to_owned(), json!("Work"))]);
+    let patch = settings_patch!(connection_overrides: values);
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    open_settings(app, Category::Connection);
+}
+
+/// Codex's account `Work` holds a login good for an hour.
+fn stage_codex_login(runtime: &Runtime) {
+    let expires = jiff::Timestamp::now()
+        .checked_add(jiff::SignedDuration::from_secs(3600))
+        .unwrap();
+    let entry = json!({
+        "type": "oauth",
+        "access_token": "access-1",
+        "refresh_token": "refresh-1",
+        "id_token": "a.b.c",
+        "account_id": "acct-123",
+        "expires_at": expires.to_string(),
+    });
+    runtime.set_credential(codex::KEY, "Work", entry).unwrap();
+}
+
+fn login_note(app: &mut App) -> Option<String> {
+    let row = (settings(app).rows.iter()).find(|row| row.label == "Login" && !row.is_heading());
+    row.and_then(|row| row.note.clone())
+}
+
+#[test]
+fn the_login_row_reads_the_accounts_login_and_lists_what_it_can_do_in_place() {
+    let (mut app, _events) = start("settings-login-row");
+    new_chat(&mut app);
+    on_codex(&mut app, 1);
+    assert_eq!(value_of(&mut app, "Account", 0).0, "Work");
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        [LOG_IN_BROWSER, LOG_IN_DEVICE],
+        "the list opens in place"
+    );
+    assert_eq!(
+        box_title(&mut app),
+        "settings — Login — enter: choose, esc: back"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
+
+    stage_codex_login(&app.runtime);
+    app.refresh();
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), [LOG_OUT]);
+    press(&mut app, &[KeyCode::Esc]);
+
+    settings(&mut app).content.logging_in = Some(PendingLogin {
+        request: u64::MAX,
+        provider: codex::KEY,
+        account: "Work".to_owned(),
+    });
+    settings(&mut app).rebuild();
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…");
+    let row = (settings(&mut app).rows.iter())
+        .find(|row| row.label == "Login")
+        .unwrap();
+    assert_eq!(row.color, Some(P.muted));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), [CANCEL_LOGIN]);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(
+        (settings(&mut app).rows.iter()).all(|row| row.label != "API key"),
+        "a login provider has no key row"
+    );
+}
+
+#[test]
+fn a_device_login_holds_its_notice_in_the_login_row_until_it_is_cancelled() {
+    let (mut app, _events) = start("settings-login-device");
+    new_chat(&mut app);
+    let issuer = serve_held(|path| match path {
+        "/api/accounts/deviceauth/usercode" => (
+            200,
+            json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1})
+                .to_string(),
+        ),
+        _ => (403, String::new()),
+    });
+    on_codex(&mut app, issuer.port);
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, LOG_IN_DEVICE);
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
+    assert_eq!(issuer.arrived(), "/api/accounts/deviceauth/usercode");
+    assert_eq!(
+        value_of(&mut app, "Login", 0).0,
+        "Logging in…",
+        "the input thread waits on nothing"
+    );
+    assert_eq!(login_note(&mut app), None);
+    issuer.release();
+    wait_until(&mut app, |app| match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.content.login_note.is_some(),
+        _ => false,
+    });
+    let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
+    assert_eq!(login_note(&mut app).as_deref(), Some(notice));
+    assert_eq!(description_row(&mut app).trim(), notice);
+    assert_eq!(issuer.arrived(), "/api/accounts/deviceauth/token");
+
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, CANCEL_LOGIN);
+    wait_until(&mut app, |app| match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.content.logging_in.is_none(),
+        _ => false,
+    });
+    assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
+    assert_eq!(login_note(&mut app), None, "the answer clears the note");
+    assert!(issuer.holding());
+}
+
+#[test]
+fn logging_out_revokes_the_login_and_reads_the_account_logged_out() {
+    let (mut app, _events) = start("settings-logout");
+    new_chat(&mut app);
+    let issuer = serve_held(|_| (200, "{}".to_owned()));
+    on_codex(&mut app, issuer.port);
+    stage_codex_login(&app.runtime);
+    app.refresh();
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in");
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, LOG_OUT);
+    assert_eq!(issuer.arrived(), "/oauth/revoke");
+    assert_eq!(
+        value_of(&mut app, "Login", 0).0,
+        "Logged in",
+        "until it answers"
+    );
+    issuer.release();
+    wait_until(&mut app, |app| match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.content.logging_out.is_none(),
+        _ => false,
+    });
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
+    assert_eq!(failure(&mut app), None);
+    let entry = app.runtime.credential(codex::KEY, "Work").unwrap();
+    assert_eq!(entry, Some(json!({"type": "none"})));
+    assert!(issuer.holding());
+}
+
+#[test]
+fn while_one_login_is_pending_no_other_account_offers_to_start_one() {
+    let (mut app, _events) = start("settings-login-one-at-a-time");
+    new_chat(&mut app);
+    let issuer = serve_held(|path| match path {
+        "/api/accounts/deviceauth/usercode" => (
+            200,
+            json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1})
+                .to_string(),
+        ),
+        _ => (403, String::new()),
+    });
+    issuer.release();
+    on_codex(&mut app, issuer.port);
+    app.runtime.add_account(codex::KEY, "Home").unwrap();
+    stage_codex_login(&app.runtime);
+    pick(&mut app, "Account", 0, "Home");
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, LOG_IN_DEVICE);
+    wait_until(&mut app, |app| match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.content.login_note.is_some(),
+        _ => false,
+    });
+
+    let under_way = "A login for Home is under way; it must finish or be cancelled first.";
+    pick(&mut app, "Account", 0, "Work");
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in");
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), [LOG_OUT], "logging out stays");
+    press(&mut app, &[KeyCode::Esc]);
+    let generation = app.runtime.credential_generation(codex::KEY, "Work");
+    (app.runtime
+        .remove_credential(codex::KEY, "Work", generation))
+    .unwrap();
+    app.refresh();
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        Vec::<String>::new(),
+        "no log-in choice"
+    );
+    assert_eq!(description_row(&mut app).trim(), under_way);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(
+        matches!(settings(&mut app).mode, BoardMode::List(_)),
+        "nothing to choose"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+
+    app.perform(Action::Login {
+        provider: codex::KEY,
+        account: "Work".to_owned(),
+        method: ashyo::auth::Method::Device,
+    });
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some(under_way),
+        "a stale list is refused"
+    );
+    let pending = settings(&mut app).content.logging_in.clone().unwrap();
+    assert_eq!(pending.account, "Home", "the pending login stays tracked");
+
+    pick(&mut app, "Account", 0, "Home");
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, CANCEL_LOGIN);
+    wait_until(&mut app, |app| match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.content.logging_in.is_none(),
+        _ => false,
+    });
+    assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
+    pick(&mut app, "Account", 0, "Work");
+    select_row(&mut app, "Login", 0);
+    assert_eq!(description_row(&mut app).trim(), "");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        [LOG_IN_BROWSER, LOG_IN_DEVICE],
+        "the choices are back"
     );
 }

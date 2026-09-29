@@ -15,10 +15,10 @@ use crate::context::{
     fetch_chat_connection_context_size, freeze_context_budget, hash_context_content,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
-use crate::provider::{self, Adapter, Model, ModelProvider};
+use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
 use crate::report::Chain;
 use crate::settings_patch;
-use crate::transport::{self, Request};
+use crate::transport::{self, ContentType, Request};
 
 use super::{Error, Result, Runtime};
 
@@ -148,26 +148,25 @@ impl<'a> Connection<'a> {
         (!model.is_empty()).then_some(model)
     }
 
-    /// [`Runtime::http_get`] with the connection's API key.
+    /// [`Runtime::http_get`] with the adapter's headers.
     pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
-        Ok(self
-            .runtime
-            .http_get(url, &self.api_key()?, error_message)?)
+        let headers = self.adapter().headers(self)?;
+        Ok(self.runtime.http_get(url, &headers, error_message)?)
     }
 
-    /// [`Runtime::http_post`] with the connection's API key.
+    /// [`Runtime::http_post`] of a JSON body with the adapter's headers.
     pub(crate) fn http_post(
         &self,
         url: &str,
         content: &str,
         error_message: &str,
     ) -> Result<String> {
-        Ok(self
-            .runtime
-            .http_post(url, &self.api_key()?, content, error_message)?)
+        let headers = self.adapter().headers(self)?;
+        let body = (ContentType::Json, content);
+        Ok(self.runtime.http_post(url, &headers, body, error_message)?)
     }
 
-    /// Reads an error body as the provider does.
+    /// With the adapter's headers; reads an error body and the stream as the provider does.
     fn request(&self, prompt: String) -> Result<Request> {
         let protocol = self
             .chat
@@ -177,13 +176,14 @@ impl<'a> Connection<'a> {
             .url(protocol_intent(protocol))?
             .expect("a provider has an endpoint for each protocol it speaks");
         let adapter = self.adapter();
-        Ok(Request::new(
+        let request = Request::new(
             &self.config.backend,
             &url,
-            &self.api_key()?,
+            adapter.headers(self)?,
             prompt,
             move |json: &Value| adapter.parse_error(json),
-        ))
+        );
+        Ok(request.decoding(move |event| adapter.decode_event(event)))
     }
 
     /// Leaves out `source_turn` for a swipe; `overflow_retry` plans within one margin less.
@@ -222,20 +222,34 @@ impl<'a> Connection<'a> {
         Ok((request, snapshot))
     }
 
-    /// Replans within one margin less when `error` is a recoverable overflow; none otherwise.
-    pub fn recover_overflow(
+    /// As the adapter recovers from `error`: the same body with fresh headers, marked resent, or
+    /// a replan within one margin less; none when it does not, or has recovered so already, a
+    /// resend only before a replan.
+    pub fn recover(
         &self,
         error: &transport::Error,
         snapshot: &Snapshot,
         source_turn: Option<&str>,
     ) -> Result<Option<(Request, Snapshot)>> {
-        if !self.adapter().recoverable_overflow(error, snapshot) {
-            return Ok(None);
+        let replanned = snapshot.overflow_retry.is_some();
+        match self.adapter().recover(self, error, snapshot) {
+            Recovery::Resend if !snapshot.resent && !replanned => {
+                let request = self.request(self.adapter().encode_request(snapshot))?;
+                let retry = Snapshot {
+                    resent: true,
+                    ..snapshot.clone()
+                };
+                Ok(Some((request, retry)))
+            }
+            Recovery::Replan if !replanned => {
+                let (request, mut retry) =
+                    self.build_provider_request(snapshot.request_type, source_turn, true)?;
+                retry.overflow_retry = Some(error.to_string());
+                retry.resent = snapshot.resent;
+                Ok(Some((request, retry)))
+            }
+            Recovery::No | Recovery::Resend | Recovery::Replan => Ok(None),
         }
-        let (request, mut retry) =
-            self.build_provider_request(snapshot.request_type, source_turn, true)?;
-        retry.overflow_retry = Some(error.to_string());
-        Ok(Some((request, retry)))
     }
 
     /// Text completions add the system prompt; the samplers are overridden to allow a single token.
@@ -275,9 +289,9 @@ impl<'a> Connection<'a> {
         ))
     }
 
-    /// A provider that needs an API key refuses to without one, as every request does.
+    /// A provider that needs a credential refuses to without one, as every request does.
     pub fn test_connection(&self) -> Result<()> {
-        self.api_key()?;
+        self.adapter().headers(self)?;
         let snapshot = self.connection_test_snapshot()?;
         let request = self.request(self.adapter().encode_request(&snapshot))?;
         drop(self.runtime.send_request(&request)?);
@@ -416,7 +430,7 @@ impl Runtime {
         let Some(url) = provider.endpoint_url(EndpointIntent::ModelProviderList) else {
             return Ok(None);
         };
-        let body = self.http_get(&url, "", "Model provider listing failed.")?;
+        let body = self.http_get(&url, &[], "Model provider listing failed.")?;
         Ok(Some(
             provider.key.adapter().decode_model_provider_list(&body),
         ))

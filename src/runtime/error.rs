@@ -24,6 +24,10 @@ pub enum Error {
     /// The credentials file failed to load or save, or refused a change.
     Auth(auth::Error),
     ApiKeyRequired,
+    /// The provider needs a login its connection's account does not hold.
+    NotLoggedIn(ProviderKey),
+    /// The provider authenticates with no login, so it has none to start or end.
+    NoLogin(ProviderKey),
     /// The connection names an account its provider does not have.
     UnknownAccount {
         provider: ProviderKey,
@@ -88,6 +92,12 @@ impl fmt::Display for Error {
             Error::Transport(error) => error.fmt(f),
             Error::Auth(error) => error.fmt(f),
             Error::ApiKeyRequired => write!(f, "API key is required."),
+            Error::NotLoggedIn(provider) => write!(
+                f,
+                "{} is not logged in; log in from the connection settings' Login row.",
+                provider.label()
+            ),
+            Error::NoLogin(provider) => write!(f, "{} has no login.", provider.label()),
             Error::UnknownAccount { provider, account } => {
                 write!(f, "{} has no account named {account:?}.", provider.label())
             }
@@ -130,6 +140,8 @@ impl std::error::Error for Error {
             Error::ChatNotFound
             | Error::ChatNotLoaded
             | Error::ApiKeyRequired
+            | Error::NotLoggedIn(_)
+            | Error::NoLogin(_)
             | Error::UnknownAccount { .. }
             | Error::CredentialSuperseded
             | Error::ModelPickerUnavailable(_)

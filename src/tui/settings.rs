@@ -21,6 +21,27 @@ use super::theme::{P, fg};
 
 pub const TESTING: &str = "Testing…";
 
+/// The credential row of an account holding a login.
+pub const LOGIN: &str = "Login";
+
+pub const LOGGED_IN: &str = "Logged in";
+
+pub const NOT_LOGGED_IN: &str = "Not logged in";
+
+pub const LOGGING_IN: &str = "Logging in…";
+
+/// The login row's states, as its field holds them for its list.
+pub const LOGIN_PENDING: &str = "pending";
+pub const LOGIN_DONE: &str = "logged_in";
+pub const LOGIN_NONE: &str = "logged_out";
+/// Logged out while another account's login is pending, so there is nothing to start.
+pub const LOGIN_BLOCKED: &str = "blocked";
+
+/// Why no other login starts while one is pending: one login at a time per box.
+pub fn login_under_way(account: &str) -> String {
+    format!("A login for {account} is under way; it must finish or be cancelled first.")
+}
+
 /// The credential row of an account holding an API key.
 pub const API_KEY: &str = "API key";
 
@@ -66,6 +87,14 @@ impl Category {
     }
 }
 
+/// A login running on a worker, and the account it logs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingLogin {
+    pub request: u64,
+    pub provider: ProviderKey,
+    pub account: String,
+}
+
 pub struct Settings {
     /// None edits the chat defaults.
     pub chat_id: Option<String>,
@@ -78,6 +107,12 @@ pub struct Settings {
     pub connected: bool,
     /// The number of the running test, whose answer the Test row waits for.
     pub testing: Option<u64>,
+    /// The running login, whose answer its account's Login row waits for.
+    pub logging_in: Option<PendingLogin>,
+    /// The running login's last notice, the Login row's note until it ends.
+    pub login_note: Option<String>,
+    /// The number of the running logout, whose answer re-reads the Login row.
+    pub logging_out: Option<u64>,
 }
 
 /// The settings, the persona's and character's descriptions, and the appearance preferences.
@@ -127,6 +162,9 @@ impl Board<Settings> {
             ui,
             connected: false,
             testing: None,
+            logging_in: None,
+            login_note: None,
+            logging_out: None,
         }))
     }
 
@@ -587,13 +625,24 @@ impl Settings {
                 let edit = Field::new(target, Control::Secret, Value::Null);
                 Row::field(API_KEY, shown, edit).note(KEY_NOTE)
             }
-            CredentialRow::Login { logged_in, .. } => {
-                let shown = if *logged_in {
-                    "Logged in"
-                } else {
-                    "Not logged in"
+            CredentialRow::Login { account, logged_in } => {
+                let login = self.logging_in.as_ref();
+                let pending = login
+                    .is_some_and(|login| login.provider == provider && login.account == *account);
+                let (shown, state) = match (login, pending, logged_in) {
+                    (_, true, _) => (LOGGING_IN, LOGIN_PENDING),
+                    (_, false, true) => (LOGGED_IN, LOGIN_DONE),
+                    (Some(_), false, false) => (NOT_LOGGED_IN, LOGIN_BLOCKED),
+                    (None, false, false) => (NOT_LOGGED_IN, LOGIN_NONE),
                 };
-                Row::info("Login", shown)
+                let target = Target::Login(provider, account.clone());
+                let edit = Field::new(target, Control::Login, json!(state));
+                let row = Row::field(LOGIN, shown, edit);
+                match login {
+                    Some(_) if pending => row.note_if(self.login_note.clone()).color(P.muted),
+                    Some(login) => row.note(login_under_way(&login.account)),
+                    None => row,
+                }
             }
             CredentialRow::NoAccount => Row::info(CREDENTIAL, "None").note(NO_ACCOUNT),
             CredentialRow::UnknownAccount(account) => Row::info(CREDENTIAL, "Unknown account")

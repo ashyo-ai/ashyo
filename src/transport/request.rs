@@ -5,15 +5,20 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::{Event, Result, decode};
 use crate::config::Backend;
 
 /// Reads the provider's message from a JSON error body.
 pub(crate) type ParseError = Box<dyn Fn(&Value) -> String + Send + Sync>;
 
-/// Its debug form leaves out the API key, so no log entry can show it.
+/// Reads one server-sent event's data, none once the stream ended, as the provider streams.
+pub(crate) type Decode = Box<dyn Fn(Option<&str>) -> Result<Event> + Send + Sync>;
+
+/// Its debug form leaves out the headers, so no log entry can show a credential.
 pub struct Request {
     pub(crate) url: String,
-    pub(crate) api_key: String,
+    /// Each as its name and value, the credential among them; the content type is the body's.
+    pub(crate) headers: Vec<(String, String)>,
     /// How long the send's gate waits for the endpoint.
     pub(crate) connect_timeout: Duration,
     /// Also bounds a stream's wait for each event.
@@ -21,6 +26,8 @@ pub struct Request {
     pub(crate) prompt: String,
     /// The provider's message for a JSON error body.
     pub(crate) parse_error: ParseError,
+    /// The provider's reading of each streamed event.
+    pub(crate) decode: Decode,
     /// Shared with the call's worker threads, whose transport reads it.
     pub(crate) stop: Arc<AtomicBool>,
 }
@@ -45,23 +52,41 @@ impl PartialEq for Request {
 }
 
 impl Request {
-    /// Bounded by `backend`'s timeouts; a JSON error body reads as the message `parse_error` finds.
+    /// Bounded by `backend`'s timeouts, sending `headers` beside a JSON body; a JSON error body
+    /// reads as the message `parse_error` finds; the stream decodes as chat and text completions.
     pub fn new(
         backend: &Backend,
         url: &str,
-        api_key: &str,
+        headers: Vec<(String, String)>,
         prompt: String,
         parse_error: impl Fn(&Value) -> String + Send + Sync + 'static,
     ) -> Request {
         Request {
             url: url.to_owned(),
-            api_key: api_key.to_owned(),
+            headers,
             connect_timeout: Duration::from_secs(backend.connect_timeout.unsigned_abs()),
             read_timeout: Duration::from_secs(backend.read_timeout.unsigned_abs()),
             prompt,
             parse_error: Box::new(parse_error),
+            decode: Box::new(decode),
             stop: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    /// The stream decodes as `decode` reads each event.
+    pub fn decoding(
+        self,
+        decode: impl Fn(Option<&str>) -> Result<Event> + Send + Sync + 'static,
+    ) -> Request {
+        Request {
+            decode: Box::new(decode),
+            ..self
+        }
+    }
+
+    /// The body it sends.
+    pub fn prompt(&self) -> &str {
+        &self.prompt
     }
 
     /// Gates, waits, and socket reads give up within 100 ms; a call still connecting sends nothing.

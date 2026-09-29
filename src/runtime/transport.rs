@@ -14,9 +14,10 @@ use log::{trace, warn};
 use serde_json::Value;
 use ureq::BodyReader;
 
+use crate::auth;
 use crate::transport::{
-    self, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request, Result,
-    TransportStatus, WAIT_INTERVAL, now_ms,
+    self, ContentType, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request,
+    Result, TransportStatus, WAIT_INTERVAL, now_ms,
 };
 
 use crate::report::Chain;
@@ -247,25 +248,33 @@ impl Runtime {
         TransportStatus { now, endpoints }
     }
 
-    /// Passes the immediate gate first; a rejection fails with `error_message` and the status.
-    pub fn http_get(&self, url: &str, api_key: &str, error_message: &str) -> Result<String> {
-        let read_timeout = self.read_timeout();
-        let claim = self.claim_immediate(url)?;
-        let reply = transport::get(&self.agent, url, api_key, read_timeout);
-        self.settle(&claim, reply, |_| error_message.to_owned())
-    }
-
-    /// Passes the immediate gate first; a rejection fails with `error_message` and the status.
-    pub fn http_post(
+    /// Sends `headers`; passes the immediate gate first; a rejection fails with `error_message`
+    /// and the status.
+    pub fn http_get(
         &self,
         url: &str,
-        api_key: &str,
-        content: &str,
+        headers: &[(String, String)],
         error_message: &str,
     ) -> Result<String> {
         let read_timeout = self.read_timeout();
         let claim = self.claim_immediate(url)?;
-        let reply = transport::post(&self.agent, url, api_key, content, read_timeout);
+        let reply = transport::get(&self.agent, url, headers, read_timeout);
+        self.settle(&claim, reply, |_| error_message.to_owned())
+    }
+
+    /// Sends `headers` and `content`, a body of `content_type`; passes the immediate gate first;
+    /// a rejection fails with `error_message` and the status.
+    pub fn http_post(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        (content_type, content): (ContentType, &str),
+        error_message: &str,
+    ) -> Result<String> {
+        let read_timeout = self.read_timeout();
+        let claim = self.claim_immediate(url)?;
+        let body = (content_type, content);
+        let reply = transport::post(&self.agent, url, headers, body, read_timeout);
         self.settle(&claim, reply, |_| error_message.to_owned())
     }
 
@@ -277,18 +286,18 @@ impl Runtime {
         };
         let agent = self.agent.clone();
         let url = request.url.clone();
-        let api_key = request.api_key.clone();
+        let headers = request.headers.clone();
         let prompt = request.prompt.clone();
         let read_timeout = request.read_timeout;
         let mut worker = Worker::start("ashyo-request", request, move |results| {
-            let reply = transport::post_stream(&agent, &url, &api_key, &prompt, read_timeout);
+            let reply = transport::post_stream(&agent, &url, &headers, &prompt, read_timeout);
             let _ = results.send(reply);
         });
         let Some(reply) = self.wait_for_worker(&mut worker, request, &claim)? else {
             return Ok(None);
         };
         let parse_error = &request.parse_error;
-        let body = self.settle(&claim, reply, |body| error_message(&body, parse_error))?;
+        let body = self.settle(&claim, reply, |body| error_message(body, parse_error))?;
         Ok(Some(Response { body, claim }))
     }
 
@@ -338,12 +347,17 @@ impl Runtime {
                 }
             };
             trace!("{} sent event {event:?}", claim.label);
-            match transport::decode(event.as_deref())? {
+            match (request.decode)(event.as_deref())? {
                 Event::Done => return Ok(()),
                 Event::Failed(message) => return Err(Error::Stream(message)),
                 Event::Delta(delta) => {
                     trace!("{} sent delta {delta:?}", claim.label);
                     on_delta(&delta);
+                }
+                Event::Last(delta) => {
+                    trace!("{} sent its last delta {delta:?}", claim.label);
+                    on_delta(&delta);
+                    return Ok(());
                 }
             }
         }
@@ -390,7 +404,7 @@ impl Runtime {
         &self,
         claim: &Claim,
         reply: Reply<T>,
-        error_message: impl FnOnce(String) -> String,
+        error_message: impl FnOnce(&str) -> String,
     ) -> Result<T> {
         let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms());
         match reply {
@@ -401,8 +415,9 @@ impl Runtime {
             Reply::Rejected { status, body } => {
                 self.with_endpoint(claim, record_success);
                 Err(Error::RequestFailed {
-                    message: error_message(body),
+                    message: error_message(&body),
                     status,
+                    body,
                 })
             }
             Reply::TimedOut => {
@@ -444,6 +459,20 @@ impl Runtime {
     }
 }
 
+/// The OAuth engine's calls, through the immediate gate; neither body is ever logged.
+impl auth::Http for Runtime {
+    fn post(
+        &self,
+        url: &str,
+        body: (ContentType, &str),
+        timeout: Duration,
+    ) -> Result<(u16, String)> {
+        let claim = self.claim_immediate(url)?;
+        let reply = transport::post_secret(&self.agent, url, body, timeout);
+        self.settle(&claim, reply, |_| String::new())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::panic::AssertUnwindSafe;
@@ -458,7 +487,7 @@ mod tests {
 
     fn request() -> Request {
         let url = "http://127.0.0.1:9/x";
-        Request::new(&Backend::default(), url, "", String::new(), |_| {
+        Request::new(&Backend::default(), url, Vec::new(), String::new(), |_| {
             String::new()
         })
     }

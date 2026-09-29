@@ -50,12 +50,14 @@ dependencies = [
 name = "ashyo"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "crossterm",
  "fern",
  "jiff",
  "libc",
  "log",
  "mdstream",
+ "percent-encoding",
  "pulldown-cmark",
  "ratatui",
  "ring",

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, CredentialState, Model, ModelProvider, ProviderKey, calibrated_overhead,
+    Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead,
     count_chat_prompt, endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty,
     parse_answer, request_samplers, value,
 };
@@ -279,8 +279,12 @@ impl Adapter for Openrouter {
         assemble_routing(chat, config)
     }
 
-    fn recoverable_overflow(&self, error: &Error, snapshot: &Snapshot) -> bool {
-        recoverable_overflow(error, snapshot)
+    /// Plans again smaller after a recoverable overflow.
+    fn recover(&self, _connection: &Connection, error: &Error, snapshot: &Snapshot) -> Recovery {
+        match recoverable_overflow(error, snapshot) {
+            true => Recovery::Replan,
+            false => Recovery::No,
+        }
     }
 
     /// Resolves an alias through the slugs the listings recorded.

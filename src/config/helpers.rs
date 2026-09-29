@@ -48,13 +48,14 @@ impl Provider {
             .or_else(|| protocols.first().copied())
     }
 
-    /// A null port is left out: the provider's scheme, then the endpoint's path.
+    /// A null port is left out: the provider's scheme, then the endpoint's path; an endpoint with
+    /// a host of its own is at that host instead of `address` and `port`.
     pub fn url(&self, address: &Value, port: &Value, endpoint: &ProviderEndpoint) -> String {
         let scheme = if self.ssl { "https" } else { "http" };
-        let address = plain(address);
-        let base = match port {
-            Value::Null => format!("{scheme}://{address}"),
-            port => format!("{scheme}://{address}:{}", plain(port)),
+        let base = match (&endpoint.host, port) {
+            (Some(host), _) => format!("{scheme}://{host}"),
+            (None, Value::Null) => format!("{scheme}://{}", plain(address)),
+            (None, port) => format!("{scheme}://{}:{}", plain(address), plain(port)),
         };
         format!("{base}/{}", endpoint.path)
     }
@@ -129,10 +130,11 @@ impl Config {
 }
 
 impl ProviderCategory {
-    /// A subscription's needs an API key; a self-hosted one's does not.
+    /// A subscription's needs an API key; a self-hosted one's does not, nor does one logged
+    /// into, whose credential is its login.
     pub fn auth_required(self) -> bool {
         match self {
-            ProviderCategory::SelfHosted => false,
+            ProviderCategory::SelfHosted | ProviderCategory::OauthSubscription => false,
             ProviderCategory::Subscription => true,
         }
     }

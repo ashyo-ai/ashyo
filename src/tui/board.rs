@@ -1,5 +1,6 @@
 //! The settings and library box.
 
+use ashyo::auth::Method;
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime;
@@ -16,6 +17,7 @@ use super::editor::Editor;
 use super::field::{self, Field, Row, Target};
 use super::format::{self, fitting, width, wrap_words};
 use super::scroll::{LIST_CHROME, draw_list, follow_row, nearest_row};
+use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
 
 /// The two rows describing the highlighted row.
@@ -36,6 +38,20 @@ pub const CARD_PATH: &str = "Path to a .json or .png file.";
 
 /// The last choice of the Account row's list, asking the new account's name.
 pub const ADD_ACCOUNT: &str = "Add account…";
+
+/// The Login row's list for an account logged out.
+pub const LOG_IN_BROWSER: &str = "Log in with the browser";
+
+pub const LOG_IN_DEVICE: &str = "Log in with a device code";
+
+/// The Login row's list for an account logged in.
+pub const LOG_OUT: &str = "Log out";
+
+/// The Login row's empty list while another account's login is pending.
+pub const NOTHING_TO_START: &str = "Nothing to start while another login is pending.";
+
+/// The Login row's list while a login is pending.
+pub const CANCEL_LOGIN: &str = "Cancel login";
 
 /// What deleting an account does, under its question.
 pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will have none.";
@@ -248,6 +264,8 @@ pub enum Choosing {
     Providers,
     /// The provider's accounts, none, and adding one, last.
     Accounts,
+    /// What an account's login can do in its state.
+    Login,
 }
 
 /// `description` is muted beside the label, `tail` muted at the end.
@@ -325,6 +343,26 @@ impl List {
             .position(|choice| choice.value == field.value)
             .unwrap_or(0);
         List::new(field, Choosing::Accounts, choices, cursor)
+    }
+
+    /// Logging in two ways when logged out, out when logged in, or cancelling a pending login.
+    fn login(field: Field) -> List {
+        let choice = |value: &str, label: &str| Choice {
+            value: Value::from(value),
+            label: label.to_owned(),
+            description: String::new(),
+            tail: String::new(),
+        };
+        let choices = match field.value.as_str() {
+            Some(LOGIN_PENDING) => vec![choice("cancel", CANCEL_LOGIN)],
+            Some(LOGIN_DONE) => vec![choice("logout", LOG_OUT)],
+            Some(LOGIN_BLOCKED) => Vec::new(),
+            _ => vec![
+                choice("browser", LOG_IN_BROWSER),
+                choice("device", LOG_IN_DEVICE),
+            ],
+        };
+        List::new(field, Choosing::Login, choices, 0)
     }
 
     /// Whether the highlight is on [`ADD_ACCOUNT`].
@@ -409,6 +447,7 @@ impl List {
                 (Choosing::Providers, Some(_)) => LOADING,
                 (_, Some(_)) => LOADING_MODELS,
                 (Choosing::Providers, None) => NOTHING_TO_ADD,
+                (Choosing::Login, None) => NOTHING_TO_START,
                 _ => NO_MODELS,
             };
             return (vec![Line::styled(why, fg(P.muted))], None);
@@ -579,7 +618,10 @@ impl<C: Content> Board<C> {
         let mut filled = match answer? {
             runtime::Answer::Models(models) => List::models(list.field, models),
             runtime::Answer::ModelProviders(providers) => List::providers(list.field, providers),
-            runtime::Answer::ConnectionTested | runtime::Answer::Inspection(_) => return Ok(()),
+            runtime::Answer::ConnectionTested
+            | runtime::Answer::Inspection(_)
+            | runtime::Answer::LoggedIn
+            | runtime::Answer::LoggedOut => return Ok(()),
         };
         if !list.text.is_empty() {
             filled.text = list.text;
@@ -729,6 +771,11 @@ impl<C: Content> Board<C> {
                 Some(provider) => Command::Do(Action::PickAccount(provider, field)),
                 None => Command::None,
             },
+            Control::Login => {
+                self.mode = Mode::List(List::login(field));
+                self.follow = true;
+                Command::None
+            }
             _ if field.picks() => {
                 self.mode = Mode::List(List::options(field));
                 self.follow = true;
@@ -882,6 +929,9 @@ impl<C: Content> Board<C> {
                     self.mode = Mode::List(list);
                     return Command::None;
                 };
+                if list.choosing == Choosing::Login {
+                    return login(list.field, &choice);
+                }
                 return choose(list.field, choice);
             }
             KeyCode::Esc if narrows && !list.text.is_empty() => {
@@ -1005,7 +1055,9 @@ impl<C: Content> Board<C> {
                     Choosing::Models if !list.text.is_empty() => "enter: set, esc: clear",
                     Choosing::Models => "enter: set, esc: back",
                     Choosing::Providers => "enter: add, esc: back",
-                    Choosing::Options | Choosing::Accounts => "enter: choose, esc: back",
+                    Choosing::Options | Choosing::Accounts | Choosing::Login => {
+                        "enter: choose, esc: back"
+                    }
                 };
                 let topic = if list.text.is_empty() {
                     label.to_owned()
@@ -1191,6 +1243,25 @@ impl<C: Content> Board<C> {
             buffer.set_line(window.x + 1, y, &Line::raw(line.clone()), text as u16);
         }
     }
+}
+
+/// The Login row's choice as the action it runs.
+fn login(field: Field, choice: &Value) -> Command {
+    let Target::Login(provider, account) = field.target else {
+        return Command::None;
+    };
+    let method = |method| Action::Login {
+        provider,
+        account: account.clone(),
+        method,
+    };
+    Command::Do(match choice.as_str() {
+        Some("browser") => method(Method::Browser),
+        Some("device") => method(Method::Device),
+        Some("logout") => Action::Logout { provider, account },
+        Some("cancel") => Action::CancelLogin,
+        _ => return Command::None,
+    })
 }
 
 /// Choosing a selection's current item does nothing, but the character's, which is chosen again.

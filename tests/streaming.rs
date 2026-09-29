@@ -8,12 +8,14 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
-use ashyo::provider::{koboldcpp, openrouter};
+use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Connection, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
 
+#[path = "support/codex.rs"]
+mod codex_support;
 #[path = "support/http.rs"]
 mod http;
 #[path = "support/json.rs"]
@@ -27,7 +29,7 @@ mod staging;
 #[path = "support/transcript.rs"]
 mod transcript;
 
-use http::{Answer, events, serve, serve_whole};
+use http::{Answer, closed_port, events, serve, serve_whole};
 use json::map;
 use scratch::runtime;
 use staging::{
@@ -1691,4 +1693,197 @@ fn a_generation_without_its_accounts_key_asks_the_backend_nothing() {
         "an account holding none"
     );
     assert!(requests.try_iter().next().is_none());
+}
+
+// OpenAI Codex.
+
+/// Codex's Responses events for `content`, reasoning first, then the usage it reports.
+fn codex_stream(content: &str) -> String {
+    [
+        json!({"type": "response.created", "response": {}}),
+        json!({"type": "response.reasoning_summary_part.added", "summary_index": 0}),
+        json!({"type": "response.reasoning_summary_text.delta", "delta": "Thinking."}),
+        json!({"type": "response.output_text.delta", "delta": content}),
+        json!({
+            "type": "response.completed",
+            "response": {
+                "model": "gpt-5.3-codex",
+                "usage": {
+                    "input_tokens": 120,
+                    "output_tokens": 40,
+                    "output_tokens_details": {"reasoning_tokens": 25},
+                },
+            },
+        }),
+    ]
+    .iter()
+    .map(|event| {
+        format!(
+            "event: {}\ndata: {event}\n\n",
+            event["type"].as_str().unwrap()
+        )
+    })
+    .collect()
+}
+
+/// Codex's backend on loopback, answering the `n`th generation request, counted from 1, as
+/// `generate` does; each request is handed over whole.
+fn codex_backend(
+    generate: impl Fn(usize) -> Answer + Send + Sync + 'static,
+) -> (u16, Receiver<http::Request>) {
+    let calls = AtomicUsize::new(0);
+    serve_whole(move |path, _| match path {
+        "/backend-api/codex/responses" => generate(calls.fetch_add(1, Ordering::SeqCst) + 1),
+        _ => Answer::Body(404, String::new()),
+    })
+}
+
+/// Codex's issuer on loopback, refreshing to `access-2`.
+fn codex_issuer() -> (u16, Receiver<(String, String)>) {
+    serve(|path, _| match path {
+        "/oauth/token" => Answer::Body(200, codex_support::issued("access-2", "refresh-2")),
+        _ => Answer::Body(404, String::new()),
+    })
+}
+
+fn codex_chat(runtime: &Runtime) -> String {
+    codex_support::stage_login(runtime, codex_support::ACCOUNT, 3600);
+    let connection = json!({
+        "model": "gpt-5.3-codex",
+        "account": codex_support::ACCOUNT,
+        "context_size": 8192,
+    });
+    open_chat(runtime, codex::KEY, connection)
+}
+
+/// Sends "Hello there." to Codex on loopback.
+fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<StreamEvent> {
+    let config = codex_support::loopback_codex_config(runtime, backend, issuer);
+    let events = runtime.stream_events();
+    let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
+    Connection::new(runtime, &chat(runtime, id), &config)
+        .unwrap()
+        .stream(generation);
+    events.try_iter().collect()
+}
+
+#[test]
+fn a_codex_generation_streams_its_responses_events_and_learns_from_the_usage() {
+    let name = "codex-stream";
+    let runtime = runtime(name);
+    stage(&runtime);
+    let (backend, requests) = codex_backend(|_| Answer::Body(200, codex_stream("Hi there.")));
+    let id = codex_chat(&runtime);
+    let margin = |runtime: &Runtime| {
+        let connection = runtime.connection(&id).unwrap();
+        let snapshot = connection
+            .freeze_prompt_snapshot(RequestType::Completion, None, false)
+            .unwrap();
+        snapshot.budget.unwrap().margin
+    };
+    assert_eq!(margin(&runtime), 500);
+    let events = send_codex(&runtime, &id, backend, closed_port());
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    assert_eq!(deltas(&events), [("", "Thinking."), ("Hi there.", "")]);
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(message.content, "Hi there.");
+    assert_eq!(message.reasoning, "Thinking.");
+    assert_eq!(message.finish_reason.as_deref(), Some("stop"));
+    assert_eq!(
+        (message.completion_tokens, message.reasoning_tokens),
+        (15, 25)
+    );
+    assert_eq!(message.model.as_deref(), Some("gpt-5.3-codex"));
+    let record = read_record(name, &id, &message.id).unwrap();
+    assert_eq!(record["backend_count"], 120);
+    assert_eq!(record["served_provider"], "openai");
+    assert_ne!(
+        margin(&runtime),
+        500,
+        "the parity is learned from the reported count"
+    );
+    let request = requests.try_iter().next().unwrap();
+    assert_eq!(request.bearer().as_deref(), Some("access-1"));
+    let head = request.head.to_lowercase();
+    assert!(head.contains("content-type: application/json"), "{head}");
+    assert!(head.contains(&format!("session-id: {id}")), "{head}");
+}
+
+#[test]
+fn a_codex_generation_ends_at_its_completed_event_though_the_connection_stays_open() {
+    let runtime = runtime("codex-completed-held");
+    stage(&runtime);
+    let (backend, _requests) = codex_backend(|_| {
+        let chunks = vec![(Duration::ZERO, codex_stream("Held."))];
+        Answer::Events(chunks, Duration::from_secs(30))
+    });
+    let id = codex_chat(&runtime);
+    let started = std::time::Instant::now();
+    let events = send_codex(&runtime, &id, backend, closed_port());
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "finished at the event, not at the connection's close"
+    );
+    assert_eq!(tail_model_message(&runtime, &id).content, "Held.");
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_codex_401_refreshes_the_login_and_resends_once_before_an_overflow_replans() {
+    let runtime = runtime("codex-resend");
+    stage(&runtime);
+    let (issuer, refreshes) = codex_issuer();
+    let (backend, requests) = codex_backend(|call| match call {
+        1 => rejection("Unauthorized.", 401),
+        2 => rejection(
+            "Your input exceeds the context window: context_length_exceeded.",
+            400,
+        ),
+        _ => Answer::Body(200, codex_stream("Recovered.")),
+    });
+    let id = codex_chat(&runtime);
+    let events = send_codex(&runtime, &id, backend, issuer);
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
+    let bearers: Vec<Option<String>> = requests.try_iter().map(|r| r.bearer()).collect();
+    let (old, new) = (Some("access-1".to_owned()), Some("access-2".to_owned()));
+    assert_eq!(bearers, [old, new.clone(), new]);
+    let refreshed: Vec<String> = refreshes.try_iter().map(|(path, _)| path).collect();
+    assert_eq!(refreshed, ["/oauth/token"]);
+    assert_eq!(tail_model_message(&runtime, &id).content, "Recovered.");
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_codex_401_after_its_resend_fails_the_generation() {
+    let runtime = runtime("codex-resend-twice");
+    stage(&runtime);
+    let (issuer, refreshes) = codex_issuer();
+    let (backend, requests) = codex_backend(|_| rejection("Unauthorized.", 401));
+    let id = codex_chat(&runtime);
+    let events = send_codex(&runtime, &id, backend, issuer);
+    assert_eq!(failure(&events), "Unauthorized.");
+    assert_eq!(requests.try_iter().count(), 2, "exactly one resend");
+    assert_eq!(refreshes.try_iter().count(), 1, "exactly one refresh");
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_codex_generation_without_a_login_asks_the_backend_nothing() {
+    let runtime = runtime("codex-no-login");
+    stage(&runtime);
+    let (backend, requests) = codex_backend(|_| Answer::Body(200, codex_stream("Hi.")));
+    let id = open_chat(&runtime, codex::KEY, json!({"model": "gpt-5.3-codex"}));
+    let config = codex_support::loopback_codex_config(&runtime, backend, closed_port());
+    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
+    let events = runtime.stream_events();
+    Connection::new(&runtime, &chat(&runtime, &id), &config)
+        .unwrap()
+        .stream(generation);
+    let events: Vec<StreamEvent> = events.try_iter().collect();
+    assert_eq!(
+        failure(&events),
+        "OpenAI Codex is not logged in; log in from the connection settings' Login row."
+    );
+    assert_eq!(requests.try_iter().count(), 0);
 }

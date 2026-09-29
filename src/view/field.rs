@@ -19,6 +19,8 @@ pub enum Control {
     ContextRows,
     Enum,
     Json,
+    /// An account's login, logged into or out of from a list of what it can do.
+    Login,
     ModelPicker,
     ModelProviderPicker,
     MultiSelect,

@@ -43,6 +43,10 @@ pub enum Error {
     },
     /// A conditional write refused: the entry changed after the caller read it.
     Superseded,
+    /// An OAuth call or its answer failed, as the message says.
+    Oauth(String),
+    /// The login was cancelled before it finished.
+    Cancelled,
 }
 
 impl fmt::Display for Error {
@@ -78,6 +82,8 @@ impl fmt::Display for Error {
                 write!(f, "{} has no account named {account:?}.", provider.label())
             }
             Error::Superseded => write!(f, "The credential changed while it was being replaced."),
+            Error::Oauth(message) => write!(f, "{message}"),
+            Error::Cancelled => write!(f, "Login cancelled."),
         }
     }
 }

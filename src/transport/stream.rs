@@ -5,11 +5,15 @@ use serde_json::Value;
 use super::{Error, Result};
 use crate::json::{non_empty, plain, value};
 
+/// One streamed event as the runtime applies it: a delta, then done or failed.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Event {
+pub enum Event {
     Done,
+    /// The provider's message.
     Failed(String),
     Delta(Delta),
+    /// The last delta, which ends the stream as [`Event::Done`] does once it is applied.
+    Last(Delta),
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

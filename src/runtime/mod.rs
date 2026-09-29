@@ -42,7 +42,7 @@ pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
-pub use worker::Answer;
+pub use worker::{Answer, Notify};
 
 pub(crate) use provider::{counted, learned, stored_count};
 
@@ -101,6 +101,8 @@ struct Shared {
     openings: u64,
     /// Latest off-thread provider request's number; never repeats in-process.
     requests: u64,
+    /// The stop flags of the running requests that can be cancelled, by number.
+    stops: HashMap<u64, Arc<AtomicBool>>,
     endpoints: transport::Endpoints,
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
@@ -244,6 +246,7 @@ impl Runtime {
                     temporary_chat: None,
                     openings: 0,
                     requests: 0,
+                    stops: HashMap::new(),
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
@@ -281,6 +284,22 @@ impl Runtime {
 
     pub fn config(&self) -> Config {
         self.lock().config.clone()
+    }
+
+    /// Replaces the descriptor of `provider`'s key for this session, never saved: providers are
+    /// code-owned, so this is how a test points one at a loopback server.
+    pub fn set_provider(&self, provider: config::Provider) {
+        let mut shared = self.lock();
+        let shipped = (shared.config.providers.iter_mut())
+            .find(|shipped| shipped.key == provider.key)
+            .expect("every provider key is shipped");
+        *shipped = provider;
+    }
+
+    /// The credential store, `auth.json`, whose lock and generations every account operation
+    /// shares; the adapters' logins go through it.
+    pub fn credentials(&self) -> &auth::Store {
+        &self.auth
     }
 
     /// Cached after first load, a rejection included.

@@ -88,6 +88,11 @@ pub enum StreamEvent {
     Refreshed {
         chat_id: String,
     },
+    /// What a running request, a login, asks of the user, sent before its answer.
+    Notice {
+        request: u64,
+        text: String,
+    },
     RefreshFailed {
         chat_id: String,
         #[serde(rename = "message", serialize_with = "error_message")]
@@ -388,7 +393,8 @@ impl Runtime {
 }
 
 impl<'a> Connection<'a> {
-    /// A recoverable overflow is retried once, one margin smaller, unless stopped.
+    /// A refusal the adapter recovers from is retried, at most once resent and once replanned one
+    /// margin smaller, in that order, unless stopped.
     pub fn stream(&self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
         info!(
@@ -551,7 +557,7 @@ impl<'a> Connection<'a> {
         request_type: RequestType,
         source_turn: Option<&str>,
     ) -> Result<Prepared<'a>> {
-        self.api_key()?;
+        self.adapter().headers(self)?;
         self.ensure_context_size(chat_id)?;
         let connection = self.refreshed(chat_id)?;
         connection.ensure_model_provider_names();
@@ -638,6 +644,7 @@ impl<'a> Connection<'a> {
             | StreamEvent::Answered { .. }
             | StreamEvent::Refused { .. }
             | StreamEvent::Refreshed { .. }
+            | StreamEvent::Notice { .. }
             | StreamEvent::RefreshFailed { .. } => {}
         }
         if let Some(chat) = shared.open_chat(chat_id) {
@@ -672,21 +679,30 @@ impl<'a> Connection<'a> {
             shared.publish_turn(TurnEvent::Start, chat_id, turn);
             shared.publish_restamped(chat_id, target.turn_id(), &self.stamped());
         }
-        let streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
-        if let Err(error) = streamed {
+        let mut streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
+        while let Err(error) = streamed {
             if request.stop_requested() {
                 return Err(error.into());
             }
             let connection = self.refreshed(chat_id)?;
             let Some((retry, retry_snapshot)) =
-                connection.recover_overflow(&error, snapshot, source_turn)?
+                connection.recover(&error, snapshot, source_turn)?
             else {
                 return Err(error.into());
             };
-            warn!(
-                "The prompt of chat {chat_id} overflowed; retrying once within one margin less: {}",
-                Chain(&error)
-            );
+            if retry_snapshot.overflow_retry.is_some() {
+                warn!(
+                    "The prompt of chat {chat_id} overflowed; retrying once within one margin \
+                     less: {}",
+                    Chain(&error)
+                );
+            } else {
+                warn!(
+                    "The request of chat {chat_id} was refused; sending it once more with fresh \
+                     headers: {}",
+                    Chain(&error)
+                );
+            }
             *state = GenerationState::new(&connection.chat, &connection.config)?;
             *request = Arc::new(retry);
             *snapshot = retry_snapshot;
@@ -696,7 +712,7 @@ impl<'a> Connection<'a> {
             }
             shared.publish_restamped(chat_id, target.turn_id(), &connection.stamped());
             drop(shared);
-            self.stream_phase(chat_id, target, request, snapshot, state, message)?;
+            streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
         }
         state.finish(message);
         (self.adapter()).finalize(self, message, state.reasoning_tokens_base, snapshot)?;

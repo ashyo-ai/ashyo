@@ -47,6 +47,16 @@ pub enum EndpointIntent {
     TokenCount,
     Abort,
     MaxContext,
+    /// An OAuth issuer's authorization page, which a browser login opens.
+    Authorize,
+    /// An OAuth issuer's token endpoint, exchanging a code or a refresh token.
+    Token,
+    /// An OAuth issuer's revocation endpoint.
+    Revoke,
+    /// An OAuth issuer's device-code request.
+    DeviceUserCode,
+    /// An OAuth issuer's device-code poll.
+    DeviceToken,
 }
 
 /// A provider category, which decides the connection-preset fields that apply.
@@ -55,6 +65,8 @@ pub enum EndpointIntent {
 pub enum ProviderCategory {
     SelfHosted,
     Subscription,
+    /// A subscription reached through an OAuth login rather than an API key.
+    OauthSubscription,
 }
 
 /// How a context template post-processes the chat-completions message list.
@@ -172,6 +184,8 @@ node! {
 pub struct ProviderEndpoint {
     pub intent: EndpointIntent,
     pub path: String,
+    /// The host, and port if any, serving it in place of the provider's address and port.
+    pub host: Option<String>,
 }
 
 /// Code-owned: never in the config file.
@@ -410,7 +424,9 @@ impl ProviderCategory {
     pub fn connection_fields(self) -> &'static [&'static str] {
         match self {
             ProviderCategory::SelfHosted => SELF_HOSTED_FIELDS,
-            ProviderCategory::Subscription => SUBSCRIPTION_FIELDS,
+            ProviderCategory::Subscription | ProviderCategory::OauthSubscription => {
+                SUBSCRIPTION_FIELDS
+            }
         }
     }
 }

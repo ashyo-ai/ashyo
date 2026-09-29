@@ -131,6 +131,9 @@ type Generations = HashMap<(String, String), u64>;
 pub struct Store {
     path: PathBuf,
     generations: Mutex<Generations>,
+    /// Admits one token refresh at a time: the issuer rotates the refresh token, so two built on
+    /// one would race to invalidate each other. Never held with the generations' lock taken.
+    refreshing: Mutex<()>,
 }
 
 impl Store {
@@ -138,6 +141,7 @@ impl Store {
         Store {
             path,
             generations: Mutex::new(HashMap::new()),
+            refreshing: Mutex::new(()),
         }
     }
 
@@ -226,6 +230,27 @@ impl Store {
     pub(crate) fn credential(&self, provider: ProviderKey, account: &str) -> Result<Option<Value>> {
         let _lock = self.lock();
         Ok(self.load()?.entry(provider.name(), account).cloned())
+    }
+
+    /// The entry and its generation read together, so a write conditional on the generation is
+    /// conditional on that entry.
+    pub(crate) fn credential_generation(
+        &self,
+        provider: ProviderKey,
+        account: &str,
+    ) -> Result<(Option<Value>, u64)> {
+        let generations = self.lock();
+        let entry = self.load()?.entry(provider.name(), account).cloned();
+        let key = (provider.name().to_owned(), account.to_owned());
+        Ok((entry, generations.get(&key).copied().unwrap_or(0)))
+    }
+
+    /// Held across a refresh's network call, so refreshes run one at a time; poisoning is ignored,
+    /// a refresh landing whole or not at all.
+    pub(crate) fn refresh_slot(&self) -> MutexGuard<'_, ()> {
+        self.refreshing
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The count of the entry's writes this process made, a conditional write's token.

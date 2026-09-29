@@ -6,8 +6,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::config::Backend;
+use ashyo::provider::bearer;
 use ashyo::runtime::{Gate, Runtime};
-use ashyo::transport::{Cause, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
+use ashyo::transport::{
+    Cause, ContentType, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff,
+};
 use serde_json::Value;
 
 #[path = "support/http.rs"]
@@ -106,7 +109,7 @@ fn request(port: u16, read_timeout: i64) -> Request {
     Request::new(
         &backend,
         &url(port),
-        "key",
+        bearer("key"),
         r#"{"prompt":"hi"}"#.to_owned(),
         parse_error,
     )
@@ -231,7 +234,7 @@ fn a_no_answer_probe_is_not_refused() {
 #[test]
 fn a_refused_http_call_fails_under_a_second() {
     let runtime = runtime("refused-http", None);
-    let (result, elapsed) = timed(|| runtime.http_get(&url(closed_port()), "", "Failed."));
+    let (result, elapsed) = timed(|| runtime.http_get(&url(closed_port()), &[], "Failed."));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_secs(1));
 }
@@ -279,7 +282,9 @@ fn stop_retires_every_endpoint() {
 fn a_get_returns_the_body_and_connects_the_endpoint() {
     let runtime = runtime("get", None);
     let (port, requests) = serve(reply("200 OK", r#"{"result":"m"}"#));
-    let body = runtime.http_get(&url(port), "key", "Failed.").unwrap();
+    let body = runtime
+        .http_get(&url(port), &bearer("key"), "Failed.")
+        .unwrap();
     assert_eq!(body, r#"{"result":"m"}"#);
     let request = requests.recv().unwrap().to_ascii_lowercase();
     assert!(request.starts_with("get /x http/1.1\r\n"));
@@ -294,7 +299,9 @@ fn a_get_returns_the_body_and_connects_the_endpoint() {
 fn a_blank_api_key_sends_no_authorization() {
     let runtime = runtime("blank-key", None);
     let (port, requests) = serve(reply("200 OK", "{}"));
-    runtime.http_get(&url(port), " ", "Failed.").unwrap();
+    runtime
+        .http_get(&url(port), &bearer(" "), "Failed.")
+        .unwrap();
     let request = requests.recv().unwrap().to_ascii_lowercase();
     assert!(!request.contains("authorization"));
 }
@@ -304,7 +311,12 @@ fn a_post_sends_the_content() {
     let runtime = runtime("post", None);
     let (port, requests) = serve(reply("200 OK", r#"{"value":3}"#));
     let body = runtime
-        .http_post(&url(port), "", r#"{"prompt":"hi"}"#, "Failed.")
+        .http_post(
+            &url(port),
+            &[],
+            (ContentType::Json, r#"{"prompt":"hi"}"#),
+            "Failed.",
+        )
         .unwrap();
     assert_eq!(body, r#"{"value":3}"#);
     let request = requests.recv().unwrap();
@@ -321,7 +333,7 @@ fn a_rejected_call_fails_with_its_message_and_status() {
     let runtime = runtime("rejected", None);
     let (port, _requests) = serve(reply("500 Internal Server Error", "boom"));
     let error = runtime
-        .http_get(&url(port), "", "Model listing failed.")
+        .http_get(&url(port), &[], "Model listing failed.")
         .unwrap_err();
     assert_eq!(error.to_string(), "Model listing failed.");
     assert!(matches!(error, Error::RequestFailed { status: 500, .. }));
@@ -332,7 +344,7 @@ fn a_rejected_call_fails_with_its_message_and_status() {
 fn a_silent_server_times_the_call_out() {
     let runtime = runtime("silent", Some(1));
     let (port, _requests) = serve(silence(Duration::from_secs(3)));
-    let error = runtime.http_get(&url(port), "", "Failed.").unwrap_err();
+    let error = runtime.http_get(&url(port), &[], "Failed.").unwrap_err();
     assert_eq!(
         error.to_string(),
         format!("HTTP request to 127.0.0.1:{port} timed out.")
@@ -530,7 +542,8 @@ fn a_rejected_request_is_not_logged_where_it_is_raised() {
 #[test]
 fn a_requests_debug_form_leaves_out_its_api_key() {
     let backend = Backend::default();
-    let request = Request::new(&backend, &url(1), "sk-secret", String::new(), parse_error);
+    let headers = bearer("sk-secret");
+    let request = Request::new(&backend, &url(1), headers, String::new(), parse_error);
     assert!(!format!("{request:?}").contains("sk-secret"));
 }
 

@@ -523,6 +523,7 @@ pub fn decode_context_record(
         served_provider: field(record, "served_provider"),
         preflight_passes: field(record, "preflight_passes").unwrap_or_default(),
         overflow_retry: field(record, "overflow_retry"),
+        resent: false,
         request_type,
         skipped_turn_id: field(record, "skipped_turn_id"),
         time_created,

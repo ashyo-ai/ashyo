@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use crate::provider::fragments::canonical_fragment;
+
 /// OpenRouter ids naming no generation, mapped to the model each was inspected to be.
 const MODEL_EXCEPTIONS: &[(&str, &str)] = &[
     ("anthracite-org/magnum-v4-72b", "qwen-2.5"),
@@ -27,60 +29,6 @@ const MODEL_EXCEPTIONS: &[(&str, &str)] = &[
     ("thedrummer/skyfall-36b-v2", "mistral-small-3"),
     ("thedrummer/unslopnemo-12b", "mistral-nemo"),
     ("undi95/remm-slerp-l2-13b", "llama-2"),
-];
-
-/// Fragments of OpenRouter model ids, each with the canonical name of the generation it names.
-const MODEL_FRAGMENTS: &[(&str, &str)] = &[
-    ("codestral", "codestral"),
-    ("command-a", "command-a"),
-    ("command-r", "command-r"),
-    ("command-r7b", "command-r7b"),
-    ("deepseek-chat-v3", "deepseek-3"),
-    ("deepseek-r1", "deepseek-r1"),
-    ("deepseek-v3", "deepseek-3"),
-    ("deepseek-v4", "deepseek-4"),
-    ("gemini-1", "gemini-1"),
-    ("gemini-2", "gemini-2"),
-    ("gemini-3", "gemini-3"),
-    ("gemma-2", "gemma-2"),
-    ("gemma-3", "gemma-3"),
-    ("gemma-4", "gemma-4"),
-    ("glm-4", "glm-4"),
-    ("glm-5", "glm-5"),
-    ("gpt-3.5", "gpt-3.5"),
-    ("gpt-4", "gpt-4"),
-    ("gpt-4.1", "gpt-4.1"),
-    ("gpt-4o", "gpt-4o"),
-    ("gpt-5", "gpt-5"),
-    ("gpt-chat", "gpt-chat"),
-    ("gpt-oss", "gpt-oss"),
-    ("kimi-k2", "kimi-k2"),
-    ("kimi-k3", "kimi-k3"),
-    ("llama-2", "llama-2"),
-    ("llama-3", "llama-3"),
-    ("llama-4", "llama-4"),
-    ("ministral", "ministral"),
-    ("mistral-large-2402", "mistral-large-2402"),
-    ("mistral-large-2407", "mistral-large-2407"),
-    ("mistral-large-2411", "mistral-large-2411"),
-    ("mistral-large-2512", "mistral-large-2512"),
-    ("mistral-medium-3", "mistral-medium-3"),
-    ("mistral-nemo", "mistral-nemo"),
-    ("mistral-saba", "mistral-saba"),
-    ("mistral-small-24b", "mistral-small-3"),
-    ("mistral-small-26", "mistral-small-3"),
-    ("mistral-small-3", "mistral-small-3"),
-    ("mixtral", "mixtral"),
-    ("openai/o1", "o1"),
-    ("openai/o3", "o3"),
-    ("openai/o4", "o4"),
-    ("qwen-2.5", "qwen-2.5"),
-    ("qwen2.5", "qwen-2.5"),
-    ("qwen3", "qwen-3"),
-    ("qwen3.5", "qwen-3.5"),
-    ("qwen3.6", "qwen-3.6"),
-    ("qwen3.7", "qwen-3.7"),
-    ("voxtral", "voxtral"),
 ];
 
 /// Recorded from OpenRouter's model list as it is fetched, so an alias resolves to its model.
@@ -113,7 +61,7 @@ fn strip_model_variant(model: &str) -> &str {
     model.split(':').next().unwrap_or_default()
 }
 
-/// Exceptions win, else the longest fragment contained, the earliest listed among equals.
+/// Exceptions win, else the shared fragment matcher's.
 pub fn canonicalize_model_name(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
     let model = model.to_lowercase();
     let model = strip_model_variant(&model);
@@ -121,15 +69,5 @@ pub fn canonicalize_model_name(model: &str, slugs: &ModelSlugs) -> Option<&'stat
     if model.is_empty() || model.starts_with('~') {
         return None;
     }
-    lookup(MODEL_EXCEPTIONS, model).or_else(|| {
-        let mut best: Option<(&str, &'static str)> = None;
-        for &(fragment, name) in MODEL_FRAGMENTS {
-            if model.contains(fragment)
-                && best.is_none_or(|(found, _)| fragment.len() > found.len())
-            {
-                best = Some((fragment, name));
-            }
-        }
-        best.map(|(_, name)| name)
-    })
+    lookup(MODEL_EXCEPTIONS, model).or_else(|| canonical_fragment(model))
 }

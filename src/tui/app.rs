@@ -6,6 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
+use ashyo::auth::Method;
 use ashyo::chat::{SettingsPatch, Timestamp};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
@@ -24,7 +25,7 @@ use super::field::{Field, Target};
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
-use super::settings::Settings;
+use super::settings::{PendingLogin, Settings, login_under_way};
 use super::tree::Tree;
 
 /// A box over the frame, taking every key until it closes.
@@ -141,6 +142,19 @@ pub enum Action {
     DeleteAccount(ProviderKey, String),
     /// Save the key to the provider's account, a blank one leaving it holding none.
     SetCredential(ProviderKey, String, String),
+    /// Log the provider's account in by the method, on a worker.
+    Login {
+        provider: ProviderKey,
+        account: String,
+        method: Method,
+    },
+    /// Log the provider's account out, on a worker.
+    Logout {
+        provider: ProviderKey,
+        account: String,
+    },
+    /// Cancel the login pending in the settings.
+    CancelLogin,
     TestConnection,
     ResetSamplers,
     Neutralize,
@@ -857,6 +871,40 @@ impl App {
                     .map_err(error)?;
                 self.answered(|mode| matches!(mode, Mode::Edit(_)));
             }
+            Action::Login {
+                provider,
+                account,
+                method,
+            } => {
+                let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
+                    return Ok(());
+                };
+                if let Some(login) = &settings.content.logging_in {
+                    return Err(login_under_way(&login.account));
+                }
+                let request = runtime.start_login(provider, &account, method);
+                settings.content.logging_in = Some(PendingLogin {
+                    request,
+                    provider,
+                    account,
+                });
+                settings.content.login_note = None;
+            }
+            Action::Logout { provider, account } => {
+                let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
+                    return Ok(());
+                };
+                settings.content.logging_out = Some(runtime.start_logout(provider, &account));
+            }
+            Action::CancelLogin => {
+                let pending = self.boxes.iter().find_map(|surface| match surface {
+                    Surface::Settings(settings) => settings.content.logging_in.as_ref(),
+                    _ => None,
+                });
+                if let Some(login) = pending {
+                    runtime.cancel_request(login.request);
+                }
+            }
             Action::TestConnection => {
                 let subject = self.subject()?;
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
@@ -1041,6 +1089,7 @@ impl App {
                 let key = decode(value)?;
                 return self.act(Action::SetCredential(provider, account, key));
             }
+            Target::Login(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value)).map_err(error)?;
                 let display = self.ui.reasoning_display;
@@ -1179,6 +1228,16 @@ impl App {
                 self.report_on(&chat_id, error.to_string());
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
+            StreamEvent::Notice { request, text } => {
+                for surface in &mut self.boxes {
+                    if let Surface::Settings(settings) = surface
+                        && pending(&settings.content, request)
+                    {
+                        settings.content.login_note = Some(text.clone());
+                        settings.rebuild();
+                    }
+                }
+            }
             StreamEvent::Refused { request, error } => self.answer(request, Err(error.to_string())),
             StreamEvent::Refreshed { chat_id } => {
                 let runtime = Arc::clone(&self.runtime);
@@ -1254,6 +1313,27 @@ impl App {
             }
             return;
         }
+        let login = |settings: &Settings| {
+            pending(settings, request) || settings.logging_out == Some(request)
+        };
+        let logging = (self.boxes.iter())
+            .any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
+        if logging {
+            for surface in &mut self.boxes {
+                if let Surface::Settings(settings) = surface
+                    && login(&settings.content)
+                {
+                    settings.content.logging_in = None;
+                    settings.content.logging_out = None;
+                    settings.content.login_note = None;
+                }
+            }
+            self.refresh();
+            if let Err(message) = answer {
+                self.fail(message);
+            }
+            return;
+        }
         let testing = self.boxes.iter().any(|surface| {
             matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request))
         });
@@ -1313,6 +1393,11 @@ impl App {
         }
         self.refresh();
     }
+}
+
+/// Whether `request` is the settings' pending login.
+fn pending(settings: &Settings, request: u64) -> bool {
+    (settings.logging_in.as_ref()).is_some_and(|login| login.request == request)
 }
 
 fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, String> {

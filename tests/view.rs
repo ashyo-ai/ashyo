@@ -440,6 +440,7 @@ fn a_library_connection_encodes_as_pinned() {
             "connection_protocol_label": "Text Completions",
             "connection_providers": [
                 {"value": "koboldcpp", "name": "KoboldCPP"},
+                {"value": "openai-codex", "name": "OpenAI Codex"},
                 {"value": "openrouter", "name": "OpenRouter"}
             ],
             "connection_protocols": [{"value": "text_completions", "name": "Text Completions"}],

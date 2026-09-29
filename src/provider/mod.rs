@@ -1,5 +1,7 @@
 //! The provider methods and the adapters specializing them: one [`Adapter`] per provider, in [`ADAPTERS`].
 
+pub mod codex;
+mod fragments;
 pub mod koboldcpp;
 pub mod openrouter;
 
@@ -9,6 +11,7 @@ use log::{trace, warn};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
+use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, ModelMessage};
 use crate::config::{
     Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value,
@@ -19,12 +22,16 @@ use crate::context::{
 };
 use crate::json::{non_empty, value};
 use crate::prompt::{Candidate, Inputs, Role};
-use crate::runtime::{self, Connection, Runtime, counted, learned};
+use crate::runtime::{self, Connection, Notify, Runtime, counted, learned};
 use crate::tokenizer::find_canonical_vocabulary;
-use crate::transport;
+use crate::transport::{self, Event};
 
 /// Every provider, in the order a picker offers them; the only list of providers there is.
-pub static ADAPTERS: &[&dyn Adapter] = &[&koboldcpp::Koboldcpp, &openrouter::Openrouter];
+pub static ADAPTERS: &[&dyn Adapter] = &[
+    &koboldcpp::Koboldcpp,
+    &codex::Codex,
+    &openrouter::Openrouter,
+];
 
 /// A registered provider's name, as the config and the chat bundles write it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -125,9 +132,50 @@ pub trait Adapter: Sync {
         Ok(Vec::new())
     }
 
-    /// Whether `error` refused an overflowing prompt that a smaller plan may fit.
-    fn recoverable_overflow(&self, _error: &transport::Error, _snapshot: &Snapshot) -> bool {
-        false
+    /// The headers every call to the backend sends, the credential among them; the account's
+    /// API key as a bearer by default, none when it is blank.
+    fn headers(&self, connection: &Connection) -> runtime::Result<Vec<(String, String)>> {
+        Ok(bearer(&connection.api_key()?))
+    }
+
+    /// One streamed event's data, none once the stream ended; the transport's chat- and
+    /// text-completions reading by default.
+    fn decode_event(&self, event: Option<&str>) -> transport::Result<Event> {
+        transport::decode(event)
+    }
+
+    /// What to do about the refusal `error` of the request `snapshot` planned: send it again,
+    /// plan it again smaller, or fail.
+    fn recover(
+        &self,
+        _connection: &Connection,
+        _error: &transport::Error,
+        _snapshot: &Snapshot,
+    ) -> Recovery {
+        Recovery::No
+    }
+
+    /// Logs `account` in by `method`, telling the user what to do through `notify`, whose stop
+    /// flag cancels it; a provider without a login refuses.
+    fn login(
+        &self,
+        _runtime: &Runtime,
+        _account: &str,
+        _method: LoginMethod,
+        _notify: &Notify,
+    ) -> runtime::Result<()> {
+        Err(runtime::Error::NoLogin(self.key()))
+    }
+
+    /// Logs `account` out, leaving it holding nothing; a provider without a login refuses.
+    fn logout(&self, _runtime: &Runtime, _account: &str) -> runtime::Result<()> {
+        Err(runtime::Error::NoLogin(self.key()))
+    }
+
+    /// Revokes what the account's `entry`, read before it goes, grants at the provider; nothing by
+    /// default.
+    fn revoke(&self, _runtime: &Runtime, _entry: &Value) -> runtime::Result<()> {
+        Ok(())
     }
 
     /// How far a prompt's estimate may fall short of the backend's count before any is learned.
@@ -207,6 +255,25 @@ pub trait Adapter: Sync {
     }
 }
 
+/// What a refused request does next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Recovery {
+    /// Fail with the refusal.
+    No,
+    /// Plan the prompt again within one margin less and send that.
+    Replan,
+    /// Send the same body again with fresh headers.
+    Resend,
+}
+
+/// A bearer authorization of `key`; none when it is blank.
+pub fn bearer(key: &str) -> Vec<(String, String)> {
+    if key.trim().is_empty() {
+        return Vec::new();
+    }
+    vec![("Authorization".to_owned(), format!("Bearer {key}"))]
+}
+
 /// What an account of a provider holds, in the provider's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialState {
@@ -248,6 +315,7 @@ fn endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
     ProviderEndpoint {
         intent,
         path: path.to_owned(),
+        host: None,
     }
 }
 

@@ -1,4 +1,5 @@
-//! Logs method, URL, status, duration at `debug`, bodies at `trace`; never headers (API key).
+//! Logs method, URL, status, duration at `debug`, bodies at `trace`; never headers (credentials),
+//! and never a secret call's bodies.
 
 use std::cell::RefCell;
 use std::io;
@@ -158,14 +159,31 @@ pub(crate) fn agent() -> Agent {
     Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
-/// A JSON content type, and a bearer authorization unless `api_key` is blank.
-fn headers<B>(builder: RequestBuilder<B>, api_key: &str) -> RequestBuilder<B> {
-    let builder = builder.header("Content-Type", "application/json");
-    if api_key.trim().is_empty() {
-        builder
-    } else {
-        builder.header("Authorization", format!("Bearer {api_key}"))
+/// The largest body a secret call reads, an OAuth answer among them.
+const SECRET_BODY_LIMIT: u64 = 1 << 20;
+
+/// What a request's body is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentType {
+    Json,
+    /// `application/x-www-form-urlencoded`, as an OAuth token call posts.
+    Form,
+}
+
+impl ContentType {
+    fn mime(self) -> &'static str {
+        match self {
+            ContentType::Json => "application/json",
+            ContentType::Form => "application/x-www-form-urlencoded",
+        }
     }
+}
+
+/// Each of `headers`, in order.
+fn headers<B>(builder: RequestBuilder<B>, headers: &[(String, String)]) -> RequestBuilder<B> {
+    (headers.iter()).fold(builder, |builder, (name, value)| {
+        builder.header(name, value)
+    })
 }
 
 fn classify<T>(error: ureq::Error) -> Reply<T> {
@@ -245,11 +263,12 @@ fn read_all(body: Body) -> Result<String, ureq::Error> {
 pub(crate) fn get(
     agent: &Agent,
     url: &str,
-    api_key: &str,
+    sent: &[(String, String)],
     read_timeout: Duration,
 ) -> Reply<String> {
     let call = Call::start("GET", url);
-    let request = headers(agent.get(url), api_key)
+    let request = headers(agent.get(url), sent)
+        .header("Content-Type", ContentType::Json.mime())
         .config()
         .timeout_recv_response(Some(read_timeout))
         .timeout_recv_body(Some(read_timeout))
@@ -261,13 +280,14 @@ pub(crate) fn get(
 pub(crate) fn post(
     agent: &Agent,
     url: &str,
-    api_key: &str,
-    content: &str,
+    sent: &[(String, String)],
+    (content_type, content): (ContentType, &str),
     read_timeout: Duration,
 ) -> Reply<String> {
     let call = Call::start("POST", url);
     trace!("POST {url} sends body: {content}");
-    let request = headers(agent.post(url), api_key)
+    let request = headers(agent.post(url), sent)
+        .header("Content-Type", content_type.mime())
         .config()
         .timeout_recv_response(Some(read_timeout))
         .timeout_recv_body(Some(read_timeout))
@@ -277,19 +297,56 @@ pub(crate) fn post(
     })
 }
 
-/// The streamed body times out only per read, after `read_timeout` without data.
+/// A JSON body; the streamed body times out only per read, after `read_timeout` without data.
 pub(crate) fn post_stream(
     agent: &Agent,
     url: &str,
-    api_key: &str,
+    sent: &[(String, String)],
     content: &str,
     read_timeout: Duration,
 ) -> Reply<BodyReader<'static>> {
     let call = Call::start("POST", url);
     trace!("POST {url} sends body: {content}");
-    let request = headers(agent.post(url), api_key)
+    let request = headers(agent.post(url), sent)
+        .header("Content-Type", ContentType::Json.mime())
         .config()
         .timeout_recv_response(Some(read_timeout))
         .build();
     finish(&call, request.send(content), |body| Ok(body.into_reader()))
+}
+
+/// A post whose bodies both ways are secrets, never logged, the answer's bounded at 1 MiB; every
+/// status is an answer, each with its body; receiving each times out after `timeout`.
+pub(crate) fn post_secret(
+    agent: &Agent,
+    url: &str,
+    (content_type, content): (ContentType, &str),
+    timeout: Duration,
+) -> Reply<(u16, String)> {
+    let call = Call::start("POST", url);
+    let request = agent
+        .post(url)
+        .header("Content-Type", content_type.mime())
+        .config()
+        .timeout_recv_response(Some(timeout))
+        .timeout_recv_body(Some(timeout))
+        .build();
+    let response = match request.send(content) {
+        Ok(response) => response,
+        Err(error) => {
+            call.log(None);
+            return classify(error);
+        }
+    };
+    let status = response.status().as_u16();
+    call.log(Some(status));
+    let body = response
+        .into_body()
+        .into_with_config()
+        .limit(SECRET_BODY_LIMIT)
+        .read_to_string();
+    match body {
+        Ok(body) => Reply::Ok((status, body)),
+        Err(error) => classify(error),
+    }
 }
