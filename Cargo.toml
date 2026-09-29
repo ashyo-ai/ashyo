@@ -28,3 +28,9 @@ uuid = { version = "1.26.1", default-features = false, features = ["v4", "std"] 
 
 [dev-dependencies]
 libc = "0.2.189"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+opt-level = "z"
+strip = true
