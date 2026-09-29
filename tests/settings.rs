@@ -9,6 +9,11 @@ use ashyo::config::{
 use ashyo::runtime::{self, Paths, Runtime};
 use serde_json::{Map, Value, json};
 
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
+
 fn config_value() -> Value {
     json!({
         "connection_presets": [
@@ -33,10 +38,6 @@ fn config_value() -> Value {
 
 fn config() -> Config {
     Config::from_value(&config_value()).unwrap()
-}
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
 }
 
 fn name(text: &str) -> Option<String> {

@@ -6,7 +6,12 @@ use ashyo::chat::{
     messages_to_string, state_to_string,
 };
 use ashyo::config::Config;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
@@ -1153,10 +1158,6 @@ fn full_config() -> Config {
     .unwrap()
 }
 
-fn overrides(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
-}
-
 /// A bundle selecting every item of [`full_config`], each selection with overrides.
 fn full_bundle(turns: Vec<Turn>) -> Bundle {
     let mut bundle = bundle();
@@ -1164,20 +1165,20 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     bundle.turns = chain(turns);
     let state = &mut bundle.state;
     state.connection.preset = Some("Local".to_owned());
-    state.connection.overrides = overrides(json!({"port": 5002}));
+    state.connection.overrides = map(json!({"port": 5002}));
     state.samplers.chat_completions.preset = Some("Creative".to_owned());
-    state.samplers.chat_completions.overrides = overrides(json!({"temperature": 1.2}));
+    state.samplers.chat_completions.overrides = map(json!({"temperature": 1.2}));
     state.samplers.chat_completions.hidden_groups = vec!["penalties".to_owned()];
     state.samplers.text_completions.preset = Some("Precise".to_owned());
-    state.samplers.text_completions.overrides = overrides(json!({"top_k": 40}));
+    state.samplers.text_completions.overrides = map(json!({"top_k": 40}));
     state.prompt.system_prompt.preset = Some("Neutral".to_owned());
-    state.prompt.system_prompt.overrides = overrides(json!({"content": "Be terse."}));
+    state.prompt.system_prompt.overrides = map(json!({"content": "Be terse."}));
     state.prompt.context_template.preset = Some("Story".to_owned());
     state.prompt.instruct_template.preset = Some("Plain".to_owned());
     state.participants.persona.preset = "Ada".to_owned();
-    state.participants.persona.overrides = overrides(json!({"description": "Tired."}));
+    state.participants.persona.overrides = map(json!({"description": "Tired."}));
     state.participants.character.preset = "Aria".to_owned();
-    state.participants.character.overrides = overrides(json!({"scenario": "Tea."}));
+    state.participants.character.overrides = map(json!({"scenario": "Tea."}));
     bundle
 }
 
@@ -1250,10 +1251,7 @@ fn loading_with_every_item_absent_resets_each_selection() {
     expected.participants.character.preset = "Assistant".to_owned();
     expected.participants.character.overrides.clear();
     assert_eq!(chat.state, expected);
-    assert_eq!(
-        chat.state.connection.overrides,
-        overrides(json!({"port": 5002}))
-    );
+    assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})));
     assert_eq!(
         chat.state.samplers.chat_completions.hidden_groups,
         ["penalties"]

@@ -11,12 +11,13 @@ use ashyo::prompt::{
 };
 use serde_json::{Map, Value, json};
 
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
+
 const SYSTEM_PROMPT: &str =
     "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
-}
 
 /// The shipped config with the default context template rendering only the system prompt row,
 /// untrimmed, and adding no persona stop string.

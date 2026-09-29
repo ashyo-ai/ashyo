@@ -18,6 +18,11 @@ use ashyo::view::{
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
+
 fn config_value() -> Value {
     json!({
         "connection_presets": [
@@ -53,10 +58,6 @@ fn runtime(name: &str) -> (Paths, Runtime) {
     fs::write(&paths.config_file, config_value().to_string()).unwrap();
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     (paths, runtime)
-}
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
 }
 
 fn to_json(value: &impl Serialize) -> Value {

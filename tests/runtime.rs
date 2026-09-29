@@ -19,8 +19,12 @@ use ashyo::runtime::{Answer, Direction, Error, Paths, Runtime, StreamEvent};
 use ashyo::view::GreetingChange;
 use serde_json::{Map, Value, json};
 
+#[path = "support/json.rs"]
+mod json;
 #[path = "support/log.rs"]
 mod logs;
+
+use json::map;
 
 /// Fresh paths under a scratch root that does not exist yet.
 fn scratch(name: &str) -> Paths {
@@ -1068,16 +1072,12 @@ fn discarding_the_temporary_chat_needs_one_open() {
     ));
 }
 
-fn values(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
-}
-
 #[test]
 fn a_ui_update_is_saved_and_kept() {
     let paths = scratch("ui-update");
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     runtime
-        .update_ui(&values(
+        .update_ui(&map(
             json!({"color_scheme": "rose_mist", "show_message_indices": false}),
         ))
         .unwrap();
@@ -1087,7 +1087,7 @@ fn a_ui_update_is_saved_and_kept() {
     assert_eq!(runtime.config(), expected);
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
     runtime
-        .update_ui(&values(json!({"color_scheme": "blue_graphite"})))
+        .update_ui(&map(json!({"color_scheme": "blue_graphite"})))
         .unwrap();
     let saved: Value =
         serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
@@ -1112,7 +1112,7 @@ fn a_refused_ui_update_keeps_nothing() {
         ),
     ];
     for (change, path) in cases {
-        let Error::Config(error) = runtime.update_ui(&values(change)).unwrap_err() else {
+        let Error::Config(error) = runtime.update_ui(&map(change)).unwrap_err() else {
             panic!("a config error");
         };
         assert_eq!(error.path(), Some(path));
@@ -1127,7 +1127,7 @@ fn a_ui_update_that_fails_to_save_keeps_nothing() {
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     fs::create_dir_all(paths.config_file.with_extension("tmp")).unwrap();
     let error = runtime
-        .update_ui(&values(json!({"render_markdown": false})))
+        .update_ui(&map(json!({"render_markdown": false})))
         .unwrap_err();
     assert!(matches!(error, Error::Config(_)), "{error}");
     assert_eq!(runtime.config(), Config::default());
@@ -1212,7 +1212,7 @@ fn closed_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let id = runtime.create_chat(None);
     let patch = SettingsPatch {
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),
-        connection_overrides: values(json!({"address": "127.0.0.1", "port": port})),
+        connection_overrides: map(json!({"address": "127.0.0.1", "port": port})),
         ..Default::default()
     };
     runtime.update_chat_settings(&id, &patch).unwrap();

@@ -16,6 +16,11 @@ use ashyo::provider::encode_request;
 use ashyo::tokenizer::{ModelSlugs, Vocabularies, shipped_tokenizers_dir};
 use serde_json::{Map, Value, json};
 
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
+
 const UNICODE_CONTENT: &str = "A naïve café — with an émoji 😀.\nSecond line.";
 
 const NO_GRACE: Duration = Duration::ZERO;
@@ -28,10 +33,6 @@ fn scratch(name: &str) -> (PathBuf, Store) {
     let _ = fs::remove_dir_all(&dir);
     let store = Store::new(&dir);
     (dir, store)
-}
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
 }
 
 /// The shipped config with the default context template rendering only the system prompt.

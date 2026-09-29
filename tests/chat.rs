@@ -8,6 +8,11 @@ use ashyo::chat::{
 };
 use serde_json::{Map, Value, json};
 
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
+
 fn scratch(name: &str) -> PathBuf {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join("chat")
@@ -18,10 +23,6 @@ fn scratch(name: &str) -> PathBuf {
 
 fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
-}
-
-fn overrides(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
 }
 
 fn meta() -> Meta {
@@ -45,12 +46,12 @@ fn state() -> State {
     State {
         connection: Selection {
             preset: Some("Local".to_owned()),
-            overrides: overrides(json!({"port": 5001})),
+            overrides: map(json!({"port": 5001})),
         },
         samplers: Samplers {
             chat_completions: SamplerSelection {
                 preset: Some("Creative".to_owned()),
-                overrides: overrides(json!({"temperature": 1.2, "stop": ["\n"]})),
+                overrides: map(json!({"temperature": 1.2, "stop": ["\n"]})),
                 hidden_groups: vec!["penalties".to_owned()],
             },
             text_completions: SamplerSelection {
@@ -62,7 +63,7 @@ fn state() -> State {
         prompt: Prompt {
             system_prompt: Selection {
                 preset: Some("Neutral".to_owned()),
-                overrides: overrides(json!({"content": "Be brief."})),
+                overrides: map(json!({"content": "Be brief."})),
             },
             context_template: TemplateSelection {
                 preset: Some("Default".to_owned()),
@@ -78,7 +79,7 @@ fn state() -> State {
             },
             character: ParticipantSelection {
                 preset: "Assistant".to_owned(),
-                overrides: overrides(json!({"description": "Kind."})),
+                overrides: map(json!({"description": "Kind."})),
             },
         },
         leaf: None,

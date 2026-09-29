@@ -11,23 +11,22 @@ use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
 use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
 use ashyo::view::TurnView;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/json.rs"]
+mod json;
 #[path = "support/log.rs"]
 mod logs;
 
 use http::{Answer, events, serve};
+use json::map;
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
 
 const KOBOLDCPP_ERROR_BODY: &str =
     r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
-}
 
 fn root(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_TARGET_TMPDIR"))

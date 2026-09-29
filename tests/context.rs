@@ -19,16 +19,17 @@ use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
     ModelSlugs, Vocabularies, select_tokenizer_vocabulary, shipped_tokenizers_dir,
 };
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
+
+#[path = "support/json.rs"]
+mod json;
+
+use json::map;
 
 const SYSTEM_PROMPT: &str =
     "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
-}
 
 /// The shipped config with the default context template rendering the context `rows`,
 /// untrimmed.

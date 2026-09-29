@@ -24,10 +24,13 @@ use serde_json::{Map, Value, json};
 
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/json.rs"]
+mod json;
 #[path = "support/log.rs"]
 mod logs;
 
 use http::{closed_port, serve};
+use json::map;
 
 const SYSTEM_PROMPT: &str =
     "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
@@ -36,10 +39,6 @@ const KOBOLDCPP_ERROR_BODY: &str =
     r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
-
-fn map(value: Value) -> Map<String, Value> {
-    value.as_object().unwrap().clone()
-}
 
 /// A prepared runtime under a fresh scratch root.
 fn runtime(name: &str) -> Runtime {
