@@ -211,6 +211,13 @@ impl Runtime {
     /// The returned runtime is running, though no loop runs until [`Runtime::run`] is called. An
     /// API key the config still holds moves to an account, which the preset or defaults name.
     pub fn prepare(paths: Paths) -> Result<Runtime> {
+        let vocabularies = Arc::new(Vocabularies::new(paths.shipped_tokenizers_dir.clone()));
+        Runtime::prepare_sharing(paths, vocabularies)
+    }
+
+    /// As [`Runtime::prepare`], over `vocabularies` other runtimes may share, so a test binary
+    /// parses each shipped vocabulary once.
+    pub fn prepare_sharing(paths: Paths, vocabularies: Arc<Vocabularies>) -> Result<Runtime> {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
         create_dir(&paths.chats_dir)?;
@@ -219,7 +226,6 @@ impl Runtime {
         accounts::adopt_config_keys(&auth, &mut config, held)?;
         let mut catalog = Catalog::new();
         catalog::catalog_chats(&paths.chats_dir, &mut catalog)?;
-        let vocabularies = Vocabularies::new(paths.shipped_tokenizers_dir.clone());
         info!(
             "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
             paths.config_file.display(),
@@ -248,7 +254,7 @@ impl Runtime {
             }),
             auth,
             agent: crate::transport::agent(),
-            vocabularies: Arc::new(vocabularies),
+            vocabularies,
         })
     }
 

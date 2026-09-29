@@ -693,11 +693,11 @@ fn a_presets_api_key_becomes_an_account_its_preset_names() {
         assert_eq!(key(openrouter::KEY, "Defaults"), "defaults");
         assert_eq!(key(koboldcpp::KEY, "Local"), "local");
     };
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = scratch::prepare(paths.clone());
     check(&runtime);
     assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), text, "the config is not rewritten by the load");
     drop(runtime);
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = scratch::prepare(paths.clone());
     check(&runtime);
     assert_eq!(runtime.accounts(openrouter::KEY).unwrap().len(), 4, "a second load moves nothing again");
     runtime.update_ui(&serde_json::Map::new()).unwrap();
@@ -705,5 +705,5 @@ fn a_presets_api_key_becomes_an_account_its_preset_names() {
     assert!(!all_keys(&saved).contains(&"api_key".to_owned()), "{saved}");
     assert_eq!(saved["connection_presets"][1]["account"], "Clash-2");
     drop(runtime);
-    check(&Runtime::prepare(paths).unwrap());
+    check(&scratch::prepare(paths));
 }

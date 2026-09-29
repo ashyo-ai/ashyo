@@ -1,11 +1,14 @@
-//! Per-name scratch directories under `target/tmp/<binary>/`, fresh for the test naming one.
+//! Per-name scratch directories under `target/tmp/<binary>/`, fresh for the test naming one, and
+//! runtimes over them sharing the shipped vocabularies.
 
 #![allow(dead_code)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 
 use ashyo::runtime::{Paths, Runtime};
+use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 
 /// As it is, not made fresh.
 fn root(name: &str) -> PathBuf {
@@ -17,8 +20,15 @@ fn layout(root: &Path) -> Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
         credentials_file: root.join("data").join("ashyo").join("auth.json"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
+        shipped_tokenizers_dir: shipped_tokenizers_dir(),
     }
+}
+
+/// The shipped vocabularies, each parsed once per binary and shared by every runtime and test.
+pub fn vocabularies() -> &'static Arc<Vocabularies> {
+    static SHIPPED: LazyLock<Arc<Vocabularies>> =
+        LazyLock::new(|| Arc::new(Vocabularies::new(shipped_tokenizers_dir())));
+    &SHIPPED
 }
 
 /// Removed with all it held if a run before left it.
@@ -38,9 +48,14 @@ pub fn chats_dir(name: &str) -> PathBuf {
     layout(&root(name)).chats_dir
 }
 
+/// Over the shared vocabularies.
+pub fn prepare(paths: Paths) -> Runtime {
+    Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap()
+}
+
 pub fn prepared(name: &str) -> (Paths, Runtime) {
     let paths = paths(name);
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = prepare(paths.clone());
     (paths, runtime)
 }
 
@@ -53,6 +68,6 @@ pub fn seeded(name: &str, config: &str) -> (Paths, Runtime) {
     let paths = paths(name);
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(&paths.config_file, config).unwrap();
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = prepare(paths.clone());
     (paths, runtime)
 }

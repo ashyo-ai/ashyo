@@ -25,7 +25,8 @@ mod scratch;
 #[path = "support/transcript.rs"]
 mod transcript;
 
-use estimate::{NoCounts, estimator, vocabularies};
+use estimate::{NoCounts, estimator};
+use scratch::vocabularies;
 use json::map;
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript, populate_long_transcript,

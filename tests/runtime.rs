@@ -117,7 +117,7 @@ fn the_catalog_holds_every_chat_and_skips_the_rest() {
     fs::write(paths.chats_dir.join("meta.json"), "{}").unwrap();
 
     let mark = logs::mark();
-    let catalog = Runtime::prepare(paths.clone()).unwrap().catalog();
+    let catalog = scratch::prepare(paths.clone()).catalog();
     for id in ["not-json", "bad-shape"] {
         let skipped = format!("Skipped chat {id}: metadata file has invalid JSON.");
         assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
@@ -135,7 +135,7 @@ fn display_name_is_the_name_or_else_persona_and_character() {
     let paths = scratch::paths("display-name");
     write(&paths, &bundle("named", Some("Tea")));
     write(&paths, &bundle("unnamed", None));
-    let catalog = Runtime::prepare(paths).unwrap().catalog();
+    let catalog = scratch::prepare(paths).catalog();
     assert_eq!(catalog["named"].display_name, "Tea");
     assert_eq!(catalog["unnamed"].display_name, " / Aria");
 }
@@ -150,7 +150,7 @@ fn file_size_counts_every_file_recursively() {
     fs::write(nested.join("blob"), "0123456789").unwrap();
     let expected =
         ["meta.json", "state.json", "messages.jsonl"].iter().map(|name| file_len(&dir.join(name))).sum::<u64>() + 10;
-    let catalog = Runtime::prepare(paths).unwrap().catalog();
+    let catalog = scratch::prepare(paths).catalog();
     assert_eq!(catalog["a"].file_size, expected);
 }
 
@@ -171,7 +171,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
     write(&paths, &unmodified);
     let unmodified_meta = fs::read_to_string(paths.chats_dir.join("unmodified/meta.json")).unwrap();
 
-    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let runtime = Arc::new(scratch::prepare(paths.clone()));
     runtime.open_chat("modified").unwrap();
     runtime.open_chat("unmodified").unwrap();
     let before = runtime.catalog();
@@ -203,7 +203,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
 #[test]
 fn the_loop_exits_promptly_after_stop() {
     let paths = scratch::paths("stop");
-    let runtime = Arc::new(Runtime::prepare(paths).unwrap());
+    let runtime = Arc::new(scratch::prepare(paths));
     let looping = run_loop(&runtime);
     thread::sleep(Duration::from_millis(250));
     let stopped_at = Instant::now();
@@ -312,7 +312,7 @@ fn closing_a_chat_that_is_not_open_does_nothing() {
 fn opening_normalizes_the_chat_against_the_config() {
     let paths = scratch::paths("open-normalizes");
     write(&paths, &bundle("a", None));
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = scratch::prepare(paths.clone());
     let chat = runtime.open_chat("a").unwrap();
     assert_eq!(chat.state.participants.persona.preset, "User");
     assert_eq!(chat.state.participants.character.preset, "Assistant");
@@ -324,7 +324,7 @@ fn opening_normalizes_the_chat_against_the_config() {
 fn opening_an_open_chat_normalizes_it_and_writes_its_state() {
     let paths = scratch::paths("reopen-normalizes");
     write(&paths, &openable(bundle("a", None)));
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = scratch::prepare(paths.clone());
     runtime.open_chat("a").unwrap();
     runtime
         .with_chat("a", |chat| {
@@ -742,7 +742,7 @@ fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
 #[test]
 fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let paths = scratch::paths("context-gc");
-    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let runtime = Arc::new(scratch::prepare(paths.clone()));
     let id = runtime.create_chat(None);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
@@ -760,7 +760,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
 #[test]
 fn a_failed_task_is_logged_once() {
     let paths = scratch::paths("task-failure");
-    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let runtime = Arc::new(scratch::prepare(paths.clone()));
     let id = runtime.create_chat(None);
     let store = Store::new(&paths.chats_dir.join(&id));
     fs::create_dir_all(store.dir()).unwrap();
@@ -779,7 +779,7 @@ fn a_failed_task_is_logged_once() {
 #[test]
 fn a_temporary_chat_is_never_saved_and_records_nothing() {
     let paths = scratch::paths("temporary");
-    let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
+    let runtime = Arc::new(scratch::prepare(paths.clone()));
     let id = runtime.create_temporary_chat(Some("Scratch".to_owned()));
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Scratch"));
     connect(&runtime, &id);

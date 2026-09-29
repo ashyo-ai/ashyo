@@ -6,14 +6,12 @@ use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
     AddedToken, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file, shipped_tokenizers_dir,
 };
-use serde_json::Value;
+use serde::Deserialize;
 
-#[path = "support/estimate.rs"]
-mod estimate;
 #[path = "support/scratch.rs"]
 mod scratch;
 
-use estimate::vocabularies;
+use scratch::vocabularies;
 
 fn scratch(name: &str) -> PathBuf {
     let dir = scratch::dir(name);
@@ -146,25 +144,6 @@ fn a_vocabulary_reads_its_added_tokens_by_id() {
 }
 
 #[test]
-fn every_shipped_vocabulary_keeps_its_declared_added_tokens_in_file_order() {
-    let vocabularies = vocabularies();
-    for &name in SHIPPED {
-        let file = shipped_tokenizers_dir().join(format!("{name}.json"));
-        let value: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
-        let declared: Vec<(u64, &str)> = value["added_tokens"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|token| (token["id"].as_u64().unwrap(), token["content"].as_str().unwrap()))
-            .collect();
-        let vocabulary = vocabularies.get(name).unwrap();
-        let loaded: Vec<(u64, &str)> =
-            vocabulary.added_tokens().iter().map(|token| (u64::from(token.id), token.content.as_str())).collect();
-        assert_eq!(loaded, declared, "{name}");
-    }
-}
-
-#[test]
 fn template_overhead_is_read_from_the_template_and_left_out_of_content() {
     let vocabularies = vocabularies();
     let expected: &[(&str, &[u32])] = &[
@@ -252,22 +231,6 @@ const SHIPPED: &[&str] = &[
     "qwen3.5",
 ];
 
-#[test]
-fn every_shipped_vocabulary_loads() {
-    let vocabularies = vocabularies();
-    let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
-        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
-        .collect();
-    names.sort_unstable();
-    assert_eq!(names, SHIPPED);
-    for name in names {
-        assert!(vocabularies.get(&name).is_ok(), "{name}");
-    }
-}
-
 /// One line per text, before the added-token case.
 const GOLDEN_CORPUS: &[&str] = &[
     "",
@@ -293,25 +256,57 @@ const GOLDEN_CORPUS: &[&str] = &[
     "she offered him tea\tthen coffee\tthen silence",
 ];
 
-#[test]
-fn shipped_vocabularies_encode_their_goldens() {
-    let vocabularies = vocabularies();
-    let mut mismatches = Vec::new();
-    for &name in SHIPPED {
-        let vocabulary = vocabularies.get(name).unwrap();
-        let added: Vec<&str> = vocabulary.added_tokens().iter().take(3).map(|token| token.content.as_str()).collect();
-        let added_case = format!("before {} after", added.join(" mid "));
-        let mut rendered = String::new();
-        for text in GOLDEN_CORPUS.iter().copied().chain([added_case.as_str()]) {
-            let ids: Vec<String> = vocabulary.encode(text).unwrap().iter().map(u32::to_string).collect();
-            rendered.push_str(&ids.join(" "));
-            rendered.push('\n');
-        }
-        let path =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("tokenizer_{name}.golden"));
-        if rendered != fs::read_to_string(&path).unwrap() {
-            mismatches.push(name);
-        }
+/// The added tokens a vocabulary file declares, in its order; the rest of the file is skipped, not built.
+#[derive(Deserialize)]
+struct DeclaredTokens {
+    added_tokens: Vec<DeclaredToken>,
+}
+
+#[derive(Deserialize)]
+struct DeclaredToken {
+    id: u32,
+    content: String,
+}
+
+/// Loaded, its added tokens as the file declares them in its order, and its golden encoding.
+fn check_shipped(vocabularies: &Vocabularies, name: &str) -> Result<(), String> {
+    let vocabulary = vocabularies.get(name).map_err(|error| error.to_string())?;
+    let file = shipped_tokenizers_dir().join(format!("{name}.json"));
+    let declared: DeclaredTokens = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    let declared: Vec<(u32, &str)> =
+        declared.added_tokens.iter().map(|token| (token.id, token.content.as_str())).collect();
+    let loaded: Vec<(u32, &str)> =
+        vocabulary.added_tokens().iter().map(|token| (token.id, token.content.as_str())).collect();
+    if loaded != declared {
+        return Err(format!("{name} loads {loaded:?} for the declared {declared:?}"));
     }
-    assert!(mismatches.is_empty(), "mismatched goldens: {mismatches:?}");
+    let added: Vec<&str> = vocabulary.added_tokens().iter().take(3).map(|token| token.content.as_str()).collect();
+    let added_case = format!("before {} after", added.join(" mid "));
+    let mut rendered = String::new();
+    for text in GOLDEN_CORPUS.iter().copied().chain([added_case.as_str()]) {
+        let ids: Vec<String> = vocabulary.encode(text).unwrap().iter().map(u32::to_string).collect();
+        rendered.push_str(&ids.join(" "));
+        rendered.push('\n');
+    }
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("tokenizer_{name}.golden"));
+    if rendered != fs::read_to_string(&path).unwrap() {
+        return Err(format!("{name} mismatches its golden"));
+    }
+    Ok(())
+}
+
+/// The shipped set is exactly `SHIPPED`, each loaded once for every check.
+#[test]
+fn every_shipped_vocabulary_loads_with_its_declared_added_tokens_and_encodes_its_golden() {
+    let vocabularies = vocabularies();
+    let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+        .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
+        .collect();
+    names.sort_unstable();
+    assert_eq!(names, SHIPPED);
+    let failures: Vec<String> = SHIPPED.iter().filter_map(|&name| check_shipped(vocabularies, name).err()).collect();
+    assert!(failures.is_empty(), "{failures:#?}");
 }

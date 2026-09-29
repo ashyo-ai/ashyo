@@ -592,7 +592,7 @@ fn a_chat_view_lists_its_path_with_each_turns_active_message() {
     write(&paths, &bundle("c1", turns));
     let runtime = {
         drop(runtime);
-        Runtime::prepare(paths).unwrap()
+        scratch::prepare(paths)
     };
     runtime.open_chat("c1").unwrap();
     let view = runtime.chat_view("c1").unwrap();
@@ -649,7 +649,7 @@ fn the_tree_lists_every_turn_on_every_branch_and_the_leaf() {
     write(&paths, &bundle("c1", turns));
     let runtime = {
         drop(runtime);
-        Runtime::prepare(paths).unwrap()
+        scratch::prepare(paths)
     };
     runtime.open_chat("c1").unwrap();
     runtime.switch_leaf("c1", Some("t1")).unwrap();
@@ -721,7 +721,7 @@ fn the_frontend_view_hides_stale_counts() {
     let turns = vec![turn("t1", vec![human("m1", "Hello.")]), turn("t2", vec![Message::Model(message)])];
     write(&paths, &bundle("c1", turns));
     drop(runtime);
-    let runtime = Runtime::prepare(paths).unwrap();
+    let runtime = scratch::prepare(paths);
     runtime.open_chat("c1").unwrap();
     let tokens = || {
         let model = runtime.turn_view("c1", "t2").unwrap().message.unwrap().model.unwrap();
@@ -759,7 +759,7 @@ fn a_human_message_hides_its_edited_content_count() {
     let (paths, runtime) = runtime("stale-human");
     write(&paths, &bundle("c1", vec![turn("t1", vec![human("m1", "Hello.")])]));
     drop(runtime);
-    let runtime = Runtime::prepare(paths).unwrap();
+    let runtime = scratch::prepare(paths);
     runtime.open_chat("c1").unwrap();
     let count = || {
         let turn: TurnView = runtime.turn_view("c1", "t1").unwrap();
@@ -801,7 +801,7 @@ fn the_chat_list_filters_sorts_and_pages() {
     for bundle in [&first, &second, &third] {
         write(&paths, bundle);
     }
-    let runtime = Runtime::prepare(paths).unwrap();
+    let runtime = scratch::prepare(paths);
     assert_eq!(listed(&runtime, &query(ChatSort::TimeModified, false, "")), ["a", "c", "b"]);
     assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, true, "")), ["b", "c", "a"]);
     assert_eq!(listed(&runtime, &query(ChatSort::DisplayName, true, "")), ["c", "a", "b"]);

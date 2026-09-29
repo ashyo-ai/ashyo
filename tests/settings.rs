@@ -693,6 +693,7 @@ fn providers_expose_their_endpoints_protocols_and_connection_fields() {
     assert_eq!(kobold.protocol(None), Some(Protocol::TextCompletions));
     assert_eq!(router.protocol(Some(Protocol::ChatCompletions)), Some(Protocol::ChatCompletions));
     assert_eq!(kobold.endpoint(EndpointIntent::TokenCount).unwrap().path, "api/extra/tokencount");
+    assert_eq!(kobold.endpoint(EndpointIntent::MaxContext).unwrap().path, "api/extra/true_max_context_length");
     assert!(kobold.endpoint(EndpointIntent::ModelList).is_none());
     assert_eq!(kobold.connection_fields(), ["address", "port"]);
     assert_eq!(
@@ -1144,12 +1145,12 @@ fn renaming_a_built_in_through_the_runtime_fails_and_changes_nothing() {
     assert_eq!(runtime.config(), before);
     assert_eq!(saved_config(&paths), before);
     drop(runtime);
-    let reloaded = Runtime::prepare(paths.clone()).unwrap().config();
+    let reloaded = scratch::prepare(paths.clone()).config();
     assert_eq!(reloaded, before);
     assert!(!reloaded.item_exists(Kind::Persona, "Me"));
     assert!(!reloaded.item_exists(Kind::InstructTemplate, "Mine"));
 
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = scratch::prepare(paths.clone());
     runtime
         .save_library_object(Kind::InstructTemplate, Some("ChatML"), "ChatML", &map(json!({"user_prefix": "U: "})))
         .unwrap();

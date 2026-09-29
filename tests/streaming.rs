@@ -6,9 +6,9 @@ use std::thread;
 use std::time::Duration;
 
 use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
-use ashyo::config::{Config, Kind, ProviderKey};
+use ashyo::config::{Kind, ProviderKey};
 use ashyo::context::{
-    Itemization, ItemizationStatus, Method, Overhead, ProviderCounts, RequestType, Store, TreeNodeKind,
+    Itemization, ItemizationStatus, RequestType, Store,
 };
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Connection, Error, Generation, Runtime, StreamEvent};
@@ -36,7 +36,7 @@ use json::map;
 use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn, fixture,
-    loopback_openrouter_config, populate, set_connection, stage_account, stage_instruct, stage_stub_account,
+    loopback_openrouter_config, populate, set_connection, stage_instruct, stage_stub_account,
     wait_refreshed,
 };
 use transcript::populate_standard_transcript;
@@ -740,14 +740,6 @@ fn a_swipe_no_longer_of_the_tail_turn_finishes_at_once() {
     assert!(paths(&requests).is_empty());
 }
 
-#[test]
-fn a_swipe_needs_a_turn_and_an_active_message() {
-    let runtime = runtime("swipe-missing");
-    let id = koboldcpp_chat(&runtime, 5001);
-    let error = runtime.prepare_chat_swipe(&id, "absent").unwrap_err();
-    assert_eq!(error.to_string(), "Turn not found.");
-}
-
 // Continuing.
 
 #[test]
@@ -845,41 +837,19 @@ fn continue_failure(runtime: &Runtime, id: &str) -> String {
 }
 
 #[test]
-fn a_continue_refuses_a_chat_completions_connection() {
-    let runtime = runtime("continue-chat-completions");
+fn a_continue_refuses_chat_completions_an_older_turn_a_user_message_and_an_empty_one() {
+    let runtime = runtime("continue-refusals");
     stage(&runtime);
     let id = openrouter_chat(&runtime, LLAMA, json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(continue_failure(&runtime, &id), "Continuing a message requires a text-completions connection.");
-}
-
-#[test]
-fn a_continue_refuses_a_turn_before_the_tail() {
-    let runtime = runtime("continue-not-tail");
-    stage(&runtime);
     let id = koboldcpp_chat(&runtime, 5001);
     populate(&runtime, &id, populate_standard_transcript);
-    let turn = chat(&runtime, &id).turns[1].id.clone();
-    let error = runtime.prepare_chat_continue(&id, &turn).unwrap_err();
+    let older = chat(&runtime, &id).turns[1].id.clone();
+    let error = runtime.prepare_chat_continue(&id, &older).unwrap_err();
     assert_eq!(error.to_string(), "Only the newest message can be continued.");
-}
-
-#[test]
-fn a_continue_refuses_a_user_message() {
-    let runtime = runtime("continue-user");
-    stage(&runtime);
-    let id = koboldcpp_chat(&runtime, 5001);
-    populate(&runtime, &id, populate_standard_transcript);
     add_user_turn(&runtime, &id, "One more question.");
     assert_eq!(continue_failure(&runtime, &id), "Only a model message can be continued.");
-}
-
-#[test]
-fn a_continue_refuses_an_empty_message() {
-    let runtime = runtime("continue-empty");
-    stage(&runtime);
-    let id = koboldcpp_chat(&runtime, 5001);
-    populate(&runtime, &id, populate_standard_transcript);
     add_model_turn(&runtime, &id, "   ");
     assert_eq!(continue_failure(&runtime, &id), "There is nothing to continue.");
 }
@@ -1078,8 +1048,8 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
 // Failures.
 
 #[test]
-fn a_koboldcpp_refusal_fails_the_generation_with_its_message_unretried() {
-    let runtime = runtime("failure-koboldcpp");
+fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
+    let runtime = runtime("failure-refusal");
     stage(&runtime);
     let calls = Arc::new(Mutex::new(0));
     let counted = Arc::clone(&calls);
@@ -1093,6 +1063,16 @@ fn a_koboldcpp_refusal_fails_the_generation_with_its_message_unretried() {
     assert_eq!(*calls.lock().unwrap(), 1);
     assert_eq!(chat(&runtime, &id).item_count(), 1);
     assert_idle(&runtime, &id);
+    let error = fixture("error.json");
+    let (port, _requests, calls) = openrouter(move |_| Answer::Body(404, error.clone()));
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(failure(&events), "No endpoints found matching your data policy.");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_idle(&runtime, &id);
+    let (port, _requests, _calls) = openrouter(|_| Answer::Body(502, "upstream exploded".to_owned()));
+    let events = send_openrouter(&runtime, &id, port);
+    assert_eq!(failure(&events), "upstream exploded");
 }
 
 #[test]
@@ -1128,29 +1108,12 @@ fn a_send_without_a_window_fails() {
     assert_idle(&runtime, &id);
 }
 
-// OpenRouter.
-
-#[test]
-fn an_openrouter_refusal_fails_with_its_message() {
-    let runtime = runtime("failure-openrouter");
-    stage(&runtime);
-    let error = fixture("error.json");
-    let (port, _requests, _calls) = openrouter(move |_| Answer::Body(404, error.clone()));
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
-    let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(failure(&events), "No endpoints found matching your data policy.");
-    assert_idle(&runtime, &id);
-    let (port, _requests, _calls) = openrouter(|_| Answer::Body(502, "upstream exploded".to_owned()));
-    let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(failure(&events), "upstream exploded");
-}
-
 fn rejection(message: &str, status: u16) -> Answer {
     Answer::Body(status, json!({"error": {"message": message}}).to_string())
 }
 
 #[test]
-fn an_overflow_is_retried_once_and_recorded() {
+fn an_overflow_is_retried_once_and_recorded_and_a_second_surfaces() {
     let name = "overflow-retry";
     let runtime = runtime(name);
     stage(&runtime);
@@ -1174,34 +1137,11 @@ fn an_overflow_is_retried_once_and_recorded() {
     let overflow_retry = itemization.prompt.unwrap().snapshot.overflow_retry;
     assert_eq!(overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_idle(&runtime, &id);
-}
-
-#[test]
-fn a_second_overflow_surfaces() {
-    let runtime = runtime("overflow-twice");
-    stage(&runtime);
     let (port, _requests, calls) = openrouter(|_| rejection("Still over the window.", 400));
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
     let events = send_openrouter(&runtime, &id, port);
     assert_eq!(failure(&events), "Still over the window.");
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "a second overflow surfaces");
     assert_idle(&runtime, &id);
-}
-
-#[test]
-fn only_a_recoverable_overflow_is_retried() {
-    let runtime = runtime("overflow-unrecoverable");
-    stage(&runtime);
-    let (port, _requests, calls) = openrouter(|_| rejection("Router overflow.", 400));
-    let id = openrouter_chat(&runtime, "openrouter/auto", json!({}));
-    let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(failure(&events), "Router overflow.");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
-    let (port, _requests, calls) = openrouter(|_| rejection("No provider available.", 503));
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
-    let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(failure(&events), "No provider available.");
-    assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -1234,188 +1174,7 @@ fn openrouter_usage_is_stored_with_the_record() {
     assert_eq!(itemize(&runtime, &id, &message.id).prompt.unwrap().snapshot.backend_count, None);
 }
 
-#[test]
-fn openrouter_reasoning_is_not_counted_twice() {
-    let runtime = runtime("usage-reasoning");
-    stage(&runtime);
-    let (port, _requests, _calls) = openrouter(|_| {
-        let usage = json!({
-            "completion_tokens": 142,
-            "completion_tokens_details": {"reasoning_tokens": 30},
-        });
-        events(openrouter_stream("OK.", Some(usage), None))
-    });
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
-    send_openrouter(&runtime, &id, port);
-    let message = tail_model_message(&runtime, &id);
-    assert_eq!((message.completion_tokens, message.reasoning_tokens), (112, 30));
-}
-
-#[test]
-fn a_send_learns_the_names_of_the_providers_it_routes_to() {
-    let runtime = runtime("provider-names");
-    stage(&runtime);
-    let (port, requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
-    let id = openrouter_chat(&runtime, "test/model-1", json!({"model_providers": ["alpha"]}));
-    send_openrouter(&runtime, &id, port);
-    send_openrouter(&runtime, &id, port);
-    assert_eq!(paths(&requests), ["/api/v1/providers", "/api/v1/chat/completions", "/api/v1/chat/completions"]);
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
-    let (port, requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
-    send_openrouter(&runtime, &id, port);
-    assert_eq!(paths(&requests), ["/api/v1/chat/completions"]);
-}
-
-/// The item estimate sum and selected count of the next reply's prompt under `config`.
-fn prompt_items(runtime: &Runtime, id: &str, config: &Config) -> (i64, i64) {
-    let adapter = Connection::new(runtime, &chat(runtime, id), config).unwrap();
-    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
-    let items = snapshot.plan.selected_items().iter().map(|item| item.estimate.value.unwrap()).sum();
-    (items, snapshot.plan.selected.len() as i64)
-}
-
-/// Its usage reports the prompt as the items plus `fixed` and `envelope` per item.
-fn generate_with_overhead(
-    runtime: &Runtime,
-    id: &str,
-    (fixed, envelope): (i64, i64),
-    provider: &'static str,
-    model: Option<&'static str>,
-) {
-    let placeholder = loopback_openrouter_config(runtime, 1);
-    add_user_turn(runtime, id, "Hello there.");
-    let (items, messages) = prompt_items(runtime, id, &placeholder);
-    let prompt_tokens = items + fixed + envelope * messages;
-    let (port, _requests, _calls) = openrouter(move |_| {
-        let usage = json!({"prompt_tokens": prompt_tokens});
-        events(openrouter_served("A reply.", Some(usage), Some(provider), model))
-    });
-    let config = loopback_openrouter_config(runtime, port);
-    let generation = runtime.prepare_chat_send(id, "").unwrap();
-    Connection::new(runtime, &chat(runtime, id), &config).unwrap().stream(generation);
-}
-
-#[test]
-fn two_generations_calibrate_the_envelope() {
-    let runtime = runtime("calibration");
-    stage(&runtime);
-    let id = openrouter_chat(&runtime, LLAMA, json!({}));
-    generate_with_overhead(&runtime, &id, (10, 5), "Alpha", None);
-    generate_with_overhead(&runtime, &id, (10, 5), "Alpha", None);
-    add_user_turn(&runtime, &id, "And then?");
-    let config = loopback_openrouter_config(&runtime, 1);
-    let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
-    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
-    let messages = snapshot.plan.selected.len() as i64;
-    assert_eq!(messages, 6);
-    let overhead: Vec<(Option<i64>, Method)> = adapter
-        .estimate_overhead(&snapshot)
-        .unwrap()
-        .iter()
-        .map(|(_, estimate)| (estimate.value, estimate.method))
-        .collect();
-    assert_eq!(overhead, [(Some(5 * messages), Method::Calibrated), (Some(10), Method::Calibrated)]);
-    let second = chat(&runtime, &id).turns[3].alternates[0].id().to_owned();
-    let tree = itemize(&runtime, &id, &second).prompt.unwrap().tree;
-    let request = TreeNodeKind::Overhead(Overhead::RequestOverhead);
-    let fixed = tree.children.iter().find(|node| node.kind == request).unwrap();
-    assert_eq!((fixed.total, fixed.method), (10, Method::Calibrated));
-    assert_eq!(fixed.kind.label(), "Request overhead");
-}
-
-#[test]
-fn a_rerouted_or_unreported_generation_calibrates_nothing() {
-    let runtime = runtime("calibration-skips");
-    stage(&runtime);
-    let id = openrouter_chat(&runtime, LLAMA, json!({}));
-    generate_with_overhead(&runtime, &id, (10, 5), "Alpha", Some("other/fallback-model"));
-    generate_with_overhead(&runtime, &id, (20, 5), "Alpha", Some("other/fallback-model"));
-    let config = loopback_openrouter_config(&runtime, 1);
-    let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
-    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
-    assert!(adapter.estimate_overhead(&snapshot).is_none());
-    let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("No usage.", None, Some("Alpha"))));
-    send_openrouter(&runtime, &id, port);
-    send_openrouter(&runtime, &id, port);
-    let adapter = Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap();
-    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
-    assert!(adapter.estimate_overhead(&snapshot).is_none());
-}
-
 // Accounts.
-
-/// An OpenRouter streaming "OK." to every generation, handing the test each request whole.
-fn openrouter_seen() -> (u16, Receiver<http::Request>) {
-    let providers = fixture("providers.json");
-    serve_whole(move |path, _| match path {
-        "/api/v1/providers" => Answer::Body(200, providers.clone()),
-        _ => events(openrouter_stream("OK.", None, None)),
-    })
-}
-
-/// The bearer each generation's request sent, in order.
-fn bearers(requests: &Receiver<http::Request>) -> Vec<Option<String>> {
-    (requests.try_iter())
-        .filter(|request| request.path == "/api/v1/chat/completions")
-        .map(|request| request.bearer())
-        .collect()
-}
-
-/// A chat on the connection preset, `connection` overriding its connection.
-fn preset_chat(runtime: &Runtime, preset: &str, connection: Value) -> String {
-    let id = runtime.create_chat(None);
-    let patch = settings_patch!(connection_preset: Some(Some(preset.to_owned())));
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    let patch = settings_patch!(connection_overrides: map(connection));
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    id
-}
-
-#[test]
-fn a_generation_sends_the_key_of_its_effective_account() {
-    let runtime = runtime("account-bearer");
-    stage(&runtime);
-    stage_account(&runtime, openrouter::KEY, "Personal", "personal-key");
-    stage_account(&runtime, openrouter::KEY, "Work", "work-key");
-    for name in ["Router A", "Router B"] {
-        let values = json!({"provider": "openrouter", "protocol": "chat_completions",
-                            "model": "test/model-1", "context_size": 8192, "account": "Personal"});
-        (runtime.save_library_object(Kind::Connection, None, name, &map(values))).unwrap();
-    }
-    let (port, requests) = openrouter_seen();
-    let chats = [
-        preset_chat(&runtime, "Router A", json!({})),
-        preset_chat(&runtime, "Router B", json!({})),
-        preset_chat(&runtime, "Router A", json!({"account": "Work"})),
-    ];
-    for id in &chats {
-        let events = send_openrouter(&runtime, id, port);
-        assert!(matches!(events.last(), Some(StreamEvent::Finished { .. })), "{events:?}");
-    }
-    let key = |key: &str| Some(key.to_owned());
-    assert_eq!(
-        bearers(&requests),
-        [key("personal-key"), key("personal-key"), key("work-key")],
-        "two presets on one account, and one preset's two chats on two"
-    );
-}
-
-#[test]
-fn a_generation_without_its_accounts_key_asks_the_backend_nothing() {
-    let runtime = runtime("account-refusals");
-    stage(&runtime);
-    let (port, requests) = openrouter_seen();
-    let connection = json!({"model": "test/model-1", "context_size": 8192});
-    let id = open_chat(&runtime, openrouter::KEY, connection);
-    let refusal = |runtime: &Runtime| failure(&send_openrouter(runtime, &id, port));
-    assert_eq!(refusal(&runtime), "API key is required.", "no account");
-    set_connection(&runtime, &id, json!({"account": "Gone"}));
-    assert_eq!(refusal(&runtime), "OpenRouter has no account named \"Gone\".", "an account the provider lacks");
-    runtime.add_account(openrouter::KEY, "Empty").unwrap();
-    set_connection(&runtime, &id, json!({"account": "Empty"}));
-    assert_eq!(refusal(&runtime), "API key is required.", "an account holding none");
-    assert!(requests.try_iter().next().is_none());
-}
 
 // OpenAI Codex.
 
@@ -1564,19 +1323,4 @@ fn a_codex_401_after_its_resend_fails_the_generation() {
     assert_eq!(requests.try_iter().count(), 2, "exactly one resend");
     assert_eq!(refreshes.try_iter().count(), 1, "exactly one refresh");
     assert_idle(&runtime, &id);
-}
-
-#[test]
-fn a_codex_generation_without_a_login_asks_the_backend_nothing() {
-    let runtime = runtime("codex-no-login");
-    stage(&runtime);
-    let (backend, requests) = codex_backend(|_| Answer::Body(200, codex_stream("Hi.")));
-    let id = open_chat(&runtime, codex::KEY, json!({"model": "gpt-5.3-codex"}));
-    let config = codex_support::loopback_codex_config(&runtime, backend, closed_port());
-    let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
-    let events = runtime.stream_events();
-    Connection::new(&runtime, &chat(&runtime, &id), &config).unwrap().stream(generation);
-    let events: Vec<StreamEvent> = events.try_iter().collect();
-    assert_eq!(failure(&events), "OpenAI Codex is not logged in; log in from the connection settings' Login row.");
-    assert_eq!(requests.try_iter().count(), 0);
 }

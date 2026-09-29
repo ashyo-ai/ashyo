@@ -1268,6 +1268,7 @@ fn itemization_reads_back_a_chat_completions_record() {
     assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
     assert_eq!(overheads(tree).len(), 1);
     assert_eq!(envelope.kind.label(), "Message envelope");
+    assert_eq!(TreeNodeKind::Overhead(Overhead::RequestOverhead).label(), "Request overhead");
     assert_eq!(envelope.method.label(), "Fixed template overhead");
     assert_eq!(tree.method.label(), "Mixed");
 }

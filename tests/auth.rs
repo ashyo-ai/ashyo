@@ -54,7 +54,7 @@ fn seeded(name: &str, value: &Value) -> (Paths, Runtime) {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, value.to_string()).unwrap();
     fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let runtime = scratch::prepare(paths.clone());
     (paths, runtime)
 }
 
