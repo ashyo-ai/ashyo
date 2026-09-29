@@ -8,9 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection,
-    Participants, Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection,
-    Timestamp, Turn,
+    self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn,
 };
 use ashyo::config::{ColorScheme, Config, Kind, ProviderKey};
 use ashyo::context::{ItemIndex, RequestType, Snapshot, Store, index_context_item_log};
@@ -18,8 +16,10 @@ use ashyo::prompt::Inputs;
 use ashyo::runtime::{Answer, Direction, Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::GreetingChange;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+#[path = "support/bundle.rs"]
+mod bundle;
 #[path = "support/json.rs"]
 mod json;
 #[path = "support/log.rs"]
@@ -27,33 +27,8 @@ mod logs;
 #[path = "support/scratch.rs"]
 mod scratch;
 
+use bundle::{participant, participants_state, ts, write};
 use json::map;
-
-fn ts(text: &str) -> Timestamp {
-    Timestamp(text.parse().unwrap())
-}
-
-fn selection() -> Selection {
-    Selection {
-        preset: None,
-        overrides: Map::new(),
-    }
-}
-
-fn sampler_selection() -> SamplerSelection {
-    SamplerSelection {
-        preset: None,
-        overrides: Map::new(),
-        hidden_groups: Vec::new(),
-    }
-}
-
-fn participant(name: &str) -> ParticipantSelection {
-    ParticipantSelection {
-        preset: name.to_owned(),
-        overrides: Map::new(),
-    }
-}
 
 fn bundle(id: &str, name: Option<&str>) -> Bundle {
     Bundle {
@@ -71,23 +46,7 @@ fn bundle(id: &str, name: Option<&str>) -> Bundle {
             character: "Aria".to_owned(),
             characters: Vec::new(),
         },
-        state: State {
-            connection: selection(),
-            samplers: Samplers {
-                chat_completions: sampler_selection(),
-                text_completions: sampler_selection(),
-            },
-            prompt: Prompt {
-                system_prompt: selection(),
-                context_template: TemplateSelection { preset: None },
-                instruct_template: TemplateSelection { preset: None },
-            },
-            participants: Participants {
-                persona: participant("Ada"),
-                character: participant("Aria"),
-            },
-            leaf: None,
-        },
+        state: participants_state("Ada", "Aria"),
         turns: Vec::new(),
     }
 }
@@ -108,12 +67,6 @@ fn openable(mut bundle: Bundle) -> Bundle {
     bundle.meta.persona = "User".to_owned();
     bundle.meta.character = "Assistant".to_owned();
     bundle
-}
-
-fn write(paths: &Paths, bundle: &Bundle) {
-    bundle
-        .write(&paths.chats_dir.join(&bundle.meta.id))
-        .unwrap();
 }
 
 fn file_len(path: &Path) -> u64 {

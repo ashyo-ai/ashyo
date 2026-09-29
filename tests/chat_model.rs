@@ -2,22 +2,21 @@ use std::fs;
 use std::path::Path;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Timestamp, Turn,
-    messages_to_string, state_to_string,
+    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Turn, messages_to_string,
+    state_to_string,
 };
 use ashyo::config::Config;
 use serde_json::{Value, json};
 
+#[path = "support/bundle.rs"]
+mod bundle;
 #[path = "support/json.rs"]
 mod json;
 #[path = "support/scratch.rs"]
 mod scratch;
 
+use bundle::ts;
 use json::map;
-
-fn ts(text: &str) -> Timestamp {
-    Timestamp(text.parse().unwrap())
-}
 
 fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
     HumanMessage {

@@ -3,21 +3,20 @@ use std::path::PathBuf;
 
 use ashyo::chat::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants,
-    Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Turn,
     messages_to_string, meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 
+#[path = "support/bundle.rs"]
+mod bundle;
 #[path = "support/json.rs"]
 mod json;
 #[path = "support/scratch.rs"]
 mod scratch;
 
+use bundle::ts;
 use json::map;
-
-fn ts(text: &str) -> Timestamp {
-    Timestamp(text.parse().unwrap())
-}
 
 fn meta() -> Meta {
     Meta {

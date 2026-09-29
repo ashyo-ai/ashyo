@@ -1,7 +1,5 @@
 use ashyo::chat::{
-    Bundle, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt,
-    Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
-    messages_to_string,
+    Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string,
 };
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
@@ -14,13 +12,16 @@ use ashyo::view::{
     library_kinds,
 };
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
+#[path = "support/bundle.rs"]
+mod bundle;
 #[path = "support/json.rs"]
 mod json;
 #[path = "support/scratch.rs"]
 mod scratch;
 
+use bundle::{participants_state, ts, write};
 use json::map;
 
 fn config_value() -> Value {
@@ -50,10 +51,6 @@ fn runtime(name: &str) -> (Paths, Runtime) {
 
 fn to_json(value: &impl Serialize) -> Value {
     serde_json::to_value(value).unwrap()
-}
-
-fn ts(text: &str) -> Timestamp {
-    Timestamp(text.parse().unwrap())
 }
 
 /// A chat whose connection is the preset named `preset`.
@@ -645,28 +642,6 @@ fn a_text_completions_chat_serializes_its_prompt_and_continues() {
 
 // Chats and turns.
 
-fn selection() -> Selection {
-    Selection {
-        preset: None,
-        overrides: Map::new(),
-    }
-}
-
-fn sampler_selection() -> SamplerSelection {
-    SamplerSelection {
-        preset: None,
-        overrides: Map::new(),
-        hidden_groups: Vec::new(),
-    }
-}
-
-fn participant(name: &str) -> ParticipantSelection {
-    ParticipantSelection {
-        preset: name.to_owned(),
-        overrides: Map::new(),
-    }
-}
-
 fn human(id: &str, content: &str) -> Message {
     Message::Human(HumanMessage {
         id: id.to_owned(),
@@ -739,30 +714,11 @@ fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
             characters: Vec::new(),
         },
         state: State {
-            connection: selection(),
-            samplers: Samplers {
-                chat_completions: sampler_selection(),
-                text_completions: sampler_selection(),
-            },
-            prompt: Prompt {
-                system_prompt: selection(),
-                context_template: TemplateSelection { preset: None },
-                instruct_template: TemplateSelection { preset: None },
-            },
-            participants: Participants {
-                persona: participant("User"),
-                character: participant("Assistant"),
-            },
             leaf,
+            ..participants_state("User", "Assistant")
         },
         turns,
     }
-}
-
-fn write(paths: &Paths, bundle: &Bundle) {
-    bundle
-        .write(&paths.chats_dir.join(&bundle.meta.id))
-        .unwrap();
 }
 
 #[test]
