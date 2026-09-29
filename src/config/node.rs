@@ -355,27 +355,23 @@ macro_rules! node {
             );
         }
     };
-    (@decode optstr $field:ident $type:ty, $valid:tt, $key:ident, $value:ident, $path:ident) => {
+    (@decode $kind:ident $field:ident $type:ty, $valid:tt, $key:ident, $value:ident, $path:ident) => {
         if $key == stringify!($field) {
             return Some(
                 $crate::config::node::decode::<$type>(
-                    $value, $path, $key, $crate::config::value::normalize_optional_string,
+                    $value, $path, $key, $crate::config::node::node!(@post $kind),
                     $crate::config::node::node!(@valid $type, $valid),
                 )
                 .map(|value| $crate::config::value::Scalar::encode(&value)),
             );
         }
     };
-    (@decode scalar $field:ident $type:ty, $valid:tt, $key:ident, $value:ident, $path:ident) => {
-        if $key == stringify!($field) {
-            return Some(
-                $crate::config::node::decode::<$type>(
-                    $value, $path, $key, |value| value,
-                    $crate::config::node::node!(@valid $type, $valid),
-                )
-                .map(|value| $crate::config::value::Scalar::encode(&value)),
-            );
-        }
+
+    (@post optstr) => {
+        $crate::config::value::normalize_optional_string
+    };
+    (@post scalar) => {
+        |value| value
     };
 
     (@known flatten $field:ident $type:ty, $key:ident) => {
@@ -392,17 +388,6 @@ macro_rules! node {
         |value: &$type| $valid(value)
     };
 
-    (@load scalar $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident) => {
-        $crate::config::node::node!(
-            @scalar $field $type, $default, $valid, |value| value, $object, $base, $path
-        )
-    };
-    (@load optstr $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident) => {
-        $crate::config::node::node!(
-            @scalar $field $type, $default, $valid, $crate::config::value::normalize_optional_string,
-            $object, $base, $path
-        )
-    };
     (@load flatten $field:ident $type:ty, [], [], $object:ident, $base:ident, $path:ident) => {
         <$type as $crate::config::node::Node>::load_fields(
             $object, $base.map(|base| &base.$field), $path
@@ -420,31 +405,26 @@ macro_rules! node {
         }
     };
 
-    (@scalar $field:ident $type:ty, [$default:expr], $valid:tt, $post:expr, $object:ident, $base:ident, $path:ident) => {
+    (@load $kind:ident $field:ident $type:ty, $default:tt, $valid:tt, $object:ident, $base:ident, $path:ident) => {
         match $object.get(stringify!($field)) {
             Some(value) => $crate::config::node::decode(
-                value, $path, stringify!($field), $post, $crate::config::node::node!(@valid $type, $valid)
+                value, $path, stringify!($field), $crate::config::node::node!(@post $kind),
+                $crate::config::node::node!(@valid $type, $valid)
             )?,
             None => match $base {
                 Some(base) => base.$field.clone(),
-                None => $default,
+                None => $crate::config::node::node!(@missing $field, $default, $path),
             },
         }
     };
-    (@scalar $field:ident $type:ty, [], $valid:tt, $post:expr, $object:ident, $base:ident, $path:ident) => {
-        match $object.get(stringify!($field)) {
-            Some(value) => $crate::config::node::decode(
-                value, $path, stringify!($field), $post, $crate::config::node::node!(@valid $type, $valid)
-            )?,
-            None => match $base {
-                Some(base) => base.$field.clone(),
-                None => {
-                    return Err($crate::config::Error::MissingKey {
-                        path: $crate::config::node::field_path($path, stringify!($field)),
-                    })
-                }
-            },
-        }
+
+    (@missing $field:ident, [$default:expr], $path:ident) => {
+        $default
+    };
+    (@missing $field:ident, [], $path:ident) => {
+        return Err($crate::config::Error::MissingKey {
+            path: $crate::config::node::field_path($path, stringify!($field)),
+        })
     };
 
     (@save flatten $field:ident $type:ty, [], $self:ident, $base:ident, $out:ident, $allow:ident) => {
@@ -455,13 +435,7 @@ macro_rules! node {
     (@save vec $field:ident $type:ty, [$default:expr], $self:ident, $base:ident, $out:ident, $allow:ident) => {
         let key = stringify!($field);
         let default: $type;
-        let reference = match $base {
-            Some(base) => &base.$field,
-            None => {
-                default = $default;
-                &default
-            }
-        };
+        let reference = $crate::config::node::node!(@reference $field, $default, $base, default);
         if $allow(key) && $self.$field != *reference {
             let elements = $self
                 .$field
@@ -489,15 +463,19 @@ macro_rules! node {
     (@save $kind:ident $field:ident $type:ty, [$default:expr], $self:ident, $base:ident, $out:ident, $allow:ident) => {
         let key = stringify!($field);
         let default: $type;
-        let reference = match $base {
-            Some(base) => &base.$field,
-            None => {
-                default = $default;
-                &default
-            }
-        };
+        let reference = $crate::config::node::node!(@reference $field, $default, $base, default);
         if $allow(key) && $self.$field != *reference {
             $out.insert(key.to_owned(), $crate::config::value::Scalar::encode(&$self.$field));
+        }
+    };
+
+    (@reference $field:ident, $default:expr, $base:ident, $slot:ident) => {
+        match $base {
+            Some(base) => &base.$field,
+            None => {
+                $slot = $default;
+                &$slot
+            }
         }
     };
 }
