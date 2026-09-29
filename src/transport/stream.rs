@@ -5,6 +5,7 @@ use std::io::{self, BufRead};
 use serde_json::Value;
 
 use super::{Error, Result};
+use crate::json::{non_empty, plain, value};
 
 /// What a stream event carries.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,12 +56,6 @@ pub(crate) fn read_event(reader: &mut impl BufRead) -> io::Result<Option<String>
     Ok((!data.is_empty()).then(|| data.join("\n")))
 }
 
-/// `data`'s `key`, absent when null or false.
-fn value<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
-    data.get(key)
-        .filter(|value| !matches!(value, Value::Null | Value::Bool(false)))
-}
-
 fn string(data: &Value, key: &str) -> Option<String> {
     value(data, key).and_then(Value::as_str).map(str::to_owned)
 }
@@ -69,22 +64,13 @@ fn count(data: &Value, key: &str) -> u64 {
     value(data, key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-fn non_empty(value: Option<&Value>) -> Option<&str> {
-    value
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-}
-
 /// The message of a stream event's error: its message and code, either alone, or a generic
 /// message; a string error is its own message.
 fn error_message(error: &Value) -> String {
     match error {
         Value::Object(_) => {
-            let message = non_empty(value(error, "message"));
-            let code = value(error, "code").map(|code| match code {
-                Value::String(code) => code.clone(),
-                code => code.to_string(),
-            });
+            let message = non_empty(error, "message");
+            let code = value(error, "code").map(plain);
             match (message, code) {
                 (Some(message), Some(code)) => format!("{message} ({code})"),
                 (Some(message), None) => message.to_owned(),

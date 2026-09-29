@@ -4,6 +4,7 @@ use serde_json::{Map, Value};
 use super::node::{Node, check_keys, fields};
 use super::schema::*;
 use super::{Config, Result};
+use crate::json::plain;
 
 impl Ui {
     /// Every preference and its value, in its JSON form, as a frontend reads them.
@@ -52,10 +53,10 @@ impl Provider {
     /// provider's scheme, then the endpoint's path.
     pub fn url(&self, address: &Value, port: &Value, endpoint: &ProviderEndpoint) -> String {
         let scheme = if self.ssl { "https" } else { "http" };
-        let address = url_part(address);
+        let address = plain(address);
         let base = match port {
             Value::Null => format!("{scheme}://{address}"),
-            port => format!("{scheme}://{address}:{}", url_part(port)),
+            port => format!("{scheme}://{address}:{}", plain(port)),
         };
         format!("{base}/{}", endpoint.path)
     }
@@ -73,14 +74,6 @@ impl Provider {
             "port" => self.port.map_or(Value::Null, Value::from),
             _ => Value::Null,
         }
-    }
-}
-
-/// Text in a URL: a string as itself, any other value as its JSON.
-fn url_part(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
     }
 }
 

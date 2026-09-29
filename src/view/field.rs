@@ -5,6 +5,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::chat::Result;
+use crate::json::plain;
 
 /// How a frontend edits a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -152,14 +153,6 @@ pub(super) fn is_blank(text: &str) -> bool {
 /// Whether `value` is a string holding more than whitespace.
 pub(super) fn secret_present(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !is_blank(text))
-}
-
-/// A value as its own text: a string as itself, anything else as its JSON.
-fn plain(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
 }
 
 /// `value` as a library row shows it, edited by `control` with `options`: an enum's option

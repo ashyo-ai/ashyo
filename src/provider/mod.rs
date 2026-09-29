@@ -8,6 +8,7 @@ use serde_json::{Map, Value};
 use crate::chat::{Chat, Result};
 use crate::config::{Config, ProviderKey, request_sampler_value};
 use crate::context::{RequestType, Snapshot};
+use crate::json::{non_empty, value};
 use crate::prompt::Inputs;
 use crate::transport::Error;
 
@@ -17,19 +18,6 @@ pub use openrouter::{
     MODEL_QUANTIZATIONS, Model, ModelProvider, decode_model_list, decode_model_provider_list,
     render_proxy_prompt,
 };
-
-/// `data`'s `key`, absent when null or false.
-fn value<'a>(data: &'a Value, key: &str) -> Option<&'a Value> {
-    data.get(key)
-        .filter(|value| !matches!(value, Value::Null | Value::Bool(false)))
-}
-
-/// `data`'s `key` if it is a string that is not empty.
-fn non_empty<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
-    value(data, key)
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-}
 
 /// `body` parsed as JSON, or null when it is not JSON.
 fn maybe_parse(body: &str) -> Value {
