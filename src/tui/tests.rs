@@ -3471,6 +3471,58 @@ fn the_test_row_reads_testing_until_the_test_answers_off_the_input_thread() {
     );
 }
 
+/// The issue: a passing test that learns the context size read "Disconnected", the box's re-read
+/// after the action seeing the changed settings and taking the verdict back.
+#[test]
+fn a_passing_test_that_learns_the_context_size_keeps_its_verdict() {
+    let (mut app, _events) = start("test-learns-size");
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    let answering = Arc::new(AtomicBool::new(false));
+    let asked = Arc::new(AtomicUsize::new(0));
+    let (switch, count) = (Arc::clone(&answering), Arc::clone(&asked));
+    let port = serve_paths(move |path| {
+        if path.is_empty() {
+            return (200, String::new());
+        }
+        if path.ends_with("true_max_context_length") {
+            count.fetch_add(1, SeqCst);
+            if switch.load(SeqCst) {
+                (200, r#"{"value":13312}"#.to_owned())
+            } else {
+                (500, String::new())
+            }
+        } else {
+            (200, "data: [DONE]\n\n".to_owned())
+        }
+    });
+    new_chat(&mut app);
+    on_koboldcpp(&mut app, port);
+    // Configured through the box, whose metadata refresh asks for a window and learns none.
+    let change = Action::Set(Target::Connection("context_size_auto_update"), json!(false));
+    app.perform(change);
+    wait_until(&mut app, |_| asked.load(SeqCst) >= 1);
+    answering.store(true, SeqCst);
+    open_settings(&mut app, Category::Connection);
+    assert_eq!(value_of(&mut app, "Context size", 0).0, "None");
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Test connection");
+    settle(&mut app);
+    assert_eq!(
+        value_of(&mut app, "Context size", 0).0,
+        "13312",
+        "the test learned it"
+    );
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
+    std::thread::sleep(Duration::from_millis(300));
+    app.drain_events();
+    app.tick();
+    assert_eq!(
+        value_of(&mut app, "Connection", 0).0,
+        "Connected",
+        "and keeps it past every later re-read"
+    );
+}
+
 #[test]
 fn a_chat_opens_before_its_connection_answers_and_the_answer_fills_its_context_size() {
     let (mut app, events) = start("never-blocks-open");
