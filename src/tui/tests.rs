@@ -148,7 +148,13 @@ fn picker_rows(app: &mut App) -> Vec<String> {
 
 /// The picker box's title row, and its window's rows, as drawn at 120 by 30.
 fn picker_box(app: &mut App) -> (String, Vec<String>) {
-    let buffer = draw(app, 120, 30);
+    box_at(app, 120, 30)
+}
+
+/// The top box's title row, and its window's rows less the bar column, trailing blanks trimmed,
+/// as drawn at `width` by `height`.
+fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
+    let buffer = draw(app, width, height);
     let (_, title, window) = box_areas(buffer.area);
     let title = cells(&buffer, title.y, title.x, title.right())
         .trim_end()
@@ -1238,14 +1244,7 @@ fn the_key_help_lists_every_binding_and_every_command() {
     command(&mut app, "/keys");
     let mut shown = Vec::new();
     for _ in 0..40 {
-        let buffer = draw(&mut app, 200, 40);
-        let (_, _, window) = box_areas(buffer.area);
-        for y in window.y..window.bottom() {
-            let text: String = (window.x..window.right() - 1)
-                .map(|x| buffer[(x, y)].symbol())
-                .collect();
-            shown.push(text.trim_end().to_owned());
-        }
+        shown.extend(box_at(&mut app, 200, 40).1);
         press(&mut app, &[KeyCode::PageDown]);
     }
     let shown = shown.join("\n");
@@ -2646,23 +2645,7 @@ fn the_inspector_shows_a_send_a_generating_swipe_and_a_continue_before_it_sends_
             panic!("{path} opens the inspector");
         };
         assert_eq!(inspector.generate, generate);
-        let (title, window) = {
-            let buffer = draw(&mut app, 120, 40);
-            let (_, title, window) = box_areas(buffer.area);
-            let rows: Vec<String> = (window.y..window.bottom())
-                .map(|y| {
-                    cells(&buffer, y, window.x, window.right())
-                        .trim_end()
-                        .to_owned()
-                })
-                .collect();
-            (
-                cells(&buffer, title.y, title.x, title.right())
-                    .trim_end()
-                    .to_owned(),
-                rows,
-            )
-        };
+        let (title, window) = box_at(&mut app, 120, 40);
         assert_eq!(
             title,
             "Prompt inspector: Text Completions — koboldcpp · tiny — enter: send, esc: cancel"
@@ -2696,13 +2679,7 @@ fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
     add_model_turn(&app, &id, "Answer.", "");
     app.perform(Action::OpenChat(id));
     act(&mut app, "Itemization");
-    let title = |app: &mut App| {
-        let buffer = draw(app, 120, 40);
-        let (_, title, _) = box_areas(buffer.area);
-        cells(&buffer, title.y, title.x, title.right())
-            .trim_end()
-            .to_owned()
-    };
+    let title = |app: &mut App| box_at(app, 120, 40).0;
     assert_eq!(title(&mut app), "Prompt itemization — esc: close");
     assert_shows(&mut app, "Not recorded");
     assert_shows(&mut app, "Nothing to show for this message.");
@@ -5955,18 +5932,7 @@ fn tree(app: &mut App) -> &mut Tree {
 /// The turn tree box's title row, and its window's rows up to the last drawn, as drawn at 120
 /// by 30.
 fn tree_box(app: &mut App) -> (String, Vec<String>) {
-    let buffer = draw(app, 120, 30);
-    let (_, title, window) = box_areas(buffer.area);
-    let title = cells(&buffer, title.y, title.x, title.right())
-        .trim_end()
-        .to_owned();
-    let mut rows: Vec<String> = (window.y..window.bottom())
-        .map(|y| {
-            cells(&buffer, y, window.x, window.right() - 1)
-                .trim_end()
-                .to_owned()
-        })
-        .collect();
+    let (title, mut rows) = box_at(app, 120, 30);
     while rows.last().is_some_and(String::is_empty) {
         rows.pop();
     }
