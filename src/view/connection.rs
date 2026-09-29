@@ -2,7 +2,9 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, NamedOption, Number, Spec, display, is_false, secret_present};
+use super::field::{
+    Control, Group, NamedOption, Number, Spec, display, grouped, is_false, secret_present, valued,
+};
 use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
 use crate::provider::MODEL_QUANTIZATIONS;
@@ -161,53 +163,19 @@ fn spec() -> Spec<ConnectionField<()>> {
 /// none without a provider. A group left without fields is left out.
 pub(super) fn connection_fields<V>(
     provider: Option<&Provider>,
-    mut value: impl FnMut(&ConnectionField<()>) -> Result<V>,
+    value: impl FnMut(&ConnectionField<()>) -> Result<V>,
 ) -> Result<ConnectionFields<V>> {
-    let mut connection_groups = Vec::new();
-    let mut connection_fields = Vec::new();
-    for (title, compact_size, fields) in spec() {
-        let active: Vec<_> = fields
-            .into_iter()
-            .filter(|field| {
-                provider.is_some_and(|provider| ConnectionPreset::persists(field.key, provider))
-            })
-            .collect();
-        if active.is_empty() {
-            continue;
-        }
-        connection_groups.push(Group {
-            title,
-            compact_size,
-            keys: active.iter().map(|field| field.key).collect(),
-        });
-        for field in active {
-            let value = value(&field)?;
-            connection_fields.push(field.with_value(value));
-        }
-    }
+    let persists = |field: &ConnectionField<()>| {
+        provider.is_some_and(|provider| ConnectionPreset::persists(field.key, provider))
+    };
+    let (connection_groups, connection_fields) = grouped(spec(), persists, value)?;
     Ok(ConnectionFields {
         connection_groups,
         connection_fields,
     })
 }
 
-impl ConnectionField<()> {
-    /// The field with `value`.
-    fn with_value<V>(self, value: V) -> ConnectionField<V> {
-        ConnectionField {
-            key: self.key,
-            label: self.label,
-            control: self.control,
-            nullable: self.nullable,
-            integer: self.integer,
-            min: self.min,
-            max: self.max,
-            step: self.step,
-            options: self.options,
-            value,
-        }
-    }
-}
+valued! { ConnectionField { key, label, control, nullable, integer, min, max, step, options } }
 
 /// The value `state`, a chat's or the chat defaults, reads for `field` of its connection.
 pub(super) fn chat_value(

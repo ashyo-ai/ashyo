@@ -4,6 +4,8 @@ use std::fmt;
 use serde::Serialize;
 use serde_json::Value;
 
+use crate::chat::Result;
+
 /// How a frontend edits a field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -74,6 +76,67 @@ pub struct Group {
 
 /// A grouped spec: each group's title and compact size, and its fields.
 pub(super) type Spec<F> = Vec<(&'static str, Option<u32>, Vec<F>)>;
+
+/// A field spec that takes a value: its key, and the same field holding a value.
+pub(super) trait Valued {
+    type With<V>;
+
+    fn key(&self) -> &'static str;
+
+    /// The field with `value`.
+    fn with_value<V>(self, value: V) -> Self::With<V>;
+}
+
+/// Implement [`Valued`] for the spec `$field<()>`, whose parts besides `value` are `$part`s.
+macro_rules! valued {
+    ($field:ident { $($part:ident),+ $(,)? }) => {
+        impl super::field::Valued for $field<()> {
+            type With<V> = $field<V>;
+
+            fn key(&self) -> &'static str {
+                self.key
+            }
+
+            fn with_value<V>(self, value: V) -> $field<V> {
+                $field {
+                    $($part: self.$part,)+
+                    value,
+                }
+            }
+        }
+    };
+}
+pub(super) use valued;
+
+/// A grouped spec's groups, and its fields with their values.
+pub(super) type Grouped<F, V> = (Vec<Group>, Vec<<F as Valued>::With<V>>);
+
+/// The fields of `spec` that `keep`, in their groups, each with its value from `value`; a group
+/// left without fields is left out.
+pub(super) fn grouped<F: Valued, V>(
+    spec: Spec<F>,
+    keep: impl Fn(&F) -> bool,
+    mut value: impl FnMut(&F) -> Result<V>,
+) -> Result<Grouped<F, V>> {
+    let mut groups = Vec::new();
+    let mut valued = Vec::new();
+    for (title, compact_size, fields) in spec {
+        let kept: Vec<F> = fields.into_iter().filter(|field| keep(field)).collect();
+        if kept.is_empty() {
+            continue;
+        }
+        groups.push(Group {
+            title,
+            compact_size,
+            keys: kept.iter().map(Valued::key).collect(),
+        });
+        for field in kept {
+            let value = value(&field)?;
+            valued.push(field.with_value(value));
+        }
+    }
+    Ok((groups, valued))
+}
 
 pub(super) fn is_false(value: &bool) -> bool {
     !value

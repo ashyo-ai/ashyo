@@ -2,7 +2,7 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, Number, Spec, display};
+use super::field::{Control, Group, Number, Spec, display, grouped, valued};
 use crate::chat::{Result, State};
 use crate::config::{Config, Kind, Protocol, request_sampler_value};
 
@@ -537,45 +537,19 @@ pub(crate) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerFiel
         .find(|field| field.key == key)
 }
 
-impl SamplerField<()> {
-    /// The field with `value`.
-    fn with_value<V>(self, value: V) -> SamplerField<V> {
-        SamplerField {
-            key: self.key,
-            label: self.label,
-            short_label: self.short_label,
-            control: self.control,
-            integer: self.integer,
-            nullable: self.nullable,
-            min: self.min,
-            max: self.max,
-            step: self.step,
-            options: self.options,
-            order: self.order,
-            related: self.related,
-            value,
-        }
+valued! {
+    SamplerField {
+        key, label, short_label, control, integer, nullable,
+        min, max, step, options, order, related
     }
 }
 
 /// `protocol`'s samplers, in their groups, each with its value from `value`.
 pub(super) fn sampler_fields<V>(
     protocol: Protocol,
-    mut value: impl FnMut(&SamplerField<()>) -> Result<V>,
+    value: impl FnMut(&SamplerField<()>) -> Result<V>,
 ) -> Result<SamplerFields<V>> {
-    let mut sampler_groups = Vec::new();
-    let mut sampler_fields = Vec::new();
-    for (title, compact_size, fields) in spec(protocol) {
-        sampler_groups.push(Group {
-            title,
-            compact_size,
-            keys: fields.iter().map(|field| field.key).collect(),
-        });
-        for field in fields {
-            let value = value(&field)?;
-            sampler_fields.push(field.with_value(value));
-        }
-    }
+    let (sampler_groups, sampler_fields) = grouped(spec(protocol), |_| true, value)?;
     Ok(SamplerFields {
         sampler_groups,
         sampler_fields,

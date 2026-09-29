@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::connection::{self, ConnectionFields, LibraryValue};
-use super::field::{Control, LabeledOption, NamedOption, display, is_false};
+use super::field::{Control, LabeledOption, NamedOption, Valued, display, is_false, valued};
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
 use crate::config::node::load_vec;
@@ -283,21 +283,7 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     }
 }
 
-impl LibraryField<()> {
-    /// The field with `value`.
-    fn with_value<V>(self, value: V) -> LibraryField<V> {
-        LibraryField {
-            key: self.key,
-            label: self.label,
-            control: self.control,
-            entry_label: self.entry_label,
-            text_only: self.text_only,
-            chat_only: self.chat_only,
-            options: self.options,
-            value,
-        }
-    }
-}
+valued! { LibraryField { key, label, control, entry_label, text_only, chat_only, options } }
 
 /// The value of `field` in an item's `fields`: the rows of a context template, shown as how many
 /// are enabled, or else the value as a library row shows it.
