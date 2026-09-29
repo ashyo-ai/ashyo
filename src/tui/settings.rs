@@ -1,22 +1,40 @@
 //! The settings; chat categories edit the shown chat, or the defaults with none.
 
 use ashyo::chat::Setting;
-use ashyo::config::Kind;
+use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::Runtime;
 use ashyo::transport::Status;
 use ashyo::view::{
-    ChatSettings, Control, Direction, LibraryField, SamplerChatValue, SamplerField, TransportView,
-    appearance_fields,
+    ChatSettings, Control, CredentialRow, Direction, LibraryField, SamplerChatValue, SamplerField,
+    TransportView, appearance_fields,
 };
 use ratatui::text::Line;
 use serde_json::{Map, Value, json};
 
 use super::app::Action;
-use super::board::{Act, Answer, Ask, Board, Content, Mode, Run, removal, removals};
+use super::board::{
+    Act, Answer, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named,
+    account_run, removal, removals,
+};
 use super::field::{self, Field, Row, Target, limits, notes, show, truncate};
 use super::theme::{P, fg};
 
 pub const TESTING: &str = "Testing…";
+
+/// The credential row of an account holding an API key.
+pub const API_KEY: &str = "API key";
+
+pub const SAVED_KEY: &str = "Saved key";
+
+pub const NO_KEY: &str = "No key";
+
+/// What the key row does with a blank key.
+pub const KEY_NOTE: &str = "Saved to the account in auth.json; a blank key removes it.";
+
+/// The credential row when there is no key to edit.
+pub const CREDENTIAL: &str = "Credential";
+
+pub const NO_ACCOUNT: &str = "No account is chosen; choose or add one to hold a credential.";
 
 /// In the order they are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +204,7 @@ impl Content for Settings {
                 Vec::new()
             }
             _ => {
-                let mut acts = Vec::new();
+                let mut acts = account_actions(row);
                 if row.overridden {
                     acts.push(Act::Reset);
                 }
@@ -197,6 +215,9 @@ impl Content for Settings {
     }
 
     fn run(&self, row: &Row, act: Act) -> Option<Run> {
+        if matches!(act, Act::RenameAccount | Act::DeleteAccount) {
+            return account_run(row, &act);
+        }
         let field = row.field.as_ref()?;
         let kind = selecting(row);
         Some(Run::Do(match (act, kind) {
@@ -224,6 +245,9 @@ impl Content for Settings {
     }
 
     fn named(&self, row: &Row, ask: Ask, text: String) -> Option<Action> {
+        if let Some(action) = account_named(row, self.provider(), ask, text.clone()) {
+            return Some(action);
+        }
         let kind = selecting(row)?;
         Some(match self.selected(kind) {
             Some(old) if ask == Ask::Rename => Action::RenamePreset(kind, old, text),
@@ -233,6 +257,9 @@ impl Content for Settings {
 
     /// The question: a participant's by name with what chats switch to; else as a preset.
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)> {
+        if let Some(deletion) = account_deletion(row, self.provider()) {
+            return Some(deletion);
+        }
         let kind = selecting(row)?;
         let name = self.selected(kind)?;
         let noun = match kind {
@@ -248,6 +275,10 @@ impl Content for Settings {
             _ => ("Delete preset?".to_owned(), None),
         };
         Some((question, line, Action::DeletePreset(kind, name)))
+    }
+
+    fn provider(&self) -> Option<ProviderKey> {
+        self.settings.connection_provider
     }
 }
 
@@ -493,6 +524,9 @@ impl Settings {
                     limits(field.min, field.max, field.step),
                     hint,
                 ])));
+                if field.control == Control::Account {
+                    rows.extend(self.credential_row());
+                }
             }
         }
         rows.push(Row::heading("Test"));
@@ -540,6 +574,34 @@ impl Settings {
             }
         }
         rows
+    }
+
+    /// The effective account's credential: its key edited masked, or why there is none to edit.
+    fn credential_row(&self) -> Option<Row> {
+        let s = &self.settings;
+        let provider = s.connection_provider?;
+        Some(match s.connection_credential.as_ref()? {
+            CredentialRow::Key { account, present } => {
+                let target = Target::Credential(provider, account.clone());
+                let shown = if *present { SAVED_KEY } else { NO_KEY };
+                let edit = Field::new(target, Control::Secret, Value::Null);
+                Row::field(API_KEY, shown, edit).note(KEY_NOTE)
+            }
+            CredentialRow::Login { logged_in, .. } => {
+                let shown = if *logged_in {
+                    "Logged in"
+                } else {
+                    "Not logged in"
+                };
+                Row::info("Login", shown)
+            }
+            CredentialRow::NoAccount => Row::info(CREDENTIAL, "None").note(NO_ACCOUNT),
+            CredentialRow::UnknownAccount(account) => Row::info(CREDENTIAL, "Unknown account")
+                .note(format!(
+                    "{} has no account named {account}; choose another or add it.",
+                    provider.label()
+                )),
+        })
     }
 
     fn sampler_rows(&self) -> Vec<Row> {

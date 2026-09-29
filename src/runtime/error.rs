@@ -3,7 +3,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::config::ProviderKey;
-use crate::{chat, config, transport};
+use crate::{auth, chat, config, transport};
 
 #[derive(Debug)]
 pub enum Error {
@@ -21,7 +21,16 @@ pub enum Error {
     /// No open chat has the id.
     ChatNotLoaded,
     Transport(transport::Error),
+    /// The credentials file failed to load or save, or refused a change.
+    Auth(auth::Error),
     ApiKeyRequired,
+    /// The connection names an account its provider does not have.
+    UnknownAccount {
+        provider: ProviderKey,
+        account: String,
+    },
+    /// A conditional credential write refused: the entry changed after the caller read it.
+    CredentialSuperseded,
     /// The provider lists no models.
     ModelPickerUnavailable(ProviderKey),
     /// The provider lists no providers it routes to.
@@ -49,6 +58,19 @@ impl From<chat::Error> for Error {
     }
 }
 
+/// An unknown account and a superseded write are the runtime's own refusals.
+impl From<auth::Error> for Error {
+    fn from(error: auth::Error) -> Self {
+        match error {
+            auth::Error::UnknownAccount { provider, account } => {
+                Error::UnknownAccount { provider, account }
+            }
+            auth::Error::Superseded => Error::CredentialSuperseded,
+            error => Error::Auth(error),
+        }
+    }
+}
+
 impl From<transport::Error> for Error {
     fn from(error: transport::Error) -> Self {
         Error::Transport(error)
@@ -64,7 +86,14 @@ impl fmt::Display for Error {
             Error::ChatNotFound => write!(f, "Chat not found."),
             Error::ChatNotLoaded => write!(f, "Chat not loaded."),
             Error::Transport(error) => error.fmt(f),
+            Error::Auth(error) => error.fmt(f),
             Error::ApiKeyRequired => write!(f, "API key is required."),
+            Error::UnknownAccount { provider, account } => {
+                write!(f, "{} has no account named {account:?}.", provider.label())
+            }
+            Error::CredentialSuperseded => {
+                write!(f, "The credential changed while it was being replaced.")
+            }
             Error::ModelPickerUnavailable(provider) => write!(
                 f,
                 "Model picker is not available for provider {:?}.",
@@ -97,9 +126,12 @@ impl std::error::Error for Error {
             Error::Config(error) => Some(error),
             Error::Chat(error) => Some(error),
             Error::Transport(error) => Some(error),
+            Error::Auth(error) => Some(error),
             Error::ChatNotFound
             | Error::ChatNotLoaded
             | Error::ApiKeyRequired
+            | Error::UnknownAccount { .. }
+            | Error::CredentialSuperseded
             | Error::ModelPickerUnavailable(_)
             | Error::ModelProvidersUnavailable(_)
             | Error::NotStreaming

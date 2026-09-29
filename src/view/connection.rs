@@ -101,7 +101,7 @@ fn spec() -> Spec<ConnectionField<()>> {
         (
             "Authentication",
             None,
-            vec![field("api_key", "API key", Control::Secret)],
+            vec![field("account", "Account", Control::Account)],
         ),
         (
             "Model",

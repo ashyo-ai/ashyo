@@ -14,7 +14,7 @@ use ashyo::context::{
 use ashyo::provider::openrouter::{
     self, ModelSlugs, canonicalize_model_name, decode_model_list, decode_model_provider_list,
 };
-use ashyo::provider::{ADAPTERS, ProviderKey, koboldcpp, render_proxy_prompt};
+use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, koboldcpp, render_proxy_prompt};
 use ashyo::runtime::{Connection, Runtime};
 use ashyo::settings_patch;
 use ashyo::tokenizer::find_canonical_vocabulary;
@@ -37,12 +37,13 @@ mod staging;
 mod transcript;
 
 use estimate::estimator;
-use http::{closed_port, serve};
+use http::{closed_port, serve, serve_whole};
 use json::map;
 use scratch::runtime;
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, add_model_turn, add_user_turn, fixture,
-    loopback_openrouter_config, populate, set_connection, stage_instruct, wait_refreshed,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, fixture,
+    loopback_openrouter_config, populate, set_connection, stage_account, stage_instruct,
+    stage_stub_account, wait_refreshed,
 };
 use transcript::{
     SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript,
@@ -814,7 +815,9 @@ fn a_refused_send_reads_the_providers_error() {
     let error = static_fixture("error.json");
     let (port, _requests) = serve(rejecting(404, error));
     let config = loopback_openrouter_config(&runtime, port);
-    let chat = loopback_openrouter_chat(&config, json!({"model": "test/model-1"}));
+    stage_stub_account(&runtime);
+    let connection = json!({"model": "test/model-1", "account": STUB_ACCOUNT});
+    let chat = loopback_openrouter_chat(&config, connection);
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     assert_eq!(
         send_failure_message(&runtime, &adapter),
@@ -844,9 +847,10 @@ fn a_failed_connection_test_reads_the_providers_error() {
     let error = static_fixture("error.json");
     let (port, _requests) = serve(rejecting(404, error));
     let config = loopback_openrouter_config(&runtime, port);
+    stage_stub_account(&runtime);
     let chat = loopback_openrouter_chat(
         &config,
-        json!({"model": "test/model-1", "api_key": "stub-key"}),
+        json!({"model": "test/model-1", "account": STUB_ACCOUNT}),
     );
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     assert_eq!(
@@ -962,7 +966,9 @@ fn only_an_openrouter_400_for_a_routed_model_is_a_recoverable_overflow() {
 fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     let runtime = runtime("overflow-recovery");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some("Be brief."), json!({"context_size": 8192}));
+    stage_stub_account(&runtime);
+    let connection = json!({"context_size": 8192, "account": STUB_ACCOUNT});
+    let id = openrouter_chat(&runtime, Some("Be brief."), connection);
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
     let (_, snapshot) = adapter
@@ -1101,10 +1107,11 @@ fn sample_alpha_envelope(runtime: &Runtime) {
 fn pinned_alpha_chat(runtime: &Runtime) -> String {
     let connection = json!({
         "model": LLAMA,
-        "api_key": "stub-key",
+        "account": STUB_ACCOUNT,
         "context_size": 8192,
         "model_providers": ["alpha"],
     });
+    stage_stub_account(runtime);
     let id = openrouter_chat(runtime, Some(SYSTEM_PROMPT), connection);
     add_user_turn(runtime, &id, "Hello there.");
     id
@@ -1265,8 +1272,11 @@ fn openrouter_reads_the_selected_models_window() {
     let models = static_fixture("models.json");
     let (port, requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
+    stage_stub_account(&runtime);
     let size = |connection: Value| {
-        let chat = loopback_openrouter_chat(&config, connection);
+        let mut connection = map(connection);
+        connection.insert("account".to_owned(), json!(STUB_ACCOUNT));
+        let chat = loopback_openrouter_chat(&config, Value::Object(connection));
         Connection::new(&runtime, &chat, &config)
             .unwrap()
             .max_context_size()
@@ -1545,7 +1555,9 @@ fn listing_openrouter_models_records_their_slugs_for_counting() {
     let models = static_fixture("models-alias.json");
     let (port, _requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
-    let chat = loopback_openrouter_chat(&config, json!({"model": "mistralai/mistral-large"}));
+    stage_stub_account(&runtime);
+    let connection = json!({"model": "mistralai/mistral-large", "account": STUB_ACCOUNT});
+    let chat = loopback_openrouter_chat(&config, connection);
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     let before = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
     assert_eq!(before.unwrap().measured_count, None);
@@ -1598,7 +1610,8 @@ fn openrouter_lists_its_models() {
     let models = static_fixture("models.json");
     let (port, requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
-    let chat = loopback_openrouter_chat(&config, json!({"api_key": "stub-key"}));
+    stage_stub_account(&runtime);
+    let chat = loopback_openrouter_chat(&config, json!({"account": STUB_ACCOUNT}));
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
     let names: Vec<String> = adapter
         .list_models()
@@ -1647,8 +1660,9 @@ fn openrouter_lists_its_model_providers_without_a_chat_and_records_their_names()
             named("nameless", "nameless"),
         ]
     );
+    stage_stub_account(&runtime);
     let routed =
-        json!({"api_key": "stub-key", "context_size": 8192, "model_providers": ["chutes"]});
+        json!({"account": STUB_ACCOUNT, "context_size": 8192, "model_providers": ["chutes"]});
     let id = openrouter_chat(&runtime, None, routed);
     let generation = runtime.prepare_chat_send(&id, "Hello there.").unwrap();
     let chat = runtime.with_chat(&id, |chat| chat.clone()).unwrap();
@@ -2159,4 +2173,100 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
         }
     }
     assert_eq!(named, Vec::<String>::new());
+}
+
+// Accounts.
+
+#[test]
+fn the_connection_test_and_the_model_listing_read_the_account() {
+    let runtime = runtime("account-connection-test");
+    stage(&runtime, json!({}));
+    let models = static_fixture("models.json");
+    let (port, requests) = serve_whole(move |path, _| match path {
+        "/api/v1/models" => (200, models.to_owned()),
+        _ => (200, "data: [DONE]\n\n".to_owned()),
+    });
+    let config = loopback_openrouter_config(&runtime, port);
+    stage_account(&runtime, openrouter::KEY, "Personal", "personal-key");
+    let connection = |account: Value| {
+        let values = json!({"model": "test/model-1", "account": account});
+        let chat = loopback_openrouter_chat(&config, values);
+        Connection::new(&runtime, &chat, &config).unwrap()
+    };
+    let personal = connection(json!("Personal"));
+    personal.test_connection().unwrap();
+    assert_eq!(personal.list_models().unwrap().len(), 3);
+    let none = connection(Value::Null);
+    let gone = connection(json!("Gone"));
+    for (connection, refusal) in [
+        (&none, "API key is required."),
+        (&gone, "OpenRouter has no account named \"Gone\"."),
+    ] {
+        assert_eq!(
+            connection.test_connection().unwrap_err().to_string(),
+            refusal
+        );
+        assert_eq!(connection.list_models().unwrap_err().to_string(), refusal);
+    }
+    let sent: Vec<(String, Option<String>)> = (requests.try_iter())
+        .map(|request| (request.path.clone(), request.bearer()))
+        .collect();
+    let personal = Some("personal-key".to_owned());
+    assert_eq!(
+        sent,
+        [
+            ("/api/v1/chat/completions".to_owned(), personal.clone()),
+            ("/api/v1/models".to_owned(), personal)
+        ]
+    );
+    for (account, refusal) in [
+        (Value::Null, "API key is required."),
+        (json!("Gone"), "OpenRouter has no account named \"Gone\"."),
+    ] {
+        let values = map(json!({"provider": "openrouter", "account": account}));
+        let listed = runtime.list_library_connection_models(None, &values);
+        assert_eq!(
+            listed.unwrap_err().to_string(),
+            refusal,
+            "the library's listing"
+        );
+    }
+}
+
+#[test]
+fn a_provider_needing_no_key_sends_its_accounts_or_none() {
+    let runtime = runtime("account-koboldcpp");
+    stage(&runtime, json!({}));
+    let (port, requests) = serve_whole(|_, _| (200, "data: [DONE]\n\n".to_owned()));
+    let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
+    runtime.test_chat_connection(&id).unwrap();
+    runtime.add_account(koboldcpp::KEY, "Home").unwrap();
+    set_connection(&runtime, &id, json!({"account": "Home"}));
+    runtime.test_chat_connection(&id).unwrap();
+    stage_account(&runtime, koboldcpp::KEY, "Home", "home-key");
+    runtime.test_chat_connection(&id).unwrap();
+    set_connection(&runtime, &id, json!({"account": "Gone"}));
+    assert_eq!(
+        runtime.test_chat_connection(&id).unwrap_err().to_string(),
+        "KoboldCPP has no account named \"Gone\"."
+    );
+    let bearers: Vec<Option<String>> = (requests.try_iter())
+        .filter(|request| request.path == "/api/extra/generate/stream")
+        .map(|request| request.bearer())
+        .collect();
+    assert_eq!(bearers, [None, None, Some("home-key".to_owned())]);
+}
+
+#[test]
+fn every_provider_so_far_holds_a_key_in_its_accounts() {
+    let runtime = runtime("account-credential-state");
+    for adapter in ADAPTERS {
+        let key = adapter.key();
+        runtime.add_account(key, "Empty").unwrap();
+        stage_account(&runtime, key, "Keyed", "a-key");
+        let state = |account| adapter.credential_state(&runtime, account);
+        assert_eq!(state("Empty"), CredentialState::Key { present: false });
+        assert_eq!(state("Keyed"), CredentialState::Key { present: true });
+        assert_eq!(state("Gone"), CredentialState::Key { present: false });
+    }
 }

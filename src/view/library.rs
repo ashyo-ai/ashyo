@@ -355,7 +355,8 @@ pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<P
         .collect()
 }
 
-/// Without `name`, the kind's default; a connection preset shows `provider`'s fields instead.
+/// Without `name`, the kind's default; a connection preset shows `provider`'s fields instead, and
+/// no account on a provider other than its own, accounts being a provider's.
 pub(crate) fn library_item(
     config: &Config,
     kind: Kind,
@@ -377,6 +378,10 @@ pub(crate) fn library_item(
             let preset_protocol = Option::<Protocol>::decode(&fields["protocol"]).flatten();
             let protocol =
                 provider.and_then(|provider| provider.protocol(protocol.or(preset_protocol)));
+            let mut fields = fields;
+            if key != own {
+                fields.insert("account".to_owned(), Value::Null);
+            }
             let own = own.map(|key| config.provider(key));
             Ok(LibraryItem::Connection(LibraryConnection {
                 name: item_name,

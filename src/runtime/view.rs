@@ -34,17 +34,31 @@ impl Runtime {
         self.with_chat(id, |chat| TreeView::new(chat))
     }
 
+    /// With the credential row of its effective account, read from `auth.json` after the lock.
     pub fn chat_settings(&self, id: &str) -> Result<ChatSettings> {
-        let mut shared = self.lock();
-        let config = shared.config.clone();
-        let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
-        Ok(ChatSettings::new(&chat.state, &config)?)
+        let settings = {
+            let mut shared = self.lock();
+            let config = shared.config.clone();
+            let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
+            ChatSettings::new(&chat.state, &config)?
+        };
+        self.with_credential(settings)
     }
 
     /// The same settings a chat's are, read from the defaults.
     pub fn default_settings(&self) -> Result<ChatSettings> {
-        let config = &self.lock().config;
-        Ok(ChatSettings::new(&config.defaults, config)?)
+        let settings = {
+            let config = &self.lock().config;
+            ChatSettings::new(&config.defaults, config)?
+        };
+        self.with_credential(settings)
+    }
+
+    fn with_credential(&self, mut settings: ChatSettings) -> Result<ChatSettings> {
+        let provider = settings.connection_provider;
+        let account = settings.connection_account().map(str::to_owned);
+        settings.connection_credential = self.credential_row(provider, account.as_deref())?;
+        Ok(settings)
     }
 
     pub fn list_chats(&self, query: &ChatQuery) -> ChatList {

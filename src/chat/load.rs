@@ -1,11 +1,14 @@
 use std::fs;
 use std::path::Path;
 
+use serde_json::Value;
+
 use super::settings::KINDS;
 use super::{Bundle, Chat, Meta, Result, Role, State, Turn, parse_state, state_to_string};
-use crate::config::{Config, Kind, builtin};
+use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
 use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
 use crate::files::{io_error, write_atomic};
+use crate::text::is_blank;
 
 impl State {
     /// Repoint dangling selections to none or the shipped default, then refresh the connection.
@@ -115,6 +118,28 @@ impl Chat {
 }
 
 impl Chat {
+    /// The API key the connection still overrides, taken out and the chat marked modified, so its
+    /// next save drops it; a blank one is dropped. None, and the key left, without a provider to
+    /// hold an account of it.
+    pub(crate) fn take_held_key(&mut self, config: &Config) -> Option<HeldKey> {
+        let provider = self.provider(config)?;
+        let key = match self.state.connection.overrides.get(API_KEY)? {
+            Value::String(key) if !is_blank(key) => Some(key.clone()),
+            Value::String(_) | Value::Null => None,
+            _ => return None,
+        };
+        self.state.connection.overrides.remove(API_KEY);
+        self.mark_modified();
+        let holder = (self.name.clone())
+            .filter(|name| !is_blank(name))
+            .unwrap_or_else(|| self.id.clone());
+        key.map(|key| HeldKey {
+            holder,
+            provider,
+            key,
+        })
+    }
+
     /// Writes `state.json` only if normalizing changed anything, creating `dir` if missing.
     pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
         let changed = self.state.normalize(config);

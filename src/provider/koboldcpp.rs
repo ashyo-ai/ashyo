@@ -6,15 +6,15 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, ProviderKey, endpoint, non_empty, parse_answer, render_text_completions_prompt,
-    request_samplers, value,
+    Adapter, CredentialState, ProviderKey, endpoint, key_credential_state, non_empty, parse_answer,
+    render_text_completions_prompt, request_samplers, value,
 };
 use crate::chat::{Message, ModelMessage};
 use crate::config::{EndpointIntent, Protocol, Provider, ProviderCategory};
 use crate::context::{COLD_START_ESTIMATOR_MARGIN, Method, Snapshot, hash_context_content};
 use crate::prompt::{Candidate, CandidateKind, Inputs};
 use crate::report::Chain;
-use crate::runtime::{Connection, Result, counted, learned, stored_count};
+use crate::runtime::{Connection, Result, Runtime, counted, learned, stored_count};
 
 pub const KEY: ProviderKey = ProviderKey("koboldcpp");
 
@@ -185,6 +185,10 @@ impl Adapter for Koboldcpp {
 
     fn label(&self) -> &'static str {
         "KoboldCPP"
+    }
+
+    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
+        key_credential_state(KEY, runtime, account)
     }
 
     fn shipped(&self) -> Provider {

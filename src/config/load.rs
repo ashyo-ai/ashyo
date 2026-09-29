@@ -8,7 +8,7 @@ use super::node::{
     sort_by_name,
 };
 use super::schema::*;
-use super::value::version_valid;
+use super::value::{normalize_optional_string, version_valid};
 use super::{Config, Error, Result, VERSION, builtin, defaults};
 use crate::files::read_optional;
 
@@ -78,6 +78,26 @@ fn no_check(_: &Map<String, Value>, _: &str) -> Result<()> {
     Ok(())
 }
 
+/// An API key a preset or chat held before keys moved to accounts: the name of its holder, the
+/// provider it authenticated with, and the key, which the runtime turns into an account.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HeldKey {
+    pub(crate) holder: String,
+    pub(crate) provider: ProviderKey,
+    pub(crate) key: String,
+}
+
+/// The API keys a config still holds: its presets', then its defaults'.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct HeldKeys {
+    pub(crate) presets: Vec<HeldKey>,
+    pub(crate) defaults: Option<HeldKey>,
+}
+
+/// The field a preset or chat held its API key in before keys moved to accounts.
+pub(crate) const API_KEY: &str = "api_key";
+
+/// Checks a connection preset; `api_key` is still read, for the migration to accounts.
 fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
     for key in ["name", "provider", "protocol"] {
         if !object.contains_key(key) {
@@ -89,8 +109,40 @@ fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()
     let key: ProviderKey = decode(&object["provider"], path, "provider", |key| key, |_| true)?;
     let provider = builtin::provider(key);
     check_keys(object, path, |key| {
-        ConnectionPreset::persists(key, &provider)
+        key == API_KEY || ConnectionPreset::persists(key, &provider)
     })
+}
+
+/// The presets, each `api_key` taken out of them as a held key; a blank one is dropped.
+fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset>, Vec<HeldKey>)> {
+    const PATH: &str = "config.connection_presets";
+    let mut value = root.get("connection_presets").cloned();
+    let mut held = Vec::new();
+    if let Some(Value::Array(presets)) = &mut value {
+        for (index, element) in presets.iter_mut().enumerate() {
+            let path = format!("{PATH}[{index}]");
+            let Some(object) = element.as_object_mut() else {
+                continue;
+            };
+            check_connection_preset(object, &path)?;
+            let Some(key) = object.remove(API_KEY) else {
+                continue;
+            };
+            let key: Option<String> =
+                decode(&key, &path, API_KEY, normalize_optional_string, |_| true)?;
+            let name: String = decode(&object["name"], &path, "name", |name| name, |_| true)?;
+            let provider = decode(&object["provider"], &path, "provider", |key| key, |_| true)?;
+            if let Some(key) = key {
+                held.push(HeldKey {
+                    holder: name,
+                    provider,
+                    key,
+                });
+            }
+        }
+    }
+    let presets = items(value.as_ref(), PATH, Vec::new(), check_connection_preset)?;
+    Ok((presets, held))
 }
 
 /// Seeds the shipped items `root` lacks.
@@ -126,11 +178,23 @@ fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
 }
 
 impl Config {
-    /// A missing file yields the defaults and writes nothing; the file is never rewritten.
+    /// A missing file yields the defaults and writes nothing; the file is never rewritten. An API
+    /// key a preset or the defaults still hold is dropped: [`Runtime::prepare`] moves it to an
+    /// account.
+    ///
+    /// [`Runtime::prepare`]: crate::runtime::Runtime::prepare
     pub fn load(path: &Path) -> Result<Config> {
+        Ok(Config::load_holding_keys(path)?.0)
+    }
+
+    /// As [`Config::load`], with the API keys the presets, then the defaults, still hold.
+    pub(crate) fn load_holding_keys(path: &Path) -> Result<(Config, HeldKeys)> {
         match read_optional(path)? {
-            Some(text) => Config::parse(&text),
-            None => Ok(Config::default()),
+            Some(text) => {
+                let value: Value = serde_json::from_str(&text).map_err(Error::Parse)?;
+                Config::from_value_holding_keys(&value)
+            }
+            None => Ok((Config::default(), HeldKeys::default())),
         }
     }
 
@@ -140,6 +204,10 @@ impl Config {
     }
 
     pub fn from_value(value: &Value) -> Result<Config> {
+        Ok(Config::from_value_holding_keys(value)?.0)
+    }
+
+    fn from_value_holding_keys(value: &Value) -> Result<(Config, HeldKeys)> {
         let root = as_object(value, "config")?;
         check_keys(root, "config", |key| TOP_LEVEL_KEYS.contains(&key))?;
         let version = match root.get("version") {
@@ -149,12 +217,7 @@ impl Config {
         let ui: Ui = singleton(root, "ui")?;
         let backend: Backend = singleton(root, "backend")?;
         let providers = builtin::providers();
-        let connection_presets = items(
-            root.get("connection_presets"),
-            "config.connection_presets",
-            Vec::new(),
-            check_connection_preset,
-        )?;
+        let (connection_presets, presets) = connection_presets(root)?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
         let sampler_presets = sampler_presets(root)?;
         let mut config = Config {
@@ -173,7 +236,12 @@ impl Config {
             characters: shipped(root)?,
             defaults: Default::default(),
         };
-        config.defaults = defaults::load(root, &config)?;
-        Ok(config)
+        let (defaults, key) = defaults::load(root, &config)?;
+        config.defaults = defaults;
+        let held = HeldKeys {
+            presets,
+            defaults: key,
+        };
+        Ok((config, held))
     }
 }

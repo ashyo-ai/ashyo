@@ -3,8 +3,10 @@
 use log::debug;
 use serde_json::{Map, Value};
 
+use super::load::{API_KEY, HeldKey};
 use super::{Config, Error, Kind, Result};
 use crate::chat::{self, SettingsPatch, State, parse_settings};
+use crate::text::is_blank;
 
 const PATH: &str = "config.defaults";
 
@@ -57,16 +59,43 @@ fn read_error(error: chat::Error) -> Error {
     }
 }
 
-/// Laid over [`State::default`]; the default when `root` has no `defaults` key.
-pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<State> {
+/// The name of the account an API key the defaults still override becomes.
+const HOLDER: &str = "Defaults";
+
+/// Laid over [`State::default`]; the default when `root` has no `defaults` key. An `api_key`
+/// connection override comes back as a held key when the defaults have a provider, and is kept
+/// as it is when they have none, as nothing reads it.
+pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<(State, Option<HeldKey>)> {
     let Some(value) = root.get("defaults") else {
-        return Ok(State::default());
+        return Ok((State::default(), None));
     };
     let mut object = state_value(&State::default());
     overlay(&mut object, value);
     let mut defaults = parse_settings(&object, PATH).map_err(read_error)?;
+    let key = defaults.connection.overrides.remove(API_KEY);
     defaults.validate(config, PATH)?;
-    Ok(defaults)
+    let held = match (key, defaults.provider(config)) {
+        (None, _) => None,
+        (Some(key), None) => {
+            defaults
+                .connection
+                .overrides
+                .insert(API_KEY.to_owned(), key);
+            None
+        }
+        (Some(Value::String(key)), Some(provider)) if !is_blank(&key) => Some(HeldKey {
+            holder: HOLDER.to_owned(),
+            provider,
+            key,
+        }),
+        (Some(Value::String(_) | Value::Null), Some(_)) => None,
+        (Some(_), Some(_)) => {
+            return Err(Error::InvalidValue {
+                path: format!("{PATH}.connection.overrides.{API_KEY}"),
+            });
+        }
+    };
+    Ok((defaults, held))
 }
 
 pub(super) fn save(defaults: &State) -> Map<String, Value> {
@@ -79,7 +108,7 @@ pub(super) fn save(defaults: &State) -> Map<String, Value> {
 impl Config {
     /// A refusal still leaves the banned tokens it set, so the caller applies it to a copy.
     pub fn update_defaults(&mut self, patch: &SettingsPatch) -> chat::Result<()> {
-        debug!("Patching the chat defaults: {:?}", patch.redacted());
+        debug!("Patching the chat defaults: {patch:?}");
         let mut defaults = self.defaults.clone();
         defaults.update_settings(self, patch)?;
         self.defaults = defaults;

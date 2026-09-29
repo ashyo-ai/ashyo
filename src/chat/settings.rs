@@ -74,18 +74,8 @@ macro_rules! settings_patch {
     };
 }
 
-const REDACTED: &str = "[redacted]";
-
-impl SettingsPatch {
-    /// A copy for a log entry: an API key among the connection overrides shown as redacted.
-    pub(crate) fn redacted(&self) -> SettingsPatch {
-        let mut patch = self.clone();
-        if let Some(key) = patch.connection_overrides.get_mut("api_key") {
-            *key = Value::from(REDACTED);
-        }
-        patch
-    }
-}
+/// The connection field naming the account a request authenticates with.
+const ACCOUNT: &str = "account";
 
 /// Every kind, in the order a state holds their selections.
 pub(super) const KINDS: [Kind; 8] = [
@@ -256,6 +246,63 @@ impl State {
         renamed
     }
 
+    /// Whether the connection's `account` override names `name` at `provider`.
+    fn overrides_account(&self, config: &Config, provider: ProviderKey, name: &str) -> bool {
+        self.provider(config) == Some(provider)
+            && self
+                .connection
+                .overrides
+                .get(ACCOUNT)
+                .and_then(Value::as_str)
+                == Some(name)
+    }
+
+    /// The `account` override naming `name` at `provider` names `new_name`, or goes when that is
+    /// what the preset names; returns whether it changed.
+    pub(crate) fn rename_account_override(
+        &mut self,
+        config: &Config,
+        provider: ProviderKey,
+        name: &str,
+        new_name: &str,
+    ) -> bool {
+        if name == new_name || !self.overrides_account(config, provider, name) {
+            return false;
+        }
+        self.override_account(config, Value::from(new_name));
+        true
+    }
+
+    /// The `account` override naming `name` at `provider` names none; returns whether it changed.
+    pub(crate) fn clear_account_override(
+        &mut self,
+        config: &Config,
+        provider: ProviderKey,
+        name: &str,
+    ) -> bool {
+        if !self.overrides_account(config, provider, name) {
+            return false;
+        }
+        self.override_account(config, Value::Null);
+        true
+    }
+
+    /// The connection names `account`, or none: overridden, unless the preset names the same.
+    pub(crate) fn set_account(&mut self, config: &Config, account: Option<&str>) {
+        self.override_account(config, account.map_or(Value::Null, Value::from));
+    }
+
+    fn override_account(&mut self, config: &Config, account: Value) {
+        let base = self.base_value(config, Kind::Connection, ACCOUNT);
+        if base.is_ok_and(|base| base == account) {
+            self.connection.overrides.remove(ACCOUNT);
+        } else {
+            self.connection
+                .overrides
+                .insert(ACCOUNT.to_owned(), account);
+        }
+    }
+
     /// Select the item of `kind` named `name`, which must exist, or none.
     fn select_existing(&mut self, config: &Config, kind: Kind, name: Option<String>) -> Result<()> {
         config.check_item(kind, name.as_deref())?;
@@ -378,7 +425,18 @@ impl State {
         Ok(())
     }
 
+    /// Accounts are a provider's: an `account` override the patch leaves behind on another
+    /// provider is dropped.
     fn update_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
+        let provider = self.provider(config);
+        self.patch_connection(config, patch)?;
+        if self.provider(config) != provider && !patch.connection_overrides.contains_key(ACCOUNT) {
+            self.connection.overrides.remove(ACCOUNT);
+        }
+        Ok(())
+    }
+
+    fn patch_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let kind = Kind::Connection;
         if let Some(name) = &patch.connection_preset {
             self.connection.overrides.clear();
@@ -748,13 +806,9 @@ impl Chat {
         matches!(self.turns.as_slice(), [turn] if turn.alternates.iter().all(greeting))
     }
 
-    /// Changing character drops a lone greetings turn and reseeds; logged without the API key.
+    /// Changing character drops a lone greetings turn and reseeds.
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
-        debug!(
-            "Patching the settings of chat {}: {:?}",
-            self.id,
-            patch.redacted()
-        );
+        debug!("Patching the settings of chat {}: {patch:?}", self.id);
         let character = self.state.participants.character.preset.clone();
         self.state.update_settings(config, patch)?;
         if patch.character.is_some() {

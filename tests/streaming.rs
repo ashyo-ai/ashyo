@@ -27,12 +27,13 @@ mod staging;
 #[path = "support/transcript.rs"]
 mod transcript;
 
-use http::{Answer, events, serve};
+use http::{Answer, events, serve, serve_whole};
 use json::map;
 use scratch::runtime;
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, add_model_turn, add_turn, add_user_turn, fixture,
-    loopback_openrouter_config, populate, set_connection, stage_instruct, wait_refreshed,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn,
+    fixture, loopback_openrouter_config, populate, set_connection, stage_account, stage_instruct,
+    stage_stub_account, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 
@@ -185,9 +186,11 @@ fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     open_chat(runtime, koboldcpp::KEY, connection)
 }
 
-/// Context size 8192; `connection` further overrides its connection.
+/// Context size 8192; `connection` further overrides its connection. On OpenRouter's account
+/// [`STUB_ACCOUNT`], holding [`STUB_KEY`].
 fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String {
-    let mut values = map(json!({"model": model, "api_key": "stub-key", "context_size": 8192}));
+    stage_stub_account(runtime);
+    let mut values = map(json!({"model": model, "account": STUB_ACCOUNT, "context_size": 8192}));
     values.extend(map(connection));
     open_chat(runtime, openrouter::KEY, Value::Object(values))
 }
@@ -715,7 +718,7 @@ fn a_refused_generation_is_logged_once_without_the_api_key() {
     assert!(
         logs::lines_since(mark)
             .iter()
-            .all(|line| !line.contains("stub-key"))
+            .all(|line| !line.contains(STUB_KEY))
     );
 }
 
@@ -1602,4 +1605,90 @@ fn a_rerouted_or_unreported_generation_calibrates_nothing() {
         .freeze_prompt_snapshot(RequestType::Completion, None, false)
         .unwrap();
     assert!(adapter.estimate_overhead(&snapshot).is_none());
+}
+
+// Accounts.
+
+/// An OpenRouter streaming "OK." to every generation, handing the test each request whole.
+fn openrouter_seen() -> (u16, Receiver<http::Request>) {
+    let providers = fixture("providers.json");
+    serve_whole(move |path, _| match path {
+        "/api/v1/providers" => Answer::Body(200, providers.clone()),
+        _ => events(openrouter_stream("OK.", None, None)),
+    })
+}
+
+/// The bearer each generation's request sent, in order.
+fn bearers(requests: &Receiver<http::Request>) -> Vec<Option<String>> {
+    (requests.try_iter())
+        .filter(|request| request.path == "/api/v1/chat/completions")
+        .map(|request| request.bearer())
+        .collect()
+}
+
+/// A chat on the connection preset, `connection` overriding its connection.
+fn preset_chat(runtime: &Runtime, preset: &str, connection: Value) -> String {
+    let id = runtime.create_chat(None);
+    let patch = settings_patch!(connection_preset: Some(Some(preset.to_owned())));
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let patch = settings_patch!(connection_overrides: map(connection));
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    id
+}
+
+#[test]
+fn a_generation_sends_the_key_of_its_effective_account() {
+    let runtime = runtime("account-bearer");
+    stage(&runtime);
+    stage_account(&runtime, openrouter::KEY, "Personal", "personal-key");
+    stage_account(&runtime, openrouter::KEY, "Work", "work-key");
+    for name in ["Router A", "Router B"] {
+        let values = json!({"provider": "openrouter", "protocol": "chat_completions",
+                            "model": "test/model-1", "context_size": 8192, "account": "Personal"});
+        (runtime.save_library_object(Kind::Connection, None, name, &map(values))).unwrap();
+    }
+    let (port, requests) = openrouter_seen();
+    let chats = [
+        preset_chat(&runtime, "Router A", json!({})),
+        preset_chat(&runtime, "Router B", json!({})),
+        preset_chat(&runtime, "Router A", json!({"account": "Work"})),
+    ];
+    for id in &chats {
+        let events = send_openrouter(&runtime, id, port);
+        assert!(
+            matches!(events.last(), Some(StreamEvent::Finished { .. })),
+            "{events:?}"
+        );
+    }
+    let key = |key: &str| Some(key.to_owned());
+    assert_eq!(
+        bearers(&requests),
+        [key("personal-key"), key("personal-key"), key("work-key")],
+        "two presets on one account, and one preset's two chats on two"
+    );
+}
+
+#[test]
+fn a_generation_without_its_accounts_key_asks_the_backend_nothing() {
+    let runtime = runtime("account-refusals");
+    stage(&runtime);
+    let (port, requests) = openrouter_seen();
+    let connection = json!({"model": "test/model-1", "context_size": 8192});
+    let id = open_chat(&runtime, openrouter::KEY, connection);
+    let refusal = |runtime: &Runtime| failure(&send_openrouter(runtime, &id, port));
+    assert_eq!(refusal(&runtime), "API key is required.", "no account");
+    set_connection(&runtime, &id, json!({"account": "Gone"}));
+    assert_eq!(
+        refusal(&runtime),
+        "OpenRouter has no account named \"Gone\".",
+        "an account the provider lacks"
+    );
+    runtime.add_account(openrouter::KEY, "Empty").unwrap();
+    set_connection(&runtime, &id, json!({"account": "Empty"}));
+    assert_eq!(
+        refusal(&runtime),
+        "API key is required.",
+        "an account holding none"
+    );
+    assert!(requests.try_iter().next().is_none());
 }

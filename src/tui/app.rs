@@ -132,6 +132,15 @@ pub enum Action {
     PickModel(Target),
     /// Add a provider its connection's provider routes to to the end of the field's list.
     PickModelProvider(Field),
+    /// List the provider's accounts in place for the Account field.
+    PickAccount(ProviderKey, Field),
+    /// Add the provider's account with the name, then name it in the field of the target.
+    AddAccount(ProviderKey, String, Target),
+    /// The provider's account with the first name, to the second.
+    RenameAccount(ProviderKey, String, String),
+    DeleteAccount(ProviderKey, String),
+    /// Save the key to the provider's account, a blank one leaving it holding none.
+    SetCredential(ProviderKey, String, String),
     TestConnection,
     ResetSamplers,
     Neutralize,
@@ -820,6 +829,34 @@ impl App {
                     _ => {}
                 }
             }
+            Action::PickAccount(provider, field) => {
+                let accounts = runtime.accounts(provider).map_err(error)?;
+                match self.boxes.last_mut() {
+                    Some(Surface::Settings(settings)) => settings.list_accounts(field, accounts),
+                    Some(Surface::Library(library)) => library.list_accounts(field, accounts),
+                    _ => {}
+                }
+            }
+            Action::AddAccount(provider, name, target) => {
+                let name = runtime.add_account(provider, &name).map_err(error)?;
+                self.answered(|mode| matches!(mode, Mode::Name { .. }));
+                self.set(target, Value::String(name))?;
+            }
+            Action::RenameAccount(provider, name, new_name) => {
+                runtime
+                    .rename_account(provider, &name, &new_name)
+                    .map_err(error)?;
+                self.answered(|mode| matches!(mode, Mode::Name { .. }));
+            }
+            Action::DeleteAccount(provider, name) => {
+                runtime.remove_account(provider, &name).map_err(error)?;
+            }
+            Action::SetCredential(provider, account, key) => {
+                runtime
+                    .save_api_key(provider, &account, &key)
+                    .map_err(error)?;
+                self.answered(|mode| matches!(mode, Mode::Edit(_)));
+            }
             Action::TestConnection => {
                 let subject = self.subject()?;
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
@@ -999,6 +1036,10 @@ impl App {
                     .save_library_object(kind, Some(&name), &name, &one(&key, value))
                     .map_err(error)?;
                 return Ok(());
+            }
+            Target::Credential(provider, account) => {
+                let key = decode(value)?;
+                return self.act(Action::SetCredential(provider, account, key));
             }
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value)).map_err(error)?;

@@ -42,6 +42,20 @@ pub struct ContextTemplateOption {
     pub rows: Vec<ContextRowView>,
 }
 
+/// What the connection's credential row shows for its effective account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CredentialRow {
+    /// The connection names no account.
+    NoAccount,
+    /// The connection names an account its provider does not have.
+    UnknownAccount(String),
+    /// The account holds an API key, or not.
+    Key { account: String, present: bool },
+    /// The account is logged in, or not.
+    Login { account: String, logged_in: bool },
+}
+
 /// Without a protocol there are no samplers.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ChatSettings {
@@ -74,6 +88,8 @@ pub struct ChatSettings {
     pub system_prompts: Vec<SystemPromptOption>,
     #[serde(flatten)]
     pub connection: ConnectionFields<ChatValue>,
+    /// None without a provider; read from `auth.json` by the runtime, which builds the view.
+    pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_hidden_groups: Vec<String>,
     pub sampler_presets: Vec<String>,
@@ -82,7 +98,14 @@ pub struct ChatSettings {
 }
 
 impl ChatSettings {
-    /// A chat's, or the chat defaults.
+    /// The effective account, if the connection names one.
+    pub fn connection_account(&self) -> Option<&str> {
+        let fields = &self.connection.connection_fields;
+        let field = fields.iter().find(|field| field.key == "account")?;
+        field.value.value.as_str()
+    }
+
+    /// A chat's, or the chat defaults; the credential row is left to the runtime.
     pub(crate) fn new(state: &State, config: &Config) -> Result<ChatSettings> {
         let provider_key = state.provider(config);
         let provider = provider_key.map(|key| config.provider(key));
@@ -183,6 +206,7 @@ impl ChatSettings {
                 })
                 .collect(),
             connection,
+            connection_credential: None,
             sampler_preset,
             sampler_hidden_groups,
             sampler_presets,

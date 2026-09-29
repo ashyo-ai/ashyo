@@ -12,6 +12,8 @@ use crate::text::is_blank;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Control {
+    /// One of the connection's provider's accounts, listed from `auth.json` when chosen.
+    Account,
     BannedTokens,
     Boolean,
     ContextRows,

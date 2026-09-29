@@ -125,6 +125,7 @@ fn the_runtime_loads_from_its_shipped_vocabularies() {
     let paths = Paths {
         config_file: root.join("config").join("ashyo").join("ashyo.json"),
         chats_dir: root.join("data").join("ashyo").join("chats"),
+        credentials_file: root.join("data").join("ashyo").join("auth.json"),
         shipped_tokenizers_dir: staged("runtime-shipped", &["llama1"]),
     };
     let runtime = Runtime::prepare(paths.clone()).unwrap();

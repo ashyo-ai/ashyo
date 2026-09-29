@@ -119,8 +119,27 @@ impl<'a> Connection<'a> {
             .unwrap_or_default()
     }
 
-    pub(crate) fn api_key(&self) -> String {
-        self.setting("api_key")
+    /// The effective `account` setting; none when the connection names none.
+    pub fn account(&self) -> Option<String> {
+        let account = self.setting("account");
+        (!account.is_empty()).then_some(account)
+    }
+
+    /// The effective account's API key from `auth.json`, empty, and no `Authorization` sent, for
+    /// a provider that needs none; a provider that needs one refuses without it, and an account
+    /// the provider lacks is refused.
+    pub(crate) fn api_key(&self) -> Result<String> {
+        let key = match self.account() {
+            Some(account) => self.runtime.api_key(self.key, &account)?,
+            None => None,
+        };
+        match key {
+            Some(key) => Ok(key),
+            None if self.config.provider(self.key).category.auth_required() => {
+                Err(Error::ApiKeyRequired)
+            }
+            None => Ok(String::new()),
+        }
     }
 
     /// None when it has none.
@@ -131,7 +150,9 @@ impl<'a> Connection<'a> {
 
     /// [`Runtime::http_get`] with the connection's API key.
     pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
-        Ok(self.runtime.http_get(url, &self.api_key(), error_message)?)
+        Ok(self
+            .runtime
+            .http_get(url, &self.api_key()?, error_message)?)
     }
 
     /// [`Runtime::http_post`] with the connection's API key.
@@ -143,7 +164,7 @@ impl<'a> Connection<'a> {
     ) -> Result<String> {
         Ok(self
             .runtime
-            .http_post(url, &self.api_key(), content, error_message)?)
+            .http_post(url, &self.api_key()?, content, error_message)?)
     }
 
     /// Reads an error body as the provider does.
@@ -159,7 +180,7 @@ impl<'a> Connection<'a> {
         Ok(Request::new(
             &self.config.backend,
             &url,
-            &self.api_key(),
+            &self.api_key()?,
             prompt,
             move |json: &Value| adapter.parse_error(json),
         ))
@@ -254,12 +275,9 @@ impl<'a> Connection<'a> {
         ))
     }
 
-    /// A provider that needs an API key refuses to without one.
+    /// A provider that needs an API key refuses to without one, as every request does.
     pub fn test_connection(&self) -> Result<()> {
-        let category = self.config.provider(self.key).category;
-        if category.auth_required() && self.api_key().trim().is_empty() {
-            return Err(Error::ApiKeyRequired);
-        }
+        self.api_key()?;
         let snapshot = self.connection_test_snapshot()?;
         let request = self.request(self.adapter().encode_request(&snapshot))?;
         drop(self.runtime.send_request(&request)?);

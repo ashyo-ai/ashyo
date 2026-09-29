@@ -93,6 +93,30 @@ impl Config {
         Ok(())
     }
 
+    /// Every connection preset of `provider` naming the account `from` names `to` instead.
+    pub(crate) fn rename_account(&mut self, provider: ProviderKey, from: &str, to: &str) {
+        for preset in self.account_holders(provider, from) {
+            preset.account = Some(to.to_owned());
+        }
+    }
+
+    /// Every connection preset of `provider` naming the account `name` names none.
+    pub(crate) fn clear_account(&mut self, provider: ProviderKey, name: &str) {
+        for preset in self.account_holders(provider, name) {
+            preset.account = None;
+        }
+    }
+
+    fn account_holders(
+        &mut self,
+        provider: ProviderKey,
+        name: &str,
+    ) -> impl Iterator<Item = &mut ConnectionPreset> {
+        (self.connection_presets.iter_mut()).filter(move |preset| {
+            preset.provider == provider && preset.account.as_deref() == Some(name)
+        })
+    }
+
     /// The sampler keys of `protocol`, in schema order.
     pub fn sampler_keys(&self, protocol: Protocol) -> Vec<String> {
         let defaults = &self.sampler_defaults;

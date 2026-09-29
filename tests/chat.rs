@@ -814,3 +814,89 @@ fn a_missing_state_or_messages_file_is_named() {
         ));
     }
 }
+
+// API keys moved to accounts.
+
+/// A bundle on OpenRouter overriding its API key with `key`, named `name`.
+fn keyed_bundle(id: &str, name: Option<&str>, key: &str) -> Bundle {
+    let mut state = bundle::participants_state("User", "Assistant");
+    state.connection.overrides = map(json!({
+        "provider": "openrouter", "protocol": "chat_completions", "api_key": key
+    }));
+    Bundle {
+        meta: Meta {
+            id: id.to_owned(),
+            name: name.map(str::to_owned),
+            ..meta()
+        },
+        state,
+        turns: Vec::new(),
+    }
+}
+
+#[test]
+fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
+    use ashyo::provider::openrouter;
+    use ashyo::runtime::Runtime;
+    let (paths, runtime) = scratch::prepared("held-key");
+    let credential = json!({"type": "api_key", "api_key": "other"});
+    runtime
+        .set_credential(openrouter::KEY, "Tea", credential)
+        .unwrap();
+    let ids = [
+        "c0ffee00-0000-4000-8000-000000000001",
+        "c0ffee00-0000-4000-8000-000000000002",
+    ];
+    let ids = ids.map(str::to_owned);
+    let unnamed = "c0ffee00-0000-4000-8000-000000000003".to_owned();
+    bundle::write(&paths, &keyed_bundle(&ids[0], Some("  Tea "), "chat-key"));
+    bundle::write(&paths, &keyed_bundle(&ids[1], Some("Coffee"), "chat-key"));
+    bundle::write(&paths, &keyed_bundle(&unnamed, None, "third-key"));
+    let overrides =
+        |runtime: &Runtime, id: &str| runtime.open_chat(id).unwrap().state.connection.overrides;
+    let expected = |account: &str| {
+        map(json!({"provider": "openrouter", "protocol": "chat_completions", "account": account}))
+    };
+    let check = |runtime: &Runtime| {
+        assert_eq!(
+            overrides(runtime, &ids[0]),
+            expected("Tea-2"),
+            "a clash suffixed"
+        );
+        assert_eq!(
+            overrides(runtime, &ids[1]),
+            expected("Tea-2"),
+            "one key, one account"
+        );
+        assert_eq!(
+            overrides(runtime, &unnamed),
+            expected(&unnamed),
+            "an unnamed chat's id"
+        );
+        let mut accounts = vec!["Tea".to_owned(), "Tea-2".to_owned(), unnamed.clone()];
+        accounts.sort_by_key(|name| name.to_lowercase());
+        assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), accounts);
+        let key = |name: &str| runtime.api_key(openrouter::KEY, name).unwrap().unwrap();
+        assert_eq!(key("Tea-2"), "chat-key");
+        assert_eq!(key(&unnamed), "third-key");
+    };
+    check(&runtime);
+    let state = |id: &str| fs::read_to_string(paths.chats_dir.join(id).join("state.json")).unwrap();
+    assert!(
+        state(&ids[0]).contains("api_key"),
+        "the load writes no bundle"
+    );
+    drop(runtime);
+    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    check(&runtime);
+    for id in ids.iter().chain([&unnamed]) {
+        assert!(runtime.open_chat(id).unwrap().time_modified > meta().time_modified);
+        runtime.close_chat(id).unwrap();
+        assert!(
+            !state(id).contains("api_key"),
+            "the next save drops the key"
+        );
+    }
+    drop(runtime);
+    check(&Runtime::prepare(paths).unwrap());
+}

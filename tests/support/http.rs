@@ -136,3 +136,40 @@ pub fn serve<R: Into<Answer>>(
     });
     (port, requests)
 }
+
+/// As [`serve`], handing the test each request whole, its head included.
+pub fn serve_whole<R: Into<Answer>>(
+    handler: impl Fn(&str, &str) -> R + Send + Sync + 'static,
+) -> (u16, Receiver<Request>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (sender, requests) = mpsc::channel();
+    let handler: Arc<Handler> = Arc::new(move |path, body| handler(path, body).into());
+    thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let sender = sender.clone();
+            let handler = Arc::clone(&handler);
+            thread::spawn(move || {
+                if let Some(request) = read_request(&stream) {
+                    let reply = handler(&request.path, &request.body);
+                    let _ = sender.send(request);
+                    answer(&mut stream, reply);
+                }
+            });
+        }
+    });
+    (port, requests)
+}
+
+impl Request {
+    /// The bearer token its `Authorization` header sends, if any.
+    pub fn bearer(&self) -> Option<String> {
+        self.head.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            let value = value.trim();
+            name.eq_ignore_ascii_case("authorization")
+                .then(|| value.strip_prefix("Bearer ").map(str::to_owned))?
+        })
+    }
+}

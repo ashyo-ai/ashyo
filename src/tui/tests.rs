@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
 use ashyo::config::{ColorScheme, Kind};
 use ashyo::provider::ModelProvider;
-use ashyo::provider::openrouter;
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, Control, TurnView};
@@ -28,7 +28,7 @@ use serde_json::{Map, Value, json};
 use super::app::{
     Action, App, Docked, Focus, Generate, ListModels, Listing, Live, Report, Surface,
 };
-use super::board::{Board, List, Mode as BoardMode, NOTHING_TO_ADD};
+use super::board::{ACCOUNT_DELETION, ADD_ACCOUNT, Board, List, Mode as BoardMode, NOTHING_TO_ADD};
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
 use super::completion::Source;
@@ -41,7 +41,7 @@ use super::inspector::Itemization;
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
-use super::settings::{CATEGORIES, Category, Settings};
+use super::settings::{CATEGORIES, Category, NO_ACCOUNT, Settings};
 use super::terminal;
 use super::theme::{P, palette};
 use super::tree::Tree;
@@ -70,6 +70,7 @@ fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
     let paths = Paths {
         config_file: root.join("config").join("ashyo.json"),
         chats_dir: root.join("chats"),
+        credentials_file: root.join("auth.json"),
         shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
     };
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
@@ -3066,14 +3067,12 @@ fn each_control_edits_its_value_as_the_does() {
         "a text saved"
     );
 
-    select_row(&mut app, "API key", 0);
+    select_row(&mut app, "Account", 0);
     press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "sk");
-    app.handle_input(Event::Paste("-x".to_owned()));
-    let (_, rows) = picker_box(&mut app);
-    assert!(
-        rows.iter().any(|row| row.contains("API key  ••••")),
-        "a secret masked, and the terminal's paste lands in it"
+    assert_eq!(
+        list_labels(&mut app),
+        ["None", ADD_ACCOUNT],
+        "an account's choices, read on enter"
     );
     press(&mut app, &[KeyCode::Esc]);
 
@@ -3973,6 +3972,12 @@ fn with_no_chat_open_the_model_row_and_the_test_read_the_chat_defaults() {
         Some("Choose a connection provider first.")
     );
     pick(&mut app, "Provider", 0, "OpenRouter");
+    stage_stub_account(&app.runtime);
+    pick(&mut app, "Account", 0, STUB_ACCOUNT);
+    assert_eq!(
+        value_of(&mut app, "API key", 0),
+        ("Saved key".to_owned(), false)
+    );
     select_row(&mut app, "Model", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app).len(), 3);
@@ -3984,6 +3989,7 @@ fn with_no_chat_open_the_model_row_and_the_test_read_the_chat_defaults() {
     let config = app.runtime.config();
     let model = config.defaults.setting(&config, Kind::Connection, "model");
     assert_eq!(model.unwrap().value, json!("test/model-3"));
+    pick(&mut app, "Account", 0, "None");
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Test connection");
     assert_eq!(failure(&mut app).as_deref(), Some("API key is required."));
@@ -4511,21 +4517,6 @@ fn the_library_edits_a_field_of_each_control_in_its_row_and_saves_it_to_the_item
     highlight_kind(&mut app, Kind::Connection);
     set_field(&mut app, "Port", 0, "5003");
     assert_eq!(item(&app, Kind::Connection, "Local")["port"], json!(5003));
-    select_row(&mut app, "API key", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    type_text(&mut app, "sk");
-    let (_, rows) = picker_box(&mut app);
-    assert!(
-        rows.iter().any(|row| row.contains("API key  ••")),
-        "a secret masked"
-    );
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(failure(&mut app), None);
-    assert_eq!(
-        library(&mut app).current().unwrap().value.as_deref(),
-        Some("Saved key"),
-        "a secret saved"
-    );
 }
 
 #[test]
@@ -4533,7 +4524,9 @@ fn the_library_lists_a_connection_s_models_and_providers_in_place() {
     let (mut app, _events) = start("library-models");
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
-    let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
+    stage_stub_account(&app.runtime);
+    let values = json!({"provider": "openrouter", "protocol": "chat_completions",
+                        "account": STUB_ACCOUNT});
     (app.runtime)
         .save_library_object(
             Kind::Connection,
@@ -5596,9 +5589,20 @@ const MODELS: &str = r#"{"data":[
     {"id":"test/model-3","name":"Model Three","context_length":8192}
 ]}"#;
 
+/// OpenRouter's account [`STUB_ACCOUNT`], holding a key.
+fn stage_stub_account(runtime: &Runtime) {
+    let credential = json!({"type": "api_key", "api_key": "stub-key"});
+    (runtime.set_credential(openrouter::KEY, STUB_ACCOUNT, credential)).unwrap();
+}
+
+const STUB_ACCOUNT: &str = "Stub";
+
+/// On the model, through the account [`STUB_ACCOUNT`].
 fn on_openrouter(app: &mut App, model: &str) {
     let id = shown_chat(app).id.clone();
-    let connection = json!({"model": model}).as_object().unwrap().clone();
+    stage_stub_account(&app.runtime);
+    let connection = json!({"model": model, "account": STUB_ACCOUNT});
+    let connection = connection.as_object().unwrap().clone();
     let patch = settings_patch!(
         connection_provider: Some(Some(openrouter::KEY)),
         connection_overrides: connection,
@@ -7343,5 +7347,209 @@ fn a_highlighted_code_block_keeps_its_theme_s_colors_under_a_light_scheme() {
         buffer[(0, y)].bg,
         palette(ColorScheme::Mist).base,
         "the gutter"
+    );
+}
+
+// Accounts.
+
+/// Erase the text asked for in the title row, one character at a time.
+fn erase(app: &mut App) {
+    while let BoardMode::Name { text, .. } = board_mode(app) {
+        if text.is_empty() {
+            break;
+        }
+        press(app, &[KeyCode::Backspace]);
+    }
+}
+
+#[test]
+fn the_account_row_lists_adds_renames_and_deletes_the_providers_accounts() {
+    let (mut app, _events) = start("settings-accounts");
+    let id = new_chat(&mut app);
+    open_settings(&mut app, Category::Connection);
+    pick(
+        &mut app,
+        "Preset",
+        0,
+        "Local · KoboldCPP · Text Completions",
+    );
+    assert_eq!(value_of(&mut app, "Account", 0), ("None".to_owned(), false));
+    select_row(&mut app, "Credential", 0);
+    assert_eq!(
+        description_row(&mut app).trim(),
+        NO_ACCOUNT,
+        "inert, saying why"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
+
+    app.runtime.add_account(koboldcpp::KEY, "Work").unwrap();
+    select_row(&mut app, "Account", 0);
+    assert_eq!(
+        acts(&mut app),
+        Vec::<String>::new(),
+        "none to rename or delete"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        list_labels(&mut app),
+        ["Work", "None", ADD_ACCOUNT],
+        "the provider's accounts, read as the list opens"
+    );
+    choose(&mut app, ADD_ACCOUNT);
+    type_text(&mut app, " Home  Base ");
+    assert_eq!(
+        box_title(&mut app),
+        "settings — account:  Home  Base  — enter: add, esc: cancel"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
+    assert_eq!(
+        value_of(&mut app, "Account", 0),
+        ("Home Base".to_owned(), true)
+    );
+    assert_eq!(
+        app.runtime.accounts(koboldcpp::KEY).unwrap(),
+        ["Home Base", "Work"]
+    );
+    let config = app.runtime.config();
+    let account = app
+        .runtime
+        .with_chat(&id, |chat| {
+            chat.setting(&config, Kind::Connection, "account")
+        })
+        .unwrap();
+    assert_eq!(account.unwrap().value, json!("Home Base"));
+
+    assert_eq!(
+        value_of(&mut app, "API key", 0),
+        ("No key".to_owned(), false)
+    );
+    select_row(&mut app, "API key", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "sk");
+    app.handle_input(Event::Paste("-x".to_owned()));
+    let (_, rows) = picker_box(&mut app);
+    assert!(
+        rows.iter().any(|row| row.contains("API key  ••••")),
+        "a key masked, and the terminal's paste lands in it"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
+    assert_eq!(value_of(&mut app, "API key", 0).0, "Saved key");
+    let key = |app: &App| app.runtime.api_key(koboldcpp::KEY, "Home Base").unwrap();
+    assert_eq!(key(&app).as_deref(), Some("sk-x"));
+    press(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+    assert_eq!(
+        value_of(&mut app, "API key", 0).0,
+        "No key",
+        "a blank removes it"
+    );
+    assert_eq!(key(&app), None);
+
+    select_row(&mut app, "Account", 0);
+    assert_eq!(
+        acts(&mut app),
+        ["Rename account", "Delete account", "Reset"]
+    );
+    run_act(&mut app, "Rename account");
+    assert_eq!(
+        box_title(&mut app),
+        "settings — rename: Home Base — enter: rename, esc: cancel"
+    );
+    erase(&mut app);
+    type_text(&mut app, "Office");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(
+        value_of(&mut app, "Account", 0),
+        ("Office".to_owned(), true)
+    );
+    assert_eq!(
+        app.runtime.accounts(koboldcpp::KEY).unwrap(),
+        ["Office", "Work"]
+    );
+
+    run_act(&mut app, "Delete account");
+    assert_eq!(
+        box_title(&mut app),
+        "settings — Delete Office? [y/N] — y: delete, n / esc: keep"
+    );
+    assert_eq!(description_row(&mut app).trim(), ACCOUNT_DELETION);
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(app.runtime.accounts(koboldcpp::KEY).unwrap(), ["Work"]);
+    assert_eq!(value_of(&mut app, "Account", 0), ("None".to_owned(), false));
+}
+
+#[test]
+fn an_account_the_provider_lacks_shows_an_inert_credential_row() {
+    let (mut app, _events) = start("settings-unknown-account");
+    let id = new_chat(&mut app);
+    let patch = settings_patch!(connection_preset: Some(Some("Local".to_owned())));
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    let patch = settings_patch!(connection_overrides: Map::from_iter([(
+        "account".to_owned(),
+        json!("Gone")
+    )]));
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    open_settings(&mut app, Category::Connection);
+    assert_eq!(value_of(&mut app, "Account", 0).0, "Gone");
+    assert_eq!(value_of(&mut app, "Credential", 0).0, "Unknown account");
+    select_row(&mut app, "Credential", 0);
+    assert_eq!(
+        description_row(&mut app).trim(),
+        "KoboldCPP has no account named Gone; choose another or add it."
+    );
+    assert_eq!(acts(&mut app), Vec::<String>::new());
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(settings(&mut app).mode, BoardMode::Rows));
+}
+
+#[test]
+fn the_librarys_connection_preset_chooses_among_accounts_without_a_key_row() {
+    let (mut app, _events) = start("library-accounts");
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Connection);
+    press(&mut app, &[KeyCode::Right]);
+    let rows: Vec<String> = (library(&mut app).rows.iter())
+        .map(|row| row.label.clone())
+        .collect();
+    assert!(rows.contains(&"Account".to_owned()));
+    assert!(
+        !rows
+            .iter()
+            .any(|row| row == "API key" || row == "Credential")
+    );
+    let account = |app: &App| item(app, Kind::Connection, "Local")["account"].clone();
+    select_row(&mut app, "Account", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["None", ADD_ACCOUNT]);
+    choose(&mut app, ADD_ACCOUNT);
+    type_text(&mut app, "Home");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(account(&app), json!("Home"));
+    select_row(&mut app, "Account", 0);
+    assert_eq!(
+        library(&mut app).current().unwrap().value.as_deref(),
+        Some("Home")
+    );
+    assert_eq!(acts(&mut app), ["Rename account", "Delete account"]);
+    run_act(&mut app, "Rename account");
+    erase(&mut app);
+    type_text(&mut app, "Office");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(account(&app), json!("Office"));
+    select_row(&mut app, "Account", 0);
+    run_act(&mut app, "Delete account");
+    assert_eq!(
+        box_title(&mut app),
+        "library — Delete Office? [y/N] — y: delete, n / esc: keep"
+    );
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert_eq!(account(&app), Value::Null);
+    assert_eq!(
+        app.runtime.accounts(koboldcpp::KEY).unwrap(),
+        Vec::<String>::new()
     );
 }

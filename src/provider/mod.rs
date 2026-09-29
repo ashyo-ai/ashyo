@@ -19,7 +19,7 @@ use crate::context::{
 };
 use crate::json::{non_empty, value};
 use crate::prompt::{Candidate, Inputs, Role};
-use crate::runtime::{self, Connection, Runtime, counted};
+use crate::runtime::{self, Connection, Runtime, counted, learned};
 use crate::tokenizer::find_canonical_vocabulary;
 use crate::transport;
 
@@ -97,6 +97,10 @@ pub trait Adapter: Sync {
     fn connection_fields(&self) -> &'static [&'static str] {
         &[]
     }
+
+    /// Whether `account`, one of this provider's, holds what a request needs; a store that cannot
+    /// be read counts as holding nothing.
+    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState;
 
     /// The values a connection field of this provider takes, when it takes a closed set.
     fn field_options(&self, _field: &str) -> Option<&'static [&'static str]> {
@@ -200,6 +204,26 @@ pub trait Adapter: Sync {
         _snapshot: &Snapshot,
     ) -> runtime::Result<()> {
         Ok(())
+    }
+}
+
+/// What an account of a provider holds, in the provider's terms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredentialState {
+    /// A provider authenticating with an API key, and whether the account holds one.
+    Key { present: bool },
+    /// A provider authenticating with a login, and whether the account is logged in.
+    Login { logged_in: bool },
+}
+
+/// The state of an account holding an API key, as every key provider reads it.
+fn key_credential_state(key: ProviderKey, runtime: &Runtime, account: &str) -> CredentialState {
+    let api_key = learned(
+        runtime.api_key(key, account),
+        "Reading the account's API key",
+    );
+    CredentialState::Key {
+        present: api_key.flatten().is_some(),
     }
 }
 

@@ -30,7 +30,7 @@ fn config_value() -> Value {
         "connection_presets": [
             {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002},
             {"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
-             "model": "m/one", "api_key": "key"}
+             "model": "m/one", "account": "Personal"}
         ],
         "sampler_presets": {
             "chat_completions": [{"name": "Creative", "temperature": 1.5}],
@@ -445,7 +445,7 @@ fn a_library_connection_encodes_as_pinned() {
             "connection_protocols": [{"value": "text_completions", "name": "Text Completions"}],
             "connection_groups": [
                 {"title": "Endpoint", "compact_size": 8, "keys": ["address", "port"]},
-                {"title": "Authentication", "keys": ["api_key"]},
+                {"title": "Authentication", "keys": ["account"]},
                 {"title": "Context", "compact_size": 8,
                  "keys": ["context_size", "context_size_auto_update"]}
             ],
@@ -455,8 +455,8 @@ fn a_library_connection_encodes_as_pinned() {
                 {"key": "port", "label": "Port", "control": "number", "nullable": true,
                  "integer": true, "min": 1, "max": 65535, "step": 1,
                  "value": 5002, "secret_present": false, "display": "5002"},
-                {"key": "api_key", "label": "API key", "control": "secret", "nullable": false,
-                 "value": null, "secret_present": false, "display": "No key"},
+                {"key": "account", "label": "Account", "control": "account", "nullable": false,
+                 "value": null, "secret_present": false, "display": "None"},
                 {"key": "context_size", "label": "Context size", "control": "number",
                  "nullable": true, "integer": true, "min": 1, "step": 1,
                  "value": null, "secret_present": false, "display": "None"},
@@ -473,14 +473,18 @@ fn chat_connection_fields_encode_as_pinned() {
     let (_, runtime) = runtime("chat-connection");
     let id = chat(&runtime, "Router");
     let patch = settings_patch!(
-        connection_overrides: map(json!({"model": "m/two", "api_key": "other"})),
+        connection_overrides: map(json!({"model": "m/two", "account": "Work"})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
+    let credential = json!({"type": "api_key", "api_key": "work-key"});
+    runtime
+        .set_credential(openrouter::KEY, "Work", credential)
+        .unwrap();
     let settings = to_json(&runtime.chat_settings(&id).unwrap());
     assert_eq!(
         group_keys(&settings, "connection_groups"),
         [
-            "api_key",
+            "account",
             "model",
             "model_providers",
             "model_quantizations",
@@ -490,10 +494,14 @@ fn chat_connection_fields_encode_as_pinned() {
         ]
     );
     assert_eq!(
-        field(&settings, "connection_fields", "api_key"),
-        &json!({"key": "api_key", "label": "API key", "control": "secret", "nullable": false,
-                "value": null, "inherited_value": null, "override_value": null,
-                "overridden": true, "secret_present": true, "inherited_secret_present": true})
+        field(&settings, "connection_fields", "account"),
+        &json!({"key": "account", "label": "Account", "control": "account", "nullable": false,
+                "value": "Work", "inherited_value": "Personal", "override_value": "Work",
+                "overridden": true, "secret_present": false, "inherited_secret_present": false})
+    );
+    assert_eq!(
+        settings["connection_credential"],
+        json!({"key": {"account": "Work", "present": true}})
     );
     assert_eq!(
         field(&settings, "connection_fields", "model"),
@@ -1365,7 +1373,7 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
         [
             "address",
             "port",
-            "api_key",
+            "account",
             "context_size",
             "context_size_auto_update"
         ]

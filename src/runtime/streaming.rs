@@ -543,13 +543,15 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// Leaves out `source_turn` for a swipe.
+    /// Leaves out `source_turn` for a swipe; a connection without the credential it needs is
+    /// refused before the backend is asked anything.
     fn prepare_stream_message(
         &self,
         chat_id: &str,
         request_type: RequestType,
         source_turn: Option<&str>,
     ) -> Result<Prepared<'a>> {
+        self.api_key()?;
         self.ensure_context_size(chat_id)?;
         let connection = self.refreshed(chat_id)?;
         connection.ensure_model_provider_names();

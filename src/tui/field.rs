@@ -1,4 +1,4 @@
-use ashyo::config::Kind;
+use ashyo::config::{Kind, ProviderKey};
 use ashyo::view::{Control, LabeledOption, NamedOption, Number, SamplerField};
 use ratatui::style::Color;
 use serde::Serialize;
@@ -30,6 +30,8 @@ pub enum Target {
     HiddenGroup(&'static str),
     /// The appearance preference with the key.
     Ui(&'static str),
+    /// The credential of the provider's account with the name, saved to `auth.json`.
+    Credential(ProviderKey, String),
 }
 
 /// A field as a row edits it: where its value goes, how, and the value it holds.

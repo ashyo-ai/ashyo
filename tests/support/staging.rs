@@ -6,7 +6,7 @@ use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 use ashyo::chat::{Chat, Message};
-use ashyo::config::{Config, Kind};
+use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::provider::openrouter;
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -16,6 +16,25 @@ use crate::json::map;
 use crate::transcript;
 
 pub const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
+
+/// The OpenRouter account [`stage_stub_account`] adds.
+pub const STUB_ACCOUNT: &str = "Stub";
+
+/// The key [`STUB_ACCOUNT`] holds.
+pub const STUB_KEY: &str = "stub-key";
+
+/// The account of `provider` named `account` holds the API key `key`.
+pub fn stage_account(runtime: &Runtime, provider: ProviderKey, account: &str, key: &str) {
+    let credential = json!({"type": "api_key", "api_key": key});
+    runtime
+        .set_credential(provider, account, credential)
+        .unwrap();
+}
+
+/// OpenRouter's account [`STUB_ACCOUNT`], holding [`STUB_KEY`].
+pub fn stage_stub_account(runtime: &Runtime) {
+    stage_account(runtime, openrouter::KEY, STUB_ACCOUNT, STUB_KEY);
+}
 
 pub const KOBOLDCPP_ERROR_BODY: &str =
     r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;

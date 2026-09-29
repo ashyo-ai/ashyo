@@ -1,5 +1,6 @@
 //! [`Runtime::run`] blocks; provider requests run on worker threads, answering via stream events.
 
+mod accounts;
 mod catalog;
 mod error;
 mod generation;
@@ -27,6 +28,7 @@ use std::time::{Duration, Instant};
 use log::info;
 use serde_json::{Map, Value};
 
+use crate::auth;
 use crate::chat::{self, Chat, SettingsPatch, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
@@ -63,16 +65,25 @@ pub struct Paths {
     pub config_file: PathBuf,
     /// The chats directory; its parent is the data directory.
     pub chats_dir: PathBuf,
+    /// `auth.json`, every credential, in the data directory.
+    pub credentials_file: PathBuf,
     pub shipped_tokenizers_dir: PathBuf,
 }
 
 impl Paths {
     pub fn from_env() -> Result<Paths> {
+        let chats_dir = chat::default_chats_dir()?;
         Ok(Paths {
             config_file: config::default_path()?,
-            chats_dir: chat::default_chats_dir()?,
+            credentials_file: Paths::credentials_file(&chats_dir),
+            chats_dir,
             shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
         })
+    }
+
+    /// `auth.json` in the data directory, the parent of `chats_dir`.
+    pub fn credentials_file(chats_dir: &Path) -> PathBuf {
+        chats_dir.parent().unwrap_or(chats_dir).join(auth::FILE)
     }
 
     /// The data directory: the chats directory's parent, else the chats directory itself.
@@ -155,6 +166,8 @@ pub struct Runtime {
     paths: Paths,
     running: Arc<AtomicBool>,
     state: Arc<State>,
+    /// Its lock is its own, and nothing holding it takes the state's lock.
+    auth: Arc<auth::Store>,
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
 }
@@ -180,6 +193,7 @@ fn test_runtime(module: &str, name: &str) -> Runtime {
     Runtime::prepare(Paths {
         config_file: root.join("config").join("ashyo.json"),
         chats_dir: root.join("chats"),
+        credentials_file: root.join(auth::FILE),
         shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
     })
     .unwrap()
@@ -200,12 +214,15 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    /// The returned runtime is running, though no loop runs until [`Runtime::run`] is called.
+    /// The returned runtime is running, though no loop runs until [`Runtime::run`] is called. An
+    /// API key the config still holds moves to an account, which the preset or defaults name.
     pub fn prepare(paths: Paths) -> Result<Runtime> {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
         create_dir(&paths.chats_dir)?;
-        let config = Config::load(&paths.config_file)?;
+        let (mut config, held) = Config::load_holding_keys(&paths.config_file)?;
+        let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
+        accounts::adopt_config_keys(&auth, &mut config, held)?;
         let mut catalog = Catalog::new();
         catalog::catalog_chats(&paths.chats_dir, &mut catalog)?;
         let vocabularies = Vocabularies::new(paths.shipped_tokenizers_dir.clone());
@@ -234,6 +251,7 @@ impl Runtime {
                 }),
                 endpoint_changed: Condvar::new(),
             }),
+            auth,
             agent: crate::transport::agent(),
             vocabularies: Arc::new(vocabularies),
         })
@@ -338,10 +356,11 @@ impl Runtime {
                 return Ok(chat.clone());
             }
             let chats_dir = &self.paths.chats_dir;
-            let chat = match Chat::load(&chats_dir.join(id), &shared.config) {
+            let mut chat = match Chat::load(&chats_dir.join(id), &shared.config) {
                 Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
                 result => result?,
             };
+            accounts::adopt_chat_key(&self.auth, &mut chat, &shared.config)?;
             catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
             let chat = shared.opening(chat);
             shared.registered_chats.insert(id.to_owned(), chat);
@@ -790,6 +809,7 @@ impl Runtime {
             paths: self.paths.clone(),
             running: Arc::clone(&self.running),
             state: Arc::clone(&self.state),
+            auth: Arc::clone(&self.auth),
             agent: self.agent.clone(),
             vocabularies: Arc::clone(&self.vocabularies),
         }

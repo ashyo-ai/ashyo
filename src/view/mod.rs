@@ -24,7 +24,7 @@ pub use library::{
 pub use listing::{ChatList, ChatQuery, ChatSort};
 pub use sampler::{Related, SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
 pub use settings::{
-    ChatSettings, ConnectionPresetOption, ContextTemplateOption, ParticipantOption,
+    ChatSettings, ConnectionPresetOption, ContextTemplateOption, CredentialRow, ParticipantOption,
     SystemPromptOption,
 };
 pub use transport::{Direction, EndpointView, TransportView};

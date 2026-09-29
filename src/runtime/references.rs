@@ -1,9 +1,14 @@
 //! Every place a referent's name lives, and the one walk that renames or deletes it there.
+//!
+//! A preset's sites: the defaults, the temporary chat, the open chats, the catalogued closed chats,
+//! and the parity deltas an instruct template keys. An account's: its provider's connection
+//! presets, and the `account` overrides of the defaults and of every chat on its provider.
 
 use log::{error, info};
 
+use crate::auth;
 use crate::chat::{self, State};
-use crate::config::{self, Config, Kind};
+use crate::config::{self, Config, Kind, ProviderKey};
 use crate::context::ParityDeltas;
 use crate::report::Chain;
 
@@ -14,6 +19,9 @@ use super::{Catalog, Error, Result, Runtime};
 pub enum Referent {
     /// The item of the kind with the name, named by the defaults' and chats' selections.
     Preset(Kind, String),
+    /// The provider's account with the name, named by the provider's connection presets and the
+    /// defaults' and chats' `account` overrides.
+    Account(ProviderKey, String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,22 +36,48 @@ impl Referent {
     fn noun(&self) -> String {
         match self {
             Referent::Preset(kind, _) => kind.to_string(),
+            Referent::Account(..) => "account".to_owned(),
         }
     }
 
     fn name(&self) -> &str {
         match self {
-            Referent::Preset(_, name) => name,
+            Referent::Preset(_, name) | Referent::Account(_, name) => name,
         }
     }
 
-    /// Change `config`'s item, returning `op` with the name as the config took it.
-    fn land(&self, op: Op, config: &mut Config) -> config::Result<Op> {
-        let Referent::Preset(kind, name) = self;
-        match op {
-            Op::Rename(new_name) => Ok(Op::Rename(config.rename_item(*kind, name, &new_name)?)),
+    /// Change the store, which an account lives in, before anything names the change; returns
+    /// `op` with the name as the store took it. A failure changes nothing.
+    fn store(&self, op: Op, store: &auth::Store) -> Result<Op> {
+        let Referent::Account(provider, name) = self else {
+            return Ok(op);
+        };
+        Ok(match op {
+            Op::Rename(new_name) => Op::Rename(store.rename_account(*provider, name, &new_name)?),
             Op::Delete => {
+                store.remove_account(*provider, name)?;
+                Op::Delete
+            }
+        })
+    }
+
+    /// Change `config`'s item or the presets naming the account, returning `op` with the name as
+    /// the config took it.
+    fn land(&self, op: Op, config: &mut Config) -> config::Result<Op> {
+        match (self, op) {
+            (Referent::Preset(kind, name), Op::Rename(new_name)) => {
+                Ok(Op::Rename(config.rename_item(*kind, name, &new_name)?))
+            }
+            (Referent::Preset(kind, name), Op::Delete) => {
                 config.delete_item(*kind, name)?;
+                Ok(Op::Delete)
+            }
+            (Referent::Account(provider, name), Op::Rename(new_name)) => {
+                config.rename_account(*provider, name, &new_name);
+                Ok(Op::Rename(new_name))
+            }
+            (Referent::Account(provider, name), Op::Delete) => {
+                config.clear_account(*provider, name);
                 Ok(Op::Delete)
             }
         }
@@ -51,14 +85,17 @@ impl Referent {
 
     /// Logs `op` as it landed; returns whether it changed the name anything holds.
     fn landed(&self, op: &Op) -> bool {
-        let Referent::Preset(kind, name) = self;
+        let (what, name) = match self {
+            Referent::Preset(kind, name) => (format!("library item {kind:?}"), name),
+            Referent::Account(provider, name) => (format!("{:?} account", provider.label()), name),
+        };
         match op {
             Op::Rename(new_name) if new_name == name => {
-                info!("Updated library item {kind:?} {name:?}");
+                info!("Updated {what} {name:?}");
                 return false;
             }
-            Op::Rename(new_name) => info!("Renamed library item {kind:?} {name:?} to {new_name:?}"),
-            Op::Delete => info!("Deleted library item {kind:?} {name:?}"),
+            Op::Rename(new_name) => info!("Renamed {what} {name:?} to {new_name:?}"),
+            Op::Delete => info!("Deleted {what} {name:?}"),
         }
         true
     }
@@ -77,6 +114,12 @@ impl Referent {
                 state.rename_selection(*kind, name, new_name)
             }
             (Referent::Preset(kind, _), Op::Delete) => state.delete_selection(*kind, config),
+            (Referent::Account(provider, name), Op::Rename(new_name)) => {
+                state.rename_account_override(config, *provider, name, new_name)
+            }
+            (Referent::Account(provider, name), Op::Delete) => {
+                state.clear_account_override(config, *provider, name)
+            }
         }
     }
 }
@@ -90,15 +133,17 @@ fn label(catalog: &Catalog, id: &str) -> String {
 
 impl Runtime {
     /// Rename or delete `referent` at every site naming it, `amend` changing the config along
-    /// with it under the name it ends with; returns that name. The config, the defaults, the
-    /// parity, and the open chats change under the lock; the closed chats after it, each one
-    /// attempted, those left naming the old name reported together.
+    /// with it under the name it ends with; returns that name. An account's store changes first,
+    /// its failure failing the whole; then the config, the defaults, the parity, and the open
+    /// chats under the lock; the closed chats after it, each one attempted, those left naming the
+    /// old name reported together.
     pub(crate) fn propagate(
         &self,
         referent: Referent,
         op: Op,
         amend: impl FnOnce(&mut Config, &str) -> config::Result<()>,
     ) -> Result<String> {
+        let op = referent.store(op, &self.auth)?;
         let mut guard = self.lock();
         let shared = &mut *guard;
         let op = self.commit_config(shared, |config| {

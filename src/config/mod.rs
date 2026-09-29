@@ -20,6 +20,7 @@ use crate::chat::State;
 pub use error::{Error, Result};
 pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
+pub(crate) use load::{API_KEY, HeldKey, HeldKeys};
 pub use schema::*;
 
 pub use crate::provider::ProviderKey;

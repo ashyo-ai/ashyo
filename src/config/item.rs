@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::node::{Item, Node, default_fields, fields, sort_by_name};
-use super::{Config, Error, Protocol, Result, builtin};
+use super::{Config, Error, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -309,6 +309,7 @@ impl Config {
     }
 
     /// Copies `source`, or the kind's default when none or missing; trimmed `name` must be unused.
+    /// A connection preset copied onto another provider leaves the source's account behind.
     pub fn create_item(
         &mut self,
         kind: Kind,
@@ -317,7 +318,36 @@ impl Config {
         values: &Map<String, Value>,
     ) -> Result<String> {
         let fields = self.current_fields(kind, source)?;
-        with_items!(self, kind, &mut items => create(items, fields, name, values, kind.path()))
+        let provider = self.preset_provider(kind, source);
+        let name = with_items!(self, kind, &mut items => create(items, fields, name, values, kind.path()))?;
+        self.drop_foreign_account(kind, &name, provider, values);
+        Ok(name)
+    }
+
+    /// The provider of the connection preset named `name`, if `kind` is the connection's.
+    fn preset_provider(&self, kind: Kind, name: Option<&str>) -> Option<ProviderKey> {
+        let name = name.filter(|_| kind == Kind::Connection)?;
+        let preset = self.connection_presets.iter().find(|p| p.name == name)?;
+        Some(preset.provider)
+    }
+
+    /// Accounts are a provider's: a connection preset whose provider is no longer `provider` names
+    /// none, unless `values` named one along with the change.
+    fn drop_foreign_account(
+        &mut self,
+        kind: Kind,
+        name: &str,
+        provider: Option<ProviderKey>,
+        values: &Map<String, Value>,
+    ) {
+        if kind != Kind::Connection || values.contains_key("account") {
+            return;
+        }
+        if let Some(preset) = (self.connection_presets.iter_mut()).find(|p| p.name == name)
+            && Some(preset.provider) != provider
+        {
+            preset.account = None;
+        }
     }
 
     /// A built-in keeps its name, as every load reseeds a missing built-in.
@@ -325,13 +355,17 @@ impl Config {
         with_items!(self, kind, &mut items => rename(items, kind, name, new_name))
     }
 
+    /// A connection preset whose provider changes names no account, unless `values` names one.
     pub fn update_item(
         &mut self,
         kind: Kind,
         name: &str,
         values: &Map<String, Value>,
     ) -> Result<()> {
-        with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))
+        let provider = self.preset_provider(kind, Some(name));
+        with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
+        self.drop_foreign_account(kind, name, provider, values);
+        Ok(())
     }
 
     /// The kind's shipped default cannot be removed.

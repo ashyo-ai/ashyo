@@ -1,13 +1,16 @@
 //! The library in the [`super::board`] box: kinds as categories, items saved as edited.
 
-use ashyo::config::Kind;
+use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::Runtime;
 use ashyo::view::{Control, LibraryItem, LibraryKind, library_kinds};
 use ratatui::text::Line;
 use serde_json::{Value, json};
 
 use super::app::Action;
-use super::board::{Act, Ask, Board, Content, Mode, Run, removal, removals};
+use super::board::{
+    Act, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named,
+    account_run, removal, removals,
+};
 use super::field::{self, Field, Row, Target, limits};
 use super::theme::P;
 
@@ -20,6 +23,8 @@ pub const NEW_ITEM: &str = "New item";
 
 pub struct Library {
     pub kinds: Vec<LibraryKind>,
+    /// The shown connection preset's, whose accounts its Account row lists.
+    pub provider: Option<ProviderKey>,
     /// In the config's order.
     pub names: Vec<Vec<String>>,
     /// The first when none or gone.
@@ -34,6 +39,7 @@ impl Board<Library> {
         let count = kinds.len();
         let mut library = Library {
             kinds,
+            provider: None,
             names: vec![Vec::new(); count],
             shown: vec![None; count],
             items: vec![Vec::new(); count],
@@ -62,6 +68,7 @@ impl Library {
     fn load(&mut self, runtime: &Runtime) -> Result<(), String> {
         let config = runtime.config();
         let mut failure = None;
+        self.provider = None;
         for (index, kind) in self.kinds.iter().enumerate() {
             let names = config.item_names(kind.key);
             let shown = (self.shown[index].take())
@@ -70,7 +77,12 @@ impl Library {
             self.items[index] = match &shown {
                 None => Vec::new(),
                 Some(name) => match runtime.library_item(kind.key, Some(name), None, None) {
-                    Ok(item) => item_rows(kind.key, name, &item),
+                    Ok(item) => {
+                        if let LibraryItem::Connection(item) = &item {
+                            self.provider = item.connection_provider;
+                        }
+                        item_rows(kind.key, name, &item)
+                    }
                     Err(error) => {
                         failure.get_or_insert(error.to_string());
                         Vec::new()
@@ -154,7 +166,7 @@ impl Content for Library {
                 acts
             }
             (Some(_), None) => vec![Act::New],
-            (None, Some(field)) => removals(field),
+            (None, Some(field)) => [account_actions(row), removals(field)].concat(),
             (None, None) => Vec::new(),
         }
     }
@@ -167,12 +179,16 @@ impl Content for Library {
             Act::ImportCard => name(Ask::Import, String::new()),
             Act::Rename => name(Ask::Rename, naming(row)?.1),
             Act::Delete => Some(Run::Ask(Mode::Delete)),
+            Act::RenameAccount | Act::DeleteAccount => account_run(row, &act),
             Act::Remove(id) => Some(Run::Do(removal(row.field.as_ref()?, &id))),
             _ => None,
         }
     }
 
     fn named(&self, row: &Row, ask: Ask, text: String) -> Option<Action> {
+        if let Some(action) = account_named(row, self.provider, ask, text.clone()) {
+            return Some(action);
+        }
         match ask {
             Ask::New(_) => Some(Action::NewItem(row.kind?, text)),
             Ask::Rename => {
@@ -180,14 +196,20 @@ impl Content for Library {
                 Some(Action::RenamePreset(kind, name, text))
             }
             Ask::Import => Some(Action::ImportCard(text)),
-            Ask::SaveAs => None,
+            Ask::SaveAs | Ask::Account => None,
         }
     }
 
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)> {
-        let (kind, name) = naming(row)?;
+        let Some((kind, name)) = naming(row) else {
+            return account_deletion(row, self.provider);
+        };
         let action = Action::DeletePreset(kind, name.clone());
         Some((DELETE_ITEM.to_owned(), Some(name), action))
+    }
+
+    fn provider(&self) -> Option<ProviderKey> {
+        self.provider
     }
 }
 

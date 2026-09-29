@@ -1,6 +1,6 @@
 //! The settings and library box.
 
-use ashyo::config::{ColorScheme, Kind};
+use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime;
 use ashyo::view::Control;
@@ -34,6 +34,12 @@ pub const NAME_REQUIRED: &str = "Name is required.";
 
 pub const CARD_PATH: &str = "Path to a .json or .png file.";
 
+/// The last choice of the Account row's list, asking the new account's name.
+pub const ADD_ACCOUNT: &str = "Add account…";
+
+/// What deleting an account does, under its question.
+pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will have none.";
+
 /// The appearance preference whose list previews each scheme as its highlight moves.
 const COLOR_SCHEME: &str = "color_scheme";
 
@@ -60,6 +66,9 @@ pub trait Content {
 
     /// The question, the line under it, and the deletion.
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)>;
+
+    /// The provider whose accounts an Account row lists.
+    fn provider(&self) -> Option<ProviderKey>;
 }
 
 pub enum Run {
@@ -80,6 +89,8 @@ pub enum Act {
     Reset,
     New,
     ImportCard,
+    RenameAccount,
+    DeleteAccount,
     /// The model provider id to take out of the list.
     Remove(String),
 }
@@ -97,6 +108,8 @@ impl Act {
             Act::Reset => "Reset".to_owned(),
             Act::New => "New".to_owned(),
             Act::ImportCard => "Import card".to_owned(),
+            Act::RenameAccount => "Rename account".to_owned(),
+            Act::DeleteAccount => "Delete account".to_owned(),
             Act::Remove(id) => format!("Remove {id}"),
         }
     }
@@ -109,6 +122,72 @@ pub fn removals(field: &Field) -> Vec<Act> {
     let listed = field.value.as_array().into_iter().flatten();
     let ids = listed.filter_map(Value::as_str);
     ids.map(|id| Act::Remove(id.to_owned())).collect()
+}
+
+/// The account an Account row names, if any.
+pub fn account(row: &Row) -> Option<(&Field, &str)> {
+    let field = row
+        .field
+        .as_ref()
+        .filter(|f| f.control == Control::Account)?;
+    Some((field, field.value.as_str()?))
+}
+
+/// Renaming and deleting the account the row names.
+pub fn account_actions(row: &Row) -> Vec<Act> {
+    match account(row) {
+        Some(_) => vec![Act::RenameAccount, Act::DeleteAccount],
+        None => Vec::new(),
+    }
+}
+
+/// Rename asks the new name, Delete asks first.
+pub fn account_run(row: &Row, act: &Act) -> Option<Run> {
+    let (_, name) = account(row)?;
+    match act {
+        Act::RenameAccount => Some(Run::Ask(Mode::Name {
+            ask: Ask::Rename,
+            text: name.to_owned(),
+        })),
+        Act::DeleteAccount => Some(Run::Ask(Mode::Delete)),
+        _ => None,
+    }
+}
+
+/// An account renamed, or one added and named in the row's field.
+pub fn account_named(
+    row: &Row,
+    provider: Option<ProviderKey>,
+    ask: Ask,
+    text: String,
+) -> Option<Action> {
+    let field = row
+        .field
+        .as_ref()
+        .filter(|f| f.control == Control::Account)?;
+    let provider = provider?;
+    match ask {
+        Ask::Account => Some(Action::AddAccount(provider, text, field.target.clone())),
+        Ask::Rename => {
+            let (_, name) = account(row)?;
+            Some(Action::RenameAccount(provider, name.to_owned(), text))
+        }
+        _ => None,
+    }
+}
+
+/// The question, by the account's name, with what presets and chats naming it are left with.
+pub fn account_deletion(
+    row: &Row,
+    provider: Option<ProviderKey>,
+) -> Option<(String, Option<String>, Action)> {
+    let (_, name) = account(row)?;
+    let action = Action::DeleteAccount(provider?, name.to_owned());
+    Some((
+        format!("Delete {name}?"),
+        Some(ACCOUNT_DELETION.to_owned()),
+        action,
+    ))
 }
 
 /// Sets `field` to its list less the model provider with `id`.
@@ -126,6 +205,8 @@ pub enum Ask {
     New(&'static str),
     /// The path of a character card to import.
     Import,
+    /// A new account of the row's provider, named in its field once added.
+    Account,
 }
 
 impl Ask {
@@ -136,6 +217,7 @@ impl Ask {
             Ask::Rename => ("rename".to_owned(), "rename"),
             Ask::New(singular) => (format!("new {}", singular.to_lowercase()), "create"),
             Ask::Import => ("import card".to_owned(), "import"),
+            Ask::Account => ("account".to_owned(), "add"),
         }
     }
 }
@@ -164,6 +246,8 @@ pub enum Choosing {
     Models,
     /// The model providers not yet listed.
     Providers,
+    /// The provider's accounts, none, and adding one, last.
+    Accounts,
 }
 
 /// `description` is muted beside the label, `tail` muted at the end.
@@ -222,6 +306,30 @@ impl List {
             loading: Some(request),
             ..List::new(field, choosing, Vec::new(), 0)
         }
+    }
+
+    /// The accounts, `None`, then [`ADD_ACCOUNT`]; the highlight on the field's.
+    fn accounts(field: Field, accounts: Vec<String>) -> List {
+        let choice = |value: Value, label: &str| Choice {
+            value,
+            label: label.to_owned(),
+            description: String::new(),
+            tail: String::new(),
+        };
+        let mut choices: Vec<Choice> = (accounts.iter())
+            .map(|name| choice(Value::String(name.clone()), name))
+            .collect();
+        choices.push(choice(Value::Null, "None"));
+        choices.push(choice(Value::Null, ADD_ACCOUNT));
+        let cursor = (choices.iter())
+            .position(|choice| choice.value == field.value)
+            .unwrap_or(0);
+        List::new(field, Choosing::Accounts, choices, cursor)
+    }
+
+    /// Whether the highlight is on [`ADD_ACCOUNT`].
+    fn adds_account(&self) -> bool {
+        self.choosing == Choosing::Accounts && self.cursor + 1 == self.choices.len()
     }
 
     /// Each marked when it is the field's, with its id and its context length when known.
@@ -453,6 +561,12 @@ impl<C: Content> Board<C> {
         }
     }
 
+    /// Lists in place the accounts `field`'s provider has.
+    pub fn list_accounts(&mut self, field: Field, accounts: Vec<String>) {
+        self.mode = Mode::List(List::accounts(field, accounts));
+        self.follow = true;
+    }
+
     pub fn awaits(&self, request: u64) -> bool {
         matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
     }
@@ -611,6 +725,10 @@ impl<C: Content> Board<C> {
             }
             Control::ModelPicker => Command::Do(Action::PickModel(field.target)),
             Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(field)),
+            Control::Account => match self.content.provider() {
+                Some(provider) => Command::Do(Action::PickAccount(provider, field)),
+                None => Command::None,
+            },
             _ if field.picks() => {
                 self.mode = Mode::List(List::options(field));
                 self.follow = true;
@@ -748,6 +866,13 @@ impl<C: Content> Board<C> {
             KeyCode::Down => list.cursor = (list.cursor + 1).min(shown.saturating_sub(1)),
             KeyCode::PageUp => list.offset = list.offset.saturating_sub(visible),
             KeyCode::PageDown => list.offset += visible,
+            KeyCode::Enter if list.adds_account() => {
+                self.mode = Mode::Name {
+                    ask: Ask::Account,
+                    text: String::new(),
+                };
+                return Command::None;
+            }
             KeyCode::Enter => {
                 let Some(choice) = list
                     .shown()
@@ -784,18 +909,22 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Enter saves, the field staying until the value is taken; Esc restores; Tab does nothing.
+    /// Enter saves, a credential to its account, the field staying until the value is taken; Esc
+    /// restores; Tab does nothing.
     fn edit_key(&mut self, key: KeyEvent, mut editor: Editor) -> Command {
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return Command::None;
         };
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => {
-                let parsed = field.parse(editor.text());
+                let text = editor.text().to_owned();
                 self.mode = Mode::Edit(editor);
-                return Command::Do(match parsed {
-                    Ok(value) => Action::Set(field.target, value),
-                    Err(reason) => Action::Report(Report::Failure(reason)),
+                return Command::Do(match (field.parse(&text), field.target) {
+                    (_, Target::Credential(provider, account)) => {
+                        Action::SetCredential(provider, account, text)
+                    }
+                    (Ok(value), target) => Action::Set(target, value),
+                    (Err(reason), _) => Action::Report(Report::Failure(reason)),
                 });
             }
             KeyCode::Esc => return Command::None,
@@ -876,7 +1005,7 @@ impl<C: Content> Board<C> {
                     Choosing::Models if !list.text.is_empty() => "enter: set, esc: clear",
                     Choosing::Models => "enter: set, esc: back",
                     Choosing::Providers => "enter: add, esc: back",
-                    Choosing::Options => "enter: choose, esc: back",
+                    Choosing::Options | Choosing::Accounts => "enter: choose, esc: back",
                 };
                 let topic = if list.text.is_empty() {
                     label.to_owned()

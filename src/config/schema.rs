@@ -191,9 +191,10 @@ node! {
         scalar name: String;
         scalar provider: ProviderKey;
         scalar protocol: Protocol;
+        /// One of the provider's accounts in `auth.json`, by name; none sends no credential.
+        optstr account: Option<String> = None;
         scalar address: Option<String> = None;
         scalar port: Option<i64> = None => v::port_or_null;
-        optstr api_key: Option<String> = None;
         optstr model: Option<String> = None;
         scalar context_size: Option<i64> = None => v::positive_integer_or_null;
         scalar context_size_auto_update: bool = false;
@@ -401,8 +402,8 @@ node! {
     }
 }
 
-const SELF_HOSTED_FIELDS: &[&str] = &["address", "port", "api_key"];
-const SUBSCRIPTION_FIELDS: &[&str] = &["api_key", "model"];
+const SELF_HOSTED_FIELDS: &[&str] = &["address", "port"];
+const SUBSCRIPTION_FIELDS: &[&str] = &["model"];
 
 impl ProviderCategory {
     /// The connection-preset fields this category adds to the universal ones.

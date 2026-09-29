@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use serde_json::{Map, Value, json};
 
 use super::{
-    Adapter, Model, ModelProvider, ProviderKey, calibrated_overhead, count_chat_prompt, endpoint,
-    finalize_from_usage, maybe_parse, non_empty, parse_answer, request_samplers, value,
+    Adapter, CredentialState, Model, ModelProvider, ProviderKey, calibrated_overhead,
+    count_chat_prompt, endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty,
+    parse_answer, request_samplers, value,
 };
 use crate::chat::{Chat, ModelMessage, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
@@ -228,6 +229,10 @@ impl Adapter for Openrouter {
 
     fn label(&self) -> &'static str {
         "OpenRouter"
+    }
+
+    fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
+        key_credential_state(KEY, runtime, account)
     }
 
     fn shipped(&self) -> Provider {

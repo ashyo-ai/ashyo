@@ -24,7 +24,7 @@ fn config_value() -> Value {
         "connection_presets": [
             {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002},
             {"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
-             "model": "m/one", "api_key": "key"}
+             "model": "m/one", "account": "Personal"}
         ],
         "sampler_presets": {
             "chat_completions": [{"name": "Creative", "temperature": 1.5}],
@@ -171,7 +171,7 @@ fn a_null_connection_field_takes_the_providers_value() {
         json!("127.0.0.1")
     );
     assert_eq!(
-        setting(&chat, &config, Kind::Connection, "api_key").base,
+        setting(&chat, &config, Kind::Connection, "account").base,
         Value::Null
     );
     chat.state.connection.preset = name("Router");
@@ -229,7 +229,7 @@ fn an_override_is_stored_only_while_it_differs_from_the_base() {
         .unwrap();
     assert_eq!(decoded, json!(1));
     assert!(chat.state.samplers.text_completions.overrides.is_empty());
-    chat.set_setting(&config, Kind::Connection, "api_key", &json!("  "))
+    chat.set_setting(&config, Kind::Connection, "account", &json!("  "))
         .unwrap();
     assert!(chat.state.connection.overrides.is_empty());
 }
@@ -423,12 +423,12 @@ fn connection_resets_and_overrides_apply_to_the_connection() {
     update(
         &mut chat,
         &mut config,
-        settings_patch!(connection_overrides: map(json!({"port": 7000, "api_key": "secret"}))),
+        settings_patch!(connection_overrides: map(json!({"port": 7000, "account": "Work"}))),
     )
     .unwrap();
     assert_eq!(
         chat.state.connection.overrides,
-        map(json!({"port": 7000, "api_key": "secret"}))
+        map(json!({"port": 7000, "account": "Work"}))
     );
     update(
         &mut chat,
@@ -438,7 +438,7 @@ fn connection_resets_and_overrides_apply_to_the_connection() {
     .unwrap();
     assert_eq!(
         chat.state.connection.overrides,
-        map(json!({"api_key": "secret"}))
+        map(json!({"account": "Work"}))
     );
     let error = update(
         &mut chat,
@@ -1004,11 +1004,10 @@ fn providers_expose_their_endpoints_protocols_and_connection_fields() {
         "api/extra/tokencount"
     );
     assert!(kobold.endpoint(EndpointIntent::ModelList).is_none());
-    assert_eq!(kobold.connection_fields(), ["address", "port", "api_key"]);
+    assert_eq!(kobold.connection_fields(), ["address", "port"]);
     assert_eq!(
         router.connection_fields(),
         [
-            "api_key",
             "model",
             "model_providers",
             "model_quantizations",
@@ -2275,4 +2274,188 @@ fn a_rename_to_the_same_name_touches_nothing() {
     });
     assert_eq!(after, files);
     assert_eq!(runtime.parity(|parity| parity.delta(&inputs)), Some(12));
+}
+
+// Account renames and deletes follow every reference.
+
+fn api_key(key: &str) -> Value {
+    json!({"type": "api_key", "api_key": key})
+}
+
+/// OpenRouter's accounts Personal and Work, KoboldCPP's Personal; two OpenRouter presets and the
+/// local one on Personal; the defaults, and every chat copying them, on Router overriding Work;
+/// and a chat on Local overriding a Work KoboldCPP does not have, which no OpenRouter change
+/// touches.
+fn account_sites(test: &str) -> (Sites, String) {
+    let mut value = config_value();
+    value["connection_presets"] = json!([
+        {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions",
+         "account": "Personal"},
+        {"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
+         "account": "Personal"},
+        {"name": "Router B", "provider": "openrouter", "protocol": "chat_completions",
+         "account": "Personal"}
+    ]);
+    value["defaults"] = json!({
+        "connection": {"preset": "Router", "overrides": {"account": "Work"}}
+    });
+    let (paths, runtime) = scratch::seeded(test, &value.to_string());
+    runtime
+        .set_credential(openrouter::KEY, "Personal", api_key("personal"))
+        .unwrap();
+    runtime
+        .set_credential(openrouter::KEY, "Work", api_key("work"))
+        .unwrap();
+    runtime
+        .set_credential(koboldcpp::KEY, "Personal", api_key("local"))
+        .unwrap();
+    let local = runtime.create_chat(None);
+    let patch = settings_patch!(connection_preset: Some(name("Local")));
+    runtime.update_chat_settings(&local, &patch).unwrap();
+    let patch = settings_patch!(connection_overrides: map(json!({"account": "Work"})));
+    runtime.update_chat_settings(&local, &patch).unwrap();
+    let closed = runtime.create_chat(None);
+    runtime.rename_chat(&closed, "Closed").unwrap();
+    runtime.close_chat(&closed).unwrap();
+    let saved = runtime.create_chat(None);
+    runtime.rename_chat(&saved, "Saved").unwrap();
+    let unsaved = runtime.create_chat(None);
+    let temporary = runtime.create_temporary_chat(None);
+    let sites = Sites {
+        paths,
+        runtime,
+        temporary,
+        saved,
+        unsaved,
+        closed,
+    };
+    (sites, local)
+}
+
+fn preset_accounts(config: &Config) -> Vec<(String, Option<String>)> {
+    (config.connection_presets.iter())
+        .map(|preset| (preset.name.clone(), preset.account.clone()))
+        .collect()
+}
+
+fn named_accounts(names: [(&str, Option<&str>); 3]) -> Vec<(String, Option<String>)> {
+    (names.into_iter())
+        .map(|(preset, account)| (preset.to_owned(), account.map(str::to_owned)))
+        .collect()
+}
+
+/// The chat on Local still overrides the account Work.
+fn assert_local_untouched(sites: &Sites, local: &str) {
+    let expected = map(json!({"account": "Work"}));
+    let connection = open(&sites.runtime, local).state.connection;
+    assert_eq!(connection.overrides, expected);
+    assert_eq!(
+        saved_state(&sites.paths, local).connection.overrides,
+        expected
+    );
+}
+
+#[test]
+fn an_account_rename_follows_every_reference_to_it() {
+    let (sites, local) = account_sites("propagate-account-rename");
+    let runtime = &sites.runtime;
+    let mut expected = runtime.config().defaults;
+    let renamed = runtime
+        .rename_account(openrouter::KEY, "Work", " Office  Two ")
+        .unwrap();
+    assert_eq!(renamed, "Office Two");
+    (expected.connection.overrides).insert("account".to_owned(), json!("Office Two"));
+    sites.assert_every_site(Kind::Connection, &expected);
+    assert_local_untouched(&sites, &local);
+
+    runtime
+        .rename_account(openrouter::KEY, "Personal", "Home")
+        .unwrap();
+    let presets = named_accounts([
+        ("Local", Some("Personal")),
+        ("Router", Some("Home")),
+        ("Router B", Some("Home")),
+    ]);
+    for config in [runtime.config(), saved_config(&sites.paths)] {
+        assert_eq!(preset_accounts(&config), presets);
+    }
+    sites.assert_every_site(Kind::Connection, &expected);
+    assert_eq!(
+        runtime.accounts(openrouter::KEY).unwrap(),
+        ["Home", "Office Two"]
+    );
+    assert_eq!(runtime.accounts(koboldcpp::KEY).unwrap(), ["Personal"]);
+    let key = |account: &str| runtime.api_key(openrouter::KEY, account).unwrap();
+    assert_eq!(key("Home").as_deref(), Some("personal"));
+    assert_eq!(key("Office Two").as_deref(), Some("work"));
+}
+
+#[test]
+fn an_account_delete_leaves_every_reference_to_it_naming_none() {
+    let (sites, local) = account_sites("propagate-account-delete");
+    let runtime = &sites.runtime;
+    let mut expected = runtime.config().defaults;
+    runtime.remove_account(openrouter::KEY, "Work").unwrap();
+    (expected.connection.overrides).insert("account".to_owned(), Value::Null);
+    sites.assert_every_site(Kind::Connection, &expected);
+    assert_local_untouched(&sites, &local);
+    let chat = open(runtime, &sites.saved);
+    let setting = chat.setting(&runtime.config(), Kind::Connection, "account");
+    assert_eq!(setting.unwrap().value, Value::Null, "the chat names none");
+
+    runtime.remove_account(openrouter::KEY, "Personal").unwrap();
+    let presets = named_accounts([
+        ("Local", Some("Personal")),
+        ("Router", None),
+        ("Router B", None),
+    ]);
+    for config in [runtime.config(), saved_config(&sites.paths)] {
+        assert_eq!(preset_accounts(&config), presets);
+    }
+    sites.assert_every_site(Kind::Connection, &expected);
+    assert_eq!(
+        runtime.accounts(openrouter::KEY).unwrap(),
+        Vec::<String>::new()
+    );
+    assert_eq!(runtime.accounts(koboldcpp::KEY).unwrap(), ["Personal"]);
+    let entries: Value =
+        serde_json::from_str(&fs::read_to_string(&sites.paths.credentials_file).unwrap()).unwrap();
+    assert_eq!(
+        entries["accounts"],
+        json!({"koboldcpp": {"Personal": api_key("local")}})
+    );
+    let error = runtime
+        .remove_account(openrouter::KEY, "Personal")
+        .unwrap_err();
+    assert!(matches!(error, runtime::Error::UnknownAccount { .. }));
+    sites.assert_every_site(Kind::Connection, &expected);
+}
+
+#[test]
+fn a_preset_whose_provider_changes_names_no_account() {
+    let (sites, _) = account_sites("account-provider-change");
+    let runtime = &sites.runtime;
+    let values = map(json!({"provider": "koboldcpp", "protocol": "text_completions"}));
+    runtime
+        .save_library_object(Kind::Connection, Some("Router B"), "Router B", &values)
+        .unwrap();
+    let values = map(json!({"model": "m/two"}));
+    runtime
+        .save_library_object(Kind::Connection, Some("Router"), "Router", &values)
+        .unwrap();
+    assert_eq!(
+        preset_accounts(&runtime.config()),
+        named_accounts([
+            ("Local", Some("Personal")),
+            ("Router", Some("Personal")),
+            ("Router B", None),
+        ])
+    );
+    let chat = runtime.create_chat(None);
+    let patch = settings_patch!(connection_overrides: map(json!({"account": "Work"})));
+    runtime.update_chat_settings(&chat, &patch).unwrap();
+    let patch = settings_patch!(connection_overrides: map(json!({"provider": "koboldcpp"})));
+    runtime.update_chat_settings(&chat, &patch).unwrap();
+    let overrides = open(runtime, &chat).state.connection.overrides;
+    assert!(!overrides.contains_key("account"), "{overrides:?}");
 }
