@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
-
 use ashyo::chat::{
     Bundle, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt,
     Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
@@ -21,6 +18,8 @@ use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use json::map;
 
@@ -46,19 +45,7 @@ fn config_value() -> Value {
 }
 
 fn runtime(name: &str) -> (Paths, Runtime) {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("view")
-        .join(name);
-    let _ = fs::remove_dir_all(&root);
-    let paths = Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    };
-    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, config_value().to_string()).unwrap();
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
-    (paths, runtime)
+    scratch::seeded(name, &config_value().to_string())
 }
 
 fn to_json(value: &impl Serialize) -> Value {

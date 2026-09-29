@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
@@ -24,21 +24,10 @@ use serde_json::{Map, Value, json};
 mod json;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use json::map;
-
-/// Fresh paths under a scratch root that does not exist yet.
-fn scratch(name: &str) -> Paths {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("runtime")
-        .join(name);
-    let _ = fs::remove_dir_all(&root);
-    Paths {
-        config_file: root.join("config").join("ashyo").join("ashyo.json"),
-        chats_dir: root.join("data").join("ashyo").join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    }
-}
 
 fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
@@ -133,8 +122,7 @@ fn file_len(path: &Path) -> u64 {
 
 #[test]
 fn prepare_creates_the_directories_and_loads_defaults() {
-    let paths = scratch("prepare");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("prepare");
     assert!(paths.config_file.parent().unwrap().is_dir());
     assert!(paths.chats_dir.parent().unwrap().is_dir());
     assert!(paths.chats_dir.is_dir());
@@ -145,7 +133,7 @@ fn prepare_creates_the_directories_and_loads_defaults() {
 
 #[test]
 fn prepare_fails_on_an_invalid_config() {
-    let paths = scratch("invalid-config");
+    let paths = scratch::paths("invalid-config");
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(&paths.config_file, "{").unwrap();
     assert!(Runtime::prepare(paths).is_err());
@@ -153,7 +141,7 @@ fn prepare_fails_on_an_invalid_config() {
 
 #[test]
 fn the_catalog_holds_every_chat_and_skips_the_rest() {
-    let paths = scratch("catalog");
+    let paths = scratch::paths("catalog");
     write(&paths, &bundle("a", Some("Tea")));
     write(&paths, &bundle("b", None));
     let no_meta = paths.chats_dir.join("no-meta");
@@ -188,7 +176,7 @@ fn the_catalog_holds_every_chat_and_skips_the_rest() {
 
 #[test]
 fn display_name_is_the_name_or_else_persona_and_character() {
-    let paths = scratch("display-name");
+    let paths = scratch::paths("display-name");
     write(&paths, &bundle("named", Some("Tea")));
     write(&paths, &bundle("unnamed", None));
     let catalog = Runtime::prepare(paths).unwrap().catalog();
@@ -198,7 +186,7 @@ fn display_name_is_the_name_or_else_persona_and_character() {
 
 #[test]
 fn file_size_counts_every_file_recursively() {
-    let paths = scratch("file-size");
+    let paths = scratch::paths("file-size");
     write(&paths, &bundle("a", None));
     let dir = paths.chats_dir.join("a");
     let nested = dir.join("context").join("blobs");
@@ -215,7 +203,7 @@ fn file_size_counts_every_file_recursively() {
 
 #[test]
 fn the_snapshot_task_saves_only_modified_chats() {
-    let paths = scratch("snapshot");
+    let paths = scratch::paths("snapshot");
     let modified = openable(bundle_with_times(
         "modified",
         Some("2026-08-02T10:05:00.000000Z"),
@@ -272,7 +260,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
 
 #[test]
 fn the_loop_exits_promptly_after_stop() {
-    let paths = scratch("stop");
+    let paths = scratch::paths("stop");
     let runtime = Arc::new(Runtime::prepare(paths).unwrap());
     let looping = thread::spawn({
         let runtime = Arc::clone(&runtime);
@@ -288,7 +276,7 @@ fn the_loop_exits_promptly_after_stop() {
 
 #[test]
 fn a_runtime_stopped_before_running_does_not_loop() {
-    let runtime = Runtime::prepare(scratch("stop-first")).unwrap();
+    let runtime = scratch::runtime("stop-first");
     assert!(runtime.stop());
     runtime.run();
     assert!(!runtime.stop());
@@ -326,8 +314,7 @@ fn saved(paths: &Paths, id: &str) -> Bundle {
 
 #[test]
 fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
-    let paths = scratch("lifecycle");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("lifecycle");
     let id = runtime.create_chat(Some("Tea".to_owned()));
     let created = runtime.open_chat(&id).unwrap();
     assert_eq!(created.name.as_deref(), Some("Tea"));
@@ -379,7 +366,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 
 #[test]
 fn deleting_an_unsaved_chat_is_not_found() {
-    let runtime = Runtime::prepare(scratch("delete-unsaved")).unwrap();
+    let runtime = scratch::runtime("delete-unsaved");
     let id = runtime.create_chat(None);
     assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
     assert!(runtime.open_chat(&id).is_ok());
@@ -387,15 +374,14 @@ fn deleting_an_unsaved_chat_is_not_found() {
 
 #[test]
 fn closing_a_chat_that_is_not_open_does_nothing() {
-    let paths = scratch("close-unopened");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("close-unopened");
     runtime.close_chat("nothing").unwrap();
     assert!(fs::read_dir(&paths.chats_dir).unwrap().next().is_none());
 }
 
 #[test]
 fn opening_normalizes_the_chat_against_the_config() {
-    let paths = scratch("open-normalizes");
+    let paths = scratch::paths("open-normalizes");
     write(&paths, &bundle("a", None));
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     let chat = runtime.open_chat("a").unwrap();
@@ -407,7 +393,7 @@ fn opening_normalizes_the_chat_against_the_config() {
 
 #[test]
 fn opening_an_open_chat_normalizes_it_and_writes_its_state() {
-    let paths = scratch("reopen-normalizes");
+    let paths = scratch::paths("reopen-normalizes");
     write(&paths, &openable(bundle("a", None)));
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     runtime.open_chat("a").unwrap();
@@ -442,8 +428,7 @@ fn opening_an_open_chat_normalizes_it_and_writes_its_state() {
 
 #[test]
 fn opening_the_open_temporary_chat_normalizes_it_in_memory_only() {
-    let paths = scratch("reopen-temporary");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("reopen-temporary");
     let id = runtime.create_temporary_chat(None);
     runtime
         .with_chat(&id, |chat| {
@@ -458,8 +443,7 @@ fn opening_the_open_temporary_chat_normalizes_it_in_memory_only() {
 
 #[test]
 fn operations_that_save_write_the_chat() {
-    let paths = scratch("saving-operations");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("saving-operations");
     let id = runtime.create_chat(None);
     runtime
         .with_chat(&id, |chat| {
@@ -537,8 +521,7 @@ fn transcript_ids(runtime: &Runtime, id: &str) -> Vec<String> {
 
 #[test]
 fn switching_the_leaf_saves_only_where_the_conversation_is() {
-    let paths = scratch("switch-leaf");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("switch-leaf");
     let id = chat_of_three(&runtime);
     let modified = runtime.open_chat(&id).unwrap().time_modified;
     runtime.switch_leaf(&id, Some("a")).unwrap();
@@ -573,7 +556,7 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
 
 #[test]
 fn a_turn_registered_after_a_switch_starts_a_branch_the_transcript_shows() {
-    let runtime = Runtime::prepare(scratch("switch-branch")).unwrap();
+    let runtime = scratch::runtime("switch-branch");
     let id = chat_of_three(&runtime);
     runtime.switch_leaf(&id, Some("b")).unwrap();
     runtime
@@ -596,8 +579,7 @@ fn a_turn_registered_after_a_switch_starts_a_branch_the_transcript_shows() {
 
 #[test]
 fn labeling_a_turn_saves_it() {
-    let paths = scratch("label-turn");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("label-turn");
     let id = chat_of_three(&runtime);
     assert_eq!(runtime.label_turn(&id, "b", "  start ").unwrap(), "start");
     assert_eq!(saved(&paths, &id).turns[1].label.as_deref(), Some("start"));
@@ -608,8 +590,7 @@ fn labeling_a_turn_saves_it() {
 
 #[test]
 fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
-    let paths = scratch("fork");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("fork");
     let id = chat_of_three(&runtime);
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.label_turn(&id, "a", "opening").unwrap();
@@ -649,8 +630,7 @@ fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
 
 #[test]
 fn editing_a_message_formats_it_with_the_configs_context_template_without_saving() {
-    let paths = scratch("edit-message");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("edit-message");
     let id = runtime.create_chat(None);
     runtime
         .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
@@ -677,8 +657,7 @@ fn editing_a_message_formats_it_with_the_configs_context_template_without_saving
 
 #[test]
 fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving() {
-    let paths = scratch("turn-operations");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("turn-operations");
     let id = runtime.create_chat(None);
     runtime
         .with_chat(&id, |chat| {
@@ -738,7 +717,7 @@ fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving() {
 
 #[test]
 fn swiping_refuses_while_the_chat_streams() {
-    let runtime = Runtime::prepare(scratch("swipe-streaming")).unwrap();
+    let runtime = scratch::runtime("swipe-streaming");
     let id = runtime.create_chat(None);
     runtime
         .with_chat(&id, |chat| {
@@ -758,7 +737,7 @@ fn swiping_refuses_while_the_chat_streams() {
 
 #[test]
 fn editing_the_reasoning_of_a_human_message_refuses_and_changes_nothing() {
-    let runtime = Runtime::prepare(scratch("reasoning-human")).unwrap();
+    let runtime = scratch::runtime("reasoning-human");
     let id = runtime.create_chat(None);
     runtime
         .with_chat(&id, |chat| chat.register_turn(turn("a", &["a1"])))
@@ -780,7 +759,7 @@ fn editing_the_reasoning_of_a_human_message_refuses_and_changes_nothing() {
 
 #[test]
 fn a_settings_patch_returns_the_greetings_turn_it_seeded_and_took_out() {
-    let runtime = Runtime::prepare(scratch("settings-seeding")).unwrap();
+    let runtime = scratch::runtime("settings-seeding");
     let values = serde_json::json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
     let values = values.as_object().unwrap();
     runtime
@@ -890,8 +869,7 @@ fn sorted(mut ids: Vec<String>) -> Vec<String> {
 
 #[test]
 fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
-    let paths = scratch("context-lifecycle");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("context-lifecycle");
     let id = runtime.create_chat(None);
     assert_eq!(
         runtime.open_chat(&id).unwrap().context_item_index,
@@ -937,7 +915,7 @@ fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
 
 #[test]
 fn the_context_gc_task_sweeps_the_records_of_open_chats() {
-    let paths = scratch("context-gc");
+    let paths = scratch::paths("context-gc");
     let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
     let id = runtime.create_chat(None);
     connect(&runtime, &id);
@@ -963,7 +941,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
 /// which fails here because the chat's records directory is a file, runs once in five minutes.
 #[test]
 fn a_failed_task_is_logged_once() {
-    let paths = scratch("task-failure");
+    let paths = scratch::paths("task-failure");
     let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
     let id = runtime.create_chat(None);
     let store = Store::new(&paths.chats_dir.join(&id));
@@ -993,7 +971,7 @@ fn a_failed_task_is_logged_once() {
 
 #[test]
 fn a_temporary_chat_is_never_saved_and_records_nothing() {
-    let paths = scratch("temporary");
+    let paths = scratch::paths("temporary");
     let runtime = Arc::new(Runtime::prepare(paths.clone()).unwrap());
     let id = runtime.create_temporary_chat(Some("Scratch".to_owned()));
     assert_eq!(
@@ -1042,7 +1020,7 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
 
 #[test]
 fn discarding_the_temporary_chat_needs_one_open() {
-    let runtime = Runtime::prepare(scratch("discard-temporary")).unwrap();
+    let runtime = scratch::runtime("discard-temporary");
     let error = runtime.discard_temporary_chat("nothing").unwrap_err();
     assert!(matches!(error, Error::ChatNotFound));
     let replaced = runtime.create_temporary_chat(None);
@@ -1066,8 +1044,7 @@ fn discarding_the_temporary_chat_needs_one_open() {
 
 #[test]
 fn a_ui_update_is_saved_and_kept() {
-    let paths = scratch("ui-update");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("ui-update");
     runtime
         .update_ui(&map(
             json!({"color_scheme": "rose_mist", "show_message_indices": false}),
@@ -1091,8 +1068,7 @@ fn a_ui_update_is_saved_and_kept() {
 
 #[test]
 fn a_refused_ui_update_keeps_nothing() {
-    let paths = scratch("ui-refused");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("ui-refused");
     let cases = [
         (
             json!({"render_markdown": false, "color_scheme": "red"}),
@@ -1115,8 +1091,7 @@ fn a_refused_ui_update_keeps_nothing() {
 
 #[test]
 fn a_ui_update_that_fails_to_save_keeps_nothing() {
-    let paths = scratch("ui-unsaved");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("ui-unsaved");
     fs::create_dir_all(paths.config_file.with_extension("tmp")).unwrap();
     let error = runtime
         .update_ui(&map(json!({"render_markdown": false})))
@@ -1231,7 +1206,7 @@ fn next_event(events: &mpsc::Receiver<StreamEvent>) -> StreamEvent {
 
 #[test]
 fn opening_a_chat_returns_before_its_connection_answers() {
-    let runtime = Runtime::prepare(scratch("open-unanswered")).unwrap();
+    let runtime = scratch::runtime("open-unanswered");
     let backend = HeldBackend::start(13312, 13312);
     let id = closed_koboldcpp_chat(&runtime, backend.port);
     let events = runtime.stream_events();
@@ -1254,7 +1229,7 @@ fn opening_a_chat_returns_before_its_connection_answers() {
 
 #[test]
 fn a_refresh_answers_only_the_opening_it_was_started_for() {
-    let runtime = Runtime::prepare(scratch("refresh-opening")).unwrap();
+    let runtime = scratch::runtime("refresh-opening");
     let backend = HeldBackend::start(13312, 8192);
     let id = closed_koboldcpp_chat(&runtime, backend.port);
     let events = runtime.stream_events();
@@ -1293,7 +1268,7 @@ fn a_refresh_answers_only_the_opening_it_was_started_for() {
 
 #[test]
 fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
-    let runtime = Runtime::prepare(scratch("worker-panic")).unwrap();
+    let runtime = scratch::runtime("worker-panic");
     let events = runtime.stream_events();
     let mark = logs::mark();
     let panicked = runtime.start_request("listing", |_| panic!("a worker panicked on purpose"));

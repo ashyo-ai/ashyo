@@ -19,6 +19,8 @@ use serde_json::{Map, Value, json};
 mod estimate;
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "support/transcript.rs"]
 mod transcript;
 
@@ -32,10 +34,7 @@ const NO_GRACE: Duration = Duration::ZERO;
 
 /// A fresh chat directory under a scratch root, and its store.
 fn scratch(name: &str) -> (PathBuf, Store) {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("context-records")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
+    let dir = scratch::dir(name);
     let store = Store::new(&dir);
     (dir, store)
 }

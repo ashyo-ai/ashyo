@@ -1,14 +1,12 @@
-use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ashyo::config::Backend;
-use ashyo::runtime::{Gate, Paths, Runtime};
+use ashyo::runtime::{Gate, Runtime};
 use ashyo::transport::{Cause, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
 use serde_json::Value;
 
@@ -16,26 +14,20 @@ use serde_json::Value;
 mod http;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use http::{closed_port, read_request};
 
 /// A prepared runtime under a fresh scratch root, its config setting the read timeout if given.
 fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("transport")
-        .join(name);
-    let _ = fs::remove_dir_all(&root);
-    let paths = Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("data").join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    };
-    if let Some(seconds) = read_timeout {
-        fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-        let text = format!(r#"{{"backend": {{"read_timeout": {seconds}}}}}"#);
-        fs::write(&paths.config_file, text).unwrap();
+    match read_timeout {
+        Some(seconds) => {
+            let text = format!(r#"{{"backend": {{"read_timeout": {seconds}}}}}"#);
+            scratch::seeded(name, &text).1
+        }
+        None => scratch::runtime(name),
     }
-    Runtime::prepare(paths).unwrap()
 }
 
 #[test]

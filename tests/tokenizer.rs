@@ -13,15 +13,14 @@ use serde_json::Value;
 
 #[path = "support/estimate.rs"]
 mod estimate;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use estimate::vocabularies;
 
 /// A fresh, empty directory under a scratch root.
 fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("tokenizer")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
+    let dir = scratch::dir(name);
     fs::create_dir_all(&dir).unwrap();
     dir
 }

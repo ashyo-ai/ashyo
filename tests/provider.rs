@@ -14,7 +14,7 @@ use ashyo::provider::{
     decode_model_list, decode_model_provider_list, encode_request, parse_error,
     recoverable_overflow, render_proxy_prompt,
 };
-use ashyo::runtime::{Adapter, Paths, Runtime};
+use ashyo::runtime::{Adapter, Runtime};
 use ashyo::settings_patch;
 use ashyo::tokenizer::{ModelSlugs, canonicalize_model_name, select_tokenizer_vocabulary};
 use ashyo::transport::Error as TransportError;
@@ -28,6 +28,8 @@ mod http;
 mod json;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "support/staging.rs"]
 mod staging;
 #[path = "support/transcript.rs"]
@@ -36,6 +38,7 @@ mod transcript;
 use estimate::estimator;
 use http::{closed_port, serve};
 use json::map;
+use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, add_model_turn, add_user_turn, fixture,
     loopback_openrouter_config, populate, set_connection, stage_instruct, wait_refreshed,
@@ -44,20 +47,6 @@ use transcript::{
     SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript,
     populate_past_participant_transcript, populate_standard_transcript,
 };
-
-/// A prepared runtime under a fresh scratch root.
-fn runtime(name: &str) -> Runtime {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("provider")
-        .join(name);
-    let _ = fs::remove_dir_all(&root);
-    Runtime::prepare(Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("data").join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    })
-    .unwrap()
-}
 
 /// The fixture `name`, kept for a backend to answer with for the rest of the run.
 fn static_fixture(name: &str) -> &'static str {
@@ -688,8 +677,7 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
         &id,
         json!({"model_providers": ["novita", "deepinfra"], "allow_fallback_providers": true}),
     );
-    let chats_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("provider/routing-record");
-    let store = Store::new(&chats_dir.join("data/chats").join(&id));
+    let store = Store::new(&scratch::chats_dir("routing-record").join(&id));
     let record = store.read_record(&message).unwrap().unwrap();
     let hash = record["inputs_hash"].as_str().unwrap();
     let inputs = decode(&store.read_blob(hash).unwrap().unwrap());
@@ -1784,8 +1772,7 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
     chat_id.set(id.clone()).unwrap();
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     assert!(runtime.with_chat(&id, |_| ()).is_err());
-    let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("provider/retrieval-closed/data/chats")
+    let state = scratch::chats_dir("retrieval-closed")
         .join(&id)
         .join("state.json");
     assert!(!fs::read_to_string(state).unwrap().contains("context_size"));
@@ -1868,9 +1855,7 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     let items = &inspection["tree"]["children"][0]["children"];
     assert_eq!(items.as_array().unwrap().len(), 6);
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
-    let chat_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("provider/inspect-send/data/chats")
-        .join(&id);
+    let chat_dir = scratch::chats_dir("inspect-send").join(&id);
     assert!(!Store::new(&chat_dir).dir().exists());
     assert_eq!(
         runtime.inspect_chat_send(&id, "   ").unwrap(),

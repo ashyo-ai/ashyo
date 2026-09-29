@@ -2,7 +2,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::config::{Character, Config, Error, Kind};
-use ashyo::runtime::{self, Paths, Runtime};
+use ashyo::runtime::{self};
+
+#[path = "support/scratch.rs"]
+mod scratch;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -276,22 +279,9 @@ fn a_card_whose_name_is_taken_is_an_error() {
     assert_eq!(error.to_string(), "Name already exists.");
 }
 
-fn scratch(name: &str) -> Paths {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("card")
-        .join(name);
-    let _ = fs::remove_dir_all(&root);
-    Paths {
-        config_file: root.join("config").join("ashyo").join("ashyo.json"),
-        chats_dir: root.join("data").join("ashyo").join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    }
-}
-
 #[test]
 fn the_runtime_saves_an_imported_character_in_the_config() {
-    let paths = scratch("import");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("import");
     let name = runtime
         .import_character_card(&png_card(&[("chara", &fixture("v2.json"))]))
         .unwrap();
@@ -303,8 +293,7 @@ fn the_runtime_saves_an_imported_character_in_the_config() {
 
 #[test]
 fn a_failed_runtime_import_changes_nothing() {
-    let paths = scratch("failed");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("failed");
     let error = runtime
         .import_character_card(br#"{"description":"x"}"#)
         .unwrap_err();
@@ -318,8 +307,7 @@ fn a_failed_runtime_import_changes_nothing() {
 
 #[test]
 fn a_library_save_round_trips_the_greetings() {
-    let paths = scratch("save-greetings");
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
+    let (paths, runtime) = scratch::prepared("save-greetings");
     let name = runtime.import_character_card(&fixture("v2.json")).unwrap();
     let values = serde_json::json!({"greetings": ["Well met."]});
     let saved = runtime

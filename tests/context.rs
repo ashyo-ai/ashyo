@@ -1,6 +1,3 @@
-use std::fs;
-use std::path::PathBuf;
-
 use ashyo::chat::Chat;
 use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 use ashyo::context::{
@@ -15,15 +12,16 @@ use ashyo::context::{
     sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
-use ashyo::runtime::{Paths, Runtime};
 use ashyo::settings_patch;
-use ashyo::tokenizer::{ModelSlugs, select_tokenizer_vocabulary, shipped_tokenizers_dir};
+use ashyo::tokenizer::{ModelSlugs, select_tokenizer_vocabulary};
 use serde_json::{Value, json};
 
 #[path = "support/estimate.rs"]
 mod estimate;
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "support/transcript.rs"]
 mod transcript;
 
@@ -442,16 +440,7 @@ fn assert_default_provenance(candidates: &[Candidate]) {
 
 #[test]
 fn connection_test_candidates_have_the_default_provenance() {
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("context")
-        .join("connection-test-provenance");
-    let _ = fs::remove_dir_all(&root);
-    let runtime = Runtime::prepare(Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("data").join("chats"),
-        shipped_tokenizers_dir: shipped_tokenizers_dir(),
-    })
-    .unwrap();
+    let runtime = scratch::runtime("connection-test-provenance");
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Koboldcpp)),

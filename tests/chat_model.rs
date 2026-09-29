@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ashyo::chat::{
     Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Timestamp, Turn,
@@ -10,16 +10,10 @@ use serde_json::{Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use json::map;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("chat-model")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
 
 fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
@@ -1219,7 +1213,7 @@ fn loaded_turns() -> Vec<Turn> {
 
 #[test]
 fn loading_with_every_item_present_changes_and_rewrites_nothing() {
-    let dir = scratch("present");
+    let dir = scratch::dir("present");
     let bundle = full_bundle(loaded_turns());
     let written = write_marked(&dir, &bundle);
     let chat = Chat::load(&dir, &full_config()).unwrap();
@@ -1231,7 +1225,7 @@ fn loading_with_every_item_present_changes_and_rewrites_nothing() {
 
 #[test]
 fn loading_with_every_item_absent_resets_each_selection() {
-    let dir = scratch("absent");
+    let dir = scratch::dir("absent");
     let bundle = full_bundle(loaded_turns());
     let written = write_marked(&dir, &bundle);
     let chat = Chat::load(&dir, &Config::default()).unwrap();
@@ -1287,7 +1281,7 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
     ];
     let full = Chat::load(
         &{
-            let dir = scratch("only-full");
+            let dir = scratch::dir("only-full");
             write_marked(&dir, &full_bundle(loaded_turns()));
             dir
         },
@@ -1296,7 +1290,7 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
     .unwrap()
     .state;
     for (kind, remove) in cases {
-        let dir = scratch(&format!("only-{kind}"));
+        let dir = scratch::dir(&format!("only-{kind}"));
         let written = write_marked(&dir, &full_bundle(loaded_turns()));
         let mut config = full_config();
         remove(&mut config);
@@ -1345,7 +1339,7 @@ fn loading_resets_only_the_selection_whose_item_is_absent() {
 
 #[test]
 fn loading_a_directory_without_a_chat_fails() {
-    let dir = scratch("missing");
+    let dir = scratch::dir("missing");
     assert!(matches!(
         Chat::load(&dir, &Config::default()),
         Err(Error::NotAChat { .. })

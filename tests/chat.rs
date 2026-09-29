@@ -10,16 +10,10 @@ use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use json::map;
-
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("chat")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
 
 fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
@@ -239,7 +233,7 @@ fn null_bundle() -> Bundle {
 }
 
 fn round_trip(name: &str, bundle: &Bundle) {
-    let dir = scratch(name);
+    let dir = scratch::dir(name);
     bundle.write(&dir).unwrap();
     assert_eq!(&Bundle::read(&dir).unwrap(), bundle);
     let names = |dir: &PathBuf| {
@@ -288,7 +282,7 @@ fn empty_transcript_round_trips_as_an_empty_file() {
         turns: Vec::new(),
         ..full_bundle()
     };
-    let dir = scratch("empty");
+    let dir = scratch::dir("empty");
     bundle.write(&dir).unwrap();
     assert_eq!(fs::read_to_string(dir.join("messages.jsonl")).unwrap(), "");
     assert_eq!(Bundle::read(&dir).unwrap(), bundle);
@@ -296,7 +290,7 @@ fn empty_transcript_round_trips_as_an_empty_file() {
 
 #[test]
 fn rewriting_overwrites_in_place() {
-    let dir = scratch("rewrite");
+    let dir = scratch::dir("rewrite");
     full_bundle().write(&dir).unwrap();
     let bundle = null_bundle();
     bundle.write(&dir).unwrap();
@@ -376,7 +370,7 @@ const MESSAGES_TEXT: &str = concat!(
 
 #[test]
 fn files_have_the_exact_wire_text() {
-    let dir = scratch("wire");
+    let dir = scratch::dir("wire");
     let bundle = Bundle {
         meta: meta(),
         state: state(),
@@ -495,7 +489,7 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
     let error = parse_state(&state.to_string()).unwrap_err();
     assert_eq!(error.path(), Some("state.leaf"));
 
-    let dir = scratch("stray-leaf");
+    let dir = scratch::dir("stray-leaf");
     let mut bundle = tree_bundle();
     bundle.state.leaf = Some("zz".to_owned());
     bundle.write(&dir).unwrap();
@@ -796,7 +790,7 @@ fn malformed_json_names_its_file_or_line() {
 
 #[test]
 fn a_directory_without_meta_is_not_a_chat() {
-    let dir = scratch("not_a_chat");
+    let dir = scratch::dir("not_a_chat");
     assert!(matches!(
         Bundle::read(&dir).unwrap_err(),
         Error::NotAChat { dir: error_dir } if error_dir == dir
@@ -813,7 +807,7 @@ fn a_directory_without_meta_is_not_a_chat() {
 #[test]
 fn a_missing_state_or_messages_file_is_named() {
     for name in ["state.json", "messages.jsonl"] {
-        let dir = scratch(&format!("missing_{name}"));
+        let dir = scratch::dir(&format!("missing_{name}"));
         full_bundle().write(&dir).unwrap();
         fs::remove_file(dir.join(name)).unwrap();
         assert!(matches!(

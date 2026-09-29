@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
@@ -9,11 +8,8 @@ use ashyo::config::{
 };
 use serde_json::{Value, json};
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
+#[path = "support/scratch.rs"]
+mod scratch;
 
 fn load(value: Value) -> Result<Config, Error> {
     Config::from_value(&value)
@@ -61,7 +57,7 @@ fn chatml(config: &mut Config) -> &mut InstructTemplate {
 
 #[test]
 fn missing_file_yields_defaults_and_writes_nothing() {
-    let dir = scratch("missing");
+    let dir = scratch::dir("missing");
     let path = dir.join("ashyo.json");
     let config = Config::load(&path).unwrap();
     assert_eq!(config, Config::default());
@@ -70,7 +66,7 @@ fn missing_file_yields_defaults_and_writes_nothing() {
 
 #[test]
 fn load_never_rewrites_the_file() {
-    let dir = scratch("no_rewrite");
+    let dir = scratch::dir("no_rewrite");
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("ashyo.json");
     let text = r#"{"backend": {"read_timeout": 60}}"#;
@@ -226,7 +222,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
 
 #[test]
 fn save_writes_pretty_sparse_json_atomically() {
-    let dir = scratch("save");
+    let dir = scratch::dir("save");
     let path = dir.join("nested").join("ashyo.json");
     let mut config = Config::default();
     config.backend.connect_timeout = 10;

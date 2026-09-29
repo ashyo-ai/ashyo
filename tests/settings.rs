@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use ashyo::chat::{self, Chat, Setting, SettingsPatch, parse_state, state_to_string};
 use ashyo::config::{
@@ -12,6 +11,8 @@ use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/scratch.rs"]
+mod scratch;
 
 use json::map;
 
@@ -1110,21 +1111,13 @@ fn endpoint_urls_use_the_connections_fields_the_provider_shares() {
     ));
 }
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("settings")
-        .join(name);
-    let _ = fs::remove_dir_all(&dir);
-    dir
-}
-
 #[test]
 fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let mut value = config_value();
     value["connection_presets"][0]["protocol"] = json!("chat_completions");
     let config = Config::from_value(&value).unwrap();
 
-    let dir = scratch("derive");
+    let dir = scratch::dir("derive");
     let mut chat = Chat::new(None);
     chat.state.connection.preset = name("Local");
     chat.to_bundle().write(&dir).unwrap();
@@ -1134,7 +1127,7 @@ fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let state = parse_state(&fs::read_to_string(dir.join("state.json")).unwrap()).unwrap();
     assert_eq!(state.connection.overrides, expected);
 
-    let dir = scratch("bogus");
+    let dir = scratch::dir("bogus");
     chat.state.connection.overrides = map(json!({"provider": "nobody", "port": 7000}));
     chat.to_bundle().write(&dir).unwrap();
     let loaded = Chat::load(&dir, &config).unwrap();
@@ -1293,16 +1286,7 @@ fn config_item_changes_validate_names_values_and_defaults() {
 // The runtime.
 
 fn runtime(name: &str) -> (Paths, Runtime) {
-    let root = scratch(name);
-    let paths = Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    };
-    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, config_value().to_string()).unwrap();
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
-    (paths, runtime)
+    scratch::seeded(name, &config_value().to_string())
 }
 
 fn saved_config(paths: &Paths) -> Config {

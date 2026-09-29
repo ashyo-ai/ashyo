@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
@@ -9,7 +8,7 @@ use std::time::Duration;
 use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{Method, ProviderCounts, RequestType, Store};
-use ashyo::runtime::{Adapter, Error, Generation, Paths, Runtime, StreamEvent};
+use ashyo::runtime::{Adapter, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
@@ -20,6 +19,8 @@ mod http;
 mod json;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/scratch.rs"]
+mod scratch;
 #[path = "support/staging.rs"]
 mod staging;
 #[path = "support/transcript.rs"]
@@ -27,34 +28,17 @@ mod transcript;
 
 use http::{Answer, events, serve};
 use json::map;
+use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, add_model_turn, add_turn, add_user_turn, fixture,
     loopback_openrouter_config, populate, set_connection, stage_instruct, wait_refreshed,
 };
 use transcript::populate_standard_transcript;
 
-fn root(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join("streaming")
-        .join(name)
-}
-
-/// A prepared runtime under a fresh scratch root.
-fn runtime(name: &str) -> Runtime {
-    let root = root(name);
-    let _ = fs::remove_dir_all(&root);
-    Runtime::prepare(Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("data").join("chats"),
-        shipped_tokenizers_dir: ashyo::tokenizer::shipped_tokenizers_dir(),
-    })
-    .unwrap()
-}
-
 /// The record of the message with `message_id` in the chat with `chat_id` of the runtime
 /// named `name`.
 fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
-    let store = Store::new(&root(name).join("data").join("chats").join(chat_id));
+    let store = Store::new(&scratch::chats_dir(name).join(chat_id));
     store.read_record(message_id).unwrap()
 }
 
@@ -573,7 +557,7 @@ fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
     );
     assert_eq!(itemize(&runtime, &id, &message.id)["status"], "recorded");
     let record = read_record(name, &id, &message.id).unwrap();
-    let store = Store::new(&root(name).join("data").join("chats").join(&id));
+    let store = Store::new(&scratch::chats_dir(name).join(&id));
     store
         .delete_blob(record["inputs_hash"].as_str().unwrap())
         .unwrap();
@@ -620,7 +604,7 @@ fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
         before,
         "a reopened chat reads its last prompt back from its records"
     );
-    let store = Store::new(&root("context-usage").join("data").join("chats").join(&id));
+    let store = Store::new(&scratch::chats_dir("context-usage").join(&id));
     for message in [&first.id, &second.id] {
         fs::write(store.record_file(message), "not a record").unwrap();
     }
@@ -711,7 +695,7 @@ fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
     stage(&runtime);
     let (port, _requests) = koboldcpp_tokens(&["Kept."]);
     let id = koboldcpp_chat(&runtime, port);
-    let store = Store::new(&root(name).join("data").join("chats").join(&id));
+    let store = Store::new(&scratch::chats_dir(name).join(&id));
     fs::create_dir_all(store.dir()).unwrap();
     fs::write(store.records_dir(), "not a directory").unwrap();
     let mark = logs::mark();
