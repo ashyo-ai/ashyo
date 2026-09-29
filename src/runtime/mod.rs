@@ -772,13 +772,13 @@ impl Runtime {
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        let mut config = shared.config.clone();
-        config.delete_item(kind, name)?;
-        let mut defaults = config.defaults.clone();
-        defaults.normalize(&config);
-        config.defaults = defaults;
-        config.save(&self.paths.config_file)?;
-        shared.config = config;
+        self.commit_config(shared, |config| {
+            config.delete_item(kind, name)?;
+            let mut defaults = config.defaults.clone();
+            defaults.normalize(config);
+            config.defaults = defaults;
+            Ok::<_, config::Error>(())
+        })?;
         info!("Deleted library item {kind:?} {name:?}");
         let ids: Vec<String> = (shared.temporary_chat.iter())
             .chain(shared.registered_chats.values())
@@ -807,11 +807,7 @@ impl Runtime {
 
     /// [`Config::import_character_card`], then save the config. Returns the new character's name.
     pub fn import_character_card(&self, body: &[u8]) -> Result<String> {
-        let mut shared = self.lock();
-        let mut config = shared.config.clone();
-        let name = config.import_character_card(body)?;
-        config.save(&self.paths.config_file)?;
-        shared.config = config;
+        let name = self.change_config(|config| config.import_character_card(body))?;
         info!(
             "Created library item {:?} {name:?} from a character card",
             Kind::Character
@@ -822,20 +818,26 @@ impl Runtime {
     /// [`Config::update_ui`], then save the config. On a refusal or a failed save the runtime
     /// keeps the config it had.
     pub fn update_ui(&self, values: &Map<String, Value>) -> Result<()> {
-        let mut shared = self.lock();
-        let mut config = shared.config.clone();
-        config.update_ui(values)?;
-        config.save(&self.paths.config_file)?;
-        shared.config = config;
-        Ok(())
+        self.change_config(|config| config.update_ui(values))
     }
 
     /// Run `change` on a copy of the config, then save it and keep it. On a refusal or a failed
     /// save the runtime keeps the config it had.
-    fn change_config<R>(&self, change: impl FnOnce(&mut Config) -> chat::Result<R>) -> Result<R> {
-        let mut shared = self.lock();
+    fn change_config<R, E: Into<Error>>(
+        &self,
+        change: impl FnOnce(&mut Config) -> std::result::Result<R, E>,
+    ) -> Result<R> {
+        self.commit_config(&mut self.lock(), change)
+    }
+
+    /// [`Runtime::change_config`] with the lock `shared` already held.
+    fn commit_config<R, E: Into<Error>>(
+        &self,
+        shared: &mut Shared,
+        change: impl FnOnce(&mut Config) -> std::result::Result<R, E>,
+    ) -> Result<R> {
         let mut config = shared.config.clone();
-        let result = change(&mut config)?;
+        let result = change(&mut config).map_err(Into::into)?;
         config.save(&self.paths.config_file)?;
         shared.config = config;
         Ok(result)
@@ -876,18 +878,15 @@ impl Runtime {
     ) -> Result<String> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        let mut config = shared.config.clone();
-        let saved = match name {
-            None => config.create_item(kind, None, new_name, values)?,
+        let saved = self.commit_config(shared, |config| match name {
+            None => config.create_item(kind, None, new_name, values),
             Some(name) => {
                 let saved = config.rename_item(kind, name, new_name)?;
                 config.update_item(kind, &saved, values)?;
                 config.defaults.rename_selection(kind, name, &saved);
-                saved
+                Ok(saved)
             }
-        };
-        config.save(&self.paths.config_file)?;
-        shared.config = config;
+        })?;
         match name {
             None => info!("Created library item {kind:?} {saved:?}"),
             Some(name) if name != saved => {
