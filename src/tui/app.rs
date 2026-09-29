@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
-use ashyo::chat::SettingsPatch;
+use ashyo::chat::{SettingsPatch, Timestamp};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{Direction, HistoryEntry, Runtime, StreamEvent};
@@ -77,6 +77,8 @@ pub struct Live {
     pub reasoning: String,
     pub content_duration: f64,
     pub reasoning_duration: f64,
+    /// When its reply was received, as the last delta said.
+    pub reply_received_time: Option<Timestamp>,
     pub started: Instant,
     /// The turn the generation began, once it started: a sent reply's new turn, a swipe's
     /// preview, the continued turn.
@@ -97,6 +99,7 @@ impl Live {
             reasoning: String::new(),
             content_duration: 0.0,
             reasoning_duration: 0.0,
+            reply_received_time: None,
             started,
             turn: None,
             received: false,
@@ -1085,7 +1088,14 @@ impl App {
             }
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value)).map_err(error)?;
+                let display = self.ui.reasoning_display;
                 self.ui = self.runtime.config().ui;
+                if self.ui.reasoning_display != display {
+                    let parked = self.parked.iter_mut().map(|(chat, _)| chat);
+                    for chat in self.chat.iter_mut().chain(parked) {
+                        chat.open = None;
+                    }
+                }
                 return Ok(());
             }
         };
@@ -1199,7 +1209,7 @@ impl App {
                 reasoning,
                 content_duration,
                 reasoning_duration,
-                ..
+                reply_received_time,
             } => {
                 let Some(chat) = self.open_chat_mut(&chat_id) else {
                     return;
@@ -1211,10 +1221,12 @@ impl App {
                 live.reasoning.push_str(&reasoning);
                 live.content_duration = content_duration;
                 live.reasoning_duration = reasoning_duration;
+                live.reply_received_time = reply_received_time.or(live.reply_received_time);
                 live.received = true;
                 if matches!(live.generate, Generate::Continue(_)) {
                     let durations = (content_duration, reasoning_duration);
-                    chat.append_delta(&turn_id, (&content, &reasoning), durations);
+                    let texts = (content.as_str(), reasoning.as_str());
+                    chat.append_delta(&turn_id, texts, durations, reply_received_time);
                 }
             }
             StreamEvent::Finished { chat_id, turn } | StreamEvent::Stopped { chat_id, turn } => {

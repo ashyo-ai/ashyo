@@ -8,7 +8,6 @@ use ratatui::text::Line;
 use super::app::{App, Docked, Focus};
 use super::chat::{MessageAction, Rows};
 use super::editor::Editor;
-use super::markdown::Flags;
 
 pub const DELETE_QUESTION: &str = "Delete? [y/N]";
 pub const DELETE_KEYS: &str = "  y: delete   n / esc: keep";
@@ -76,7 +75,7 @@ impl App {
                 self.text_width(),
                 self.focus == Focus::Transcript,
                 self.now(),
-                Flags::new(&self.ui),
+                &self.ui,
             ),
             None => Rows::default(),
         }

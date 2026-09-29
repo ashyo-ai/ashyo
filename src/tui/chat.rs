@@ -4,9 +4,10 @@ use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::time::Instant;
 
-use ashyo::chat::Role;
+use ashyo::chat::{Role, Timestamp};
+use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::runtime::{Direction, Runtime};
-use ashyo::view::{ChatSettings, ChatView, ContextUsage, MessageView, TurnView};
+use ashyo::view::{ChatSettings, ChatView, ContextUsage, MessageView, ModelView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -323,8 +324,9 @@ pub struct Chat {
     pub mark: Option<usize>,
     /// Whether a send, a swipe that generates, and a continue show their prompt first.
     pub inspector: bool,
-    /// Whether every reasoning block is open.
-    pub open: bool,
+    /// Whether Ctrl-O opened every reasoning block, or folded every one; none while each opens
+    /// as the reasoning display has it.
+    pub open: Option<bool>,
     /// The messages ticked for deletion, while selecting.
     pub selecting: Option<Selecting>,
     /// The message being edited in its card.
@@ -366,7 +368,7 @@ impl Chat {
             character: String::new(),
             mark: None,
             inspector: false,
-            open: false,
+            open: None,
             selecting: None,
             edit: None,
             notes: Vec::new(),
@@ -482,12 +484,13 @@ impl Chat {
     }
 
     /// Add a continue's delta to the active message of the turn with `turn_id`: its text and
-    /// reasoning, and its durations so far.
+    /// reasoning, its durations so far, and when its reply was received.
     pub fn append_delta(
         &mut self,
         turn_id: &str,
         (content, reasoning): (&str, &str),
         (content_duration, reasoning_duration): (f64, f64),
+        received: Option<Timestamp>,
     ) {
         let message = (self.view.turns.iter())
             .find(|turn| turn.id == turn_id)
@@ -501,7 +504,16 @@ impl Chat {
             model.reasoning.push_str(reasoning);
             model.content_duration = content_duration;
             model.reasoning_duration = reasoning_duration;
+            model.reply_received_time = received.or(model.reply_received_time);
         }
+    }
+
+    /// Open every reasoning block, or fold every one: the opposite of what Ctrl-O last did, or
+    /// of `display`'s blocks when it did nothing since the display last changed, opened unless
+    /// they are all expanded.
+    pub fn toggle_reasoning(&mut self, display: ReasoningDisplay) {
+        let open = (self.open).unwrap_or(display == ReasoningDisplay::AlwaysExpanded);
+        self.open = Some(!open);
     }
 
     /// The tail turn, if its active message is the assistant's: the turn the swipe footer is on.
@@ -767,13 +779,28 @@ impl Chat {
         ])
     }
 
-    /// The transcript's rows at `width` columns at `now`, the texts rendered under `flags`: the
-    /// cards, one blank row between, a live send's card after them, and each note after the turn
-    /// it followed; the marked message's rows marked, an in-place edit's cursor drawn while
-    /// `focused`. The renderings of messages no longer shown are dropped.
-    pub fn rows(&self, width: usize, focused: bool, now: Instant, flags: Flags) -> Rows {
+    /// The transcript's rows at `width` columns at `now`, the cards drawn as the appearance
+    /// preferences `ui` have them: the cards, one blank row between, a live send's card after
+    /// them, and each note after the turn it followed; the marked message's rows marked, an
+    /// in-place edit's cursor drawn while `focused`. The renderings of messages no longer shown
+    /// are dropped.
+    pub fn rows(&self, width: usize, focused: bool, now: Instant, ui: &Ui) -> Rows {
         let live = self.live.as_ref();
+        let flags = Flags::new(ui);
         let marked = self.marked();
+        let swiping =
+            |turn: &TurnView| live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
+        let sending =
+            live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
+        let last = match sending {
+            Some(live) if !live.reasoning.is_empty() => Some(self.turns().len()),
+            _ => (self.turns().iter()).rposition(|turn| match swiping(turn) {
+                Some(live) => !live.reasoning.is_empty(),
+                None => (turn.message.as_ref())
+                    .and_then(|message| message.model.as_ref())
+                    .is_some_and(|model| !model.reasoning.is_empty()),
+            }),
+        };
         let mut rows = Rows::default();
         let mut number = 0;
         let notes = |rows: &mut Rows, after: usize| {
@@ -792,7 +819,7 @@ impl Chat {
                 number += 1;
             }
             let start = rows.rows.len();
-            let swiping = live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
+            let swiping = swiping(turn);
             let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
             let card = Card {
                 turn: shown,
@@ -801,7 +828,8 @@ impl Chat {
                 width,
                 focused,
                 now,
-                flags,
+                ui,
+                last: last == Some(index),
             };
             self.card(&mut rows, &card);
             if marked == Some(index) {
@@ -824,15 +852,18 @@ impl Chat {
                         width,
                         focused,
                         now,
-                        flags,
+                        ui,
+                        last: last == Some(self.turns().len()),
                     };
                     self.card(&mut rows, &card);
                 }
                 None => {
-                    rows.push(Line::from(vec![
-                        Span::styled(format!("#{number} "), fg(P.muted)),
-                        Span::styled(self.character.clone(), bold(P.assistant)),
-                    ]));
+                    let mut header = Vec::new();
+                    if ui.show_message_indices {
+                        header.push(Span::styled(format!("#{number} "), fg(P.muted)));
+                    }
+                    header.push(Span::styled(self.character.clone(), bold(P.assistant)));
+                    rows.push(Line::from(header));
                     let said = Said {
                         which: (None, false),
                         text: &live_text(live, now),
@@ -889,8 +920,10 @@ impl Chat {
             width,
             focused,
             now,
-            flags,
+            ui,
+            last,
         } = *card;
+        let flags = Flags::new(ui);
         let Some(message) = &turn.message else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
             return;
@@ -908,31 +941,37 @@ impl Chat {
                 Span::raw(TICK_BLANK)
             });
         }
-        header.push(Span::styled(format!("#{number} "), fg(P.muted)));
+        // What the header holds before its first ` · `, which a later piece is set apart from.
+        let lead = header.len();
+        let apart = |header: &Vec<Span<'static>>| if header.len() > lead { " · " } else { "" };
+        if ui.show_message_indices {
+            header.push(Span::styled(format!("#{number} "), fg(P.muted)));
+        }
         if !message.participant.is_empty() {
             header.push(Span::styled(message.participant.clone(), role_style));
         }
-        let edited = if message.time_modified.is_some() {
-            "*"
-        } else {
-            ""
-        };
-        let time = format::time(message.time_modified.unwrap_or(message.time_created));
-        header.push(Span::styled(format!(" · {time}{edited}"), fg(P.muted)));
+        if ui.show_message_timestamps {
+            let edited = if message.time_modified.is_some() {
+                "*"
+            } else {
+                ""
+            };
+            let time = format::time(message.time_modified.unwrap_or(message.time_created));
+            let piece = format!("{}{time}{edited}", apart(&header));
+            header.push(Span::styled(piece, fg(P.muted)));
+        }
         if let Some(model) = &message.model
             && let (Some(provider), Some(name)) = (&model.provider, &model.model)
         {
-            header.push(Span::styled(format!(" · {provider} - {name}"), fg(P.muted)));
+            let piece = format!("{}{provider} - {name}", apart(&header));
+            header.push(Span::styled(piece, fg(P.muted)));
         }
-        if !turn.enabled {
-            header.push(Span::styled(" · Disabled", fg(P.warning)));
-        }
-        rows.push(Line::from(header));
-        let (content, reasoning, durations) = match swiping {
+        let (content, reasoning, durations, received) = match swiping {
             Some(live) => (
                 live_text(live, now),
                 live.reasoning.clone(),
                 (live.content_duration, live.reasoning_duration),
+                live.reply_received_time,
             ),
             None => {
                 let model = message.model.as_ref();
@@ -940,9 +979,44 @@ impl Chat {
                     message.content.clone(),
                     model.map_or_else(String::new, |model| model.reasoning.clone()),
                     model.map_or((0.0, 0.0), |m| (m.content_duration, m.reasoning_duration)),
+                    model.and_then(|model| model.reply_received_time),
                 )
             }
         };
+        let measured = measured(durations);
+        let mut figures = Vec::new();
+        if ui.show_message_token_count
+            && let Some(tokens) = token_count(message)
+        {
+            figures.push(format!("{tokens}t"));
+        }
+        if ui.show_message_duration
+            && let Some(seconds) = measured
+        {
+            figures.push(format::seconds(Some(seconds)));
+        }
+        if !figures.is_empty() {
+            let piece = format!("{}{}", apart(&header), figures.join(" · "));
+            header.push(Span::styled(piece, fg(P.muted)));
+        }
+        if !turn.enabled {
+            header.push(Span::styled(
+                format!("{}Disabled", apart(&header)),
+                fg(P.warning),
+            ));
+        }
+        rows.push(Line::from(header));
+        if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
+            let timing = Timing {
+                queued: message.time_created,
+                received,
+                durations,
+                tokens: generation_tokens(message.model.as_ref()),
+            };
+            for line in timing.lines() {
+                rows.push(Line::styled(format!("  {line}"), fg(P.dim)));
+            }
+        }
         // The texts a generation streams into: a swipe's preview, a send's reply, or the message
         // a continue appends to.
         let continued = Generate::Continue(turn.id.clone());
@@ -967,7 +1041,12 @@ impl Chat {
             } else {
                 "Thinking...".to_owned()
             };
-            let open = self.open || editing_reasoning.is_some();
+            let by_display = match ui.reasoning_display {
+                ReasoningDisplay::AlwaysExpanded => true,
+                ReasoningDisplay::AlwaysCollapsed => false,
+                ReasoningDisplay::LastExpanded => last,
+            };
+            let open = self.open.unwrap_or(by_display) || editing_reasoning.is_some();
             let toggle = if open { "▾" } else { "▸" };
             rows.push(Line::styled(
                 format!("  {toggle} {summary}"),
@@ -1012,8 +1091,8 @@ impl Chat {
 
 /// A card to draw: its turn, the `number`th with a message, its reply from `swiping` while that
 /// generates it (a swipe's preview, or a sent reply's new turn, once the generation started), at
-/// `width` columns and `now`, the edit's cursor drawn while `focused`, its texts rendered under
-/// `flags`.
+/// `width` columns and `now`, the edit's cursor drawn while `focused`, drawn as the appearance
+/// preferences `ui` have it, `last` if it is the last card with reasoning.
 #[derive(Clone, Copy)]
 struct Card<'a> {
     turn: &'a TurnView,
@@ -1022,7 +1101,65 @@ struct Card<'a> {
     width: usize,
     focused: bool,
     now: Instant,
-    flags: Flags,
+    ui: &'a Ui,
+    last: bool,
+}
+
+/// `seconds` when they are above zero.
+fn positive(seconds: f64) -> Option<f64> {
+    (seconds > 0.0).then_some(seconds)
+}
+
+fn measured((content, reasoning): (f64, f64)) -> Option<f64> {
+    let total = positive(content).unwrap_or(0.0) + positive(reasoning).unwrap_or(0.0);
+    positive(total)
+}
+
+fn generation_tokens(model: Option<&ModelView>) -> Option<u64> {
+    let model = model?;
+    let completion = model.completion_tokens.filter(|&tokens| tokens > 0)?;
+    Some(completion + model.reasoning_tokens.unwrap_or(0))
+}
+
+fn token_count(message: &MessageView) -> Option<u64> {
+    let model = message.model.as_ref();
+    match message.content_tokens.filter(|&tokens| tokens > 0) {
+        Some(content) => Some(content + model.and_then(|m| m.reasoning_tokens).unwrap_or(0)),
+        None => generation_tokens(model),
+    }
+}
+
+/// What a message's timing lines read: when it was queued and its reply received, its content's
+/// and reasoning's durations, and the tokens its generation produced.
+struct Timing {
+    queued: Timestamp,
+    received: Option<Timestamp>,
+    durations: (f64, f64),
+    tokens: Option<u64>,
+}
+
+impl Timing {
+    fn lines(&self) -> Vec<String> {
+        let (content, reasoning) = self.durations;
+        let first_token = (self.received)
+            .map(|received| received.0.duration_since(self.queued.0).as_secs_f64())
+            .filter(|&seconds| seconds >= 0.0);
+        let mut lines = vec![
+            format!(
+                "Generation queued: {}",
+                format::timestamp(Some(self.queued))
+            ),
+            format!("Reply received: {}", format::timestamp(self.received)),
+            format!("Time to first token: {}", format::seconds(first_token)),
+            format!("Generation time: {}", format::seconds(positive(content))),
+            format!("Thinking time: {}", format::seconds(positive(reasoning))),
+        ];
+        if let (Some(tokens), Some(seconds)) = (self.tokens, measured(self.durations)) {
+            let rate = format::fixed(tokens as f64 / seconds, 1);
+            lines.push(format!("Token rate: {rate} t/s"));
+        }
+        lines
+    }
 }
 
 /// A text to render: which it is, what it says so far, whether a generation is streaming into

@@ -2738,7 +2738,7 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
     assert_eq!(chat.id, id, "q closes nothing");
     assert_eq!(transcript(&app), before);
     assert!(chat.edit.is_none() && chat.selecting.is_none());
-    assert!(!chat.inspector && !chat.open);
+    assert!(!chat.inspector && chat.open.is_none());
     assert_eq!(
         chat.view.turns[0].active_message,
         Some(0),
@@ -6274,7 +6274,7 @@ fn a_rendering_is_cached_until_its_text_or_a_flag_changes() {
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
     app.perform(Action::OpenChat(id));
-    app.chat.as_mut().unwrap().open = true;
+    app.chat.as_mut().unwrap().open = Some(true);
     assert_eq!(blocks_rendered(|| draw_default(&mut app)), 3);
     assert_shows(&mut app, "    Thinks.");
     assert_eq!(blocks_rendered(|| draw_default(&mut app)), 0, "cached");
@@ -6432,4 +6432,381 @@ fn crlf_text_with_non_ascii_renders_and_copies_the_span_it_was_said_in() {
         .map(|row| super::transcript::line_text(&row.line))
         .collect();
     assert_eq!(rows, ["  Ünï cödé one", "  two é", "  ", "  three"]);
+}
+
+/// What a model message on a card holds, for the card's preferences to show or hide.
+#[derive(Clone, Copy, Default)]
+struct Figures {
+    content_tokens: Option<u64>,
+    completion_tokens: u64,
+    reasoning_tokens: u64,
+    content_duration: f64,
+    reasoning_duration: f64,
+    /// Seconds after it was queued that its reply was received.
+    received: Option<f64>,
+}
+
+/// When every message these tests add was queued.
+fn queued() -> ashyo::chat::Timestamp {
+    ashyo::chat::Timestamp("2026-03-04T09:05:07Z".parse().unwrap())
+}
+
+/// Register a model message saying `content` and thinking `reasoning` in the chat `id`, from
+/// `koboldcpp - m`, queued at [`queued`], holding `figures`.
+fn add_figured_turn(app: &App, id: &str, content: &str, reasoning: &str, figures: Figures) {
+    add_turn(app, id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = content.to_owned();
+        message.reasoning = reasoning.to_owned();
+        message.provider = Some("koboldcpp".to_owned());
+        message.model = Some("m".to_owned());
+        message.time_created = queued();
+        message.content_tokens = figures.content_tokens;
+        message.completion_tokens = figures.completion_tokens;
+        message.reasoning_tokens = figures.reasoning_tokens;
+        message.content_duration = figures.content_duration;
+        message.reasoning_duration = figures.reasoning_duration;
+        message.reply_received_time = figures.received.map(|seconds| {
+            let at = queued().0 + jiff::SignedDuration::from_secs_f64(seconds);
+            ashyo::chat::Timestamp(at)
+        });
+        Message::Model(message)
+    });
+}
+
+/// A chat holding one model message with `figures`, opened.
+fn figured_chat(app: &mut App, figures: Figures) -> String {
+    let id = app.runtime.create_chat(None);
+    add_figured_turn(app, &id, "Answer.", "", figures);
+    app.perform(Action::OpenChat(id.clone()));
+    id
+}
+
+/// Every transcript row's text, as it would draw now.
+fn card_rows(app: &App) -> Vec<String> {
+    (app.transcript_rows().rows.iter())
+        .map(|row| super::transcript::line_text(&row.line))
+        .collect()
+}
+
+/// The first card's header.
+fn header(app: &App) -> String {
+    card_rows(app)[0].clone()
+}
+
+/// The first card's participant and time as its header writes them.
+fn participant_and_time(app: &App) -> (String, String) {
+    let message = app.chat.as_ref().unwrap().view.turns[0].message.clone();
+    let message = message.unwrap();
+    (
+        message.participant,
+        super::format::time(message.time_created),
+    )
+}
+
+/// `timestamp` as the timing lines write it, from its fields in the system's time zone.
+fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
+    let zoned = timestamp.0.to_zoned(jiff::tz::TimeZone::system());
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    format!(
+        "{} {}, {}, {}:{:02}:{:02}",
+        months[zoned.month() as usize - 1],
+        zoned.day(),
+        zoned.year(),
+        zoned.hour(),
+        zoned.minute(),
+        zoned.second()
+    )
+}
+
+#[test]
+fn each_card_switch_hides_and_shows_its_element() {
+    let (mut app, _events) = start("card-switches");
+    let figures = Figures {
+        content_tokens: Some(12),
+        completion_tokens: 20,
+        reasoning_tokens: 3,
+        content_duration: 1.5,
+        reasoning_duration: 0.25,
+        received: None,
+    };
+    figured_chat(&mut app, figures);
+    let (name, time) = participant_and_time(&app);
+    assert_eq!(
+        header(&app),
+        format!("#1 {name} · {time} · koboldcpp - m"),
+        "defaults: indices and timestamps on, the count and the duration off"
+    );
+    app.ui.show_message_token_count = true;
+    assert_eq!(
+        header(&app),
+        format!("#1 {name} · {time} · koboldcpp - m · 15t")
+    );
+    app.ui.show_message_duration = true;
+    assert_eq!(
+        header(&app),
+        format!("#1 {name} · {time} · koboldcpp - m · 15t · 1.75s")
+    );
+    app.ui.show_message_indices = false;
+    assert_eq!(
+        header(&app),
+        format!("{name} · {time} · koboldcpp - m · 15t · 1.75s")
+    );
+    app.ui.show_message_timestamps = false;
+    assert_eq!(
+        header(&app),
+        format!("{name} · koboldcpp - m · 15t · 1.75s")
+    );
+    app.ui.show_message_token_count = false;
+    assert_eq!(header(&app), format!("{name} · koboldcpp - m · 1.75s"));
+    app.ui.show_message_duration = false;
+    assert_eq!(header(&app), format!("{name} · koboldcpp - m"));
+    app.ui.show_message_duration = true;
+    let chat = app.chat.as_mut().unwrap();
+    let model = chat.view.turns[0].message.as_mut().unwrap().model.as_mut();
+    let model = model.unwrap();
+    (model.content_duration, model.reasoning_duration) = (0.0, -1.0);
+    assert_eq!(
+        header(&app),
+        format!("{name} · koboldcpp - m"),
+        "no duration above zero, none shown"
+    );
+}
+
+#[test]
+fn the_token_count_picks_the_content_tokens_else_the_completion_tokens() {
+    let (mut app, _events) = start("card-count");
+    app.ui.show_message_indices = false;
+    app.ui.show_message_timestamps = false;
+    app.ui.show_message_token_count = true;
+    let count = |app: &mut App, figures: Figures| {
+        figured_chat(app, figures);
+        let name = participant_and_time(app).0;
+        let header = header(app);
+        header
+            .strip_prefix(&format!("{name} · koboldcpp - m"))
+            .unwrap()
+            .to_owned()
+    };
+    let content = Figures {
+        content_tokens: Some(12),
+        completion_tokens: 20,
+        reasoning_tokens: 3,
+        ..Figures::default()
+    };
+    assert_eq!(count(&mut app, content), " · 15t", "content plus reasoning");
+    let completion = Figures {
+        content_tokens: Some(0),
+        ..content
+    };
+    assert_eq!(
+        count(&mut app, completion),
+        " · 23t",
+        "completion plus reasoning"
+    );
+    let uncounted = Figures {
+        content_tokens: None,
+        ..content
+    };
+    assert_eq!(count(&mut app, uncounted), " · 23t");
+    let neither = Figures {
+        content_tokens: None,
+        completion_tokens: 0,
+        ..content
+    };
+    assert_eq!(
+        count(&mut app, neither),
+        "",
+        "neither above zero, nothing shown"
+    );
+    let alone = Figures {
+        content_tokens: Some(7),
+        ..Figures::default()
+    };
+    assert_eq!(count(&mut app, alone), " · 7t");
+}
+
+#[test]
+fn the_timing_lines_are_drawn_under_the_header() {
+    let (mut app, _events) = start("card-timing");
+    let figures = Figures {
+        content_tokens: Some(12),
+        completion_tokens: 20,
+        reasoning_tokens: 3,
+        content_duration: 1.5,
+        reasoning_duration: 0.25,
+        received: Some(0.75),
+    };
+    let id = figured_chat(&mut app, figures);
+    let queued_at = timing_stamp(queued());
+    assert_eq!(card_rows(&app)[1], "  Answer.", "hidden by default");
+    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    let received = app.chat.as_ref().unwrap().view.turns[0].message.as_ref();
+    let received = received.unwrap().model.as_ref().unwrap();
+    let received_at = timing_stamp(received.reply_received_time.unwrap());
+    assert_eq!(
+        card_rows(&app)[1..8],
+        [
+            format!("  Generation queued: {queued_at}"),
+            format!("  Reply received: {received_at}"),
+            "  Time to first token: 0.75s".to_owned(),
+            "  Generation time: 1.50s".to_owned(),
+            "  Thinking time: 0.25s".to_owned(),
+            "  Token rate: 13.1 t/s".to_owned(),
+            "  Answer.".to_owned(),
+        ],
+        "the rate the completion and reasoning tokens over the summed seconds"
+    );
+    let buffer = draw(&mut app, 80, 24);
+    let y = (0..24)
+        .find(|&y| row(&buffer, y).contains("Generation queued"))
+        .unwrap();
+    assert_eq!(fg_at(&buffer, 4, y), P.dim, "dimmed");
+    // No reply time, no reasoning, no generation tokens: `unknown`, `0s`, and no rate; a
+    // duration on a tie rounded up, as `toFixed` rounds it.
+    let sparse = Figures {
+        content_tokens: Some(12),
+        content_duration: 0.125,
+        ..Figures::default()
+    };
+    figured_chat(&mut app, sparse);
+    assert_eq!(
+        card_rows(&app)[1..7],
+        [
+            format!("  Generation queued: {queued_at}"),
+            "  Reply received: unknown".to_owned(),
+            "  Time to first token: 0s".to_owned(),
+            "  Generation time: 0.13s".to_owned(),
+            "  Thinking time: 0s".to_owned(),
+            "  Answer.".to_owned(),
+        ]
+    );
+    let early = Figures {
+        received: Some(-2.0),
+        ..sparse
+    };
+    figured_chat(&mut app, early);
+    assert_eq!(
+        card_rows(&app)[3],
+        "  Time to first token: 0s",
+        "a reply before its queueing"
+    );
+    figured_chat(&mut app, Figures::default());
+    assert_eq!(
+        card_rows(&app)[1],
+        "  Answer.",
+        "no duration, no timing lines"
+    );
+    // A continue's deltas carry when its reply was received.
+    app.perform(Action::OpenChat(id.clone()));
+    let turn = app.chat.as_ref().unwrap().view.turns[0].id.clone();
+    set_live(&mut app, Generate::Continue(turn.clone()));
+    let later = ashyo::chat::Timestamp(queued().0 + jiff::SignedDuration::from_secs(4));
+    app.handle_event(StreamEvent::Delta {
+        chat_id: id,
+        turn_id: turn,
+        content: " More.".to_owned(),
+        reasoning: String::new(),
+        content_duration: 2.0,
+        reasoning_duration: 0.25,
+        reply_received_time: Some(later),
+    });
+    let rows = card_rows(&app);
+    assert_eq!(
+        rows[2],
+        format!("  Reply received: {}", timing_stamp(later))
+    );
+    assert_eq!(rows[3], "  Time to first token: 4.00s");
+    assert_eq!(rows[4], "  Generation time: 2.00s");
+}
+
+#[test]
+fn the_reasoning_blocks_open_by_the_display_ctrl_o_toggles_them_and_a_new_display_resyncs() {
+    let (mut app, _events) = start("card-reasoning");
+    let id = app.runtime.create_chat(None);
+    for n in 1..=3 {
+        add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
+    }
+    add_user_turn(&app, &id, "No reasoning here.");
+    app.perform(Action::OpenChat(id));
+    let open = |app: &App| -> Vec<usize> {
+        let rows = card_rows(app);
+        (1..=3)
+            .filter(|n| rows.contains(&format!("    Thought {n}.")))
+            .collect()
+    };
+    assert_eq!(open(&app), [0usize; 0], "always collapsed by default");
+    let display = |app: &mut App, label: &str| {
+        command(app, "/settings");
+        open_category(app, Category::Appearance);
+        select_row(app, "Reasoning display", 0);
+        press(app, &[KeyCode::Enter]);
+        choose(app, label);
+        press(app, &[KeyCode::Esc]);
+        assert!(app.boxes.is_empty());
+    };
+    display(&mut app, "Always expanded");
+    assert_eq!(open(&app), [1, 2, 3]);
+    ctrl(&mut app, 'o');
+    assert_eq!(open(&app), [0usize; 0], "Ctrl-O folds every block");
+    ctrl(&mut app, 'o');
+    assert_eq!(open(&app), [1, 2, 3]);
+    ctrl(&mut app, 'o');
+    display(&mut app, "Only last expanded");
+    assert_eq!(
+        open(&app),
+        [3],
+        "the new display re-syncs what Ctrl-O did: the last turn with reasoning, past the \
+         turn without"
+    );
+    ctrl(&mut app, 'o');
+    assert_eq!(open(&app), [1, 2, 3], "Ctrl-O opens every block");
+    ctrl(&mut app, 'o');
+    assert_eq!(open(&app), [0usize; 0], "and folds every one");
+    display(&mut app, "Only last expanded");
+    assert_eq!(open(&app), [0usize; 0], "the same display changes nothing");
+    display(&mut app, "Always collapsed");
+    assert_eq!(open(&app), [0usize; 0]);
+    ctrl(&mut app, 'o');
+    assert_eq!(open(&app), [1, 2, 3]);
+    display(&mut app, "Only last expanded");
+    assert_eq!(open(&app), [3]);
+    display(&mut app, "Always collapsed");
+    assert_eq!(open(&app), [0usize; 0]);
+}
+
+#[test]
+fn an_appearance_change_redraws_the_cards() {
+    let (mut app, _events) = start("card-appearance");
+    let figures = Figures {
+        completion_tokens: 20,
+        content_duration: 2.0,
+        ..Figures::default()
+    };
+    figured_chat(&mut app, figures);
+    let (name, time) = participant_and_time(&app);
+    assert_shows(&mut app, &format!("#1 {name} · {time} · koboldcpp - m"));
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Appearance);
+    for label in [
+        "Show message indices",
+        "Show message token count",
+        "Show message duration",
+    ] {
+        select_row(&mut app, label, 0);
+        press(&mut app, &[KeyCode::Enter]);
+    }
+    select_row(&mut app, "Message timing", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Under header");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    assert_shows(
+        &mut app,
+        &format!("{name} · {time} · koboldcpp - m · 20t · 2.00s"),
+    );
+    assert_hides(&mut app, "#1 ");
+    assert_shows(&mut app, "  Token rate: 10.0 t/s");
 }

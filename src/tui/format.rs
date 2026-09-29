@@ -15,6 +15,61 @@ pub fn time(timestamp: Timestamp) -> String {
         .to_string()
 }
 
+pub fn timestamp(timestamp: Option<Timestamp>) -> String {
+    match timestamp {
+        Some(timestamp) => timestamp
+            .0
+            .to_zoned(TimeZone::system())
+            .strftime("%b %-d, %Y, %-H:%M:%S")
+            .to_string(),
+        None => "unknown".to_owned(),
+    }
+}
+
+pub fn seconds(seconds: Option<f64>) -> String {
+    match seconds {
+        Some(seconds) => format!("{}s", fixed(seconds, 2)),
+        None => "0s".to_owned(),
+    }
+}
+
+/// `value` to `digits` decimals as JavaScript's `toFixed` writes it: a tie rounds away from zero,
+/// where Rust's own formatting rounds it to even.
+pub fn fixed(value: f64, digits: usize) -> String {
+    let scaled = value * 10f64.powi(digits as i32);
+    if (scaled.fract().abs() - 0.5).abs() > 1e-6 {
+        return format!("{value:.digits$}");
+    }
+    // Near a tie, round the exact decimal expansion, which Rust writes out in full.
+    let exact = format!("{value:.1100}");
+    let keep = exact
+        .find('.')
+        .map_or(exact.len(), |point| point + 1 + digits);
+    let mut kept = exact.as_bytes()[..keep].to_vec();
+    if exact.as_bytes().get(keep).is_some_and(|&next| next >= b'5') {
+        let mut at = kept.len();
+        loop {
+            if at == 0 || kept[at - 1] == b'-' {
+                kept.insert(at, b'1');
+                break;
+            }
+            at -= 1;
+            match kept[at] {
+                b'.' => {}
+                b'9' => kept[at] = b'0',
+                digit => {
+                    kept[at] = digit + 1;
+                    break;
+                }
+            }
+        }
+    }
+    if kept.last() == Some(&b'.') {
+        kept.pop();
+    }
+    String::from_utf8(kept).unwrap_or_default()
+}
+
 /// `time`, or `—` without one.
 pub fn maybe_time(timestamp: Option<Timestamp>) -> String {
     timestamp.map_or_else(|| "—".to_owned(), time)

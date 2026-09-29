@@ -140,7 +140,7 @@ impl App {
         }
         if control(&key, 'o') {
             if let Some(chat) = &mut self.chat {
-                chat.open = !chat.open;
+                chat.toggle_reasoning(self.ui.reasoning_display);
             }
             return;
         }

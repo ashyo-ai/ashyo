@@ -152,7 +152,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "ctrl+o",
-            "open every reasoning block, and fold them again",
+            "open every reasoning block, or fold every one",
         ),
         entry(
             "left / right (transcript focused)",
