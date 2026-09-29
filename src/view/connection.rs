@@ -1,34 +1,27 @@
 //! Connection fields and the adapters' option lists.
 
-use serde::Serialize;
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, NamedOption, Number, Spec, display, grouped, is_false, secret_present, valued};
+use super::field::{Control, Group, NamedOption, Number, Spec, display, grouped, secret_present, valued};
 use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Provider};
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionField<V> {
     pub key: &'static str,
     pub label: &'static str,
     pub control: Control,
     pub nullable: bool,
-    #[serde(skip_serializing_if = "is_false")]
     pub integer: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<Number>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<Number>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<Number>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub options: Vec<NamedOption<&'static str>>,
-    #[serde(flatten)]
     pub value: V,
 }
 
 /// A secret shows only whether it is set.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatValue {
     /// The chat's override, else the preset's value.
     pub value: Value,
@@ -41,14 +34,14 @@ pub struct ChatValue {
 }
 
 /// A secret shows only whether it is set.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibraryValue {
     pub value: Value,
     pub secret_present: bool,
     pub display: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionFields<V> {
     pub connection_groups: Vec<Group>,
     pub connection_fields: Vec<ConnectionField<V>>,

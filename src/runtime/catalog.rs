@@ -6,7 +6,6 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use log::{info, warn};
-use serde::Serialize;
 
 use crate::chat::{self, Chat, Meta, Timestamp};
 use crate::files::io_error;
@@ -14,13 +13,11 @@ use crate::files::io_error;
 use super::Result;
 
 /// Read from the chat's `meta.json` alone.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CatalogEntry {
-    #[serde(flatten)]
     pub meta: Meta,
     /// The chat's name, or else `"{persona} / {character}"`.
     pub display_name: String,
-    #[serde(rename = "file_path")]
     pub path: PathBuf,
     /// Recursive byte total of the chat's directory.
     pub file_size: u64,

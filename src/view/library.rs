@@ -1,18 +1,17 @@
 //! The library; unloadable template rows log at `warn`.
 
 use log::warn;
-use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::connection::{self, ConnectionFields, LibraryValue};
-use super::field::{Control, LabeledOption, NamedOption, Valued, display, is_false, valued};
+use super::field::{Control, LabeledOption, NamedOption, Valued, display, valued};
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
 use crate::config::node::load_vec;
 use crate::config::value::Scalar;
 use crate::config::{Config, ContextRow, ContextSection, Kind, Protocol, Provider, ProviderKey};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryKind {
     pub key: Kind,
     /// The kind's items, as a heading.
@@ -55,7 +54,7 @@ impl ContextSection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextRowView {
     pub section: ContextSection,
     pub section_label: &'static str,
@@ -76,25 +75,20 @@ pub(super) fn context_rows(rows: &[ContextRow]) -> Vec<ContextRowView> {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibraryField<V> {
     pub key: &'static str,
     pub label: &'static str,
     pub control: Control,
     /// What one entry of a text list is called.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub entry_label: Option<&'static str>,
-    #[serde(skip_serializing_if = "is_false")]
     pub text_only: bool,
-    #[serde(skip_serializing_if = "is_false")]
     pub chat_only: bool,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub options: &'static [LabeledOption],
-    #[serde(flatten)]
     pub value: V,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ItemValue {
     pub value: Value,
     pub display: String,
@@ -194,18 +188,19 @@ fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValu
             warn!("Showing no context rows: they do not load: {error}");
             Vec::new()
         });
-        let rows = context_rows(&rows);
         let enabled = rows.iter().filter(|row| row.enabled).count();
         return ItemValue {
             display: format!("{enabled} of {} enabled", rows.len()),
-            value: serde_json::to_value(rows).expect("rows encode as JSON"),
+            value: (rows.iter())
+                .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
+                .collect(),
         };
     }
     ItemValue { display: display(&value, Some(field.control), field.options), value }
 }
 
 /// Also the providers and protocols to choose from, and the fields the provider takes.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibraryConnection {
     pub name: Option<String>,
     pub connection_provider: Option<ProviderKey>,
@@ -214,25 +209,22 @@ pub struct LibraryConnection {
     pub connection_protocol_label: Option<&'static str>,
     pub connection_providers: Vec<NamedOption<ProviderKey>>,
     pub connection_protocols: Vec<NamedOption<Protocol>>,
-    #[serde(flatten)]
     pub fields: ConnectionFields<LibraryValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibrarySamplers {
     pub name: Option<String>,
-    #[serde(flatten)]
     pub fields: SamplerFields<SamplerLibraryValue>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LibraryFields {
     pub name: Option<String>,
     pub fields: Vec<LibraryField<ItemValue>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum LibraryItem {
     Connection(LibraryConnection),
     Samplers(LibrarySamplers),

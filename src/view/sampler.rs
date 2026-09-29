@@ -1,6 +1,5 @@
 //! Samplers and their definitions.
 
-use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::field::{Control, Group, Number, Spec, display, grouped, valued};
@@ -8,7 +7,7 @@ use crate::chat::{Result, State};
 use crate::config::{Config, Kind, Protocol, request_sampler_value};
 
 /// A field of another spec a sampler field is shown with, and the patch key that sets it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Related {
     pub scope: &'static str,
     pub settings_key: &'static str,
@@ -26,7 +25,7 @@ const GLOBAL_BANNED_TOKENS: Related = Related {
     control: Control::BannedTokens,
 };
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SamplerField<V> {
     pub key: &'static str,
     pub label: String,
@@ -34,24 +33,17 @@ pub struct SamplerField<V> {
     pub control: Control,
     pub integer: bool,
     pub nullable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<Number>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<Number>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub step: Option<Number>,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub options: &'static [&'static str],
     /// Each entry is its index here.
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub order: &'static [&'static str],
-    #[serde(skip)]
     related: Option<Related>,
-    #[serde(flatten)]
     pub value: V,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SamplerChatValue {
     /// The chat's override, else the preset's value.
     pub value: Value,
@@ -59,17 +51,16 @@ pub struct SamplerChatValue {
     /// Null when there is none.
     pub override_value: Value,
     pub overridden: bool,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<Related>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SamplerLibraryValue {
     pub value: Value,
     pub display: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SamplerFields<V> {
     pub sampler_groups: Vec<Group>,
     pub sampler_fields: Vec<SamplerField<V>>,

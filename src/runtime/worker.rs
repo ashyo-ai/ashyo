@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use log::{error, info};
-use serde::Serialize;
 
 use crate::auth::Method;
 use crate::config::ProviderKey;
@@ -16,8 +15,7 @@ use crate::transport;
 use super::tasks::panic_message;
 use super::{Connection, Error, Result, Runtime, StreamEvent};
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug)]
 pub enum Answer {
     Models(Vec<Model>),
     /// The providers a provider routes to.

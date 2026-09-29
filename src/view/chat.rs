@@ -1,12 +1,10 @@
 //! Chats and turns as the TUI reads them.
 
-use serde::Serialize;
-
 use crate::chat::{Chat, Message, Role, Timestamp, Turn, authored, collapse_extra_whitespace};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
     pub id: String,
     pub name: Option<String>,
@@ -19,7 +17,7 @@ pub struct ChatView {
     pub turns: Vec<TurnView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TreeView {
     /// Every turn, in the chat's file order.
     pub turns: Vec<TreeTurnView>,
@@ -27,7 +25,7 @@ pub struct TreeView {
     pub leaf: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TreeTurnView {
     pub id: String,
     /// The id of the turn it hangs from; none for a turn hanging from the chat.
@@ -41,7 +39,7 @@ pub struct TreeTurnView {
     pub label: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextUsage {
     /// As the last prompt's itemization totals them; none before one this session.
     pub used: Option<i64>,
@@ -49,7 +47,7 @@ pub struct ContextUsage {
     pub size: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct TurnView {
     pub id: String,
     /// Its position on its branch, from 0: on the path, its index in the transcript.
@@ -57,32 +55,28 @@ pub struct TurnView {
     pub enabled: bool,
     pub active_message: Option<usize>,
     pub message_count: usize,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<MessageView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MessageDeletion {
     pub id: String,
     /// Whether the turn was unregistered, the message having been its only alternate.
     pub deleted: bool,
     /// The turn without the message, unless it was unregistered.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub turn: Option<TurnView>,
 }
 
 /// Another character removes a lone greetings turn and seeds an empty chat with its greetings.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct GreetingChange {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub removed: Option<String>,
     /// The greetings turn seeded, the chat's first.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub seeded: Option<TurnView>,
 }
 
 /// A count is null once the text it counted was edited.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct MessageView {
     pub id: String,
     pub role: Role,
@@ -94,11 +88,10 @@ pub struct MessageView {
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
     pub generated: bool,
-    #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub model: Option<ModelView>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ModelView {
     pub provider: Option<String>,
     pub model: Option<String>,

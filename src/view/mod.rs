@@ -1,3 +1,4 @@
+//! Plain data the TUI reads in-process.
 
 mod appearance;
 mod chat;

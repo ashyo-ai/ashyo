@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
 use log::{error, info, trace, warn};
-use serde::{Serialize, Serializer};
 use serde_json::json;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
@@ -21,24 +20,20 @@ use super::provider::stored_count;
 use super::{Answer, Connection, Error, Result, Runtime, Shared, view_turn};
 
 /// Sent after the chat is updated under the lock, so a frontend patches its copy and never rereads.
-#[derive(Debug, Serialize)]
-#[serde(tag = "event", rename_all = "snake_case")]
+#[derive(Debug)]
 pub enum StreamEvent {
     /// A sent reply's turn is not yet in the chat; a swipe's is a preview until it finishes.
     Start {
         chat_id: String,
-        #[serde(flatten)]
         turn: TurnView,
     },
     Append {
         chat_id: String,
-        #[serde(flatten)]
         turn: TurnView,
     },
     /// The sent turn once counted, and each earlier turn recounted while the prompt was estimated.
     Update {
         chat_id: String,
-        #[serde(flatten)]
         turn: TurnView,
     },
     /// A sent reply or swipe joins its chat only once finished; a continue's text is in it already.
@@ -54,24 +49,20 @@ pub enum StreamEvent {
     },
     Finished {
         chat_id: String,
-        #[serde(flatten)]
         turn: TurnView,
     },
     /// Its finish reason is `stop`.
     Stopped {
         chat_id: String,
-        #[serde(flatten)]
         turn: TurnView,
     },
     /// No turn for a sent reply, whose turn never joined the chat.
     Discarded {
         chat_id: String,
-        #[serde(flatten)]
         turn: Option<TurnView>,
     },
     Failed {
         chat_id: String,
-        #[serde(rename = "message", serialize_with = "error_message")]
         error: Error,
     },
     Answered {
@@ -80,7 +71,6 @@ pub enum StreamEvent {
     },
     Refused {
         request: u64,
-        #[serde(rename = "message", serialize_with = "error_message")]
         error: Error,
     },
     Refreshed {
@@ -93,13 +83,8 @@ pub enum StreamEvent {
     },
     RefreshFailed {
         chat_id: String,
-        #[serde(rename = "message", serialize_with = "error_message")]
         error: Error,
     },
-}
-
-fn error_message<S: Serializer>(error: &Error, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.collect_str(&format_args!("Error: {error}"))
 }
 
 #[derive(Debug, Clone, Copy)]

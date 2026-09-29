@@ -2,15 +2,13 @@
 
 use std::fmt;
 
-use serde::Serialize;
 use serde_json::Value;
 
 use crate::chat::Result;
 use crate::json::plain;
 use crate::text::is_blank;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
     /// One of the connection's provider's accounts, listed from `auth.json` when chosen.
     Account,
@@ -33,8 +31,7 @@ pub enum Control {
 }
 
 /// A real is written with its fractional part.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Number {
     Integer(i64),
     Real(f64),
@@ -57,23 +54,22 @@ impl fmt::Display for Number {
 }
 
 /// A provider, a protocol, or a vocabulary entry.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct NamedOption<T> {
     pub value: T,
     pub name: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LabeledOption {
     pub value: &'static str,
     pub label: &'static str,
 }
 
 /// The size is the columns taken when shown compactly; the keys follow in field order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub compact_size: Option<u32>,
     pub keys: Vec<&'static str>,
 }
@@ -131,10 +127,6 @@ pub(super) fn grouped<F: Valued, V>(
         }
     }
     Ok((groups, valued))
-}
-
-pub(super) fn is_false(value: &bool) -> bool {
-    !value
 }
 
 pub(super) fn secret_present(value: &Value) -> bool {

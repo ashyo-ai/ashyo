@@ -209,7 +209,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
     match item {
         LibraryItem::Fields(item) => {
             for field in &item.fields {
-                let mut value = field.value.value.clone();
+                let value = field.value.value.clone();
                 let shown = match field.control {
                     Control::TextArea => field::show(&value),
                     Control::TextList => {
@@ -224,11 +224,6 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     }
                     _ => field.value.display.clone(),
                 };
-                if field.control == Control::ContextRows {
-                    value = (value.as_array().into_iter().flatten())
-                        .map(|row| json!({"section": row["section"], "prefix": row["prefix"], "enabled": row["enabled"]}))
-                        .collect();
-                }
                 let edit = Field::new(target(field.key), field.control, value).options(field::choices(field.options));
                 rows.push(Row::field(field.label, shown, edit));
             }

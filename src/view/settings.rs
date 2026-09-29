@@ -1,6 +1,5 @@
 //! A chat's settings as the TUI reads them.
 
-use serde::Serialize;
 use serde_json::{Map, Value};
 
 use super::connection::{self, ChatValue, ConnectionFields};
@@ -11,7 +10,7 @@ use crate::chat::{Result, State};
 use crate::config::node::fields;
 use crate::config::{Config, Kind, Protocol, ProviderKey};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
     pub name: String,
     pub description: String,
@@ -19,7 +18,7 @@ pub struct ParticipantOption {
     pub default: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionPresetOption {
     pub name: String,
     pub provider: ProviderKey,
@@ -28,23 +27,21 @@ pub struct ConnectionPresetOption {
     pub protocol_label: &'static str,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemPromptOption {
     pub name: String,
     pub prompt: String,
 }
 
 /// Its rows carry their sections' labels.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ContextTemplateOption {
-    #[serde(flatten)]
     pub fields: Map<String, Value>,
     pub rows: Vec<ContextRowView>,
 }
 
 /// What the connection's credential row shows for its effective account.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CredentialRow {
     /// The connection names no account.
     NoAccount,
@@ -57,7 +54,7 @@ pub enum CredentialRow {
 }
 
 /// Without a protocol there are no samplers.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatSettings {
     /// If it exists.
     pub connection_preset: Option<String>,
@@ -86,14 +83,12 @@ pub struct ChatSettings {
     pub instruct_templates: Vec<Map<String, Value>>,
     pub instruct_template_fields: Vec<LibraryField<()>>,
     pub system_prompts: Vec<SystemPromptOption>,
-    #[serde(flatten)]
     pub connection: ConnectionFields<ChatValue>,
     /// None without a provider; read from `auth.json` by the runtime, which builds the view.
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_hidden_groups: Vec<String>,
     pub sampler_presets: Vec<String>,
-    #[serde(flatten)]
     pub samplers: SamplerFields<SamplerChatValue>,
 }
 

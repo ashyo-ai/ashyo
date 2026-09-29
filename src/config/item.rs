@@ -1,14 +1,12 @@
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use super::node::{Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Connection,
     ChatCompletions,

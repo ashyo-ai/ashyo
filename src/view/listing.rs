@@ -2,12 +2,9 @@
 
 use std::cmp::Ordering;
 
-use serde::{Deserialize, Serialize};
-
 use crate::runtime::{Catalog, CatalogEntry};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatSort {
     DisplayName,
     TimeCreated,
@@ -19,7 +16,7 @@ pub enum ChatSort {
 }
 
 /// Descending unless `ascending`; `page` counts runs of `page_size` from 1.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatQuery {
     pub page: usize,
     pub page_size: usize,
@@ -29,7 +26,7 @@ pub struct ChatQuery {
 }
 
 /// A page past the end has no items.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ChatList {
     pub items: Option<Vec<CatalogEntry>>,
     pub total: usize,

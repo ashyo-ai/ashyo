@@ -207,16 +207,11 @@ fn a_context_template_shows_its_rows() {
     let item = fields_item(&runtime, Kind::ContextTemplate, Some("Story"));
     let rows = find(&item.fields, "rows");
     assert_eq!(rows.value.display, "1 of 1 enabled");
-    assert_eq!(
-        rows.value.value,
-        json!([{"section": "character", "section_label": "Character", "prefix": "C: ",
-                "enabled": true, "locked": false}])
-    );
+    assert_eq!(rows.value.value, json!([{"section": "character", "prefix": "C: ", "enabled": true}]));
     let shipped = fields_item(&runtime, Kind::ContextTemplate, None);
     let rows = find(&shipped.fields, "rows");
     assert_eq!(rows.value.display, "6 of 6 enabled");
-    let locked: Vec<&Value> = (rows.value.value.as_array().unwrap().iter()).map(|row| &row["locked"]).collect();
-    assert_eq!(locked, [false, true, false, false, false, true]);
+    assert_eq!(rows.value.value.as_array().unwrap().len(), 6);
     let controls: Vec<Control> = item.fields.iter().map(|field| field.control).collect();
     use Control::{Boolean, ContextRows, Enum, Text};
     assert_eq!(controls, [ContextRows, Boolean, Enum, Text, Text, Boolean, Boolean, Boolean, Boolean, Boolean]);

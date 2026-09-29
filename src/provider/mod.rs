@@ -259,7 +259,7 @@ fn key_credential_state(key: ProviderKey, runtime: &Runtime, account: &str) -> C
     CredentialState::Key { present: api_key.flatten().is_some() }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
     pub id: String,
     /// Its name, else its id.
@@ -268,7 +268,7 @@ pub struct Model {
 }
 
 /// A provider a provider routes to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelProvider {
     /// Its slug.
     pub id: String,

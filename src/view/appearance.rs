@@ -1,16 +1,13 @@
 //! The appearance settings.
 
-use serde::Serialize;
-
 use super::field::{Control, LabeledOption};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceField {
     pub key: &'static str,
     pub label: &'static str,
     pub description: &'static str,
     pub control: Control,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
     pub options: &'static [LabeledOption],
 }
 
