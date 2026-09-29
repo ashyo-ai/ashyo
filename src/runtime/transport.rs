@@ -480,26 +480,15 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::panic::AssertUnwindSafe;
-    use std::path::PathBuf;
 
     use super::*;
     use crate::config::Backend;
-    use crate::runtime::Paths;
+    use crate::runtime::test_runtime;
 
     /// A runtime on a fresh data directory named `name`.
     fn runtime(name: &str) -> Runtime {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/tmp/transport")
-            .join(name);
-        let _ = fs::remove_dir_all(&root);
-        Runtime::prepare(Paths {
-            config_file: root.join("config").join("ashyo.json"),
-            chats_dir: root.join("chats"),
-            shipped_tokenizers_dir: crate::tokenizer::shipped_tokenizers_dir(),
-        })
-        .unwrap()
+        test_runtime("transport", name)
     }
 
     fn request() -> Request {

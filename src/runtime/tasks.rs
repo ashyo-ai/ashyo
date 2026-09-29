@@ -86,14 +86,12 @@ fn context_gc(runtime: &Runtime) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-    use std::path::PathBuf;
     use std::sync::{Mutex, Once};
 
     use log::{Level, Log, Metadata, Record};
 
     use super::*;
-    use crate::runtime::Paths;
+    use crate::runtime::test_runtime;
 
     /// Every entry logged in this test binary, as `<LEVEL> <message>`.
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -123,18 +121,7 @@ mod tests {
 
     /// A runtime on a fresh data directory named `name`.
     fn runtime(name: &str) -> Runtime {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("tmp")
-            .join("tasks")
-            .join(name);
-        let _ = fs::remove_dir_all(&root);
-        Runtime::prepare(Paths {
-            config_file: root.join("config").join("ashyo.json"),
-            chats_dir: root.join("chats"),
-            shipped_tokenizers_dir: crate::tokenizer::shipped_tokenizers_dir(),
-        })
-        .unwrap()
+        test_runtime("tasks", name)
     }
 
     /// Panics while holding the runtime's lock, poisoning it.

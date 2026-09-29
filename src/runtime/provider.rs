@@ -749,33 +749,22 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
-    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, OnceLock};
     use std::thread;
     use std::time::Duration;
 
     use super::*;
-    use crate::runtime::{Paths, StreamEvent};
+    use crate::runtime::{StreamEvent, test_runtime};
 
     const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 
     /// A runtime on a fresh data directory named `name`, OpenRouter reached over plain HTTP on
     /// the loopback `port`. Providers are code-owned, so no config file can point one there.
     fn loopback_runtime(name: &str, port: u16) -> Runtime {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("target/tmp/provider")
-            .join(name);
-        let _ = fs::remove_dir_all(&root);
-        let runtime = Runtime::prepare(Paths {
-            config_file: root.join("config").join("ashyo.json"),
-            chats_dir: root.join("chats"),
-            shipped_tokenizers_dir: crate::tokenizer::shipped_tokenizers_dir(),
-        })
-        .unwrap();
+        let runtime = test_runtime("provider", name);
         let mut shared = runtime.lock();
         let provider = (shared.config.providers.iter_mut())
             .find(|provider| provider.key == ProviderKey::Openrouter)

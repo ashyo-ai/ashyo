@@ -199,6 +199,22 @@ fn create_parent(path: &Path) -> Result<()> {
     }
 }
 
+/// A runtime for the unit tests of `module` on a fresh data directory named `name`.
+#[cfg(test)]
+fn test_runtime(module: &str, name: &str) -> Runtime {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/tmp")
+        .join(module)
+        .join(name);
+    let _ = fs::remove_dir_all(&root);
+    Runtime::prepare(Paths {
+        config_file: root.join("config").join("ashyo.json"),
+        chats_dir: root.join("chats"),
+        shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
+    })
+    .unwrap()
+}
+
 /// The id of the turn of `chat`, on any branch, holding the message with `message_id`.
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     Ok(chat.message_turn(message_id)?.id.clone())
