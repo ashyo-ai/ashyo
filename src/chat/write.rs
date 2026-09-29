@@ -5,7 +5,9 @@ use std::path::Path;
 
 use serde::{Serialize, Serializer};
 
-use super::{Bundle, Error, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn};
+use crate::files::{io_error, write_atomic};
+
+use super::{Bundle, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn};
 
 /// A file's top-level object: its `kind` discriminator, then its fields.
 #[derive(Serialize)]
@@ -124,33 +126,17 @@ pub fn messages_to_string(turns: &[Turn]) -> String {
         .collect()
 }
 
-/// Write `text` to `path` through a temporary file beside it with the extension `tmp`, renamed
-/// into place.
-pub(crate) fn write_file(path: &Path, text: &str) -> Result<()> {
-    let temp = path.with_extension("tmp");
-    let result = fs::write(&temp, text).and_then(|()| fs::rename(&temp, path));
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
-    result.map_err(|source| Error::Io {
-        path: path.to_owned(),
-        source,
-    })
-}
-
 impl Bundle {
     /// Write the bundle into `dir`, creating it. `meta.json` is written last, so a directory
     /// that first gains it already holds the other two files.
     pub fn write(&self, dir: &Path) -> Result<()> {
-        fs::create_dir_all(dir).map_err(|source| Error::Io {
-            path: dir.to_owned(),
-            source,
-        })?;
-        write_file(
+        fs::create_dir_all(dir).map_err(io_error(dir))?;
+        write_atomic(
             &dir.join("messages.jsonl"),
             &messages_to_string(&self.turns),
         )?;
-        write_file(&dir.join("state.json"), &state_to_string(&self.state))?;
-        write_file(&dir.join("meta.json"), &meta_to_string(&self.meta))
+        write_atomic(&dir.join("state.json"), &state_to_string(&self.state))?;
+        write_atomic(&dir.join("meta.json"), &meta_to_string(&self.meta))?;
+        Ok(())
     }
 }

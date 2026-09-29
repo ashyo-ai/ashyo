@@ -5,6 +5,7 @@
 pub mod chat;
 pub mod config;
 pub mod context;
+mod files;
 pub mod prompt;
 pub mod provider;
 pub mod report;

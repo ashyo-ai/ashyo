@@ -46,7 +46,6 @@ pub(crate) use read::parse_settings;
 pub use read::{parse_messages, parse_meta, parse_state};
 pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
-pub(crate) use write::write_file;
 pub use write::{messages_to_string, meta_to_string, state_to_string};
 
 /// A whole chat bundle.

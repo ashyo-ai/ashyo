@@ -42,6 +42,7 @@ use serde_json::{Map, Value};
 use crate::chat::{self, Chat, SettingsPatch, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
+use crate::files::io_error;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{GreetingChange, MessageDeletion, TurnView};
 
@@ -187,10 +188,7 @@ pub struct Runtime {
 }
 
 fn create_dir(dir: &Path) -> Result<()> {
-    fs::create_dir_all(dir).map_err(|source| Error::Io {
-        path: dir.to_owned(),
-        source,
-    })
+    Ok(fs::create_dir_all(dir).map_err(io_error(dir))?)
 }
 
 /// Create `path`'s parent directory, if it has one.
@@ -431,7 +429,7 @@ impl Runtime {
         let mut shared = self.lock();
         shared.registered_chats.remove(id);
         shared.catalog.remove(id);
-        fs::remove_dir_all(&dir).map_err(|source| Error::Io { path: dir, source })?;
+        fs::remove_dir_all(&dir).map_err(io_error(&dir))?;
         info!("Deleted chat {id}");
         Ok(())
     }

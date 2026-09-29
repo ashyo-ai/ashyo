@@ -9,6 +9,7 @@ use ring::digest;
 use serde_json::Value;
 
 use crate::chat::{Error, Result};
+use crate::files::{io_error, read_optional, write_atomic};
 
 /// How old an unreferenced blob or a temporary file must be before a sweep deletes it, so that
 /// one a generation is writing survives.
@@ -24,26 +25,12 @@ pub fn hash_context_content(content: &str) -> String {
     hex
 }
 
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
-    let path = path.to_owned();
-    move |source| Error::Io { path, source }
-}
-
-/// The text of `path`, or none when it does not exist.
-fn read_optional(path: &Path) -> Result<Option<String>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(io_error(path)(source)),
-    }
-}
-
 /// The files directly in `dir`, or none when it does not exist.
 fn list_files(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(source) => return Err(io_error(dir)(source)),
+        Err(source) => return Err(io_error(dir)(source).into()),
     };
     let mut files = Vec::new();
     for entry in entries {
@@ -78,7 +65,9 @@ fn written_by(path: &Path, deadline: SystemTime) -> Result<bool> {
 
 fn delete_file(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
-        Err(source) if source.kind() != io::ErrorKind::NotFound => Err(io_error(path)(source)),
+        Err(source) if source.kind() != io::ErrorKind::NotFound => {
+            Err(io_error(path)(source).into())
+        }
         _ => Ok(()),
     }
 }
@@ -103,7 +92,7 @@ fn ends_torn(path: &Path) -> io::Result<bool> {
 fn write_atomically(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().expect("a store file has a directory");
     fs::create_dir_all(dir).map_err(io_error(dir))?;
-    crate::chat::write_file(path, text)
+    Ok(write_atomic(path, text)?)
 }
 
 /// The complete lines of `text` that parse as JSON objects, each with its entry. A last line
@@ -169,7 +158,7 @@ impl Store {
 
     /// The blob with `hash`, if it exists.
     pub fn read_blob(&self, hash: &str) -> Result<Option<String>> {
-        read_optional(&self.blob_file(hash))
+        Ok(read_optional(&self.blob_file(hash))?)
     }
 
     /// The hash of every blob, skipping temporary files.
@@ -255,7 +244,8 @@ impl Store {
             .append(true)
             .open(&file)
             .and_then(|mut log| log.write_all(text.as_bytes()))
-            .map_err(io_error(&file))
+            .map_err(io_error(&file))?;
+        Ok(())
     }
 
     /// Every entry of the item log, in order, skipping lines that are torn or fail to parse.

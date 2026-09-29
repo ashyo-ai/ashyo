@@ -1,8 +1,6 @@
 //! Reading: parse each file and validate it against its shape.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::io;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -13,6 +11,7 @@ use super::{
     Participants, Prompt, Result, Role, SamplerSelection, Samplers, Selection, State,
     TemplateSelection, Timestamp, Turn,
 };
+use crate::files::read_optional;
 
 const META_KEYS: &[&str] = &[
     "kind",
@@ -442,26 +441,15 @@ fn check_tree(turns: &[Turn]) -> Result<()> {
     Ok(())
 }
 
-fn read_file(path: &Path) -> Result<Option<String>> {
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(source) => Err(Error::Io {
-            path: path.to_owned(),
-            source,
-        }),
-    }
-}
-
 impl Bundle {
     /// Read the bundle in `dir`.
     pub fn read(dir: &Path) -> Result<Bundle> {
-        let meta = read_file(&dir.join("meta.json"))?.ok_or_else(|| Error::NotAChat {
+        let meta = read_optional(&dir.join("meta.json"))?.ok_or_else(|| Error::NotAChat {
             dir: dir.to_owned(),
         })?;
         let required = |name: &str| {
             let path = dir.join(name);
-            read_file(&path)?.ok_or(Error::MissingFile { path })
+            read_optional(&path)?.ok_or(Error::MissingFile { path })
         };
         let state = required("state.json")?;
         let messages = required("messages.jsonl")?;

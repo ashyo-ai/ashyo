@@ -1,7 +1,5 @@
 //! Loading: parse, fill defaults, seed missing built-ins, validate.
 
-use std::fs;
-use std::io;
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -12,6 +10,7 @@ use super::node::{
 use super::schema::*;
 use super::value::version_valid;
 use super::{Config, Error, Result, VERSION, builtin, defaults};
+use crate::files::read_optional;
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
@@ -125,13 +124,9 @@ impl Config {
     /// Load the config file at `path`. A missing file yields the defaults and writes nothing;
     /// the file is never rewritten.
     pub fn load(path: &Path) -> Result<Config> {
-        match fs::read_to_string(path) {
-            Ok(text) => Config::parse(&text),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(Config::default()),
-            Err(source) => Err(Error::Io {
-                path: path.to_owned(),
-                source,
-            }),
+        match read_optional(path)? {
+            Some(text) => Config::parse(&text),
+            None => Ok(Config::default()),
         }
     }
 

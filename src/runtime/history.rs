@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use super::{Error, Result};
+use super::Result;
+use crate::files::{io_error, read_optional};
 
 /// The file's name in the data directory.
 pub const FILE: &str = "history.jsonl";
@@ -70,13 +71,6 @@ impl History {
         History { path }
     }
 
-    fn error(&self, source: io::Error) -> Error {
-        Error::Io {
-            path: self.path.clone(),
-            source,
-        }
-    }
-
     /// Newest first, one per distinct text at its newest send; no file reads as no entries.
     pub fn read(&self) -> Result<Vec<Entry>> {
         Ok(self.read_lines()?.0)
@@ -95,7 +89,7 @@ impl History {
             at,
         });
         if let Some(dir) = self.path.parent() {
-            fs::create_dir_all(dir).map_err(|e| self.error(e))?;
+            fs::create_dir_all(dir).map_err(io_error(&self.path))?;
         }
         let write = || -> io::Result<()> {
             let mut file = open_append(&self.path)?;
@@ -103,7 +97,7 @@ impl History {
             // One write, so concurrent appends still interleave whole lines.
             file.write_all(format!("{opener}{line}\n").as_bytes())
         };
-        write().map_err(|e| self.error(e))?;
+        write().map_err(io_error(&self.path))?;
         let (mut entries, lines) = self.read_lines()?;
         entries.truncate(limit);
         // Rewritten on lines, not entries: a text sent a thousand times is one entry and a
@@ -117,10 +111,8 @@ impl History {
     /// The entries and the count of lines holding anything; a line that does not parse, torn by
     /// a cut, is skipped rather than failing the read.
     fn read_lines(&self) -> Result<(Vec<Entry>, usize)> {
-        let data = match fs::read_to_string(&self.path) {
-            Ok(data) => data,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((Vec::new(), 0)),
-            Err(e) => return Err(self.error(e)),
+        let Some(data) = read_optional(&self.path)? else {
+            return Ok((Vec::new(), 0));
         };
         let mut written = Vec::new();
         let mut lines = 0;
@@ -162,7 +154,7 @@ impl History {
         };
         write().map_err(|e| {
             let _ = fs::remove_file(&temp);
-            self.error(e)
+            io_error(&self.path)(e).into()
         })
     }
 }

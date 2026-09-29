@@ -8,7 +8,8 @@ use serde_json::{Map, Value};
 
 use super::node::{Item, allow_all, save_node};
 use super::schema::*;
-use super::{Config, Error, Result, builtin, defaults};
+use super::{Config, Result, builtin, defaults};
+use crate::files::{io_error, write_atomic};
 
 /// Each item against the built-in sharing its name, or else the schema defaults. A built-in with
 /// nothing but its name to write is omitted.
@@ -121,19 +122,10 @@ impl Config {
     /// Write the sparse form to `path`, creating its directory, through a temporary file beside
     /// it with the extension `tmp`, renamed into place.
     pub fn save(&self, path: &Path) -> Result<()> {
-        let error = |source| Error::Io {
-            path: path.to_owned(),
-            source,
-        };
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            fs::create_dir_all(dir).map_err(error)?;
+            fs::create_dir_all(dir).map_err(io_error(path))?;
         }
-        let temp = path.with_extension("tmp");
-        let result = fs::write(&temp, self.to_json_string()).and_then(|()| fs::rename(&temp, path));
-        if result.is_err() {
-            let _ = fs::remove_file(&temp);
-        }
-        result.map_err(error)?;
+        write_atomic(path, &self.to_json_string())?;
         info!("Saved the config to {}", path.display());
         Ok(())
     }

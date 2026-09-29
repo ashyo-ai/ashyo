@@ -12,8 +12,9 @@ use log::{info, warn};
 use serde::Serialize;
 
 use crate::chat::{self, Chat, Meta, Timestamp};
+use crate::files::io_error;
 
-use super::{Error, Result};
+use super::Result;
 
 /// What the catalog knows of a chat, read from its `meta.json` alone. A chat list shows it as
 /// the metadata's fields beside its own.
@@ -32,11 +33,6 @@ pub struct CatalogEntry {
 
 /// The catalog, keyed by chat id.
 pub type Catalog = HashMap<String, CatalogEntry>;
-
-fn io_error(path: &Path) -> impl FnOnce(io::Error) -> Error {
-    let path = path.to_owned();
-    move |source| Error::Io { path, source }
-}
 
 /// The byte total of every file under `dir`, recursively.
 fn directory_size(dir: &Path) -> Result<u64> {
@@ -62,7 +58,7 @@ pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) ->
     let bytes = match fs::read(&meta_path) {
         Ok(bytes) => bytes,
         Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => return Err(io_error(&meta_path)(source)),
+        Err(source) => return Err(io_error(&meta_path)(source).into()),
     };
     let meta = String::from_utf8(bytes)
         .ok()

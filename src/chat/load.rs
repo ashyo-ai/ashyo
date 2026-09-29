@@ -6,10 +6,10 @@ use std::fs;
 use std::path::Path;
 
 use super::settings::KINDS;
-use super::write::write_file;
-use super::{Bundle, Chat, Error, Meta, Result, Role, State, Turn, parse_state, state_to_string};
+use super::{Bundle, Chat, Meta, Result, Role, State, Turn, parse_state, state_to_string};
 use crate::config::{Config, Kind, builtin};
 use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
+use crate::files::{io_error, write_atomic};
 
 impl State {
     /// Point every selection naming a config item that no longer exists elsewhere: a connection
@@ -134,11 +134,8 @@ impl Chat {
     pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
         let changed = self.state.normalize(config);
         if changed {
-            fs::create_dir_all(dir).map_err(|source| Error::Io {
-                path: dir.to_owned(),
-                source,
-            })?;
-            write_file(&dir.join("state.json"), &state_to_string(&self.state))?;
+            fs::create_dir_all(dir).map_err(io_error(dir))?;
+            write_atomic(&dir.join("state.json"), &state_to_string(&self.state))?;
         }
         Ok(changed)
     }
@@ -147,13 +144,10 @@ impl Chat {
 /// Rewrite the `state.json` of the chat in `dir` if `change` reports changing its state.
 pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<()> {
     let path = dir.join("state.json");
-    let text = fs::read_to_string(&path).map_err(|source| Error::Io {
-        path: path.clone(),
-        source,
-    })?;
+    let text = fs::read_to_string(&path).map_err(io_error(&path))?;
     let mut state = parse_state(&text)?;
     if change(&mut state) {
-        write_file(&path, &state_to_string(&state))?;
+        write_atomic(&path, &state_to_string(&state))?;
     }
     Ok(())
 }
