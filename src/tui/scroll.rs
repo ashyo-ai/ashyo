@@ -84,6 +84,19 @@ pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
     }
 }
 
+/// Draw `lines` in `window` from `offset`, clamped so the window stays on them, the bar in its
+/// last column; returns the offset drawn at.
+pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
+    let visible = usize::from(window.height);
+    let offset = offset.min(lines.len().saturating_sub(visible));
+    let text = window.width.saturating_sub(2);
+    for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
+        buffer.set_line(window.x, window.y + i as u16, line, text);
+    }
+    scrollbar(buffer, window, offset, lines.len());
+    offset
+}
+
 /// `offset` moved by `rows`, kept inside the content.
 pub fn moved(offset: usize, rows: isize, visible: usize, total: usize) -> usize {
     offset

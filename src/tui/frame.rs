@@ -12,7 +12,7 @@ use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{truncate, width, wrap_words};
-use super::scroll::{MARKER, draw_list, follow_row, scrollbar};
+use super::scroll::{MARKER, draw_lines, draw_list, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
 use super::{keyshelp, status};
@@ -451,25 +451,10 @@ impl App {
         let top = self.layout.prompt_top();
         let buffer = frame.buffer_mut();
         self.rule(buffer, top);
-        let lines = self.prompt_lines();
-        let visible = usize::from(self.layout.prompt_content);
-        self.prompt_offset = self.prompt_offset.min(lines.len().saturating_sub(visible));
-        for (i, line) in lines
-            .iter()
-            .skip(self.prompt_offset)
-            .take(visible)
-            .enumerate()
-        {
-            put(
-                buffer,
-                0,
-                top + 1 + i as u16,
-                &Line::raw(line.as_str()),
-                w - 2,
-            );
-        }
+        let prompt = self.prompt_lines();
+        let lines: Vec<Line> = prompt.iter().map(|line| Line::raw(line.as_str())).collect();
         let window = Rect::new(0, top + 1, w, self.layout.prompt_content);
-        scrollbar(buffer, window, self.prompt_offset, lines.len());
+        self.prompt_offset = draw_lines(buffer, window, &lines, self.prompt_offset);
         let footer = top + 1 + self.layout.prompt_content;
         let chosen = match &self.docked {
             Some(Docked::Actions { cursor, .. }) if self.quit_prompt.is_none() => Some(*cursor),
@@ -631,22 +616,10 @@ impl App {
         let heading = match surface {
             Surface::Keys(offset) => {
                 let width = usize::from(window.width.saturating_sub(2));
-                let lines = keyshelp::lines(width, enhanced, inspector);
-                let visible = usize::from(window.height);
-                *offset = (*offset).min(lines.len().saturating_sub(visible));
-                let buffer = frame.buffer_mut();
-                for (i, line) in lines.iter().skip(*offset).take(visible).enumerate() {
-                    let line = Line::raw(line.as_str());
-                    put(
-                        buffer,
-                        window.x,
-                        window.y + i as u16,
-                        &line,
-                        window.width - 2,
-                    );
-                }
-                scrollbar(buffer, window, *offset, lines.len());
-                if lines.len() > visible {
+                let keys = keyshelp::lines(width, enhanced, inspector);
+                let lines: Vec<Line> = keys.iter().map(|line| Line::raw(line.as_str())).collect();
+                *offset = draw_lines(frame.buffer_mut(), window, &lines, *offset);
+                if lines.len() > usize::from(window.height) {
                     "keys — ↑↓ scroll, esc: close"
                 } else {
                     "keys — esc: close"

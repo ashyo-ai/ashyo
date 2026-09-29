@@ -8,7 +8,7 @@ use ratatui::text::{Line, Span};
 use super::app::{Action, Command};
 use super::format::{self, fitting, truncate, wrap_words};
 use super::scroll::{
-    MARKER_WIDTH, drag_row, draw_empty, draw_list, follow_row, moved, nearest_row, scrollbar,
+    MARKER_WIDTH, drag_row, draw_empty, draw_lines, draw_list, follow_row, moved, nearest_row,
 };
 use super::theme::{P, band, bold, fg};
 
@@ -324,12 +324,7 @@ impl Picker {
         let columns = usize::from(window.width.saturating_sub(2));
         if let Mode::Details(offset) = self.mode {
             let lines = self.details(columns);
-            let offset = offset.min(lines.len().saturating_sub(visible));
-            self.mode = Mode::Details(offset);
-            for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
-                buffer.set_line(window.x, window.y + i as u16, line, columns as u16);
-            }
-            scrollbar(buffer, window, offset, lines.len());
+            self.mode = Mode::Details(draw_lines(buffer, window, &lines, offset));
             return;
         }
         let rows = listed(&self.open, &self.disk, &self.text);

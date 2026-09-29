@@ -10,7 +10,7 @@ use serde_json::Value;
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
 use super::format::{self, fitting, wrap};
-use super::scroll::{follow_row, scrollbar};
+use super::scroll::{draw_lines, follow_row};
 use super::status::bar;
 use super::theme::{P, band, bold, fg};
 
@@ -35,19 +35,6 @@ fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter())
         .map(|line| Line::styled(line, style))
         .collect()
-}
-
-/// Draw `lines` in `window` from `offset`, clamped so the window stays on them, the bar in its
-/// last column; returns the offset drawn at.
-fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
-    let visible = usize::from(window.height);
-    let offset = offset.min(lines.len().saturating_sub(visible));
-    let text = window.width.saturating_sub(2);
-    for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
-        buffer.set_line(window.x, window.y + i as u16, line, text);
-    }
-    scrollbar(buffer, window, offset, lines.len());
-    offset
 }
 
 /// The columns a box's window gives its text: the window less the blank and the bar.
