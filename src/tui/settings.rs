@@ -282,16 +282,11 @@ impl Settings {
         (appearance_fields().iter())
             .map(|spec| {
                 let value = self.ui.get(spec.key).cloned().unwrap_or(Value::Null);
-                let options: Vec<(Value, String)> = (spec.options.iter())
-                    .map(|option| (json!(option.value), option.label.to_owned()))
-                    .collect();
+                let options = field::choices(spec.options);
                 let shown = (options.iter())
                     .find(|(option, _)| *option == value)
                     .map_or_else(|| show(&value), |(_, label)| label.clone());
-                let edit = Field {
-                    options,
-                    ..Field::new(Target::Ui(spec.key), spec.control, value)
-                };
+                let edit = Field::new(Target::Ui(spec.key), spec.control, value).options(options);
                 Row::field(spec.label, shown, edit).note(spec.description)
             })
             .collect()
@@ -410,20 +405,9 @@ impl Settings {
         let value = selected.clone().map_or(Value::Null, Value::String);
         let shown = selected.unwrap_or_else(|| none.unwrap_or("None").to_owned());
         let empty = options.iter().all(|(value, _)| value.is_null());
-        let row = Row::field(
-            "Preset",
-            shown,
-            Field {
-                options,
-                ..Field::new(Target::Select(kind), Control::Enum, value)
-            },
-        )
-        .kind(kind);
-        if empty {
-            row.note("No saved presets.")
-        } else {
-            row
-        }
+        let edit = Field::new(Target::Select(kind), Control::Enum, value).options(options);
+        let row = Row::field("Preset", shown, edit).kind(kind);
+        row.note_if(empty.then(|| "No saved presets.".to_owned()))
     }
 
     fn connection_rows(&self) -> Vec<Row> {
@@ -441,24 +425,19 @@ impl Settings {
         let preset = (s.connection_presets.iter())
             .find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
         let mut providers = vec![(Value::Null, "No provider selected".to_owned())];
-        providers.extend(
-            (s.connection_providers.iter())
-                .map(|option| (json!(option.value), option.name.to_owned())),
-        );
+        providers.extend(field::choices(&s.connection_providers));
         let provider_label = s
             .connection_provider
             .map_or("No provider selected", |p| p.label());
         let mut provider = Row::field(
             "Provider",
             provider_label,
-            Field {
-                options: providers,
-                ..Field::new(
-                    Target::Provider,
-                    Control::Enum,
-                    json!(s.connection_provider),
-                )
-            },
+            Field::new(
+                Target::Provider,
+                Control::Enum,
+                json!(s.connection_provider),
+            )
+            .options(providers),
         )
         .kind(Kind::Connection)
         .overridden(provider_overridden);
@@ -467,19 +446,11 @@ impl Settings {
         }
         rows.push(provider);
         if let Some(protocol) = s.connection_protocol {
-            let protocols = (s.connection_protocols.iter())
-                .map(|option| (json!(option.value), option.name.to_owned()))
-                .collect();
-            let mut row = Row::field(
-                "Protocol",
-                protocol.label(),
-                Field {
-                    options: protocols,
-                    ..Field::new(Target::Protocol, Control::Enum, json!(protocol))
-                },
-            )
-            .kind(Kind::Connection)
-            .overridden(protocol_overridden);
+            let edit = Field::new(Target::Protocol, Control::Enum, json!(protocol))
+                .options(field::choices(&s.connection_protocols));
+            let mut row = Row::field("Protocol", protocol.label(), edit)
+                .kind(Kind::Connection)
+                .overridden(protocol_overridden);
             if let Some(preset) = preset.filter(|_| protocol_overridden) {
                 row = row.note(format!("Inherits: {}", preset.protocol_label));
             }
@@ -508,36 +479,28 @@ impl Settings {
                     };
                     format!("Inherits: {inherited}")
                 });
-                let options: Vec<(Value, String)> = (field.options.iter())
-                    .map(|option| (json!(option.value), option.name.to_owned()))
-                    .collect();
+                let options = field::choices(&field.options);
                 let hint = (field.control == Control::MultiSelect).then(|| {
                     let labels: Vec<&str> =
                         options.iter().map(|(_, label)| label.as_str()).collect();
                     format!("one per line, of: {}", labels.join(", "))
                 });
-                let edit = Field {
-                    integer: field.integer,
-                    options,
-                    ..Field::new(
-                        Target::Connection(field.key),
-                        field.control,
-                        if secret {
-                            Value::Null
-                        } else {
-                            value.value.clone()
-                        },
-                    )
+                let edited = if secret {
+                    Value::Null
+                } else {
+                    value.value.clone()
                 };
-                let mut row = Row::field(field.label, shown, edit)
+                let edit = Field::new(Target::Connection(field.key), field.control, edited)
+                    .integer(field.integer)
+                    .options(options);
+                let row = Row::field(field.label, shown, edit)
                     .kind(Kind::Connection)
                     .overridden(value.overridden);
-                if let Some(note) =
-                    notes([inherited, limits(field.min, field.max, field.step), hint])
-                {
-                    row = row.note(note);
-                }
-                rows.push(row);
+                rows.push(row.note_if(notes([
+                    inherited,
+                    limits(field.min, field.max, field.step),
+                    hint,
+                ])));
             }
         }
         rows.push(Row::heading("Test"));
@@ -776,13 +739,6 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
             .collect::<Vec<_>>()
             .join(" > ")
     };
-    let mut options: Vec<(Value, String)> = Vec::new();
-    if !field.options.is_empty() {
-        if field.nullable {
-            options.push((Value::Null, "Unset".to_owned()));
-        }
-        options.extend(field::named_options(field.options.iter().copied()));
-    }
     let order = (!field.order.is_empty()).then(|| {
         let entries: Vec<String> = (field.order.iter().enumerate())
             .map(|(index, label)| format!("{index} {label}"))
@@ -792,22 +748,21 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     let default = value
         .overridden
         .then(|| format!("Default: {}", truncate(&show(&value.default_value))));
-    let edit = Field {
-        integer: field.integer,
-        options,
-        ..Field::new(
-            Target::Sampler(field.key),
-            field.control,
-            value.value.clone(),
-        )
-    };
+    let edit = Field::new(
+        Target::Sampler(field.key),
+        field.control,
+        value.value.clone(),
+    )
+    .integer(field.integer)
+    .options(field::sampler_options(field));
     let row = Row::field(field.label.clone(), shown, edit)
         .kind(kind)
         .overridden(value.overridden);
-    match notes([default, limits(field.min, field.max, field.step), order]) {
-        Some(note) => row.note(note),
-        None => row,
-    }
+    row.note_if(notes([
+        default,
+        limits(field.min, field.max, field.step),
+        order,
+    ]))
 }
 
 /// The row of the template field `spec` of the template of `kind` named `name`, whose fields are
@@ -819,9 +774,6 @@ fn template_row(
     fields: &Map<String, Value>,
 ) -> Row {
     let value = fields.get(spec.key).cloned().unwrap_or(Value::Null);
-    let options = (spec.options.iter())
-        .map(|option| (json!(option.value), option.label.to_owned()))
-        .collect();
     let shown = spec
         .options
         .iter()
@@ -834,21 +786,9 @@ fn template_row(
     } else {
         None
     };
-    let row = Row::field(
-        spec.label,
-        shown,
-        Field {
-            options,
-            ..Field::new(
-                Target::Item(kind, name.to_owned(), spec.key.to_owned()),
-                spec.control,
-                value,
-            )
-        },
-    )
-    .kind(kind);
-    match applies {
-        Some(note) => row.note(note),
-        None => row,
-    }
+    let target = Target::Item(kind, name.to_owned(), spec.key.to_owned());
+    let edit = Field::new(target, spec.control, value).options(field::choices(spec.options));
+    Row::field(spec.label, shown, edit)
+        .kind(kind)
+        .note_if(applies)
 }

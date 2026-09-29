@@ -130,14 +130,12 @@ impl Content for Library {
         let item = Row::field(
             kind.singular,
             name.clone(),
-            Field {
-                options,
-                ..Field::new(
-                    Target::Shown(kind.key),
-                    Control::Enum,
-                    Value::String(name.clone()),
-                )
-            },
+            Field::new(
+                Target::Shown(kind.key),
+                Control::Enum,
+                Value::String(name.clone()),
+            )
+            .options(options),
         )
         .kind(kind.key);
         let mut rows = vec![item];
@@ -231,17 +229,9 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                         .map(|row| json!({"section": row["section"], "prefix": row["prefix"], "enabled": row["enabled"]}))
                         .collect();
                 }
-                let options = (field.options.iter())
-                    .map(|option| (json!(option.value), option.label.to_owned()))
-                    .collect();
-                rows.push(Row::field(
-                    field.label,
-                    shown,
-                    Field {
-                        options,
-                        ..Field::new(target(field.key), field.control, value)
-                    },
-                ));
+                let edit = Field::new(target(field.key), field.control, value)
+                    .options(field::choices(field.options));
+                rows.push(Row::field(field.label, shown, edit));
             }
         }
         LibraryItem::Samplers(item) => {
@@ -252,62 +242,37 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     .iter()
                     .filter(|field| group.keys.contains(&field.key))
                 {
-                    let mut options: Vec<(Value, String)> = Vec::new();
-                    if !field.options.is_empty() {
-                        if field.nullable {
-                            options.push((Value::Null, "Unset".to_owned()));
-                        }
-                        options.extend(field::named_options(field.options.iter().copied()));
-                    }
-                    let edit = Field {
-                        integer: field.integer,
-                        options,
-                        ..Field::new(target(field.key), field.control, field.value.value.clone())
-                    };
-                    let mut row =
-                        Row::field(field.label.clone(), field.value.display.clone(), edit);
-                    if let Some(note) = limits(field.min, field.max, field.step) {
-                        row = row.note(note);
-                    }
-                    rows.push(row);
+                    let edit =
+                        Field::new(target(field.key), field.control, field.value.value.clone())
+                            .integer(field.integer)
+                            .options(field::sampler_options(field));
+                    let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
+                    rows.push(row.note_if(limits(field.min, field.max, field.step)));
                 }
             }
         }
         LibraryItem::Connection(item) => {
             rows.push(Row::heading("Route"));
             let mut providers = vec![(Value::Null, "None".to_owned())];
-            providers.extend(
-                (item.connection_providers.iter())
-                    .map(|option| (json!(option.value), option.name.to_owned())),
+            providers.extend(field::choices(&item.connection_providers));
+            let provider = Field::new(
+                target("provider"),
+                Control::Enum,
+                json!(item.connection_provider),
             );
             rows.push(Row::field(
                 "Provider",
                 item.connection_provider_label.unwrap_or("None"),
-                Field {
-                    options: providers,
-                    ..Field::new(
-                        target("provider"),
-                        Control::Enum,
-                        json!(item.connection_provider),
-                    )
-                },
+                provider.options(providers),
             ));
             if let Some(label) = item.connection_protocol_label {
-                let protocols = (item.connection_protocols.iter())
-                    .map(|option| (json!(option.value), option.name.to_owned()))
-                    .collect();
-                rows.push(Row::field(
-                    "Protocol",
-                    label,
-                    Field {
-                        options: protocols,
-                        ..Field::new(
-                            target("protocol"),
-                            Control::Enum,
-                            json!(item.connection_protocol),
-                        )
-                    },
-                ));
+                let protocol = Field::new(
+                    target("protocol"),
+                    Control::Enum,
+                    json!(item.connection_protocol),
+                );
+                let protocols = field::choices(&item.connection_protocols);
+                rows.push(Row::field("Protocol", label, protocol.options(protocols)));
             }
             let fields = &item.fields.connection_fields;
             for group in &item.fields.connection_groups {
@@ -316,14 +281,10 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     .iter()
                     .filter(|field| group.keys.contains(&field.key))
                 {
-                    let options = (field.options.iter())
-                        .map(|option| (json!(option.value), option.name.to_owned()))
-                        .collect();
-                    let edit = Field {
-                        integer: field.integer,
-                        options,
-                        ..Field::new(target(field.key), field.control, field.value.value.clone())
-                    };
+                    let edit =
+                        Field::new(target(field.key), field.control, field.value.value.clone())
+                            .integer(field.integer)
+                            .options(field::choices(&field.options));
                     let shown = match field.control {
                         Control::ModelProviderPicker
                             if field.value.value.as_array().is_none_or(Vec::is_empty) =>
@@ -332,11 +293,8 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                         }
                         _ => field.value.display.clone(),
                     };
-                    let mut row = Row::field(field.label, shown, edit);
-                    if let Some(note) = limits(field.min, field.max, field.step) {
-                        row = row.note(note);
-                    }
-                    rows.push(row);
+                    let row = Row::field(field.label, shown, edit);
+                    rows.push(row.note_if(limits(field.min, field.max, field.step)));
                 }
             }
         }

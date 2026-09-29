@@ -3,9 +3,10 @@
 //! editing a field sets.
 
 use ashyo::config::Kind;
-use ashyo::view::{Control, Number};
+use ashyo::view::{Control, LabeledOption, NamedOption, Number, SamplerField};
 use ratatui::style::Color;
-use serde_json::Value;
+use serde::Serialize;
+use serde_json::{Value, json};
 
 /// Where an edited value goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,6 +56,16 @@ impl Field {
             integer: false,
             options: Vec::new(),
         }
+    }
+
+    /// The field choosing its value from `options`, each with its label.
+    pub fn options(self, options: Vec<(Value, String)>) -> Field {
+        Field { options, ..self }
+    }
+
+    /// The field taking only whole numbers, if `integer`.
+    pub fn integer(self, integer: bool) -> Field {
+        Field { integer, ..self }
     }
 
     /// Whether the value is chosen from its options rather than typed.
@@ -176,6 +187,14 @@ impl Row {
         }
     }
 
+    /// The row noted `note`, if there is one.
+    pub fn note_if(self, note: Option<String>) -> Row {
+        match note {
+            Some(note) => self.note(note),
+            None => self,
+        }
+    }
+
     pub fn kind(self, kind: Kind) -> Row {
         Row {
             kind: Some(kind),
@@ -258,6 +277,42 @@ pub fn named_options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<(Valu
     labels
         .into_iter()
         .map(|label| (Value::from(label), label.to_owned()))
+        .collect()
+}
+
+/// An option of a view's enum field, as a field's value and its label.
+pub trait Choice {
+    fn choice(&self) -> (Value, String);
+}
+
+impl<T: Serialize> Choice for NamedOption<T> {
+    fn choice(&self) -> (Value, String) {
+        (json!(self.value), self.name.to_owned())
+    }
+}
+
+impl Choice for LabeledOption {
+    fn choice(&self) -> (Value, String) {
+        (json!(self.value), self.label.to_owned())
+    }
+}
+
+/// The `options` of a view's enum field as a field's options.
+pub fn choices<'a, C: Choice + 'a>(
+    options: impl IntoIterator<Item = &'a C>,
+) -> Vec<(Value, String)> {
+    options.into_iter().map(Choice::choice).collect()
+}
+
+/// A sampler field's options, led by `Unset` when it is nullable; none when it has none.
+pub fn sampler_options<V>(field: &SamplerField<V>) -> Vec<(Value, String)> {
+    if field.options.is_empty() {
+        return Vec::new();
+    }
+    let unset = field.nullable.then(|| (Value::Null, "Unset".to_owned()));
+    unset
+        .into_iter()
+        .chain(named_options(field.options.iter().copied()))
         .collect()
 }
 

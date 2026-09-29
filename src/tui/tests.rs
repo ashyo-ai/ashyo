@@ -686,10 +686,8 @@ fn editor_edits_by_key() {
 
 #[test]
 fn field_values_parse_as_their_control_edits_them() {
-    let number = |integer| Field {
-        integer,
-        ..Field::new(Target::Sampler("top_k"), Control::Number, json!(40))
-    };
+    let number =
+        |integer| Field::new(Target::Sampler("top_k"), Control::Number, json!(40)).integer(integer);
     assert_eq!(number(true).text(), "40");
     assert_eq!(number(true).parse(" 12 "), Ok(json!(12)));
     assert_eq!(number(true).parse(""), Ok(json!(null)));
