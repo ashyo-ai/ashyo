@@ -70,9 +70,10 @@ pub enum ProviderCategory {
 }
 
 /// How a context template post-processes the chat-completions message list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptPostProcessing {
+    #[default]
     None,
     MergeConsecutive,
     SemiStrict,

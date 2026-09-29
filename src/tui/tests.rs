@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
 use ashyo::config::{ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
-    self, Budget, Collector, Estimate, Eviction, EvictionPolicy, EvictionRun, EvictionStrategy, Item,
-    ItemizationStatus, ItemizedPrompt, Method, Origin, Overview, OverviewCategory, OverviewChild, OverviewKey, Plan,
-    Presentation, PromptBudget, RequestType, Snapshot, Tier, TreeNode, TreeNodeKind,
+    self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
+    Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
+    Tier, TreeNode, TreeNodeKind,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
@@ -2226,14 +2226,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
         character: String::new(),
     };
     let mut snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
-    snapshot.plan.rejected = vec![EvictionRun {
-        first_source_id: None,
-        last_source_id: None,
-        count: 2,
-        estimate_sum: 1500,
-        policy: EvictionPolicy::Budget,
-        strategy: EvictionStrategy::OldestFirst,
-    }];
+    snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }];
     let category = |key, total, count, children| OverviewCategory {
         key,
         total,

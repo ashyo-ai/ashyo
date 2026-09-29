@@ -1,6 +1,6 @@
 //! The prompt inspector and itemization in a box, scrolled as the key help scrolls.
 
-use ashyo::context::{self, ItemizedPrompt, Overview, RejectionKind};
+use ashyo::context::{self, ItemizedPrompt, Overview};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -368,7 +368,7 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         }
     }
     for run in &snapshot.plan.rejected {
-        let label = format!("{} ({})", RejectionKind::EvictedRange.label(), run.count);
+        let label = format!("{} ({})", run.kind.label(), run.count);
         lines.push(row(&label, format!("{} tokens", thousands(run.estimate_sum as f64))));
         lines.push(Line::styled(format!("  {}", run.strategy.label()), fg(P.muted)));
     }

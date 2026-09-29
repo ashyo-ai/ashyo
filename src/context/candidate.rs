@@ -62,11 +62,13 @@ impl Trigger {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Provenance {
     pub collector: Collector,
-    pub trigger: Trigger,
+    /// Present, if only as null; an entry without it does not read back.
+    #[serde(deserialize_with = "Option::deserialize")]
     pub tier: Option<String>,
+    pub trigger: Trigger,
     pub dependencies: Vec<String>,
 }
 

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::chat::{Chat, Error, Result};
@@ -11,7 +12,7 @@ use super::{PromptEstimate, ProviderCounts, Snapshot};
 /// Assumed shortfall of an estimate against the backend's count until a parity delta is learned.
 pub const COLD_START_ESTIMATOR_MARGIN: i64 = 500;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Budget {
     pub context_size: i64,
     /// The samplers' `max_tokens`.

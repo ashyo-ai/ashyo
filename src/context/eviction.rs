@@ -4,9 +4,10 @@ use crate::prompt::Candidate;
 
 use super::{Estimate, sum_context_estimates};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RejectionKind {
+    #[default]
     EvictedRange,
 }
 
@@ -18,18 +19,20 @@ impl RejectionKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionPolicy {
+    #[default]
     Budget,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionStrategy {
     /// Lowest priority first: the example messages.
     Priority,
     /// Oldest first: a contiguous run of chat messages.
+    #[default]
     OldestFirst,
 }
 
@@ -43,8 +46,11 @@ impl EvictionStrategy {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// A field a record lacks reads as its default.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct EvictionRun {
+    pub kind: RejectionKind,
     pub first_source_id: Option<String>,
     pub last_source_id: Option<String>,
     pub count: usize,
@@ -58,6 +64,7 @@ impl EvictionRun {
     pub fn new(items: &[&Candidate], policy: EvictionPolicy, strategy: EvictionStrategy) -> EvictionRun {
         let estimates: Vec<Estimate> = items.iter().map(|item| item.estimate).collect();
         EvictionRun {
+            kind: RejectionKind::EvictedRange,
             first_source_id: items.first().and_then(|item| item.source_id.clone()),
             last_source_id: items.last().and_then(|item| item.source_id.clone()),
             count: items.len(),
