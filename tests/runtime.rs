@@ -73,6 +73,21 @@ fn file_len(path: &Path) -> u64 {
     fs::metadata(path).unwrap().len()
 }
 
+/// Run the loop of `runtime` on a thread of its own, until it is stopped.
+fn run_loop(runtime: &Arc<Runtime>) -> thread::JoinHandle<()> {
+    let runtime = Arc::clone(runtime);
+    thread::spawn(move || runtime.run())
+}
+
+/// Wait, checking every 10 ms, until `done`, failing with `failure` once 5 s pass first.
+fn wait_until(failure: &str, done: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !done() {
+        assert!(Instant::now() < deadline, "{failure}");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn prepare_creates_the_directories_and_loads_defaults() {
     let (paths, runtime) = scratch::prepared("prepare");
@@ -180,17 +195,11 @@ fn the_snapshot_task_saves_only_modified_chats() {
         .with_chat(&never_saved, Chat::mark_modified)
         .unwrap();
     let untouched = runtime.create_chat(None);
-    let looping = thread::spawn({
-        let runtime = Arc::clone(&runtime);
-        move || runtime.run()
+    let looping = run_loop(&runtime);
+    wait_until("the snapshot task never ran", || {
+        runtime.catalog().contains_key(&never_saved)
+            && runtime.catalog()["modified"].meta.time_saved != modified.meta.time_saved
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !runtime.catalog().contains_key(&never_saved)
-        || runtime.catalog()["modified"].meta.time_saved == modified.meta.time_saved
-    {
-        assert!(Instant::now() < deadline, "the snapshot task never ran");
-        thread::sleep(Duration::from_millis(10));
-    }
     runtime.stop();
     looping.join().unwrap();
 
@@ -215,10 +224,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
 fn the_loop_exits_promptly_after_stop() {
     let paths = scratch::paths("stop");
     let runtime = Arc::new(Runtime::prepare(paths).unwrap());
-    let looping = thread::spawn({
-        let runtime = Arc::clone(&runtime);
-        move || runtime.run()
-    });
+    let looping = run_loop(&runtime);
     thread::sleep(Duration::from_millis(250));
     let stopped_at = Instant::now();
     assert!(runtime.stop());
@@ -876,15 +882,10 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let reply = record_reply(&runtime, &id, "Very well.");
     let store = Store::new(&paths.chats_dir.join(&id));
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
-    let looping = thread::spawn({
-        let runtime = Arc::clone(&runtime);
-        move || runtime.run()
+    let looping = run_loop(&runtime);
+    wait_until("the context-gc task never ran", || {
+        store.read_record(STALE_RECORD_ID).unwrap().is_none()
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while store.read_record(STALE_RECORD_ID).unwrap().is_some() {
-        assert!(Instant::now() < deadline, "the context-gc task never ran");
-        thread::sleep(Duration::from_millis(10));
-    }
     runtime.stop();
     looping.join().unwrap();
     assert_eq!(record_ids(&store), [reply]);
@@ -901,15 +902,10 @@ fn a_failed_task_is_logged_once() {
     fs::create_dir_all(store.dir()).unwrap();
     fs::write(store.records_dir(), "not a directory").unwrap();
     let mark = logs::mark();
-    let looping = thread::spawn({
-        let runtime = Arc::clone(&runtime);
-        move || runtime.run()
+    let looping = run_loop(&runtime);
+    wait_until("the failure was never logged", || {
+        !logs::reports_since(mark, &id).is_empty()
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while logs::reports_since(mark, &id).is_empty() {
-        assert!(Instant::now() < deadline, "the failure was never logged");
-        thread::sleep(Duration::from_millis(10));
-    }
     thread::sleep(Duration::from_millis(350));
     runtime.stop();
     looping.join().unwrap();
@@ -947,15 +943,10 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
 
     let registered = runtime.create_chat(None);
     runtime.with_chat(&registered, Chat::mark_modified).unwrap();
-    let looping = thread::spawn({
-        let runtime = Arc::clone(&runtime);
-        move || runtime.run()
+    let looping = run_loop(&runtime);
+    wait_until("the snapshot task never ran", || {
+        runtime.catalog().contains_key(&registered)
     });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !runtime.catalog().contains_key(&registered) {
-        assert!(Instant::now() < deadline, "the snapshot task never ran");
-        thread::sleep(Duration::from_millis(10));
-    }
     runtime.stop();
     looping.join().unwrap();
     assert!(!paths.chats_dir.join(&id).exists());
