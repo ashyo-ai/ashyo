@@ -118,13 +118,23 @@ fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
 /// Start a new chat and show it, as `/new` does.
 fn new_chat(app: &mut App) -> String {
     command(app, "/new");
-    app.chat.as_ref().unwrap().id.clone()
+    shown_chat(app).id.clone()
+}
+
+/// The chat the application shows.
+fn shown_chat(app: &App) -> &super::chat::Chat {
+    app.chat.as_ref().expect("a chat is shown")
+}
+
+/// The chat the application shows, to change behind its back.
+fn shown_chat_mut(app: &mut App) -> &mut super::chat::Chat {
+    app.chat.as_mut().expect("a chat is shown")
 }
 
 /// Mark `generate` streaming into the shown chat, as its thread would run it.
 fn set_live(app: &mut App, generate: Generate) {
     let started = app.now();
-    app.chat.as_mut().unwrap().live = Some(Live::new(generate, started));
+    shown_chat_mut(app).live = Some(Live::new(generate, started));
 }
 
 /// The chat picker, the top box.
@@ -410,7 +420,7 @@ fn chat_with_greetings(app: &mut App) -> String {
     pick(app, "Preset", 1, "Aria");
     press(app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
-    app.chat.as_ref().unwrap().id.clone()
+    shown_chat(app).id.clone()
 }
 
 /// The category highlighted in the settings box.
@@ -606,7 +616,7 @@ fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
 
 /// Assert the shown chat's turns are the runtime's.
 fn assert_synced(app: &App) {
-    let chat = app.chat.as_ref().unwrap();
+    let chat = shown_chat(app);
     assert_eq!(
         chat.view.turns,
         app.runtime.chat_view(&chat.id).unwrap().turns
@@ -615,7 +625,7 @@ fn assert_synced(app: &App) {
 
 /// The contents of the transcript's active messages, in order.
 fn transcript(app: &App) -> Vec<String> {
-    let turns = &app.chat.as_ref().unwrap().view.turns;
+    let turns = &shown_chat(app).view.turns;
     turns
         .iter()
         .map(|turn| {
@@ -1260,7 +1270,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     type_text(&mut app, "/chat te");
     press(&mut app, &[KeyCode::Enter]);
     assert!(
-        app.chat.as_ref().unwrap().view.temporary,
+        shown_chat(&app).view.temporary,
         "enter takes the value and sends"
     );
 }
@@ -1485,7 +1495,7 @@ fn esc_closes_one_thing_a_press_in_order() {
         Some("Chat is not streaming."),
         "then the generation"
     );
-    app.chat.as_mut().unwrap().live = None;
+    shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Esc]);
     assert!(
         matches!(app.boxes.last(), Some(Surface::Tree(_))),
@@ -1528,9 +1538,9 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
         )
         .unwrap();
     app.runtime.rename_chat(&id, "Picnic").unwrap();
-    app.chat.as_mut().unwrap().view.name = Some("Picnic".to_owned());
+    shown_chat_mut(&mut app).view.name = Some("Picnic".to_owned());
     app.refresh();
-    let status = &app.chat.as_ref().unwrap().status;
+    let status = &shown_chat(&app).status;
     assert_eq!(
         status.usage,
         Some(ContextUsage {
@@ -1546,7 +1556,7 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
     );
     assert_eq!(fg_at(&buffer, 7, 23), P.muted);
     assert_eq!(fg_at(&buffer, 9, 23), P.accent);
-    app.chat.as_mut().unwrap().status.usage = Some(ContextUsage {
+    shown_chat_mut(&mut app).status.usage = Some(ContextUsage {
         used: Some(3100),
         size: Some(8192),
     });
@@ -1576,7 +1586,7 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
         "Picnic",
         "then the left's pieces from the right"
     );
-    app.chat.as_mut().unwrap().status.usage = Some(ContextUsage {
+    shown_chat_mut(&mut app).status.usage = Some(ContextUsage {
         used: Some(7000),
         size: Some(8192),
     });
@@ -1665,7 +1675,7 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
     assert_eq!(fg_at(&buffer_after, x, 23), P.error);
     assert_eq!(row(&buffer, 23), "User / Assistant");
     press(&mut app, &[KeyCode::Esc]);
-    let notes = &app.chat.as_ref().unwrap().notes;
+    let notes = &shown_chat(&app).notes;
     assert_eq!(
         notes.len(),
         1,
@@ -1799,7 +1809,7 @@ fn a_streamed_reply_shows_its_deltas_until_it_finishes() {
     let (mut app, events) = start("streaming");
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
-    app.chat.as_mut().unwrap().live.as_mut().unwrap().started = app.now();
+    shown_chat_mut(&mut app).live.as_mut().unwrap().started = app.now();
     advance(1900);
     let buffer = draw(&mut app, 80, 24);
     let layout = app.layout;
@@ -1859,7 +1869,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
     app.handle_event(turn_event!(Finished, &id, reply));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
-    assert_eq!(app.chat.as_ref().unwrap().view.turns[1].index, 1);
+    assert_eq!(shown_chat(&app).view.turns[1].index, 1);
     assert_hides(&mut app, "Unseen.");
 }
 
@@ -1867,7 +1877,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
 fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
     let (mut app, _events) = start("swipe-events");
     let id = chat_with_greetings(&mut app);
-    let greetings = app.chat.as_ref().unwrap().view.turns[0].clone();
+    let greetings = shown_chat(&app).view.turns[0].clone();
     let mut preview = greetings.clone();
     preview.message_count = 3;
     preview.active_message = Some(2);
@@ -1912,10 +1922,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
         transcript(&app),
         ["Go on.", "It was late. The dawn lingered."]
     );
-    let model = app.chat.as_ref().unwrap().view.turns[1]
-        .message
-        .clone()
-        .unwrap();
+    let model = shown_chat(&app).view.turns[1].message.clone().unwrap();
     assert_eq!(model.model.unwrap().content_duration, 0.5);
     assert_shows(&mut app, "  It was late. The dawn lingered.");
     let shown = app.runtime.turn_view(&id, &continued.id).unwrap();
@@ -1924,7 +1931,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
 
 /// Mark the message at `index` in the shown chat.
 fn mark(app: &mut App, index: usize) {
-    app.chat.as_mut().unwrap().set_mark(index);
+    shown_chat_mut(app).set_mark(index);
 }
 
 /// The label of the action highlighted in the dock.
@@ -2021,29 +2028,25 @@ fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
         "",
         "a blank between cards"
     );
-    assert_eq!(app.chat.as_ref().unwrap().marked(), Some(29));
+    assert_eq!(shown_chat(&app).marked(), Some(29));
 
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    assert_eq!(app.chat.as_ref().unwrap().marked(), Some(28));
+    assert_eq!(shown_chat(&app).marked(), Some(28));
     let spans = app.transcript.rows.spans.clone();
     let last = app.transcript.rows.rows.len() - usize::from(app.layout.transcript);
     assert_eq!(app.transcript.offset, spans[28].start.min(last));
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(
-        app.chat.as_ref().unwrap().mark,
-        None,
-        "the newest is followed"
-    );
+    assert_eq!(shown_chat(&app).mark, None, "the newest is followed");
 
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     assert_eq!(app.focus, Focus::Composer, "from any focus");
-    assert_eq!(app.chat.as_ref().unwrap().marked(), Some(0));
+    assert_eq!(shown_chat(&app).marked(), Some(0));
     assert_eq!(app.transcript.offset, 0);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(app.chat.as_ref().unwrap().marked(), Some(2));
+    assert_eq!(shown_chat(&app).marked(), Some(2));
     assert_eq!(
         app.transcript.offset, spans[2].start,
         "its first row at the top"
@@ -2051,15 +2054,11 @@ fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
     assert!(row(&draw(&mut app, 80, 24), 0).contains("#3 User"));
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    assert_eq!(app.chat.as_ref().unwrap().marked(), Some(0));
+    assert_eq!(shown_chat(&app).marked(), Some(0));
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     type_text(&mut app, "ab");
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    assert_eq!(
-        app.chat.as_ref().unwrap().marked(),
-        Some(0),
-        "the composer's"
-    );
+    assert_eq!(shown_chat(&app).marked(), Some(0), "the composer's");
     assert!(app.composer.editor.selection().is_some());
 
     to_transcript(&mut app);
@@ -2074,11 +2073,7 @@ fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
         draw(&mut app, 80, 24);
         assert_eq!(app.transcript.pinned, pinned, "{code:?}");
         assert_eq!(app.transcript.offset == 0, !pinned, "{code:?}");
-        assert_eq!(
-            app.chat.as_ref().unwrap().marked(),
-            Some(0),
-            "{code:?} scrolls only"
-        );
+        assert_eq!(shown_chat(&app).marked(), Some(0), "{code:?} scrolls only");
     }
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(app.transcript.offset, 2, "down scrolls a row");
@@ -2089,7 +2084,7 @@ fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
     draw(&mut app, 80, 24);
     let top = app.transcript.offset;
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    let marked = app.chat.as_ref().unwrap().marked().unwrap();
+    let marked = shown_chat(&app).marked().unwrap();
     assert!(
         marked > 20,
         "off screen, the jump counts from the window's top: {marked}"
@@ -2097,7 +2092,7 @@ fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
     assert!(app.transcript.offset <= top);
 
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
-    assert_eq!(app.chat.as_ref().unwrap().mark, None);
+    assert_eq!(shown_chat(&app).mark, None);
     assert!(app.transcript.pinned);
 }
 
@@ -2297,7 +2292,7 @@ fn the_marked_messages_actions_dock_and_run_under_conditions() {
     assert!(app.docked.is_none());
     assert_eq!(app.focus, Focus::Transcript);
     assert_shows(&mut app, "· Disabled");
-    let toggled = &app.chat.as_ref().unwrap().view.turns[0];
+    let toggled = &shown_chat(&app).view.turns[0];
     assert!(!toggled.enabled);
     assert_eq!(toggled, &app.runtime.turn_view(&id, &toggled.id).unwrap());
     act(&mut app, "Enable");
@@ -2305,11 +2300,7 @@ fn the_marked_messages_actions_dock_and_run_under_conditions() {
 
     act(&mut app, "Move down");
     assert_eq!(transcript(&app), ["second", "first", "Answer."]);
-    assert_eq!(
-        app.chat.as_ref().unwrap().marked(),
-        Some(1),
-        "the mark goes along"
-    );
+    assert_eq!(shown_chat(&app).marked(), Some(1), "the mark goes along");
     act(&mut app, "Move up");
     assert_eq!(transcript(&app), ["first", "second", "Answer."]);
     assert_synced(&app);
@@ -2344,7 +2335,7 @@ fn the_marked_messages_actions_dock_and_run_under_conditions() {
     set_live(&mut app, Generate::Send(String::new()));
     press(&mut app, &[KeyCode::Tab]);
     assert!(app.docked.is_none(), "none while a generation streams");
-    app.chat.as_mut().unwrap().live = None;
+    shown_chat_mut(&mut app).live = None;
     command(&mut app, "/delete");
     press(&mut app, &[KeyCode::Tab]);
     assert!(app.docked.is_none(), "none while selecting");
@@ -2421,7 +2412,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card_saved_and_put_back() {
         "not saved while it is typed"
     );
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.chat.as_ref().unwrap().edit.is_none());
+    assert!(shown_chat(&app).edit.is_none());
     assert_hides(&mut app, "editing (enter");
     assert_eq!(transcript(&app), ["first edited\nline", "Answer."]);
     assert_synced(&app);
@@ -2432,7 +2423,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card_saved_and_put_back() {
     type_text(&mut app, "gone");
     assert_shows(&mut app, "  gone");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.chat.as_ref().unwrap().edit.is_none());
+    assert!(shown_chat(&app).edit.is_none());
     assert_hides(&mut app, "gone");
     assert_shows(&mut app, "  first edited");
     assert_eq!(
@@ -2461,7 +2452,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card_saved_and_put_back() {
     assert_eq!(failure(&mut app), None);
     ctrl(&mut app, 'o');
     assert_shows(&mut app, "    Thought it through.");
-    let turn = &app.chat.as_ref().unwrap().view.turns[1];
+    let turn = &shown_chat(&app).view.turns[1];
     assert_eq!(turn, &app.runtime.turn_view(&id, &turn.id).unwrap());
 }
 
@@ -2494,7 +2485,7 @@ fn left_and_right_swipe_the_tail_turn_from_an_empty_composer_and_the_transcript(
     assert_shows(&mut app, "‹ 1/2 ›");
     set_live(&mut app, Generate::Send(String::new()));
     press(&mut app, &[KeyCode::Right]);
-    app.chat.as_mut().unwrap().live = None;
+    shown_chat_mut(&mut app).live = None;
     assert_shows(&mut app, "‹ 1/2 ›");
 }
 
@@ -2539,23 +2530,20 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     assert_shows(&mut app, "✔ #3 User");
     assert_shows(&mut app, "  #1 User");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.chat.as_ref().unwrap().selecting.is_none());
+    assert!(shown_chat(&app).selecting.is_none());
     assert_eq!(transcript(&app), ["message 0"]);
     assert_synced(&app);
     command(&mut app, "/delete");
     press(&mut app, &[KeyCode::Char(' ')]);
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(
-        app.chat.as_ref().unwrap().selecting.is_none(),
-        "esc leaves it"
-    );
+    assert!(shown_chat(&app).selecting.is_none(), "esc leaves it");
     assert_hides(&mut app, "selected.");
     assert_eq!(transcript(&app), ["message 0"]);
     set_live(&mut app, Generate::Send(String::new()));
     command(&mut app, "/delete");
     assert!(
-        app.chat.as_ref().unwrap().selecting.is_none(),
+        shown_chat(&app).selecting.is_none(),
         "not while a generation streams"
     );
 }
@@ -2572,7 +2560,7 @@ fn the_inspector_shows_a_send_a_generating_swipe_and_a_continue_before_it_sends_
     ctrl(&mut app, 'a');
     type_text(&mut app, "/inspector");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.chat.as_ref().unwrap().inspector);
+    assert!(shown_chat(&app).inspector);
     type_text(&mut app, "/insp");
     assert_eq!(
         app.dock.as_ref().unwrap().rows[0].description,
@@ -2749,7 +2737,7 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
         assert!(app.boxes.is_empty(), "{c} opens no box");
         assert!(app.docked.is_none(), "{c} asks nothing");
     }
-    let chat = app.chat.as_ref().unwrap();
+    let chat = shown_chat(&app);
     assert_eq!(chat.id, id, "q closes nothing");
     assert_eq!(transcript(&app), before);
     assert!(chat.edit.is_none() && chat.selecting.is_none());
@@ -2767,7 +2755,7 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
 
 /// Put the shown chat on OpenRouter speaking Chat Completions.
 fn on_chat_completions(app: &mut App) {
-    let id = app.chat.as_ref().unwrap().id.clone();
+    let id = shown_chat(app).id.clone();
     let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Openrouter)));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
@@ -2775,7 +2763,7 @@ fn on_chat_completions(app: &mut App) {
 
 /// The shown chat's setting `key` of `kind`, as the chat reads it.
 fn chat_setting(app: &App, kind: Kind, key: &str) -> Value {
-    let id = app.chat.as_ref().unwrap().id.clone();
+    let id = shown_chat(app).id.clone();
     let config = app.runtime.config();
     app.runtime
         .with_chat(&id, |chat| chat.setting(&config, kind, key).unwrap().value)
@@ -3801,7 +3789,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert_shows(&mut app, "no model matches");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
     assert_eq!(
-        app.chat.as_ref().unwrap().status.model.as_deref(),
+        shown_chat(&app).status.model.as_deref(),
         Some("openrouter/auto")
     );
     assert_eq!(value_of(&mut app, "Model", 0).0, "openrouter/auto");
@@ -4004,7 +3992,7 @@ fn with_no_chat_open_the_settings_read_and_write_the_chat_defaults() {
         "a new chat starts from them"
     );
     assert_eq!(
-        app.chat.as_ref().unwrap().view.turns.len(),
+        shown_chat(&app).view.turns.len(),
         1,
         "with the character's greeting"
     );
@@ -4757,12 +4745,12 @@ fn the_picker_lists_the_open_chats_a_rule_and_the_chats_on_disk_and_narrows_by_t
     assert_eq!(fg_at(&buffer, window.x, window.y), P.accent);
     assert_eq!(buffer[(window.x + 4, window.y)].bg, P.selected_bg);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(app.chat.as_ref().unwrap().name(), "Garden tea");
+    assert_eq!(shown_chat(&app).name(), "Garden tea");
     assert!(app.boxes.is_empty(), "opening takes the picker down");
     let temporary = {
         command(&mut app, "/new");
         command(&mut app, "/chat temp");
-        app.chat.as_ref().unwrap().id.clone()
+        shown_chat(&app).id.clone()
     };
     command(&mut app, "/chat");
     assert_eq!(
@@ -4835,7 +4823,7 @@ fn the_picker_opens_creates_by_name_and_does_nothing_with_nothing_and_chat_temp_
     type_text(&mut app, "Book  club");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty());
-    let book = app.chat.as_ref().unwrap().id.clone();
+    let book = shown_chat(&app).id.clone();
     assert_eq!(
         app.runtime.chat_view(&book).unwrap().name.as_deref(),
         Some("Book club")
@@ -4846,19 +4834,15 @@ fn the_picker_opens_creates_by_name_and_does_nothing_with_nothing_and_chat_temp_
     assert_eq!(picker_rows(&mut app), ["Book club", "─", "Picnic"]);
     type_text(&mut app, "pic");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(
-        app.chat.as_ref().unwrap().id,
-        id,
-        "enter opens the highlighted chat"
-    );
+    assert_eq!(shown_chat(&app).id, id, "enter opens the highlighted chat");
     assert_eq!(app.focus, Focus::Composer);
     assert_eq!(app.parked[0].0.id, book, "the other stays open");
     command(&mut app, "/chat");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(app.chat.as_ref().unwrap().id, id, "the shown chat is shown");
+    assert_eq!(shown_chat(&app).id, id, "the shown chat is shown");
     assert!(app.boxes.is_empty());
     command(&mut app, "/chat temp");
-    let chat = app.chat.as_ref().unwrap();
+    let chat = shown_chat(&app);
     assert!(chat.view.temporary);
     assert!(app.runtime.chat_view(&chat.id).unwrap().temporary);
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "User / Assistant (temp)");
@@ -4955,7 +4939,7 @@ fn details_and_delete_run_from_the_title_row() {
 
     press(&mut app, &[KeyCode::Esc]);
     let id = saved_chat(&app, "Doomed");
-    let shown = app.chat.as_ref().unwrap().id.clone();
+    let shown = shown_chat(&app).id.clone();
     app.perform(Action::OpenChat(id.clone()));
     ctrl(&mut app, 's');
     press(
@@ -4968,7 +4952,7 @@ fn details_and_delete_run_from_the_title_row() {
         ],
     );
     assert_eq!(
-        app.chat.as_ref().unwrap().id,
+        shown_chat(&app).id,
         shown,
         "the shown chat deleted, the one shown before it is shown"
     );
@@ -4996,15 +4980,12 @@ fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
     }
     let first = new_chat(&mut app);
     assert!(app.boxes.is_empty());
-    assert_eq!(app.chat.as_ref().unwrap().view.name, None, "unnamed");
+    assert_eq!(shown_chat(&app).view.name, None, "unnamed");
     command(&mut app, "/new now");
     assert_eq!(notice(&mut app).as_deref(), Some("usage: /new"));
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(failure(&mut app), None);
-    assert_eq!(
-        app.chat.as_ref().unwrap().view.name.as_deref(),
-        Some("Tea time")
-    );
+    assert_eq!(shown_chat(&app).view.name.as_deref(), Some("Tea time"));
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
     assert_eq!(
         app.runtime.catalog()[&first].display_name,
@@ -5030,12 +5011,12 @@ fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
         failure(&mut app).as_deref(),
         Some("Cannot close chat while streaming is in progress.")
     );
-    assert_eq!(app.chat.as_ref().unwrap().id, second);
+    assert_eq!(shown_chat(&app).id, second);
     app.runtime
         .with_chat(&second, |chat| chat.streaming = false)
         .unwrap();
     command(&mut app, "/close");
-    assert_eq!(app.chat.as_ref().unwrap().id, first, "the one shown before");
+    assert_eq!(shown_chat(&app).id, first, "the one shown before");
     assert!(matches!(
         app.runtime.chat_view(&second),
         Err(Error::ChatNotLoaded)
@@ -5058,8 +5039,8 @@ fn new_close_and_rename_do_as_asked_and_refuse_as_and_go_do() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(composer(&app), "", "emptied as after any command");
     assert_eq!(take_report(&mut app), None, "typed anyway it runs nothing");
-    let temporary = app.chat.as_ref().unwrap().id.clone();
-    assert_eq!(app.chat.as_ref().unwrap().view.name, None);
+    let temporary = shown_chat(&app).id.clone();
+    assert_eq!(shown_chat(&app).view.name, None);
     assert_eq!(app.runtime.chat_view(&temporary).unwrap().name, None);
 }
 
@@ -5105,8 +5086,8 @@ fn switching_between_open_chats_keeps_each_with_its_state_and_its_generation() {
         ["User / Assistant", "User / Assistant"]
     );
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_eq!(app.chat.as_ref().unwrap().id, first);
-    assert!(app.chat.as_ref().unwrap().inspector, "its state kept");
+    assert_eq!(shown_chat(&app).id, first);
+    assert!(shown_chat(&app).inspector, "its state kept");
     assert_eq!(app.transcript.offset, offset, "its window kept");
     assert!(!app.transcript.pinned);
     assert_shows(&mut app, "  Once upon");
@@ -5127,7 +5108,7 @@ fn switching_between_open_chats_keeps_each_with_its_state_and_its_generation() {
 fn a_temporary_chat_is_deleted_on_close_and_on_switch() {
     let (mut app, _events) = start("temporary");
     command(&mut app, "/chat temp");
-    let temporary = app.chat.as_ref().unwrap().id.clone();
+    let temporary = shown_chat(&app).id.clone();
     command(&mut app, "/close");
     assert!(matches!(
         app.runtime.chat_view(&temporary),
@@ -5137,7 +5118,7 @@ fn a_temporary_chat_is_deleted_on_close_and_on_switch() {
     press(&mut app, &[KeyCode::Esc]);
 
     command(&mut app, "/chat temp");
-    let temporary = app.chat.as_ref().unwrap().id.clone();
+    let temporary = shown_chat(&app).id.clone();
     let id = new_chat(&mut app);
     assert!(
         matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded)),
@@ -5145,11 +5126,11 @@ fn a_temporary_chat_is_deleted_on_close_and_on_switch() {
     );
     assert!(app.parked.is_empty());
     command(&mut app, "/chat temp");
-    let temporary = app.chat.as_ref().unwrap().id.clone();
+    let temporary = shown_chat(&app).id.clone();
     ctrl(&mut app, 's');
     assert_eq!(picker_rows(&mut app), ["User / Assistant"]);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(app.chat.as_ref().unwrap().id, id);
+    assert_eq!(shown_chat(&app).id, id);
     assert!(matches!(
         app.runtime.chat_view(&temporary),
         Err(Error::ChatNotLoaded)
@@ -5182,7 +5163,7 @@ fn the_picker_is_up_at_start_and_after_the_last_close() {
     let first = new_chat(&mut app);
     new_chat(&mut app);
     command(&mut app, "/close");
-    assert_eq!(app.chat.as_ref().unwrap().id, first);
+    assert_eq!(shown_chat(&app).id, first);
     assert!(app.boxes.is_empty(), "another open chat is shown instead");
     command(&mut app, "/close");
     assert!(app.chat.is_none());
@@ -5627,7 +5608,7 @@ fn koboldcpp_backend(path: &str) -> (u16, String) {
 
 /// Put the shown chat on the Local koboldcpp preset, reached on the loopback `port`.
 fn on_koboldcpp(app: &mut App, port: u16) {
-    let id = app.chat.as_ref().unwrap().id.clone();
+    let id = shown_chat(app).id.clone();
     let connection = json!({"address": "127.0.0.1", "port": port});
     let patch = settings_patch!(
         connection_preset: Some(Some("Local".to_owned())),
@@ -5676,7 +5657,7 @@ const MODELS: &str = r#"{"data":[
 
 /// Put the shown chat on OpenRouter with `model`.
 fn on_openrouter(app: &mut App, model: &str) {
-    let id = app.chat.as_ref().unwrap().id.clone();
+    let id = shown_chat(app).id.clone();
     let connection = json!({"model": model}).as_object().unwrap().clone();
     let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Openrouter)),
@@ -5731,7 +5712,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.dock.is_none());
     assert_eq!(composer(&app), "", "enter empties the composer");
-    let chat = app.chat.as_ref().unwrap();
+    let chat = shown_chat(&app);
     assert_eq!(chat.status.model.as_deref(), Some("test/model-3"));
     ctrl(&mut app, 'u');
     assert_eq!(composer(&app), "model-", "the emptying a step");
@@ -5744,7 +5725,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.dock.is_none(), "esc closes it");
     assert_eq!(
-        app.chat.as_ref().unwrap().status.model.as_deref(),
+        shown_chat(&app).status.model.as_deref(),
         Some("test/model-3")
     );
     type_text(&mut app, "draft");
@@ -5758,7 +5739,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     settle(&mut app);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
-        app.chat.as_ref().unwrap().status.model.as_deref(),
+        shown_chat(&app).status.model.as_deref(),
         Some("test/model-1")
     );
     assert_eq!(
@@ -5804,7 +5785,7 @@ fn a_model_named_after_model_is_set_outright() {
     command(&mut app, "/model some/unlisted-model");
     assert!(app.dock.is_none());
     assert_eq!(composer(&app), "");
-    let chat = app.chat.as_ref().unwrap();
+    let chat = shown_chat(&app);
     assert_eq!(chat.status.model.as_deref(), Some("some/unlisted-model"));
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
@@ -5814,7 +5795,7 @@ fn a_model_named_after_model_is_set_outright() {
     command(&mut app, "/model two words");
     assert_eq!(notice(&mut app).as_deref(), Some("usage: /model <id>"));
     assert_eq!(
-        app.chat.as_ref().unwrap().status.model.as_deref(),
+        shown_chat(&app).status.model.as_deref(),
         Some("some/unlisted-model")
     );
 }
@@ -5841,7 +5822,7 @@ fn tree_box(app: &mut App) -> (String, Vec<String>) {
 
 /// The shown chat's leaf as the runtime holds it.
 fn leaf(app: &App) -> Option<String> {
-    let id = &app.chat.as_ref().unwrap().id;
+    let id = &shown_chat(app).id;
     app.runtime.tree_view(id).unwrap().leaf
 }
 
@@ -5910,7 +5891,7 @@ fn the_tree_draws_its_rows_folds_and_depth_over_a_forked_chat() {
 
     let (_, rows) = {
         press(&mut app, &[KeyCode::Esc]);
-        let chat = app.chat.as_ref().unwrap().id.clone();
+        let chat = shown_chat(&app).id.clone();
         let long = app.runtime.create_chat(None);
         for n in 0..3 {
             add_user_turn(&app, &long, &format!("question {n}"));
@@ -6145,7 +6126,7 @@ fn a_switch_from_the_tree_shows_the_path_it_leaves() {
         ],
         "the transcript re-read from the path"
     );
-    let chat = app.chat.as_ref().unwrap();
+    let chat = shown_chat(&app);
     assert_eq!(chat.mark, None, "the mark back on the newest");
     assert!(app.transcript.pinned);
     command(&mut app, "/tree");
@@ -6180,10 +6161,10 @@ fn a_switch_from_the_tree_shows_the_path_it_leaves() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
     assert_eq!(leaf(&app).as_ref(), Some(&turns[6]));
-    assert!(app.chat.as_ref().unwrap().live.as_ref().unwrap().switched);
+    assert!(shown_chat(&app).live.as_ref().unwrap().switched);
     let stray = app.runtime.turn_view(&id, &turns[3]).unwrap();
     app.handle_event(turn_event!(Stopped, &id, stray));
-    assert!(app.chat.as_ref().unwrap().live.is_none());
+    assert!(shown_chat(&app).live.is_none());
     assert_eq!(
         transcript(&app),
         [
@@ -6258,12 +6239,12 @@ fn a_fork_from_the_tree_opens_the_copy_and_is_refused_on_the_root() {
         "the box stays open"
     );
     assert_eq!(tree(&mut app).cursor, 0, "on the root row");
-    assert_eq!(app.chat.as_ref().unwrap().id, id, "nothing forked");
+    assert_eq!(shown_chat(&app).id, id, "nothing forked");
     assert_eq!(take_report(&mut app), None);
     press(&mut app, &[KeyCode::Down]);
     ctrl(&mut app, 'f');
     assert!(app.boxes.is_empty(), "a fork closes the box");
-    let fork = app.chat.as_ref().unwrap().id.clone();
+    let fork = shown_chat(&app).id.clone();
     assert_ne!(fork, id);
     assert_eq!(
         transcript(&app),
@@ -6694,7 +6675,7 @@ fn a_rendering_is_cached_until_its_text_or_a_flag_changes() {
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
     app.perform(Action::OpenChat(id));
-    app.chat.as_mut().unwrap().open = Some(true);
+    shown_chat_mut(&mut app).open = Some(true);
     assert_eq!(blocks_rendered(|| draw_default(&mut app)), 3);
     assert_shows(&mut app, "    Thinks.");
     assert_eq!(blocks_rendered(|| draw_default(&mut app)), 0, "cached");
@@ -6705,10 +6686,7 @@ fn a_rendering_is_cached_until_its_text_or_a_flag_changes() {
         "a flag changed"
     );
     assert_eq!(blocks_rendered(|| draw_default(&mut app)), 0);
-    let message = app.chat.as_ref().unwrap().turns()[0]
-        .message
-        .clone()
-        .unwrap();
+    let message = shown_chat(&app).turns()[0].message.clone().unwrap();
     app.perform(Action::EditMessage(
         message.id.clone(),
         "One.\n\nThree.".to_owned(),
@@ -6912,7 +6890,7 @@ fn header(app: &App) -> String {
 
 /// The first card's participant and time as its header writes them.
 fn participant_and_time(app: &App) -> (String, String) {
-    let message = app.chat.as_ref().unwrap().view.turns[0].message.clone();
+    let message = shown_chat(app).view.turns[0].message.clone();
     let message = message.unwrap();
     (
         message.participant,
@@ -6980,7 +6958,7 @@ fn each_card_switch_hides_and_shows_its_element() {
     app.ui.show_message_duration = false;
     assert_eq!(header(&app), format!("{name} · koboldcpp - m"));
     app.ui.show_message_duration = true;
-    let chat = app.chat.as_mut().unwrap();
+    let chat = shown_chat_mut(&mut app);
     let model = chat.view.turns[0].message.as_mut().unwrap().model.as_mut();
     let model = model.unwrap();
     (model.content_duration, model.reasoning_duration) = (0.0, -1.0);
@@ -7059,7 +7037,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     let queued_at = timing_stamp(queued());
     assert_eq!(card_rows(&app)[1], "  Answer.", "hidden by default");
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
-    let received = app.chat.as_ref().unwrap().view.turns[0].message.as_ref();
+    let received = shown_chat(&app).view.turns[0].message.as_ref();
     let received = received.unwrap().model.as_ref().unwrap();
     let received_at = timing_stamp(received.reply_received_time.unwrap());
     assert_eq!(
@@ -7115,7 +7093,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     );
     // A continue's deltas carry when its reply was received.
     app.perform(Action::OpenChat(id.clone()));
-    let turn = app.chat.as_ref().unwrap().view.turns[0].id.clone();
+    let turn = shown_chat(&app).view.turns[0].id.clone();
     set_live(&mut app, Generate::Continue(turn.clone()));
     let later = ashyo::chat::Timestamp(queued().0 + jiff::SignedDuration::from_secs(4));
     app.handle_event(StreamEvent::Delta {
