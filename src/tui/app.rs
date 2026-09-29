@@ -880,6 +880,9 @@ impl App {
                         .default_adapter()
                         .and_then(|adapter| adapter.test_connection()),
                 };
+                // What the test learned changes the settings, which would take a verdict read
+                // before it back.
+                self.refresh();
                 if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
                     settings.content.connected = result.is_ok();
                 }

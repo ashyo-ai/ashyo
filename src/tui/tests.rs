@@ -3391,6 +3391,28 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
 }
 
 #[test]
+fn a_passing_connection_test_that_learns_the_context_size_reads_connected() {
+    let (mut app, _events) = start("settings-test-learns-size");
+    new_chat(&mut app);
+    on_koboldcpp(&mut app, serve_paths(koboldcpp_backend));
+    command(&mut app, "/settings");
+    open_category(&mut app, Category::Connection);
+    select_row(&mut app, "Preset", 0);
+    run_act(&mut app, "Test connection");
+    assert_eq!(failure(&mut app), None);
+    assert_eq!(
+        chat_setting(&app, Kind::Connection, "context_size"),
+        json!(13312),
+        "the test learned the context size"
+    );
+    assert_eq!(
+        value_of(&mut app, "Connection", 0),
+        ("Connected".to_owned(), false),
+        "the settings the test changed do not take its verdict back"
+    );
+}
+
+#[test]
 fn the_model_and_model_provider_rows_list_in_place() {
     let (mut app, _events) = start("settings-model-lists");
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
@@ -5186,6 +5208,70 @@ fn serve(status: u16, body: String) -> u16 {
         }
     });
     port
+}
+
+/// Listen on a loopback port, answering each request, its body read, with the status and body
+/// `answer` gives for its path.
+fn serve_paths(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let answer = Arc::new(answer);
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.unwrap();
+            let answer = Arc::clone(&answer);
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                let _ = std::io::BufRead::read_line(&mut reader, &mut line);
+                let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    let read = std::io::BufRead::read_line(&mut reader, &mut line).unwrap_or(0);
+                    if read == 0 || line == "\r\n" {
+                        break;
+                    }
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(value) = lower.strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap_or(0);
+                    }
+                }
+                let mut body = vec![0; length];
+                let _ = std::io::Read::read_exact(&mut reader, &mut body);
+                let (status, body) = answer(&path);
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
+                let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
+            });
+        }
+    });
+    port
+}
+
+/// A koboldcpp answering its connection test and reporting a context window of 13312.
+fn koboldcpp_backend(path: &str) -> (u16, String) {
+    if path.ends_with("true_max_context_length") {
+        (200, r#"{"value":13312}"#.to_owned())
+    } else {
+        (200, "data: [DONE]\n\n".to_owned())
+    }
+}
+
+/// Put the shown chat on the Local koboldcpp preset, reached on the loopback `port`.
+fn on_koboldcpp(app: &mut App, port: u16) {
+    let id = app.chat.as_ref().unwrap().id.clone();
+    let connection = json!({"address": "127.0.0.1", "port": port});
+    let patch = SettingsPatch {
+        connection_preset: Some(Some("Local".to_owned())),
+        connection_overrides: connection.as_object().unwrap().clone(),
+        ..SettingsPatch::default()
+    };
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.refresh();
 }
 
 /// The models of the chat, of the chat defaults, or of a connection preset, listed by
