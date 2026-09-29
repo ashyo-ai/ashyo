@@ -201,10 +201,7 @@ fn create_parent(path: &Path) -> Result<()> {
 
 /// The id of the turn of `chat`, on any branch, holding the message with `message_id`.
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
-    (chat.turns.iter())
-        .find(|turn| turn.find_message(message_id).is_some())
-        .map(|turn| turn.id.clone())
-        .ok_or(chat::Error::MessageNotFound)
+    Ok(chat.message_turn(message_id)?.id.clone())
 }
 
 /// Clears the running flag when dropped, so a loop that exits by any path, a panic included,

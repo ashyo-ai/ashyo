@@ -283,11 +283,7 @@ pub fn persist_context_record(
     message_id: &str,
     snapshot: &Snapshot,
 ) -> Result<()> {
-    let Some(turn) = chat
-        .turns
-        .iter()
-        .find(|turn| turn.find_message(message_id).is_some())
-    else {
+    let Ok(turn) = chat.message_turn(message_id) else {
         return Ok(());
     };
     let turn_id = turn.id.clone();

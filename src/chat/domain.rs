@@ -279,6 +279,18 @@ impl Chat {
         Ok(&self.turns[turn].alternates[message])
     }
 
+    /// The message with `id`, mutably, in whichever turn holds it, marking nothing modified.
+    pub fn find_message_mut(&mut self, id: &str) -> Result<&mut Message> {
+        let (turn, message) = self.message_position(id)?;
+        Ok(&mut self.turns[turn].alternates[message])
+    }
+
+    /// The turn, on any branch, holding the message with `id`.
+    pub fn message_turn(&self, id: &str) -> Result<&Turn> {
+        let (turn, _) = self.message_position(id)?;
+        Ok(&self.turns[turn])
+    }
+
     /// The last turn of the path: the leaf's.
     pub fn tail_turn(&self) -> Option<&Turn> {
         self.leaf().and_then(|id| self.find_turn(id).ok())

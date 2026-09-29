@@ -228,13 +228,6 @@ struct Prepared<'a> {
 }
 
 /// The message with `id` in `chat`, reached without marking anything modified.
-fn find_message_mut<'a>(chat: &'a mut Chat, id: &str) -> Option<&'a mut Message> {
-    chat.turns
-        .iter_mut()
-        .flat_map(|turn| turn.alternates.iter_mut())
-        .find(|message| message.id() == id)
-}
-
 impl Runtime {
     /// A receiver of every generation's [`StreamEvent`]s from now on. Handing out another
     /// disconnects this one.
@@ -381,7 +374,7 @@ impl Runtime {
         let mut shared = self.lock();
         if let Target::Continue(_) = target
             && let Some(chat) = shared.open_chat(chat_id)
-            && let Some(live) = find_message_mut(chat, &message.id)
+            && let Ok(live) = chat.find_message_mut(&message.id)
         {
             *live = Message::Model(message.clone());
         }
@@ -554,7 +547,7 @@ impl<'a> Adapter<'a> {
         }
         let mut shared = runtime.lock();
         let turn = shared.open_chat(chat_id).and_then(|chat| {
-            let turn = (chat.turns.iter()).find(|turn| turn.find_message(message_id).is_some())?;
+            let turn = chat.message_turn(message_id).ok()?;
             view_turn(chat, &turn.id).ok()
         });
         if let Some(turn) = turn {
@@ -567,11 +560,7 @@ impl<'a> Adapter<'a> {
     fn swiped(&self, chat_id: &str, message_id: &str) -> Result<(String, Role, bool)> {
         self.runtime.with_chat(chat_id, |chat| {
             let tail = chat.tail_turn().map(|turn| turn.id.as_str());
-            let turn = chat
-                .turns
-                .iter()
-                .find(|turn| turn.find_message(message_id).is_some())
-                .ok_or(chat::Error::MessageNotFound)?;
+            let turn = chat.message_turn(message_id)?;
             let active = turn.active().is_some_and(|m| m.id() == message_id);
             let role = chat.find_message(message_id)?.role();
             Ok((
@@ -586,17 +575,13 @@ impl<'a> Adapter<'a> {
     /// place, returning its turn's id and a copy of it.
     fn trim_continued(&self, chat_id: &str, message_id: &str) -> Result<(String, ModelMessage)> {
         self.runtime.with_chat(chat_id, |chat| {
-            let turn_id = chat
-                .turns
-                .iter()
-                .find(|turn| turn.find_message(message_id).is_some())
-                .map(|turn| turn.id.clone());
-            match (turn_id, find_message_mut(chat, message_id)) {
-                (Some(turn_id), Some(Message::Model(message))) => {
+            let turn_id = chat.message_turn(message_id)?.id.clone();
+            match chat.find_message_mut(message_id)? {
+                Message::Model(message) => {
                     message.content = trim_whitespace(&message.content).to_owned();
                     Ok((turn_id, message.clone()))
                 }
-                _ => Err(chat::Error::MessageNotFound.into()),
+                Message::Human(_) => Err(chat::Error::MessageNotFound.into()),
             }
         })?
     }

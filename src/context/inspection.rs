@@ -532,9 +532,8 @@ pub fn read_message_itemization(
     };
     if let Some(snapshot) = held {
         let turn_id = chat
-            .turns
-            .iter()
-            .find(|turn| turn.find_message(message_id).is_some())
+            .message_turn(message_id)
+            .ok()
             .map(|turn| turn.id.as_str());
         return Ok(encode_itemization(
             Status::InMemory,
