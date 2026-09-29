@@ -28,12 +28,12 @@ mod http;
 mod json;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/transcript.rs"]
+mod transcript;
 
 use http::{closed_port, serve};
 use json::map;
-
-const SYSTEM_PROMPT: &str =
-    "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
+use transcript::SYSTEM_PROMPT;
 
 const KOBOLDCPP_ERROR_BODY: &str =
     r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;

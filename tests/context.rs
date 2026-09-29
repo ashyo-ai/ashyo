@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
+use ashyo::chat::{Chat, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE,
@@ -23,11 +23,14 @@ use serde_json::{Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/transcript.rs"]
+mod transcript;
 
 use json::map;
-
-const SYSTEM_PROMPT: &str =
-    "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
+use transcript::{
+    SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript,
+    populate_long_transcript, populate_standard_transcript, tail_turn_id,
+};
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
 
@@ -74,42 +77,6 @@ fn openrouter_chat(config: &mut Config, model: &str) -> Chat {
 fn set_character(chat: &mut Chat, config: &Config, key: &str, value: Value) {
     chat.set_setting(config, Kind::Character, key, &value)
         .unwrap();
-}
-
-fn add_user_turn(chat: &mut Chat, content: &str) -> String {
-    let message = HumanMessage::new(chat, content.to_owned());
-    let turn = Turn::new(Message::Human(message));
-    let id = turn.id.clone();
-    chat.register_turn(turn);
-    id
-}
-
-fn add_model_turn(chat: &mut Chat, content: &str) -> String {
-    let mut message = ModelMessage::new(chat);
-    message.content = content.to_owned();
-    let turn = Turn::new(Message::Model(message));
-    let id = turn.id.clone();
-    chat.register_turn(turn);
-    id
-}
-
-fn populate_standard_transcript(chat: &mut Chat) {
-    add_user_turn(chat, "Hello there. How are you today?");
-    add_model_turn(chat, "I'm doing well, thank you! How can I help?  \n");
-    add_user_turn(
-        chat,
-        "Tell me a story about a naïve café — with an émoji 😀.",
-    );
-    add_model_turn(
-        chat,
-        "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.",
-    );
-}
-
-fn populate_greeting_first_transcript(chat: &mut Chat) {
-    add_model_turn(chat, "Welcome, traveler. The fire is warm.");
-    add_user_turn(chat, "Thank you. May I sit?");
-    add_model_turn(chat, "Of course. Rest your feet.");
 }
 
 fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
@@ -229,7 +196,8 @@ fn the_registry_decides_what_the_planner_may_evict() {
 fn a_chat_message_header_shows_its_turn_ordinal_and_participant() {
     let mut config = config(json!([{"section": "system_prompt"}]));
     let mut chat = chat(&mut config, ProviderKey::Koboldcpp, SYSTEM_PROMPT);
-    let turn = add_user_turn(&mut chat, "Hello.");
+    add_user_turn(&mut chat, "Hello.");
+    let turn = tail_turn_id(&chat);
     let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
     assert_eq!(item.presentation(Some(&chat)).header, "Turn 1 · Alice");
     assert_eq!(item.presentation(None).header, "Turn · Alice");
@@ -417,7 +385,8 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
         "example_messages",
         json!(["{{user}}: Hi?"]),
     );
-    let user = add_user_turn(&mut chat, "Hello.");
+    add_user_turn(&mut chat, "Hello.");
+    let user = tail_turn_id(&chat);
     add_model_turn(&mut chat, "A reply.");
     let candidates = candidates(&chat, &config);
     assert_eq!(
@@ -520,8 +489,10 @@ fn empty_disabled_and_skipped_items_are_left_out() {
         {"section": "scenario"}
     ]));
     let mut chat = chat(&mut config, ProviderKey::Koboldcpp, "");
-    let first = add_user_turn(&mut chat, "Hello.");
-    let second = add_model_turn(&mut chat, "A reply.");
+    add_user_turn(&mut chat, "Hello.");
+    let first = tail_turn_id(&chat);
+    add_model_turn(&mut chat, "A reply.");
+    let second = tail_turn_id(&chat);
     add_user_turn(&mut chat, "More.");
     chat.disable_turn(&first).unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
@@ -1817,20 +1788,6 @@ impl ProviderCounts for DenseCounts {
         let characters = prompt.chars().count() as i64;
         Some((-(-characters).div_euclid(self.0), Method::TokenCount))
     }
-}
-
-fn populate_long_transcript(chat: &mut Chat, pairs: usize) {
-    for index in 1..=pairs {
-        add_user_turn(
-            chat,
-            &format!("Question {index} about the road past the old mill."),
-        );
-        add_model_turn(
-            chat,
-            &format!("Answer {index}: it climbs toward the quiet village."),
-        );
-    }
-    add_user_turn(chat, "And what lies beyond the village?");
 }
 
 const LAST_QUESTION: &str = "And what lies beyond the village?";

@@ -3,7 +3,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch, Turn};
+use ashyo::chat::{Chat, Message, SettingsPatch, Turn};
 use ashyo::config::{Config, Kind, ProviderKey};
 use ashyo::context::{
     Budget, Estimator, EvictionPolicy, EvictionStrategy, ItemIndex, Method, ProviderCounts,
@@ -18,8 +18,11 @@ use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/transcript.rs"]
+mod transcript;
 
 use json::map;
+use transcript::{add_user_turn, model_message, populate_long_transcript};
 
 const UNICODE_CONTENT: &str = "A naïve café — with an émoji 😀.\nSecond line.";
 
@@ -67,14 +70,6 @@ fn chat(config: &mut Config, system_prompt: &str) -> Chat {
     chat
 }
 
-/// Add a turn of one user message holding `content`; the message's id.
-fn add_user_turn(chat: &mut Chat, content: &str) -> String {
-    let message = ashyo::chat::HumanMessage::new(chat, content.to_owned());
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Human(message)));
-    id
-}
-
 /// A provider counting nothing itself.
 struct NoCounts;
 
@@ -101,12 +96,6 @@ fn freeze(
         .plan_prompt_snapshot(&mut snapshot, false)
         .unwrap();
     snapshot
-}
-
-fn model_message(chat: &Chat, content: &str) -> ModelMessage {
-    let mut message = ModelMessage::new(chat);
-    message.content = content.to_owned();
-    message
 }
 
 /// Generate a reply holding `content` in a new turn and record it; the reply's id.
@@ -2131,21 +2120,6 @@ fn example_messages_itemize_with_their_eviction_and_overview() {
         injections["total"].as_i64().unwrap(),
         sum_children(injections)
     );
-}
-
-/// Add `pairs` exchanges about the road, each a user turn and a model turn, then a closing
-/// question.
-fn populate_long_transcript(chat: &mut Chat, pairs: usize) {
-    for index in 1..=pairs {
-        add_user_turn(
-            chat,
-            &format!("Question {index} about the road past the old mill."),
-        );
-        let answer = format!("Answer {index}: it climbs toward the quiet village.");
-        let message = model_message(chat, &answer);
-        chat.register_turn(Turn::new(Message::Model(message)));
-    }
-    add_user_turn(chat, "And what lies beyond the village?");
 }
 
 #[test]

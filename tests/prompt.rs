@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ashyo::chat::{self, Chat, HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
+use ashyo::chat::{self, Chat, SettingsPatch};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol, ProviderKey};
 use ashyo::context::collect_context_candidates;
 use ashyo::prompt::{
@@ -13,11 +13,14 @@ use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
 mod json;
+#[path = "support/transcript.rs"]
+mod transcript;
 
 use json::map;
-
-const SYSTEM_PROMPT: &str =
-    "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
+use transcript::{
+    SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript,
+    populate_past_participant_transcript, populate_standard_transcript,
+};
 
 /// The shipped config with the default context template rendering only the system prompt row,
 /// untrimmed, and adding no persona stop string.
@@ -68,52 +71,6 @@ fn set_instruct_value(chat: &Chat, config: &mut Config, key: &str, value: Value)
     config
         .update_item(Kind::InstructTemplate, &name, &values)
         .unwrap();
-}
-
-fn add_user_turn(chat: &mut Chat, content: &str) -> String {
-    let message = HumanMessage::new(chat, content.to_owned());
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Human(message)));
-    id
-}
-
-fn add_model_turn(chat: &mut Chat, content: &str) -> String {
-    let mut message = ModelMessage::new(chat);
-    message.content = content.to_owned();
-    let id = message.id.clone();
-    chat.register_turn(Turn::new(Message::Model(message)));
-    id
-}
-
-fn populate_standard_transcript(chat: &mut Chat) {
-    add_user_turn(chat, "Hello there. How are you today?");
-    add_model_turn(chat, "I'm doing well, thank you! How can I help?  \n");
-    add_user_turn(
-        chat,
-        "Tell me a story about a naïve café — with an émoji 😀.",
-    );
-    add_model_turn(
-        chat,
-        "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.",
-    );
-}
-
-fn populate_greeting_first_transcript(chat: &mut Chat) {
-    add_model_turn(chat, "Welcome, traveler. The fire is warm.");
-    add_user_turn(chat, "Thank you. May I sit?");
-    add_model_turn(chat, "Of course. Rest your feet.");
-}
-
-fn populate_past_participant_transcript(chat: &mut Chat) {
-    let mut human = HumanMessage::new(chat, "The road forks ahead.".to_owned());
-    human.participant = "Wanderer".to_owned();
-    chat.register_turn(Turn::new(Message::Human(human)));
-    let mut model = ModelMessage::new(chat);
-    model.participant = "Nyx".to_owned();
-    model.content = "Take the left path, past the old mill.".to_owned();
-    chat.register_turn(Turn::new(Message::Model(model)));
-    add_user_turn(chat, "And after the mill?");
-    add_model_turn(chat, "A stone bridge, then the village.");
 }
 
 /// Set the selected character's example-message blocks.
