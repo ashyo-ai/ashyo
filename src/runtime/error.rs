@@ -30,6 +30,11 @@ pub enum Error {
     ClosingWhileStreaming,
     /// The worker running the provider request with this name panicked.
     Panicked(&'static str),
+    /// A rename or delete landed, but these chats' bundles still name the old `noun`.
+    PropagationIncomplete {
+        noun: String,
+        chats: Vec<String>,
+    },
 }
 
 impl From<config::Error> for Error {
@@ -75,6 +80,12 @@ impl fmt::Display for Error {
                 write!(f, "Cannot close chat while streaming is in progress.")
             }
             Error::Panicked(name) => write!(f, "The {name} panicked."),
+            Error::PropagationIncomplete { noun, chats } => write!(
+                f,
+                "Done, but {} chat(s) still name the old {noun}: {}.",
+                chats.len(),
+                chats.join(", ")
+            ),
         }
     }
 }
@@ -93,7 +104,8 @@ impl std::error::Error for Error {
             | Error::ModelProvidersUnavailable(_)
             | Error::NotStreaming
             | Error::ClosingWhileStreaming
-            | Error::Panicked(_) => None,
+            | Error::Panicked(_)
+            | Error::PropagationIncomplete { .. } => None,
         }
     }
 }

@@ -1486,6 +1486,26 @@ fn an_over_count_clamps_the_margin_to_zero() {
 }
 
 #[test]
+fn renaming_an_instruct_template_rekeys_only_the_deltas_learned_under_it() {
+    let mut config = baseline_config();
+    let chat = greeting_chat(&mut config);
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    let renamed = |name: &str| Inputs {
+        instruct_template: Some(name.to_owned()),
+        ..inputs.clone()
+    };
+    let mut other = renamed("Other");
+    other.model = Some("m".to_owned());
+    let mut parity = ParityDeltas::default();
+    parity.record(&inputs, 2);
+    parity.record(&other, 5);
+    parity.rename_instruct_template("Raw role labels", "Mine");
+    assert_eq!(parity.delta(&inputs), None);
+    assert_eq!(parity.delta(&renamed("Mine")), Some(2));
+    assert_eq!(parity.delta(&other), Some(5));
+}
+
+#[test]
 fn reconciling_parity_learns_the_backend_count_beyond_the_measured_one() {
     let mut config = baseline_config();
     let chat = greeting_chat(&mut config);

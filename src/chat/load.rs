@@ -10,19 +10,25 @@ use crate::files::{io_error, write_atomic};
 impl State {
     /// Repoint dangling selections to none or the shipped default, then refresh the connection.
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
+        KINDS.into_iter().fold(false, |changed, kind| {
+            self.delete_selection(kind, config) | changed
+        })
+    }
+
+    /// Resolve a selection of `kind` naming no item to the shipped default, else none, clearing
+    /// its overrides but the connection's; the connection is refreshed. Returns whether it changed.
+    pub(crate) fn delete_selection(&mut self, kind: Kind, config: &Config) -> bool {
         let before = self.clone();
-        for kind in KINDS {
-            if self
-                .selection(kind)
-                .is_some_and(|name| !config.item_exists(kind, name))
-            {
-                self.select(kind, kind.default_name().map(str::to_owned));
-                if kind != Kind::Connection {
-                    self.clear_overrides(kind);
-                }
+        if self
+            .selection(kind)
+            .is_some_and(|name| !config.item_exists(kind, name))
+        {
+            self.select(kind, kind.default_name().map(str::to_owned));
+            if kind != Kind::Connection {
+                self.clear_overrides(kind);
             }
         }
-        if self.refresh_connection(config).is_err() {
+        if kind == Kind::Connection && self.refresh_connection(config).is_err() {
             self.connection.overrides.clear();
             self.connection.preset = None;
         }
@@ -113,11 +119,17 @@ impl Chat {
     pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
         let changed = self.state.normalize(config);
         if changed {
-            fs::create_dir_all(dir).map_err(io_error(dir))?;
-            write_atomic(&dir.join("state.json"), &state_to_string(&self.state))?;
+            write_state(dir, &self.state)?;
         }
         Ok(changed)
     }
+}
+
+/// Writes `state` as `dir`'s `state.json`, creating `dir` if missing.
+pub(crate) fn write_state(dir: &Path, state: &State) -> Result<()> {
+    fs::create_dir_all(dir).map_err(io_error(dir))?;
+    write_atomic(&dir.join("state.json"), &state_to_string(state))?;
+    Ok(())
 }
 
 pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<()> {

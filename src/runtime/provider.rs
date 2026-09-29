@@ -327,6 +327,11 @@ impl Runtime {
         f(&mut self.lock().providers)
     }
 
+    /// The session's parity deltas, locked only while `f` runs.
+    pub fn parity<R>(&self, f: impl FnOnce(&mut ParityDeltas) -> R) -> R {
+        f(&mut self.lock().providers.parity)
+    }
+
     /// The slot only the adapter of `key` reads or writes, made on first use; locked only while
     /// `f` runs.
     pub(crate) fn provider_state<T: Default + Send + 'static, R>(

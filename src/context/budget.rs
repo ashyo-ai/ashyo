@@ -130,6 +130,19 @@ impl ParityDeltas {
         self.deltas.insert(ParityKey::of(inputs), delta);
     }
 
+    /// Rekey every delta learned under the instruct template `name` to `new_name`.
+    pub fn rename_instruct_template(&mut self, name: &str, new_name: &str) {
+        let keys: Vec<ParityKey> = (self.deltas.keys())
+            .filter(|key| key.instruct_template.as_deref() == Some(name))
+            .cloned()
+            .collect();
+        for mut key in keys {
+            let delta = self.deltas.remove(&key).expect("the key was just listed");
+            key.instruct_template = Some(new_name.to_owned());
+            self.deltas.insert(key, delta);
+        }
+    }
+
     pub fn reconcile_prompt_parity(&mut self, snapshot: &Snapshot) {
         if let (Some(expected), Some(actual)) = (
             snapshot.measured_count.and_then(|count| count.value),

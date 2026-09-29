@@ -6,6 +6,7 @@ mod generation;
 mod history;
 mod inspection;
 mod provider;
+mod references;
 mod streaming;
 mod tasks;
 #[cfg(test)]
@@ -43,6 +44,7 @@ pub use worker::Answer;
 
 pub(crate) use provider::{counted, learned, stored_count};
 
+use references::{Op, Referent};
 use view::view_turn;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
@@ -676,31 +678,16 @@ impl Runtime {
         Ok(saved)
     }
 
-    /// The defaults and chats selecting it, open or saved, follow the rename; built-ins refuse.
+    /// Every site naming it follows the rename, through `Runtime::propagate`; built-ins refuse.
     pub fn rename_preset(&self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         self.save_library_object(kind, Some(name), new_name, &Map::new())
     }
 
-    /// Open chats are renormalized and written, even if never saved; closed ones on next open.
+    /// Every site naming it falls to the kind's default or none, through `Runtime::propagate`.
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
-        let mut shared = self.lock();
-        let shared = &mut *shared;
-        self.commit_config(shared, |config| {
-            config.delete_item(kind, name)?;
-            let mut defaults = config.defaults.clone();
-            defaults.normalize(config);
-            config.defaults = defaults;
-            Ok::<_, config::Error>(())
-        })?;
-        info!("Deleted library item {kind:?} {name:?}");
-        let ids: Vec<String> = (shared.temporary_chat.iter())
-            .chain(shared.registered_chats.values())
-            .map(|chat| chat.id.clone())
-            .collect();
-        for id in ids {
-            self.normalize_open_chat(shared, &id)?;
-        }
-        Ok(())
+        let referent = Referent::Preset(kind, name.to_owned());
+        self.propagate(referent, Op::Delete, |_, _| Ok(()))
+            .map(drop)
     }
 
     /// Writes `state.json` only if normalizing changed it; the temporary chat's stays in memory.
@@ -779,57 +766,18 @@ impl Runtime {
         new_name: &str,
         values: &Map<String, Value>,
     ) -> Result<String> {
-        let mut shared = self.lock();
-        let shared = &mut *shared;
-        let saved = self.commit_config(shared, |config| match name {
-            None => config.create_item(kind, None, new_name, values),
-            Some(name) => {
-                let saved = config.rename_item(kind, name, new_name)?;
-                config.update_item(kind, &saved, values)?;
-                config.defaults.rename_selection(kind, name, &saved);
-                Ok(saved)
-            }
-        })?;
-        match name {
-            None => info!("Created library item {kind:?} {saved:?}"),
-            Some(name) if name != saved => {
-                info!("Renamed library item {kind:?} {name:?} to {saved:?}");
-            }
-            Some(name) => info!("Updated library item {kind:?} {name:?}"),
-        }
-        if let Some(name) = name {
-            self.rename_selections(shared, kind, name, &saved)?;
-        }
-        Ok(saved)
-    }
-
-    /// Rewrites saved chats' `state.json`; the temporary chat's selection changes only in memory.
-    fn rename_selections(
-        &self,
-        shared: &mut Shared,
-        kind: Kind,
-        name: &str,
-        new_name: &str,
-    ) -> Result<()> {
-        let chats_dir = &self.paths.chats_dir;
-        if let Some(chat) = &mut shared.temporary_chat {
-            chat.state.rename_selection(kind, name, new_name);
-        }
-        for chat in shared.registered_chats.values_mut() {
-            if chat.state.rename_selection(kind, name, new_name) && chat.time_saved.is_some() {
-                chat::rewrite_state(&chats_dir.join(&chat.id), |state| {
-                    state.rename_selection(kind, name, new_name)
-                })?;
-            }
-        }
-        for id in shared.catalog.keys() {
-            if !shared.registered_chats.contains_key(id) {
-                chat::rewrite_state(&chats_dir.join(id), |state| {
-                    state.rename_selection(kind, name, new_name)
-                })?;
-            }
-        }
-        Ok(())
+        let Some(name) = name else {
+            let saved =
+                self.change_config(|config| config.create_item(kind, None, new_name, values))?;
+            info!("Created library item {kind:?} {saved:?}");
+            return Ok(saved);
+        };
+        let referent = Referent::Preset(kind, name.to_owned());
+        self.propagate(
+            referent,
+            Op::Rename(new_name.to_owned()),
+            |config, saved| config.update_item(kind, saved, values),
+        )
     }
 
     fn lock(&self) -> MutexGuard<'_, Shared> {

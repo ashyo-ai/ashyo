@@ -1,10 +1,12 @@
 use std::fs;
+use std::path::PathBuf;
 
 use ashyo::chat::{self, Chat, Setting, SettingsPatch, parse_state, state_to_string};
 use ashyo::config::{
     self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, StopSequence,
     builtin, sampler_active,
 };
+use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{self, Paths, Runtime};
 use ashyo::settings_patch;
@@ -1463,53 +1465,6 @@ fn saving_a_preset_as_a_new_item_selects_it() {
 }
 
 #[test]
-fn renaming_a_preset_keeps_every_chat_selecting_it() {
-    let (paths, runtime) = runtime("rename");
-    let closed = {
-        let mut chat = Chat::new(None);
-        chat.state.participants.persona.preset = "Ada".to_owned();
-        chat.to_bundle()
-            .write(&paths.chats_dir.join(&chat.id))
-            .unwrap();
-        chat.id
-    };
-    drop(runtime);
-    let runtime = Runtime::prepare(paths.clone()).unwrap();
-    let id = runtime.create_chat(None);
-    let patch = settings_patch!(persona: Some("Ada".to_owned()));
-    runtime.update_chat_settings(&id, &patch).unwrap();
-
-    let name = runtime
-       .rename_preset(Kind::Persona, "Ada", " Augusta ")
-        .unwrap();
-    assert_eq!(name, "Augusta");
-    assert!(saved_config(&paths).item_exists(Kind::Persona, "Augusta"));
-    assert!(!runtime.config().item_exists(Kind::Persona, "Ada"));
-    assert_eq!(
-        open(&runtime, &id).state.participants.persona.preset,
-        "Augusta"
-    );
-    assert_eq!(
-        saved_state(&paths, &id).participants.persona.preset,
-        "Augusta"
-    );
-    assert_eq!(
-        saved_state(&paths, &closed).participants.persona.preset,
-        "Augusta"
-    );
-    assert_eq!(
-        runtime
-            .open_chat(&closed)
-            .unwrap()
-            .state
-            .participants
-            .persona
-            .preset,
-        "Augusta"
-    );
-}
-
-#[test]
 fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
     let (paths, runtime) = runtime("temporary");
     let id = runtime.create_temporary_chat(None);
@@ -1537,58 +1492,6 @@ fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
     );
     assert!(!paths.chats_dir.join(&id).exists());
     assert!(!runtime.catalog().contains_key(&id));
-}
-
-#[test]
-fn deleting_a_preset_normalizes_the_open_chats() {
-    let (paths, runtime) = runtime("delete");
-    let id = runtime.create_chat(None);
-    let patch = settings_patch!(
-        persona: Some("Ada".to_owned()),
-        persona_overrides: map(json!({"description": "Tired."})),
-    );
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    runtime.delete_preset(Kind::Persona, "Ada").unwrap();
-    assert!(!saved_config(&paths).item_exists(Kind::Persona, "Ada"));
-    let persona = open(&runtime, &id).state.participants.persona;
-    assert_eq!(persona.preset, builtin::DEFAULT_PERSONA);
-    assert!(persona.overrides.is_empty());
-    assert_eq!(saved_state(&paths, &id).participants.persona, persona);
-
-    runtime
-        .with_chat(&id, |chat| {
-            chat.state.participants.character.preset = "Aria".to_owned();
-            chat.state.prompt.system_prompt.preset = name("Neutral");
-        })
-        .unwrap();
-    let unsaved = runtime.create_chat(None);
-    runtime
-        .with_chat(&unsaved, |chat| {
-            chat.state.prompt.system_prompt.preset = name("Neutral");
-        })
-        .unwrap();
-    runtime
-        .delete_preset(Kind::SystemPrompt, "Neutral")
-        .unwrap();
-    let state = open(&runtime, &id).state;
-    assert_eq!(state.participants.character.preset, "Aria");
-    assert_eq!(
-        state.prompt.system_prompt.preset.as_deref(),
-        Some(builtin::DEFAULT_SYSTEM_PROMPT)
-    );
-    assert_eq!(saved_state(&paths, &id), state);
-    let state = open(&runtime, &unsaved).state;
-    assert_eq!(saved_state(&paths, &unsaved), state);
-    assert!(!paths.chats_dir.join(&unsaved).join("meta.json").exists());
-    assert!(!runtime.catalog().contains_key(&unsaved));
-
-    let error = runtime
-        .delete_preset(Kind::Persona, builtin::DEFAULT_PERSONA)
-        .unwrap_err();
-    assert!(matches!(
-        error,
-        runtime::Error::Config(config::Error::DeleteDefault { .. })
-    ));
 }
 
 #[test]
@@ -2038,38 +1941,6 @@ fn switching_a_selection_on_the_defaults_keeps_or_discards_its_changes() {
 }
 
 #[test]
-fn renaming_or_deleting_a_preset_carries_the_defaults_along() {
-    let (paths, runtime) = runtime("defaults-rename");
-    let patch = settings_patch!(
-        connection_preset: Some(name("Local")),
-        sampler_preset: Some(name("Precise")),
-        sampler_overrides: map(json!({"top_k": 10})),
-        persona: Some("Ada".to_owned()),
-    );
-    runtime.update_defaults(&patch).unwrap();
-    runtime
-        .rename_preset(Kind::TextCompletions, "Precise", "Exact")
-        .unwrap();
-    let samplers = saved_config(&paths).defaults.samplers.text_completions;
-    assert_eq!(samplers.preset.as_deref(), Some("Exact"));
-    assert_eq!(samplers.overrides, map(json!({"top_k": 10})));
-    runtime
-        .delete_preset(Kind::TextCompletions, "Exact")
-        .unwrap();
-    runtime.delete_preset(Kind::Persona, "Ada").unwrap();
-    let saved = saved_config(&paths);
-    assert_eq!(runtime.config(), saved);
-    let samplers = &saved.defaults.samplers.text_completions;
-    assert_eq!(samplers.preset, None);
-    assert!(samplers.overrides.is_empty());
-    assert_eq!(
-        saved.defaults.participants.persona.preset,
-        builtin::DEFAULT_PERSONA
-    );
-    assert_eq!(saved.defaults.connection.preset.as_deref(), Some("Local"));
-}
-
-#[test]
 fn the_settings_view_over_the_defaults_is_the_one_a_new_chat_shows() {
     let (_paths, runtime) = runtime("defaults-view");
     let id = runtime.create_chat(None);
@@ -2093,4 +1964,315 @@ fn the_settings_view_over_the_defaults_is_the_one_a_new_chat_shows() {
     assert!(!view.samplers.sampler_fields.is_empty());
     let id = runtime.create_chat(None);
     assert_eq!(view, runtime.chat_settings(&id).unwrap());
+}
+
+// Renames and deletes follow every reference.
+
+/// Each kind's preset in the config, the one every site of a propagation test names.
+const PRESETS: [(Kind, &str); 8] = [
+    (Kind::Connection, "Local"),
+    (Kind::ChatCompletions, "Creative"),
+    (Kind::TextCompletions, "Precise"),
+    (Kind::SystemPrompt, "Neutral"),
+    (Kind::ContextTemplate, "Story"),
+    (Kind::InstructTemplate, "Plain"),
+    (Kind::Persona, "Ada"),
+    (Kind::Character, "Aria"),
+];
+
+/// Every site a preset's name lives in, each selecting every kind's preset with overrides.
+struct Sites {
+    paths: Paths,
+    runtime: Runtime,
+    temporary: String,
+    saved: String,
+    unsaved: String,
+    closed: String,
+}
+
+fn sites(test: &str) -> Sites {
+    let mut value = config_value();
+    value["defaults"] = json!({
+        "connection": {"preset": "Local", "overrides": {"port": 6000}},
+        "samplers": {
+            "chat_completions": {"preset": "Creative", "overrides": {"temperature": 0.7}},
+            "text_completions": {"preset": "Precise", "overrides": {"top_k": 10}}
+        },
+        "prompt": {
+            "system_prompt": {"preset": "Neutral", "overrides": {"content": "Be terse."}},
+            "context_template": {"preset": "Story"},
+            "instruct_template": {"preset": "Plain"}
+        },
+        "participants": {
+            "persona": {"preset": "Ada", "overrides": {"description": "Tired."}},
+            "character": {"preset": "Aria", "overrides": {"scenario": "Tea."}}
+        }
+    });
+    let (paths, runtime) = scratch::seeded(test, &value.to_string());
+    let closed = runtime.create_chat(None);
+    runtime.rename_chat(&closed, "Closed").unwrap();
+    runtime.close_chat(&closed).unwrap();
+    let saved = runtime.create_chat(None);
+    runtime.rename_chat(&saved, "Saved").unwrap();
+    let unsaved = runtime.create_chat(None);
+    let temporary = runtime.create_temporary_chat(None);
+    Sites {
+        paths,
+        runtime,
+        temporary,
+        saved,
+        unsaved,
+        closed,
+    }
+}
+
+impl Sites {
+    /// The defaults in memory and saved, the temporary chat, the open saved chat in memory and
+    /// saved, the open unsaved chat in memory and written once it was, and the closed chat saved.
+    fn states(&self) -> Vec<(&'static str, chat::State)> {
+        let (paths, runtime) = (&self.paths, &self.runtime);
+        let mut states = vec![
+            ("defaults", runtime.config().defaults),
+            ("saved defaults", saved_config(paths).defaults),
+            ("temporary chat", open(runtime, &self.temporary).state),
+            ("open saved chat", open(runtime, &self.saved).state),
+            ("saved chat's file", saved_state(paths, &self.saved)),
+            ("open unsaved chat", open(runtime, &self.unsaved).state),
+            ("closed chat's file", saved_state(paths, &self.closed)),
+        ];
+        if self.unsaved_file().exists() {
+            states.push(("unsaved chat's file", saved_state(paths, &self.unsaved)));
+        }
+        states
+    }
+
+    fn unsaved_file(&self) -> PathBuf {
+        self.paths.chats_dir.join(&self.unsaved).join("state.json")
+    }
+
+    fn assert_every_site(&self, kind: Kind, expected: &chat::State) {
+        for (site, state) in self.states() {
+            assert_eq!(&state, expected, "{kind:?} at the {site}");
+        }
+        assert!(
+            self.unsaved_file().exists(),
+            "{kind:?} left the unsaved chat unwritten"
+        );
+        let unsaved = self.paths.chats_dir.join(&self.unsaved);
+        assert!(
+            !unsaved.join("meta.json").exists(),
+            "{kind:?} saved the unsaved chat"
+        );
+        assert!(!self.runtime.catalog().contains_key(&self.unsaved));
+    }
+}
+
+fn reselect(state: &mut chat::State, kind: Kind, name: Option<&str>) {
+    let name = name.map(str::to_owned);
+    let (participants, prompt) = (&mut state.participants, &mut state.prompt);
+    match kind {
+        Kind::Connection => state.connection.preset = name,
+        Kind::ChatCompletions => state.samplers.chat_completions.preset = name,
+        Kind::TextCompletions => state.samplers.text_completions.preset = name,
+        Kind::SystemPrompt => prompt.system_prompt.preset = name,
+        Kind::ContextTemplate => prompt.context_template.preset = name,
+        Kind::InstructTemplate => prompt.instruct_template.preset = name,
+        Kind::Persona => participants.persona.preset = name.unwrap(),
+        Kind::Character => participants.character.preset = name.unwrap(),
+    }
+}
+
+fn clear_overrides(state: &mut chat::State, kind: Kind) {
+    match kind {
+        Kind::Connection => state.connection.overrides.clear(),
+        Kind::ChatCompletions => state.samplers.chat_completions.overrides.clear(),
+        Kind::TextCompletions => state.samplers.text_completions.overrides.clear(),
+        Kind::SystemPrompt => state.prompt.system_prompt.overrides.clear(),
+        Kind::ContextTemplate | Kind::InstructTemplate => {}
+        Kind::Persona => state.participants.persona.overrides.clear(),
+        Kind::Character => state.participants.character.overrides.clear(),
+    }
+}
+
+/// The open saved chat's prompt inputs, which name its instruct template.
+fn inputs(sites: &Sites) -> Inputs {
+    let config = sites.runtime.config();
+    Inputs::freeze(&open(&sites.runtime, &sites.saved), &config).unwrap()
+}
+
+#[test]
+fn a_rename_follows_every_reference_to_the_preset() {
+    for (kind, name) in PRESETS {
+        let sites = sites(&format!("propagate-rename-{kind:?}"));
+        let runtime = &sites.runtime;
+        let mut expected = runtime.config().defaults;
+        assert_eq!(expected.selection(kind), Some(name));
+        let before = inputs(&sites);
+        runtime.parity(|parity| parity.record(&before, 12));
+        let saved = runtime
+            .rename_preset(kind, name, &format!(" {name} 2 "))
+            .unwrap();
+        let new_name = format!("{name} 2");
+        assert_eq!(saved, new_name);
+        for config in [runtime.config(), saved_config(&sites.paths)] {
+            assert!(config.item_exists(kind, &new_name), "{kind:?}");
+            assert!(!config.item_exists(kind, name), "{kind:?}");
+        }
+        reselect(&mut expected, kind, Some(&new_name));
+        sites.assert_every_site(kind, &expected);
+        let after = inputs(&sites);
+        let deltas = runtime.parity(|parity| (parity.delta(&before), parity.delta(&after)));
+        if kind == Kind::InstructTemplate {
+            assert_eq!(after.instruct_template.as_deref(), Some("Plain 2"));
+            assert_eq!(deltas, (None, Some(12)));
+        } else {
+            assert_eq!(deltas.0, Some(12), "{kind:?}");
+        }
+    }
+}
+
+#[test]
+fn a_delete_resolves_every_reference_as_a_load_does() {
+    for (kind, name) in PRESETS {
+        let sites = sites(&format!("propagate-delete-{kind:?}"));
+        let runtime = &sites.runtime;
+        let closed_dir = sites.paths.chats_dir.join(&sites.closed);
+        let lazy = chat::Bundle::read(&closed_dir).unwrap();
+        let mut expected = runtime.config().defaults;
+        runtime.delete_preset(kind, name).unwrap();
+        for config in [runtime.config(), saved_config(&sites.paths)] {
+            assert!(!config.item_exists(kind, name), "{kind:?}");
+        }
+        reselect(&mut expected, kind, kind.default_name());
+        if kind != Kind::Connection {
+            clear_overrides(&mut expected, kind);
+        }
+        let loaded = sites.paths.chats_dir.with_file_name("lazy");
+        lazy.write(&loaded).unwrap();
+        let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
+        assert_eq!(normalized, expected, "{kind:?} as a load normalizes it");
+        sites.assert_every_site(kind, &expected);
+    }
+    let sites = sites("propagate-delete-default");
+    let error = sites
+        .runtime
+        .delete_preset(Kind::Persona, builtin::DEFAULT_PERSONA)
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        runtime::Error::Config(config::Error::DeleteDefault { .. })
+    ));
+}
+
+#[test]
+fn a_connection_delete_keeps_and_refreshes_the_connection_overrides() {
+    let sites = sites("propagate-delete-connection");
+    let runtime = &sites.runtime;
+    let patch = settings_patch!(connection_overrides: map(json!({"provider": "openrouter"})));
+    runtime.update_chat_settings(&sites.saved, &patch).unwrap();
+    runtime.delete_preset(Kind::Connection, "Local").unwrap();
+    let connection = open(runtime, &sites.saved).state.connection;
+    assert_eq!(connection.preset, None);
+    assert_eq!(
+        connection.overrides,
+        map(json!({"port": 6000, "provider": "openrouter", "protocol": "chat_completions"}))
+    );
+    assert_eq!(
+        saved_state(&sites.paths, &sites.saved).connection,
+        connection
+    );
+}
+
+#[test]
+fn a_bundle_left_naming_the_old_preset_is_reported_after_every_other_site_changed() {
+    let sites = sites("propagate-incomplete");
+    let runtime = &sites.runtime;
+    let other = runtime.create_chat(None);
+    runtime.rename_chat(&other, "Other").unwrap();
+    runtime.close_chat(&other).unwrap();
+    let closed_dir = sites.paths.chats_dir.join(&sites.closed);
+    fs::create_dir(closed_dir.join("state.tmp")).unwrap();
+    let mut expected = runtime.config().defaults;
+    let error = runtime.delete_preset(Kind::Persona, "Ada").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Done, but 1 chat(s) still name the old persona: Closed."
+    );
+    assert!(matches!(
+        error,
+        runtime::Error::PropagationIncomplete { chats, .. } if chats == ["Closed"]
+    ));
+    let persona = &saved_state(&sites.paths, &sites.closed)
+        .participants
+        .persona;
+    assert_eq!(persona.preset, "Ada");
+    reselect(&mut expected, Kind::Persona, Some(builtin::DEFAULT_PERSONA));
+    clear_overrides(&mut expected, Kind::Persona);
+    assert_eq!(saved_state(&sites.paths, &other), expected);
+    for (site, state) in sites.states() {
+        if site != "closed chat's file" {
+            assert_eq!(state, expected, "the {site}");
+        }
+    }
+    assert!(!runtime.config().item_exists(Kind::Persona, "Ada"));
+}
+
+#[test]
+fn an_open_chat_is_written_from_memory() {
+    let sites = sites("propagate-memory");
+    let runtime = &sites.runtime;
+    let hide = |chat: &mut Chat| {
+        chat.state.samplers.chat_completions.hidden_groups = vec!["penalties".to_owned()];
+    };
+    for id in [&sites.saved, &sites.unsaved] {
+        runtime.with_chat(id, hide).unwrap();
+    }
+    runtime
+       .rename_preset(Kind::Persona, "Ada", "Augusta")
+        .unwrap();
+    for id in [&sites.saved, &sites.unsaved] {
+        let state = open(runtime, id).state;
+        assert_eq!(state.participants.persona.preset, "Augusta");
+        assert_eq!(saved_state(&sites.paths, id), state);
+    }
+    runtime.delete_preset(Kind::Character, "Aria").unwrap();
+    for id in [&sites.saved, &sites.unsaved] {
+        let state = open(runtime, id).state;
+        assert_eq!(
+            state.participants.character.preset,
+            builtin::DEFAULT_CHARACTER
+        );
+        assert_eq!(state.samplers.chat_completions.hidden_groups, ["penalties"]);
+        assert_eq!(saved_state(&sites.paths, id), state);
+    }
+    assert!(!sites.paths.chats_dir.join(&sites.temporary).exists());
+}
+
+#[test]
+fn a_rename_to_the_same_name_touches_nothing() {
+    let sites = sites("propagate-same-name");
+    let runtime = &sites.runtime;
+    let closed_dir = sites.paths.chats_dir.join(&sites.closed);
+    fs::create_dir(closed_dir.join("state.tmp")).unwrap();
+    let before = sites.states();
+    let files = [&sites.saved, &sites.closed].map(|id| {
+        let path = sites.paths.chats_dir.join(id).join("state.json");
+        fs::metadata(path).unwrap().modified().unwrap()
+    });
+    let inputs = inputs(&sites);
+    runtime.parity(|parity| parity.record(&inputs, 12));
+    for (kind, name) in PRESETS {
+        let saved = runtime
+            .rename_preset(kind, name, &format!(" {name} "))
+            .unwrap();
+        assert_eq!(saved, name);
+    }
+    assert_eq!(sites.states(), before);
+    assert!(!sites.unsaved_file().exists());
+    let after = [&sites.saved, &sites.closed].map(|id| {
+        let path = sites.paths.chats_dir.join(id).join("state.json");
+        fs::metadata(path).unwrap().modified().unwrap()
+    });
+    assert_eq!(after, files);
+    assert_eq!(runtime.parity(|parity| parity.delta(&inputs)), Some(12));
 }
