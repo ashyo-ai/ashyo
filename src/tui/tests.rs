@@ -243,6 +243,19 @@ fn click(app: &mut App, x: u16, y: u16) {
     mouse(app, MouseEventKind::Up(MouseButton::Left), x, y);
 }
 
+/// The text [`drag`] selects.
+fn drag_select(app: &mut App, from: (u16, u16), to: (u16, u16)) -> String {
+    drag(app, from, to);
+    app.selected_text().unwrap()
+}
+
+/// Press the left button at `from`, drag to `to`, and release it there.
+fn drag(app: &mut App, from: (u16, u16), to: (u16, u16)) {
+    mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
+    mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
+    mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
+}
+
 /// The buffer `app` draws on a terminal of `width` by `height` cells.
 fn draw(app: &mut App, width: u16, height: u16) -> Buffer {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -1043,19 +1056,7 @@ fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
         "    lazy dog and keeps running far"
     );
     assert_eq!(row(&buffer, first + 2), "    away");
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, first);
-    mouse(
-        &mut app,
-        MouseEventKind::Drag(MouseButton::Left),
-        30,
-        first + 2,
-    );
-    mouse(
-        &mut app,
-        MouseEventKind::Up(MouseButton::Left),
-        30,
-        first + 2,
-    );
+    drag(&mut app, (8, first), (30, first + 2));
     assert!(app.selection.on);
     let copied = app.selected_text().unwrap();
     assert!(
@@ -1073,9 +1074,7 @@ fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
     assert_eq!(app.output, [clipboard::copy(&copied)]);
     assert!(!app.selection.on);
     assert!(!app.quit);
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, first);
-    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 13, first);
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 13, first);
+    drag(&mut app, (8, first), (13, first));
     assert_eq!(app.selected_text().as_deref(), Some("quick "));
     click(&mut app, 3, first);
     assert!(
@@ -1090,9 +1089,7 @@ fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
     type_text(&mut app, "cut this out");
     draw(&mut app, 40, 20);
     let y = app.layout.composer_top() + 1;
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 5, y);
-    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 10, y);
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 10, y);
+    drag(&mut app, (5, y), (10, y));
     assert_eq!(app.composer.editor.selected_text(), Some(" this"));
     let buffer = draw(&mut app, 40, 20);
     assert_eq!(buffer[(7, y)].bg, P.selection);
@@ -4816,25 +4813,11 @@ fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
     assert_eq!(layout.activity, 2);
     for y in [layout.transcript, layout.transcript + 1] {
         app.focus = Focus::Composer;
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 10, y);
-        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 20, y);
-        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 20, y);
+        drag(&mut app, (10, y), (20, y));
         assert_eq!(app.focus, Focus::Transcript);
         assert!(!app.selection.on && app.selected_text().is_none());
     }
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 4, 0);
-    mouse(
-        &mut app,
-        MouseEventKind::Drag(MouseButton::Left),
-        10,
-        layout.transcript + 1,
-    );
-    mouse(
-        &mut app,
-        MouseEventKind::Up(MouseButton::Left),
-        10,
-        layout.transcript + 1,
-    );
+    drag(&mut app, (4, 0), (10, layout.transcript + 1));
     let (_, head) = app.selection_bounds();
     let last = app.transcript.offset + usize::from(layout.transcript) - 1;
     assert!(
@@ -6921,38 +6904,35 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_it_was_said() {
         "    Bold start of a line that wraps"
     );
     assert_eq!(row(&buffer, at("An item")), "    • An item.");
-    let select = |app: &mut App, from: (u16, u16), to: (u16, u16)| {
-        mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
-        mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
-        mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
-        app.selected_text().unwrap()
-    };
     let from = |text: &str| said.find(text).unwrap();
     assert_eq!(
-        select(&mut app, (2, at("Bold")), (39, at("The end"))),
+        drag_select(&mut app, (2, at("Bold")), (39, at("The end"))),
         said,
         "from before the first row's text to past the last's, marks, bullet, table, and rule \
          and all"
     );
     assert_eq!(
-        select(&mut app, (5, at("Bold")), (9, at("Bold"))),
+        drag_select(&mut app, (5, at("Bold")), (9, at("Bold"))),
         "old** s",
         "a drag inside a line copies the markdown between the two characters"
     );
-    assert_eq!(select(&mut app, (4, at("Bold")), (7, at("Bold"))), "Bold");
+    assert_eq!(
+        drag_select(&mut app, (4, at("Bold")), (7, at("Bold"))),
+        "Bold"
+    );
     let across = row(&buffer, at("across")).find("across").unwrap() as u16;
     assert_eq!(
-        select(&mut app, (across, at("across")), (6, at("An item"))),
+        drag_select(&mut app, (across, at("across")), (6, at("An item"))),
         &said[from("across")..from("- An") + 3],
         "across rows, from the first character's byte to the last's"
     );
     assert_eq!(
-        select(&mut app, (4, at("─┼─")), (8, at("─┼─"))),
+        drag_select(&mut app, (4, at("─┼─")), (8, at("─┼─"))),
         "",
         "a table's border has no text of its own"
     );
     assert_eq!(
-        select(&mut app, (4, at("a │ b")), (4, at("1 │ 2"))),
+        drag_select(&mut app, (4, at("a │ b")), (4, at("1 │ 2"))),
         &said[from("a |")..from("1 |") + 1],
         "the border keeps the selection whole"
     );
@@ -6982,24 +6962,24 @@ fn crlf_text_with_non_ascii_renders_and_copies_the_span_it_was_said_in() {
     );
     let buffer = draw(&mut app, 40, 30);
     let at = |text: &str| (0..30).find(|&y| row(&buffer, y).contains(text)).unwrap();
-    let select = |app: &mut App, from: (u16, u16), to: (u16, u16)| {
-        mouse(app, MouseEventKind::Down(MouseButton::Left), from.0, from.1);
-        mouse(app, MouseEventKind::Drag(MouseButton::Left), to.0, to.1);
-        mouse(app, MouseEventKind::Up(MouseButton::Left), to.0, to.1);
-        app.selected_text().unwrap()
-    };
     let from = |text: &str| said.find(text).unwrap();
-    assert_eq!(select(&mut app, (2, at("Café")), (39, at("Énd"))), said);
     assert_eq!(
-        select(&mut app, (6, at("Naïve")), (11, at("Naïve"))),
+        drag_select(&mut app, (2, at("Café")), (39, at("Énd"))),
+        said
+    );
+    assert_eq!(
+        drag_select(&mut app, (6, at("Naïve")), (11, at("Naïve"))),
         &said[from("ïve")..from("bôld") + "bô".len()]
     );
     assert_eq!(
-        select(&mut app, (8, at("Naïve")), (6, at("sécond"))),
+        drag_select(&mut app, (8, at("Naïve")), (6, at("sécond"))),
         &said[from("e **")..from("sécond") + "séc".len()],
         "across a line ending said as \\r\\n"
     );
-    assert_eq!(select(&mut app, (6, at("cödé")), (7, at("cödé"))), "öd");
+    assert_eq!(
+        drag_select(&mut app, (6, at("cödé")), (7, at("cödé"))),
+        "öd"
+    );
 
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
@@ -7468,9 +7448,7 @@ fn each_scheme_paints_its_base_its_text_and_its_selection_band() {
         assert_eq!(buffer[(0, y)].bg, base, "{scheme:?}");
         assert_eq!(buffer[(4, y)].fg, text, "{scheme:?}: the message's text");
         assert_eq!(buffer[(4, y)].bg, base, "{scheme:?}");
-        mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 4, y);
-        mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 12, y);
-        mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 12, y);
+        drag(&mut app, (4, y), (12, y));
         assert!(app.selection.on);
         let buffer = draw(&mut app, 40, 20);
         assert_eq!(buffer[(8, y)].bg, selection, "{scheme:?}: the band");
