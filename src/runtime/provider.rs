@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use log::warn;
 use serde_json::{Map, Value, json};
 
-use crate::chat::{self, Chat, Message, ModelMessage, SettingsPatch};
+use crate::chat::{self, Chat, Message, ModelMessage};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Calibration, Collector, Estimate, Estimator, Fit, Method, Overhead, ParityDeltas, Plan,
@@ -20,6 +20,7 @@ use crate::provider::{
     render_proxy_prompt,
 };
 use crate::report::Chain;
+use crate::settings_patch;
 use crate::tokenizer::{ModelSlugs, select_tokenizer_vocabulary};
 use crate::transport::{self, Request};
 
@@ -737,11 +738,10 @@ impl Runtime {
     ) -> Result<Vec<Model>> {
         let config = self.config();
         let mut chat = Chat::new(None);
-        let patch = SettingsPatch {
+        let patch = settings_patch!(
             connection_preset: Some(name.map(str::to_owned)),
             connection_overrides: values.clone(),
-            ..Default::default()
-        };
+        );
         chat.update_settings(&mut config.clone(), &patch)?;
         Adapter::new(self, &chat, &config)?.list_models()
     }
@@ -790,11 +790,10 @@ mod tests {
     /// A saved OpenRouter chat, open.
     fn openrouter_chat(runtime: &Runtime) -> String {
         let id = runtime.create_chat(None);
-        let patch = SettingsPatch {
+        let patch = settings_patch!(
             connection_provider: Some(Some(ProviderKey::Openrouter)),
             connection_overrides: Map::from_iter([("model".to_owned(), json!("test/model-1"))]),
-            ..Default::default()
-        };
+        );
         runtime.update_chat_settings(&id, &patch).unwrap();
         id
     }

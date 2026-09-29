@@ -75,6 +75,18 @@ pub struct SettingsPatch {
     pub character_overrides: Overrides,
 }
 
+/// A [`SettingsPatch`] changing only the parts given as `part: value`, every other part left at
+/// its default, changing nothing.
+#[macro_export]
+macro_rules! settings_patch {
+    ($($part:ident: $value:expr),+ $(,)?) => {
+        $crate::chat::SettingsPatch {
+            $($part: $value,)+
+            ..$crate::chat::SettingsPatch::default()
+        }
+    };
+}
+
 /// What a log entry shows in place of an API key.
 const REDACTED: &str = "[redacted]";
 

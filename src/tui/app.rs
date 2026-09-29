@@ -15,6 +15,7 @@ use ashyo::chat::{SettingsPatch, Timestamp};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{Answer, Direction, HistoryEntry, Runtime, StreamEvent};
+use ashyo::settings_patch;
 use ashyo::view::{ChatQuery, ChatSort, TurnView};
 use log::error;
 use serde_json::{Map, Value};
@@ -30,13 +31,6 @@ use super::library::Library;
 use super::picker::{Entry, Picker};
 use super::settings::Settings;
 use super::tree::Tree;
-
-/// A [`SettingsPatch`] changing only the fields given as `field: value`, the rest default.
-macro_rules! patch {
-    ($($field:ident: $value:expr),+ $(,)?) => {
-        SettingsPatch { $($field: $value,)+ ..SettingsPatch::default() }
-    };
-}
 
 /// A box over the frame, taking every key until it closes.
 pub enum Surface {
@@ -912,8 +906,10 @@ impl App {
                 });
                 settings.content.testing = Some(request);
             }
-            Action::ResetSamplers => self.patch(patch!(discard_sampler_overrides: true))?,
-            Action::Neutralize => self.patch(patch!(use_sampler_defaults: true))?,
+            Action::ResetSamplers => {
+                self.patch(settings_patch!(discard_sampler_overrides: true))?
+            }
+            Action::Neutralize => self.patch(settings_patch!(use_sampler_defaults: true))?,
             Action::OpenLibrary => {
                 let library = Board::library(&runtime);
                 self.boxes.push(Surface::Library(Box::new(library)));
@@ -1050,16 +1046,20 @@ impl App {
             Target::Select(kind) => {
                 return self.act(Action::Select(kind, decode(value)?, false));
             }
-            Target::Provider => patch!(
+            Target::Provider => settings_patch!(
                 connection_provider: Some(decode::<Option<ProviderKey>>(value)?),
             ),
-            Target::Protocol => patch!(connection_protocol: Some(decode::<Protocol>(value)?)),
-            Target::Connection(key) => patch!(connection_overrides: one(key, value)),
-            Target::Sampler(key) => patch!(sampler_overrides: one(key, value)),
-            Target::GlobalBans => patch!(global_banned_tokens: Some(decode(value)?)),
-            Target::SystemPrompt => patch!(system_prompt: Some(Some(decode(value)?))),
-            Target::Participant(Kind::Persona, key) => patch!(persona_overrides: one(key, value)),
-            Target::Participant(_, key) => patch!(character_overrides: one(key, value)),
+            Target::Protocol => {
+                settings_patch!(connection_protocol: Some(decode::<Protocol>(value)?))
+            }
+            Target::Connection(key) => settings_patch!(connection_overrides: one(key, value)),
+            Target::Sampler(key) => settings_patch!(sampler_overrides: one(key, value)),
+            Target::GlobalBans => settings_patch!(global_banned_tokens: Some(decode(value)?)),
+            Target::SystemPrompt => settings_patch!(system_prompt: Some(Some(decode(value)?))),
+            Target::Participant(Kind::Persona, key) => {
+                settings_patch!(persona_overrides: one(key, value))
+            }
+            Target::Participant(_, key) => settings_patch!(character_overrides: one(key, value)),
             Target::HiddenGroup(title) => {
                 let Some(Surface::Settings(settings)) = self.boxes.last() else {
                     return Ok(());
@@ -1069,7 +1069,7 @@ impl App {
                 if value == Value::Bool(true) {
                     hidden.push(title.to_owned());
                 }
-                patch!(sampler_hidden_groups: Some(hidden))
+                settings_patch!(sampler_hidden_groups: Some(hidden))
             }
             Target::Shown(kind) => {
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
@@ -1103,13 +1103,13 @@ impl App {
     fn reset(&mut self, target: Target) -> Outcome {
         let keys = |key: &str| vec![key.to_owned()];
         let patch = match target {
-            Target::Provider => patch!(connection_resets: keys("provider")),
-            Target::Protocol => patch!(connection_resets: keys("protocol")),
-            Target::Connection(key) => patch!(connection_resets: keys(key)),
-            Target::Sampler(key) => patch!(sampler_resets: keys(key)),
-            Target::SystemPrompt => patch!(system_prompt: Some(None)),
-            Target::Participant(Kind::Persona, key) => patch!(persona_resets: keys(key)),
-            Target::Participant(_, key) => patch!(character_resets: keys(key)),
+            Target::Provider => settings_patch!(connection_resets: keys("provider")),
+            Target::Protocol => settings_patch!(connection_resets: keys("protocol")),
+            Target::Connection(key) => settings_patch!(connection_resets: keys(key)),
+            Target::Sampler(key) => settings_patch!(sampler_resets: keys(key)),
+            Target::SystemPrompt => settings_patch!(system_prompt: Some(None)),
+            Target::Participant(Kind::Persona, key) => settings_patch!(persona_resets: keys(key)),
+            Target::Participant(_, key) => settings_patch!(character_resets: keys(key)),
             _ => return Err("Nothing to reset.".to_owned()),
         };
         self.patch(patch)
@@ -1377,19 +1377,23 @@ impl App {
 /// if `discard`.
 fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, String> {
     Ok(match kind {
-        Kind::Connection => patch!(connection_preset: Some(name)),
-        Kind::ChatCompletions | Kind::TextCompletions => patch!(
+        Kind::Connection => settings_patch!(connection_preset: Some(name)),
+        Kind::ChatCompletions | Kind::TextCompletions => settings_patch!(
             sampler_preset: Some(name),
             discard_sampler_overrides: discard,
         ),
-        Kind::SystemPrompt => patch!(
+        Kind::SystemPrompt => settings_patch!(
             system_prompt_preset: Some(name),
             discard_system_prompt_override: discard,
         ),
-        Kind::ContextTemplate => patch!(context_template: Some(name)),
-        Kind::InstructTemplate => patch!(instruct_template: Some(name)),
-        Kind::Persona => patch!(persona: Some(name.ok_or("A persona is always selected.")?)),
-        Kind::Character => patch!(character: Some(name.ok_or("A character is always selected.")?)),
+        Kind::ContextTemplate => settings_patch!(context_template: Some(name)),
+        Kind::InstructTemplate => settings_patch!(instruct_template: Some(name)),
+        Kind::Persona => {
+            settings_patch!(persona: Some(name.ok_or("A persona is always selected.")?))
+        }
+        Kind::Character => {
+            settings_patch!(character: Some(name.ok_or("A character is always selected.")?))
+        }
     })
 }
 

@@ -11,10 +11,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
+use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::ModelProvider;
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
+use ashyo::settings_patch;
 use ashyo::view::{ContextUsage, Control, TurnView};
 use crossterm::event::{
     Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -1506,11 +1507,10 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
     app.runtime
         .update_chat_settings(
             &id,
-            &SettingsPatch {
+            &settings_patch!(
                 connection_provider: Some(Some(ProviderKey::Openrouter)),
                 connection_overrides: connection,
-                ..SettingsPatch::default()
-            },
+            ),
         )
         .unwrap();
     app.runtime.rename_chat(&id, "Picnic").unwrap();
@@ -1971,11 +1971,10 @@ fn connect(app: &mut App, id: &str) {
         .local_addr()
         .unwrap()
         .port();
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(Some("Local".to_owned())),
         connection_overrides: Map::from_iter([("port".to_owned(), json!(port))]),
-        ..SettingsPatch::default()
-    };
+    );
     app.runtime.update_chat_settings(id, &patch).unwrap();
     app.refresh();
 }
@@ -2586,10 +2585,9 @@ fn the_inspector_shows_a_send_a_generating_swipe_and_a_continue_before_it_sends_
         let tail = add_model_turn(&app, &id, "It was late.", "");
         app.perform(Action::OpenChat(id.clone()));
         connect(&mut app, &id);
-        let model = SettingsPatch {
+        let model = settings_patch!(
             connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]),
-            ..SettingsPatch::default()
-        };
+        );
         app.runtime.update_chat_settings(&id, &model).unwrap();
         app.refresh();
         command(&mut app, "/inspector");
@@ -2769,10 +2767,7 @@ fn the_transcripts_letter_keys_and_the_edit_prompts_are_gone() {
 /// Put the shown chat on OpenRouter speaking Chat Completions.
 fn on_chat_completions(app: &mut App) {
     let id = app.chat.as_ref().unwrap().id.clone();
-    let patch = SettingsPatch {
-        connection_provider: Some(Some(ProviderKey::Openrouter)),
-        ..SettingsPatch::default()
-    };
+    let patch = settings_patch!(connection_provider: Some(Some(ProviderKey::Openrouter)));
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
 }
@@ -3615,10 +3610,9 @@ fn the_inspector_opens_loading_and_the_inspection_answers_it_off_the_input_threa
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
-    let sized = SettingsPatch {
+    let sized = settings_patch!(
         connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]),
-        ..SettingsPatch::default()
-    };
+    );
     app.runtime.update_chat_settings(&id, &sized).unwrap();
     command(&mut app, "/inspector");
     let inspect = |app: &mut App| {
@@ -3728,10 +3722,9 @@ fn a_failed_inspection_closes_the_inspector_and_is_reported() {
     });
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
-    let tiny = SettingsPatch {
+    let tiny = settings_patch!(
         connection_overrides: Map::from_iter([("context_size".to_owned(), json!(64))]),
-        ..SettingsPatch::default()
-    };
+    );
     app.runtime.update_chat_settings(&id, &tiny).unwrap();
     command(&mut app, "/inspector");
     type_text(&mut app, "Hi");
@@ -5647,11 +5640,10 @@ fn koboldcpp_backend(path: &str) -> (u16, String) {
 fn on_koboldcpp(app: &mut App, port: u16) {
     let id = app.chat.as_ref().unwrap().id.clone();
     let connection = json!({"address": "127.0.0.1", "port": port});
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_preset: Some(Some("Local".to_owned())),
         connection_overrides: connection.as_object().unwrap().clone(),
-        ..SettingsPatch::default()
-    };
+    );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
 }
@@ -5677,10 +5669,7 @@ fn loopback_models(port: u16) -> ListModels {
             }
             Listing::Preset(name) => {
                 let mut chat = ashyo::chat::Chat::new(None);
-                let patch = SettingsPatch {
-                    connection_preset: Some(Some(name.clone())),
-                    ..SettingsPatch::default()
-                };
+                let patch = settings_patch!(connection_preset: Some(Some(name.clone())));
                 chat.update_settings(&mut config.clone(), &patch)?;
                 chat
             }
@@ -5700,11 +5689,10 @@ const MODELS: &str = r#"{"data":[
 fn on_openrouter(app: &mut App, model: &str) {
     let id = app.chat.as_ref().unwrap().id.clone();
     let connection = json!({"model": model}).as_object().unwrap().clone();
-    let patch = SettingsPatch {
+    let patch = settings_patch!(
         connection_provider: Some(Some(ProviderKey::Openrouter)),
         connection_overrides: connection,
-        ..SettingsPatch::default()
-    };
+    );
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
 }
@@ -5805,10 +5793,7 @@ fn the_model_picker_is_refused() {
         failure(&mut app).as_deref(),
         Some("Choose a connection provider first.")
     );
-    let local = SettingsPatch {
-        connection_preset: Some(Some("Local".to_owned())),
-        ..SettingsPatch::default()
-    };
+    let local = settings_patch!(connection_preset: Some(Some("Local".to_owned())));
     app.runtime.update_chat_settings(&id, &local).unwrap();
     command(&mut app, "/model");
     assert_eq!(
