@@ -154,13 +154,17 @@ fn template_overhead_is_read_from_the_template_and_left_out_of_content() {
         ("mistral", &[]),
         ("qwen3.5", &[]),
     ];
-    for &(name, ids) in expected {
-        let vocabulary = vocabularies.get(name).unwrap();
-        assert_eq!(vocabulary.template_overhead_ids(), ids, "{name}");
-        for id in ids {
-            assert!(!vocabulary.encode("Hello there.").unwrap().contains(id), "{name}");
+    std::thread::scope(|scope| {
+        for &(name, ids) in expected {
+            scope.spawn(move || {
+                let vocabulary = vocabularies.get(name).unwrap();
+                assert_eq!(vocabulary.template_overhead_ids(), ids, "{name}");
+                for id in ids {
+                    assert!(!vocabulary.encode("Hello there.").unwrap().contains(id), "{name}");
+                }
+            });
         }
-    }
+    });
     let llama3 = vocabularies.get("llama3").unwrap();
     assert!(llama3.encode("").unwrap().is_empty());
     assert_eq!(llama3.count("Hello there.").unwrap(), llama3.encode("Hello there.").unwrap().len());
