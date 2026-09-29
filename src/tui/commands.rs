@@ -18,6 +18,16 @@ pub struct Command {
 }
 
 impl Command {
+    /// The command `name` taking nothing, doing what `description` says.
+    const fn bare(name: &'static str, description: &'static str) -> Command {
+        Command {
+            name,
+            argument: None,
+            kind: Kind::None,
+            description,
+        }
+    }
+
     /// Whether taking the name from the dock leaves a space for an argument after it.
     pub fn takes_argument(&self) -> bool {
         self.kind != Kind::None
@@ -54,66 +64,21 @@ pub const COMMANDS: &[Command] = &[
         kind: Kind::Text,
         description: "Rename the chat",
     },
-    Command {
-        name: NEW,
-        argument: None,
-        kind: Kind::None,
-        description: "Start a new chat, leaving this one as it is",
-    },
-    Command {
-        name: TREE,
-        argument: None,
-        kind: Kind::None,
-        description: "Open the turn tree",
-    },
+    Command::bare(NEW, "Start a new chat, leaving this one as it is"),
+    Command::bare(TREE, "Open the turn tree"),
     Command {
         name: CHAT,
         argument: Some("[temp]"),
         kind: Kind::Values(&[TEMP]),
         description: "Open a chat, or start a temporary one",
     },
-    Command {
-        name: CLOSE,
-        argument: None,
-        kind: Kind::None,
-        description: "Close this chat",
-    },
-    Command {
-        name: DELETE,
-        argument: None,
-        kind: Kind::None,
-        description: "Delete messages",
-    },
-    Command {
-        name: INSPECTOR,
-        argument: None,
-        kind: Kind::None,
-        description: INSPECTOR_OFF,
-    },
-    Command {
-        name: KEYS,
-        argument: None,
-        kind: Kind::None,
-        description: "Show keyboard shortcuts",
-    },
-    Command {
-        name: SETTINGS,
-        argument: None,
-        kind: Kind::None,
-        description: "Open the settings menu",
-    },
-    Command {
-        name: LIBRARY,
-        argument: None,
-        kind: Kind::None,
-        description: "Open the library",
-    },
-    Command {
-        name: QUIT,
-        argument: None,
-        kind: Kind::None,
-        description: "Exit the application",
-    },
+    Command::bare(CLOSE, "Close this chat"),
+    Command::bare(DELETE, "Delete messages"),
+    Command::bare(INSPECTOR, INSPECTOR_OFF),
+    Command::bare(KEYS, "Show keyboard shortcuts"),
+    Command::bare(SETTINGS, "Open the settings menu"),
+    Command::bare(LIBRARY, "Open the library"),
+    Command::bare(QUIT, "Exit the application"),
 ];
 
 /// What `/inspector` reads with the prompt inspector off, and on.
