@@ -199,6 +199,13 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
 /// The message id (none for the live generation) and whether it is the reasoning.
 type Which = (Option<String>, bool);
 
+/// A rendering's rows at an indent and width.
+struct Wrapped {
+    indent: usize,
+    width: usize,
+    rows: Vec<Row>,
+}
+
 /// A failure or a notice reported while the chat was open, after the turn it followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -293,8 +300,8 @@ pub struct Chat {
     pub notes: Vec<Note>,
     pub status: Status,
     pub live: Option<Live>,
-    /// The messages' contents and reasoning as last rendered, before wrapping.
-    renders: RefCell<HashMap<Which, Rendering>>,
+    /// The messages' contents and reasoning as last rendered, and as last wrapped.
+    renders: RefCell<HashMap<Which, (Rendering, Option<Wrapped>)>>,
 }
 
 fn blank(text: &str) -> bool {
@@ -778,12 +785,31 @@ impl Chat {
         rows
     }
 
-    /// Keeps the rendering, fed only what it adds while it streams.
+    /// Keeps the rendering, fed only what it adds while it streams, and its rows until it or their width changes.
     fn render(&self, rows: &mut Rows, said: Said, indent: usize, width: usize, flags: Flags) {
         let mut renders = self.renders.borrow_mut();
-        let rendering = (renders.entry(said.which)).or_insert_with(|| Rendering::new(flags, said.base));
-        rendering.update(said.text, said.base, flags, said.streaming);
-        rows.lines(said.text, &rendering.lines(), indent, width);
+        let (rendering, wrapped) =
+            (renders.entry(said.which)).or_insert_with(|| (Rendering::new(flags, said.base), None));
+        if rendering.update(said.text, said.base, flags, said.streaming) {
+            *wrapped = None;
+        }
+        let index = rows.texts.len();
+        match wrapped.as_ref().filter(|wrapped| (wrapped.indent, wrapped.width) == (indent, width)) {
+            Some(wrapped) => {
+                rows.rows.extend(wrapped.rows.iter().cloned().map(|mut row| {
+                    if let Some(source) = &mut row.source {
+                        source.text = index;
+                    }
+                    row
+                }));
+                rows.texts.push(said.text.to_owned());
+            }
+            None => {
+                let start = rows.rows.len();
+                rows.lines(said.text, &rendering.lines(), indent, width);
+                *wrapped = Some(Wrapped { indent, width, rows: rows.rows[start..].to_vec() });
+            }
+        }
     }
 
     /// Nothing when blank; a waiting label, not the message's, is drawn as is.

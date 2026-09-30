@@ -255,13 +255,15 @@ impl Rendering {
         }
     }
 
-    /// Feeds what `text` adds while `streaming`; any other change renders afresh.
-    pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) {
+    /// Feeds what `text` adds while `streaming`; any other change renders afresh. Whether the lines changed.
+    pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) -> bool {
         let grown = text.starts_with(self.text.as_str()) && !(self.finished && text != self.text);
-        if flags != self.flags || base != self.base || !grown {
+        let fresh = flags != self.flags || base != self.base || !grown;
+        if fresh {
             *self = Rendering::new(flags, base);
         }
         let rest = &text[self.text.len()..];
+        let finishing = !streaming && !self.finished && matches!(self.body, Body::Markdown(_));
         match &mut self.body {
             Body::Markdown(markdown) => {
                 if !rest.is_empty() {
@@ -282,9 +284,11 @@ impl Rendering {
                 }
             }
         }
+        let changed = fresh || !rest.is_empty() || finishing;
         if !rest.is_empty() {
             self.text.push_str(rest);
         }
+        changed
     }
 
     /// A blank line between two blocks.
