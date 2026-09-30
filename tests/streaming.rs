@@ -593,6 +593,22 @@ fn a_refused_generation_is_logged_once_without_the_api_key() {
     assert!(logs::lines_since(mark).iter().all(|line| !line.contains(STUB_KEY)));
 }
 
+#[test]
+fn a_down_endpoint_is_warned_of_once_not_once_per_count() {
+    let runtime = runtime("refused-endpoint-log");
+    stage(&runtime, json!({}));
+    let port = closed_port();
+    let id = koboldcpp_chat(&runtime, port);
+    let mark = logs::mark();
+    send(&runtime, &id, "Hello there.");
+    send(&runtime, &id, "Are you there?");
+    let label = format!("127.0.0.1:{port}");
+    let warnings: Vec<String> =
+        logs::reports_since(mark, &label).into_iter().filter(|line| line.starts_with("WARN ")).collect();
+    assert_eq!(warnings.len(), 1, "{warnings:#?}");
+    assert!(warnings[0].starts_with(&format!("WARN ashyo::transport::endpoint {label} failed probe 1")));
+}
+
 // Swiping.
 
 #[test]

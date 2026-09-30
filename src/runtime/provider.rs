@@ -4,7 +4,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use log::warn;
+use log::{Level, log, warn};
 use serde_json::{Map, Value, json};
 
 use crate::chat::{self, Chat, Message};
@@ -44,14 +44,31 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
     }
 }
 
-/// None when it failed, logged at `warn` as `what` learning nothing.
-pub(crate) fn learned<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
-    result.inspect_err(|error| warn!("{what} learned nothing: {}", Chain(error))).ok()
+/// Whether `error` or a source of it is an endpoint refusing or not answering, which the endpoint
+/// reports itself.
+fn endpoint_down(error: &(dyn std::error::Error + 'static)) -> bool {
+    std::iter::successors(Some(error), |error| error.source()).any(|error| {
+        matches!(
+            error.downcast_ref(),
+            Some(transport::Error::EndpointRefused { .. } | transport::Error::EndpointUnavailable { .. })
+        )
+    })
 }
 
-/// None when it failed, logged at `warn` as `what` falling back a rung.
+/// `warn` for what degraded the endpoint did not already report, else `debug`.
+fn degraded(error: &(dyn std::error::Error + 'static), what: &str, outcome: &str) {
+    let level = if endpoint_down(error) { Level::Debug } else { Level::Warn };
+    log!(level, "{what} {outcome}: {}", Chain(error));
+}
+
+/// None when it failed, logged as `what` learning nothing.
+pub(crate) fn learned<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
+    result.inspect_err(|error| degraded(error, what, "learned nothing")).ok()
+}
+
+/// None when it failed, logged as `what` falling back a rung.
 pub(crate) fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
-    result.inspect_err(|error| warn!("{what} fell back a rung: {}", Chain(error))).ok()
+    result.inspect_err(|error| degraded(error, what, "fell back a rung")).ok()
 }
 
 /// A count as a message keeps it, none below zero.
