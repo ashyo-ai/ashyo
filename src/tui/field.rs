@@ -43,20 +43,43 @@ pub struct Field {
     pub control: Control,
     pub value: Value,
     pub integer: bool,
+    /// Whether an integer's edit takes a leading `-`: its minimum is below zero.
+    pub signed: bool,
     pub options: Vec<(Value, String)>,
 }
 
 impl Field {
     pub fn new(target: Target, control: Control, value: Value) -> Field {
-        Field { target, control, value, integer: false, options: Vec::new() }
+        Field { target, control, value, integer: false, signed: false, options: Vec::new() }
     }
 
     pub fn options(self, options: Vec<(Value, String)>) -> Field {
         Field { options, ..self }
     }
 
-    pub fn integer(self, integer: bool) -> Field {
-        Field { integer, ..self }
+    /// Signed when `min` is below zero; every integer field declares one.
+    pub fn integer(self, integer: bool, min: Option<Number>) -> Field {
+        let signed = integer && min.is_some_and(Number::is_negative);
+        Field { integer, signed, ..self }
+    }
+
+    /// Whether `c` typed at byte `at`, before `after`, registers: in an integer only a digit, not
+    /// before its sign, and a sign when signed, leading, and the only one; anything elsewhere.
+    pub fn admits(&self, c: char, at: usize, after: &str) -> bool {
+        if !(self.integer && self.control == Control::Number) {
+            return true;
+        }
+        let before_sign = at == 0 && after.starts_with('-');
+        match c {
+            '0'..='9' => !before_sign,
+            '-' => self.signed && at == 0 && !before_sign,
+            _ => false,
+        }
+    }
+
+    /// Whether a paste lands in its edit: a textual field's, not a number's.
+    pub fn pastes(&self) -> bool {
+        self.control != Control::Number
     }
 
     /// Whether the value is chosen from its options rather than typed.
@@ -84,8 +107,7 @@ impl Field {
         }
     }
 
-    /// A number (null when blank), a list's non-blank lines, structured JSON, else a string; a
-    /// sampler's fraction goes to the runtime, which refuses it in the sampler's own words.
+    /// A number (null when blank), a list's non-blank lines, structured JSON, else a string.
     pub fn parse(&self, text: &str) -> Result<Value, String> {
         match self.control {
             Control::Number => {
@@ -93,11 +115,10 @@ impl Field {
                 if text.is_empty() {
                     return Ok(Value::Null);
                 }
-                let fraction = !self.integer || matches!(self.target, Target::Sampler(_));
-                let number = match text.parse::<i64>() {
-                    Ok(number) if self.integer => Some(Value::from(number)),
-                    _ if fraction => text.parse::<f64>().ok().map(Value::from),
-                    _ => None,
+                let number = if self.integer {
+                    text.parse::<i64>().ok().map(Value::from)
+                } else {
+                    text.parse::<f64>().ok().map(Value::from)
                 };
                 number.ok_or_else(|| format!("{text:?} is not a number."))
             }

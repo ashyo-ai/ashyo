@@ -234,7 +234,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                 rows.push(Row::heading(group.title));
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                        .integer(field.integer)
+                        .integer(field.integer, field.min)
                         .options(field::sampler_options(field));
                     let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));
@@ -261,7 +261,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                 rows.push(Row::heading(group.title));
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                        .integer(field.integer)
+                        .integer(field.integer, field.min)
                         .options(field::choices(&field.options));
                     let shown = match field.control {
                         Control::ModelProviderPicker if field.value.value.as_array().is_none_or(Vec::is_empty) => {

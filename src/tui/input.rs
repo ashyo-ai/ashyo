@@ -544,7 +544,7 @@ impl App {
         }
     }
 
-    /// A value edited in its row, a name or a path it asks for, or the models' filter.
+    /// A textual value edited in its row, a name or a path it asks for, or the models' filter.
     fn box_takes_text(&self) -> bool {
         match self.boxes.last() {
             Some(Surface::Settings(settings)) => settings.takes_text(),

@@ -34,6 +34,18 @@ fn space(c: char) -> bool {
     c.is_whitespace()
 }
 
+/// The character `key` types: a plain character, or a line break for Shift- or Alt-Enter and Ctrl-J.
+pub fn inserted(key: &KeyEvent) -> Option<char> {
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = key.modifiers.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Enter if alt || key.modifiers.contains(KeyModifiers::SHIFT) => Some('\n'),
+        KeyCode::Char('j') if control && !alt => Some('\n'),
+        KeyCode::Char(c) if !control && !alt => Some(c),
+        _ => None,
+    }
+}
+
 impl Editor {
     /// The cursor at its end.
     pub fn new(text: impl Into<String>) -> Editor {
@@ -211,21 +223,23 @@ impl Editor {
         self.anchor = None;
     }
 
+    /// Where the next insertion lands, and the text after it: the selection is typed over.
+    pub fn insertion(&self) -> (usize, &str) {
+        let range = self.selection().unwrap_or(self.cursor..self.cursor);
+        (range.start, &self.text[range.end..])
+    }
+
     /// The composer's edit for `key`; none for a key bound to nothing.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<EditKind> {
         let control = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let shift = key.modifiers.contains(KeyModifiers::SHIFT);
         let word = control || alt;
+        if let Some(c) = inserted(&key) {
+            self.insert_str(c.encode_utf8(&mut [0; 4]));
+            return Some(if space(c) { EditKind::Space } else { EditKind::Word });
+        }
         match key.code {
-            KeyCode::Enter if shift || alt => {
-                self.insert_str("\n");
-                return Some(EditKind::Space);
-            }
-            KeyCode::Char('j') if control && !alt => {
-                self.insert_str("\n");
-                return Some(EditKind::Space);
-            }
             KeyCode::Char('a') if control && !alt && !shift => {
                 self.anchor = Some(0);
                 self.cursor = self.text.len();
@@ -234,10 +248,6 @@ impl Editor {
                 let to = self.previous_boundary(self.cursor);
                 self.delete_to(to);
                 return Some(EditKind::Delete);
-            }
-            KeyCode::Char(c) if !control && !alt => {
-                self.insert_str(c.encode_utf8(&mut [0; 4]));
-                return Some(if space(c) { EditKind::Space } else { EditKind::Word });
             }
             KeyCode::Backspace => {
                 let to = if word { self.word_backward(self.cursor) } else { self.previous_boundary(self.cursor) };

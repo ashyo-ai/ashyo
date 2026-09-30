@@ -14,7 +14,7 @@ use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Report};
 use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
-use super::editor::Editor;
+use super::editor::{Editor, inserted};
 use super::field::{self, Field, Row, Target};
 use super::format::{self, fitting, width, wrap_words};
 use super::scroll::{LIST_CHROME, draw_list, follow_row, nearest_row};
@@ -599,17 +599,19 @@ impl<C: Content> Board<C> {
 
     pub fn takes_text(&self) -> bool {
         match &self.mode {
-            Mode::Edit(_) | Mode::Name { .. } => true,
+            Mode::Edit(_) => self.current().and_then(|row| row.field.as_ref()).is_some_and(Field::pastes),
+            Mode::Name { .. } => true,
             Mode::List(list) => list.choosing == Choosing::Models,
             _ => false,
         }
     }
 
-    /// One line only in the name or path asked for or the models' filter.
+    /// One line only in the name or path asked for or the models' filter; none in a number.
     pub fn paste(&mut self, text: &str) {
         let line = text.replace(['\r', '\n'], " ");
+        let pastes = self.takes_text();
         match &mut self.mode {
-            Mode::Edit(editor) => editor.insert_str(text),
+            Mode::Edit(editor) if pastes => editor.insert_str(text),
             Mode::Name { text, .. } => text.push_str(&line),
             Mode::List(list) if list.choosing == Choosing::Models => {
                 list.text.push_str(&line);
@@ -889,7 +891,7 @@ impl<C: Content> Board<C> {
     }
 
     /// Enter saves, a credential to its account, the field staying until the value is taken; Esc
-    /// restores; Tab does nothing.
+    /// restores; Tab does nothing; a character the field does not admit does nothing.
     fn edit_key(&mut self, key: KeyEvent, mut editor: Editor) -> Command {
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return Command::None;
@@ -906,6 +908,10 @@ impl<C: Content> Board<C> {
             }
             KeyCode::Esc => return Command::None,
             KeyCode::Tab | KeyCode::BackTab => {}
+            _ if inserted(&key).is_some_and(|c| {
+                let (at, after) = editor.insertion();
+                !field.admits(c, at, after)
+            }) => {}
             _ => {
                 editor.handle_key(key);
                 self.follow = true;

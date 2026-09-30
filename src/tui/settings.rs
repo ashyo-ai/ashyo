@@ -497,7 +497,7 @@ impl Settings {
                 });
                 let edited = if secret { Value::Null } else { value.value.clone() };
                 let edit = Field::new(Target::Connection(field.key), field.control, edited)
-                    .integer(field.integer)
+                    .integer(field.integer, field.min)
                     .options(options);
                 let row = Row::field(field.label, shown, edit).kind(Kind::Connection).overridden(value.overridden);
                 rows.push(row.note_if(notes([inherited, limits(field.min, field.max, field.step), hint])));
@@ -736,7 +736,7 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     });
     let default = value.overridden.then(|| format!("Default: {}", truncate(&show(&value.default_value))));
     let edit = Field::new(Target::Sampler(field.key), field.control, value.value.clone())
-        .integer(field.integer)
+        .integer(field.integer, field.min)
         .options(field::sampler_options(field));
     let row = Row::field(field.label.clone(), shown, edit).kind(kind).overridden(value.overridden);
     row.note_if(notes([default, limits(field.min, field.max, field.step), order]))

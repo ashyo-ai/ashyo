@@ -41,6 +41,13 @@ impl Number {
     pub fn is_integer(self) -> bool {
         matches!(self, Number::Integer(_))
     }
+
+    pub fn is_negative(self) -> bool {
+        match self {
+            Number::Integer(value) => value < 0,
+            Number::Real(value) => value < 0.0,
+        }
+    }
 }
 
 impl fmt::Display for Number {

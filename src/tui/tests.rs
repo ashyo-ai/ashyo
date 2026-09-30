@@ -663,13 +663,11 @@ fn editor_edits_by_key() {
 
 #[test]
 fn field_values_parse_as_their_control_edits_them() {
-    let number = |integer| Field::new(Target::Sampler("top_k"), Control::Number, json!(40)).integer(integer);
+    let number = |integer| Field::new(Target::Sampler("top_k"), Control::Number, json!(40)).integer(integer, None);
     assert_eq!(number(true).text(), "40");
     assert_eq!(number(true).parse(" 12 "), Ok(json!(12)));
     assert_eq!(number(true).parse(""), Ok(json!(null)));
-    assert_eq!(number(true).parse("1.5"), Ok(json!(1.5)), "a sampler's fraction is the runtime's to refuse");
-    let port = Field::new(Target::Connection("port"), Control::Number, json!(5001)).integer(true);
-    assert_eq!(port.parse("1.5"), Err("\"1.5\" is not a number.".to_owned()));
+    assert_eq!(number(true).parse("1.5"), Err("\"1.5\" is not a number.".to_owned()));
     assert_eq!(number(false).parse("1.5"), Ok(json!(1.5)));
     let list = Field::new(Target::GlobalBans, Control::BannedTokens, json!(["a", "b"]));
     assert_eq!(list.text(), "a\nb");
@@ -2312,10 +2310,6 @@ fn each_control_edits_its_value_in_its_row() {
     replace(&mut app, "[[1, -1]]");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None, "JSON");
-    set_field(&mut app, "Max length", 0, "300.5");
-    assert_eq!(failure(&mut app).as_deref(), Some("Max length must be an integer."), "a sampler's in its own words");
-    assert!(!on_rows(&mut app), "the refused value stays in the field");
-    press(&mut app, &[KeyCode::Esc]);
     open_category(&mut app, Category::Prompt);
     select_row(&mut app, "System prompt", 0);
     press(&mut app, &[KeyCode::Enter]);
@@ -2345,6 +2339,56 @@ fn each_control_edits_its_value_in_its_row() {
     assert_eq!(box_list(&mut app).cursor, 5, "the highlight on the value");
     choose(&mut app, "Unset");
     assert_eq!(value_of(&mut app, "Reasoning effort", 0).0, "None");
+}
+
+#[test]
+fn an_integer_field_registers_digits_alone_and_a_number_field_takes_no_paste() {
+    let (mut app, _events) = start("settings-numbers");
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Connection);
+    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
+    let edited = |app: &mut App| match board_mode(app) {
+        BoardMode::Edit(editor) => editor.text().to_owned(),
+        _ => panic!("no field is edited"),
+    };
+    let paste = |app: &mut App| app.handle_input(Event::Paste("7".to_owned()));
+    select_row(&mut app, "Port", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    let port = edited(&mut app);
+    type_text(&mut app, "a.x-");
+    press(&mut app, &[KeyCode::Home]);
+    type_text(&mut app, "-");
+    paste(&mut app);
+    assert_eq!(edited(&mut app), port, "no letter, fraction, or sign, leading or not, when unsigned, and no paste");
+    press(&mut app, &[KeyCode::Esc]);
+    select_row(&mut app, "Address", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    paste(&mut app);
+    assert_eq!(edited(&mut app), "127.0.0.17", "a text field takes the paste");
+    press(&mut app, &[KeyCode::Esc]);
+    open_category(&mut app, Category::Samplers);
+    select_row(&mut app, "Max length", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "300.5-");
+    paste(&mut app);
+    assert_eq!(edited(&mut app), "3005");
+    press(&mut app, &[KeyCode::Esc]);
+    select_row(&mut app, "Seed", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    clear(&mut app);
+    type_text(&mut app, "--1-");
+    press(&mut app, &[KeyCode::Home]);
+    type_text(&mut app, "-2");
+    assert_eq!(edited(&mut app), "-1", "a signed field's one leading sign, and no digit before it");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Seed", 0).0, "-1");
+    select_row(&mut app, "Temperature", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    clear(&mut app);
+    paste(&mut app);
+    type_text(&mut app, "2");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Temperature", 0).0, "2.0", "a float takes an integer, and no paste");
 }
 
 #[test]
