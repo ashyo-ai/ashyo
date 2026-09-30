@@ -103,6 +103,8 @@ struct Shared {
     requests: u64,
     /// The stop flags of the running requests that can be cancelled, by number.
     stops: HashMap<u64, Arc<AtomicBool>>,
+    /// The stop flag of each streaming chat's generation, shared by its requests; set before any.
+    generation_stops: HashMap<String, Arc<AtomicBool>>,
     endpoints: transport::Endpoints,
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
@@ -245,6 +247,7 @@ impl Runtime {
                     openings: 0,
                     requests: 0,
                     stops: HashMap::new(),
+                    generation_stops: HashMap::new(),
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
-use ashyo::config::{ColorScheme, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
@@ -23,6 +23,7 @@ use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
+use ashyo::transport::Request;
 use ashyo::view::{ContextUsage, Control, TurnView};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
@@ -2624,7 +2625,9 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
-    app.runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
+    let request = Request::new(&Backend::default(), "http://127.0.0.1:1", Vec::new(), String::new(), |_| String::new());
+    let request = Some(Arc::new(request));
+    app.runtime.with_chat(&id, |chat| (chat.streaming, chat.active_request) = (true, request)).unwrap();
     set_live(&mut app, Generate::Send("Hi".to_owned()));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Esc]);

@@ -26,6 +26,7 @@ pub struct Chat {
     pub turns: Vec<Turn>,
     /// Cached while the chat is open; absent until cached and after a sweep compacts the log.
     pub context_item_index: Option<ItemIndex>,
+    /// From a generation's preparation until it ends.
     pub streaming: bool,
     pub active_request: Option<Arc<Request>>,
     /// Held in memory only until the message leaves the chat; never saved.

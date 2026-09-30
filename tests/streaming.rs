@@ -966,6 +966,24 @@ fn stopping_before_any_text_discards_the_reply() {
 }
 
 #[test]
+fn stopping_a_swipe_still_preparing_sends_nothing_and_discards_it() {
+    let runtime = runtime("stop-preparing");
+    stage(&runtime, json!({}));
+    let (port, requests) = koboldcpp_tokens(&["Another take."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello there.");
+    add_model_turn(&runtime, &id, "First take.");
+    let turn = tail_turn(&runtime, &id);
+    let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
+    runtime.stop_streaming(&id).unwrap();
+    let events = run(&runtime, generation);
+    assert!(matches!(outcome(&events), StreamEvent::Discarded { turn: Some(kept), .. } if kept.id == turn.id));
+    assert_eq!(tail_turn(&runtime, &id).item_count(), 1);
+    assert!(requests.try_iter().all(|(path, _)| path != "/api/extra/generate/stream"));
+    assert_idle(&runtime, &id);
+}
+
+#[test]
 fn a_streaming_chat_refuses_another_generation_and_closing() {
     let runtime = Arc::new(runtime("streaming-refusals"));
     stage(&runtime, json!({}));

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
 use log::{Level, error, info, log, trace, warn};
@@ -215,7 +216,23 @@ impl Runtime {
             shared.publish_turn(TurnEvent::Append, chat_id, turn);
             id
         });
-        Ok(Generation { chat_id: chat_id.to_owned(), intent: Intent::Send { sent } })
+        Runtime::claim_generation(&mut shared, chat_id, Intent::Send { sent })
+    }
+
+    /// The chat streams from here until the generation ends, so a stop reaches it while it prepares.
+    fn claim_generation(shared: &mut Shared, chat_id: &str, intent: Intent) -> Result<Generation> {
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        chat.streaming = true;
+        shared.generation_stops.insert(chat_id.to_owned(), Arc::new(AtomicBool::new(false)));
+        Ok(Generation { chat_id: chat_id.to_owned(), intent })
+    }
+
+    fn end_generation(shared: &mut Shared, chat_id: &str) {
+        shared.generation_stops.remove(chat_id);
+        if let Some(chat) = shared.open_chat(chat_id) {
+            chat.streaming = false;
+            chat.active_request = None;
+        }
     }
 
     pub(super) fn active_message<'a>(
@@ -234,7 +251,8 @@ impl Runtime {
     pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let (_, _, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
-        Ok(Generation { chat_id: chat_id.to_owned(), intent: Intent::Swipe { message_id: message.id().to_owned() } })
+        let intent = Intent::Swipe { message_id: message.id().to_owned() };
+        Runtime::claim_generation(&mut shared, chat_id, intent)
     }
 
     pub fn prepare_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
@@ -242,7 +260,8 @@ impl Runtime {
         let config = shared.config.clone();
         let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
         chat.check_continuable(&config, turn, message)?;
-        Ok(Generation { chat_id: chat_id.to_owned(), intent: Intent::Continue { message_id: message.id().to_owned() } })
+        let intent = Intent::Continue { message_id: message.id().to_owned() };
+        Runtime::claim_generation(&mut shared, chat_id, intent)
     }
 
     pub fn stream(&self, generation: Generation) {
@@ -254,22 +273,29 @@ impl Runtime {
 
     fn publish_failure(&self, chat_id: String, error: Error) {
         log_failure(&chat_id, &error);
-        self.lock().publish(StreamEvent::Failed { chat_id, error });
+        let mut shared = self.lock();
+        Runtime::end_generation(&mut shared, &chat_id);
+        shared.publish(StreamEvent::Failed { chat_id, error });
     }
 
     /// The stream ends within 100 ms; the provider abort runs on a worker thread without waiting.
+    /// A generation still preparing sends nothing and asks the provider nothing.
     pub fn stop_streaming(&self, chat_id: &str) -> Result<()> {
-        {
+        let requested = {
             let mut shared = self.lock();
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
             if !chat.streaming {
                 return Err(Error::NotStreaming);
             }
-            if let Some(request) = &chat.active_request {
-                request.cancel();
+            let requested = chat.active_request.is_some();
+            if let Some(stop) = shared.generation_stops.get(chat_id) {
+                stop.store(true, Ordering::SeqCst);
             }
+            requested
+        };
+        if requested {
+            self.start_abort(&self.connection(chat_id)?);
         }
-        self.start_abort(&self.connection(chat_id)?);
         Ok(())
     }
 
@@ -382,6 +408,7 @@ impl<'a> Connection<'a> {
                     let mut shared = self.runtime.lock();
                     let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
                     let turn = view_turn(chat, &turn_id)?;
+                    Runtime::end_generation(&mut shared, chat_id);
                     shared.publish(StreamEvent::Finished { chat_id: chat_id.to_owned(), turn });
                     return Ok(());
                 }
@@ -503,12 +530,14 @@ impl<'a> Connection<'a> {
         self.ensure_context_size(chat_id)?;
         let connection = self.refreshed(chat_id)?;
         connection.ensure_model_provider_names();
-        let (request, snapshot) = connection.build_provider_request(request_type, source_turn, false)?;
+        let (mut request, snapshot) = connection.build_provider_request(request_type, source_turn, false)?;
         let state = GenerationState::new(&connection.chat, &connection.config)?;
-        let request = Arc::new(request);
         let mut shared = self.runtime.lock();
+        if let Some(stop) = shared.generation_stops.get(chat_id) {
+            request.stop = Arc::clone(stop);
+        }
+        let request = Arc::new(request);
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        chat.streaming = true;
         chat.active_request = Some(Arc::clone(&request));
         drop(shared);
         Ok(Prepared { connection, request, snapshot, state })
@@ -569,12 +598,11 @@ impl<'a> Connection<'a> {
             | StreamEvent::Notice { .. }
             | StreamEvent::RefreshFailed { .. } => {}
         }
-        if let Some(chat) = shared.open_chat(chat_id) {
-            chat.active_request = None;
-            chat.streaming = false;
-            if matches!(event, StreamEvent::Finished { .. } | StreamEvent::Stopped { .. }) {
-                chat.prompt_total = total;
-            }
+        Runtime::end_generation(&mut shared, chat_id);
+        if let Some(chat) = shared.open_chat(chat_id)
+            && matches!(event, StreamEvent::Finished { .. } | StreamEvent::Stopped { .. })
+        {
+            chat.prompt_total = total;
         }
         shared.publish(event);
     }
@@ -621,7 +649,7 @@ impl<'a> Connection<'a> {
                 );
             }
             *state = GenerationState::new(&connection.chat, &connection.config)?;
-            *request = Arc::new(retry);
+            *request = Arc::new(Request { stop: Arc::clone(&request.stop), ..retry });
             *snapshot = retry_snapshot;
             let mut shared = self.runtime.lock();
             if let Some(chat) = shared.open_chat(chat_id) {
