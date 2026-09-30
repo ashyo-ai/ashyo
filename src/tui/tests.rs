@@ -2029,6 +2029,14 @@ fn synthetic_prompt() -> ItemizedPrompt {
                 candidate: candidate(CandidateKind::SystemPrompt, "Be kind.", 3),
                 presentation: presentation("System prompt", Origin::ContextTemplate, Eviction::Never),
             },
+            Item {
+                candidate: candidate(CandidateKind::ChatMessage, &"A long reply. ".repeat(20), 40),
+                presentation: presentation(
+                    "Chat Message · Turn 3 · Assistant · Tuesday, 29 September 2026",
+                    Origin::ChatHistory,
+                    Eviction::Overflow,
+                ),
+            },
         ],
     }
 }
@@ -2073,6 +2081,7 @@ fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
     assert_eq!(title(&mut app), "Prompt itemization — Breakdown — enter: open, esc: close");
     assert_shows(&mut app, "▸ Chat Message Hello there · 4 tokens");
     assert_shows(&mut app, "▸ System prompt Be kind. · 3 tokens");
+    assert_shows(&mut app, "A long reply. A long… · 40 tokens");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "▾ System prompt  · 3 tokens");
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");

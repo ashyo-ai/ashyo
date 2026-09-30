@@ -270,15 +270,15 @@ impl Itemization {
             };
             let content = &item.candidate.content;
             let toggle = if open { "▾" } else { "▸" };
-            let mut header = vec![Span::styled(
-                format!("{toggle} {} ", item.presentation.header),
-                Style::new().add_modifier(Modifier::BOLD),
-            )];
+            let title = format!("{toggle} {} ", item.presentation.header);
+            let estimate = format!(" · {estimate}");
+            let room = width.saturating_sub(format::width(&title) + format::width(&estimate));
+            let mut header = vec![Span::styled(title, Style::new().add_modifier(Modifier::BOLD))];
             if !open {
-                let preview = format::truncate(&content.replace('\n', " "), 80);
+                let preview = format::truncate(&content.replace('\n', " "), room.min(80));
                 header.push(Span::styled(preview, fg(P.muted)));
             }
-            header.push(Span::raw(format!(" · {estimate}")));
+            header.push(Span::raw(estimate));
             let mut header = Line::from(header);
             if index == self.cursor {
                 cursor = lines.len();
