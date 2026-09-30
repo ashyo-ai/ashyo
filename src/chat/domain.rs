@@ -371,13 +371,14 @@ impl Chat {
         deleted
     }
 
-    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<()> {
+    /// Returns the moved turn's id, a copy's when it swapped past a turn shared with another branch.
+    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<String> {
         let from = (self.path().iter()).position(|turn| turn.id == id).ok_or(Error::TurnNotFound)?;
         if index >= self.item_count() {
             return Err(Error::InvalidTurnIndex);
         }
         self.move_item(from, index);
-        Ok(())
+        Ok(self.path()[index].id.clone())
     }
 
     /// With `None` the conversation sits on the chat itself, emptying the path.

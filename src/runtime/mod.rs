@@ -476,13 +476,14 @@ impl Runtime {
         self.change_chat(chat_id, |chat| Ok(chat.unregister_turns(turn_ids)), |deleted| !deleted.is_empty())
     }
 
-    /// Saves the chat; a frontend shifts the turns between the old and new index itself.
+    /// Saves the chat; a frontend shifts the turns between the old and new index itself, unless the
+    /// view's id is a copy's: then the path's shared turns were copied, and it reprojects instead.
     pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
         self.change_chat(
             chat_id,
             |chat| {
-                chat.move_turn(turn_id, index)?;
-                view_turn(chat, turn_id)
+                let moved = chat.move_turn(turn_id, index)?;
+                view_turn(chat, &moved)
             },
             |_| true,
         )

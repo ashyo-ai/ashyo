@@ -657,11 +657,15 @@ impl App {
                     chat.selecting = None;
                 }
             }
-            Action::MoveTurn(turn, index) => {
-                let turn = runtime.move_turn(&self.chat_id()?, &turn, index).map_err(error)?;
+            Action::MoveTurn(id, index) => {
+                let turn = runtime.move_turn(&self.chat_id()?, &id, index).map_err(error)?;
                 if let Some(chat) = &mut self.chat {
                     let index = turn.index;
-                    chat.put(turn);
+                    if turn.id == id {
+                        chat.put(turn);
+                    } else {
+                        chat.reproject(&runtime)?;
+                    }
                     chat.set_mark(index);
                 }
                 self.transcript.follow = true;
