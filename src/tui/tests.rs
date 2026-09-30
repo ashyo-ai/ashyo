@@ -961,7 +961,11 @@ fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
     let first = row_of(&buffer, "The quick");
     assert_eq!(row(&buffer, first), "    The quick brown fox jumps over the");
     assert_eq!(row(&buffer, first + 2), "    away");
-    drag(&mut app, (8, first), (30, first + 2));
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, first);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 30, first + 2);
+    let buffer = draw(&mut app, 40, 20);
+    assert_eq!(buffer[(8, first)].bg, P.selection, "the band shows under the drag before the release");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 30, first + 2);
     assert!(app.selection.on);
     let copied = app.selected_text().unwrap();
     assert_eq!(copied, &said["The ".len()..], "unwrapped");

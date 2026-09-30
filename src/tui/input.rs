@@ -900,12 +900,14 @@ impl App {
                     y
                 };
                 self.selection.head = self.transcript_cell(x, y);
+                self.selection.on = self.selection.anchor != self.selection.head;
             }
             None => {}
         }
     }
 
     /// A selection stands only if it moved off the cell it began on; else it was a click.
+    /// It shows while the drag goes, and a release settles it.
     fn release(&mut self) {
         if self.drag.take() == Some(Drag::Transcript) {
             self.selection.on = self.selection.anchor != self.selection.head;
