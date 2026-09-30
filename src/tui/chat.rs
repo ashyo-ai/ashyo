@@ -116,7 +116,13 @@ impl Rows {
             let chars: Vec<(usize, char)> = said.char_indices().collect();
             let ranges = wrap_ranges(&said, columns);
             let last = ranges.len().saturating_sub(1);
+            // Rows run left to right, so each takes up where the last left off.
+            let mut next = 0;
             for (row, range) in ranges.into_iter().enumerate() {
+                let from = next + chars[next..].partition_point(|&(at, _)| at < range.start);
+                next = from + chars[from..].partition_point(|&(at, _)| at < range.end);
+                let mapped = |at: usize| at.min(line.map.len());
+                let (row_chars, row_map) = (&chars[from..next], &line.map[mapped(from)..mapped(next)]);
                 let mut spans = vec![margin.clone()];
                 spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
                 let shown = slice(&line.spans, range.clone());
@@ -127,9 +133,8 @@ impl Rows {
                     spans.push(Span::styled(" ".repeat(pad), Style::new().bg(fill)));
                 }
                 let source = source.as_ref().map(|line_source| {
-                    let cells: Vec<(usize, Option<Range<usize>>)> = (chars.iter())
-                        .zip(&line.map)
-                        .filter(|((at, _), _)| range.contains(at))
+                    let cells: Vec<(usize, Option<Range<usize>>)> = (row_chars.iter())
+                        .zip(row_map)
                         .map(|(&(_, c), said)| {
                             let said = said.map(|at| at..at + c.len_utf8());
                             (format::char_width(c), said)
