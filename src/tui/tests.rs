@@ -2075,7 +2075,7 @@ fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
     assert_shows(&mut app, "▸ System prompt Be kind. · 3 tokens");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "▾ System prompt  · 3 tokens");
-    assert_shows(&mut app, "Context Template · Eviction: Never");
+    assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
     assert_shows(&mut app, "  Be kind.");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(title(&mut app), "Prompt itemization — Prompt as sent — esc: close");

@@ -258,6 +258,7 @@ impl Itemization {
         self.offset = draw_lines(buffer, window, &lines, self.offset);
     }
 
+    /// The breakdown: a header, a preview while folded, origin, eviction, trigger, and content once opened.
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {
         let mut lines = Vec::new();
         let mut cursor = 0;
@@ -287,7 +288,12 @@ impl Itemization {
             if open {
                 let presentation = &item.presentation;
                 lines.push(Line::styled(
-                    format!("  {} · {}", presentation.origin.label(), presentation.eviction.label()),
+                    format!(
+                        "  {} · {} · {}",
+                        presentation.origin.label(),
+                        presentation.eviction.label(),
+                        item.candidate.provenance.trigger.label(),
+                    ),
                     fg(P.muted),
                 ));
                 for line in wrap(content, width.saturating_sub(2)) {
