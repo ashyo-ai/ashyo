@@ -571,8 +571,10 @@ impl App {
         if self.quit_prompt.is_some() {
             return;
         }
+        // Terminals send a paste's line feeds as CR (tmux, xterm).
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.set_focus(Focus::Composer);
-        self.composer.edit(EditKind::Other, |editor| editor.insert_str(text));
+        self.composer.edit(EditKind::Other, |editor| editor.insert_str(&text));
         self.derive_dock();
     }
 

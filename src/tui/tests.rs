@@ -1303,6 +1303,13 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     app.read_clipboard = Box::new(|| Ok("from the tool".to_owned()));
     ctrl(&mut app, 'v');
     assert_eq!((composer(&app), app.focus), ("from the tool", Focus::Composer));
+    clear(&mut app);
+    app.handle_input(Event::Paste("one\rtwo\r\nthree".to_owned()));
+    assert_eq!(composer(&app), "one\ntwo\nthree", "the terminal's CR line feeds are line breaks");
+    clear(&mut app);
+    app.read_clipboard = Box::new(|| Ok("from the tool".to_owned()));
+    to_transcript(&mut app);
+    ctrl(&mut app, 'v');
     app.read_clipboard = Box::new(|| Err("none".to_owned()));
     ctrl(&mut app, 'v');
     assert_eq!(app.output, [clipboard::QUERY]);
