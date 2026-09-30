@@ -70,9 +70,13 @@ impl From<auth::Error> for Error {
 }
 
 impl Error {
-    /// Whether the user asked for what the config refuses, not what failed; shown, not logged.
+    /// Whether the user asked for what the runtime or config refuses, not what failed; shown, not logged.
     pub fn is_refusal(&self) -> bool {
-        matches!(self, Error::Config(error) if error.is_refusal())
+        match self {
+            Error::Config(error) => error.is_refusal(),
+            Error::ClosingWhileStreaming => true,
+            _ => false,
+        }
     }
 }
 

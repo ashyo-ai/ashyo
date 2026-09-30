@@ -593,8 +593,8 @@ impl App {
                 let id = self.chat_id()?;
                 if self.chat.as_ref().is_some_and(|chat| chat.view.temporary) {
                     runtime.discard_temporary_chat(&id).map_err(error)?;
-                } else {
-                    runtime.close_chat(&id).map_err(error)?;
+                } else if self.unless_refused(runtime.close_chat(&id))?.is_none() {
+                    return Ok(());
                 }
                 self.chat = None;
                 self.show_next();
