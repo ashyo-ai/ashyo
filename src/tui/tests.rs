@@ -2686,7 +2686,8 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
-    let request = Request::new(&Backend::default(), "http://127.0.0.1:1", Vec::new(), String::new(), |_| String::new());
+    let request =
+        Request::new(&Backend::default(), "Stub", "http://127.0.0.1:1", Vec::new(), String::new(), |_| String::new());
     let request = Some(Arc::new(request));
     app.runtime.with_chat(&id, |chat| (chat.streaming, chat.active_request) = (true, request)).unwrap();
     set_live(&mut app, Generate::Send("Hi".to_owned()));

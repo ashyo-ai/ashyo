@@ -16,6 +16,8 @@ pub(crate) type Decode = Box<dyn Fn(Option<&str>) -> Result<Event> + Send + Sync
 
 /// Its debug form leaves out the headers, so no log entry can show a credential.
 pub struct Request {
+    /// The provider's name, as a rejection without a readable error names it.
+    pub(crate) label: &'static str,
     pub(crate) url: String,
     /// Each as its name and value, the credential among them; the content type is the body's.
     pub(crate) headers: Vec<(String, String)>,
@@ -35,6 +37,7 @@ pub struct Request {
 impl fmt::Debug for Request {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Request")
+            .field("label", &self.label)
             .field("url", &self.url)
             .field("connect_timeout", &self.connect_timeout)
             .field("read_timeout", &self.read_timeout)
@@ -53,15 +56,18 @@ impl PartialEq for Request {
 
 impl Request {
     /// Bounded by `backend`'s timeouts, sending `headers` beside a JSON body; a JSON error body
-    /// reads as the message `parse_error` finds; the stream decodes as chat and text completions.
+    /// reads as the message `parse_error` finds, any other as `label` answering its status; the
+    /// stream decodes as chat and text completions.
     pub fn new(
         backend: &Backend,
+        label: &'static str,
         url: &str,
         headers: Vec<(String, String)>,
         prompt: String,
         parse_error: impl Fn(&Value) -> String + Send + Sync + 'static,
     ) -> Request {
         Request {
+            label,
             url: url.to_owned(),
             headers,
             connect_timeout: Duration::from_secs(backend.connect_timeout.unsigned_abs()),

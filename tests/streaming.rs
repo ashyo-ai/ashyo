@@ -1081,9 +1081,34 @@ fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
     assert_eq!(failure(&events), "No endpoints found matching your data policy.");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_idle(&runtime, &id);
-    let (port, _requests, _calls) = openrouter(|_| Answer::Body(502, "upstream exploded".to_owned()));
-    let events = send_openrouter(&runtime, &id, port);
-    assert_eq!(failure(&events), "upstream exploded");
+}
+
+const HTML: &str = "<html>\n<body><h1>501 Not Implemented</h1></body>\n</html>";
+
+/// Each provider fails as one line naming it and the status; the body is logged at `trace` alone.
+#[test]
+fn a_rejection_that_is_not_json_fails_as_one_line_naming_the_provider_and_status() {
+    let runtime = runtime("failure-not-json");
+    stage(&runtime, json!({}));
+    let (port, _requests) = koboldcpp(|| Answer::Body(501, HTML.to_owned()));
+    let id = koboldcpp_chat(&runtime, port);
+    let mark = logs::mark();
+    let message = "KoboldCPP answered 501 with no readable error.";
+    assert_eq!(failure(&send(&runtime, &id, "Hello there.")), message);
+    let reports = logs::reports_since(mark, &id);
+    assert_eq!(reports, [format!("ERROR ashyo::runtime::streaming Generation in chat {id} failed: {message}")]);
+    let log = logs::lines_since(mark).join("\n");
+    assert_eq!(log.matches(HTML).count(), 1, "{log}");
+    let line = log[..log.find(HTML).unwrap()].rsplit('\n').next().unwrap();
+    assert!(line.starts_with("TRACE ashyo::transport::http POST "), "{line}");
+    let (port, _requests, _calls) = openrouter(|_| Answer::Body(501, HTML.to_owned()));
+    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let message = "OpenRouter answered 501 with no readable error.";
+    assert_eq!(failure(&send_openrouter(&runtime, &id, port)), message);
+    let (backend, _requests) = codex_backend(|_| Answer::Body(501, HTML.to_owned()));
+    let id = codex_chat(&runtime);
+    let message = "OpenAI Codex answered 501 with no readable error.";
+    assert_eq!(failure(&send_codex(&runtime, &id, backend, closed_port())), message);
 }
 
 #[test]

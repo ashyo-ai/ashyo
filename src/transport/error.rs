@@ -13,7 +13,8 @@ pub enum Error {
     /// No connection accepted before the gate's deadline.
     #[error("{label} did not accept a connection within {seconds} second{}{}.", plural(.seconds), parenthesized(.message))]
     EndpointUnavailable { label: String, cause: Option<Cause>, message: Option<String>, seconds: u64 },
-    /// A 4xx or 5xx status; the message is the caller's, or parsed from the response body.
+    /// A 4xx or 5xx status; the message is the caller's, parsed from a JSON body, or the provider
+    /// answering the status.
     #[error("{message}")]
     RequestFailed {
         message: String,

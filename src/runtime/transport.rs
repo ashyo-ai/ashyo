@@ -156,14 +156,12 @@ fn timed_out(error: &io::Error) -> bool {
             .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
-/// The provider's message from a JSON body, the body itself if not JSON, or empty.
-fn error_message(body: &str, parse_error: &dyn Fn(&Value) -> String) -> String {
-    if body.is_empty() {
-        return String::new();
-    }
-    match serde_json::from_str(body) {
-        Ok(json) => parse_error(&json),
-        Err(_) => body.to_owned(),
+/// The provider's message from a JSON body; else, the empty body too, one line naming the
+/// provider and the status, never the body, which only the transport's `trace` shows.
+fn error_message(request: &Request, status: u16, body: &str) -> String {
+    match serde_json::from_str::<Value>(body) {
+        Ok(json) => (request.parse_error)(&json),
+        Err(_) => format!("{} answered {status} with no readable error.", request.label),
     }
 }
 
@@ -232,7 +230,7 @@ impl Runtime {
         let read_timeout = self.read_timeout();
         let claim = self.claim_immediate(url)?;
         let reply = transport::get(&self.agent, url, headers, read_timeout);
-        self.settle(&claim, reply, |_| error_message.to_owned())
+        self.settle(&claim, reply, |_, _| error_message.to_owned())
     }
 
     /// Sends `headers` and `content`, a body of `content_type`; passes the immediate gate first;
@@ -248,7 +246,7 @@ impl Runtime {
         let claim = self.claim_immediate(url)?;
         let body = (content_type, content);
         let reply = transport::post(&self.agent, url, headers, body, read_timeout);
-        self.settle(&claim, reply, |_| error_message.to_owned())
+        self.settle(&claim, reply, |_, _| error_message.to_owned())
     }
 
     /// On its own thread; a response slower than the read timeout abandons it and marks a stall.
@@ -269,8 +267,7 @@ impl Runtime {
         let Some(reply) = self.wait_for_worker(&mut worker, request, &claim)? else {
             return Ok(None);
         };
-        let parse_error = &request.parse_error;
-        let body = self.settle(&claim, reply, |body| error_message(body, parse_error))?;
+        let body = self.settle(&claim, reply, |status, body| error_message(request, status, body))?;
         Ok(Some(Response { body, claim }))
     }
 
@@ -369,7 +366,7 @@ impl Runtime {
     }
 
     /// An answer, a rejection included, records a connect; a timeout or failure probes it.
-    fn settle<T>(&self, claim: &Claim, reply: Reply<T>, error_message: impl FnOnce(&str) -> String) -> Result<T> {
+    fn settle<T>(&self, claim: &Claim, reply: Reply<T>, error_message: impl FnOnce(u16, &str) -> String) -> Result<T> {
         let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms());
         match reply {
             Reply::Ok(value) => {
@@ -378,7 +375,7 @@ impl Runtime {
             }
             Reply::Rejected { status, body } => {
                 self.with_endpoint(claim, record_success);
-                Err(Error::RequestFailed { message: error_message(&body), status, body })
+                Err(Error::RequestFailed { message: error_message(status, &body), status, body })
             }
             Reply::TimedOut => {
                 self.note_failure(claim);
@@ -422,7 +419,7 @@ impl auth::Http for Runtime {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> Result<(u16, String)> {
         let claim = self.claim_immediate(url)?;
         let reply = transport::post_secret(&self.agent, url, body, timeout);
-        self.settle(&claim, reply, |_| String::new())
+        self.settle(&claim, reply, |_, _| String::new())
     }
 }
 
@@ -440,7 +437,7 @@ mod tests {
 
     fn request() -> Request {
         let url = "http://127.0.0.1:9/x";
-        Request::new(&Backend::default(), url, Vec::new(), String::new(), |_| String::new())
+        Request::new(&Backend::default(), "Stub", url, Vec::new(), String::new(), |_| String::new())
     }
 
     fn claim() -> Claim {

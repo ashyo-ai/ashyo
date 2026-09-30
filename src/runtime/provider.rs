@@ -171,7 +171,9 @@ impl<'a> Connection<'a> {
         let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         let url = self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks");
         let adapter = self.adapter();
-        let request = Request::new(&self.config.backend, &url, adapter.headers(self)?, prompt, move |json: &Value| {
+        let headers = adapter.headers(self)?;
+        let backend = &self.config.backend;
+        let request = Request::new(backend, adapter.label(), &url, headers, prompt, move |json: &Value| {
             adapter.parse_error(json)
         });
         Ok(request.decoding(move |event| adapter.decode_event(event)))

@@ -94,7 +94,7 @@ fn parse_error(json: &Value) -> String {
 
 fn request(port: u16, read_timeout: i64) -> Request {
     let backend = Backend { read_timeout, ..Backend::default() };
-    Request::new(&backend, &url(port), bearer("key"), r#"{"prompt":"hi"}"#.to_owned(), parse_error)
+    Request::new(&backend, "Stub", &url(port), bearer("key"), r#"{"prompt":"hi"}"#.to_owned(), parse_error)
 }
 
 fn status_of(runtime: &Runtime, port: u16) -> ashyo::transport::EndpointReport {
@@ -269,12 +269,16 @@ fn a_rejected_send_reads_the_providers_message() {
     assert_eq!(error.to_string(), "too long");
 }
 
+/// The body is kept on the error, never shown in its message.
 #[test]
-fn a_rejected_send_with_a_body_that_is_not_json_reads_as_the_body() {
+fn a_rejected_send_with_a_body_that_is_not_json_names_the_provider_and_status() {
     let runtime = runtime("rejected-send-text", None);
-    let (port, _requests) = serve(reply("503 Service Unavailable", "busy"));
-    let error = runtime.send_request(&request(port, 300)).unwrap_err();
-    assert_eq!(error.to_string(), "busy");
+    for body in ["<html>\n<body>busy</body>\n</html>", ""] {
+        let (port, _requests) = serve(reply("503 Service Unavailable", body));
+        let error = runtime.send_request(&request(port, 300)).unwrap_err();
+        assert_eq!(error.to_string(), "Stub answered 503 with no readable error.");
+        assert!(matches!(error, Error::RequestFailed { status: 503, body: kept, .. } if kept == body));
+    }
 }
 
 #[test]
@@ -416,7 +420,7 @@ fn a_rejected_request_is_not_logged_where_it_is_raised() {
 fn a_requests_debug_form_leaves_out_its_api_key() {
     let backend = Backend::default();
     let headers = bearer("sk-secret");
-    let request = Request::new(&backend, &url(1), headers, String::new(), parse_error);
+    let request = Request::new(&backend, "Stub", &url(1), headers, String::new(), parse_error);
     assert!(!format!("{request:?}").contains("sk-secret"));
 }
 
