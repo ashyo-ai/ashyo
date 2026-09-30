@@ -256,6 +256,8 @@ pub struct App {
     pub quit_armed: Option<Instant>,
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
+    /// The running login's number, whose answer is reported though its box has closed.
+    pub login: Option<u64>,
     pub quit: bool,
     /// The tests move it.
     pub clock: Box<dyn Fn() -> Instant>,
@@ -329,6 +331,7 @@ impl App {
             quit_armed: None,
             esc_armed: None,
             notice: None,
+            login: None,
             quit: false,
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
@@ -827,6 +830,7 @@ impl App {
                     return Err(login_under_way(&login.account));
                 }
                 let request = runtime.start_login(provider, &account, method);
+                self.login = Some(request);
                 settings.content.logging_in = Some(PendingLogin { request, provider, account });
                 settings.content.login_note = None;
             }
@@ -1263,9 +1267,12 @@ impl App {
             return;
         }
         let login = |settings: &Settings| pending(settings, request) || settings.logging_out == Some(request);
-        let logging =
-            (self.boxes.iter()).any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
+        let logging = self.login == Some(request)
+            || (self.boxes.iter()).any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
         if logging {
+            if self.login == Some(request) {
+                self.login = None;
+            }
             for surface in &mut self.boxes {
                 if let Surface::Settings(settings) = surface
                     && login(&settings.content)

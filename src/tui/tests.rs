@@ -5079,6 +5079,24 @@ fn a_device_login_holds_its_notice_in_the_login_row_until_it_is_cancelled() {
 }
 
 #[test]
+fn a_login_whose_box_has_closed_still_reports_its_end() {
+    let (mut app, _events) = start("settings-login-box-closed");
+    new_chat(&mut app);
+    let issuer = device_issuer();
+    issuer.release();
+    on_codex(&mut app, issuer.port);
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, LOG_IN_DEVICE);
+    wait_for_login_note(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(!app.boxes.iter().any(|surface| matches!(surface, Surface::Settings(_))));
+    app.runtime.cancel_request(app.login.unwrap());
+    wait_until(&mut app, |app| app.login.is_none());
+    assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
+}
+
+#[test]
 fn logging_out_revokes_the_login_and_reads_the_account_logged_out() {
     let (mut app, _events) = start("settings-logout");
     new_chat(&mut app);
