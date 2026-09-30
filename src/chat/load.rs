@@ -4,10 +4,10 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::settings::KINDS;
-use super::{Bundle, Chat, Meta, Result, Role, State, Turn, parse_state, state_to_string};
+use super::{Bundle, Chat, Meta, Result, Role, State, Turn, meta_to_string, parse_meta, parse_state, state_to_string};
 use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
 use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
-use crate::files::{io_error, write_atomic};
+use crate::files::{io_error, read_optional, write_atomic};
 use crate::text::is_blank;
 
 impl State {
@@ -133,12 +133,33 @@ pub(crate) fn write_state(dir: &Path, state: &State) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<()> {
+/// Returns whether `change` changed the state, and so whether `state.json` and its `meta.json`
+/// summary were written.
+pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<bool> {
     let path = dir.join("state.json");
     let text = fs::read_to_string(&path).map_err(io_error(&path))?;
     let mut state = parse_state(&text)?;
-    if change(&mut state) {
+    let changed = change(&mut state);
+    if changed {
         write_atomic(&path, &state_to_string(&state))?;
+        summarize_state(dir, &state)?;
     }
+    Ok(changed)
+}
+
+/// Rewrites `dir`'s `meta.json`, if it has one, when its persona or character is not `state`'s.
+pub(crate) fn summarize_state(dir: &Path, state: &State) -> Result<()> {
+    let path = dir.join("meta.json");
+    let Some(text) = read_optional(&path)? else {
+        return Ok(());
+    };
+    let mut meta = parse_meta(&text)?;
+    let participants = &state.participants;
+    if meta.persona == participants.persona.preset && meta.character == participants.character.preset {
+        return Ok(());
+    }
+    meta.persona.clone_from(&participants.persona.preset);
+    meta.character.clone_from(&participants.character.preset);
+    write_atomic(&path, &meta_to_string(&meta))?;
     Ok(())
 }

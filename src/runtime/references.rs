@@ -12,7 +12,7 @@ use crate::config::{self, Config, Kind, ProviderKey};
 use crate::context::ParityDeltas;
 use crate::report::Chain;
 
-use super::{Catalog, Error, Result, Runtime};
+use super::{Catalog, Error, Result, Runtime, catalog};
 
 /// What is named from elsewhere, and so renamed or deleted at every site naming it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,15 +159,18 @@ impl Runtime {
         }
         let chats_dir = &self.paths.chats_dir;
         let mut failed = Vec::new();
-        let mut fail = |id: &str, label: String, failure: chat::Error| {
+        let mut fail = |id: &str, label: String, failure: Error| {
             error!("Chat {id} still names the old {} {:?}: {}", referent.noun(), referent.name(), Chain(&failure));
             failed.push(label);
         };
+        let mut written = Vec::new();
         for chat in shared.registered_chats.values_mut() {
-            if referent.apply(&op, &mut chat.state, config)
-                && let Err(failure) = chat::write_state(&chats_dir.join(&chat.id), &chat.state)
-            {
-                fail(&chat.id, label(&shared.catalog, &chat.id), failure);
+            if referent.apply(&op, &mut chat.state, config) {
+                let dir = chats_dir.join(&chat.id);
+                match chat::write_state(&dir, &chat.state).and_then(|()| chat::summarize_state(&dir, &chat.state)) {
+                    Ok(()) => written.push(chat.id.clone()),
+                    Err(failure) => fail(&chat.id, label(&shared.catalog, &chat.id), failure.into()),
+                }
             }
         }
         let closed: Vec<(String, String)> = (shared.catalog.iter())
@@ -178,8 +181,16 @@ impl Runtime {
         drop(guard);
         for (id, label) in closed {
             let dir = chats_dir.join(&id);
-            if let Err(failure) = chat::rewrite_state(&dir, |state| referent.apply(&op, state, &config)) {
-                fail(&id, label, failure);
+            match chat::rewrite_state(&dir, |state| referent.apply(&op, state, &config)) {
+                Ok(true) => written.push(id),
+                Ok(false) => {}
+                Err(failure) => fail(&id, label, failure.into()),
+            }
+        }
+        let mut shared = self.lock();
+        for id in written {
+            if let Err(failure) = catalog::catalog_chat(chats_dir, &mut shared.catalog, &id) {
+                fail(&id, label(&shared.catalog, &id), failure);
             }
         }
         if failed.is_empty() {

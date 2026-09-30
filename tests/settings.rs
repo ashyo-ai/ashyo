@@ -1407,6 +1407,15 @@ impl Sites {
         let unsaved = self.paths.chats_dir.join(&self.unsaved);
         assert!(!unsaved.join("meta.json").exists(), "{kind:?} saved the unsaved chat");
         assert!(!self.runtime.catalog().contains_key(&self.unsaved));
+        let participants = &expected.participants;
+        let catalog = self.runtime.catalog();
+        for id in [&self.saved, &self.closed] {
+            let text = fs::read_to_string(self.paths.chats_dir.join(id).join("meta.json")).unwrap();
+            for meta in [chat::parse_meta(&text).unwrap(), catalog[id].meta.clone()] {
+                let summary = (meta.persona, meta.character);
+                assert_eq!(summary, (participants.persona.preset.clone(), participants.character.preset.clone()));
+            }
+        }
     }
 }
 

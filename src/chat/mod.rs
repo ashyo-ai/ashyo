@@ -30,7 +30,7 @@ use serde_json::{Map, Value};
 pub use domain::Chat;
 pub(crate) use domain::collapse_extra_whitespace;
 pub use error::{Error, Result};
-pub(crate) use load::{rewrite_state, write_state};
+pub(crate) use load::{rewrite_state, summarize_state, write_state};
 pub(crate) use read::parse_settings;
 pub use read::{parse_messages, parse_meta, parse_state};
 pub use settings::{Setting, SettingsPatch};
