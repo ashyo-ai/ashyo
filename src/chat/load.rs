@@ -66,26 +66,26 @@ impl Chat {
         }
     }
 
-    /// The `meta.json` summary is derived from the chat.
-    pub fn to_bundle(&self) -> Bundle {
-        Bundle {
-            meta: Meta {
-                id: self.id.clone(),
-                name: self.name.clone(),
-                time_created: self.time_created,
-                time_modified: self.time_modified,
-                time_saved: self.time_saved,
-                duration: self.duration(),
-                turn_count: self.item_count() as u64,
-                last_message_excerpt: self.excerpt(),
-                persona: self.state.participants.persona.preset.clone(),
-                personas: participant_names(&self.turns, Role::User),
-                character: self.state.participants.character.preset.clone(),
-                characters: participant_names(&self.turns, Role::Assistant),
-            },
-            state: self.state.clone(),
-            turns: self.turns.clone(),
+    /// The `meta.json` summary, derived from the chat.
+    pub fn meta(&self) -> Meta {
+        Meta {
+            id: self.id.clone(),
+            name: self.name.clone(),
+            time_created: self.time_created,
+            time_modified: self.time_modified,
+            time_saved: self.time_saved,
+            duration: self.duration(),
+            turn_count: self.item_count() as u64,
+            last_message_excerpt: self.excerpt(),
+            persona: self.state.participants.persona.preset.clone(),
+            personas: participant_names(&self.turns, Role::User),
+            character: self.state.participants.character.preset.clone(),
+            characters: participant_names(&self.turns, Role::Assistant),
         }
+    }
+
+    pub fn to_bundle(&self) -> Bundle {
+        Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.clone() }
     }
 
     /// Rewrites `state.json` if normalizing changed it; prunes dropped messages' context records.

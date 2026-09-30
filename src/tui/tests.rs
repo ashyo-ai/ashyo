@@ -3258,8 +3258,14 @@ fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
     let doomed = saved_chat(&app, "Doomed");
     let shown = shown_chat(&app).id.clone();
     app.perform(Action::OpenChat(doomed.clone()));
+    add_user_turn(&app, &doomed, "Not saved yet");
     ctrl(&mut app, 's');
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    assert!(
+        picker_box(&mut app).1.contains(&"Turns: 1".to_owned()) && app.runtime.catalog()[&doomed].meta.turn_count == 0,
+        "an open chat's details are its own, ahead of its last save"
+    );
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Char('y')]);
     assert_eq!(shown_chat(&app).id, shown, "the shown chat deleted, the one shown before it is shown");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "the picker stays up");
     assert!(app.parked.iter().all(|(chat, _)| chat.id != doomed));

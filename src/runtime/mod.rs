@@ -318,6 +318,17 @@ impl Runtime {
         self.lock().catalog.clone()
     }
 
+    /// An open chat's summary is its own, which is ahead of the catalog until the chat saves.
+    pub fn catalog_entry(&self, id: &str) -> Option<CatalogEntry> {
+        let mut shared = self.lock();
+        let mut entry = shared.catalog.get(id)?.clone();
+        if let Some(chat) = shared.open_chat(id) {
+            entry.meta = chat.meta();
+            entry.display_name = catalog::display_name(&entry.meta);
+        }
+        Some(entry)
+    }
+
     fn store(&self, id: &str) -> Store {
         Store::new(&self.paths.chats_dir.join(id))
     }

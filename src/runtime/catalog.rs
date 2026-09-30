@@ -35,6 +35,10 @@ fn directory_size(dir: &Path) -> Result<u64> {
     Ok(size)
 }
 
+pub(super) fn display_name(meta: &Meta) -> String {
+    meta.name.clone().unwrap_or_else(|| format!("{} / {}", meta.persona, meta.character))
+}
+
 /// Keyed by the id in `meta.json`; one that fails to parse is skipped with a warning.
 pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) -> Result<()> {
     let dir = chats_dir.join(id);
@@ -49,9 +53,8 @@ pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) ->
         warn!("Skipped chat {id}: metadata file has invalid JSON.");
         return Ok(());
     };
-    let display_name = meta.name.clone().unwrap_or_else(|| format!("{} / {}", meta.persona, meta.character));
     let file_size = directory_size(&dir)?;
-    catalog.insert(meta.id.clone(), CatalogEntry { meta, display_name, path: dir, file_size });
+    catalog.insert(meta.id.clone(), CatalogEntry { display_name: display_name(&meta), meta, path: dir, file_size });
     Ok(())
 }
 

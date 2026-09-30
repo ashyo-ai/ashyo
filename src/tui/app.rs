@@ -404,7 +404,7 @@ impl App {
             .map(|chat| Entry {
                 id: chat.id.clone(),
                 label: chat.name().to_owned(),
-                entry: catalog.get(&chat.id).cloned(),
+                entry: self.runtime.catalog_entry(&chat.id),
             })
             .collect();
         let listed = self.runtime.list_chats(&ChatQuery {
