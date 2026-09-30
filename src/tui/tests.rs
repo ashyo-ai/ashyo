@@ -3837,8 +3837,8 @@ fn the_tree_draws_its_rows_folds_and_depth_over_a_forked_chat() {
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(
         tree_box(&mut app).1,
-        ["  ├─ ▶ user: newer question", "❯ ▶ user: older question"],
-        "with the root hidden, its other branch still stepped in"
+        ["  • chat", "  ├─ ▶ user: newer question", "❯ ▶ user: older question"],
+        "the chat row on every view, its other branch stepped in"
     );
 }
 
