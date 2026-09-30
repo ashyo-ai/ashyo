@@ -229,12 +229,27 @@ impl Tree {
                     (searching && says[member]) || (self.view == View::Labels && self.label_of(member).is_some())
                 })
         };
-        let mut rows = Vec::new();
-        let mut work: Vec<(usize, usize, bool)> = if shown[ROOT] {
-            vec![(ROOT, 0, true)]
-        } else {
-            kids[ROOT].iter().rev().map(|&node| (node, 0, true)).collect()
+        // The keeper: the leaf's path child, else the newest; the others step in, drawn first.
+        let fork = |work: &mut Vec<(usize, usize, bool)>, below: &[usize], depth: usize| {
+            let Some(newest) = below.len().checked_sub(1) else {
+                return;
+            };
+            let keeper = below.iter().position(|&child| on_path[child]).unwrap_or(newest);
+            work.push((below[keeper], depth, false));
+            for (i, &child) in below.iter().enumerate().rev() {
+                if i != keeper {
+                    work.push((child, depth + 1, true));
+                }
+            }
         };
+        let mut rows = Vec::new();
+        let mut work = Vec::new();
+        // A hidden root's children fork from it all the same.
+        if shown[ROOT] {
+            work.push((ROOT, 0, true));
+        } else {
+            fork(&mut work, &kids[ROOT], 0);
+        }
         while let Some((node, depth, branch)) = work.pop() {
             let mut row = TreeRow { node, depth, branch, fold: Fold::None, turn: None, target: node };
             let collapsed = self.collapsed.contains(&self.key(node));
@@ -263,19 +278,7 @@ impl Tree {
                     target: member,
                 }));
             }
-            // The keeper: the leaf's path child, else the newest; the others step in, drawn first.
-            let below = &kids[last];
-            let Some(newest) = below.len().checked_sub(1) else {
-                continue;
-            };
-            let keeper = below.iter().position(|&child| on_path[child]);
-            let keeper = keeper.unwrap_or(newest);
-            work.push((below[keeper], depth, false));
-            for (i, &child) in below.iter().enumerate().rev() {
-                if i != keeper {
-                    work.push((child, depth + 1, true));
-                }
-            }
+            fork(&mut work, &kids[last], depth);
         }
         rows
     }

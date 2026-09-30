@@ -3824,6 +3824,22 @@ fn the_tree_draws_its_rows_folds_and_depth_over_a_forked_chat() {
         ["  • chat", "  ▶ user: question 0", "  ▶ user: question 1", "❯ ▶ user: question 2"],
         "a chat that never branched: one column, a row a question"
     );
+    press(&mut app, &[KeyCode::Esc]);
+    let roots = app.runtime.create_chat(None);
+    add_user_turn(&app, &roots, "older question");
+    let older = add_model_turn(&app, &roots, "older answer", "").id;
+    app.runtime.switch_leaf(&roots, None).unwrap();
+    add_user_turn(&app, &roots, "newer question");
+    add_model_turn(&app, &roots, "newer answer", "");
+    app.runtime.switch_leaf(&roots, Some(&older)).unwrap();
+    app.perform(Action::OpenChat(roots));
+    command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(
+        tree_box(&mut app).1,
+        ["  ├─ ▶ user: newer question", "❯ ▶ user: older question"],
+        "with the root hidden, its other branch still stepped in"
+    );
 }
 
 /// What a key walk expects after its keys.
