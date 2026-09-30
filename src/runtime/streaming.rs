@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use log::{error, info, trace, warn};
+use log::{Level, error, info, log, trace, warn};
 use serde_json::json;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
@@ -253,7 +253,7 @@ impl Runtime {
     }
 
     fn publish_failure(&self, chat_id: String, error: Error) {
-        error!("Generation in chat {chat_id} failed: {}", Chain(&error));
+        log_failure(&chat_id, &error);
         self.lock().publish(StreamEvent::Failed { chat_id, error });
     }
 
@@ -344,6 +344,16 @@ impl Runtime {
         let turn = view_turn(chat, &turn_id)?;
         Ok(if stopped { StreamEvent::Stopped { chat_id, turn } } else { StreamEvent::Finished { chat_id, turn } })
     }
+}
+
+/// `info` for a prompt the context budget refuses, which the user's settings cause and the
+/// failure shows them, else `error`.
+fn log_failure(chat_id: &str, error: &Error) {
+    let level = match error {
+        Error::Chat(chat::Error::PromptOverBudget { .. } | chat::Error::UnknownContextSize) => Level::Info,
+        _ => Level::Error,
+    };
+    log!(level, "Generation in chat {chat_id} failed: {}", Chain(error));
 }
 
 impl<'a> Connection<'a> {
@@ -547,9 +557,7 @@ impl<'a> Connection<'a> {
             StreamEvent::Discarded { .. } => {
                 info!("Generation in chat {chat_id} discarded: nothing came back; {summary}");
             }
-            StreamEvent::Failed { error, .. } => {
-                error!("Generation in chat {chat_id} failed: {}", Chain(error));
-            }
+            StreamEvent::Failed { error, .. } => log_failure(chat_id, error),
             StreamEvent::Start { .. }
             | StreamEvent::Append { .. }
             | StreamEvent::Update { .. }
