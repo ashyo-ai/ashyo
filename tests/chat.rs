@@ -527,7 +527,8 @@ fn remove(value: &mut Value, key: &str) {
 fn unknown_or_missing_keys_and_wrong_values_are_rejected_with_their_path() {
     use Document::*;
     use Rejected::*;
-    let cases: &[(Document, &dyn Fn(&mut Value), Rejected, &str)] = &[
+    type Case<'a> = (Document, &'a dyn Fn(&mut Value), Rejected, &'a str);
+    let cases: &[Case] = &[
         (Meta, &|v| v["extra"] = json!("x"), UnknownKey, "meta.extra"),
         (
             State,

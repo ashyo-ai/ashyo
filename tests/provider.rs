@@ -265,7 +265,8 @@ fn koboldcpp_sends_each_staged_template_as_its_golden() {
         "turn_end_assistant_prefix": "[/INST]",
     });
     // The instruct values over the baseline, the system prompt, the transcript, and the golden.
-    let cases: [(Value, Option<&str>, fn(&mut Chat), &str); 5] = [
+    type Case<'a> = (Value, Option<&'a str>, fn(&mut Chat), &'a str);
+    let cases: [Case; 5] = [
         (
             json!({"include_names": "always"}),
             Some(SYSTEM_PROMPT),

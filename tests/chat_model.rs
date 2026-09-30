@@ -73,7 +73,8 @@ fn inserting_an_alternate_shifts_the_active_index_past_it_and_appending_activate
 #[test]
 fn deleting_an_alternate_keeps_the_active_one_or_activates_the_next_or_the_new_last() {
     // The alternates and the active index, the deleted index, then the alternates and the active index after.
-    let cases: [(&[&str], usize, usize, &[&str], Option<usize>); 5] = [
+    type Case<'a> = (&'a [&'a str], usize, usize, &'a [&'a str], Option<usize>);
+    let cases: [Case; 5] = [
         (&["a", "b", "c"], 1, 0, &["b", "c"], Some(0)),
         (&["a", "b", "c"], 1, 1, &["a", "c"], Some(1)),
         (&["a", "b", "c"], 2, 2, &["a", "b"], Some(1)),

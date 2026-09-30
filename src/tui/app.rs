@@ -34,7 +34,7 @@ pub enum Surface {
     Settings(Box<Board<Settings>>),
     Library(Box<Board<Library>>),
     Inspector(Inspector),
-    Itemization(Itemization),
+    Itemization(Box<Itemization>),
     Picker(Picker),
     Tree(Tree),
 }
@@ -614,7 +614,7 @@ impl App {
                         Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, turn),
                         Generate::Continue(turn) => runtime.inspect_chat_continue(&id, turn),
                     }
-                    .map(Answer::Inspection)
+                    .map(|inspection| Answer::Inspection(Box::new(inspection)))
                 });
                 let inspector = Inspector::loading(generate, request);
                 self.boxes.push(Surface::Inspector(inspector));
@@ -672,7 +672,7 @@ impl App {
             }
             Action::Itemization(message) => {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, &message).map_err(error)?;
-                self.boxes.push(Surface::Itemization(Itemization::new(itemization)));
+                self.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
             Action::SwitchLeaf(turn) => {
                 self.close_tree();
@@ -1220,7 +1220,7 @@ impl App {
             };
             let generate = inspector.generate.clone();
             let inspected = match answer {
-                Ok(Answer::Inspection(inspection)) => Ok(Inspector::new(inspection, generate)),
+                Ok(Answer::Inspection(inspection)) => Ok(Inspector::new(*inspection, generate)),
                 Ok(_) => return,
                 Err(message) => Err(message),
             };

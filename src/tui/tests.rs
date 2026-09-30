@@ -2054,7 +2054,7 @@ fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
         turn_id: None,
         prompt: Some(synthetic_prompt()),
     };
-    app.boxes.push(Surface::Itemization(Itemization::new(itemization)));
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     assert_eq!(title(&mut app), "Prompt itemization — Overview — esc: close");
     for text in [
         "Recorded",
@@ -2587,7 +2587,10 @@ fn an_answer_for_a_closed_surface_is_dropped_and_a_failed_request_is_reported() 
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty() && composer(&app) == "Hi", "esc closes it meanwhile, the text stays");
     events
-        .send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Inspection(synthetic_prompt()) })
+        .send(StreamEvent::Answered {
+            request,
+            answer: ashyo::runtime::Answer::Inspection(Box::new(synthetic_prompt())),
+        })
         .unwrap();
     app.drain_events();
     assert!(app.boxes.is_empty(), "an answer for a closed inspector is dropped");
@@ -3077,7 +3080,7 @@ fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
     drag(&mut app, (4, 0), (10, layout.transcript + 1));
     let (_, head) = app.selection_bounds();
     assert!(
-        head.0 <= app.transcript.offset + usize::from(layout.transcript) - 1,
+        head.0 < app.transcript.offset + usize::from(layout.transcript),
         "the drag stays on the transcript's drawn rows"
     );
 }
@@ -4245,7 +4248,8 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
     let quote = Style::new().fg(P.dim);
     let s = |text: &str, style: Style| (text.to_owned(), style);
     // What is said, the row's anchor, the spans expected from it, and why.
-    let cases: [(&str, &str, Vec<(String, Style)>, &str); 6] = [
+    type Case<'a> = (&'a str, &'a str, Vec<(String, Style)>, &'a str);
+    let cases: [Case; 6] = [
         (
             "\"Hi,\" she said.",
             "she said",

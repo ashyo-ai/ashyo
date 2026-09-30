@@ -450,7 +450,7 @@ fn record_writes_the_budget_and_evictions() {
     let itemization = itemize(&store, &chat, &id);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
-    assert_eq!(prompt.snapshot.plan.rejected, [run.clone()]);
+    assert_eq!(prompt.snapshot.plan.rejected, std::slice::from_ref(&run));
     assert_eq!(RejectionKind::EvictedRange.label(), "Evicted messages");
     assert_eq!(run.strategy.label(), "Evicted oldest-first to fit the context budget.");
     assert_eq!(prompt.snapshot.preflight_passes, snapshot.preflight_passes);

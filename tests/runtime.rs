@@ -965,7 +965,8 @@ fn a_torn_last_line_is_skipped_and_the_next_send_starts_its_own_line() {
 #[test]
 fn past_its_limit_the_history_is_rewritten_oldest_first_keeping_the_newest_entries() {
     // Sends, the limit, the entries newest first, the file's lines oldest first.
-    let cases: &[(&[&str], usize, &[&str], &[&str])] = &[
+    type Case<'a> = (&'a [&'a str], usize, &'a [&'a str], &'a [&'a str]);
+    let cases: &[Case] = &[
         (&["one", "two", "three", "one"], 4, &["one", "three", "two"], &["one", "two", "three", "one"]),
         (&["a", "b", "a", "c"], 3, &["c", "a", "b"], &["b", "a", "c"]),
         (&["a", "a", "a", "a"], 3, &["a"], &["a"]),

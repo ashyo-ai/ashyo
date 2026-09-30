@@ -503,7 +503,8 @@ fn the_estimate_partitions_the_prompt_under_each_template_option() {
         {"section": "character"}
     ]);
     // The context rows, the instruct values, the system prompt, and the chat's content.
-    let cases: [(&str, Value, Value, &str, fn(&mut Chat, &Config)); 11] = [
+    type Case<'a> = (&'a str, Value, Value, &'a str, fn(&mut Chat, &Config));
+    let cases: [Case; 11] = [
         ("the baseline", baseline(), json!({}), SYSTEM_PROMPT, standard),
         ("wrapped sequences", baseline(), json!({"wrap_sequences_with_newlines": true}), SYSTEM_PROMPT, standard),
         ("names always included", baseline(), json!({"include_names": "always"}), SYSTEM_PROMPT, standard),

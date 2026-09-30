@@ -23,7 +23,7 @@ pub enum Answer {
     ModelProviders(Vec<ModelProvider>),
     ConnectionTested,
     /// A prompt inspected before it is sent.
-    Inspection(ItemizedPrompt),
+    Inspection(Box<ItemizedPrompt>),
     /// The account holds the login's tokens.
     LoggedIn,
     /// The account holds nothing.

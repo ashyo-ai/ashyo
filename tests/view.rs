@@ -662,7 +662,8 @@ fn the_tree_lists_every_turn_on_every_branch_and_the_leaf() {
     runtime.label_turn("c1", "t2", "first reply").unwrap();
     let fork = runtime.fork_chat("c1", "x1").unwrap();
     runtime.label_turn(&fork, "x1", "the other way").unwrap();
-    let rows = |id: &str| -> (Vec<(String, Option<String>, String, Option<String>)>, Option<String>) {
+    type Row = (String, Option<String>, String, Option<String>);
+    let rows = |id: &str| -> (Vec<Row>, Option<String>) {
         let tree = runtime.tree_view(id).unwrap();
         let turns = (tree.turns.iter())
             .map(|turn| (turn.id.clone(), turn.parent.clone(), turn.content.clone(), turn.label.clone()))
@@ -852,7 +853,7 @@ fn the_transport_view_labels_each_status_with_its_detail() {
     };
     let view = TransportView::from(&status);
     assert_eq!(view.now, 1000);
-    let details: Vec<(&str, Option<&str>, Option<u64>, Option<Direction>)> = (view.endpoints.iter())
+    let details: Vec<_> = (view.endpoints.iter())
         .map(|endpoint| {
             (endpoint.status_label, endpoint.detail_template, endpoint.detail_anchor, endpoint.detail_direction)
         })
