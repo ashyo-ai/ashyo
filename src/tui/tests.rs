@@ -4481,6 +4481,10 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_it_was_said() {
         &said[from("a |")..from("1 |") + 1],
         "the border keeps the selection whole"
     );
+    reply_chat(&mut app, "```rust\nlet a = 1;\nlet b = 2;\n```");
+    let buffer = draw(&mut app, 40, 30);
+    let at = row_of(&buffer, "let a");
+    assert_eq!(drag_select(&mut app, (2, at), (39, at)), "let a = 1;", "a fence's row copies its own line");
 }
 
 #[test]

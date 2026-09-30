@@ -1113,7 +1113,9 @@ impl Renderer<'_> {
             }
         };
         let pad = Span::styled(" ", Style::new().bg(background));
-        let span = self.span.take();
+        // Short of the text's last line ending, which would reach the closing fence's line.
+        let span = (self.span.take())
+            .map(|span| if self.raw[span.clone()].ends_with('\n') { span.start..span.end - 1 } else { span });
         let sources = self.source_lines(span, lines.len());
         let mut at = fence.at.iter().copied();
         for (n, (spans, source)) in lines.into_iter().zip(sources).enumerate() {
