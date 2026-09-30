@@ -69,4 +69,11 @@ impl From<auth::Error> for Error {
     }
 }
 
+impl Error {
+    /// Whether the user asked for what the config refuses, not what failed; shown, not logged.
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Error::Config(error) if error.is_refusal())
+    }
+}
+
 pub type Result<T, E = Error> = std::result::Result<T, E>;

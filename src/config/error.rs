@@ -53,6 +53,22 @@ impl Error {
         Error::UnknownItem { kind, name: name.to_owned() }
     }
 
+    /// Whether the user asked for what the config refuses, not what failed; shown, not logged.
+    pub fn is_refusal(&self) -> bool {
+        matches!(
+            self,
+            Error::NameRequired
+                | Error::NameTaken { .. }
+                | Error::DeleteDefault { .. }
+                | Error::RenameBuiltin { .. }
+                | Error::PngWithoutCard
+                | Error::PngCardUndecodable
+                | Error::NotCardData
+                | Error::CardNotObject
+                | Error::CardWithoutName
+        )
+    }
+
     pub fn path(&self) -> Option<&str> {
         match self {
             Error::InvalidValue { path }

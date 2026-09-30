@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use ashyo::auth::Method;
 use ashyo::chat::{SettingsPatch, Timestamp};
-use ashyo::config::{self, Kind, Protocol, ProviderKey, Ui};
+use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -735,19 +735,17 @@ impl App {
                 self.show(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
-                runtime.rename_preset(kind, &name, &new_name).map_err(error)?;
+                if self.unless_refused(runtime.rename_preset(kind, &name, &new_name))?.is_none() {
+                    return Ok(());
+                }
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(kind, new_name);
                 }
             }
-            Action::DeletePreset(kind, name) => match runtime.delete_preset(kind, &name) {
-                // The default is refused as asked, not failed, so it is shown but not logged.
-                Err(refusal @ runtime::Error::Config(config::Error::DeleteDefault { .. })) => {
-                    self.show(Report::Failure(refusal.to_string()));
-                }
-                result => result.map_err(error)?,
-            },
+            Action::DeletePreset(kind, name) => {
+                self.unless_refused(runtime.delete_preset(kind, &name))?;
+            }
             Action::PickModel(target) => {
                 let library = matches!(self.boxes.last(), Some(Surface::Library(_)));
                 let subject = if library { None } else { self.subject()? };
@@ -872,7 +870,9 @@ impl App {
             }
             Action::ImportCard(path) => {
                 let body = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                let name = runtime.import_character_card(&body).map_err(error)?;
+                let Some(name) = self.unless_refused(runtime.import_character_card(&body))? else {
+                    return Ok(());
+                };
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(Kind::Character, name);
@@ -880,6 +880,18 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    /// None once a refusal is shown, which is not logged; any other failure is the action's.
+    fn unless_refused<T>(&mut self, result: runtime::Result<T>) -> Result<Option<T>, String> {
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(refusal) if refusal.is_refusal() => {
+                self.show(Report::Failure(refusal.to_string()));
+                Ok(None)
+            }
+            Err(e) => Err(error(e)),
+        }
     }
 
     fn show_chat(&mut self, chat: Chat, transcript: Transcript) {
