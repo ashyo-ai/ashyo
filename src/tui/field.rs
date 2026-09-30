@@ -84,7 +84,8 @@ impl Field {
         }
     }
 
-    /// A number (null when blank), a list's non-blank lines, structured JSON, else a string.
+    /// A number (null when blank), a list's non-blank lines, structured JSON, else a string; a
+    /// sampler's fraction goes to the runtime, which refuses it in the sampler's own words.
     pub fn parse(&self, text: &str) -> Result<Value, String> {
         match self.control {
             Control::Number => {
@@ -92,10 +93,11 @@ impl Field {
                 if text.is_empty() {
                     return Ok(Value::Null);
                 }
-                let number = if self.integer {
-                    text.parse::<i64>().ok().map(Value::from)
-                } else {
-                    text.parse::<f64>().ok().map(Value::from)
+                let fraction = !self.integer || matches!(self.target, Target::Sampler(_));
+                let number = match text.parse::<i64>() {
+                    Ok(number) if self.integer => Some(Value::from(number)),
+                    _ if fraction => text.parse::<f64>().ok().map(Value::from),
+                    _ => None,
                 };
                 number.ok_or_else(|| format!("{text:?} is not a number."))
             }

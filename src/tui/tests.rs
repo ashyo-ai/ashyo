@@ -667,7 +667,9 @@ fn field_values_parse_as_their_control_edits_them() {
     assert_eq!(number(true).text(), "40");
     assert_eq!(number(true).parse(" 12 "), Ok(json!(12)));
     assert_eq!(number(true).parse(""), Ok(json!(null)));
-    assert!(number(true).parse("1.5").is_err());
+    assert_eq!(number(true).parse("1.5"), Ok(json!(1.5)), "a sampler's fraction is the runtime's to refuse");
+    let port = Field::new(Target::Connection("port"), Control::Number, json!(5001)).integer(true);
+    assert_eq!(port.parse("1.5"), Err("\"1.5\" is not a number.".to_owned()));
     assert_eq!(number(false).parse("1.5"), Ok(json!(1.5)));
     let list = Field::new(Target::GlobalBans, Control::BannedTokens, json!(["a", "b"]));
     assert_eq!(list.text(), "a\nb");
@@ -2310,6 +2312,10 @@ fn each_control_edits_its_value_in_its_row() {
     replace(&mut app, "[[1, -1]]");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None, "JSON");
+    set_field(&mut app, "Max length", 0, "300.5");
+    assert_eq!(failure(&mut app).as_deref(), Some("Max length must be an integer."), "a sampler's in its own words");
+    assert!(!on_rows(&mut app), "the refused value stays in the field");
+    press(&mut app, &[KeyCode::Esc]);
     open_category(&mut app, Category::Prompt);
     select_row(&mut app, "System prompt", 0);
     press(&mut app, &[KeyCode::Enter]);
