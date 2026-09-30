@@ -3216,6 +3216,11 @@ fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(picker_box(&mut app).0, "chats — Tea party: details — enter: show, tab: delete, esc: back");
+    assert_eq!(
+        box_at(&mut app, 84, 24).0,
+        "Tea party: details — enter: show, tab: delete, esc: back",
+        "a narrow title drops the prefix before the chat's name"
+    );
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(picker(&mut app).text, "", "the title row owns the keys");

@@ -221,17 +221,24 @@ impl Picker {
             }
             Mode::Act(Act::Details) => vec![
                 format!("chats — {label}: details — enter: show, tab: delete, esc: back"),
+                format!("{label}: details — enter: show, tab: delete, esc: back"),
                 "details — enter: show, tab: delete, esc: back".to_owned(),
             ],
             Mode::Act(Act::Delete) => vec![
                 format!("chats — {label}: delete — enter: delete, tab: details, esc: back"),
+                format!("{label}: delete — enter: delete, tab: details, esc: back"),
                 "delete — enter: delete, tab: details, esc: back".to_owned(),
             ],
             Mode::Delete => vec![
                 format!("chats — {label} — Delete? [y/N] y: delete, n / esc: keep"),
+                format!("{label} — Delete? [y/N] y: delete, n / esc: keep"),
                 "Delete? [y/N] y: delete, n / esc: keep".to_owned(),
             ],
-            Mode::Details(_) => vec![format!("chats — {label}: details — esc: back"), "details — esc: back".to_owned()],
+            Mode::Details(_) => vec![
+                format!("chats — {label}: details — esc: back"),
+                format!("{label}: details — esc: back"),
+                "details — esc: back".to_owned(),
+            ],
         };
         fitting(columns, &candidates)
     }
