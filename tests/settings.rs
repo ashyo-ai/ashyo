@@ -1747,5 +1747,11 @@ fn a_preset_whose_provider_changes_names_no_account() {
     let patch = settings_patch!(connection_overrides: map(json!({"provider": "koboldcpp"})));
     runtime.update_chat_settings(&chat, &patch).unwrap();
     let overrides = open(runtime, &chat).state.connection.overrides;
+    assert_eq!(overrides.get("account"), Some(&Value::Null), "the preset's Personal is OpenRouter's");
+    assert_eq!(runtime.chat_settings(&chat).unwrap().connection_account(), None);
+    let patch = settings_patch!(connection_overrides: map(json!({"provider": "openrouter"})));
+    runtime.update_chat_settings(&chat, &patch).unwrap();
+    let overrides = open(runtime, &chat).state.connection.overrides;
     assert!(!overrides.contains_key("account"), "{overrides:?}");
+    assert_eq!(runtime.chat_settings(&chat).unwrap().connection_account(), Some("Personal"));
 }

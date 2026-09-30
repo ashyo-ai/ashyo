@@ -389,14 +389,23 @@ impl State {
     }
 
     /// Accounts are a provider's: an `account` override the patch leaves behind on another
-    /// provider is dropped.
+    /// provider is dropped, and a provider other than the preset's names none of the preset's.
     fn update_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let provider = self.provider(config);
         self.patch_connection(config, patch)?;
         if self.provider(config) != provider && !patch.connection_overrides.contains_key(ACCOUNT) {
             self.connection.overrides.remove(ACCOUNT);
+            if self.provider(config) != self.preset_provider(config) {
+                self.set_account(config, None);
+            }
         }
         Ok(())
+    }
+
+    /// The selected connection preset's provider, without the override.
+    fn preset_provider(&self, config: &Config) -> Option<ProviderKey> {
+        let fields = config.current_fields(Kind::Connection, self.selection(Kind::Connection)).ok()?;
+        v::decode::<Option<ProviderKey>>(fields.get("provider")?).flatten()
     }
 
     fn patch_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
