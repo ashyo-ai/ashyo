@@ -2242,6 +2242,14 @@ fn the_rows_list_edit_reset_save_rename_and_delete_in_place() {
     choose(&mut app, "Warm");
     run_act(&mut app, "Rename");
     assert_eq!(box_title(&mut app), "settings — rename: Warm — enter: rename, esc: cancel");
+    let longer = " with a much longer name";
+    type_text(&mut app, longer);
+    assert_eq!(
+        box_at(&mut app, 80, 24).0,
+        "rename: Warm with a much longer name — enter: rename,…",
+        "at 80 columns only the noun is dropped, the rest cut"
+    );
+    press(&mut app, &vec![KeyCode::Backspace; longer.chars().count()]);
     type_text(&mut app, "er");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");

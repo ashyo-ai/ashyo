@@ -909,7 +909,7 @@ impl<C: Content> Board<C> {
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    /// The box's name is dropped first when it does not fit, then the topic.
+    /// Only the box's name is dropped when it does not fit; the frame cuts what still overruns.
     pub fn title(&self, columns: usize) -> String {
         let label = self.current().map_or("", |row| row.label.as_str());
         let (topic, keys) = match &self.mode {
@@ -964,7 +964,7 @@ impl<C: Content> Board<C> {
         };
         let name = C::NAME;
         let candidates = match topic {
-            Some(topic) => vec![format!("{name} — {topic} — {keys}"), format!("{topic} — {keys}"), keys],
+            Some(topic) => vec![format!("{name} — {topic} — {keys}"), format!("{topic} — {keys}")],
             None => vec![format!("{name} — {keys}"), keys],
         };
         fitting(columns, &candidates)
