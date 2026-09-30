@@ -8,9 +8,9 @@ use std::time::Instant;
 
 use ashyo::auth::Method;
 use ashyo::chat::{SettingsPatch, Timestamp};
-use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
+use ashyo::config::{self, Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime::{Answer, Direction, HistoryEntry, Runtime, StreamEvent};
+use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{ChatQuery, ChatSort, TurnView};
 use log::error;
@@ -741,9 +741,13 @@ impl App {
                     library.show(kind, new_name);
                 }
             }
-            Action::DeletePreset(kind, name) => {
-                runtime.delete_preset(kind, &name).map_err(error)?;
-            }
+            Action::DeletePreset(kind, name) => match runtime.delete_preset(kind, &name) {
+                // The default is refused as asked, not failed, so it is shown but not logged.
+                Err(refusal @ runtime::Error::Config(config::Error::DeleteDefault { .. })) => {
+                    self.show(Report::Failure(refusal.to_string()));
+                }
+                result => result.map_err(error)?,
+            },
             Action::PickModel(target) => {
                 let library = matches!(self.boxes.last(), Some(Surface::Library(_)));
                 let subject = if library { None } else { self.subject()? };
