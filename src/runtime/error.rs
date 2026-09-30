@@ -74,7 +74,8 @@ impl Error {
     pub fn is_refusal(&self) -> bool {
         match self {
             Error::Config(error) => error.is_refusal(),
-            Error::ClosingWhileStreaming => true,
+            Error::Chat(chat::Error::NoProvider | chat::Error::PromptOverBudget { .. } | chat::Error::UnknownContextSize)
+            | Error::ClosingWhileStreaming => true,
             _ => false,
         }
     }

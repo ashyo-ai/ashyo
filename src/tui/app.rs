@@ -886,6 +886,15 @@ impl App {
         Ok(())
     }
 
+    /// A refusal is shown, not logged.
+    fn fail_unless_refused(&mut self, e: runtime::Error) {
+        if e.is_refusal() {
+            self.show(Report::Failure(e.to_string()));
+        } else {
+            self.fail(e.to_string());
+        }
+    }
+
     /// None once a refusal is shown, which is not logged; any other failure is the action's.
     fn unless_refused<T>(&mut self, result: runtime::Result<T>) -> Result<Option<T>, String> {
         match result {
@@ -1180,7 +1189,7 @@ impl App {
                     }
                 }
             }
-            StreamEvent::Refused { request, error } => self.answer(request, Err(error.to_string())),
+            StreamEvent::Refused { request, error } => self.answer(request, Err(error)),
             StreamEvent::Refreshed { chat_id } => {
                 let runtime = Arc::clone(&self.runtime);
                 let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
@@ -1215,7 +1224,7 @@ impl App {
     }
 
     /// Tests re-read views first so what they learned stands; refusals report; stale answers drop.
-    pub fn answer(&mut self, request: u64, answer: Result<Answer, String>) {
+    pub fn answer(&mut self, request: u64, answer: runtime::Result<Answer>) {
         if let Some(Dock { source: Source::Loading(awaited, current), .. }) = &self.dock
             && *awaited == request
         {
@@ -1226,7 +1235,7 @@ impl App {
                     self.dock = Some(Dock::models(models, current, self.composer.text()));
                 }
                 Ok(_) => {}
-                Err(message) => self.fail(message),
+                Err(e) => self.fail_unless_refused(e),
             }
             return;
         }
@@ -1246,9 +1255,9 @@ impl App {
             };
             match inspected {
                 Ok(inspector) => self.boxes[at] = Surface::Inspector(inspector),
-                Err(message) => {
+                Err(e) => {
                     self.boxes.remove(at);
-                    self.fail(message);
+                    self.fail_unless_refused(e);
                 }
             }
             return;
@@ -1267,8 +1276,8 @@ impl App {
                 }
             }
             self.refresh();
-            if let Err(message) = answer {
-                self.fail(message);
+            if let Err(e) = answer {
+                self.fail_unless_refused(e);
             }
             return;
         }
@@ -1287,8 +1296,8 @@ impl App {
                     settings.rebuild();
                 }
             }
-            if let Err(message) = answer {
-                self.fail(message);
+            if let Err(e) = answer {
+                self.fail_unless_refused(e);
             }
             return;
         }
@@ -1302,8 +1311,8 @@ impl App {
             answered = Some(result);
             break;
         }
-        if let Some(Err(message)) = answered {
-            self.fail(message);
+        if let Some(Err(e)) = answered {
+            self.fail_unless_refused(e);
         }
     }
 

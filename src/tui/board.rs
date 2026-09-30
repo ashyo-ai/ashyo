@@ -555,7 +555,7 @@ impl<C: Content> Board<C> {
     }
 
     /// Keeps what was typed; a refusal takes the list down and is returned.
-    pub fn answer(&mut self, answer: Result<runtime::Answer, String>) -> Result<(), String> {
+    pub fn answer(&mut self, answer: runtime::Result<runtime::Answer>) -> runtime::Result<()> {
         let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
             return Ok(());
         };
