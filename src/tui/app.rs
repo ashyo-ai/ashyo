@@ -1342,7 +1342,8 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 }
 
 impl App {
-    /// The first close failure is returned for `main` to report once the terminal is restored.
+    /// Stops the runtime; the first close failure is returned for `main` to report once the
+    /// terminal is restored.
     pub fn shutdown(&mut self) -> Result<(), String> {
         let chats: Vec<Chat> =
             (self.chat.take().into_iter()).chain(self.parked.drain(..).map(|(chat, _)| chat)).collect();
@@ -1351,6 +1352,9 @@ impl App {
                 let _ = self.runtime.stop_streaming(&chat.id);
             }
         }
+        // A generation still gathering its metadata has no request to stop: its gates wait out
+        // their deadlines unless the runtime stops first.
+        self.runtime.stop();
         for (_, stream) in self.streams.drain() {
             let _ = stream.join();
         }

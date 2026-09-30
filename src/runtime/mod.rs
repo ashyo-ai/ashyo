@@ -269,9 +269,10 @@ impl Runtime {
         }
     }
 
-    /// Endpoint supervisors end after any running probe; returns whether the runtime was running.
+    /// Endpoint supervisors end after any running probe, and every gate, waiting or later,
+    /// fails at once; returns whether the runtime was running.
     pub fn stop(&self) -> bool {
-        self.lock().endpoints.clear();
+        self.lock().endpoints.close();
         self.state.endpoint_changed.notify_all();
         let was_running = self.running.swap(false, Ordering::SeqCst);
         if was_running {

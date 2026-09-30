@@ -43,6 +43,8 @@ pub(super) struct Endpoints {
     entries: HashMap<(String, u16), Entry>,
     /// Never reused, so a call or probe outliving a teardown never touches its replacement.
     next_id: u64,
+    /// Set by `Runtime::stop`: no endpoint is made after.
+    closed: bool,
 }
 
 impl Endpoints {
@@ -66,7 +68,8 @@ impl Endpoints {
     }
 
     /// Dropping each order channel ends its supervisor after any probe it is running.
-    pub(super) fn clear(&mut self) {
+    pub(super) fn close(&mut self) {
+        self.closed = true;
         self.entries.clear();
     }
 }
@@ -166,6 +169,7 @@ fn error_message(body: &str, parse_error: &dyn Fn(&Value) -> String) -> String {
 
 impl Runtime {
     /// Passes if connected in the last 10 s; fails fast if refused within 10 s; None if cancelled.
+    /// Once the runtime stopped, fails at once as its deadline would.
     pub fn claim_endpoint(&self, url: &str, gate: Gate) -> Result<Option<Claim>> {
         let (host, port) = transport::address(url)?;
         let (wait, cancel, hard_fail_only) = match gate {
@@ -174,6 +178,9 @@ impl Runtime {
         };
         let seconds = wait.as_secs();
         let mut shared = self.lock();
+        if shared.endpoints.closed {
+            return Err(Endpoint::new(&host, port).deadline_error(seconds, hard_fail_only));
+        }
         let start = now_ms();
         let entry = shared.endpoints.ensure(self.weak_state(), &host, port);
         entry.endpoint.touch(start);

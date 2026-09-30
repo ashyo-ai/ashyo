@@ -523,7 +523,7 @@ fn fill_accept_queue(listener: &TcpListener) -> Vec<TcpStream> {
 }
 
 #[test]
-fn stop_ends_a_waiting_gate_without_re_creating_its_endpoint() {
+fn stop_ends_a_waiting_gate_and_every_later_one_without_re_creating_its_endpoint() {
     let runtime = runtime("stop-waiting-gate", None);
     let (listener, _filling) = unanswering_listener();
     let url = url(listener.local_addr().unwrap().port());
@@ -537,6 +537,10 @@ fn stop_ends_a_waiting_gate_without_re_creating_its_endpoint() {
     });
     assert!(matches!(result, Err(Error::EndpointUnavailable { .. })));
     assert!(elapsed < Duration::from_secs(1));
+    assert!(runtime.transport_status().endpoints.is_empty());
+    let (result, elapsed) = timed(|| runtime.claim_endpoint(&url, Gate::Immediate));
+    assert!(matches!(result, Err(Error::EndpointUnavailable { .. })), "a gate after the stop");
+    assert!(elapsed < Duration::from_millis(100));
     assert!(runtime.transport_status().endpoints.is_empty());
 }
 

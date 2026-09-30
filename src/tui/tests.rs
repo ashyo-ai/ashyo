@@ -3064,6 +3064,30 @@ fn quitting_closes_the_open_chat_and_shutdown_reports_a_failure_to() {
     assert_eq!(app.shutdown(), Ok(()));
 }
 
+/// The issue: quitting a send to a no-answer address froze the frame until every 3 s metadata gate
+/// ran out, the generation having no request yet for the stop to cancel.
+#[test]
+fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
+    let (mut app, _events) = start("quit-gathering");
+    new_chat(&mut app);
+    // Its accept queue is full, so a connect gets no answer.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut _filling = Vec::new();
+    while let Ok(stream) = std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+        _filling.push(stream);
+    }
+    on_koboldcpp(&mut app, address.port());
+    type_text(&mut app, "Hi");
+    press(&mut app, &[KeyCode::Enter]);
+    command(&mut app, "/quit");
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert!(app.quit);
+    let started = Instant::now();
+    assert_eq!(app.shutdown(), Ok(()));
+    assert!(started.elapsed() < Duration::from_secs(1), "shut down in {:?}", started.elapsed());
+}
+
 #[test]
 fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
     let (mut app, _events) = start("activity-click");
