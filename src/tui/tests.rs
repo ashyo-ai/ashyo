@@ -5079,7 +5079,7 @@ fn a_device_login_holds_its_notice_in_the_login_row_until_it_is_cancelled() {
 }
 
 #[test]
-fn a_login_whose_box_has_closed_still_reports_its_end() {
+fn a_login_outlives_its_box_and_a_box_reopened_meanwhile_shows_it() {
     let (mut app, _events) = start("settings-login-box-closed");
     new_chat(&mut app);
     let issuer = device_issuer();
@@ -5091,9 +5091,18 @@ fn a_login_whose_box_has_closed_still_reports_its_end() {
     wait_for_login_note(&mut app);
     press(&mut app, &[KeyCode::Esc]);
     assert!(!app.boxes.iter().any(|surface| matches!(surface, Surface::Settings(_))));
-    app.runtime.cancel_request(app.login.unwrap());
+    open_settings(&mut app, Category::Connection);
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…");
+    let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
+    assert_eq!(with_row(&mut app, "Login", 0, |row| row.note.clone()).as_deref(), Some(notice));
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), [CANCEL_LOGIN], "no second login to start");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(!app.boxes.iter().any(|surface| matches!(surface, Surface::Settings(_))));
+    app.runtime.cancel_request(app.login.as_ref().unwrap().request);
     wait_until(&mut app, |app| app.login.is_none());
-    assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."));
+    assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."), "reported with no box open");
 }
 
 #[test]

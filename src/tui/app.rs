@@ -256,8 +256,11 @@ pub struct App {
     pub quit_armed: Option<Instant>,
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
-    /// The running login's number, whose answer is reported though its box has closed.
-    pub login: Option<u64>,
+    /// The running login, which a settings box opened while it runs shows, and whose answer is
+    /// reported though its box has closed.
+    pub login: Option<PendingLogin>,
+    /// The running login's last notice.
+    pub login_note: Option<String>,
     pub quit: bool,
     /// The tests move it.
     pub clock: Box<dyn Fn() -> Instant>,
@@ -332,6 +335,7 @@ impl App {
             esc_armed: None,
             notice: None,
             login: None,
+            login_note: None,
             quit: false,
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
@@ -697,7 +701,12 @@ impl App {
             }
             Action::OpenSettings => {
                 let chat = self.chat.as_ref().map(|chat| chat.id.clone());
-                let settings = Board::settings(&runtime, chat)?;
+                let mut settings = Board::settings(&runtime, chat)?;
+                if self.login.is_some() {
+                    settings.content.logging_in = self.login.clone();
+                    settings.content.login_note = self.login_note.clone();
+                    settings.rebuild();
+                }
                 self.boxes.push(Surface::Settings(Box::new(settings)));
             }
             Action::Set(target, value) => {
@@ -826,13 +835,15 @@ impl App {
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
                     return Ok(());
                 };
-                if let Some(login) = &settings.content.logging_in {
+                if let Some(login) = &self.login {
                     return Err(login_under_way(&login.account));
                 }
                 let request = runtime.start_login(provider, &account, method);
-                self.login = Some(request);
-                settings.content.logging_in = Some(PendingLogin { request, provider, account });
+                let login = PendingLogin { request, provider, account };
+                settings.content.logging_in = Some(login.clone());
                 settings.content.login_note = None;
+                self.login = Some(login);
+                self.login_note = None;
             }
             Action::Logout { provider, account } => {
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
@@ -841,11 +852,7 @@ impl App {
                 settings.content.logging_out = Some(runtime.start_logout(provider, &account));
             }
             Action::CancelLogin => {
-                let pending = self.boxes.iter().find_map(|surface| match surface {
-                    Surface::Settings(settings) => settings.content.logging_in.as_ref(),
-                    _ => None,
-                });
-                if let Some(login) = pending {
+                if let Some(login) = &self.login {
                     runtime.cancel_request(login.request);
                 }
             }
@@ -1184,6 +1191,9 @@ impl App {
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
             StreamEvent::Notice { request, text } => {
+                if self.login.as_ref().is_some_and(|login| login.request == request) {
+                    self.login_note = Some(text.clone());
+                }
                 for surface in &mut self.boxes {
                     if let Surface::Settings(settings) = surface
                         && pending(&settings.content, request)
@@ -1267,11 +1277,13 @@ impl App {
             return;
         }
         let login = |settings: &Settings| pending(settings, request) || settings.logging_out == Some(request);
-        let logging = self.login == Some(request)
+        let ours = self.login.as_ref().is_some_and(|login| login.request == request);
+        let logging = ours
             || (self.boxes.iter()).any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
         if logging {
-            if self.login == Some(request) {
+            if ours {
                 self.login = None;
+                self.login_note = None;
             }
             for surface in &mut self.boxes {
                 if let Surface::Settings(settings) = surface
