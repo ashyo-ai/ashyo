@@ -1008,10 +1008,14 @@ fn deleting_a_streaming_chat_stops_it_first() {
     worker.join().unwrap();
     assert!(asked_to_abort(&requests));
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
-    let events: Vec<StreamEvent> = events.try_iter().collect();
+    assert_quiet_stop(&events);
+}
+
+/// The generation's last event ends it without a failure, whatever deltas came before.
+fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
+    let events: Vec<StreamEvent> = events.try_iter().filter(|e| !matches!(e, StreamEvent::Delta { .. })).collect();
     match &events[..] {
-        [StreamEvent::Failed { error, .. }] => assert_eq!(error.to_string(), "Chat not loaded."),
-        [StreamEvent::Stopped { .. }] => {}
+        [StreamEvent::Stopped { .. } | StreamEvent::Discarded { turn: None, .. }] => {}
         events => panic!("{events:?}"),
     }
 }
@@ -1031,6 +1035,7 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     runtime.discard_temporary_chat(&id).unwrap();
     worker.join().unwrap();
     assert!(asked_to_abort(&requests));
+    assert_quiet_stop(&events);
 }
 
 // Failures.
