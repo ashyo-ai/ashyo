@@ -346,13 +346,9 @@ impl Runtime {
     }
 }
 
-/// `info` for a prompt the context budget refuses, which the user's settings cause and the
-/// failure shows them, else `error`.
+/// `info` for a refusal, which the user's settings cause and the failure shows them, else `error`.
 fn log_failure(chat_id: &str, error: &Error) {
-    let level = match error {
-        Error::Chat(chat::Error::PromptOverBudget { .. } | chat::Error::UnknownContextSize) => Level::Info,
-        _ => Level::Error,
-    };
+    let level = if error.is_refusal() { Level::Info } else { Level::Error };
     log!(level, "Generation in chat {chat_id} failed: {}", Chain(error));
 }
 
