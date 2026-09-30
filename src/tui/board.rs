@@ -349,6 +349,7 @@ impl List {
         List::new(field, Choosing::Models, choices, cursor)
     }
 
+    /// Each choice, labeled `name · id`, appends its provider at the end.
     fn providers(field: Field, providers: Vec<ModelProvider>) -> List {
         let listed: Vec<Value> = field.value.as_array().cloned().unwrap_or_default();
         let choices = (providers.into_iter())
@@ -356,8 +357,12 @@ impl List {
             .map(|provider| {
                 let mut list = listed.clone();
                 list.push(Value::from(provider.id.as_str()));
-                let description = if provider.id == provider.name { String::new() } else { provider.id };
-                Choice { value: Value::Array(list), label: provider.name, description, tail: String::new() }
+                let label = if provider.id == provider.name {
+                    provider.name
+                } else {
+                    format!("{} · {}", provider.name, provider.id)
+                };
+                Choice { value: Value::Array(list), label, description: String::new(), tail: String::new() }
             })
             .collect();
         List::new(field, Choosing::Providers, choices, 0)

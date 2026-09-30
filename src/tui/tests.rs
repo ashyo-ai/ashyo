@@ -2461,7 +2461,7 @@ fn each_request_returns_at_once_and_its_answer_lands_in_its_surface() {
     assert_shows(&mut app, "Loading...");
     assert_hides(&mut app, NOTHING_TO_ADD);
     gate.open();
-    assert_eq!(list_labels(&mut app), ["AtlasCloud", "Chutes", "nameless"]);
+    assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
 
     // The connection test row.
     let (mut app, _events) = start("never-blocks-test");
@@ -2709,17 +2709,17 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
     assert!(acts(&mut app).is_empty());
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(list_labels(&mut app), ["AtlasCloud", "Chutes", "nameless"]);
+    assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
     assert_eq!(box_title(&mut app), "settings — Model providers — enter: add, esc: back");
-    choose(&mut app, "Chutes");
+    choose(&mut app, "Chutes · chutes");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(list_labels(&mut app), ["AtlasCloud", "nameless"], "those not yet listed");
+    assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "nameless"], "those not yet listed");
     choose(&mut app, "nameless");
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "chutes\nnameless");
     assert_eq!(acts(&mut app), ["Reset", "Remove chutes", "Remove nameless"]);
     run_act(&mut app, "Remove chutes");
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "nameless");
-    for provider in ["AtlasCloud", "Chutes"] {
+    for provider in ["AtlasCloud · atlas-cloud", "Chutes · chutes"] {
         press(&mut app, &[KeyCode::Enter]);
         choose(&mut app, provider);
     }
