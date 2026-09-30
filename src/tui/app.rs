@@ -527,6 +527,11 @@ impl App {
         }
     }
 
+    /// What changes on screen with no input or event: a reply's spinner, the settings box's transport.
+    pub fn animating(&self) -> bool {
+        self.live().is_some() || matches!(self.boxes.last(), Some(Surface::Settings(_)))
+    }
+
     pub fn now(&self) -> Instant {
         (self.clock)()
     }
@@ -1119,10 +1124,14 @@ impl App {
         Ok(())
     }
 
-    pub fn drain_events(&mut self) {
+    /// Whether any arrived.
+    pub fn drain_events(&mut self) -> bool {
+        let mut any = false;
         while let Ok(event) = self.events.try_recv() {
             self.handle_event(event);
+            any = true;
         }
+        any
     }
 
     /// Goes to the open chat it is for, shown or parked.
