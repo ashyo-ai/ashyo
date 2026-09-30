@@ -610,10 +610,11 @@ impl State {
         Ok(())
     }
 
-    /// Add the selected item (or default) plus the overrides as `name`, select it, clear overrides.
+    /// Add the selected item (or default) plus the overrides as `name`, select it, clear overrides;
+    /// a template, keeping none, is copied as it is.
     pub(crate) fn save_preset_as(&mut self, config: &mut Config, kind: Kind, name: &str) -> Result<String> {
         self.check_preset_savable(config, kind)?;
-        let overrides: Map<String, Value> = self.overrides_mut(kind)?.clone();
+        let overrides: Map<String, Value> = self.overrides(kind).cloned().unwrap_or_default();
         let name = config.create_item(kind, self.selection(kind), name, &overrides)?;
         self.select(kind, Some(name.clone()));
         self.clear_overrides(kind);

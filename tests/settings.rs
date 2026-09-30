@@ -1297,6 +1297,18 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
     let samplers = &saved.defaults.samplers.text_completions;
     assert_eq!(samplers.preset.as_deref(), Some("Cold"));
     assert!(samplers.overrides.is_empty());
+
+    let template = |config: &config::Config, name: &str| {
+        let found = (config.context_templates.iter()).find(|template| template.name == name).cloned();
+        found.map(|template| config::ContextTemplate { name: String::new(), ..template })
+    };
+    let selected = saved.defaults.prompt.context_template.preset.clone().unwrap();
+    let saved_as = runtime.save_default_preset_as(Kind::ContextTemplate, "Copy").unwrap();
+    assert_eq!(saved_as, "Copy");
+    let saved = saved_config(&paths);
+    assert_eq!(runtime.config(), saved);
+    assert_eq!(template(&saved, "Copy"), template(&saved, &selected), "a template is copied as it is");
+    assert_eq!(saved.defaults.prompt.context_template.preset.as_deref(), Some("Copy"));
 }
 
 #[test]
