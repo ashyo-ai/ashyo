@@ -872,6 +872,27 @@ fn a_refresh_answers_only_the_opening_it_was_started_for() {
 }
 
 #[test]
+fn a_refresh_answering_a_closed_chat_is_dropped_quietly() {
+    let runtime = scratch::runtime("refresh-closed");
+    let backend = HeldBackend::start(13312, 13312);
+    let id = closed_koboldcpp_chat(&runtime, backend.port);
+    let events = runtime.stream_events();
+    let mark = logs::mark();
+    runtime.open_chat(&id).unwrap();
+    backend.arrived();
+    runtime.close_chat(&id).unwrap();
+    backend.release();
+    let dropped = |line: &String| line.contains(&id) && line.contains("Dropped");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !logs::lines_since(mark).iter().any(dropped) {
+        assert!(Instant::now() < deadline, "the answer was not dropped");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
+    assert!(events.try_recv().is_err(), "nothing sent for the closed chat");
+}
+
+#[test]
 fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
     let runtime = scratch::runtime("worker-panic");
     let events = runtime.stream_events();

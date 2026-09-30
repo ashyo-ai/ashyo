@@ -4,7 +4,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use log::{Level, log, warn};
+use log::{Level, debug, log, warn};
 use serde_json::{Map, Value, json};
 
 use crate::chat::{self, Chat, Message};
@@ -440,11 +440,15 @@ impl Runtime {
         let shared = &mut *shared;
         let chat = match shared.open_chat(chat_id) {
             Some(chat) if chat.opening == opening => chat,
-            _ => {
+            None => {
+                debug!("Dropped chat {chat_id}'s connection metadata: the chat was closed while it was fetched");
+                return Ok(false);
+            }
+            Some(_) => {
                 if size.is_some() || providers.is_some() {
                     warn!(
                         "Fetching chat {chat_id}'s connection metadata learned nothing: the chat \
-                         was closed or reopened while it was fetched"
+                         was reopened while it was fetched"
                     );
                 }
                 return Ok(false);
