@@ -248,7 +248,7 @@ impl Content for Settings {
             (Act::Rename, Some(kind)) => {
                 return Some(Run::Ask(Mode::Name { ask: Ask::Rename, text: self.selected(kind).unwrap_or_default() }));
             }
-            (Act::Delete, Some(_)) => return Some(Run::Ask(Mode::Delete)),
+            (Act::Delete, Some(_)) => return Some(Run::Ask(Mode::Delete(false))),
             (Act::ResetAll, _) => Action::ResetSamplers,
             (Act::Neutralize, _) => Action::Neutralize,
             (Act::Test, _) => Action::TestConnection,

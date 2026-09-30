@@ -7,6 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
+use super::board::{DELETE_KEYS, delete_answer};
 use super::format::{self, fitting, truncate, wrap_words};
 use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_lines, draw_list, follow_row, moved, nearest_row};
 use super::theme::{P, band, bold, fg};
@@ -37,7 +38,8 @@ pub enum Mode {
     Rows,
     /// Shown in the title row.
     Act(Act),
-    Delete,
+    /// Asking whether to delete, the answer shown deleting if true.
+    Delete(bool),
     /// Scrolled this far, in place of the rows.
     Details(usize),
 }
@@ -141,20 +143,17 @@ impl Picker {
                 KeyCode::Enter if plain => {
                     self.mode = match act {
                         Act::Details => Mode::Details(0),
-                        Act::Delete => Mode::Delete,
+                        Act::Delete => Mode::Delete(false),
                     };
                 }
                 KeyCode::Esc => self.mode = Mode::Rows,
                 _ => {}
             },
-            Mode::Delete => match key.code {
-                KeyCode::Char('y') if plain => {
-                    self.mode = Mode::Rows;
-                    if let Some(entry) = self.chosen() {
-                        return Command::Do(Action::DeleteChat(entry.id.clone()));
-                    }
-                }
-                KeyCode::Char('n') if plain => self.mode = Mode::Rows,
+            Mode::Delete(yes) => match key.code {
+                KeyCode::Tab if plain => self.mode = Mode::Delete(!yes),
+                KeyCode::Char('y') if plain => return self.delete(),
+                KeyCode::Enter if plain && yes => return self.delete(),
+                KeyCode::Char('n') | KeyCode::Enter if plain => self.mode = Mode::Rows,
                 KeyCode::Esc => self.mode = Mode::Rows,
                 _ => {}
             },
@@ -168,6 +167,14 @@ impl Picker {
             },
         }
         Command::None
+    }
+
+    fn delete(&mut self) -> Command {
+        self.mode = Mode::Rows;
+        match self.chosen() {
+            Some(entry) => Command::Do(Action::DeleteChat(entry.id.clone())),
+            None => Command::None,
+        }
     }
 
     /// Esc clears the text, else closes; Enter with no row creates a chat named by the text.
@@ -229,11 +236,14 @@ impl Picker {
                 format!("{label}: delete — enter: delete, tab: details, esc: back"),
                 "delete — enter: delete, tab: details, esc: back".to_owned(),
             ],
-            Mode::Delete => vec![
-                format!("chats — {label} — Delete? [y/N] y: delete, n / esc: keep"),
-                format!("{label} — Delete? [y/N] y: delete, n / esc: keep"),
-                "Delete? [y/N] y: delete, n / esc: keep".to_owned(),
-            ],
+            Mode::Delete(yes) => {
+                let answer = delete_answer(yes);
+                vec![
+                    format!("chats — {label} — Delete? [y/N]: {answer} — {DELETE_KEYS}"),
+                    format!("{label} — Delete? [y/N]: {answer} — {DELETE_KEYS}"),
+                    format!("Delete? [y/N]: {answer} — {DELETE_KEYS}"),
+                ]
+            }
             Mode::Details(_) => vec![
                 format!("chats — {label}: details — esc: back"),
                 format!("{label}: details — esc: back"),

@@ -24,6 +24,14 @@ use super::theme::{P, band, bold, fg};
 /// The two rows describing the highlighted row.
 const DESCRIPTION_ROWS: u16 = 2;
 
+/// The keys of a box's delete question in its title row.
+pub const DELETE_KEYS: &str = "enter: answer, tab: next, esc: keep";
+
+/// The answer a box's delete question shows, keep first as `[y/N]` defaults to it.
+pub fn delete_answer(yes: bool) -> &'static str {
+    if yes { "delete" } else { "keep" }
+}
+
 /// The rule over the description rows, and those.
 const CHROME: u16 = 1 + DESCRIPTION_ROWS;
 
@@ -160,7 +168,7 @@ pub fn account_run(row: &Row, act: &Act) -> Option<Run> {
     let (_, name) = account(row)?;
     match act {
         Act::RenameAccount => Some(Run::Ask(Mode::Name { ask: Ask::Rename, text: name.to_owned() })),
-        Act::DeleteAccount => Some(Run::Ask(Mode::Delete)),
+        Act::DeleteAccount => Some(Run::Ask(Mode::Delete(false))),
         _ => None,
     }
 }
@@ -435,7 +443,8 @@ pub enum Mode {
         ask: Ask,
         text: String,
     },
-    Delete,
+    /// Asking whether to delete, the answer shown deleting if true.
+    Delete(bool),
     /// Asking what to do with unsaved changes of `kind` before switching to `name`, if any.
     Switch {
         kind: Kind,
@@ -618,7 +627,7 @@ impl<C: Content> Board<C> {
             Mode::Rows => self.rows_key(key, visible),
             Mode::Act(at) => self.act_key(key, at),
             Mode::Name { ask, text } => self.name_key(key, ask, text),
-            Mode::Delete => self.delete_key(key),
+            Mode::Delete(yes) => self.delete_key(key, yes),
             Mode::Switch { kind, name, answers, answer } => self.switch_key(key, kind, name, answers, answer),
             Mode::List(list) => self.list_key(key, list, visible),
             Mode::Edit(editor) => self.edit_key(key, editor),
@@ -784,21 +793,25 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// `y` deletes, `n` and Esc keep.
-    fn delete_key(&mut self, key: KeyEvent) -> Command {
+    /// Tab shows the other answer, Enter gives the one shown; `y` deletes, `n` and Esc keep.
+    fn delete_key(&mut self, key: KeyEvent, yes: bool) -> Command {
         let plain = key.modifiers.is_empty();
         match key.code {
-            KeyCode::Char('y') if plain => {
-                let deletion = self.current().and_then(|row| self.content.deletion(row));
-                if let Some((_, _, action)) = deletion {
-                    return Command::Do(action);
-                }
-            }
-            KeyCode::Char('n') if plain => {}
+            KeyCode::Tab if plain => self.mode = Mode::Delete(!yes),
+            KeyCode::Char('y') if plain => return self.delete(),
+            KeyCode::Enter if plain && yes => return self.delete(),
+            KeyCode::Char('n') | KeyCode::Enter if plain => {}
             KeyCode::Esc => {}
-            _ => self.mode = Mode::Delete,
+            _ => self.mode = Mode::Delete(yes),
         }
         Command::None
+    }
+
+    fn delete(&self) -> Command {
+        match self.current().and_then(|row| self.content.deletion(row)) {
+            Some((_, _, action)) => Command::Do(action),
+            None => Command::None,
+        }
     }
 
     /// Tab shows the next answer, Enter gives the one shown, Esc cancels.
@@ -936,10 +949,11 @@ impl<C: Content> Board<C> {
                 let (noun, verb) = ask.words();
                 (Some(format!("{noun}: {text}")), format!("enter: {verb}, esc: cancel"))
             }
-            Mode::Delete => {
+            Mode::Delete(yes) => {
                 let deletion = self.current().and_then(|row| self.content.deletion(row));
                 let question = deletion.map(|(question, _, _)| question);
-                (Some(format!("{} [y/N]", question.unwrap_or_default())), "y: delete, n / esc: keep".to_owned())
+                let answer = delete_answer(*yes);
+                (Some(format!("{} [y/N]: {answer}", question.unwrap_or_default())), DELETE_KEYS.to_owned())
             }
             Mode::Switch { answers, answer, .. } => {
                 let answer = answers.get(answer % answers.len().max(1));
@@ -982,7 +996,7 @@ impl<C: Content> Board<C> {
                     before.unwrap_or_default()
                 )
             }
-            Mode::Delete => (self.current())
+            Mode::Delete(_) => (self.current())
                 .and_then(|row| self.content.deletion(row))
                 .and_then(|(_, line, _)| line)
                 .unwrap_or_default(),

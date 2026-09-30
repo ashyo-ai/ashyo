@@ -168,7 +168,7 @@ impl Content for Library {
             Act::New => name(Ask::New(self.singular(row.kind?)), String::new()),
             Act::ImportCard => name(Ask::Import, String::new()),
             Act::Rename => name(Ask::Rename, naming(row)?.1),
-            Act::Delete => Some(Run::Ask(Mode::Delete)),
+            Act::Delete => Some(Run::Ask(Mode::Delete(false))),
             Act::RenameAccount | Act::DeleteAccount => account_run(row, &act),
             Act::Remove(id) => Some(Run::Do(removal(row.field.as_ref()?, &id))),
             _ => None,

@@ -2254,11 +2254,14 @@ fn the_rows_list_edit_reset_save_rename_and_delete_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
     run_act(&mut app, "Delete");
-    assert_eq!(box_title(&mut app), "settings — Delete preset? [y/N] — y: delete, n / esc: keep");
+    assert_eq!(box_title(&mut app), "settings — Delete preset? [y/N]: keep — enter: answer, tab: next, esc: keep");
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer", "n keeps it");
     run_act(&mut app, "Delete");
-    press(&mut app, &[KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer", "enter on keep keeps it");
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
     assert_shows(&mut app, "No saved presets.");
     press(&mut app, &[KeyCode::Esc]);
@@ -2350,7 +2353,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"]);
     run_act(&mut app, "Delete");
-    assert_eq!(box_title(&mut app), "settings — Delete Aria? [y/N] — y: delete, n / esc: keep");
+    assert_eq!(box_title(&mut app), "settings — Delete Aria? [y/N]: keep — enter: answer, tab: next, esc: keep");
     assert_shows(&mut app, "Chats using this character will switch to Assistant.");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
@@ -3008,7 +3011,10 @@ fn the_title_row_runs_the_toolbar() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Robert");
     run_act(&mut app, "Delete");
-    assert_eq!(box_title(&mut app), format!("library — {DELETE_ITEM} [y/N] — y: delete, n / esc: keep"));
+    assert_eq!(
+        box_title(&mut app),
+        format!("library — {DELETE_ITEM} [y/N]: keep — enter: answer, tab: next, esc: keep")
+    );
     assert_eq!(description_row(&mut app), " Robert");
     press(&mut app, &[KeyCode::Char('n')]);
     assert!(on_rows(&mut app) && shown(&mut app) == "Robert", "n keeps it");
@@ -3253,9 +3259,18 @@ fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     assert_eq!(picker_box(&mut app).0, "chats — Tea party: delete — enter: delete, tab: details, esc: back");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(picker_box(&mut app).0, "chats — Tea party — Delete? [y/N] y: delete, n / esc: keep");
+    assert_eq!(picker_box(&mut app).0, "chats — Tea party — Delete? [y/N]: keep — enter: answer, tab: next, esc: keep");
     press(&mut app, &[KeyCode::Char('Y'), KeyCode::Char('n')]);
     assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "n keeps it");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Enter]);
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "enter on keep keeps it");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab]);
+    assert_eq!(
+        picker_box(&mut app).0,
+        "chats — Tea party — Delete? [y/N]: delete — enter: answer, tab: next, esc: keep"
+    );
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "tab cycles back to keep");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Char('y')]);
     assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "y deletes it");
     press(&mut app, &[KeyCode::Esc]);
@@ -3270,7 +3285,7 @@ fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
         picker_box(&mut app).1.contains(&"Turns: 1".to_owned()) && app.runtime.catalog()[&doomed].meta.turn_count == 0,
         "an open chat's details are its own, ahead of its last save"
     );
-    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(shown_chat(&app).id, shown, "the shown chat deleted, the one shown before it is shown");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "the picker stays up");
     assert!(app.parked.iter().all(|(chat, _)| chat.id != doomed));
@@ -4969,7 +4984,7 @@ fn the_account_row_lists_adds_renames_and_deletes_the_providers_accounts() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Account", 0), ("Office".to_owned(), true));
     run_act(&mut app, "Delete account");
-    assert_eq!(box_title(&mut app), "settings — Delete Office? [y/N] — y: delete, n / esc: keep");
+    assert_eq!(box_title(&mut app), "settings — Delete Office? [y/N]: keep — enter: answer, tab: next, esc: keep");
     assert_eq!(description_row(&mut app).trim(), ACCOUNT_DELETION);
     press(&mut app, &[KeyCode::Char('y')]);
     assert_eq!(failure(&mut app), None);
