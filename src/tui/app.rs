@@ -16,7 +16,7 @@ use ashyo::view::{ChatQuery, ChatSort, TurnView};
 use log::error;
 use serde_json::{Map, Value};
 
-use super::board::{Board, Choosing, Mode};
+use super::board::{Ask, Board, Choosing, Mode};
 use super::chat::{Chat, Note, Rows};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
@@ -191,6 +191,8 @@ pub enum Action {
     OpenLibrary,
     NewItem(Kind, String),
     ImportCard(String),
+    /// Set the target to the list with a blank entry added, then open that entry's text.
+    AddEntry(Target, Value),
 }
 
 pub enum Command {
@@ -742,7 +744,15 @@ impl App {
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
-                self.answered(|mode| matches!(mode, Mode::Edit(_)));
+                self.answered(|mode| matches!(mode, Mode::Edit(_) | Mode::Name { ask: Ask::Prefix, .. }));
+            }
+            Action::AddEntry(target, value) => {
+                self.set(target, value)?;
+                match self.boxes.last_mut() {
+                    Some(Surface::Settings(settings)) => settings.edit(String::new()),
+                    Some(Surface::Library(library)) => library.edit(String::new()),
+                    _ => {}
+                }
             }
             Action::Reset(target) => self.reset(target)?,
             Action::Select(kind, name, discard) => {

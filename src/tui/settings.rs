@@ -629,7 +629,9 @@ impl Settings {
             .collect();
         rows.push(self.selector(Kind::ContextTemplate, templates, None));
         for field in &s.context_template_fields {
-            rows.push(template_row(Kind::ContextTemplate, &s.context_template, field));
+            rows.extend(
+                template_row(Kind::ContextTemplate, &s.context_template, field).with_entries(&field.value.entries),
+            );
         }
         if s.prompt_serialized {
             rows.push(Row::heading("Instruct template"));

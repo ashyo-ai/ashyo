@@ -4,12 +4,12 @@ use ashyo::auth::Method;
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime;
-use ashyo::view::Control;
+use ashyo::view::{Control, EntryAction, ListEntry};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use serde_json::Value;
+use serde_json::{Value, json};
 use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Failure};
@@ -44,6 +44,12 @@ pub const LOADING: &str = "Loading...";
 pub const NAME_REQUIRED: &str = "Name is required.";
 
 pub const CARD_PATH: &str = "Path to a .json or .png file.";
+
+/// The question a checkbox list's entry's Delete asks, its text under it.
+pub const DELETE_ENTRY: &str = "Delete this entry?";
+
+/// Where a checkbox list's sub-row draws its checkbox: under its row's name.
+const ENTRY_INDENT: &str = "    ";
 
 /// The last choice of the Account row's list, asking the new account's name.
 pub const ADD_ACCOUNT: &str = "Add account…";
@@ -118,6 +124,8 @@ pub enum Act {
     DeleteAccount,
     /// The model provider id to take out of the list.
     Remove(String),
+    /// What a checkbox list's entry offers.
+    Entry(EntryAction),
 }
 
 impl Act {
@@ -136,6 +144,7 @@ impl Act {
             Act::RenameAccount => "Rename account".to_owned(),
             Act::DeleteAccount => "Delete account".to_owned(),
             Act::Remove(id) => format!("Remove {id}"),
+            Act::Entry(action) => action.label().to_owned(),
         }
     }
 }
@@ -211,6 +220,8 @@ pub enum Ask {
     Import,
     /// A new account of the row's provider, named in its field once added.
     Account,
+    /// The prefix of a checkbox list's entry, kept as typed, blank or not.
+    Prefix,
 }
 
 impl Ask {
@@ -222,6 +233,7 @@ impl Ask {
             Ask::New(singular) => (format!("new {}", singular.to_lowercase()), "create"),
             Ask::Import => ("import card".to_owned(), "import"),
             Ask::Account => ("account".to_owned(), "add"),
+            Ask::Prefix => ("prefix".to_owned(), "set"),
         }
     }
 }
@@ -474,11 +486,20 @@ fn body(height: usize) -> usize {
 }
 
 fn row_name(row: &Row) -> String {
+    if let Some(entry) = &row.entry {
+        return format!("{ENTRY_INDENT}{}", entry.checkbox);
+    }
     let marker = if row.overridden { "* " } else { "  " };
     format!("{marker}{}", row.label)
 }
 
+/// Name left, value right in its role, cut to fit; a sub-row's
+/// checkbox and its entry's text, cut to fit.
 fn row_line(row: &Row, columns: usize) -> Line<'static> {
+    if let Some(entry) = &row.entry {
+        let text = entry.text.lines().collect::<Vec<_>>().join(" ");
+        return Line::raw(format::truncate(&format!("{} {text}", row_name(row)), columns));
+    }
     let Some(value) = &row.value else {
         let style = row.color.map_or_else(|| bold(P.text), fg);
         return Line::styled(format::truncate(&row.label, columns), style);
@@ -542,8 +563,37 @@ impl<C: Content> Board<C> {
         self.rows.get(self.cursor).filter(|row| !row.is_heading())
     }
 
+    /// A sub-row offers its entry's actions.
     pub fn actions(&self) -> Vec<Act> {
-        (self.current()).map_or_else(Vec::new, |row| self.content.actions(row))
+        match self.current() {
+            Some(Row { entry: Some(entry), .. }) => entry.actions.iter().copied().map(Act::Entry).collect(),
+            Some(row) => self.content.actions(row),
+            None => Vec::new(),
+        }
+    }
+
+    /// The highlighted sub-row's entry and its list's field.
+    fn entry(&self) -> Option<(&ListEntry, &Field)> {
+        let row = self.current()?;
+        Some((row.entry.as_ref()?, row.field.as_ref()?))
+    }
+
+    /// The highlighted sub-row's list with its entry changed by `change`, saved to the list's target.
+    fn set_entry(&self, change: impl FnOnce(&mut Vec<Value>, usize)) -> Option<Action> {
+        let (entry, field) = self.entry()?;
+        let index = entry.index?;
+        let mut list = field.value.as_array().cloned().unwrap_or_default();
+        if index >= list.len() {
+            return None;
+        }
+        change(&mut list, index);
+        Some(Action::Set(field.target.clone(), Value::Array(list)))
+    }
+
+    /// Opens the highlighted row's text in its editor.
+    pub fn edit(&mut self, text: String) {
+        self.mode = Mode::Edit(Editor::new(text));
+        self.follow = true;
     }
 
     pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
@@ -700,8 +750,70 @@ impl<C: Content> Board<C> {
         *offset = offset.saturating_add_signed(rows);
     }
 
-    /// Booleans flip; models, providers, and options list; others edit; no value runs an action.
+    /// An entry's flag flips, but a locked one's; the blank last entry adds one and opens its text.
+    fn change_entry(&self) -> Command {
+        let Some((entry, field)) = self.entry() else {
+            return Command::None;
+        };
+        if entry.index.is_none() {
+            let mut list = field.value.as_array().cloned().unwrap_or_default();
+            list.push(json!({"text": "", "enabled": true}));
+            return Command::Do(Action::AddEntry(field.target.clone(), Value::Array(list)));
+        }
+        if entry.locked {
+            return Command::None;
+        }
+        let flip = |list: &mut Vec<Value>, index: usize| {
+            let enabled = list[index]["enabled"] == Value::Bool(true);
+            list[index]["enabled"] = Value::Bool(!enabled);
+        };
+        self.set_entry(flip).map_or(Command::None, Command::Do)
+    }
+
+    /// Moves the entry, the highlight with it; asks the prefix or opens the text; Delete asks first.
+    fn run_entry(&mut self, action: EntryAction) -> Command {
+        let text = |key: &str| {
+            let (entry, field) = self.entry()?;
+            let value = field.value.get(entry.index?)?.get(key)?;
+            Some(value.as_str().unwrap_or_default().to_owned())
+        };
+        match action {
+            EntryAction::MoveUp | EntryAction::MoveDown => {
+                let up = action == EntryAction::MoveUp;
+                let moved = self.set_entry(|list, index| {
+                    let other = if up { index.checked_sub(1) } else { Some(index + 1) };
+                    if let Some(other) = other.filter(|&other| other < list.len()) {
+                        list.swap(index, other);
+                    }
+                });
+                let Some(action) = moved else {
+                    return Command::None;
+                };
+                self.cursor = if up { self.cursor.saturating_sub(1) } else { self.cursor + 1 };
+                self.follow = true;
+                return Command::Do(action);
+            }
+            EntryAction::EditPrefix => {
+                if let Some(text) = text("prefix") {
+                    self.mode = Mode::Name { ask: Ask::Prefix, text };
+                }
+            }
+            EntryAction::EditText => {
+                if let Some(text) = text("text") {
+                    self.edit(text);
+                }
+            }
+            EntryAction::Delete => self.mode = Mode::Delete(false),
+        }
+        Command::None
+    }
+
+    /// Booleans flip; models, providers, and options list; a checkbox list's row does nothing, its
+    /// entries change; others edit; no value runs an action.
     fn change(&mut self) -> Command {
+        if self.entry().is_some() {
+            return self.change_entry();
+        }
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return match self.actions().into_iter().next() {
                 Some(act) => self.run(act),
@@ -713,6 +825,7 @@ impl<C: Content> Board<C> {
                 let flipped = !field.value.as_bool().unwrap_or(false);
                 Command::Do(Action::Set(field.target, Value::Bool(flipped)))
             }
+            Control::CheckboxList => Command::None,
             Control::ModelPicker => Command::Do(Action::PickModel(field.target)),
             Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(field)),
             Control::Account => match self.content.provider() {
@@ -730,8 +843,7 @@ impl<C: Content> Board<C> {
                 Command::None
             }
             _ => {
-                self.mode = Mode::Edit(Editor::new(field.text()));
-                self.follow = true;
+                self.edit(field.text());
                 Command::None
             }
         }
@@ -754,6 +866,9 @@ impl<C: Content> Board<C> {
     }
 
     fn run(&mut self, act: Act) -> Command {
+        if let Act::Entry(action) = act {
+            return self.run_entry(action);
+        }
         let Some(row) = self.current() else {
             return Command::None;
         };
@@ -772,6 +887,12 @@ impl<C: Content> Board<C> {
         };
         match key.code {
             KeyCode::Esc => return Command::None,
+            KeyCode::Enter if ask == Ask::Prefix => {
+                let prefix = text.clone();
+                let set = self.set_entry(|list, index| list[index]["prefix"] = Value::String(prefix));
+                self.mode = Mode::Name { ask, text };
+                return set.map_or(Command::None, Command::Do);
+            }
             KeyCode::Enter => {
                 let given = text.trim().to_owned();
                 if given.is_empty() && ask == Ask::Import {
@@ -810,10 +931,22 @@ impl<C: Content> Board<C> {
     }
 
     fn delete(&self) -> Command {
-        match self.current().and_then(|row| self.content.deletion(row)) {
+        match self.deletion() {
             Some((_, _, action)) => Command::Do(action),
             None => Command::None,
         }
+    }
+
+    /// A sub-row's entry by its text, taken out of its list; else the content's.
+    fn deletion(&self) -> Option<(String, Option<String>, Action)> {
+        if let Some((entry, _)) = self.entry() {
+            let text = entry.text.clone();
+            let action = self.set_entry(|list, index| {
+                list.remove(index);
+            })?;
+            return Some((DELETE_ENTRY.to_owned(), Some(text), action));
+        }
+        self.current().and_then(|row| self.content.deletion(row))
     }
 
     /// Tab shows the next answer, Enter gives the one shown, Esc cancels.
@@ -897,6 +1030,12 @@ impl<C: Content> Board<C> {
             return Command::None;
         };
         match key.code {
+            KeyCode::Enter if key.modifiers.is_empty() && self.entry().is_some() => {
+                let text = editor.text().to_owned();
+                let set = self.set_entry(|list, index| list[index]["text"] = Value::String(text));
+                self.mode = Mode::Edit(editor);
+                return set.map_or(Command::None, Command::Do);
+            }
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let text = editor.text().to_owned();
                 self.mode = Mode::Edit(editor);
@@ -937,7 +1076,9 @@ impl<C: Content> Board<C> {
                     "← →: switch pane, esc: close"
                 } else if !self.actions().is_empty() {
                     "enter: change, tab: actions, esc: close"
-                } else if self.current().is_some_and(|row| row.field.is_some()) {
+                } else if (self.current().and_then(|row| row.field.as_ref()))
+                    .is_some_and(|field| field.control != Control::CheckboxList || self.entry().is_some())
+                {
                     "enter: change, esc: close"
                 } else {
                     "← →: switch pane, esc: close"
@@ -956,7 +1097,7 @@ impl<C: Content> Board<C> {
                 (Some(format!("{noun}: {text}")), format!("enter: {verb}, esc: cancel"))
             }
             Mode::Delete(yes) => {
-                let deletion = self.current().and_then(|row| self.content.deletion(row));
+                let deletion = self.deletion();
                 let question = deletion.map(|(question, _, _)| question);
                 let answer = delete_answer(*yes);
                 (Some(format!("{} [y/N]: {answer}", question.unwrap_or_default())), DELETE_KEYS.to_owned())
@@ -1002,10 +1143,7 @@ impl<C: Content> Board<C> {
                     before.unwrap_or_default()
                 )
             }
-            Mode::Delete(_) => (self.current())
-                .and_then(|row| self.content.deletion(row))
-                .and_then(|(_, line, _)| line)
-                .unwrap_or_default(),
+            Mode::Delete(_) => self.deletion().and_then(|(_, line, _)| line).unwrap_or_default(),
             Mode::Switch { name, answers, .. } => {
                 let name = name.as_deref().unwrap_or("None");
                 if answers.contains(&Answer::SaveThen) {
@@ -1035,7 +1173,8 @@ impl<C: Content> Board<C> {
                 continue;
             };
             let name = row_name(row);
-            let inline = width(&name) + 2;
+            let gap = if row.entry.is_some() { 1 } else { 2 };
+            let inline = width(&name) + gap;
             let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };
             let field_width = columns.saturating_sub(x).max(1);
             editor.set_width(field_width);
@@ -1046,7 +1185,7 @@ impl<C: Content> Board<C> {
             }
             followed = lines.len() + shown.cursor_row(field_width);
             for (r, range) in shown.layout(field_width).into_iter().enumerate() {
-                let lead = if r == 0 && !below { format!("{name}  ") } else { " ".repeat(x) };
+                let lead = if r == 0 && !below { format!("{name}{}", " ".repeat(gap)) } else { " ".repeat(x) };
                 let mut line = shown.row(range, true);
                 line.spans.insert(0, Span::raw(lead));
                 lines.push(line);

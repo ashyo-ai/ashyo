@@ -1,7 +1,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ashyo::config::{Character, Config, Error, Kind};
+use ashyo::config::{Character, Config, Error, Greeting, Kind};
 use ashyo::runtime::{self};
 
 #[path = "support/scratch.rs"]
@@ -75,6 +75,11 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
+/// As a card imports them: every one enabled.
+fn enabled(texts: &[&str]) -> Vec<Greeting> {
+    texts.iter().map(|text| Greeting { text: text.to_string(), enabled: true }).collect()
+}
+
 #[test]
 fn a_v2_card_lands_the_canonical_fields() {
     let (config, name) = import(&fixture("v2.json"));
@@ -86,7 +91,7 @@ fn a_v2_card_lands_the_canonical_fields() {
     assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
     assert_eq!(
         nyx.greetings,
-        strings(&["You made it after all.", "Back again?", "{{char}} waits for {{user}} by the gate."])
+        enabled(&["You made it after all.", "Back again?", "{{char}} waits for {{user}} by the gate."])
     );
 }
 
@@ -96,7 +101,7 @@ fn a_v1_card_has_its_fields_at_the_top_level() {
     let nyx = character(&config, "Nyx");
     assert_eq!(nyx.personality, "Wry and watchful.");
     assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
-    assert_eq!(nyx.greetings, strings(&["You made it after all."]));
+    assert_eq!(nyx.greetings, enabled(&["You made it after all."]));
 }
 
 #[test]
@@ -117,7 +122,7 @@ fn line_endings_are_normalized() {
     let (config, _) = import(body);
     let crin = character(&config, "Crin");
     assert_eq!(crin.description, "One.\nTwo.\nThree.");
-    assert_eq!(crin.greetings, strings(&["Hi.\nThere."]));
+    assert_eq!(crin.greetings, enabled(&["Hi.\nThere."]));
 }
 
 #[test]
@@ -130,7 +135,7 @@ fn non_string_fields_are_empty() {
     assert_eq!(zed.personality, "");
     assert_eq!(zed.scenario, "");
     assert!(zed.example_messages.is_empty());
-    assert_eq!(zed.greetings, strings(&["ok"]));
+    assert_eq!(zed.greetings, enabled(&["ok"]));
 }
 
 #[test]
@@ -255,7 +260,7 @@ fn a_library_save_round_trips_the_greetings() {
     let saved =
         runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();
     assert_eq!(saved, "Nyx 2");
-    assert_eq!(character(&runtime.config(), "Nyx 2").greetings, ["Well met."]);
+    assert_eq!(character(&runtime.config(), "Nyx 2").greetings, enabled(&["Well met."]));
     let reloaded = Config::load(&paths.config_file).unwrap();
-    assert_eq!(character(&reloaded, "Nyx 2").greetings, ["Well met."]);
+    assert_eq!(character(&reloaded, "Nyx 2").greetings, enabled(&["Well met."]));
 }

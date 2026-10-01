@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
 
-use super::node::{Node, field_path, fields, is_known, load_vec, nodes, sparse_elements};
+use super::node::{Node, as_array, field_path, fields, is_known, load_node, load_vec, nodes, sparse_elements};
 use super::value as v;
 use crate::provider::ProviderKey;
 
@@ -602,6 +602,20 @@ pub struct Persona {
     pub description: String,
 }
 
+/// A character's greeting; a disabled one is not seeded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Greeting {
+    pub text: String,
+    pub enabled: bool,
+}
+
+impl Default for Greeting {
+    /// The text is a placeholder: a load requires it.
+    fn default() -> Self {
+        Greeting { text: String::new(), enabled: true }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Character {
     pub name: String,
@@ -609,7 +623,26 @@ pub struct Character {
     pub personality: String,
     pub scenario: String,
     pub example_messages: Vec<String>,
-    pub greetings: Vec<String>,
+    pub greetings: Vec<Greeting>,
+}
+
+/// A greeting loads from a plain string, enabled, or from its object; each is written whole.
+impl Node for Character {
+    const REQUIRED: &'static [&'static str] = &["name", "description"];
+
+    fn load_field(key: &str, value: &Value, path: &str) -> super::Result<Value> {
+        if key != "greetings" {
+            return Ok(value.clone());
+        }
+        let path = field_path(path, key);
+        let greetings = (as_array(value, &path)?.iter().enumerate())
+            .map(|(index, greeting)| match greeting {
+                Value::String(text) => Ok(Greeting { text: text.clone(), enabled: true }),
+                other => load_node::<Greeting>(other, None, &format!("{path}[{index}]")),
+            })
+            .collect::<super::Result<Vec<_>>>()?;
+        Ok(Value::Array(greetings.iter().map(|greeting| Value::Object(fields(greeting))).collect()))
+    }
 }
 
 nodes! {
@@ -625,7 +658,7 @@ nodes! {
     InstructTemplate ["name"];
     SystemPrompt ["name"];
     Persona ["name", "description"];
-    Character ["name", "description"];
+    Greeting ["text"];
 }
 
 const SELF_HOSTED_FIELDS: &[&str] = &["address", "port"];

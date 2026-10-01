@@ -3,8 +3,8 @@ use std::os::unix::fs::PermissionsExt;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, InstructTemplate, MessageTimingDisplay,
-    Persona, Protocol, ReasoningDisplay, StopSequence, Ui, builtin,
+    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate,
+    MessageTimingDisplay, Persona, Protocol, ReasoningDisplay, StopSequence, Ui, builtin,
 };
 use ashyo::provider::koboldcpp;
 use serde_json::{Value, json};
@@ -269,6 +269,19 @@ fn rows_are_written_whole_when_they_differ() {
         }])
     );
     assert_eq!(load(config.to_value()).unwrap(), config);
+}
+
+#[test]
+fn plain_string_greetings_load_enabled_and_save_as_text_and_enabled() {
+    let greetings = json!(["Hi.", {"text": "Back?", "enabled": false}]);
+    let config = load(json!({"characters": [{"name": "Nyx", "description": "Cat.", "greetings": greetings}]})).unwrap();
+    let nyx = config.characters.iter().find(|character| character.name == "Nyx").unwrap();
+    let greeting = |text: &str, enabled| Greeting { text: text.to_owned(), enabled };
+    assert_eq!(nyx.greetings, [greeting("Hi.", true), greeting("Back?", false)]);
+    let saved = config.to_value();
+    let nyx = saved["characters"].as_array().unwrap().iter().find(|character| character["name"] == "Nyx").unwrap();
+    assert_eq!(nyx["greetings"], json!([{"text": "Hi.", "enabled": true}, {"text": "Back?", "enabled": false}]));
+    assert_eq!(load(saved).unwrap(), config);
 }
 
 #[test]

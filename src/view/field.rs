@@ -1,6 +1,7 @@
 //! Field specs, fields, and library values' display form.
 
 use serde_json::Value;
+use strum::IntoStaticStr;
 
 use crate::chat::Result;
 use crate::json::plain;
@@ -12,7 +13,8 @@ pub enum Control {
     Account,
     BannedTokens,
     Boolean,
-    ContextRows,
+    /// A list of entries each with an `enabled` flag, its row followed by one sub-row per entry.
+    CheckboxList,
     Enum,
     Json,
     /// An account's login, logged into or out of from a list of what it can do.
@@ -26,6 +28,47 @@ pub enum Control {
     Text,
     TextArea,
     TextList,
+}
+
+/// What Tab offers on a checkbox list's entry, in the order it cycles them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+pub enum EntryAction {
+    #[strum(serialize = "Move up")]
+    MoveUp,
+    #[strum(serialize = "Move down")]
+    MoveDown,
+    #[strum(serialize = "Edit prefix")]
+    EditPrefix,
+    #[strum(serialize = "Edit text")]
+    EditText,
+    Delete,
+}
+
+impl EntryAction {
+    pub fn label(self) -> &'static str {
+        self.into()
+    }
+}
+
+/// One entry of a checkbox list as its sub-row shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListEntry {
+    /// In the list; none for the blank last sub-row, whose Enter adds an entry.
+    pub index: Option<usize>,
+    pub enabled: bool,
+    /// The flag as a checkbox, `[x]` or `[ ]`.
+    pub checkbox: String,
+    pub text: String,
+    /// Whether its flag cannot be toggled.
+    pub locked: bool,
+    pub actions: Vec<EntryAction>,
+}
+
+impl ListEntry {
+    pub(super) fn new(index: Option<usize>, enabled: bool, text: String, actions: Vec<EntryAction>) -> ListEntry {
+        let checkbox = display(&Value::Bool(enabled), Control::Boolean, &[], &[]);
+        ListEntry { index, enabled, checkbox, text, locked: false, actions }
+    }
 }
 
 /// A provider, a protocol, or a vocabulary entry.
@@ -109,7 +152,7 @@ pub(super) fn secret_present(value: &Value) -> bool {
 }
 
 /// The one text a row shows for a value of `control`, `order` naming an orderable's indices: an enum's
-/// label, a checkbox, Saved key/No key, a text list's count, the context rows enabled, an order's labels,
+/// label, a checkbox, Saved key/No key, a text list's count, a checkbox list's entries enabled, an order's labels,
 /// `Any provider` for no model providers, `None` if empty, a string as its text, else JSON-ish text.
 pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
     let labels = || -> Vec<&str> {
@@ -128,9 +171,9 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             1 => "1 entry".to_owned(),
             count => format!("{count} entries"),
         },
-        (Control::ContextRows, Value::Array(rows)) => {
-            let enabled = rows.iter().filter(|row| row["enabled"] == Value::Bool(true)).count();
-            format!("{enabled} of {} enabled", rows.len())
+        (Control::CheckboxList, Value::Array(entries)) => {
+            let enabled = entries.iter().filter(|entry| entry["enabled"] == Value::Bool(true)).count();
+            format!("{enabled} of {} enabled", entries.len())
         }
         (Control::Orderable, _) if !labels().is_empty() => labels().join(" > "),
         (Control::ModelProviderPicker, _) if value.as_array().is_none_or(Vec::is_empty) => "Any provider".to_owned(),

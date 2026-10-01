@@ -186,7 +186,7 @@ impl Content for Library {
                 Some(Action::RenamePreset(kind, name, text))
             }
             Ask::Import => Some(Action::ImportCard(text)),
-            Ask::SaveAs | Ask::Account => None,
+            Ask::SaveAs | Ask::Account | Ask::Prefix => None,
         }
     }
 
@@ -211,7 +211,9 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
             for field in &item.fields {
                 let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                     .options(field::choices(field.options));
-                rows.push(Row::field(field.label, field.value.display.clone(), edit));
+                rows.extend(
+                    Row::field(field.label, field.value.display.clone(), edit).with_entries(&field.value.entries),
+                );
             }
         }
         LibraryItem::Samplers(item) => {

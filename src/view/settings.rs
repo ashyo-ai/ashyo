@@ -165,6 +165,7 @@ impl ChatSettings {
             global_banned_tokens: ItemValue {
                 display: display(&banned_tokens, Control::BannedTokens, &[], &[]),
                 value: banned_tokens,
+                entries: Vec::new(),
             },
             persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),

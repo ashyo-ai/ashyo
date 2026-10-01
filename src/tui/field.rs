@@ -1,5 +1,5 @@
 use ashyo::config::{Kind, ProviderKey};
-use ashyo::view::{Control, LabeledOption, NamedOption, Number, SamplerField};
+use ashyo::view::{Control, LabeledOption, ListEntry, NamedOption, Number, SamplerField};
 use ratatui::style::Color;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -125,7 +125,7 @@ impl Field {
             control if lines(control) => {
                 Ok(Value::from(text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>()))
             }
-            Control::Json | Control::Orderable | Control::ContextRows => {
+            Control::Json | Control::Orderable => {
                 serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}."))
             }
             _ => Ok(Value::String(text.to_owned())),
@@ -151,11 +151,22 @@ pub struct Row {
     pub field: Option<Field>,
     /// The value's role, such as a status's, or a heading's; none for the text's or bold.
     pub color: Option<Color>,
+    /// The entry of its field's checkbox list the sub-row shows; none for any other row.
+    pub entry: Option<ListEntry>,
 }
 
 impl Row {
     pub fn heading(label: impl Into<String>) -> Row {
-        Row { label: label.into(), value: None, note: None, overridden: false, kind: None, field: None, color: None }
+        Row {
+            label: label.into(),
+            value: None,
+            note: None,
+            overridden: false,
+            kind: None,
+            field: None,
+            color: None,
+            entry: None,
+        }
     }
 
     /// A row showing `value`, not edited.
@@ -192,6 +203,13 @@ impl Row {
 
     pub fn is_heading(&self) -> bool {
         self.value.is_none()
+    }
+
+    /// The row, then one sub-row per entry of its checkbox list, each with the row's field.
+    pub fn with_entries(self, entries: &[ListEntry]) -> Vec<Row> {
+        let sub = |entry: &ListEntry| Row { value: Some(String::new()), entry: Some(entry.clone()), ..self.clone() };
+        let subs: Vec<Row> = entries.iter().map(sub).collect();
+        [vec![self], subs].concat()
     }
 }
 

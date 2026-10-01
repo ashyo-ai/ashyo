@@ -1,6 +1,6 @@
 //! Character card import: V1, V2, or V3 JSON, bare or in a PNG text chunk.
 
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{Config, Error, Kind, Result};
 use crate::text::trim_whitespace;
@@ -135,7 +135,7 @@ fn example_blocks(text: &str) -> Vec<Value> {
     }
 }
 
-/// Keeps each that is a non-blank string, line endings normalized.
+/// Keeps each that is a non-blank string, line endings normalized, and enables it.
 fn greetings(content: &Map<String, Value>) -> Vec<Value> {
     let alternates = match content.get("alternate_greetings") {
         Some(Value::Array(alternates)) => alternates.as_slice(),
@@ -146,7 +146,9 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .into_iter()
         .chain(alternates)
         .filter_map(|value| match value {
-            Value::String(text) if !trim_whitespace(text).is_empty() => Some(Value::String(normalize_text(text))),
+            Value::String(text) if !trim_whitespace(text).is_empty() => {
+                Some(json!({"text": normalize_text(text), "enabled": true}))
+            }
             _ => None,
         })
         .collect()

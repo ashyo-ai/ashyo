@@ -455,13 +455,14 @@ fn selecting_another_participant_clears_its_overrides() {
 
 // Greetings.
 
-/// Nyx's greetings include a blank one and the persona and character tokens.
+/// Nyx's greetings include a blank one, a disabled one, and the persona and character tokens.
 fn add_nyx(config: &mut Config) {
     let values = map(json!({
         "description": "Cat.",
         "greetings": [
             "  You made it after all.  ",
             " \n ",
+            {"text": "Gone for good.", "enabled": false},
             "Back again?",
             "{{char}} waits for {{user}} by the gate."
         ]

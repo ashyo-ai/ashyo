@@ -5427,3 +5427,109 @@ fn while_one_login_is_pending_no_other_account_offers_to_start_one() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), [LOG_IN_BROWSER, LOG_IN_DEVICE], "the choices are back");
 }
+
+/// The highlighted sub-row's entry text, if a sub-row is highlighted.
+fn entry_text(app: &mut App) -> Option<String> {
+    let row = match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.current(),
+        Some(Surface::Library(library)) => library.current(),
+        _ => panic!("neither the settings nor the library is open"),
+    };
+    row.and_then(|row| row.entry.as_ref()).map(|entry| entry.text.clone())
+}
+
+/// The box's rows as drawn at 120 by 30, each from the rows' divider on, trimmed.
+fn drawn_rows(app: &mut App) -> Vec<String> {
+    let (_, rows) = picker_box(app);
+    rows.iter().filter_map(|row| row.split('│').nth(1)).map(|row| row.trim_end().to_owned()).collect()
+}
+
+#[test]
+fn the_settings_box_lists_the_context_rows_as_checkboxes_toggled_moved_and_prefixed_in_place() {
+    let (mut app, _events) = start("context-row-checkboxes");
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Prompt);
+    assert_eq!(value_of(&mut app, "Rows", 0).0, "6 of 6 enabled");
+    let drawn = drawn_rows(&mut app);
+    let at = drawn.iter().position(|row| row.contains("Rows ")).unwrap();
+    assert_eq!(
+        drawn[at + 1..at + 7].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect::<Vec<_>>(),
+        ["[x] System prompt", "[x] Lore (early)", "[x] Persona", "[x] Character", "[x] Scenario", "[x] Lore (late)"],
+        "one indented checkbox per row:\n{}",
+        drawn.join("\n")
+    );
+    select_row(&mut app, "Rows", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(on_rows(&mut app), "no JSON edit of the rows");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "↓ reaches the sub-rows");
+    press(&mut app, &[KeyCode::Enter]);
+    let rows = |app: &mut App| app.runtime.config().context_templates[0].rows.clone();
+    assert!(!rows(&mut app)[0].enabled, "enter toggles and saves the row's flag");
+    assert_eq!(value_of(&mut app, "Rows", 0).0, "5 of 6 enabled");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(box_title(&mut app), "settings — Rows: Move down — enter: run, tab: next, esc: back");
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(box_title(&mut app).contains("Rows: Edit prefix"));
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(on_rows(&mut app), "esc backs out");
+    run_act(&mut app, "Move down");
+    let sections: Vec<&str> = rows(&mut app).iter().map(|row| row.section.label()).collect();
+    assert_eq!(sections[..2], ["Lore (early)", "System prompt"]);
+    assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "the highlight follows the row");
+    assert_eq!(acts(&mut app), ["Move up", "Move down", "Edit prefix"]);
+    run_act(&mut app, "Edit prefix");
+    type_text(&mut app, "S: ");
+    assert_eq!(box_title(&mut app), "settings — prefix: S:  — enter: set, esc: cancel");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(on_rows(&mut app));
+    assert_eq!(rows(&mut app)[1].prefix, "S: ");
+    assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt · S: "));
+    press(&mut app, &[KeyCode::Up]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(rows(&mut app)[0].enabled, "a locked row's flag stays");
+}
+
+#[test]
+fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_deleted_and_added() {
+    let (mut app, _events) = start("greeting-checkboxes");
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Character);
+    library(&mut app).show(Kind::Character, "Aria".to_owned());
+    app.refresh();
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(value_of(&mut app, "Greetings", 0).0, "2 of 2 enabled");
+    let drawn = drawn_rows(&mut app);
+    let at = drawn.iter().position(|row| row.contains("Greetings ")).unwrap();
+    assert_eq!(drawn[at + 1..at + 4], ["      [x] Hi.", "      [x] Hello.", "      [ ]"], "{}", drawn.join("\n"));
+    let greetings = |app: &mut App| {
+        let config = app.runtime.config();
+        let aria = config.characters.iter().find(|character| character.name == "Aria").unwrap();
+        aria.greetings.iter().map(|greeting| (greeting.text.clone(), greeting.enabled)).collect::<Vec<_>>()
+    };
+    let greeting = |text: &str, enabled| (text.to_owned(), enabled);
+    select_row(&mut app, "Greetings", 0);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(greetings(&mut app), [greeting("Hi.", false), greeting("Hello.", true)]);
+    assert_eq!(acts(&mut app), ["Edit text", "Delete"]);
+    run_act(&mut app, "Edit text");
+    replace(&mut app, "Howdy.");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(on_rows(&mut app));
+    assert_eq!(greetings(&mut app)[0], greeting("Howdy.", false));
+    run_act(&mut app, "Delete");
+    assert_eq!(box_title(&mut app), "library — Delete this entry? [y/N]: keep — enter: answer, tab: next, esc: keep");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(greetings(&mut app).len(), 2, "keep is the answer shown first");
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Char('y')]);
+    assert_eq!(greetings(&mut app), [greeting("Hello.", true)]);
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(entry_text(&mut app).as_deref(), Some(""), "the blank last sub-row");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("", true)], "a blank enabled greeting");
+    assert!(matches!(board_mode(&mut app), BoardMode::Edit(_)), "its text open");
+    type_text(&mut app, "Welcome.");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("Welcome.", true)]);
+}

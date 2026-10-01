@@ -7,9 +7,9 @@ use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
     ChatQuery, ChatSort, ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, Direction,
-    Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers,
-    ModelView, NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption, TransportView,
-    TurnView, appearance_fields, display, library_kinds,
+    EntryAction, Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem,
+    LibrarySamplers, ListEntry, ModelView, NamedOption, Number, ParticipantOption, Related, SamplerField,
+    SystemPromptOption, TransportView, TurnView, appearance_fields, display, library_kinds,
 };
 use serde_json::{Value, json};
 
@@ -40,7 +40,7 @@ fn config_value() -> Value {
         "instruct_templates": [{"name": "Plain", "user_prefix": "U: ", "include_names": "always"}],
         "personas": [{"name": "Ada", "description": "Me."}],
         "characters": [{"name": "Aria", "description": "Her.",
-                        "greetings": ["Hi.", "Hello.", "Hey."]}]
+                        "greetings": ["Hi.", {"text": "Hello.", "enabled": false}]}]
     })
 }
 
@@ -205,7 +205,7 @@ fn display_is_the_one_text_of_a_value_for_every_control() {
         (TextList, json!([]), "None"),
         (TextList, json!(["Hi."]), "1 entry"),
         (TextList, json!(["Hi.", "Hey."]), "2 entries"),
-        (ContextRows, rows, "1 of 2 enabled"),
+        (CheckboxList, rows, "1 of 2 enabled"),
         (Orderable, json!([2, 0, 1]), "Temperature > Top K > Top A"),
         (ModelProviderPicker, json!([]), "Any provider"),
         (ModelProviderPicker, Value::Null, "Any provider"),
@@ -232,28 +232,41 @@ fn display_is_the_one_text_of_a_value_for_every_control() {
 }
 
 #[test]
-fn a_context_template_shows_its_rows() {
-    let (_, runtime) = runtime("context-rows");
+fn a_checkbox_list_hands_each_entry_s_text_flag_and_actions() {
+    use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp};
+    let entry = |index, enabled: bool, text: &str, locked, actions: &[EntryAction]| ListEntry {
+        index,
+        enabled,
+        checkbox: if enabled { "[x]" } else { "[ ]" }.to_owned(),
+        text: text.to_owned(),
+        locked,
+        actions: actions.to_vec(),
+    };
+    let (_, runtime) = runtime("checkbox-lists");
     let item = fields_item(&runtime, Kind::ContextTemplate, Some("Story"));
     let rows = find(&item.fields, "rows");
-    assert_eq!(rows.value.display, "1 of 1 enabled");
+    assert_eq!((rows.control, rows.value.display.as_str()), (Control::CheckboxList, "1 of 1 enabled"));
     assert_eq!(rows.value.value, json!([{"section": "character", "prefix": "C: ", "enabled": true}]));
+    assert_eq!(rows.value.entries, [entry(Some(0), true, "Character · C: ", false, &[EditPrefix])]);
     let shipped = fields_item(&runtime, Kind::ContextTemplate, None);
-    let rows = find(&shipped.fields, "rows");
-    assert_eq!(rows.value.display, "6 of 6 enabled");
-    assert_eq!(rows.value.value.as_array().unwrap().len(), 6);
-    let controls: Vec<Control> = item.fields.iter().map(|field| field.control).collect();
-    use Control::{Boolean, ContextRows, Enum, Text};
-    assert_eq!(controls, [ContextRows, Boolean, Enum, Text, Text, Boolean, Boolean, Boolean, Boolean, Boolean]);
-}
+    let rows = &find(&shipped.fields, "rows").value.entries;
+    assert_eq!(rows.len(), 6);
+    assert_eq!(rows[0], entry(Some(0), true, "System prompt", false, &[MoveDown, EditPrefix]));
+    assert_eq!(rows[1], entry(Some(1), true, "Lore (early)", true, &[MoveUp, MoveDown, EditPrefix]));
+    assert_eq!(rows[5].actions, [MoveUp, EditPrefix]);
 
-#[test]
-fn a_character_shows_its_greetings_as_a_text_list() {
-    let (_, runtime) = runtime("greetings");
     let item = fields_item(&runtime, Kind::Character, Some("Aria"));
     let greetings = find(&item.fields, "greetings");
-    assert_eq!(greetings.control, Control::TextList);
-    assert_eq!(greetings.value.value, json!(["Hi.", "Hello.", "Hey."]));
+    assert_eq!((greetings.control, greetings.value.display.as_str()), (Control::CheckboxList, "1 of 2 enabled"));
+    assert_eq!(greetings.value.value, json!([{"text": "Hi.", "enabled": true}, {"text": "Hello.", "enabled": false}]));
+    assert_eq!(
+        greetings.value.entries,
+        [
+            entry(Some(0), true, "Hi.", false, &[EditText, Delete]),
+            entry(Some(1), false, "Hello.", false, &[EditText, Delete]),
+            entry(None, false, "", false, &[]),
+        ]
+    );
 }
 
 #[test]
@@ -511,7 +524,7 @@ fn chat_settings_list_the_choices() {
             text_only: true,
             chat_only: false,
             options: &[],
-            value: ItemValue { value: json!(""), display: "None".to_owned() },
+            value: ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new() },
         }
     );
     assert_eq!(

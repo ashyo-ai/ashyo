@@ -742,7 +742,7 @@ impl Chat {
         Ok(())
     }
 
-    /// One turn of the character's greetings as alternates; reads items' values, not overrides.
+    /// One turn of the character's enabled greetings as alternates; reads items' values, not overrides.
     pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
         if !self.turns.is_empty() {
             return Ok(());
@@ -750,8 +750,9 @@ impl Chat {
         let character = self.character(config)?;
         let persona = &self.persona(config)?.name;
         let template = self.context_template(config)?;
-        let mut messages = character.greetings.iter().filter(|greeting| !is_blank(greeting)).map(|greeting| {
-            let text = expand_participant_names(greeting, persona, &character.name);
+        let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
+        let mut messages = seeded.map(|greeting| {
+            let text = expand_participant_names(&greeting.text, persona, &character.name);
             let content = apply_context_formatting(template, &text, false);
             Message::Human(HumanMessage::with_participant(Role::Assistant, character.name.clone(), content))
         });

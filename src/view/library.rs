@@ -4,12 +4,12 @@ use log::warn;
 use serde_json::{Map, Value, json};
 
 use super::connection::{self, ConnectionFields, LibraryValue};
-use super::field::{Control, LabeledOption, NamedOption, Valued, display, valued};
+use super::field::{Control, EntryAction, LabeledOption, ListEntry, NamedOption, Valued, display, valued};
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
 use crate::config::node::load_vec;
 use crate::config::value as v;
-use crate::config::{Config, ContextRow, ContextSection, Kind, Protocol, Provider, ProviderKey};
+use crate::config::{Config, ContextRow, ContextSection, Greeting, Kind, Protocol, Provider, ProviderKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryKind {
@@ -41,7 +41,7 @@ impl ContextSection {
         self.into()
     }
 
-    /// Whether a row of the section cannot be moved or disabled.
+    /// Whether a row of the section cannot be disabled, its checkbox kept on.
     pub fn locked(self) -> bool {
         matches!(self, ContextSection::LoreEarly | ContextSection::LoreLate)
     }
@@ -79,10 +79,12 @@ pub struct LibraryField<V> {
     pub value: V,
 }
 
+/// A checkbox list's `entries` are its sub-rows; none for any other control.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemValue {
     pub value: Value,
     pub display: String,
+    pub entries: Vec<ListEntry>,
 }
 
 fn field(key: &'static str, label: &'static str, control: Control) -> LibraryField<()> {
@@ -119,7 +121,7 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
         Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => Vec::new(),
         Kind::SystemPrompt => vec![field("content", "System prompt", TextArea)],
         Kind::ContextTemplate => vec![
-            field("rows", "Rows", Control::ContextRows),
+            field("rows", "Rows", Control::CheckboxList),
             chat_only(field("squash_system_messages", "Squash system messages", Boolean)),
             chat_only(LibraryField {
                 options: PROMPT_POST_PROCESSING,
@@ -138,7 +140,7 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             field("description", "Description", TextArea),
             field("personality", "Personality", TextArea),
             field("scenario", "Scenario", TextArea),
-            field("greetings", "Greetings", Control::TextList),
+            field("greetings", "Greetings", Control::CheckboxList),
             field("example_messages", "Example messages", Control::TextList),
         ],
         Kind::InstructTemplate => vec![
@@ -167,19 +169,58 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
 
 valued! { LibraryField { key, label, control, text_only, chat_only, options } }
 
-/// A context template's rows as the config takes them back; unloadable rows as none.
+/// A checkbox list as the config takes it back, with its entries; unloadable entries as none.
 pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let mut value = fields.get(field.key).cloned().unwrap_or(Value::Null);
-    if field.control == Control::ContextRows {
-        let rows: Vec<ContextRow> = load_vec(&value, "rows").unwrap_or_else(|error| {
-            warn!("Showing no context rows: they do not load: {error}");
-            Vec::new()
-        });
-        value = (rows.iter())
-            .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
-            .collect();
+    let mut entries = Vec::new();
+    if field.control == Control::CheckboxList {
+        (value, entries) = match field.key {
+            "rows" => context_row_entries(&value),
+            _ => greeting_entries(&value),
+        };
     }
-    ItemValue { display: display(&value, field.control, field.options, &[]), value }
+    ItemValue { display: display(&value, field.control, field.options, &[]), value, entries }
+}
+
+/// Each row's section and any prefix, moved within the list and its prefix edited; locked sections
+/// never disabled.
+fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
+    let rows: Vec<ContextRow> = load_vec(value, "rows").unwrap_or_else(|error| {
+        warn!("Showing no context rows: they do not load: {error}");
+        Vec::new()
+    });
+    let last = rows.len().saturating_sub(1);
+    let entries = (rows.iter().enumerate())
+        .map(|(index, row)| {
+            let label = row.section.label();
+            let text = if row.prefix.is_empty() { label.to_owned() } else { format!("{label} · {}", row.prefix) };
+            let moves = [(index > 0, EntryAction::MoveUp), (index < last, EntryAction::MoveDown)];
+            let mut actions: Vec<EntryAction> =
+                moves.into_iter().filter(|(offered, _)| *offered).map(|(_, act)| act).collect();
+            actions.push(EntryAction::EditPrefix);
+            ListEntry { locked: row.section.locked(), ..ListEntry::new(Some(index), row.enabled, text, actions) }
+        })
+        .collect();
+    let value = (rows.iter())
+        .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
+        .collect();
+    (value, entries)
+}
+
+/// Each greeting's text, edited or deleted, then a blank entry adding one.
+fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
+    let greetings: Vec<Greeting> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
+        warn!("Showing no greetings: they do not load: {error}");
+        Vec::new()
+    });
+    let actions = vec![EntryAction::EditText, EntryAction::Delete];
+    let mut entries: Vec<ListEntry> = (greetings.iter().enumerate())
+        .map(|(index, greeting)| ListEntry::new(Some(index), greeting.enabled, greeting.text.clone(), actions.clone()))
+        .collect();
+    entries.push(ListEntry::new(None, false, String::new(), Vec::new()));
+    let value =
+        (greetings.iter()).map(|greeting| json!({"text": greeting.text, "enabled": greeting.enabled})).collect();
+    (value, entries)
 }
 
 /// Also the providers and protocols to choose from, and the fields the provider takes.
