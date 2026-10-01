@@ -198,8 +198,8 @@ fn display_is_the_one_text_of_a_value_for_every_control() {
     let cases: [(Control, Value, &str); 29] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
-        (Boolean, json!(false), "No"),
-        (Boolean, json!(true), "Yes"),
+        (Boolean, json!(false), "[ ]"),
+        (Boolean, json!(true), "[x]"),
         (Secret, json!(" "), "No key"),
         (Secret, json!("sk-1"), "Saved key"),
         (TextList, json!([]), "None"),

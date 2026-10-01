@@ -2901,10 +2901,10 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
         ]
     );
     assert!(settings(&mut app).content.changes_in(Category::Appearance).is_none(), "no status row");
-    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "Yes");
+    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[x]");
     select_row(&mut app, "Show message timestamps", 0);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "No", "a boolean flips on enter");
+    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[ ]", "a boolean flips on enter");
     select_row(&mut app, "Reasoning display", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Always expanded", "Always collapsed", "Only last expanded"]);

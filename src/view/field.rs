@@ -109,7 +109,7 @@ pub(super) fn secret_present(value: &Value) -> bool {
 }
 
 /// The one text a row shows for a value of `control`, `order` naming an orderable's indices: an enum's
-/// label, Yes/No, Saved key/No key, a text list's count, the context rows enabled, an order's labels,
+/// label, a checkbox, Saved key/No key, a text list's count, the context rows enabled, an order's labels,
 /// `Any provider` for no model providers, `None` if empty, a string as its text, else JSON-ish text.
 pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
     let labels = || -> Vec<&str> {
@@ -121,7 +121,7 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             .iter()
             .find(|option| value.as_str() == Some(option.value))
             .map_or_else(|| plain(value), |option| option.label.to_owned()),
-        (Control::Boolean, _) => if *value == Value::Bool(false) { "No" } else { "Yes" }.to_owned(),
+        (Control::Boolean, _) => if *value == Value::Bool(false) { "[ ]" } else { "[x]" }.to_owned(),
         (Control::Secret, _) => if secret_present(value) { "Saved key" } else { "No key" }.to_owned(),
         (Control::TextList, _) => match value.as_array().map_or(0, Vec::len) {
             0 => "None".to_owned(),
@@ -142,7 +142,7 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
 fn scalar(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),
-        Value::Bool(flag) => if *flag { "Yes" } else { "No" }.to_owned(),
+        Value::Bool(flag) => if *flag { "[x]" } else { "[ ]" }.to_owned(),
         Value::String(text) if text.is_empty() => "None".to_owned(),
         Value::String(text) => text.clone(),
         Value::Array(items) if items.is_empty() => "None".to_owned(),
