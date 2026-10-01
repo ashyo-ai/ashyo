@@ -3062,6 +3062,7 @@ fn a_library_row_refuses_a_value_in_the_words_the_settings_box_does() {
 #[test]
 fn the_title_row_runs_the_toolbar() {
     let (mut app, _events) = start("library-toolbar");
+    errors_naming("");
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
     assert_eq!(acts(&mut app), ["New", "Rename", "Delete"], "no Import card but on the characters");
@@ -3097,11 +3098,25 @@ fn the_title_row_runs_the_toolbar() {
     run_act(&mut app, "Import card");
     assert!(box_title(&mut app).starts_with("library — import card: "));
     assert_eq!(description_row(&mut app), " Path to a .json or .png file.");
-    type_text(&mut app, "/nonexistent/card.png");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_refused(&mut app, "no such file");
-    assert!(matches!(board_mode(&mut app), BoardMode::Name { .. }), "the question stays");
     let card = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/library-toolbar/card.json");
+    let directory = card.parent().unwrap().to_str().unwrap().to_owned();
+    for path in ["/nonexistent/card.png", &directory] {
+        type_text(&mut app, path);
+        press(&mut app, &[KeyCode::Enter]);
+        let refusal = format!("No card file at {path}.");
+        assert_eq!(failure(&mut app), Some(refusal.clone()), "a path naming no file is the user's to fix");
+        assert_eq!(errors_naming(&refusal), 0, "a refusal is not logged");
+        assert!(matches!(board_mode(&mut app), BoardMode::Name { .. }), "the question stays");
+        erase(&mut app);
+    }
+    fs::write(&card, "{}").unwrap();
+    fs::set_permissions(&card, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
+    type_text(&mut app, card.to_str().unwrap());
+    press(&mut app, &[KeyCode::Enter]);
+    let unreadable = failure(&mut app).expect("a file that cannot be read fails");
+    assert!(unreadable.starts_with(card.to_str().unwrap()), "{unreadable}");
+    assert_eq!(errors_naming(&unreadable), 1, "a failure is logged once");
+    fs::remove_file(&card).unwrap();
     fs::write(&card, r#"{"name": "Nova", "description": "A star."}"#).unwrap();
     erase(&mut app);
     type_text(&mut app, card.to_str().unwrap());
