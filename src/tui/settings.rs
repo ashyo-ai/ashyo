@@ -17,7 +17,7 @@ use super::board::{
     Act, Answer, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run,
     removal, removals,
 };
-use super::field::{self, Field, Row, Target, limits, notes, truncate};
+use super::field::{self, Field, Row, Section, Target, limits, notes, truncate};
 use super::theme::{P, fg};
 
 pub const TESTING: &str = "Testing…";
@@ -198,18 +198,14 @@ impl Content for Settings {
         CATEGORIES[index] != Category::Samplers || self.settings.connection_protocol.is_some()
     }
 
-    fn rows(&self, index: usize) -> Vec<Row> {
+    fn sections(&self, index: usize) -> Vec<Section> {
         match CATEGORIES[index] {
-            Category::Appearance => self.appearance_rows(),
-            Category::Connection => self.connection_rows(),
-            Category::Samplers => self.sampler_rows(),
-            Category::Prompt => self.prompt_rows(),
-            Category::Participants => self.participant_rows(),
+            Category::Appearance => vec![Section::top(self.appearance_rows())],
+            Category::Connection => self.connection_sections(),
+            Category::Samplers => self.sampler_sections(),
+            Category::Prompt => self.prompt_sections(),
+            Category::Participants => self.participant_sections(),
         }
-    }
-
-    fn indent(&self, _: &Row) -> &'static str {
-        "  "
     }
 
     fn status(&self, index: usize) -> Option<Line<'static>> {
@@ -430,17 +426,15 @@ impl Settings {
         row.note_if(empty.then(|| "No saved presets.".to_owned()))
     }
 
-    fn connection_rows(&self) -> Vec<Row> {
+    fn connection_sections(&self) -> Vec<Section> {
         let s = &self.settings;
-        let mut rows = vec![Row::heading("Preset")];
         let presets = (s.connection_presets.iter())
             .map(|p| {
                 let label = format!("{} · {} · {}", p.name, p.provider_label, p.protocol_label);
                 (p.name.clone(), label)
             })
             .collect();
-        rows.push(self.selector(Kind::Connection, presets, Some("None")));
-        rows.push(Row::heading("Route"));
+        let mut sections = vec![Section::new("Preset", vec![self.selector(Kind::Connection, presets, Some("None"))])];
         let (provider_overridden, protocol_overridden) = self.route_overridden();
         let preset = (s.connection_presets.iter()).find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
         let mut providers = vec![(Value::Null, "No provider selected".to_owned())];
@@ -456,7 +450,7 @@ impl Settings {
         if let Some(preset) = preset.filter(|_| provider_overridden) {
             provider = provider.note(format!("Inherits: {}", preset.provider_label));
         }
-        rows.push(provider);
+        let mut route = vec![provider];
         if let Some(protocol) = s.connection_protocol {
             let edit = Field::new(Target::Protocol, Control::Enum, json!(protocol))
                 .options(field::choices(&s.connection_protocols));
@@ -465,11 +459,12 @@ impl Settings {
             if let Some(preset) = preset.filter(|_| protocol_overridden) {
                 row = row.note(format!("Inherits: {}", preset.protocol_label));
             }
-            rows.push(row);
+            route.push(row);
         }
+        sections.push(Section::new("Route", route));
         let fields = &s.connection.connection_fields;
         for group in &s.connection.connection_groups {
-            rows.push(Row::heading(group.title));
+            let mut rows = Vec::new();
             for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                 let value = &field.value;
                 let inherited = value.overridden.then(|| format!("Inherits: {}", truncate(&value.inherited_display)));
@@ -489,8 +484,8 @@ impl Settings {
                     rows.extend(self.credential_row());
                 }
             }
+            sections.push(Section::new(group.title, rows));
         }
-        rows.push(Row::heading("Test"));
         let (connected, color) = if self.testing.is_some() {
             (TESTING, P.muted)
         } else if self.connected {
@@ -498,10 +493,8 @@ impl Settings {
         } else {
             ("Disconnected", P.error)
         };
-        rows.push(Row::info("Connection", connected).color(color));
-        if !self.transport.endpoints.is_empty() {
-            rows.push(Row::heading("Endpoints"));
-        }
+        sections.push(Section::new("Test", vec![Row::info("Connection", connected).color(color)]));
+        let mut rows = Vec::new();
         for endpoint in &self.transport.endpoints {
             let detail = match (endpoint.detail_template, endpoint.detail_anchor, endpoint.detail_direction) {
                 (Some(template), Some(anchor), Some(direction)) => {
@@ -530,7 +523,10 @@ impl Settings {
                 rows.push(row.color(P.warning));
             }
         }
-        rows
+        if !rows.is_empty() {
+            sections.push(Section::new("Endpoints", rows));
+        }
+        sections
     }
 
     /// The effective account's credential: its key edited masked, or why there is none to edit.
@@ -568,29 +564,25 @@ impl Settings {
         })
     }
 
-    fn sampler_rows(&self) -> Vec<Row> {
+    fn sampler_sections(&self) -> Vec<Section> {
         let s = &self.settings;
         let Some(protocol) = s.connection_protocol else {
-            return vec![Row::heading("Select a provider to set its samplers.")];
+            return vec![Section::new("Select a provider to set its samplers.", Vec::new())];
         };
         let kind = Kind::samplers(protocol);
-        let mut rows = vec![Row::heading(format!("Preset ({})", protocol.label()))];
         let presets = (s.sampler_presets.iter()).map(|name| (name.clone(), name.clone())).collect();
-        rows.push(self.selector(kind, presets, Some("None")));
+        let preset = self.selector(kind, presets, Some("None"));
+        let mut sections = vec![Section::new(format!("Preset ({})", protocol.label()), vec![preset])];
         let fields = &s.samplers.sampler_fields;
         for group in &s.samplers.sampler_groups {
             let hidden = s.sampler_hidden_groups.iter().any(|title| title == group.title);
             let count = group.keys.len();
-            rows.push(Row::heading(group.title));
-            rows.push(Row::field(
+            let mut rows = vec![Row::field(
                 format!("{count} fields"),
                 if hidden { "Hidden" } else { "Shown" },
                 Field::new(Target::HiddenGroup(group.title), Control::Boolean, Value::Bool(hidden)),
-            ));
-            if hidden {
-                continue;
-            }
-            for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
+            )];
+            for field in fields.iter().filter(|field| !hidden && group.keys.contains(&field.key)) {
                 rows.push(sampler_row(kind, field));
                 for related in &field.value.related {
                     let bans = &s.global_banned_tokens;
@@ -601,15 +593,15 @@ impl Settings {
                     );
                 }
             }
+            sections.push(Section::new(group.title, rows));
         }
-        rows
+        sections
     }
 
-    fn prompt_rows(&self) -> Vec<Row> {
+    fn prompt_sections(&self) -> Vec<Section> {
         let s = &self.settings;
-        let mut rows = vec![Row::heading("System prompt")];
         let prompts = (s.system_prompts.iter()).map(|p| (p.name.clone(), p.name.clone())).collect();
-        rows.push(self.selector(Kind::SystemPrompt, prompts, Some("None")));
+        let selector = self.selector(Kind::SystemPrompt, prompts, Some("None"));
         let content = s.system_prompt.as_deref().unwrap_or(&s.system_prompt_default);
         let preview = if content.is_empty() {
             "No system prompt.".to_owned()
@@ -625,43 +617,42 @@ impl Settings {
             let preset = if count == 0 { "None".to_owned() } else { format!("{count} characters") };
             row = row.note(format!("Preset: {preset}"));
         }
-        rows.push(row);
-        rows.push(Row::heading("Context template"));
+        let mut sections = vec![Section::new("System prompt", vec![selector, row])];
         let templates = (s.context_templates.iter())
             .filter_map(|t| t.fields.get("name").and_then(Value::as_str))
             .map(|name| (name.to_owned(), name.to_owned()))
             .collect();
-        rows.push(self.selector(Kind::ContextTemplate, templates, None));
+        let mut rows = vec![self.selector(Kind::ContextTemplate, templates, None)];
         for field in &s.context_template_fields {
             rows.extend(
                 template_row(Kind::ContextTemplate, &s.context_template, field).with_entries(&field.value.entries),
             );
         }
+        sections.push(Section::new("Context template", rows));
         if s.prompt_serialized {
-            rows.push(Row::heading("Instruct template"));
             let templates = (s.instruct_templates.iter())
                 .filter_map(|t| t.get("name").and_then(Value::as_str))
                 .map(|name| (name.to_owned(), name.to_owned()))
                 .collect();
-            rows.push(self.selector(Kind::InstructTemplate, templates, None));
+            let mut rows = vec![self.selector(Kind::InstructTemplate, templates, None)];
             for field in &s.instruct_template_fields {
                 rows.push(template_row(Kind::InstructTemplate, &s.instruct_template, field));
             }
+            sections.push(Section::new("Instruct template", rows));
         }
-        rows
+        sections
     }
 
-    fn participant_rows(&self) -> Vec<Row> {
+    fn participant_sections(&self) -> Vec<Section> {
         let s = &self.settings;
-        let mut rows = Vec::new();
+        let mut sections = Vec::new();
         for (index, (kind, title, options)) in
             [(Kind::Persona, "Persona", &s.personas), (Kind::Character, "Character", &s.characters)]
                 .into_iter()
                 .enumerate()
         {
-            rows.push(Row::heading(title));
             let names = options.iter().map(|o| (o.name.clone(), o.name.clone())).collect();
-            rows.push(self.selector(kind, names, None));
+            let selector = self.selector(kind, names, None);
             let setting = &self.descriptions[index];
             let mut row = Row::field(
                 "Description",
@@ -673,9 +664,9 @@ impl Settings {
             if setting.overridden {
                 row = row.note(format!("Preset: {}", truncate(&setting.inherited_display)));
             }
-            rows.push(row);
+            sections.push(Section::new(title, vec![selector, row]));
         }
-        rows
+        sections
     }
 }
 

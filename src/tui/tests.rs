@@ -2104,7 +2104,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     assert!(rows[0].starts_with("❯ Appearance    │  ") && rows[1].starts_with("  Connection    │"), "{rows:?}");
     let theme = rows[0].split('│').nth(1).unwrap().trim_end();
     assert!(
-        theme.starts_with("    Theme colors ") && theme.ends_with(" Blue Graphite"),
+        theme.starts_with("  Theme colors ") && theme.ends_with(" Blue Graphite"),
         "the name left, the value right, no chevron off focus: {theme:?}"
     );
     assert_eq!(description_row(&mut app), " Choose the color scheme.", "the row's description");
@@ -2447,7 +2447,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert_eq!(value_of(&mut app, "Temperature", 0), ("1.0".to_owned(), true));
     set_field(&mut app, "Top P", 0, "0.5");
     let status = format!("{} unsaved changes.", changes + 1);
-    let buffer = draw(&mut app, 120, 30);
+    let buffer = draw(&mut app, 120, 40);
     let (_, _, window) = box_areas(buffer.area);
     let x = (window.x..window.right())
         .find(|&x| cells(&buffer, window.y, x, window.right()).starts_with(&status))
@@ -2931,9 +2931,10 @@ fn the_endpoints_under_the_test_row_refresh_each_tick() {
     assert!(listed(&mut app) >= 1, "the endpoint under the Test row");
     let rows = &settings(&mut app).rows;
     let test = rows.iter().position(|row| row.label == "Connection").unwrap();
-    assert_eq!(rows[test + 1].label, "Endpoints");
-    assert_eq!(rows[test + 2].label, format!("127.0.0.1:{port}"));
-    assert!(rows[test + 2].color.is_some(), "in status color");
+    assert_eq!(rows[test + 1].label, "", "a blank line before the heading");
+    assert_eq!(rows[test + 2].label, "Endpoints");
+    assert_eq!(rows[test + 3].label, format!("127.0.0.1:{port}"));
+    assert!(rows[test + 3].color.is_some(), "in a status color");
 }
 
 // The library, in its box.
@@ -2961,6 +2962,45 @@ fn highlight_kind(app: &mut App, kind: Kind) {
 fn shown(app: &mut App) -> String {
     let library = library(app);
     library.content.shown[library.category].clone().unwrap_or_default()
+}
+
+/// The rows right of the box's divider, the chevron blanked.
+fn right_rows(app: &mut App) -> Vec<String> {
+    (picker_box(app).1.iter()).filter_map(|row| row.split('│').nth(1).map(|right| right.replace('❯', " "))).collect()
+}
+
+/// In `rows`, the columns of the top-level row `top`'s label, the heading `heading`'s text, and its first child's
+/// label past any marker, and whether a blank line precedes the heading.
+fn section_columns(rows: &[String], top: &str, heading: &str) -> (u16, u16, u16, bool) {
+    let at = rows.iter().position(|row| row.trim() == heading).unwrap_or_else(|| panic!("no {heading:?}: {rows:?}"));
+    let top_row = rows.iter().find(|row| row.trim_start().starts_with(top)).unwrap();
+    let child = (rows[at + 1].chars()).position(|c| c != ' ' && c != '*').unwrap() as u16;
+    (column_of(top_row, top), column_of(&rows[at], heading), child, rows[at - 1].is_empty())
+}
+
+#[test]
+fn the_settings_box_and_the_library_lay_out_their_sections_alike() {
+    let (mut app, _events) = start("tabbed-box-sections");
+    let id = new_chat(&mut app);
+    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.refresh();
+    command(&mut app, "/library");
+    let library = section_columns(&right_rows(&mut app), "Connection preset", "Route");
+    assert_eq!(library, (2, 2, 4, true), "the item row and the heading after the chevron, a child two in");
+    press(&mut app, &[KeyCode::Esc]);
+    open_settings(&mut app, Category::Appearance);
+    let mut rows = right_rows(&mut app);
+    open_category(&mut app, Category::Connection);
+    rows.extend(right_rows(&mut app));
+    let settings = section_columns(&rows, "Theme colors", "Route");
+    assert_eq!(settings, library, "the settings box laid out as the library: {rows:?}");
+    let provider = rows.iter().find(|row| row.contains("Provider")).unwrap();
+    assert_eq!(
+        (column_of(provider, "* "), column_of(provider, "Provider")),
+        (settings.1, settings.2),
+        "the override marker in an overridden child's two columns: {provider:?}"
+    );
 }
 
 #[test]

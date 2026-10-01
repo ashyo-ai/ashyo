@@ -15,7 +15,7 @@ use strum::IntoStaticStr;
 use super::app::{Action, Command, Failure};
 use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::{Editor, inserted};
-use super::field::{self, Field, Row, Target};
+use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, fitting, width, wrap_words};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
@@ -48,8 +48,8 @@ pub const CARD_PATH: &str = "Path to a .json or .png file.";
 /// The question a checkbox list's entry's Delete asks, its text under it.
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
-/// Past [`Content::indent`], where a checkbox list's sub-row draws its checkbox: under its row's name.
-const ENTRY_INDENT: &str = "  ";
+/// A child's blanks: a row's under its section's heading's text, a checkbox list's entry's under its row's name.
+const INDENT: &str = "  ";
 
 /// The last choice of the Account row's list, asking the new account's name.
 pub const ADD_ACCOUNT: &str = "Add account…";
@@ -82,9 +82,8 @@ pub trait Content {
     /// Whether the category at `index` can be highlighted.
     fn offered(&self, index: usize) -> bool;
 
-    fn rows(&self, index: usize) -> Vec<Row>;
-
-    fn indent(&self, row: &Row) -> &'static str;
+    /// The tab at `index`, which only the board lays out.
+    fn sections(&self, index: usize) -> Vec<Section>;
 
     /// The line over the rows of the category at `index`, if any.
     fn status(&self, index: usize) -> Option<Line<'static>>;
@@ -475,7 +474,10 @@ pub struct Board<C> {
     pub category: usize,
     pub category_offset: usize,
     pub on_rows: bool,
+    /// The tab's sections laid out, a blank line between two an empty heading.
     pub rows: Vec<Row>,
+    /// Per row, whether it sits under a heading.
+    nested: Vec<bool>,
     pub cursor: usize,
     pub offset: usize,
     /// Whether the next draw brings the focused list's highlight into its window.
@@ -487,9 +489,26 @@ fn body(height: usize) -> usize {
     height.saturating_sub(usize::from(CHROME)).max(1)
 }
 
-fn row_name(row: &Row, indent: &str) -> String {
+/// The sections' headings and rows, a blank line between two; a section with neither is left out.
+fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
+    let mut laid = Vec::new();
+    for section in sections.into_iter().filter(|s| s.heading.is_some() || !s.rows.is_empty()) {
+        if !laid.is_empty() {
+            laid.push((Row::heading(""), false));
+        }
+        let nested = section.heading.is_some();
+        laid.extend(section.heading.map(|heading| (Row::heading(heading), false)));
+        laid.extend(section.rows.into_iter().map(|row| (row, nested)));
+    }
+    laid.into_iter().unzip()
+}
+
+/// `* ` before an overridden row's name, [`INDENT`] under a heading; a sub-row's checkbox
+/// [`INDENT`] past its row's.
+fn row_name(row: &Row, nested: bool) -> String {
+    let indent = if nested { INDENT } else { "" };
     if let Some(entry) = &row.entry {
-        return format!("{indent}{ENTRY_INDENT}{}", entry.checkbox);
+        return format!("{indent}{INDENT}{}", entry.checkbox);
     }
     let marker = if row.overridden { "* " } else { indent };
     format!("{marker}{}", row.label)
@@ -497,16 +516,16 @@ fn row_name(row: &Row, indent: &str) -> String {
 
 /// Name left, value right in its role, cut to fit; a sub-row's
 /// checkbox and its entry's text, cut to fit.
-fn row_line(row: &Row, indent: &str, columns: usize) -> Line<'static> {
+fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
-        return Line::raw(format::truncate(&format!("{} {text}", row_name(row, indent)), columns));
+        return Line::raw(format::truncate(&format!("{} {text}", row_name(row, nested)), columns));
     }
     let Some(value) = &row.value else {
         let style = row.color.map_or_else(|| bold(P.text), fg);
         return Line::styled(format::truncate(&row.label, columns), style);
     };
-    let name = row_name(row, indent);
+    let name = row_name(row, nested);
     let name_width = width(&name);
     let value = value.lines().collect::<Vec<_>>().join(" ");
     if name_width + 2 >= columns || value.is_empty() {
@@ -526,6 +545,7 @@ impl<C: Content> Board<C> {
             category_offset: 0,
             on_rows: false,
             rows: Vec::new(),
+            nested: Vec::new(),
             cursor: 0,
             offset: 0,
             follow: true,
@@ -538,7 +558,7 @@ impl<C: Content> Board<C> {
 
     /// The highlight stays on its row, or the nearest one before it that can take it.
     pub fn rebuild(&mut self) {
-        self.rows = self.content.rows(self.category);
+        (self.rows, self.nested) = lay_out(self.content.sections(self.category));
         if self.rows.get(self.cursor).is_none_or(Row::is_heading) {
             let last = self.rows.len().saturating_sub(1);
             self.cursor = field::step(&self.rows, self.cursor.min(last), false);
@@ -1163,18 +1183,18 @@ impl<C: Content> Board<C> {
     fn row_lines(&mut self, columns: usize) -> (Vec<Line<'static>>, usize, usize) {
         let mut lines: Vec<Line<'static>> = self.content.status(self.category).into_iter().collect();
         let (mut marked, mut followed) = (0, 0);
-        for (i, row) in self.rows.iter().enumerate() {
+        for (i, (row, &nested)) in self.rows.iter().zip(&self.nested).enumerate() {
             if i != self.cursor {
-                lines.push(row_line(row, self.content.indent(row), columns));
+                lines.push(row_line(row, nested, columns));
                 continue;
             }
             marked = lines.len();
             followed = marked;
             let Mode::Edit(editor) = &mut self.mode else {
-                lines.push(row_line(row, self.content.indent(row), columns));
+                lines.push(row_line(row, nested, columns));
                 continue;
             };
-            let name = row_name(row, self.content.indent(row));
+            let name = row_name(row, nested);
             let gap = if row.entry.is_some() { 1 } else { 2 };
             let inline = width(&name) + gap;
             let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };

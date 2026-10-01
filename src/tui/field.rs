@@ -213,6 +213,24 @@ impl Row {
     }
 }
 
+/// A tab's rows under their heading, if any, as the board lays them out.
+#[derive(Debug, Clone)]
+pub struct Section {
+    pub heading: Option<String>,
+    pub rows: Vec<Row>,
+}
+
+impl Section {
+    pub fn new(heading: impl Into<String>, rows: Vec<Row>) -> Section {
+        Section { heading: Some(heading.into()), rows }
+    }
+
+    /// Rows in the heading column.
+    pub fn top(rows: Vec<Row>) -> Section {
+        Section { heading: None, rows }
+    }
+}
+
 /// `text` cut to 80 characters, as a summary line shows a value.
 pub fn truncate(text: &str) -> String {
     let flat = text.replace('\n', " ");

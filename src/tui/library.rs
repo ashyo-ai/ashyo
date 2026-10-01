@@ -11,7 +11,7 @@ use super::board::{
     Act, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run, removal,
     removals,
 };
-use super::field::{self, Field, Row, Target, limits};
+use super::field::{self, Field, Row, Section, Target, limits};
 use super::theme::P;
 
 pub const DELETE_ITEM: &str = "Delete this item?";
@@ -29,7 +29,7 @@ pub struct Library {
     pub names: Vec<Vec<String>>,
     /// The first when none or gone.
     pub shown: Vec<Option<String>>,
-    items: Vec<Vec<Row>>,
+    items: Vec<Vec<Section>>,
 }
 
 impl Board<Library> {
@@ -80,7 +80,7 @@ impl Library {
                         if let LibraryItem::Connection(item) = &item {
                             self.provider = item.connection_provider;
                         }
-                        item_rows(kind.key, name, &item)
+                        item_sections(kind.key, name, &item)
                     }
                     Err(error) => {
                         failure.get_or_insert(error);
@@ -119,14 +119,17 @@ impl Content for Library {
         true
     }
 
-    fn rows(&self, index: usize) -> Vec<Row> {
+    /// An empty kind shows two lines, then its New item; a shown item's row, as a group of no rows,
+    /// then the item's sections.
+    fn sections(&self, index: usize) -> Vec<Section> {
         let kind = &self.kinds[index];
         let Some(name) = &self.shown[index] else {
             return vec![
-                Row::heading(format!("No {}", kind.label.to_lowercase())),
-                Row::heading(EMPTY).color(P.muted),
-                Row::heading(""),
-                Row::info(NEW_ITEM, "").kind(kind.key),
+                Section::top(vec![
+                    Row::heading(format!("No {}", kind.label.to_lowercase())),
+                    Row::heading(EMPTY).color(P.muted),
+                ]),
+                Section::top(vec![Row::info(NEW_ITEM, "").kind(kind.key)]),
             ];
         };
         let options = (self.names[index].iter()).map(|name| (Value::String(name.clone()), name.clone())).collect();
@@ -136,18 +139,7 @@ impl Content for Library {
             Field::new(Target::Shown(kind.key), Control::Enum, Value::String(name.clone())).options(options),
         )
         .kind(kind.key);
-        let mut rows = vec![item, Row::heading("")];
-        rows.extend(self.items[index].iter().cloned());
-        rows
-    }
-
-    /// Two blanks on a row under a heading, the kinds with groups', as a checkbox list's entries sit
-    /// under their row; none on the rest, the item row's, its name where a heading's starts.
-    fn indent(&self, row: &Row) -> &'static str {
-        match row.field.as_ref().map(|field| &field.target) {
-            Some(Target::Item(Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions, ..)) => "  ",
-            _ => "",
-        }
+        [vec![Section::top(vec![item])], self.items[index].clone()].concat()
     }
 
     fn status(&self, _: usize) -> Option<Line<'static>> {
@@ -213,19 +205,13 @@ impl Content for Library {
     }
 }
 
-/// A group's heading, after a blank line unless it leads, the blank line under the item row before it.
-fn heading(rows: &mut Vec<Row>, title: &str) {
-    if !rows.is_empty() {
-        rows.push(Row::heading(""));
-    }
-    rows.push(Row::heading(title));
-}
-
-fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
+/// The tabs without groups' fields in one section with no heading.
+fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
     let target = |key: &str| Target::Item(kind, name.to_owned(), key.to_owned());
-    let mut rows = Vec::new();
+    let mut sections = Vec::new();
     match item {
         LibraryItem::Fields(item) => {
+            let mut rows = Vec::new();
             for field in &item.fields {
                 let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                     .options(field::choices(field.options));
@@ -233,11 +219,12 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     Row::field(field.label, field.value.display.clone(), edit).with_entries(&field.value.entries),
                 );
             }
+            sections.push(Section::top(rows));
         }
         LibraryItem::Samplers(item) => {
             let fields = &item.fields.sampler_fields;
             for group in &item.fields.sampler_groups {
-                heading(&mut rows, group.title);
+                let mut rows = Vec::new();
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                         .integer(field.integer, field.min)
@@ -245,14 +232,15 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));
                 }
+                sections.push(Section::new(group.title, rows));
             }
         }
         LibraryItem::Connection(item) => {
-            heading(&mut rows, "Route");
+            let mut route = Vec::new();
             let mut providers = vec![(Value::Null, "None".to_owned())];
             providers.extend(field::choices(&item.connection_providers));
             let provider = Field::new(target("provider"), Control::Enum, json!(item.connection_provider));
-            rows.push(Row::field(
+            route.push(Row::field(
                 "Provider",
                 item.connection_provider_label.unwrap_or("None"),
                 provider.options(providers),
@@ -260,11 +248,12 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
             if let Some(label) = item.connection_protocol_label {
                 let protocol = Field::new(target("protocol"), Control::Enum, json!(item.connection_protocol));
                 let protocols = field::choices(&item.connection_protocols);
-                rows.push(Row::field("Protocol", label, protocol.options(protocols)));
+                route.push(Row::field("Protocol", label, protocol.options(protocols)));
             }
+            sections.push(Section::new("Route", route));
             let fields = &item.fields.connection_fields;
             for group in &item.fields.connection_groups {
-                heading(&mut rows, group.title);
+                let mut rows = Vec::new();
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                         .integer(field.integer, field.min)
@@ -272,8 +261,9 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     let row = Row::field(field.label, field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));
                 }
+                sections.push(Section::new(group.title, rows));
             }
         }
     }
-    rows
+    sections
 }
