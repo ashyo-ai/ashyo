@@ -73,8 +73,6 @@ pub struct LibraryField<V> {
     pub key: &'static str,
     pub label: &'static str,
     pub control: Control,
-    /// What one entry of a text list is called.
-    pub entry_label: Option<&'static str>,
     pub text_only: bool,
     pub chat_only: bool,
     pub options: &'static [LabeledOption],
@@ -88,7 +86,7 @@ pub struct ItemValue {
 }
 
 fn field(key: &'static str, label: &'static str, control: Control) -> LibraryField<()> {
-    LibraryField { key, label, control, entry_label: None, text_only: false, chat_only: false, options: &[], value: () }
+    LibraryField { key, label, control, text_only: false, chat_only: false, options: &[], value: () }
 }
 
 fn text_only(field: LibraryField<()>) -> LibraryField<()> {
@@ -97,10 +95,6 @@ fn text_only(field: LibraryField<()>) -> LibraryField<()> {
 
 fn chat_only(field: LibraryField<()>) -> LibraryField<()> {
     LibraryField { chat_only: true, ..field }
-}
-
-fn text_list(key: &'static str, label: &'static str, entry: &'static str) -> LibraryField<()> {
-    LibraryField { entry_label: Some(entry), ..field(key, label, Control::TextList) }
 }
 
 const fn option(value: &'static str, label: &'static str) -> LabeledOption {
@@ -144,8 +138,8 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             field("description", "Description", TextArea),
             field("personality", "Personality", TextArea),
             field("scenario", "Scenario", TextArea),
-            text_list("greetings", "Greetings", "Greeting"),
-            text_list("example_messages", "Example messages", "Example"),
+            field("greetings", "Greetings", Control::TextList),
+            field("example_messages", "Example messages", Control::TextList),
         ],
         Kind::InstructTemplate => vec![
             field("sequences_as_stop_strings", "Sequences as stop strings", Boolean),
@@ -171,7 +165,7 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     }
 }
 
-valued! { LibraryField { key, label, control, entry_label, text_only, chat_only, options } }
+valued! { LibraryField { key, label, control, text_only, chat_only, options } }
 
 /// A context template's rows as the config takes them back; unloadable rows as none.
 pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {

@@ -253,7 +253,6 @@ fn a_character_shows_its_greetings_as_a_text_list() {
     let item = fields_item(&runtime, Kind::Character, Some("Aria"));
     let greetings = find(&item.fields, "greetings");
     assert_eq!(greetings.control, Control::TextList);
-    assert_eq!(greetings.entry_label, Some("Greeting"));
     assert_eq!(greetings.value.value, json!(["Hi.", "Hello.", "Hey."]));
 }
 
@@ -509,7 +508,6 @@ fn chat_settings_list_the_choices() {
             key: "chat_start",
             label: "Chat start",
             control: Control::Text,
-            entry_label: None,
             text_only: true,
             chat_only: false,
             options: &[],
