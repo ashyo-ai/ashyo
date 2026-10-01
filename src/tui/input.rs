@@ -424,7 +424,7 @@ impl App {
         }
         match self.runtime.history().read() {
             Ok(history) => self.history = history,
-            Err(e) => self.history_failure(e.to_string()),
+            Err(e) => self.history_failure(e),
         }
         let text = self.composer.text();
         if let Some(dock) = Dock::history(&self.history, text, self.wall_now()) {
@@ -499,13 +499,16 @@ impl App {
         self.recall = None;
         let at = self.wall_now();
         match self.runtime.history().append(text, at, HISTORY_LIMIT) {
-            Ok(history) => self.history = history,
+            Ok(history) => {
+                self.history = history;
+                self.history_written();
+            }
             Err(e) => {
                 self.history.retain(|entry| entry.text != text);
                 let text = text.to_owned();
                 self.history.insert(0, HistoryEntry { text, at });
                 self.history.truncate(HISTORY_LIMIT);
-                self.history_failure(e.to_string());
+                self.history_failure(e);
             }
         }
     }

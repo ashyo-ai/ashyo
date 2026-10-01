@@ -270,8 +270,9 @@ pub struct App {
     /// Newest first.
     pub history: Vec<HistoryEntry>,
     pub recall: Option<(usize, String)>,
-    /// Reported once.
-    pub history_failed: bool,
+    /// The input history's failure as last shown, which a repeat does not show again until a write
+    /// succeeds.
+    history_failed: Option<String>,
     pub transcript: Transcript,
     pub selection: Selection,
     pub drag: Option<Drag>,
@@ -349,7 +350,7 @@ impl App {
             dock: None,
             history: Vec::new(),
             recall: None,
-            history_failed: false,
+            history_failed: None,
             transcript: Transcript::default(),
             selection: Selection::default(),
             drag: None,
@@ -381,7 +382,7 @@ impl App {
         };
         match app.runtime.history().read() {
             Ok(history) => app.history = history,
-            Err(e) => app.history_failure(e.to_string()),
+            Err(e) => app.history_failure(e),
         }
         app.open_picker();
         app
@@ -393,15 +394,19 @@ impl App {
         wall.checked_add(elapsed).unwrap_or(wall)
     }
 
-    /// A history that cannot be read or written costs only the recall, so it is reported once.
-    pub fn history_failure(&mut self, message: String) {
-        error!("input history: {message}");
-        if !self.history_failed {
-            self.history_failed = true;
-            self.show(Report::Notice(format!(
-                "input history: {message}; messages are sent as usual and nothing is recalled"
-            )));
+    /// A history that cannot be read or written costs only the recall, so its failure is shown and
+    /// logged once, a repeat dropped until a write succeeds.
+    pub fn history_failure(&mut self, error: runtime::Error) {
+        let text = format!("input history: {error}; messages are sent as usual and nothing is recalled");
+        if self.history_failed.as_ref() != Some(&text) {
+            self.history_failed = Some(text.clone());
+            self.fail(Failure { text, refusal: error.is_refusal() });
         }
+    }
+
+    /// The input history was written, so its next failure is shown again.
+    pub fn history_written(&mut self) {
+        self.history_failed = None;
     }
 
     pub fn live(&self) -> Option<&Live> {

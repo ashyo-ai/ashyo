@@ -3516,6 +3516,30 @@ fn the_composer_holds_each_text_sent_once_newest_first_and_ages_the_entries() {
 }
 
 #[test]
+fn an_input_history_failure_is_shown_and_logged_once_until_a_write_succeeds() {
+    let (mut app, _events) = start("history-failure");
+    errors_naming("");
+    new_chat(&mut app);
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/history-failure/history.jsonl");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    let reports = |app: &App| shown_chat(app).notes.iter().map(|note| note.report.clone()).collect::<Vec<_>>();
+    command(&mut app, "/inspector");
+    let [Report::Failure(text)] = &reports(&app)[..] else { panic!("the failure is shown: {:?}", reports(&app)) };
+    let text = text.clone();
+    assert!(text.starts_with("input history: "), "{text}");
+    assert_eq!(errors_naming(&text), 1, "and logged");
+    command(&mut app, "/inspector");
+    assert_eq!((reports(&app).len(), errors_naming(&text)), (1, 1), "a repeat is dropped");
+    fs::remove_dir(&file).unwrap();
+    command(&mut app, "/inspector");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    command(&mut app, "/inspector");
+    assert_eq!((reports(&app).len(), errors_naming(&text)), (2, 2), "a write that succeeded clears it");
+}
+
+#[test]
 fn up_and_down_walk_the_history_from_an_empty_composer() {
     let (mut app, _events) = start("history-walk");
     press(&mut app, &[KeyCode::Up]);
