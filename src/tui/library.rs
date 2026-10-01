@@ -125,6 +125,7 @@ impl Content for Library {
             return vec![
                 Row::heading(format!("No {}", kind.label.to_lowercase())),
                 Row::heading(EMPTY).color(P.muted),
+                Row::heading(""),
                 Row::info(NEW_ITEM, "").kind(kind.key),
             ];
         };
@@ -140,11 +141,11 @@ impl Content for Library {
         rows
     }
 
-    /// One blank on a row under a heading, the kinds with groups', and on an empty kind's New item;
-    /// none on the rest, the item row's, its name where a heading's starts.
+    /// Two blanks on a row under a heading, the kinds with groups', as a checkbox list's entries sit
+    /// under their row; none on the rest, the item row's, its name where a heading's starts.
     fn indent(&self, row: &Row) -> &'static str {
         match row.field.as_ref().map(|field| &field.target) {
-            Some(Target::Item(Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions, ..)) | None => " ",
+            Some(Target::Item(Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions, ..)) => "  ",
             _ => "",
         }
     }

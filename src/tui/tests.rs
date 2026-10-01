@@ -2991,15 +2991,15 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
     );
     assert_eq!(right[1..3], ["", "  Route"], "a blank line under the item row, then a group heading");
     assert!(
-        right[3].starts_with("   Provider ") && right[3].ends_with(" KoboldCPP"),
-        "the item's fields, each its display text, one blank in from a heading:\n{}",
+        right[3].starts_with("    Provider ") && right[3].ends_with(" KoboldCPP"),
+        "the item's fields, each its display text, two blanks in from a heading:\n{}",
         right.join("\n")
     );
     let blank = 4 + (right[4..].iter()).position(|row| row.is_empty()).unwrap();
     let next = right[blank + 1].strip_prefix("  ").unwrap();
     assert!(
-        !next.starts_with(' ') && right[blank + 2].starts_with("   ") && !right[blank + 2].starts_with("    "),
-        "a blank line over the next group's heading, its rows one blank in:\n{}",
+        !next.starts_with(' ') && right[blank + 2].starts_with("    ") && !right[blank + 2].starts_with("     "),
+        "a blank line over the next group's heading, its rows two blanks in:\n{}",
         right.join("\n")
     );
     press(&mut app, &[KeyCode::Right]);
@@ -3011,6 +3011,7 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
         "an account row, no key or credential row"
     );
     select_row(&mut app, "Port", 0);
+    assert!(drawn_rows(&mut app).iter().any(|row| row.starts_with("❯   Port ")), "a group member highlighted");
     assert!(description_row(&mut app).starts_with(" min 1 · max 65535"), "the field's note in the description rows");
     let before = (library(&mut app).category, library(&mut app).cursor);
     for c in "qhjklnirxm".chars() {
@@ -3171,8 +3172,13 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::ChatCompletions);
     let (_, rows) = picker_box(&mut app);
-    let right: Vec<&str> = (rows.iter().take(3)).map(|row| row.split('│').nth(1).unwrap().trim()).collect();
-    assert_eq!(right, ["No sampler presets (chat)", EMPTY, &format!("❯  {NEW_ITEM}")]);
+    let right: Vec<&str> = (rows.iter().take(4)).map(|row| row.split('│').nth(1).unwrap().trim_end()).collect();
+    let (heading, empty) = ("  No sampler presets (chat)", format!("  {EMPTY}"));
+    assert_eq!(
+        right,
+        [heading, &empty, "", &format!("❯ {NEW_ITEM}")],
+        "New item in the heading column, after a blank line"
+    );
     assert_eq!(acts(&mut app), ["New"]);
     press(&mut app, &[KeyCode::Enter]);
     assert!(box_title(&mut app).starts_with("library — new sampler preset: "));
