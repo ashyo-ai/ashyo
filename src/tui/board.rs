@@ -1233,8 +1233,12 @@ impl<C: Content> Board<C> {
             self.category_offset = follow_row(self.category_offset, self.category, visible, names.len());
         }
         self.category_offset = (self.category_offset).min(names.len().saturating_sub(visible));
-        let chosen = (!self.on_rows).then_some(self.category);
-        draw_list(buffer, categories, &names, self.category_offset, chosen, Some(band()), false);
+        draw_list(buffer, categories, &names, self.category_offset, Some(self.category), Some(band()), false);
+        let row = self.category.wrapping_sub(self.category_offset);
+        if self.on_rows && row < visible {
+            let blank = " ".repeat(usize::from(MARKER_WIDTH));
+            buffer.set_string(categories.x, categories.y + row as u16, blank, band());
+        }
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
