@@ -4,7 +4,7 @@ use serde_json::{Map, Value};
 
 use super::node::{check_keys, exact_field, fields, is_known, load_fields};
 use super::schema::*;
-use super::{Config, ProviderKey, Result};
+use super::{Config, Error, Field, ProviderKey, Result};
 use crate::json::plain;
 
 impl Ui {
@@ -83,7 +83,16 @@ impl Config {
         check_keys(values, PATH, is_known::<Ui>)?;
         let mut object = fields(&self.ui);
         object.extend(values.clone());
-        self.ui = load_fields::<Ui>(&object, None, PATH)?;
+        self.ui = load_fields::<Ui>(&object, None, PATH).map_err(|error| match &error {
+            Error::InvalidValue { path, .. } => match path.strip_prefix("config.ui.") {
+                Some(key) => {
+                    let field = Field::Ui(key.to_owned());
+                    error.at_field(field)
+                }
+                None => error,
+            },
+            _ => error,
+        })?;
         Ok(())
     }
 

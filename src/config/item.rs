@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 use strum::EnumProperty;
 
 use super::node::{self, Item, Node, default_fields, fields, sort_by_name};
-use super::{Config, Error, Protocol, ProviderKey, Result, builtin};
+use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
 /// Displays as its noun; its `path` is where the config file holds its items.
@@ -177,7 +177,8 @@ fn decode_values<T: Node>(
 ) -> Result<Map<String, Value>> {
     (values.iter())
         .map(|(key, value)| {
-            let value = decode_field(items, key, value, path).map_err(|error| error.at_field(kind, key))?;
+            let value = decode_field(items, key, value, path)
+                .map_err(|error| error.at_field(Field::Item(kind, key.to_owned())))?;
             Ok((key.clone(), value))
         })
         .collect()

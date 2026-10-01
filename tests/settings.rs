@@ -9,7 +9,7 @@ use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{self, Paths, Runtime};
 use ashyo::settings_patch;
-use ashyo::view::{LibraryItem, Number};
+use ashyo::view::{LibraryItem, Number, appearance_fields};
 use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
@@ -974,6 +974,20 @@ fn every_refused_value_reads_in_its_fields_label_through_every_path() {
                 assert_eq!(write(&runtime, "", "library", (kind, name), field.key, &value), refusal, "{}", field.key);
                 checked += 1;
             }
+        }
+    }
+    for field in appearance_fields() {
+        let options: Vec<&str> = field.options.iter().map(|option| option.value).collect();
+        let mut cases = cases(field.label, None, None, &options);
+        if options.is_empty() {
+            cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
+        }
+        for (value, refusal) in cases {
+            let result = runtime.update_ui(&Map::from_iter([(field.key.to_owned(), value.clone())]));
+            let error = result.err();
+            assert_eq!(error.as_ref().map(ToString::to_string).unwrap_or_default(), refusal, "{} = {value}", field.key);
+            assert!(error.is_none_or(|error| error.is_refusal()), "{} = {value} is a refusal", field.key);
+            checked += 1;
         }
     }
     assert!(checked > 250, "every bounded field of every kind is written: {checked}");

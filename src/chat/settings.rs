@@ -338,8 +338,9 @@ impl State {
     /// A value equal to the base value removes the override instead; returns the decoded value.
     fn set_value(&mut self, config: &Config, kind: Kind, key: &str, value: &Value) -> Result<Value> {
         self.overrides_mut(kind)?;
-        let decoded =
-            config.decode_field(kind, key, value, &overrides_path(kind)).map_err(|error| error.at_field(kind, key))?;
+        let decoded = config
+            .decode_field(kind, key, value, &overrides_path(kind))
+            .map_err(|error| error.at_field(config::Field::Item(kind, key.to_owned())))?;
         let base = self.base_value(config, kind, key)?;
         let overrides = self.overrides_mut(kind)?;
         if decoded == base {

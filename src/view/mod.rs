@@ -32,10 +32,16 @@ pub(crate) use library::library_item;
 pub(crate) use listing::list_chats;
 
 pub use crate::config::Number;
-use crate::config::{Kind, Protocol};
+use crate::config::{Field, Kind, Protocol};
 
-/// The label a spec shows the field `key` of `kind` under; none for a field no spec shows.
-pub(crate) fn field_label(kind: Kind, key: &str) -> Option<String> {
+/// The label a spec shows the field under; none for a field no spec shows.
+pub(crate) fn field_label(field: &Field) -> Option<String> {
+    let (kind, key) = match field {
+        Field::Item(kind, key) => (*kind, key.as_str()),
+        Field::Ui(key) => {
+            return appearance_fields().iter().find(|field| field.key == key).map(|field| field.label.to_owned());
+        }
+    };
     let sampler = |protocol| sampler::sampler_field(protocol, key).map(|field| field.label);
     match kind {
         Kind::Connection => connection::field_label(key).map(str::to_owned),

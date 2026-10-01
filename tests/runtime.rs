@@ -723,7 +723,9 @@ fn a_ui_update_is_saved_and_kept_but_a_refused_or_unsaved_one_keeps_nothing() {
         (json!({"render_markdown": false, "message_font_size": "large"}), "config.ui.message_font_size"),
     ];
     for (change, path) in cases {
-        let Error::Config(error) = runtime.update_ui(&map(change)).unwrap_err() else {
+        let (Error::Config(error) | Error::InvalidValue { source: error, .. }) =
+            runtime.update_ui(&map(change)).unwrap_err()
+        else {
             panic!("a config error");
         };
         assert_eq!(error.path(), Some(path));

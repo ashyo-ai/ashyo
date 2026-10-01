@@ -75,10 +75,10 @@ impl From<auth::Error> for Error {
 /// The settings' words for a refused value, for every field a write names that a view spec shows; any
 /// other refusal keeps the config's text.
 fn worded(error: &config::Error) -> Option<String> {
-    let config::Error::InvalidValue { reason, field: Some((kind, key)), .. } = error else {
+    let config::Error::InvalidValue { reason, field: Some(field), .. } = error else {
         return None;
     };
-    let label = view::field_label(*kind, key)?;
+    let label = view::field_label(field)?;
     Some(match reason {
         Refusal::Required => format!("{label} is required."),
         Refusal::NotOneOf(options) => format!("{label} must be one of: {}.", options.join(", ")),

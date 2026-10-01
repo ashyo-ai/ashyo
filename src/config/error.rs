@@ -4,6 +4,13 @@ use std::path::PathBuf;
 use super::Kind;
 use super::refusal::Refusal;
 
+/// The field a write named: a key of an item of a kind, or an appearance preference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Field {
+    Item(Kind, String),
+    Ui(String),
+}
+
 /// Validation variants carry dotted field paths, e.g. `config.connection_presets[0].port`.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -13,10 +20,10 @@ pub enum Error {
     Parse(#[source] serde_json::Error),
     #[error("neither XDG_CONFIG_HOME nor HOME is set")]
     NoConfigDir,
-    /// A present value has the wrong type or fails its field's validator; `field` is the kind and
-    /// key a write named, which a load leaves out.
+    /// A present value has the wrong type or fails its field's validator; `field` is the field a
+    /// write named, which a load leaves out.
     #[error("invalid value for config field at {path}")]
-    InvalidValue { path: String, reason: Refusal, field: Option<(Kind, String)> },
+    InvalidValue { path: String, reason: Refusal, field: Option<Field> },
     #[error("missing required config key at {path}")]
     MissingKey { path: String },
     #[error("duplicate config name {name:?} at {path}")]
@@ -55,18 +62,19 @@ impl Error {
         Error::UnknownItem { kind, name: name.to_owned() }
     }
 
-    /// A refused value names the field `kind` and `key` it was written to.
-    pub(crate) fn at_field(self, kind: Kind, key: &str) -> Error {
+    /// A refused value names the field it was written to.
+    pub(crate) fn at_field(self, field: Field) -> Error {
         match self {
             Error::InvalidValue { path, reason, field: None } => {
-                Error::InvalidValue { path, reason, field: Some((kind, key.to_owned())) }
+                Error::InvalidValue { path, reason, field: Some(field) }
             }
             other => other,
         }
     }
 
     /// Whether the request itself made it impossible rather than something going wrong doing it;
-    /// shown, not logged. A value is refused when a write names its field, and fails a file's load.
+    /// shown, not logged. A value is refused when a write names its field, as every write does, and
+    /// fails a file's load.
     pub fn is_refusal(&self) -> bool {
         match self {
             Error::InvalidValue { field, .. } => field.is_some(),
