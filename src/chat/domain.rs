@@ -67,7 +67,7 @@ fn selection() -> Selection {
 }
 
 fn sampler_selection() -> SamplerSelection {
-    SamplerSelection { preset: None, overrides: Default::default(), hidden_groups: Vec::new() }
+    SamplerSelection { preset: None, overrides: Default::default() }
 }
 
 fn template_selection(name: &str) -> TemplateSelection {

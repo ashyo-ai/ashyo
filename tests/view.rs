@@ -392,13 +392,11 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
     let patch = settings_patch!(
         sampler_preset: Some(Some("Precise".to_owned())),
         sampler_overrides: map(json!({"temperature": 0.7, "sampler_order": [5, 5, 9, 0]})),
-        sampler_hidden_groups: Some(vec!["Mirostat".to_owned()]),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(settings.sampler_preset.as_deref(), Some("Precise"));
     assert_eq!(settings.sampler_presets, ["Precise"]);
-    assert_eq!(settings.sampler_hidden_groups, ["Mirostat"]);
     assert_eq!(
         settings.samplers.sampler_groups[0],
         Group { title: "Output", compact_size: Some(9), keys: vec!["max_tokens", "seed", "num_beams"] }

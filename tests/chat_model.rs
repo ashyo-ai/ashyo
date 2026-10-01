@@ -881,7 +881,6 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     state.connection.overrides = map(json!({"port": 5002}));
     state.samplers.chat_completions.preset = Some("Creative".to_owned());
     state.samplers.chat_completions.overrides = map(json!({"temperature": 1.2}));
-    state.samplers.chat_completions.hidden_groups = vec!["penalties".to_owned()];
     state.samplers.text_completions.preset = Some("Precise".to_owned());
     state.samplers.text_completions.overrides = map(json!({"top_k": 40}));
     state.prompt.system_prompt.preset = Some("Neutral".to_owned());
@@ -989,7 +988,6 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         }
         assert_eq!(chat.state, expected, "{kind}");
         assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})), "{kind}: overrides stay");
-        assert_eq!(chat.state.samplers.chat_completions.hidden_groups, ["penalties"], "{kind}");
         assert_eq!(chat.turns, bundle.turns, "{kind}");
         let rewritten = if kind == "none" { written.state.clone() } else { state_to_string(&expected) };
         assert_eq!(read(&dir, "state.json"), rewritten, "{kind}");

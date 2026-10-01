@@ -108,7 +108,7 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     let defaults = json!({
         "connection": {"preset": "Local", "overrides": {"port": 5002}},
         "samplers": {
-            "chat_completions": {"hidden_groups": ["penalties"]},
+            "chat_completions": {"overrides": {"temperature": 0.5}},
             "text_completions": {"preset": "Precise", "overrides": {"top_k": 40}}
         },
         "prompt": {
@@ -123,7 +123,7 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     let state = &config.defaults;
     assert_eq!(state.connection.preset.as_deref(), Some("Local"));
     assert_eq!(state.connection.overrides["port"], json!(5002));
-    assert_eq!(state.samplers.chat_completions.hidden_groups, ["penalties"]);
+    assert_eq!(state.samplers.chat_completions.overrides["temperature"], json!(0.5));
     assert_eq!(state.samplers.chat_completions.preset, None);
     assert_eq!(state.samplers.text_completions.preset.as_deref(), Some("Precise"));
     assert_eq!(state.prompt.system_prompt.preset, None);
@@ -525,10 +525,6 @@ fn invalid_values_name_their_path() {
         (
             json!({"defaults": {"samplers": {"text_completions": {"overrides": {"top_p": 2}}}}}),
             "config.defaults.samplers.text_completions.overrides.top_p",
-        ),
-        (
-            json!({"defaults": {"samplers": {"chat_completions": {"hidden_groups": [""]}}}}),
-            "config.defaults.samplers.chat_completions.hidden_groups[0]",
         ),
     ];
     for (file, expected) in cases {

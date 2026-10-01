@@ -219,7 +219,7 @@ impl Content for Settings {
         };
         match &field.target {
             Target::Select(kind) => self.preset_actions(*kind),
-            Target::Ui(_) | Target::Item(..) | Target::HiddenGroup(_) | Target::GlobalBans => Vec::new(),
+            Target::Ui(_) | Target::Item(..) | Target::GlobalBans => Vec::new(),
             _ => {
                 let mut acts = account_actions(row);
                 if row.overridden {
@@ -575,14 +575,8 @@ impl Settings {
         let mut sections = vec![Section::new(format!("Preset ({})", protocol.label()), vec![preset])];
         let fields = &s.samplers.sampler_fields;
         for group in &s.samplers.sampler_groups {
-            let hidden = s.sampler_hidden_groups.iter().any(|title| title == group.title);
-            let count = group.keys.len();
-            let mut rows = vec![Row::field(
-                format!("{count} fields"),
-                if hidden { "Hidden" } else { "Shown" },
-                Field::new(Target::HiddenGroup(group.title), Control::Boolean, Value::Bool(hidden)),
-            )];
-            for field in fields.iter().filter(|field| !hidden && group.keys.contains(&field.key)) {
+            let mut rows = Vec::new();
+            for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                 rows.push(sampler_row(kind, field));
                 for related in &field.value.related {
                     let bans = &s.global_banned_tokens;

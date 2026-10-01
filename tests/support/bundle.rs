@@ -86,7 +86,7 @@ pub fn selection() -> Selection {
 }
 
 pub fn sampler_selection() -> SamplerSelection {
-    SamplerSelection { preset: None, overrides: Map::new(), hidden_groups: Vec::new() }
+    SamplerSelection { preset: None, overrides: Map::new() }
 }
 
 pub fn participant(name: &str) -> ParticipantSelection {

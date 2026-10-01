@@ -295,14 +295,11 @@ fn connection_resets_and_overrides_apply_to_the_connection() {
 }
 
 #[test]
-fn sampler_changes_need_a_provider_but_hidden_groups_are_skipped_without_one() {
+fn sampler_changes_need_a_provider() {
     let mut config = config();
     let mut chat = Chat::new(None);
     let error = update(&mut chat, &mut config, settings_patch!(sampler_preset: Some(name("Precise")))).unwrap_err();
     assert!(matches!(error, chat::Error::NoProvider));
-    let before = chat.state.clone();
-    update(&mut chat, &mut config, settings_patch!(sampler_hidden_groups: Some(vec!["penalties".to_owned()]))).unwrap();
-    assert_eq!(chat.state, before);
 }
 
 #[test]
@@ -334,7 +331,7 @@ fn selecting_a_sampler_preset_keeps_overrides_unless_discarded_on_a_change() {
 }
 
 #[test]
-fn sampler_resets_defaults_overrides_and_hidden_groups() {
+fn sampler_resets_defaults_and_overrides() {
     let mut config = config();
     let mut chat = local_chat(&mut config);
     chat.state.samplers.text_completions.preset = name("Precise");
@@ -346,13 +343,11 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
         settings_patch!(
             sampler_resets: vec!["top_k".to_owned()],
             sampler_overrides: map(json!({"stop": ["END"]})),
-            sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
         ),
     )
     .unwrap();
     let samplers = &chat.state.samplers.text_completions;
     assert_eq!(samplers.overrides, map(json!({"temperature": 1, "stop": ["END"]})));
-    assert_eq!(samplers.hidden_groups, ["penalties"]);
     for patch in [
         settings_patch!(sampler_resets: vec!["name".to_owned()]),
         settings_patch!(sampler_overrides: map(json!({"name": "x"}))),
@@ -360,13 +355,6 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
         let error = update(&mut chat, &mut config, patch).unwrap_err();
         assert_eq!(error_path(error), "state.samplers.text_completions.overrides.name");
     }
-    let error = update(
-        &mut chat,
-        &mut config,
-        settings_patch!(sampler_hidden_groups: Some(vec!["a".to_owned(), String::new()])),
-    )
-    .unwrap_err();
-    assert_eq!(error_path(error), "state.samplers.text_completions.hidden_groups[1]");
 }
 
 #[test]
@@ -1290,7 +1278,6 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
         connection_provider: Some(Some(openrouter::KEY)),
         connection_overrides: map(json!({"model": "m/two"})),
         sampler_overrides: map(json!({"temperature": 0.25})),
-        sampler_hidden_groups: Some(vec!["penalties".to_owned()]),
         system_prompt: Some(name("Be terse.")),
         character: Some("Aria".to_owned()),
         character_overrides: map(json!({"scenario": "Tea."})),
@@ -1311,7 +1298,6 @@ fn a_patch_on_the_defaults_is_saved_and_kept() {
     );
     let samplers = &defaults.samplers.chat_completions;
     assert_eq!(samplers.overrides, map(json!({"temperature": 0.25})));
-    assert_eq!(samplers.hidden_groups, ["penalties"]);
     assert_eq!(defaults.prompt.system_prompt.overrides, map(json!({"content": "Be terse."})));
     assert_eq!(defaults.participants.character.preset, "Aria");
     assert_eq!(defaults.participants.character.overrides, map(json!({"scenario": "Tea."})));
@@ -1644,11 +1630,11 @@ fn a_bundle_left_naming_the_old_preset_is_reported_after_every_other_site_change
 fn an_open_chat_is_written_from_memory() {
     let sites = sites("propagate-memory");
     let runtime = &sites.runtime;
-    let hide = |chat: &mut Chat| {
-        chat.state.samplers.chat_completions.hidden_groups = vec!["penalties".to_owned()];
+    let tune = |chat: &mut Chat| {
+        chat.state.samplers.chat_completions.overrides = map(json!({"temperature": 0.5}));
     };
     for id in [&sites.saved, &sites.unsaved] {
-        runtime.with_chat(id, hide).unwrap();
+        runtime.with_chat(id, tune).unwrap();
     }
     runtime.rename_preset(Kind::Persona, "Ada", "Augusta").unwrap();
     for id in [&sites.saved, &sites.unsaved] {
@@ -1660,7 +1646,7 @@ fn an_open_chat_is_written_from_memory() {
     for id in [&sites.saved, &sites.unsaved] {
         let state = open(runtime, id).state;
         assert_eq!(state.participants.character.preset, builtin::DEFAULT_CHARACTER);
-        assert_eq!(state.samplers.chat_completions.hidden_groups, ["penalties"]);
+        assert_eq!(state.samplers.chat_completions.overrides, map(json!({"temperature": 0.5})));
         assert_eq!(saved_state(&sites.paths, id), state);
     }
     assert!(!sites.paths.chats_dir.join(&sites.temporary).exists());

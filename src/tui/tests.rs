@@ -2340,6 +2340,23 @@ fn each_control_edits_its_value_in_its_row() {
 }
 
 #[test]
+fn each_sampler_group_is_its_heading_over_its_fields() {
+    let (mut app, _events) = start("settings-sampler-groups");
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Connection);
+    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
+    open_category(&mut app, Category::Samplers);
+    let (_, rows) = picker_box(&mut app);
+    let rows: Vec<&str> = rows.iter().map(|row| row.split('│').nth(1).unwrap_or_default().trim()).collect();
+    let at = rows.iter().position(|row| *row == "Output").unwrap_or_else(|| panic!("no heading: {rows:?}"));
+    let labels: Vec<&str> = rows[at + 1..at + 4].iter().map(|row| row.split("  ").next().unwrap()).collect();
+    assert_eq!(labels, ["Max length", "Seed", "Beams"], "{rows:?}");
+    assert_eq!(rows[at + 5], "Sampling", "{rows:?}");
+    assert!(rows[at + 6].starts_with("Temperature"), "{rows:?}");
+    assert!(!rows.iter().any(|row| row.contains(" fields")), "no row counts a group's fields: {rows:?}");
+}
+
+#[test]
 fn an_integer_field_registers_digits_alone_and_a_number_field_takes_no_paste() {
     let (mut app, _events) = start("settings-numbers");
     new_chat(&mut app);

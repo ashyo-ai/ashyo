@@ -30,6 +30,7 @@ const META_KEYS: &[&str] = &[
 const SETTINGS_KEYS: &[&str] = &["connection", "samplers", "prompt", "participants"];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
+/// `hidden_groups` is read and dropped: a chat written while sampler groups could be hidden carries it.
 const SAMPLER_SELECTION_KEYS: &[&str] = &["preset", "overrides", "hidden_groups"];
 const PROMPT_KEYS: &[&str] = &["system_prompt", "context_template", "instruct_template"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
@@ -182,7 +183,6 @@ fn sampler_selection(object: &Object<'_>, key: &str) -> Result<SamplerSelection>
     Ok(SamplerSelection {
         preset: object.nullable("preset", string)?,
         overrides: object.decode("overrides", overrides)?,
-        hidden_groups: strings(&object, "hidden_groups", |group| !group.is_empty())?,
     })
 }
 

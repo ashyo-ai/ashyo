@@ -89,7 +89,6 @@ pub struct ChatSettings {
     /// None without a provider; read from `auth.json` by the runtime, which builds the view.
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
-    pub sampler_hidden_groups: Vec<String>,
     pub sampler_presets: Vec<String>,
     pub samplers: SamplerFields<SamplerChatValue>,
 }
@@ -123,26 +122,19 @@ impl ChatSettings {
         };
         let banned_tokens = Value::from(config.sampler_globals.banned_tokens.clone());
         let connection = connection::connection_fields(provider, |field| connection::chat_value(state, config, field))?;
-        let (sampler_preset, sampler_hidden_groups, sampler_presets, samplers) = match protocol {
+        let (sampler_preset, sampler_presets, samplers) = match protocol {
             Some(protocol) => {
                 let kind = Kind::samplers(protocol);
-                let hidden_groups = match protocol {
-                    Protocol::ChatCompletions => &state.samplers.chat_completions.hidden_groups,
-                    Protocol::TextCompletions => &state.samplers.text_completions.hidden_groups,
-                };
                 let defaults = config.current_fields(kind, None)?;
                 (
                     state.selection(kind).map(str::to_owned),
-                    hidden_groups.clone(),
                     config.item_names(kind),
                     sampler::sampler_fields(protocol, |field| {
                         sampler::chat_value(state, config, protocol, &defaults, field)
                     })?,
                 )
             }
-            None => {
-                (None, Vec::new(), Vec::new(), SamplerFields { sampler_groups: Vec::new(), sampler_fields: Vec::new() })
-            }
+            None => (None, Vec::new(), SamplerFields { sampler_groups: Vec::new(), sampler_fields: Vec::new() }),
         };
         Ok(ChatSettings {
             connection_preset: state
@@ -202,7 +194,6 @@ impl ChatSettings {
             connection,
             connection_credential: None,
             sampler_preset,
-            sampler_hidden_groups,
             sampler_presets,
             samplers,
         })

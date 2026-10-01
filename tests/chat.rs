@@ -42,13 +42,8 @@ fn state() -> State {
             chat_completions: SamplerSelection {
                 preset: Some("Creative".to_owned()),
                 overrides: map(json!({"temperature": 1.2, "stop": ["\n"]})),
-                hidden_groups: vec!["penalties".to_owned()],
             },
-            text_completions: SamplerSelection {
-                preset: Some("Precise".to_owned()),
-                overrides: Map::new(),
-                hidden_groups: Vec::new(),
-            },
+            text_completions: SamplerSelection { preset: Some("Precise".to_owned()), overrides: Map::new() },
         },
         prompt: Prompt {
             system_prompt: Selection {
@@ -163,7 +158,7 @@ fn null_bundle() -> Bundle {
         finish_reason: None,
     };
     let null_selection = || Selection { preset: None, overrides: Map::new() };
-    let null_sampler = || SamplerSelection { preset: None, overrides: Map::new(), hidden_groups: Vec::new() };
+    let null_sampler = || SamplerSelection { preset: None, overrides: Map::new() };
     let mut state = state();
     state.connection = null_selection();
     state.samplers.chat_completions = null_sampler();
@@ -269,15 +264,11 @@ const STATE_TEXT: &str = r#"{
         "stop": [
           "\n"
         ]
-      },
-      "hidden_groups": [
-        "penalties"
-      ]
+      }
     },
     "text_completions": {
       "preset": "Precise",
-      "overrides": {},
-      "hidden_groups": []
+      "overrides": {}
     }
   },
   "prompt": {
@@ -340,6 +331,16 @@ fn tree_bundle() -> Bundle {
     turns[1].parent = Some(turns[0].id.clone());
     turns[1].label = Some("Kept — ✓".to_owned());
     Bundle { meta: meta(), state: State { leaf: Some(turns[1].id.clone()), ..state() }, turns }
+}
+
+#[test]
+fn an_older_chats_sampler_group_visibility_is_read_and_dropped() {
+    let mut value = state_value();
+    value["samplers"]["chat_completions"]["hidden_groups"] = json!(["penalties"]);
+    value["samplers"]["text_completions"]["hidden_groups"] = json!([]);
+    let read = parse_state(&value.to_string()).unwrap();
+    assert_eq!(read, state());
+    assert_eq!(state_to_string(&read), STATE_TEXT);
 }
 
 #[test]
@@ -602,12 +603,6 @@ fn unknown_or_missing_keys_and_wrong_values_are_rejected_with_their_path() {
             &|v| v["participants"]["persona"]["preset"] = Value::Null,
             InvalidValue,
             "state.participants.persona.preset",
-        ),
-        (
-            State,
-            &|v| v["samplers"]["chat_completions"]["hidden_groups"] = json!([""]),
-            InvalidValue,
-            "state.samplers.chat_completions.hidden_groups[0]",
         ),
         (State, &|v| v["connection"]["overrides"] = json!([]), InvalidValue, "state.connection.overrides"),
         (

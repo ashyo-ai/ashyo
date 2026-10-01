@@ -26,8 +26,6 @@ pub enum Target {
     Item(Kind, String, String),
     /// The library's item of the kind shown, by name.
     Shown(Kind),
-    /// Whether the sampler group with the title is hidden for the chat.
-    HiddenGroup(&'static str),
     /// The appearance preference with the key.
     Ui(&'static str),
     /// The credential of the provider's account with the name, saved to `auth.json`.

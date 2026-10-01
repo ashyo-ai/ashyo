@@ -95,7 +95,6 @@ pub struct Samplers {
 pub struct SamplerSelection {
     pub preset: Option<String>,
     pub overrides: Overrides,
-    pub hidden_groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

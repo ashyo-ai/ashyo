@@ -1044,17 +1044,6 @@ impl App {
                 settings_patch!(persona_overrides: one(key, value))
             }
             Target::Participant(_, key) => settings_patch!(character_overrides: one(key, value)),
-            Target::HiddenGroup(title) => {
-                let Some(Surface::Settings(settings)) = self.boxes.last() else {
-                    return Ok(());
-                };
-                let mut hidden = settings.content.settings.sampler_hidden_groups.clone();
-                hidden.retain(|group| group != title);
-                if value == Value::Bool(true) {
-                    hidden.push(title.to_owned());
-                }
-                settings_patch!(sampler_hidden_groups: Some(hidden))
-            }
             Target::Shown(kind) => {
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(kind, decode(value)?);

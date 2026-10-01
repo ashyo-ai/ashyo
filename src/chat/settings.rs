@@ -41,8 +41,6 @@ pub struct SettingsPatch {
     /// Override every sampler with its schema default wherever the preset differs from it.
     pub use_sampler_defaults: bool,
     pub sampler_overrides: Overrides,
-    /// Replace the names of the sampler groups hidden for this chat; ignored without a protocol.
-    pub sampler_hidden_groups: Option<Vec<String>>,
     /// Select a system prompt, or none for the shipped default, keeping its override.
     pub system_prompt_preset: Option<Option<String>>,
     pub discard_system_prompt_override: bool,
@@ -488,17 +486,6 @@ impl State {
         Self::check_sampler_keys(config, protocol, patch.sampler_overrides.keys())?;
         for (key, value) in &patch.sampler_overrides {
             self.set_value(config, kind, key, value)?;
-        }
-        if let Some(groups) = &patch.sampler_hidden_groups {
-            if let Some(index) = groups.iter().position(String::is_empty) {
-                let path = format!("{}.hidden_groups[{index}]", state_path(kind));
-                return Err(Error::InvalidValue { path, reason: Refusal::WrongType });
-            }
-            let selection = match protocol {
-                Protocol::ChatCompletions => &mut self.samplers.chat_completions,
-                Protocol::TextCompletions => &mut self.samplers.text_completions,
-            };
-            selection.hidden_groups = groups.clone();
         }
         Ok(())
     }
