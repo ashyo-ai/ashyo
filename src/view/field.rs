@@ -109,8 +109,8 @@ pub(super) fn secret_present(value: &Value) -> bool {
 }
 
 /// The one text a row shows for a value of `control`, `order` naming an orderable's indices: an enum's
-/// label, Yes/No, Saved key/No key, a text list's count, a text area's text, the context rows enabled,
-/// an order's labels, `Any provider` for no model providers, `None` if empty, else JSON-ish text.
+/// label, Yes/No, Saved key/No key, a text list's count, the context rows enabled, an order's labels,
+/// `Any provider` for no model providers, `None` if empty, a string as its text, else JSON-ish text.
 pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
     let labels = || -> Vec<&str> {
         let indices = value.as_array().into_iter().flatten();
@@ -134,21 +134,17 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
         }
         (Control::Orderable, _) if !labels().is_empty() => labels().join(" > "),
         (Control::ModelProviderPicker, _) if value.as_array().is_none_or(Vec::is_empty) => "Any provider".to_owned(),
-        (Control::TextArea, Value::String(text)) if !text.is_empty() => text.clone(),
         _ => scalar(value),
     }
 }
 
-/// `None` if empty, a string JSON-escaped, a list's items joined by `, `.
+/// `None` if empty, a string as its text, a list's items joined by `, `.
 fn scalar(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),
         Value::Bool(flag) => if *flag { "Yes" } else { "No" }.to_owned(),
         Value::String(text) if text.is_empty() => "None".to_owned(),
-        Value::String(_) => {
-            let json = value.to_string();
-            json[1..json.len() - 1].to_owned()
-        }
+        Value::String(text) => text.clone(),
         Value::Array(items) if items.is_empty() => "None".to_owned(),
         Value::Array(items) => items.iter().map(scalar).collect::<Vec<_>>().join(", "),
         other => other.to_string(),

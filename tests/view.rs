@@ -195,7 +195,7 @@ fn display_is_the_one_text_of_a_value_for_every_control() {
     let names = [LabeledOption { value: "always", label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
-    let cases: [(Control, Value, &str); 28] = [
+    let cases: [(Control, Value, &str); 29] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
         (Boolean, json!(false), "No"),
@@ -215,7 +215,8 @@ fn display_is_the_one_text_of_a_value_for_every_control() {
         (BannedTokens, json!([]), "None"),
         (TextArea, json!("Line one.\nLine \"two\"."), "Line one.\nLine \"two\"."),
         (TextArea, json!(""), "None"),
-        (Text, json!("\n\"User\": "), "\\n\\\"User\\\": "),
+        (Text, json!("\n\"User\": "), "\n\"User\": "),
+        (MultiSelect, json!(["a \"b\"", "c"]), "a \"b\", c"),
         (Text, Value::Null, "None"),
         (Number, json!(1.0), "1.0"),
         (Number, json!(-1), "-1"),
