@@ -351,15 +351,6 @@ fn take_report(app: &mut App) -> Option<Report> {
 }
 
 /// Consumes the last report.
-fn notice(app: &mut App) -> Option<String> {
-    match take_report(app) {
-        Some(Report::Notice(message)) => Some(message),
-        Some(Report::Failure(message)) => panic!("a failure, {message:?}, where a notice was"),
-        None => None,
-    }
-}
-
-/// Consumes the last report.
 fn failure(app: &mut App) -> Option<String> {
     match take_report(app) {
         Some(Report::Failure(message)) => Some(message),
