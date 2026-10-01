@@ -2985,18 +2985,18 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
     );
     let right: Vec<&str> = (rows.iter()).filter_map(|row| row.split('│').nth(1)).collect();
     assert!(
-        right[0].starts_with("   Connection preset ") && right[0].ends_with(" Local"),
-        "the row naming the item shown, one blank past the chevron's columns: {:?}",
+        right[0].starts_with("  Connection preset ") && right[0].ends_with(" Local"),
+        "the row naming the item shown, where a heading's text starts: {:?}",
         right[0]
     );
-    assert_eq!(right[1], "  Route", "a group heading where the chevron's columns end");
+    assert_eq!(right[1..3], ["", "  Route"], "a blank line under the item row, then a group heading");
     assert!(
-        right[2].starts_with("   Provider ") && right[2].ends_with(" KoboldCPP"),
-        "the item's fields, each its display text, aligned with the item row:\n{}",
+        right[3].starts_with("   Provider ") && right[3].ends_with(" KoboldCPP"),
+        "the item's fields, each its display text, one blank in from a heading:\n{}",
         right.join("\n")
     );
     press(&mut app, &[KeyCode::Right]);
-    assert!(drawn_rows(&mut app)[0].starts_with("❯  Connection preset "), "the chevron's blank, then the row's one");
+    assert!(drawn_rows(&mut app)[0].starts_with("❯ Connection preset "), "the chevron's blank alone");
     assert_eq!(box_title(&mut app), "library — enter: change, tab: actions, esc: close");
     let labels: Vec<String> = (library(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
     assert!(
@@ -3012,6 +3012,14 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
     }
     assert!(matches!(app.boxes.last(), Some(Surface::Library(_))), "q closes nothing");
     assert_eq!((library(&mut app).category, library(&mut app).cursor), before, "no letter moves");
+    highlight_kind(&mut app, Kind::Persona);
+    press(&mut app, &[KeyCode::Down]);
+    let drawn = drawn_rows(&mut app);
+    assert!(drawn[0].starts_with("  Persona ") && drawn[1].is_empty(), "{}", drawn.join("\n"));
+    assert!(
+        drawn[2].starts_with("❯  ") && !drawn[2].starts_with("❯   "),
+        "↓ skips the blank line to a sibling one blank in"
+    );
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
 }

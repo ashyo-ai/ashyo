@@ -48,7 +48,7 @@ pub const CARD_PATH: &str = "Path to a .json or .png file.";
 /// The question a checkbox list's entry's Delete asks, its text under it.
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
-/// Past [`Content::INDENT`], where a checkbox list's sub-row draws its checkbox: under its row's name.
+/// Past [`Content::indent`], where a checkbox list's sub-row draws its checkbox: under its row's name.
 const ENTRY_INDENT: &str = "  ";
 
 /// The last choice of the Account row's list, asking the new account's name.
@@ -77,14 +77,14 @@ const COLOR_SCHEME: &str = "color_scheme";
 pub trait Content {
     const NAME: &'static str;
 
-    const INDENT: &'static str;
-
     fn categories(&self) -> Vec<&'static str>;
 
     /// Whether the category at `index` can be highlighted.
     fn offered(&self, index: usize) -> bool;
 
     fn rows(&self, index: usize) -> Vec<Row>;
+
+    fn indent(&self, row: &Row) -> &'static str;
 
     /// The line over the rows of the category at `index`, if any.
     fn status(&self, index: usize) -> Option<Line<'static>>;
@@ -1165,16 +1165,16 @@ impl<C: Content> Board<C> {
         let (mut marked, mut followed) = (0, 0);
         for (i, row) in self.rows.iter().enumerate() {
             if i != self.cursor {
-                lines.push(row_line(row, C::INDENT, columns));
+                lines.push(row_line(row, self.content.indent(row), columns));
                 continue;
             }
             marked = lines.len();
             followed = marked;
             let Mode::Edit(editor) = &mut self.mode else {
-                lines.push(row_line(row, C::INDENT, columns));
+                lines.push(row_line(row, self.content.indent(row), columns));
                 continue;
             };
-            let name = row_name(row, C::INDENT);
+            let name = row_name(row, self.content.indent(row));
             let gap = if row.entry.is_some() { 1 } else { 2 };
             let inline = width(&name) + gap;
             let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };

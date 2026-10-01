@@ -110,8 +110,6 @@ fn naming(row: &Row) -> Option<(Kind, String)> {
 
 impl Content for Library {
     const NAME: &'static str = "library";
-    /// One blank, so the highlighted row's name stands one blank past the chevron.
-    const INDENT: &'static str = " ";
 
     fn categories(&self) -> Vec<&'static str> {
         self.kinds.iter().map(|kind| kind.label).collect()
@@ -137,9 +135,14 @@ impl Content for Library {
             Field::new(Target::Shown(kind.key), Control::Enum, Value::String(name.clone())).options(options),
         )
         .kind(kind.key);
-        let mut rows = vec![item];
+        let mut rows = vec![item, Row::heading("")];
         rows.extend(self.items[index].iter().cloned());
         rows
+    }
+
+    /// None on the row naming the item, its name where a heading's starts; one blank on the rest.
+    fn indent(&self, row: &Row) -> &'static str {
+        if naming(row).is_some() { "" } else { " " }
     }
 
     fn status(&self, _: usize) -> Option<Line<'static>> {

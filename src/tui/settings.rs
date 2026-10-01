@@ -188,7 +188,6 @@ impl Board<Settings> {
 
 impl Content for Settings {
     const NAME: &'static str = "settings";
-    const INDENT: &'static str = "  ";
 
     fn categories(&self) -> Vec<&'static str> {
         CATEGORIES.iter().map(|category| category.name()).collect()
@@ -207,6 +206,10 @@ impl Content for Settings {
             Category::Prompt => self.prompt_rows(),
             Category::Participants => self.participant_rows(),
         }
+    }
+
+    fn indent(&self, _: &Row) -> &'static str {
+        "  "
     }
 
     fn status(&self, index: usize) -> Option<Line<'static>> {
