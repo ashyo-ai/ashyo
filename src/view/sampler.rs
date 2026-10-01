@@ -47,7 +47,9 @@ pub struct SamplerField<V> {
 pub struct SamplerChatValue {
     /// The chat's override, else the preset's value.
     pub value: Value,
+    pub display: String,
     pub default_value: Value,
+    pub default_display: String,
     /// Null when there is none.
     pub override_value: Value,
     pub overridden: bool,
@@ -424,9 +426,13 @@ pub(super) fn chat_value(
     let exact = |value: &Value| request_sampler_value(protocol, field.key, value);
     let setting = state.setting(config, kind, field.key)?;
     let overridden = state.overrides(kind).and_then(|overrides| overrides.get(field.key));
+    let value = resolve_order(field, exact(&setting.value));
+    let default_value = exact(defaults.get(field.key).unwrap_or(&Value::Null));
     Ok(SamplerChatValue {
-        value: resolve_order(field, exact(&setting.value)),
-        default_value: exact(defaults.get(field.key).unwrap_or(&Value::Null)),
+        display: shown(field, &value),
+        value,
+        default_display: shown(field, &default_value),
+        default_value,
         override_value: overridden.map_or(Value::Null, exact),
         overridden: overridden.is_some(),
         related: field.related.into_iter().collect(),
@@ -441,5 +447,9 @@ pub(super) fn library_value(
 ) -> SamplerLibraryValue {
     let value = fields.get(field.key).unwrap_or(&Value::Null);
     let value = resolve_order(field, request_sampler_value(protocol, field.key, value));
-    SamplerLibraryValue { display: display(&value, Some(field.control), &[]), value }
+    SamplerLibraryValue { display: shown(field, &value), value }
+}
+
+fn shown(field: &SamplerField<()>, value: &Value) -> String {
+    display(value, field.control, &[], field.order)
 }

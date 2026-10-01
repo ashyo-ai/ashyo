@@ -3,10 +3,10 @@
 use serde_json::{Map, Value};
 
 use super::connection::{self, ChatValue, ConnectionFields};
-use super::field::NamedOption;
-use super::library::{self, ContextRowView, LibraryField};
+use super::field::{Control, NamedOption, Valued, display};
+use super::library::{self, ContextRowView, ItemValue, LibraryField};
 use super::sampler::{self, SamplerChatValue, SamplerFields};
-use crate::chat::{Result, State};
+use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
 use crate::config::{Config, Kind, Protocol, ProviderKey};
 
@@ -69,7 +69,7 @@ pub struct ChatSettings {
     pub system_prompt_default: String,
     pub system_prompt: Option<String>,
     /// Applied under every text-completions sampler preset.
-    pub global_banned_tokens: Vec<String>,
+    pub global_banned_tokens: ItemValue,
     pub persona: String,
     pub character: String,
     pub personas: Vec<ParticipantOption>,
@@ -79,9 +79,11 @@ pub struct ChatSettings {
     /// The protocols the connection's provider speaks.
     pub connection_protocols: Vec<NamedOption<Protocol>>,
     pub context_templates: Vec<ContextTemplateOption>,
-    pub context_template_fields: Vec<LibraryField<()>>,
+    /// The chosen context template's.
+    pub context_template_fields: Vec<LibraryField<ItemValue>>,
     pub instruct_templates: Vec<Map<String, Value>>,
-    pub instruct_template_fields: Vec<LibraryField<()>>,
+    /// The chosen instruct template's.
+    pub instruct_template_fields: Vec<LibraryField<ItemValue>>,
     pub system_prompts: Vec<SystemPromptOption>,
     pub connection: ConnectionFields<ChatValue>,
     /// None without a provider; read from `auth.json` by the runtime, which builds the view.
@@ -111,6 +113,15 @@ impl ChatSettings {
             default: kind.default_name() == Some(name),
         };
         let system_prompt = state.setting(config, Kind::SystemPrompt, "content")?;
+        let template_fields = |kind: Kind, template: Map<String, Value>| -> Vec<LibraryField<ItemValue>> {
+            (library::library_fields(kind).into_iter())
+                .map(|field| {
+                    let value = library::item_value(&template, &field);
+                    field.with_value(value)
+                })
+                .collect()
+        };
+        let banned_tokens = Value::from(config.sampler_globals.banned_tokens.clone());
         let connection = connection::connection_fields(provider, |field| connection::chat_value(state, config, field))?;
         let (sampler_preset, sampler_hidden_groups, sampler_presets, samplers) = match protocol {
             Some(protocol) => {
@@ -151,7 +162,10 @@ impl ChatSettings {
                 .and_then(|overrides| overrides.get("content"))
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            global_banned_tokens: config.sampler_globals.banned_tokens.clone(),
+            global_banned_tokens: ItemValue {
+                display: display(&banned_tokens, Control::BannedTokens, &[], &[]),
+                value: banned_tokens,
+            },
             persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),
             personas: (config.personas.iter())
@@ -178,9 +192,9 @@ impl ChatSettings {
                     ContextTemplateOption { fields, rows: library::context_rows(&template.rows) }
                 })
                 .collect(),
-            context_template_fields: library::library_fields(Kind::ContextTemplate),
+            context_template_fields: template_fields(Kind::ContextTemplate, fields(state.context_template(config)?)),
             instruct_templates: config.instruct_templates.iter().map(fields).collect(),
-            instruct_template_fields: library::library_fields(Kind::InstructTemplate),
+            instruct_template_fields: template_fields(Kind::InstructTemplate, fields(state.instruct_template(config)?)),
             system_prompts: (config.system_prompts.iter())
                 .map(|prompt| SystemPromptOption { name: prompt.name.clone(), prompt: prompt.content.clone() })
                 .collect(),
@@ -191,5 +205,18 @@ impl ChatSettings {
             sampler_presets,
             samplers,
         })
+    }
+}
+
+/// A chat's setting of `control` as a row shows it, overridden when it is not its base.
+pub fn setting_value(setting: Setting, control: Control) -> ChatValue {
+    let overridden = setting.value != setting.base;
+    ChatValue {
+        display: display(&setting.value, control, &[], &[]),
+        inherited_display: display(&setting.base, control, &[], &[]),
+        override_value: if overridden { setting.value.clone() } else { Value::Null },
+        value: setting.value,
+        inherited_value: setting.base,
+        overridden,
     }
 }

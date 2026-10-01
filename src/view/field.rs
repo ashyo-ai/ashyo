@@ -108,36 +108,49 @@ pub(super) fn secret_present(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !is_blank(text))
 }
 
-/// Enum label, Yes/No, Saved key/No key, text-list count, `None` if empty, else JSON-ish text.
-pub(super) fn display(value: &Value, control: Option<Control>, options: &[LabeledOption]) -> String {
-    if control == Some(Control::Enum) && !options.is_empty() {
-        return options
+/// The one text a row shows for a value of `control`, `order` naming an orderable's indices: an enum's
+/// label, Yes/No, Saved key/No key, a text list's count, a text area's text, the context rows enabled,
+/// an order's labels, `Any provider` for no model providers, `None` if empty, else JSON-ish text.
+pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
+    let labels = || -> Vec<&str> {
+        let indices = value.as_array().into_iter().flatten();
+        indices.filter_map(|index| order.get(usize::try_from(index.as_u64()?).ok()?)).copied().collect()
+    };
+    match (control, value) {
+        (Control::Enum, _) if !options.is_empty() => options
             .iter()
             .find(|option| value.as_str() == Some(option.value))
-            .map_or_else(|| plain(value), |option| option.label.to_owned());
-    }
-    if value.is_boolean() || control == Some(Control::Boolean) {
-        return if *value == Value::Bool(false) { "No" } else { "Yes" }.to_owned();
-    }
-    if control == Some(Control::Secret) {
-        return if secret_present(value) { "Saved key" } else { "No key" }.to_owned();
-    }
-    if control == Some(Control::TextList) {
-        return match value.as_array().map_or(0, Vec::len) {
+            .map_or_else(|| plain(value), |option| option.label.to_owned()),
+        (Control::Boolean, _) => if *value == Value::Bool(false) { "No" } else { "Yes" }.to_owned(),
+        (Control::Secret, _) => if secret_present(value) { "Saved key" } else { "No key" }.to_owned(),
+        (Control::TextList, _) => match value.as_array().map_or(0, Vec::len) {
             0 => "None".to_owned(),
             1 => "1 entry".to_owned(),
             count => format!("{count} entries"),
-        };
+        },
+        (Control::ContextRows, Value::Array(rows)) => {
+            let enabled = rows.iter().filter(|row| row["enabled"] == Value::Bool(true)).count();
+            format!("{enabled} of {} enabled", rows.len())
+        }
+        (Control::Orderable, _) if !labels().is_empty() => labels().join(" > "),
+        (Control::ModelProviderPicker, _) if value.as_array().is_none_or(Vec::is_empty) => "Any provider".to_owned(),
+        (Control::TextArea, Value::String(text)) if !text.is_empty() => text.clone(),
+        _ => scalar(value),
     }
+}
+
+/// `None` if empty, a string JSON-escaped, a list's items joined by `, `.
+fn scalar(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),
+        Value::Bool(flag) => if *flag { "Yes" } else { "No" }.to_owned(),
         Value::String(text) if text.is_empty() => "None".to_owned(),
         Value::String(_) => {
             let json = value.to_string();
             json[1..json.len() - 1].to_owned()
         }
         Value::Array(items) if items.is_empty() => "None".to_owned(),
-        Value::Array(items) => items.iter().map(|item| display(item, None, &[])).collect::<Vec<_>>().join(", "),
+        Value::Array(items) => items.iter().map(scalar).collect::<Vec<_>>().join(", "),
         other => other.to_string(),
     }
 }

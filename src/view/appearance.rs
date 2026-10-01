@@ -1,6 +1,9 @@
 //! The appearance settings.
 
-use super::field::{Control, LabeledOption};
+use serde_json::{Map, Value};
+
+use super::field::{Control, LabeledOption, display};
+use super::library::ItemValue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppearanceField {
@@ -75,4 +78,14 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
 
 pub fn appearance_fields() -> &'static [AppearanceField] {
     APPEARANCE_FIELDS
+}
+
+/// Each field with its value in `ui`, the appearance preferences' values.
+pub fn appearance_values(ui: &Map<String, Value>) -> Vec<(&'static AppearanceField, ItemValue)> {
+    (APPEARANCE_FIELDS.iter())
+        .map(|field| {
+            let value = ui.get(field.key).cloned().unwrap_or(Value::Null);
+            (field, ItemValue { display: display(&value, field.control, field.options, &[]), value })
+        })
+        .collect()
 }

@@ -7,9 +7,9 @@ use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
     ChatQuery, ChatSort, ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, Direction,
-    Group, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ModelView,
-    NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption, TransportView, TurnView,
-    appearance_fields, library_kinds,
+    Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers,
+    ModelView, NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption, TransportView,
+    TurnView, appearance_fields, display, library_kinds,
 };
 use serde_json::{Value, json};
 
@@ -190,15 +190,44 @@ fn library_sampler_fields_display_their_values() {
 }
 
 #[test]
-fn a_library_enum_displays_its_option_label() {
-    let (_, runtime) = runtime("enum-display");
-    let item = fields_item(&runtime, Kind::InstructTemplate, Some("Plain"));
-    let include_names = find(&item.fields, "include_names");
-    assert!(!include_names.options.is_empty());
-    let chosen =
-        (include_names.options.iter()).find(|option| Some(option.value) == include_names.value.value.as_str()).unwrap();
-    assert_eq!(include_names.value.display, chosen.label);
-    assert_eq!(include_names.value.display, "Always");
+fn display_is_the_one_text_of_a_value_for_every_control() {
+    use Control::*;
+    let names = [LabeledOption { value: "always", label: "Always" }];
+    let order = ["Top K", "Top A", "Temperature"];
+    let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
+    let cases: [(Control, Value, &str); 28] = [
+        (Enum, json!("always"), "Always"),
+        (Enum, json!("never"), "never"),
+        (Boolean, json!(false), "No"),
+        (Boolean, json!(true), "Yes"),
+        (Secret, json!(" "), "No key"),
+        (Secret, json!("sk-1"), "Saved key"),
+        (TextList, json!([]), "None"),
+        (TextList, json!(["Hi."]), "1 entry"),
+        (TextList, json!(["Hi.", "Hey."]), "2 entries"),
+        (ContextRows, rows, "1 of 2 enabled"),
+        (Orderable, json!([2, 0, 1]), "Temperature > Top K > Top A"),
+        (ModelProviderPicker, json!([]), "Any provider"),
+        (ModelProviderPicker, Value::Null, "Any provider"),
+        (ModelProviderPicker, json!(["cerebras", "stepfun"]), "cerebras, stepfun"),
+        (MultiSelect, json!(["fp8", "bf16"]), "fp8, bf16"),
+        (BannedTokens, json!(["one", "two"]), "one, two"),
+        (BannedTokens, json!([]), "None"),
+        (TextArea, json!("Line one.\nLine \"two\"."), "Line one.\nLine \"two\"."),
+        (TextArea, json!(""), "None"),
+        (Text, json!("\n\"User\": "), "\\n\\\"User\\\": "),
+        (Text, Value::Null, "None"),
+        (Number, json!(1.0), "1.0"),
+        (Number, json!(-1), "-1"),
+        (ModelPicker, json!("openrouter/auto"), "openrouter/auto"),
+        (Account, json!("Work"), "Work"),
+        (Json, json!([[1, -1]]), "1, -1"),
+        (Json, json!({"1": -1}), "{\"1\":-1}"),
+        (Login, json!("logged_in"), "logged_in"),
+    ];
+    for (control, value, shown) in cases {
+        assert_eq!(display(&value, control, &names, &order), shown, "{control:?} {value}");
+    }
 }
 
 #[test]
@@ -224,9 +253,7 @@ fn a_character_shows_its_greetings_as_a_text_list() {
     let greetings = find(&item.fields, "greetings");
     assert_eq!(greetings.control, Control::TextList);
     assert_eq!(greetings.entry_label, Some("Greeting"));
-    assert_eq!(greetings.value.display, "3 entries");
     assert_eq!(greetings.value.value, json!(["Hi.", "Hello.", "Hey."]));
-    assert_eq!(find(&item.fields, "example_messages").value.display, "None");
 }
 
 #[test]
@@ -335,7 +362,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
         (&json!("Work"), &json!("Personal"), &json!("Work"))
     );
     assert!(account.value.overridden);
-    assert!(!account.value.secret_present && !account.value.inherited_secret_present);
+    assert_eq!((account.value.display.as_str(), account.value.inherited_display.as_str()), ("Work", "Personal"));
     assert_eq!(settings.connection_credential, Some(CredentialRow::Key { account: "Work".to_owned(), present: true }));
     let model = find(&settings.connection.connection_fields, "model");
     assert_eq!(model.control, Control::ModelPicker);
@@ -485,7 +512,7 @@ fn chat_settings_list_the_choices() {
             text_only: true,
             chat_only: false,
             options: &[],
-            value: (),
+            value: ItemValue { value: json!(""), display: "None".to_owned() },
         }
     );
     assert_eq!(
@@ -950,7 +977,7 @@ fn a_saved_routing_preset_shows_its_routing() {
 fn context_template_fields_mark_their_protocol() {
     let (_, runtime) = runtime("template-fields");
     let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
-    let marked = |marker: fn(&LibraryField<()>) -> bool| -> Vec<&str> {
+    let marked = |marker: fn(&LibraryField<ItemValue>) -> bool| -> Vec<&str> {
         settings.context_template_fields.iter().filter(|field| marker(field)).map(|field| field.key).collect()
     };
     assert_eq!(

@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, NamedOption, Spec, display, grouped, secret_present, valued};
+use super::field::{Control, Group, NamedOption, Spec, display, grouped, valued};
 use crate::chat::{Result, State};
 use crate::config::{Config, ConnectionPreset, Kind, Number, Provider};
 
@@ -20,24 +20,23 @@ pub struct ConnectionField<V> {
     pub value: V,
 }
 
-/// A secret shows only whether it is set.
+/// A secret's values are null, its display only whether it is set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatValue {
     /// The chat's override, else the preset's value.
     pub value: Value,
+    pub display: String,
     pub inherited_value: Value,
+    pub inherited_display: String,
     /// Null when there is none.
     pub override_value: Value,
     pub overridden: bool,
-    pub secret_present: bool,
-    pub inherited_secret_present: bool,
 }
 
-/// A secret shows only whether it is set.
+/// A secret's value is null, its display only whether it is set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryValue {
     pub value: Value,
-    pub secret_present: bool,
     pub display: String,
 }
 
@@ -131,23 +130,17 @@ valued! { ConnectionField { key, label, control, nullable, integer, min, max, st
 pub(super) fn chat_value(state: &State, config: &Config, field: &ConnectionField<()>) -> Result<ChatValue> {
     let setting = state.setting(config, Kind::Connection, field.key)?;
     let overridden = state.overrides(Kind::Connection).and_then(|overrides| overrides.get(field.key));
-    if field.control == Control::Secret {
-        return Ok(ChatValue {
-            value: Value::Null,
-            inherited_value: Value::Null,
-            override_value: Value::Null,
-            overridden: overridden.is_some(),
-            secret_present: secret_present(&setting.value),
-            inherited_secret_present: secret_present(&setting.base),
-        });
-    }
+    let shown = |value: &Value| display(value, field.control, &[], &[]);
+    let (display, inherited_display) = (shown(&setting.value), shown(&setting.base));
+    let secret = field.control == Control::Secret;
+    let unless_secret = |value: Value| if secret { Value::Null } else { value };
     Ok(ChatValue {
-        value: setting.value,
-        inherited_value: setting.base,
-        override_value: overridden.cloned().unwrap_or(Value::Null),
+        value: unless_secret(setting.value),
+        display,
+        inherited_value: unless_secret(setting.base),
+        inherited_display,
+        override_value: unless_secret(overridden.cloned().unwrap_or(Value::Null)),
         overridden: overridden.is_some(),
-        secret_present: false,
-        inherited_secret_present: false,
     })
 }
 
@@ -163,10 +156,8 @@ pub(super) fn library_value(
     {
         value = provider.field(field.key);
     }
-    let secret = field.control == Control::Secret;
     LibraryValue {
-        display: display(&value, Some(field.control), &[]),
-        secret_present: secret && secret_present(&value),
-        value: if secret { Value::Null } else { value },
+        display: display(&value, field.control, &[], &[]),
+        value: if field.control == Control::Secret { Value::Null } else { value },
     }
 }

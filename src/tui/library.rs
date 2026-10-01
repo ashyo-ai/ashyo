@@ -209,23 +209,9 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
     match item {
         LibraryItem::Fields(item) => {
             for field in &item.fields {
-                let value = field.value.value.clone();
-                let shown = match field.control {
-                    Control::TextArea => field::show(&value),
-                    Control::TextList => {
-                        let entry = field.entry_label.unwrap_or("Entry");
-                        let entries: Vec<String> = (value.as_array().into_iter().flatten())
-                            .enumerate()
-                            .map(|(index, text)| {
-                                format!("{entry} {}: {}", index + 1, text.as_str().unwrap_or_default())
-                            })
-                            .collect();
-                        if entries.is_empty() { "None".to_owned() } else { entries.join("\n") }
-                    }
-                    _ => field.value.display.clone(),
-                };
-                let edit = Field::new(target(field.key), field.control, value).options(field::choices(field.options));
-                rows.push(Row::field(field.label, shown, edit));
+                let edit = Field::new(target(field.key), field.control, field.value.value.clone())
+                    .options(field::choices(field.options));
+                rows.push(Row::field(field.label, field.value.display.clone(), edit));
             }
         }
         LibraryItem::Samplers(item) => {
@@ -263,13 +249,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                         .integer(field.integer, field.min)
                         .options(field::choices(&field.options));
-                    let shown = match field.control {
-                        Control::ModelProviderPicker if field.value.value.as_array().is_none_or(Vec::is_empty) => {
-                            field::ANY_PROVIDER.to_owned()
-                        }
-                        _ => field.value.display.clone(),
-                    };
-                    let row = Row::field(field.label, shown, edit);
+                    let row = Row::field(field.label, field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));
                 }
             }

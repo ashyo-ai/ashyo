@@ -195,33 +195,6 @@ impl Row {
     }
 }
 
-/// In full: a string as itself, null as `None`, a list of strings one per line, else JSON.
-pub fn show(value: &Value) -> String {
-    match value {
-        Value::Null => "None".to_owned(),
-        Value::String(text) if text.is_empty() => "None".to_owned(),
-        Value::String(text) => text.clone(),
-        Value::Bool(true) => "Enabled".to_owned(),
-        Value::Bool(false) => "Disabled".to_owned(),
-        Value::Array(items) if items.is_empty() => "None".to_owned(),
-        Value::Array(items) if items.iter().all(Value::is_string) => {
-            items.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n")
-        }
-        other => other.to_string(),
-    }
-}
-
-pub fn show_field(control: Control, value: &Value) -> String {
-    let empty = value.as_array().is_none_or(Vec::is_empty);
-    if control == Control::ModelProviderPicker && empty {
-        return ANY_PROVIDER.to_owned();
-    }
-    show(value)
-}
-
-/// What an empty list of model providers routes to.
-pub const ANY_PROVIDER: &str = "Any provider";
-
 /// `text` cut to 80 characters, as a summary line shows a value.
 pub fn truncate(text: &str) -> String {
     let flat = text.replace('\n', " ");

@@ -5,11 +5,11 @@ use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::Status;
 use ashyo::view::{
-    ChatSettings, Control, CredentialRow, Direction, LibraryField, SamplerChatValue, SamplerField, TransportView,
-    appearance_fields,
+    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, Direction, ItemValue, LibraryField,
+    SamplerChatValue, SamplerField, TransportView, appearance_values, setting_value,
 };
 use ratatui::text::Line;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use strum::IntoStaticStr;
 
 use super::app::Action;
@@ -17,7 +17,7 @@ use super::board::{
     Act, Answer, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run,
     removal, removals,
 };
-use super::field::{self, Field, Row, Target, limits, notes, show, truncate};
+use super::field::{self, Field, Row, Target, limits, notes, truncate};
 use super::theme::{P, fg};
 
 pub const TESTING: &str = "Testing…";
@@ -90,10 +90,10 @@ pub struct Settings {
     /// None edits the chat defaults.
     pub chat_id: Option<String>,
     pub settings: ChatSettings,
-    /// As the chat, or the defaults, read them.
-    pub descriptions: [Setting; 2],
+    /// The persona's and character's, as the chat, or the defaults, read them.
+    pub descriptions: [ChatValue; 2],
     pub transport: TransportView,
-    pub ui: Map<String, Value>,
+    pub ui: Vec<(&'static AppearanceField, ItemValue)>,
     /// Since the settings last changed.
     pub connected: bool,
     /// The number of the running test, whose answer the Test row waits for.
@@ -107,7 +107,7 @@ pub struct Settings {
 }
 
 /// The settings, the persona's and character's descriptions, and the appearance preferences.
-type Read = (ChatSettings, [Setting; 2], Map<String, Value>);
+type Read = (ChatSettings, [ChatValue; 2], Vec<(&'static AppearanceField, ItemValue)>);
 
 /// The chat defaults with no `chat_id`.
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
@@ -116,14 +116,15 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Some(id) => runtime.chat_settings(id),
         None => runtime.default_settings(),
     }?;
-    let description = |kind: Kind| -> runtime::Result<Setting> {
-        Ok(match chat_id {
+    let description = |kind: Kind| -> runtime::Result<ChatValue> {
+        let setting: Setting = match chat_id {
             Some(id) => runtime.with_chat(id, |chat| chat.setting(&config, kind, "description"))??,
             None => (config.defaults).setting(&config, kind, "description")?,
-        })
+        };
+        Ok(setting_value(setting, Control::TextArea))
     };
     let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
-    Ok((settings, descriptions, config.ui.values()))
+    Ok((settings, descriptions, appearance_values(&config.ui.values())))
 }
 
 /// The status row: in the warning role when any value differs from the selections.
@@ -312,15 +313,11 @@ impl Settings {
     }
 
     fn appearance_rows(&self) -> Vec<Row> {
-        (appearance_fields().iter())
-            .map(|spec| {
-                let value = self.ui.get(spec.key).cloned().unwrap_or(Value::Null);
-                let options = field::choices(spec.options);
-                let shown = (options.iter())
-                    .find(|(option, _)| *option == value)
-                    .map_or_else(|| show(&value), |(_, label)| label.clone());
-                let edit = Field::new(Target::Ui(spec.key), spec.control, value).options(options);
-                Row::field(spec.label, shown, edit).note(spec.description)
+        (self.ui.iter())
+            .map(|(spec, value)| {
+                let edit = Field::new(Target::Ui(spec.key), spec.control, value.value.clone())
+                    .options(field::choices(spec.options));
+                Row::field(spec.label, value.display.clone(), edit).note(spec.description)
             })
             .collect()
     }
@@ -395,8 +392,8 @@ impl Settings {
             }
             Kind::SystemPrompt => usize::from(s.system_prompt.is_some()),
             Kind::ContextTemplate | Kind::InstructTemplate => 0,
-            Kind::Persona => usize::from(self.descriptions[0].value != self.descriptions[0].base),
-            Kind::Character => usize::from(self.descriptions[1].value != self.descriptions[1].base),
+            Kind::Persona => usize::from(self.descriptions[0].overridden),
+            Kind::Character => usize::from(self.descriptions[1].overridden),
         }
     }
 
@@ -471,31 +468,18 @@ impl Settings {
             rows.push(Row::heading(group.title));
             for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                 let value = &field.value;
-                let secret = field.control == Control::Secret;
-                let key_text = |present: bool| if present { "Saved key" } else { "No key" };
-                let shown = if secret {
-                    key_text(value.secret_present).to_owned()
-                } else {
-                    field::show_field(field.control, &value.value)
-                };
-                let inherited = value.overridden.then(|| {
-                    let inherited = if secret {
-                        key_text(value.inherited_secret_present).to_owned()
-                    } else {
-                        truncate(&field::show_field(field.control, &value.inherited_value))
-                    };
-                    format!("Inherits: {inherited}")
-                });
+                let inherited = value.overridden.then(|| format!("Inherits: {}", truncate(&value.inherited_display)));
                 let options = field::choices(&field.options);
                 let hint = (field.control == Control::MultiSelect).then(|| {
                     let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_str()).collect();
                     format!("one per line, of: {}", labels.join(", "))
                 });
-                let edited = if secret { Value::Null } else { value.value.clone() };
-                let edit = Field::new(Target::Connection(field.key), field.control, edited)
+                let edit = Field::new(Target::Connection(field.key), field.control, value.value.clone())
                     .integer(field.integer, field.min)
                     .options(options);
-                let row = Row::field(field.label, shown, edit).kind(Kind::Connection).overridden(value.overridden);
+                let row = Row::field(field.label, value.display.clone(), edit)
+                    .kind(Kind::Connection)
+                    .overridden(value.overridden);
                 rows.push(row.note_if(notes([inherited, limits(field.min, field.max, field.step), hint])));
                 if field.control == Control::Account {
                     rows.extend(self.credential_row());
@@ -605,9 +589,10 @@ impl Settings {
             for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                 rows.push(sampler_row(kind, field));
                 for related in &field.value.related {
-                    let value = json!(s.global_banned_tokens);
+                    let bans = &s.global_banned_tokens;
+                    let edit = Field::new(Target::GlobalBans, related.control, bans.value.clone());
                     rows.push(
-                        Row::field(related.label, show(&value), Field::new(Target::GlobalBans, related.control, value))
+                        Row::field(related.label, bans.display.clone(), edit)
                             .note("applied under every text-completions sampler preset"),
                     );
                 }
@@ -643,29 +628,8 @@ impl Settings {
             .map(|name| (name.to_owned(), name.to_owned()))
             .collect();
         rows.push(self.selector(Kind::ContextTemplate, templates, None));
-        if let Some(template) = (s.context_templates.iter())
-            .find(|t| t.fields.get("name").and_then(Value::as_str) == Some(&s.context_template))
-        {
-            let mut fields = template.fields.clone();
-            let config_rows: Vec<Value> = (template.rows.iter())
-                .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
-                .collect();
-            fields.insert("rows".to_owned(), Value::Array(config_rows));
-            let context_rows = (template.rows.iter())
-                .map(|row| {
-                    let state = if row.enabled { "enabled" } else { "disabled" };
-                    let locked = if row.locked { ", locked" } else { "" };
-                    format!("{}: {:?} ({state}{locked})", row.section_label, row.prefix)
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            for spec in &s.context_template_fields {
-                let mut row = template_row(Kind::ContextTemplate, &s.context_template, spec, &fields);
-                if spec.control == Control::ContextRows {
-                    row.value = Some(context_rows.clone());
-                }
-                rows.push(row);
-            }
+        for field in &s.context_template_fields {
+            rows.push(template_row(Kind::ContextTemplate, &s.context_template, field));
         }
         if s.prompt_serialized {
             rows.push(Row::heading("Instruct template"));
@@ -674,12 +638,8 @@ impl Settings {
                 .map(|name| (name.to_owned(), name.to_owned()))
                 .collect();
             rows.push(self.selector(Kind::InstructTemplate, templates, None));
-            if let Some(fields) = (s.instruct_templates.iter())
-                .find(|t| t.get("name").and_then(Value::as_str) == Some(&s.instruct_template))
-            {
-                for spec in &s.instruct_template_fields {
-                    rows.push(template_row(Kind::InstructTemplate, &s.instruct_template, spec, fields));
-                }
+            for field in &s.instruct_template_fields {
+                rows.push(template_row(Kind::InstructTemplate, &s.instruct_template, field));
             }
         }
         rows
@@ -697,16 +657,15 @@ impl Settings {
             let names = options.iter().map(|o| (o.name.clone(), o.name.clone())).collect();
             rows.push(self.selector(kind, names, None));
             let setting = &self.descriptions[index];
-            let overridden = setting.value != setting.base;
             let mut row = Row::field(
                 "Description",
-                show(&setting.value),
+                setting.display.clone(),
                 Field::new(Target::Participant(kind, "description"), Control::TextArea, setting.value.clone()),
             )
             .kind(kind)
-            .overridden(overridden);
-            if overridden {
-                row = row.note(format!("Preset: {}", truncate(&show(&setting.base))));
+            .overridden(setting.overridden);
+            if setting.overridden {
+                row = row.note(format!("Preset: {}", truncate(&setting.inherited_display)));
             }
             rows.push(row);
         }
@@ -716,36 +675,21 @@ impl Settings {
 
 fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     let value = &field.value;
-    let shown = if field.order.is_empty() {
-        show(&value.value)
-    } else {
-        (value.value.as_array().into_iter().flatten())
-            .filter_map(|index| field.order.get(index.as_u64()? as usize))
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" > ")
-    };
     let order = (!field.order.is_empty()).then(|| {
         let entries: Vec<String> =
             (field.order.iter().enumerate()).map(|(index, label)| format!("{index} {label}")).collect();
         format!("a JSON list of: {}", entries.join(", "))
     });
-    let default = value.overridden.then(|| format!("Default: {}", truncate(&show(&value.default_value))));
+    let default = value.overridden.then(|| format!("Default: {}", truncate(&value.default_display)));
     let edit = Field::new(Target::Sampler(field.key), field.control, value.value.clone())
         .integer(field.integer, field.min)
         .options(field::sampler_options(field));
-    let row = Row::field(field.label.clone(), shown, edit).kind(kind).overridden(value.overridden);
+    let row = Row::field(field.label.clone(), value.display.clone(), edit).kind(kind).overridden(value.overridden);
     row.note_if(notes([default, limits(field.min, field.max, field.step), order]))
 }
 
 /// Edited in the library.
-fn template_row(kind: Kind, name: &str, spec: &LibraryField<()>, fields: &Map<String, Value>) -> Row {
-    let value = fields.get(spec.key).cloned().unwrap_or(Value::Null);
-    let shown = spec
-        .options
-        .iter()
-        .find(|option| value.as_str() == Some(option.value))
-        .map_or_else(|| show(&value), |option| option.label.to_owned());
+fn template_row(kind: Kind, name: &str, spec: &LibraryField<ItemValue>) -> Row {
     let applies = if spec.text_only {
         Some("Text completions only".to_owned())
     } else if spec.chat_only {
@@ -754,6 +698,6 @@ fn template_row(kind: Kind, name: &str, spec: &LibraryField<()>, fields: &Map<St
         None
     };
     let target = Target::Item(kind, name.to_owned(), spec.key.to_owned());
-    let edit = Field::new(target, spec.control, value).options(field::choices(spec.options));
-    Row::field(spec.label, shown, edit).kind(kind).note_if(applies)
+    let edit = Field::new(target, spec.control, spec.value.value.clone()).options(field::choices(spec.options));
+    Row::field(spec.label, spec.value.display.clone(), edit).kind(kind).note_if(applies)
 }

@@ -173,23 +173,19 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
 
 valued! { LibraryField { key, label, control, entry_label, text_only, chat_only, options } }
 
-/// A context template's rows show as how many are enabled.
-fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
-    let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
+/// A context template's rows as the config takes them back; unloadable rows as none.
+pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
+    let mut value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     if field.control == Control::ContextRows {
         let rows: Vec<ContextRow> = load_vec(&value, "rows").unwrap_or_else(|error| {
             warn!("Showing no context rows: they do not load: {error}");
             Vec::new()
         });
-        let enabled = rows.iter().filter(|row| row.enabled).count();
-        return ItemValue {
-            display: format!("{enabled} of {} enabled", rows.len()),
-            value: (rows.iter())
-                .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
-                .collect(),
-        };
+        value = (rows.iter())
+            .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
+            .collect();
     }
-    ItemValue { display: display(&value, Some(field.control), field.options), value }
+    ItemValue { display: display(&value, field.control, field.options, &[]), value }
 }
 
 /// Also the providers and protocols to choose from, and the fields the provider takes.

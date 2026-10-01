@@ -2299,7 +2299,7 @@ fn each_control_edits_its_value_in_its_row() {
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     type_text(&mut app, "two");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(value_of(&mut app, "Banned tokens/strings", 0).0, "one\ntwo", "a list, one entry a line");
+    assert_eq!(value_of(&mut app, "Banned tokens/strings", 0).0, "one, two", "a list, one entry a line");
     set_field(&mut app, "Logit bias", 0, "{\"1\":");
     let refusal = failure(&mut app).unwrap();
     assert!(refusal.starts_with("Invalid JSON: "), "{refusal}");
@@ -2785,7 +2785,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "nameless"], "those not yet listed");
     choose(&mut app, "nameless");
-    assert_eq!(value_of(&mut app, "Model providers", 0).0, "chutes\nnameless");
+    assert_eq!(value_of(&mut app, "Model providers", 0).0, "chutes, nameless");
     assert_eq!(acts(&mut app), ["Reset", "Remove chutes", "Remove nameless"]);
     run_act(&mut app, "Remove chutes");
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "nameless");
@@ -2901,10 +2901,10 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
         ]
     );
     assert!(settings(&mut app).content.changes_in(Category::Appearance).is_none(), "no status row");
-    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "Enabled");
+    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "Yes");
     select_row(&mut app, "Show message timestamps", 0);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "Disabled", "a boolean flips on enter");
+    assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "No", "a boolean flips on enter");
     select_row(&mut app, "Reasoning display", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Always expanded", "Always collapsed", "Only last expanded"]);
@@ -3052,6 +3052,32 @@ fn a_library_row_refuses_a_value_in_the_words_the_settings_box_does() {
     assert_eq!(shown(&mut app), "Cold");
     set_field(&mut app, "Top A", 0, "5");
     assert_eq!(failure(&mut app), Some(settings), "the library row's refusal");
+}
+
+#[test]
+fn a_list_reads_the_same_in_the_settings_row_its_inherits_note_and_the_library_row() {
+    let router = json!({"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
+        "model_providers": ["cerebras", "stepfun"]});
+    let (mut app, _events) = launch_on(runtime_with("list-display", json!({"connection_presets": [router]})));
+    press(&mut app, &[KeyCode::Esc]);
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Connection);
+    pick(&mut app, "Preset", 0, "Router · OpenRouter · Chat Completions");
+    let shown = "cerebras, stepfun";
+    assert_eq!(value_of(&mut app, "Model providers", 0), (shown.to_owned(), false));
+    select_row(&mut app, "Model providers", 0);
+    run_act(&mut app, "Remove cerebras");
+    run_act(&mut app, "Remove stepfun");
+    assert_eq!(value_of(&mut app, "Model providers", 0), ("Any provider".to_owned(), true));
+    let note = with_row(&mut app, "Model providers", 0, |row| row.note.clone());
+    assert_eq!(note, Some(format!("Inherits: {shown}")), "the inherited list");
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/library");
+    assert_eq!(value_of(&mut app, "Model providers", 0).0, shown, "the library row");
+    select_row(&mut app, "Model providers", 0);
+    run_act(&mut app, "Remove cerebras");
+    run_act(&mut app, "Remove stepfun");
+    assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
 }
 
 #[test]
