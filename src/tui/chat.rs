@@ -1,5 +1,3 @@
-//! The transcript, laid out and moved through.
-
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
@@ -19,44 +17,33 @@ use super::format::{self, wrap_ranges};
 use super::markdown::{self, Flags, Rendering};
 use super::theme::{P, bold, fg};
 
-/// What an in-place edit says under its field.
 pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
-/// A ticked message's mark in the selection mode, and an unticked one's blank.
 const TICK: &str = "✔ ";
 const TICK_BLANK: &str = "  ";
 
-/// A transcript row as drawn, with the source a selection over it copies.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub line: Line<'static>,
-    /// None for a row nothing is copied from: a header, a footer, a blank between cards.
     pub source: Option<Source>,
     pub marked: bool,
 }
 
-/// The slice of a copied text a row shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
-    /// Which of the transcript's texts.
     pub text: usize,
-    /// For a rendered row, from where a selection before its text begins to where one past it ends.
     pub range: Range<usize>,
     pub indent: usize,
     pub rendered: Option<Rendered>,
 }
 
-/// Where the characters a rendered row draws were said in its text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rendered {
-    /// Each character's width and source bytes; none for one not said there as it is drawn.
     pub cells: Vec<(usize, Option<Range<usize>>)>,
-    /// The whole source lines, which a character said nowhere stands for.
     pub line: Range<usize>,
 }
 
 impl Rendered {
-    /// Source bytes at `column`: its own, or its whole lines if said nowhere; none past the end.
     pub fn at(&self, column: usize) -> Option<Range<usize>> {
         let mut x = 0;
         for (width, said) in &self.cells {
@@ -69,7 +56,6 @@ impl Rendered {
     }
 }
 
-/// The transcript as drawn, with each turn's card rows and the in-place edit cursor's row.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rows {
     pub rows: Vec<Row>,
@@ -83,7 +69,6 @@ impl Rows {
         self.rows.push(Row { line, source: None, marked: false });
     }
 
-    /// Every row copies its slice of `text`.
     fn text(&mut self, text: String, indent: usize, width: usize, style: Style) {
         let index = self.texts.len();
         for range in wrap_ranges(&text, width.saturating_sub(indent)) {
@@ -97,7 +82,6 @@ impl Rows {
         self.texts.push(text);
     }
 
-    /// Each row maps drawn characters to `text` bytes, so a selection copies what lies between.
     fn lines(&mut self, text: &str, lines: &[&markdown::Line], indent: usize, width: usize) {
         let index = self.texts.len();
         for line in lines {
@@ -116,7 +100,6 @@ impl Rows {
             let chars: Vec<(usize, char)> = said.char_indices().collect();
             let ranges = wrap_ranges(&said, columns);
             let last = ranges.len().saturating_sub(1);
-            // Rows run left to right, so each takes up where the last left off.
             let mut next = 0;
             for (row, range) in ranges.into_iter().enumerate() {
                 let from = next + chars[next..].partition_point(|&(at, _)| at < range.start);
@@ -163,7 +146,6 @@ impl Rows {
         self.texts.push(text.to_owned());
     }
 
-    /// Draws the edit field then the Enter/Esc hint; nothing in it is copied.
     fn field(&mut self, edit: &Edit, indent: usize, width: usize, cursor: bool) {
         let editor = &edit.editor;
         let columns = width.saturating_sub(indent).max(1);
@@ -181,7 +163,6 @@ impl Rows {
     }
 }
 
-/// The spans of `spans` that the bytes `range` of what they say fall in, cut to them.
 fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -196,38 +177,30 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
     out
 }
 
-/// The message id (none for the live generation) and whether it is the reasoning.
 type Which = (Option<String>, bool);
 
-/// A rendering's rows at an indent and width.
 struct Wrapped {
     indent: usize,
     width: usize,
     rows: Vec<Row>,
 }
 
-/// A failure or a notice reported while the chat was open, after the turn it followed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
-    /// How many turns the transcript held when it was reported.
     pub after: usize,
     pub report: Report,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Status {
-    /// Its persona and character, which name an unnamed chat.
     pub participants: String,
-    /// Its connection's provider and model, as `<provider>/<model>`.
     pub provider: Option<String>,
     pub model: Option<String>,
     pub usage: Option<ContextUsage>,
 }
 
-/// A message card's actions, Move up and Move down standing in for a drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageAction {
-    /// Enable or disable the turn, as it is enabled or not.
     Toggle(bool),
     Delete,
     MoveUp,
@@ -242,7 +215,6 @@ pub enum MessageAction {
 }
 
 impl MessageAction {
-    /// Its name.
     pub fn label(self) -> &'static str {
         match self {
             MessageAction::Toggle(true) => "Disable",
@@ -261,7 +233,6 @@ impl MessageAction {
     }
 }
 
-/// A message's content, or its reasoning, being edited in its card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub turn: String,
@@ -276,7 +247,6 @@ impl Edit {
     }
 }
 
-/// The messages ticked for deletion, and the one ticked last, which a range is taken from.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selecting {
     pub ticked: BTreeSet<String>,
@@ -285,22 +255,16 @@ pub struct Selecting {
 
 pub struct Chat {
     pub id: String,
-    /// The chat as read when it opened, patched since.
     pub view: ChatView,
-    /// The character a reply is stamped with.
     pub character: String,
-    /// The index of the message a jump marked; none while the mark follows the newest.
     pub mark: Option<usize>,
-    /// Whether a send, a swipe that generates, and a continue show their prompt first.
     pub inspector: bool,
-    /// Whether Ctrl-O opened or folded every reasoning block; none defers to the reasoning display.
     pub open: Option<bool>,
     pub selecting: Option<Selecting>,
     pub edit: Option<Edit>,
     pub notes: Vec<Note>,
     pub status: Status,
     pub live: Option<Live>,
-    /// The messages' contents and reasoning as last rendered, and as last wrapped.
     renders: RefCell<HashMap<Which, (Rendering, Option<Wrapped>)>>,
 }
 
@@ -308,7 +272,6 @@ fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-/// The connection's provider as its key names it, and its model, in `settings`.
 fn connection(settings: &ChatSettings) -> (Option<String>, Option<String>) {
     let provider = settings
         .connection_provider
@@ -323,7 +286,6 @@ fn connection(settings: &ChatSettings) -> (Option<String>, Option<String>) {
 }
 
 impl Chat {
-    /// The open chat with `id`: the one read of its view.
     pub fn open(runtime: &Runtime, id: String) -> runtime::Result<Chat> {
         let view = runtime.chat_view(&id)?;
         let mut chat = Chat {
@@ -344,7 +306,6 @@ impl Chat {
         Ok(chat)
     }
 
-    /// Re-reads the reply character, continuability, and status line; not the transcript.
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let settings = runtime.chat_settings(&self.id)?;
         let (provider, model) = connection(&settings);
@@ -359,12 +320,10 @@ impl Chat {
         Ok(())
     }
 
-    /// Its own name, else its persona and character.
     pub fn name(&self) -> &str {
         self.view.name.as_deref().unwrap_or(&self.status.participants)
     }
 
-    /// Read the path afresh, each report kept, at most after its last turn.
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         self.view = runtime.chat_view(&self.id)?;
         let turns = self.view.turns.len();
@@ -378,7 +337,6 @@ impl Chat {
         &self.view.turns
     }
 
-    /// Put `turn` at its index in place of the turn with its id, shifting the turns after it.
     pub fn put(&mut self, turn: TurnView) {
         let turns = &mut self.view.turns;
         if let Some(at) = turns.iter().position(|t| t.id == turn.id) {
@@ -389,14 +347,12 @@ impl Chat {
         self.reindex();
     }
 
-    /// Put `turn` in place of the turn with its id, if the transcript shows one.
     pub fn replace(&mut self, turn: TurnView) {
         if self.turns().iter().any(|t| t.id == turn.id) {
             self.put(turn);
         }
     }
 
-    /// Take the turn with `id` out of the transcript, and its edit and its tick with it.
     pub fn remove(&mut self, id: &str) {
         self.view.turns.retain(|turn| turn.id != id);
         if self.edit.as_ref().is_some_and(|edit| edit.turn == id) {
@@ -417,7 +373,6 @@ impl Chat {
         }
     }
 
-    /// The one a jump marked, else the newest; none on an empty transcript.
     pub fn marked(&self) -> Option<usize> {
         let last = self.turns().len().checked_sub(1)?;
         Some(self.mark.filter(|&mark| mark < last).unwrap_or(last))
@@ -427,7 +382,6 @@ impl Chat {
         self.turns().get(self.marked()?)
     }
 
-    /// Marking the newest follows it, so the mark stays on whatever is said last.
     pub fn set_mark(&mut self, index: usize) {
         self.mark = (index + 1 < self.turns().len()).then_some(index);
     }
@@ -436,7 +390,6 @@ impl Chat {
         (self.view.turns.iter_mut()).filter_map(|turn| turn.message.as_mut()).find(|message| message.id == id)
     }
 
-    /// Adds a continue's delta: text, reasoning, durations so far, and reply time.
     pub fn append_delta(
         &mut self,
         turn_id: &str,
@@ -460,30 +413,25 @@ impl Chat {
         }
     }
 
-    /// Flips what Ctrl-O last did, else `display`'s blocks: opened unless all expanded.
     pub fn toggle_reasoning(&mut self, display: ReasoningDisplay) {
         let open = (self.open).unwrap_or(display == ReasoningDisplay::AlwaysExpanded);
         self.open = Some(!open);
     }
 
-    /// The tail turn if its active message is the assistant's: the swipe footer's turn.
     fn swipeable(&self) -> Option<&TurnView> {
         self.turns().last().filter(|turn| turn.message.as_ref().is_some_and(|m| m.role == Role::Assistant))
     }
 
-    /// The connection continues, the tail message was generated, and it is not blank.
     fn continuable(&self, turn: &TurnView) -> bool {
         self.view.can_continue
             && self.turns().last().is_some_and(|last| last.id == turn.id)
             && turn.message.as_ref().is_some_and(|message| message.generated && !blank(&message.content))
     }
 
-    /// Generate `generate`, or inspect its prompt first with the inspector on.
     pub fn generate(&self, generate: Generate) -> Command {
         Command::Do(if self.inspector { Action::Inspect(generate) } else { Action::Generate(generate) })
     }
 
-    /// Swipe to the previous or next alternate, generating a new one past the last.
     pub fn swipe(&self, direction: Direction) -> Command {
         let Some(turn) = self.swipeable() else {
             return Command::None;
@@ -496,7 +444,6 @@ impl Chat {
         }
     }
 
-    /// The turn's actions, in order and where they apply; none while streaming or selecting.
     pub fn actions(&self, turn_id: &str) -> Vec<MessageAction> {
         let Some(turn) = self.turns().iter().find(|turn| turn.id == turn_id) else {
             return Vec::new();
@@ -533,7 +480,6 @@ impl Chat {
         actions
     }
 
-    /// A deletion asks first; an edit opens in the card; the rest ask the runtime.
     pub fn act(&mut self, turn_id: &str, action: MessageAction) -> Command {
         let Some(turn) = self.turns().iter().find(|turn| turn.id == turn_id) else {
             return Command::None;
@@ -563,7 +509,6 @@ impl Chat {
         }
     }
 
-    /// What deleting as `action` asks the runtime for: the turn, or the swipe shown.
     pub fn deletion(&self, turn_id: &str, action: MessageAction) -> Option<Action> {
         let turn = self.turns().iter().find(|turn| turn.id == turn_id)?;
         match action {
@@ -575,7 +520,6 @@ impl Chat {
         }
     }
 
-    /// Opens the field in the card, cursor at the end.
     fn start_edit(&mut self, turn_id: &str, reasoning: bool) {
         let Some(message) =
             (self.turns().iter()).find(|turn| turn.id == turn_id).and_then(|turn| turn.message.as_ref())
@@ -591,7 +535,6 @@ impl Chat {
             Some(Edit { turn: turn_id.to_owned(), message: message.id.clone(), reasoning, editor: Editor::new(text) });
     }
 
-    /// Enter saves, Esc reverts, Tab swallowed; None for bindings.
     pub fn edit_key(&mut self, key: KeyEvent) -> Option<Command> {
         let edit = self.edit.as_mut()?;
         let plain = key.modifiers.is_empty();
@@ -614,18 +557,15 @@ impl Chat {
         }
     }
 
-    /// Start selecting messages for deletion, nothing ticked, any edit put back.
     pub fn start_selecting(&mut self) {
         self.edit = None;
         self.selecting = Some(Selecting::default());
     }
 
-    /// Turns with a message.
     fn selectable(&self) -> Vec<String> {
         (self.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id.clone()).collect()
     }
 
-    /// Tick the marked message, or untick it, and make it the anchor.
     pub fn tick(&mut self) {
         let Some(id) = self.marked_turn().map(|turn| turn.id.clone()) else {
             return;
@@ -642,7 +582,6 @@ impl Chat {
         selecting.anchor = Some(id);
     }
 
-    /// Ticks anchor to marked, adding to the ticks and keeping the anchor.
     pub fn tick_range(&mut self) {
         let ids = self.selectable();
         let marked = self.marked_turn().map(|turn| turn.id.clone());
@@ -658,7 +597,6 @@ impl Chat {
         }
     }
 
-    /// Delete the ticked messages, when any is.
     pub fn delete_ticked(&self) -> Command {
         match &self.selecting {
             Some(selecting) if !selecting.ticked.is_empty() => {
@@ -672,7 +610,6 @@ impl Chat {
         }
     }
 
-    /// Enter sends (not while streaming); Left/Right on an empty composer swipe; None edits.
     pub fn composer_key(&self, key: KeyEvent, text: &str) -> Option<Command> {
         let live = self.live.is_some();
         match key.code {
@@ -687,7 +624,6 @@ impl Chat {
         }
     }
 
-    /// The ticked count and two buttons by their keys, in the composer's place while selecting.
     pub fn selection_lines(&self) -> Option<[Line<'static>; 2]> {
         let count = self.selecting.as_ref()?.ticked.len();
         Some([
@@ -696,14 +632,12 @@ impl Chat {
         ])
     }
 
-    /// Cards a blank row apart, live card last, notes after their turns; stale renderings dropped.
     pub fn rows(&self, width: usize, focused: bool, now: Instant, ui: &Ui) -> Rows {
         let live = self.live.as_ref();
         let flags = Flags::new(ui);
         let marked = self.marked();
         let swiping = |turn: &TurnView| live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
         let sending = live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
-        // The last card with reasoning: a send's new turn last.
         let last = match sending {
             Some(live) if !live.reasoning.is_empty() => Some(self.turns().len()),
             _ => (self.turns().iter()).rposition(|turn| match swiping(turn) {
@@ -785,7 +719,6 @@ impl Chat {
         rows
     }
 
-    /// Keeps the rendering, fed only what it adds while it streams, and its rows until it or their width changes.
     fn render(&self, rows: &mut Rows, said: Said, indent: usize, width: usize, flags: Flags) {
         let mut renders = self.renders.borrow_mut();
         let (rendering, wrapped) =
@@ -812,7 +745,6 @@ impl Chat {
         }
     }
 
-    /// Nothing when blank; a waiting label, not the message's, is drawn as is.
     fn body(&self, rows: &mut Rows, said: Said, width: usize, flags: Flags) {
         if blank(said.text) {
             return;
@@ -844,7 +776,6 @@ impl Chat {
                 Span::raw(TICK_BLANK)
             });
         }
-        // What the header holds before its first ` · `, which a later piece is set apart from.
         let lead = header.len();
         let apart = |header: &Vec<Span<'static>>| if header.len() > lead { " · " } else { "" };
         if ui.show_message_indices {
@@ -913,7 +844,6 @@ impl Chat {
                 rows.push(Line::styled(format!("  {line}"), fg(P.dim)));
             }
         }
-        // Where a generation streams: a swipe's preview, a send's reply, or a continued message.
         let continued = Generate::Continue(turn.id.clone());
         let streaming = match swiping {
             Some(live) => live.received,
@@ -971,7 +901,6 @@ impl Chat {
     }
 }
 
-/// `swiping` is set once its generation starts; `last` marks the last card with reasoning.
 #[derive(Clone, Copy)]
 struct Card<'a> {
     turn: &'a TurnView,
@@ -984,25 +913,21 @@ struct Card<'a> {
     last: bool,
 }
 
-/// `seconds` when they are above zero.
 fn positive(seconds: f64) -> Option<f64> {
     (seconds > 0.0).then_some(seconds)
 }
 
-/// Content and reasoning durations, each above zero, summed; none when zero.
 fn measured((content, reasoning): (f64, f64)) -> Option<f64> {
     let total = positive(content).unwrap_or(0.0) + positive(reasoning).unwrap_or(0.0);
     positive(total)
 }
 
-/// Completion plus reasoning tokens; none unless completion tokens are above zero.
 fn generation_tokens(model: Option<&ModelView>) -> Option<u64> {
     let model = model?;
     let completion = model.completion_tokens.filter(|&tokens| tokens > 0)?;
     Some(completion + model.reasoning_tokens.unwrap_or(0))
 }
 
-/// Content plus reasoning tokens, else the generation's; none unless above zero.
 fn token_count(message: &MessageView) -> Option<u64> {
     let model = message.model.as_ref();
     match message.content_tokens.filter(|&tokens| tokens > 0) {
@@ -1019,7 +944,6 @@ struct Timing {
 }
 
 impl Timing {
-    /// The timing lines; the token rate only when tokens and seconds are both above zero.
     fn lines(&self) -> Vec<String> {
         let (content, reasoning) = self.durations;
         let first_token = (self.received)
@@ -1040,7 +964,6 @@ impl Timing {
     }
 }
 
-/// A text to render; its style is the base markdown styles over.
 struct Said<'a> {
     which: Which,
     text: &'a str,
@@ -1048,7 +971,6 @@ struct Said<'a> {
     base: Style,
 }
 
-/// Its text, or while nothing has come, how long it has waited.
 fn live_text(live: &Live, now: Instant) -> String {
     if live.received {
         return live.content.clone();
@@ -1062,7 +984,6 @@ fn live_text(live: &Live, now: Instant) -> String {
     }
 }
 
-/// A failure as an `error:` row, a notice as an `ashyo` line, under a muted rule.
 fn note_rows(rows: &mut Rows, report: &Report, width: usize) {
     match report {
         Report::Failure(message) => {

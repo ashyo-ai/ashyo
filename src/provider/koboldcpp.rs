@@ -1,5 +1,3 @@
-//! A self-hosted backend that counts exact prompts.
-
 use std::collections::HashMap;
 
 use log::warn;
@@ -20,7 +18,6 @@ pub const KEY: ProviderKey = ProviderKey("koboldcpp");
 
 const MODEL_PREFIX: &str = "koboldcpp/";
 
-/// Each as its sampler key and the name koboldcpp takes it under.
 const SAMPLERS: &[(&str, &str)] = &[
     ("adaptive_decay", "adaptive_decay"),
     ("adaptive_target", "adaptive_target"),
@@ -78,18 +75,14 @@ const SAMPLERS: &[(&str, &str)] = &[
     ("xtc_threshold", "xtc_threshold"),
 ];
 
-/// Learned counts, per runtime.
 #[derive(Default)]
 struct Counts {
-    /// What koboldcpp counts for empty text, included in its text counts, by token-count URL.
     offsets: HashMap<String, i64>,
-    /// By token-count URL and content hash.
     fragments: HashMap<(String, String), i64>,
 }
 
 pub struct Koboldcpp;
 
-/// Tries `detail`'s message, then non-empty string `msg`/`message`/`error`, then string `detail`.
 fn parse_error(json: &Value) -> String {
     let detail = value(json, "detail");
     let message = detail
@@ -118,7 +111,6 @@ fn decode_count(body: &str) -> Option<i64> {
     value(&parse_answer(body), "value").and_then(Value::as_i64)
 }
 
-/// None when stripping KoboldCPP's prefix leaves nothing.
 fn decode_current_model(body: &str) -> Option<String> {
     let body = parse_answer(body);
     let model = non_empty(&body, "result").unwrap_or_default();
@@ -126,7 +118,6 @@ fn decode_current_model(body: &str) -> Option<String> {
     (!model.is_empty()).then(|| model.to_owned())
 }
 
-/// None when koboldcpp answers without a count.
 fn token_count(connection: &Connection, text: &str) -> Result<Option<i64>> {
     let Some(url) = connection.url(EndpointIntent::TokenCount)? else {
         return Ok(None);
@@ -135,7 +126,6 @@ fn token_count(connection: &Connection, text: &str) -> Result<Option<i64>> {
     Ok(decode_count(&body))
 }
 
-/// Asked once and kept.
 fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
     let runtime = connection.runtime;
     let kept = runtime.provider_state(KEY, |counts: &mut Counts| counts.offsets.get(url).copied());
@@ -149,7 +139,6 @@ fn count_offset(connection: &Connection, url: &str) -> Result<Option<i64>> {
     Ok(probe)
 }
 
-/// Kept per token-count URL and content; nothing for empty text.
 fn count_fragment_tokens(connection: &Connection, text: &str) -> Option<i64> {
     if text.is_empty() {
         return Some(0);
@@ -212,7 +201,6 @@ impl Adapter for Koboldcpp {
         parse_error(json)
     }
 
-    /// No margin for text completions, whose backend counts the exact prompt.
     fn estimator_margin(&self, protocol: Protocol) -> i64 {
         match protocol {
             Protocol::TextCompletions => 0,
@@ -220,7 +208,6 @@ impl Adapter for Koboldcpp {
         }
     }
 
-    /// The one koboldcpp reports it loaded.
     fn provider_model(&self, connection: &Connection) -> Result<Option<String>> {
         let Some(url) = connection.url(EndpointIntent::CurrentModel)? else {
             return Ok(None);
@@ -229,14 +216,12 @@ impl Adapter for Koboldcpp {
         Ok(decode_current_model(&body))
     }
 
-    /// The window koboldcpp reports.
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
         let url = connection.url(EndpointIntent::MaxContext).ok()??;
         let body = connection.http_get(&url, "Context window detection failed.");
         decode_count(&learned(body, "Fetching the context size")?)
     }
 
-    /// Koboldcpp's count less its empty-text count; none for empty text or when counting fails.
     fn count_content_tokens(&self, connection: &Connection, text: &str) -> Option<i64> {
         if text.is_empty() {
             return None;
@@ -253,7 +238,6 @@ impl Adapter for Koboldcpp {
         counted(count(), "Counting content with KoboldCPP").flatten()
     }
 
-    /// As the text-completions prompt renders the candidate, surrounding fragments included.
     fn count_item(&self, connection: &Connection, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
         let instruct = inputs.instruct.as_ref()?;
         let item = &items[index];
@@ -288,7 +272,6 @@ impl Adapter for Koboldcpp {
         }
     }
 
-    /// Koboldcpp reports no usage, so the content and reasoning are counted.
     fn finalize(
         &self,
         connection: &Connection,

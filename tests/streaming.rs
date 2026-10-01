@@ -14,20 +14,13 @@ use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
 
-#[path = "support/codex.rs"]
-mod codex_support;
-#[path = "support/http.rs"]
-mod http;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/log.rs"]
-mod logs;
-#[path = "support/scratch.rs"]
-mod scratch;
-#[path = "support/staging.rs"]
-mod staging;
-#[path = "support/transcript.rs"]
-mod transcript;
+use crate::codex_support;
+use crate::http;
+use crate::json;
+use crate::logs;
+use crate::scratch;
+use crate::staging;
+use crate::transcript;
 
 use http::{Answer, closed_port, events, serve, serve_whole};
 use json::map;
@@ -48,9 +41,6 @@ fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Itemization {
     runtime.read_message_itemization(chat_id, message_id).unwrap()
 }
 
-// A loopback backend.
-
-/// Waits for the request, which the runtime sends off the caller's thread.
 fn asked_to_abort(requests: &Receiver<(String, String)>) -> bool {
     while let Ok((path, _)) = requests.recv_timeout(std::time::Duration::from_secs(10)) {
         if path == "/api/extra/abort" {
@@ -60,7 +50,6 @@ fn asked_to_abort(requests: &Receiver<(String, String)>) -> bool {
     false
 }
 
-/// Waits for what its connection reports to be refreshed.
 fn open_refreshed(runtime: &Runtime, id: &str) {
     let events = runtime.stream_events();
     runtime.open_chat(id).unwrap();
@@ -77,7 +66,6 @@ fn koboldcpp_stream(tokens: &[&str]) -> Vec<String> {
     chunks
 }
 
-/// Serves `stub-model`, counting one token per character plus one for any text.
 fn koboldcpp(generate: impl Fn() -> Answer + Send + Sync + 'static) -> (u16, Receiver<(String, String)>) {
     serve(move |path, body| match path {
         "/api/v1/model" => Answer::Body(200, r#"{"result":"koboldcpp/stub-model"}"#.to_owned()),
@@ -96,7 +84,6 @@ fn koboldcpp_tokens(tokens: &'static [&'static str]) -> (u16, Receiver<(String, 
     koboldcpp(move || events(koboldcpp_stream(tokens)))
 }
 
-/// The usage, provider, and model are reported when given.
 fn openrouter_stream(content: &str, usage: Option<Value>, provider: Option<&str>) -> Vec<String> {
     openrouter_served(content, usage, provider, None)
 }
@@ -117,7 +104,6 @@ fn openrouter_served(content: &str, usage: Option<Value>, provider: Option<&str>
     vec![format!("data: {}\n\n", Value::Object(event)), "data: [DONE]\n\n".to_owned()]
 }
 
-/// Answers each completion with what `generate` answers for the call's number, from 1.
 fn openrouter(
     generate: impl Fn(usize) -> Answer + Send + Sync + 'static,
 ) -> (u16, Receiver<(String, String)>, Arc<AtomicUsize>) {
@@ -131,24 +117,17 @@ fn openrouter(
     (port, requests, calls)
 }
 
-// Staging.
-
-/// The system prompt "Be brief."; context size 8192, reaching its backend on the loopback `port`.
 fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
     let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
     open_chat(runtime, koboldcpp::KEY, Some("Be brief."), connection)
 }
 
-/// The system prompt "Be brief."; context size 8192; `connection` further overrides its connection. On OpenRouter's account
-/// [`STUB_ACCOUNT`], holding [`STUB_KEY`].
 fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String {
     stage_stub_account(runtime);
     let mut values = map(json!({"model": model, "account": STUB_ACCOUNT, "context_size": 8192}));
     values.extend(map(connection));
     open_chat(runtime, openrouter::KEY, Some("Be brief."), Value::Object(values))
 }
-
-// Driving generations.
 
 fn chat(runtime: &Runtime, id: &str) -> Chat {
     runtime.with_chat(id, |chat| chat.clone()).unwrap()
@@ -158,7 +137,6 @@ fn tail_turn(runtime: &Runtime, id: &str) -> Turn {
     chat(runtime, id).turns.last().unwrap().clone()
 }
 
-/// The active message of the tail turn, a model message.
 fn tail_model_message(runtime: &Runtime, id: &str) -> ModelMessage {
     match tail_turn(runtime, id).active() {
         Some(Message::Model(message)) => message.clone(),
@@ -172,14 +150,12 @@ fn run(runtime: &Runtime, generation: Generation) -> Vec<StreamEvent> {
     events.try_iter().collect()
 }
 
-/// Returns every event, the sent turn's among them.
 fn send(runtime: &Runtime, id: &str, content: &str) -> Vec<StreamEvent> {
     let events = runtime.stream_events();
     runtime.stream(runtime.prepare_chat_send(id, content).unwrap());
     events.try_iter().collect()
 }
 
-/// Sends "Hello there." reaching the backend on the loopback `port`.
 fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     let config = loopback_openrouter_config(runtime, port);
     let events = runtime.stream_events();
@@ -188,7 +164,6 @@ fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     events.try_iter().collect()
 }
 
-/// The failure must be the only terminal event.
 fn failure(events: &[StreamEvent]) -> String {
     match events {
         [.., StreamEvent::Failed { error, .. }] => error.to_string(),
@@ -206,7 +181,6 @@ fn deltas(events: &[StreamEvent]) -> Vec<(&str, &str)> {
         .collect()
 }
 
-/// A delta carries the id of its turn.
 fn sequence(events: &[StreamEvent]) -> Vec<(&'static str, &str)> {
     events
         .iter()
@@ -240,7 +214,6 @@ fn turn_ids(runtime: &Runtime, id: &str) -> Vec<String> {
     chat(runtime, id).turns.into_iter().map(|turn| turn.id).collect()
 }
 
-/// Must be the last event.
 fn outcome(events: &[StreamEvent]) -> &StreamEvent {
     let last = events.last().expect("a terminal event");
     assert!(!matches!(last, StreamEvent::Delta { .. }), "{events:?}");
@@ -252,8 +225,6 @@ fn assert_idle(runtime: &Runtime, id: &str) {
     assert!(!chat.streaming);
     assert!(chat.active_request.is_none());
 }
-
-// Sending.
 
 #[test]
 fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
@@ -494,8 +465,6 @@ fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
     );
 }
 
-// Reasoning.
-
 #[test]
 fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
     let runtime = runtime("reasoning");
@@ -550,9 +519,6 @@ fn reasoning_is_not_split_without_both_delimiters() {
     assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("<think>Plan.", ""));
 }
 
-// Logging.
-
-/// A record that cannot be written is swallowed, the reply kept, so it is logged, once.
 #[test]
 fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
     let name = "record-failure";
@@ -576,7 +542,6 @@ fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
     );
 }
 
-/// No entry shows the API key.
 #[test]
 fn a_refused_generation_is_logged_once_without_the_api_key() {
     let runtime = runtime("refusal-log");
@@ -608,8 +573,6 @@ fn a_down_endpoint_is_warned_of_once_not_once_per_count() {
     assert_eq!(warnings.len(), 1, "{warnings:#?}");
     assert!(warnings[0].starts_with(&format!("WARN ashyo::transport::endpoint {label} failed probe 1")));
 }
-
-// Swiping.
 
 #[test]
 fn a_swipe_generates_another_alternate_of_the_tail_turn() {
@@ -728,8 +691,6 @@ fn a_swipe_no_longer_of_the_tail_turn_finishes_at_once() {
     assert!(paths(&requests).is_empty());
 }
 
-// Continuing.
-
 #[test]
 fn a_continue_appends_to_the_target_message_in_place() {
     let name = "continue";
@@ -842,8 +803,6 @@ fn a_continue_refuses_chat_completions_an_older_turn_a_user_message_and_an_empty
     assert_eq!(continue_failure(&runtime, &id), "There is nothing to continue.");
 }
 
-// Stopping, and the streaming flag.
-
 fn spawn(runtime: &Arc<Runtime>, generation: Generation) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
     let events = runtime.stream_events();
     let streaming = Arc::clone(runtime);
@@ -851,7 +810,6 @@ fn spawn(runtime: &Arc<Runtime>, generation: Generation) -> (Receiver<StreamEven
     (events, worker)
 }
 
-/// Holds the stream open for five seconds after `tokens`.
 fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
     koboldcpp(move || {
         let chunks = tokens.iter().map(|token| (Duration::ZERO, format!("data: {}\n\n", json!({"token": token}))));
@@ -861,7 +819,6 @@ fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String,
 
 const WAIT: Duration = Duration::from_secs(5);
 
-/// Runs the reply off-thread, returning the events, the sent turn's among them, and the thread.
 fn spawn_send(runtime: &Arc<Runtime>, id: &str, content: &str) -> (Receiver<StreamEvent>, thread::JoinHandle<()>) {
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, content).unwrap();
@@ -870,7 +827,6 @@ fn spawn_send(runtime: &Arc<Runtime>, id: &str, content: &str) -> (Receiver<Stre
     (events, worker)
 }
 
-/// Up to and including the first delta, by which the generation is streaming.
 fn until_delta(events: &Receiver<StreamEvent>) -> Vec<StreamEvent> {
     let mut received = Vec::new();
     loop {
@@ -1029,7 +985,6 @@ fn deleting_a_streaming_chat_stops_it_first() {
     assert_quiet_stop(&events);
 }
 
-/// The generation's last event ends it without a failure, whatever deltas came before.
 fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
     let events: Vec<StreamEvent> = events.try_iter().filter(|e| !matches!(e, StreamEvent::Delta { .. })).collect();
     match &events[..] {
@@ -1055,8 +1010,6 @@ fn discarding_a_streaming_temporary_chat_stops_it_first() {
     assert!(asked_to_abort(&requests));
     assert_quiet_stop(&events);
 }
-
-// Failures.
 
 #[test]
 fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
@@ -1085,7 +1038,6 @@ fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
 
 const HTML: &str = "<html>\n<body><h1>501 Not Implemented</h1></body>\n</html>";
 
-/// Each provider fails as one line naming it and the status; the body is logged at `trace` alone.
 #[test]
 fn a_rejection_that_is_not_json_fails_as_one_line_naming_the_provider_and_status() {
     let runtime = runtime("failure-not-json");
@@ -1210,11 +1162,6 @@ fn openrouter_usage_is_stored_with_the_record() {
     assert_eq!(itemize(&runtime, &id, &message.id).prompt.unwrap().snapshot.backend_count, None);
 }
 
-// Accounts.
-
-// OpenAI Codex.
-
-/// Codex's Responses events for `content`, reasoning first, then the usage it reports.
 fn codex_stream(content: &str) -> String {
     [
         json!({"type": "response.created", "response": {}}),
@@ -1238,8 +1185,6 @@ fn codex_stream(content: &str) -> String {
     .collect()
 }
 
-/// Codex's backend on loopback, answering the `n`th generation request, counted from 1, as
-/// `generate` does; each request is handed over whole.
 fn codex_backend(generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> (u16, Receiver<http::Request>) {
     let calls = AtomicUsize::new(0);
     serve_whole(move |path, _| match path {
@@ -1248,7 +1193,6 @@ fn codex_backend(generate: impl Fn(usize) -> Answer + Send + Sync + 'static) -> 
     })
 }
 
-/// Codex's issuer on loopback, refreshing to `access-2`.
 fn codex_issuer() -> (u16, Receiver<(String, String)>) {
     serve(|path, _| match path {
         "/oauth/token" => Answer::Body(200, codex_support::issued("access-2", "refresh-2")),
@@ -1266,7 +1210,6 @@ fn codex_chat(runtime: &Runtime) -> String {
     open_chat(runtime, codex::KEY, Some("Be brief."), connection)
 }
 
-/// Sends "Hello there." to Codex on loopback.
 fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<StreamEvent> {
     let config = codex_support::loopback_codex_config(runtime, backend, issuer);
     let events = runtime.stream_events();

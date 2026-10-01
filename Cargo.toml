@@ -2,10 +2,16 @@
 name = "ashyo"
 version = "0.1.0"
 edition = "2024"
+# Every integration test file joins one binary through tests/main.rs, linked once instead of once per file.
+autotests = false
 
 [[bin]]
 name = "ashyo"
 path = "src/main.rs"
+
+[[test]]
+name = "suite"
+path = "tests/main.rs"
 
 [dependencies]
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
@@ -39,5 +45,7 @@ opt-level = "z"
 strip = true
 
 # Dependencies optimized under test: `tokenizers` parses 127 MB of shipped vocabularies, unbearable at opt-level 0.
+# Without their debug info, which made up nine tenths of every test binary; the crate's own code keeps full debug info.
 [profile.dev.package."*"]
 opt-level = 3
+debug = false

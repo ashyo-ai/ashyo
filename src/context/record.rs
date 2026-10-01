@@ -1,5 +1,3 @@
-//! Records share item log entries across overlapping prompts.
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -13,7 +11,6 @@ use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapsh
 
 const CONTEXT_RECORD_VERSION: u64 = 0;
 
-/// What a document in the store is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum RecordKind {
@@ -21,7 +18,6 @@ enum RecordKind {
     SerializationInputs,
 }
 
-/// Entries keyed by their text less the opening brace and sequence number.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ItemIndex {
     pub seqs: HashMap<String, u64>,
@@ -38,19 +34,16 @@ fn make_item_log_line(seq: u64, tuple: &str) -> String {
     format!("{{\"seq\":{seq},{}", &tuple[1..])
 }
 
-/// The digits after its first colon.
 fn item_log_line_seq(line: &str) -> Option<u64> {
     let rest = &line[line.find(':')? + 1..];
     let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
     rest[..digits].parse().ok()
 }
 
-/// Its text after its first comma.
 fn item_log_line_key(line: &str) -> &str {
     line.find(',').map_or("", |comma| &line[comma + 1..])
 }
 
-/// The next sequence number follows the greatest.
 pub fn index_context_item_log(store: &Store) -> Result<ItemIndex> {
     let mut index = ItemIndex::default();
     for line in store.read_item_log_lines()? {
@@ -62,7 +55,6 @@ pub fn index_context_item_log(store: &Store) -> Result<ItemIndex> {
     Ok(index)
 }
 
-/// `cache` is absent while the log is written, so a failed append leaves it absent.
 fn resolve_context_item_seqs(store: &Store, cache: &mut Option<ItemIndex>, tuples: &[String]) -> Result<Vec<u64>> {
     let cached = cache.take();
     let was_cached = cached.is_some();
@@ -95,7 +87,6 @@ fn resolve_context_item_seqs(store: &Store, cache: &mut Option<ItemIndex>, tuple
     Ok(seqs)
 }
 
-/// An item log entry without its sequence number; a field it lacks reads as its default.
 #[derive(Serialize, Deserialize)]
 struct ItemEntry {
     kind: CandidateKind,
@@ -160,7 +151,6 @@ struct RecordRow {
     enabled: bool,
 }
 
-/// What the prompt was rendered from but its items; a field it lacks reads as its default.
 #[derive(Serialize, Deserialize)]
 struct SerializationInputs {
     kind: RecordKind,
@@ -189,7 +179,6 @@ struct SerializationInputs {
     samplers: Map<String, Value>,
     #[serde(default)]
     routing: Map<String, Value>,
-    /// Empty without an instruct template.
     #[serde(default)]
     instruct_values: Map<String, Value>,
 }
@@ -225,7 +214,6 @@ impl SerializationInputs {
         }
     }
 
-    /// None when its instruct values do not decode.
     fn into_inputs(self) -> Option<Inputs> {
         let instruct = match self.instruct_values.is_empty() {
             true => None,
@@ -252,7 +240,6 @@ impl SerializationInputs {
     }
 }
 
-/// A message's prompt as planned; a field it lacks reads as its default, the budget absent as none.
 #[derive(Serialize, Deserialize)]
 struct ContextRecord {
     kind: RecordKind,
@@ -285,7 +272,6 @@ struct ContextRecord {
     served_provider: Option<String>,
     #[serde(default)]
     rejected: Vec<EvictionRun>,
-    /// Ranges of item log sequence numbers, in prompt order.
     #[serde(default)]
     items: Vec<(u64, u64)>,
 }
@@ -319,7 +305,6 @@ impl ContextRecord {
     }
 }
 
-/// A message in no turn of the chat is not recorded; the chat's item index is kept current.
 pub fn persist_context_record(store: &Store, chat: &mut Chat, message_id: &str, snapshot: &Snapshot) -> Result<()> {
     let Ok(turn) = chat.message_turn(message_id) else {
         return Ok(());
@@ -339,7 +324,6 @@ const DELETED_CONTENT: &str = "[content unavailable: message deleted]";
 
 const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later edit]";
 
-/// A missing blob reads as deleted if the chat lost it, superseded if edited, else unavailable.
 fn resolve_context_item_content(store: &Store, chat: &Chat, entry: &ItemEntry) -> Result<String> {
     if let Some(content) = store.read_blob(&entry.content_hash)? {
         return Ok(content);
@@ -369,7 +353,6 @@ fn decode_context_item(store: &Store, chat: &Chat, entry: ItemEntry) -> Result<C
     })
 }
 
-/// Skips sequence numbers whose entry is absent or does not decode.
 fn resolve_context_record_items(store: &Store, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
     let log: HashMap<u64, Value> =
         store.read_item_log()?.into_iter().filter_map(|entry| Some((entry.get("seq")?.as_u64()?, entry))).collect();
@@ -386,7 +369,6 @@ fn resolve_context_record_items(store: &Store, chat: &Chat, ranges: &[(u64, u64)
     Ok(items)
 }
 
-/// Every item comes back selected; none unless version 0 with inputs, identity, request, time.
 pub fn decode_context_record(store: &Store, chat: &Chat, record: &Value) -> Result<Option<Snapshot>> {
     let Ok(record) = ContextRecord::deserialize(record) else {
         return Ok(None);
@@ -430,7 +412,6 @@ mod tests {
     use crate::config::Config;
     use crate::context::{EvictionPolicy, EvictionStrategy, Method};
 
-    /// Every document the store holds reads into its type and writes back byte for byte.
     #[test]
     fn the_stores_documents_round_trip_through_their_types() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("record-round-trip");

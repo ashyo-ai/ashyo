@@ -1,5 +1,3 @@
-//! Character card import: V1, V2, or V3 JSON, bare or in a PNG text chunk.
-
 use serde_json::{Map, Value, json};
 
 use super::{Config, Error, Kind, Result};
@@ -7,10 +5,8 @@ use crate::text::trim_whitespace;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
 
-/// In order of preference.
 const PNG_CARD_KEYWORDS: [&str; 2] = ["ccv3", "chara"];
 
-/// Matched ignoring ASCII case.
 const EXAMPLE_MARKER: &str = "<START>";
 
 fn is_png(body: &[u8]) -> bool {
@@ -22,7 +18,6 @@ fn read_u32(body: &[u8], offset: usize) -> usize {
     u32::from_be_bytes(bytes) as usize
 }
 
-/// Walks the chunks from the signature until one runs past the end of `body`.
 fn find_png_card_text<'a>(body: &'a [u8], keyword: &str) -> Option<&'a [u8]> {
     let keyword = keyword.as_bytes();
     let mut offset = PNG_SIGNATURE.len();
@@ -57,7 +52,6 @@ fn base64_digit(byte: u8) -> Option<u32> {
     }
 }
 
-/// Ignores ASCII spaces anywhere; at most two `=` pad, only for missing bits; must end on a byte.
 fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(text.len() / 4 * 3);
     let mut bits = 0u32;
@@ -88,14 +82,12 @@ fn decode_base64(text: &[u8]) -> Option<Vec<u8>> {
     (count == 0).then_some(bytes)
 }
 
-/// Prefers `ccv3` to `chara`.
 fn extract_png_card(body: &[u8]) -> Result<String> {
     let text =
         PNG_CARD_KEYWORDS.iter().find_map(|keyword| find_png_card_text(body, keyword)).ok_or(Error::PngWithoutCard)?;
     decode_base64(text).and_then(|bytes| String::from_utf8(bytes).ok()).ok_or(Error::PngCardUndecodable)
 }
 
-/// A PNG's card, else `body` as UTF-8 text.
 fn resolve_payload(body: &[u8]) -> Result<String> {
     if is_png(body) { extract_png_card(body) } else { String::from_utf8(body.to_vec()).map_err(|_| Error::NotCardData) }
 }
@@ -104,7 +96,6 @@ fn normalize_text(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
-/// Line endings normalized; empty when it is not a string.
 fn field(content: &Map<String, Value>, key: &str) -> String {
     match content.get(key) {
         Some(Value::String(text)) => normalize_text(text),
@@ -118,7 +109,6 @@ fn find_example_marker(text: &str) -> Option<usize> {
         .position(|window| window.eq_ignore_ascii_case(EXAMPLE_MARKER.as_bytes()))
 }
 
-/// Trimmed, skipping empty ones.
 fn example_blocks(text: &str) -> Vec<Value> {
     let mut blocks = Vec::new();
     let mut rest = text;
@@ -135,7 +125,6 @@ fn example_blocks(text: &str) -> Vec<Value> {
     }
 }
 
-/// Keeps each that is a non-blank string, line endings normalized, and enables it.
 fn greetings(content: &Map<String, Value>) -> Vec<Value> {
     let alternates = match content.get("alternate_greetings") {
         Some(Value::Array(alternates)) => alternates.as_slice(),
@@ -154,7 +143,6 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-/// Fields sit under `data` when the card has one, else at its top level.
 fn read_card(body: &[u8]) -> Result<(String, Map<String, Value>)> {
     let text = resolve_payload(body)?;
     let card = match serde_json::from_str(&text) {
@@ -180,7 +168,6 @@ fn read_card(body: &[u8]) -> Result<(String, Map<String, Value>)> {
 }
 
 impl Config {
-    /// Named by the card's name trimmed, which must be unused.
     pub fn import_character_card(&mut self, body: &[u8]) -> Result<String> {
         let (name, values) = read_card(body)?;
         self.create_item(Kind::Character, None, &name, &values)

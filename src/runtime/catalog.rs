@@ -1,5 +1,3 @@
-//! Saving lives here, not in [`crate::chat`]: it re-catalogs, and the catalog is runtime state.
-
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -12,14 +10,11 @@ use crate::files::io_error;
 
 use super::Result;
 
-/// Read from the chat's `meta.json` alone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatalogEntry {
     pub meta: Meta,
-    /// The chat's name, or else `"{persona} / {character}"`.
     pub display_name: String,
     pub path: PathBuf,
-    /// Recursive byte total of the chat's directory.
     pub file_size: u64,
 }
 
@@ -39,7 +34,6 @@ pub(super) fn display_name(meta: &Meta) -> String {
     meta.name.clone().unwrap_or_else(|| format!("{} / {}", meta.persona, meta.character))
 }
 
-/// Keyed by the id in `meta.json`; one that fails to parse is skipped with a warning.
 pub(super) fn catalog_chat(chats_dir: &Path, catalog: &mut Catalog, id: &str) -> Result<()> {
     let dir = chats_dir.join(id);
     let meta_path = dir.join("meta.json");

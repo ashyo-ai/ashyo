@@ -1,5 +1,3 @@
-//! The settings; chat categories edit the shown chat, or the defaults with none.
-
 use ashyo::chat::Setting;
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
@@ -22,7 +20,6 @@ use super::theme::{P, fg};
 
 pub const TESTING: &str = "Testing…";
 
-/// The credential row of an account holding a login.
 pub const LOGIN: &str = "Login";
 
 pub const LOGGED_IN: &str = "Logged in";
@@ -31,34 +28,27 @@ pub const NOT_LOGGED_IN: &str = "Not logged in";
 
 pub const LOGGING_IN: &str = "Logging in…";
 
-/// The login row's states, as its field holds them for its list.
 pub const LOGIN_PENDING: &str = "pending";
 pub const LOGIN_DONE: &str = "logged_in";
 pub const LOGIN_NONE: &str = "logged_out";
-/// Logged out while another account's login is pending, so there is nothing to start.
 pub const LOGIN_BLOCKED: &str = "blocked";
 
-/// Why no other login starts while one is pending: one login at a time per box.
 pub fn login_under_way(account: &str) -> String {
     format!("A login for {account} is under way; it must finish or be cancelled first.")
 }
 
-/// The credential row of an account holding an API key.
 pub const API_KEY: &str = "API key";
 
 pub const SAVED_KEY: &str = "Saved key";
 
 pub const NO_KEY: &str = "No key";
 
-/// What the key row does with a blank key.
 pub const KEY_NOTE: &str = "Saved to the account in auth.json; a blank key removes it.";
 
-/// The credential row when there is no key to edit.
 pub const CREDENTIAL: &str = "Credential";
 
 pub const NO_ACCOUNT: &str = "No account is chosen; choose or add one to hold a credential.";
 
-/// In the order they are listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum Category {
     Appearance,
@@ -72,13 +62,11 @@ pub const CATEGORIES: [Category; 5] =
     [Category::Appearance, Category::Connection, Category::Samplers, Category::Prompt, Category::Participants];
 
 impl Category {
-    /// Its variant's name.
     pub fn name(self) -> &'static str {
         self.into()
     }
 }
 
-/// A login running on a worker, and the account it logs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingLogin {
     pub request: u64,
@@ -87,29 +75,20 @@ pub struct PendingLogin {
 }
 
 pub struct Settings {
-    /// None edits the chat defaults.
     pub chat_id: Option<String>,
     pub settings: ChatSettings,
-    /// The persona's and character's, as the chat, or the defaults, read them.
     pub descriptions: [ChatValue; 2],
     pub transport: TransportView,
     pub ui: Vec<(&'static AppearanceField, ItemValue)>,
-    /// Since the settings last changed.
     pub connected: bool,
-    /// The number of the running test, whose answer the Test row waits for.
     pub testing: Option<u64>,
-    /// The running login, whose answer its account's Login row waits for.
     pub logging_in: Option<PendingLogin>,
-    /// The running login's last notice, the Login row's note until it ends.
     pub login_note: Option<String>,
-    /// The number of the running logout, whose answer re-reads the Login row.
     pub logging_out: Option<u64>,
 }
 
-/// The settings, the persona's and character's descriptions, and the appearance preferences.
 type Read = (ChatSettings, [ChatValue; 2], Vec<(&'static AppearanceField, ItemValue)>);
 
-/// The chat defaults with no `chat_id`.
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
     let settings = match chat_id {
@@ -127,7 +106,6 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     Ok((settings, descriptions, appearance_values(&config.ui.values())))
 }
 
-/// The status row: in the warning role when any value differs from the selections.
 fn status_line(changes: usize) -> Line<'static> {
     match changes {
         0 => Line::styled("No unsaved changes.", fg(P.muted)),
@@ -137,7 +115,6 @@ fn status_line(changes: usize) -> Line<'static> {
 }
 
 impl Board<Settings> {
-    /// Opens on Appearance and its first row, the categories focused; no `chat_id` edits defaults.
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
         let (settings, descriptions, ui) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
@@ -172,7 +149,6 @@ impl Board<Settings> {
         Ok(())
     }
 
-    /// The transport status changes on its own.
     pub fn tick(&mut self, runtime: &Runtime) {
         let transport = runtime.transport_view();
         if transport != self.content.transport {
@@ -193,7 +169,6 @@ impl Content for Settings {
         CATEGORIES.iter().map(|category| category.name()).collect()
     }
 
-    /// The samplers only with a protocol.
     fn offered(&self, index: usize) -> bool {
         CATEGORIES[index] != Category::Samplers || self.settings.connection_protocol.is_some()
     }
@@ -212,7 +187,6 @@ impl Content for Settings {
         self.changes_in(CATEGORIES[index]).map(status_line)
     }
 
-    /// A selection's preset actions where they apply; an overridden field's Reset.
     fn actions(&self, row: &Row) -> Vec<Act> {
         let Some(field) = &row.field else {
             return Vec::new();
@@ -266,7 +240,6 @@ impl Content for Settings {
         })
     }
 
-    /// The question: a participant's by name with what chats switch to; else as a preset.
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)> {
         if let Some(deletion) = account_deletion(row, self.provider()) {
             return Some(deletion);
@@ -300,7 +273,6 @@ fn selecting(row: &Row) -> Option<Kind> {
 }
 
 impl Settings {
-    /// As its status row counts them; none for Appearance.
     pub fn changes_in(&self, category: Category) -> Option<usize> {
         let s = &self.settings;
         Some(match category {
@@ -322,7 +294,6 @@ impl Settings {
             .collect()
     }
 
-    /// Delete never on the default persona or character.
     fn preset_actions(&self, kind: Kind) -> Vec<Act> {
         let selected = self.selected(kind);
         let templates = matches!(kind, Kind::ContextTemplate | Kind::InstructTemplate);
@@ -353,7 +324,6 @@ impl Settings {
         acts
     }
 
-    /// Always on the connection, else with a selection to save into.
     fn savable(&self, kind: Kind) -> bool {
         kind == Kind::Connection || self.selected(kind).is_some()
     }
@@ -413,7 +383,6 @@ impl Settings {
         }
     }
 
-    /// `none` labels the choice of no item.
     fn selector(&self, kind: Kind, names: Vec<(String, String)>, none: Option<&str>) -> Row {
         let selected = self.selected(kind);
         let mut options: Vec<(Value, String)> = none.map(|none| (Value::Null, none.to_owned())).into_iter().collect();
@@ -529,7 +498,6 @@ impl Settings {
         sections
     }
 
-    /// The effective account's credential: its key edited masked, or why there is none to edit.
     fn credential_row(&self) -> Option<Row> {
         let s = &self.settings;
         let provider = s.connection_provider?;
@@ -679,7 +647,6 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     row.note_if(notes([default, limits(field.min, field.max, field.step), order]))
 }
 
-/// Edited in the library.
 fn template_row(kind: Kind, name: &str, spec: &LibraryField<ItemValue>) -> Row {
     let applies = if spec.text_only {
         Some("Text completions only".to_owned())

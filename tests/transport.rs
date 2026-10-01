@@ -11,12 +11,9 @@ use ashyo::runtime::{Gate, Runtime};
 use ashyo::transport::{Cause, ContentType, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
 use serde_json::Value;
 
-#[path = "support/http.rs"]
-mod http;
-#[path = "support/log.rs"]
-mod logs;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::http;
+use crate::logs;
+use crate::scratch;
 
 use http::{closed_port, read_request};
 
@@ -48,7 +45,6 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
     (result, start.elapsed())
 }
 
-/// Hands each request received to the test and lets `respond` answer it.
 fn serve(respond: impl Fn(&mut TcpStream) + Send + 'static) -> (u16, Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -73,7 +69,6 @@ fn reply(status: &'static str, body: &'static str) -> impl Fn(&mut TcpStream) + 
     }
 }
 
-/// Then holds the connection open for `hold`.
 fn event_stream(events: &'static str, hold: Duration) -> impl Fn(&mut TcpStream) + Send + 'static {
     move |stream| {
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
@@ -269,7 +264,6 @@ fn a_rejected_send_reads_the_providers_message() {
     assert_eq!(error.to_string(), "too long");
 }
 
-/// The body is kept on the error, never shown in its message.
 #[test]
 fn a_rejected_send_with_a_body_that_is_not_json_names_the_provider_and_status() {
     let runtime = runtime("rejected-send-text", None);
@@ -371,7 +365,6 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     assert_eq!(report.cause_message.as_deref(), Some("no data for 1 second; the request was aborted"));
 }
 
-/// A slow delta handler can hit the event wait before the read timeout; either way it stalls.
 #[test]
 fn a_stream_whose_read_times_out_first_stalls() {
     let runtime = runtime("read-timeout", None);
@@ -402,7 +395,6 @@ fn a_stall_logs_the_read_error_behind_it_once() {
     assert!(report.contains("abandoned: timeout"), "{report}");
 }
 
-/// The caller reports a rejection.
 #[test]
 fn a_rejected_request_is_not_logged_where_it_is_raised() {
     let runtime = runtime("rejected-log", None);
@@ -457,7 +449,6 @@ fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
     assert!(elapsed < Duration::from_secs(3));
 }
 
-/// Reads to EOF for at most 5 s after `ready`; `closes` gets whether it found EOF and when.
 fn silent_after(
     head: &'static str,
     ready: mpsc::Sender<()>,
@@ -473,7 +464,6 @@ fn silent_after(
     }
 }
 
-/// With a 300 s read timeout, the backend's socket must read EOF within 1 s of the cancel.
 fn assert_cancel_releases_connection(name: &str, head: &'static str) {
     let runtime = runtime(name, None);
     let (ready, readies) = mpsc::channel();
@@ -503,13 +493,11 @@ fn a_cancelled_stream_releases_its_connection_at_once() {
     assert_cancel_releases_connection("cancel-releases-stream", head);
 }
 
-/// The backend is still processing the prompt: it sent no response yet.
 #[test]
 fn a_cancelled_send_releases_its_connection_at_once() {
     assert_cancel_releases_connection("cancel-releases-send", "");
 }
 
-/// Its accept queue is full, so a connect gets no answer.
 fn unanswering_listener() -> (TcpListener, Vec<TcpStream>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let filling = fill_accept_queue(&listener);
@@ -548,14 +536,12 @@ fn stop_ends_a_waiting_gate_and_every_later_one_without_re_creating_its_endpoint
     assert!(runtime.transport_status().endpoints.is_empty());
 }
 
-/// Cancelled while the full accept queue holds the connect.
 #[test]
 fn a_request_cancelled_while_connecting_sends_nothing_once_connected() {
     let runtime = runtime("cancel-while-connecting", None);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     runtime.claim_endpoint(&url(port), Gate::Immediate).unwrap();
-    // The probe the gate ran is the first connection queued.
     let _probe = listener.accept().unwrap();
     let filling = fill_accept_queue(&listener);
     let fillers: Vec<_> = filling.iter().map(|stream| stream.local_addr().unwrap()).collect();

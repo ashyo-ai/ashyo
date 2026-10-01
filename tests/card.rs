@@ -4,8 +4,7 @@ use std::path::PathBuf;
 use ashyo::config::{Character, Config, Error, Greeting, Kind};
 use ashyo::runtime::{self};
 
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::scratch;
 
 fn fixture(name: &str) -> Vec<u8> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards").join(name);
@@ -64,7 +63,6 @@ fn png_with_text(chunks: &[(&str, &[u8])]) -> Vec<u8> {
     png
 }
 
-/// Each keyword's card JSON base64-encoded.
 fn png_card(cards: &[(&str, &[u8])]) -> Vec<u8> {
     let encoded: Vec<(&str, String)> = cards.iter().map(|(keyword, json)| (*keyword, base64(json))).collect();
     let chunks: Vec<(&str, &[u8])> = encoded.iter().map(|(keyword, text)| (*keyword, text.as_bytes())).collect();
@@ -75,7 +73,6 @@ fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| value.to_string()).collect()
 }
 
-/// As a card imports them: every one enabled.
 fn enabled(texts: &[&str]) -> Vec<Greeting> {
     texts.iter().map(|text| Greeting { text: text.to_string(), enabled: true }).collect()
 }

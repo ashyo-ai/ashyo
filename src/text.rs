@@ -1,5 +1,3 @@
-//! Whitespace is only spaces, tabs, line feeds, carriage returns, and form feeds.
-
 pub(crate) const WHITESPACE: [char; 5] = [' ', '\t', '\n', '\r', '\x0c'];
 
 pub(crate) fn trim_whitespace(text: &str) -> &str {

@@ -1,5 +1,3 @@
-//! The file form of values, and the field validators applied as fields decode.
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -9,8 +7,6 @@ use serde_json::Value;
 use super::refusal::{Number, Refusal, refuse};
 use crate::text::is_blank;
 
-/// Integral reals are written without a fractional part; the entries of a
-/// text-completions `logit_bias`, which the schema holds as plain JSON, are written as they came.
 pub(crate) fn normalize(value: Value) -> Value {
     const EXACT: f64 = 9_007_199_254_740_992.0;
     match value {
@@ -31,7 +27,6 @@ pub(crate) fn normalize(value: Value) -> Value {
     }
 }
 
-/// A value of type `T`, else none.
 pub(crate) fn decode<T: DeserializeOwned>(value: &Value) -> Option<T> {
     serde_json::from_value(value.clone()).ok()
 }
@@ -40,17 +35,14 @@ pub(crate) fn encode<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("a config value serializes")
 }
 
-/// A blank string means no value.
 pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String> {
     value.filter(|text| !is_blank(text))
 }
 
-/// The `deserialize_with` of a string field a blank string leaves unset.
 pub(crate) fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
     Option::<String>::deserialize(deserializer).map(normalize_optional_string)
 }
 
-/// The numbers a validator bounds: the value itself, or each it holds.
 trait Bounded {
     fn numbers(&self) -> Vec<f64>;
 }
@@ -79,7 +71,6 @@ impl Bounded for Option<BTreeMap<String, f64>> {
     }
 }
 
-/// Refused with the bounds it checks, inclusive.
 fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de> + Bounded>(
     deserializer: D,
     min: Option<Number>,
@@ -103,9 +94,6 @@ const fn real(value: f64) -> Option<Number> {
     Some(Number::Real(value))
 }
 
-/// Each validator is the `deserialize_with` of the fields it guards, refusing only what the consuming
-/// backend refuses or cannot mean (`dev/doc/research/2026-09-30_sampler-parameter-bounds.md`); the
-/// view specs note the same bounds, which `tests/settings.rs` holds them to.
 macro_rules! validators {
     ($($name:ident: $type:ty => $min:expr, $max:expr;)*) => {
         $(

@@ -13,12 +13,9 @@ use ashyo::view::{
 };
 use serde_json::{Value, json};
 
-#[path = "support/bundle.rs"]
-mod bundle;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::bundle;
+use crate::json;
+use crate::scratch;
 
 use bundle::{participants_state, ts, write};
 use json::map;
@@ -109,8 +106,6 @@ fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> LibraryFiel
         other => panic!("not a fields item: {other:?}"),
     }
 }
-
-// Field encoding.
 
 #[test]
 fn connection_fields_agree_between_a_chat_and_the_library() {
@@ -543,8 +538,6 @@ fn a_text_completions_chat_serializes_its_prompt_and_continues() {
     assert!(runtime.chat_view(&id).unwrap().can_continue);
 }
 
-// Chats and turns.
-
 fn human(id: &str, content: &str) -> Message {
     Message::Human(HumanMessage {
         id: id.to_owned(),
@@ -594,7 +587,6 @@ fn turn(id: &str, messages: Vec<Message>) -> Turn {
     }
 }
 
-/// Each turn hanging from the one before it, the last the leaf.
 fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
     for index in 1..turns.len() {
         turns[index].parent = Some(turns[index - 1].id.clone());
@@ -809,8 +801,6 @@ fn a_human_message_hides_its_edited_content_count() {
     assert_eq!(count(), None);
 }
 
-// The chat list.
-
 fn listed(runtime: &Runtime, query: &ChatQuery) -> Vec<String> {
     let list = runtime.list_chats(query);
     list.items.unwrap_or_default().iter().map(|entry| entry.meta.id.clone()).collect()
@@ -854,8 +844,6 @@ fn the_chat_list_filters_sorts_and_pages() {
     let list = runtime.list_chats(&past);
     assert_eq!((list.items, list.total), (None, 3));
 }
-
-// Transport.
 
 fn report(label: &str, status: Status) -> EndpointReport {
     EndpointReport {

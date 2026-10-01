@@ -11,13 +11,10 @@ use crate::files::{io_error, read_optional, write_atomic};
 use crate::text::is_blank;
 
 impl State {
-    /// Repoint dangling selections to none or the shipped default, then refresh the connection.
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
         KINDS.into_iter().fold(false, |changed, kind| self.delete_selection(kind, config) | changed)
     }
 
-    /// Resolve a selection of `kind` naming no item to the shipped default, else none, clearing
-    /// its overrides but the connection's; the connection is refreshed. Returns whether it changed.
     pub(crate) fn delete_selection(&mut self, kind: Kind, config: &Config) -> bool {
         let before = self.clone();
         if self.selection(kind).is_some_and(|name| !config.item_exists(kind, name)) {
@@ -34,7 +31,6 @@ impl State {
     }
 }
 
-/// Distinct, across every alternate, in first-appearance order.
 fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for message in turns.iter().flat_map(|turn| &turn.alternates) {
@@ -47,7 +43,6 @@ fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
 }
 
 impl Chat {
-    /// A none system prompt, context, or instruct template selection becomes the shipped default.
     pub fn from_bundle(bundle: Bundle) -> Chat {
         let Bundle { meta, mut state, turns } = bundle;
         let prompt = &mut state.prompt;
@@ -66,7 +61,6 @@ impl Chat {
         }
     }
 
-    /// The `meta.json` summary, derived from the chat.
     pub fn meta(&self) -> Meta {
         Meta {
             id: self.id.clone(),
@@ -88,7 +82,6 @@ impl Chat {
         Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.clone() }
     }
 
-    /// Rewrites `state.json` if normalizing changed it; prunes dropped messages' context records.
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
         chat.normalize_state(dir, config)?;
@@ -100,9 +93,6 @@ impl Chat {
 }
 
 impl Chat {
-    /// The API key the connection still overrides, taken out and the chat marked modified, so its
-    /// next save drops it; a blank one is dropped. None, and the key left, without a provider to
-    /// hold an account of it.
     pub(crate) fn take_held_key(&mut self, config: &Config) -> Option<HeldKey> {
         let provider = self.provider(config)?;
         let key = match self.state.connection.overrides.get(API_KEY)? {
@@ -116,7 +106,6 @@ impl Chat {
         key.map(|key| HeldKey { holder, provider, key })
     }
 
-    /// Writes `state.json` only if normalizing changed anything, creating `dir` if missing.
     pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
         let changed = self.state.normalize(config);
         if changed {
@@ -126,15 +115,12 @@ impl Chat {
     }
 }
 
-/// Writes `state` as `dir`'s `state.json`, creating `dir` if missing.
 pub(crate) fn write_state(dir: &Path, state: &State) -> Result<()> {
     fs::create_dir_all(dir).map_err(io_error(dir))?;
     write_atomic(&dir.join("state.json"), &state_to_string(state))?;
     Ok(())
 }
 
-/// Returns whether `change` changed the state, and so whether `state.json` and its `meta.json`
-/// summary were written.
 pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<bool> {
     let path = dir.join("state.json");
     let text = fs::read_to_string(&path).map_err(io_error(&path))?;
@@ -147,7 +133,6 @@ pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool)
     Ok(changed)
 }
 
-/// Rewrites `dir`'s `meta.json`, if it has one, when its persona or character is not `state`'s.
 pub(crate) fn summarize_state(dir: &Path, state: &State) -> Result<()> {
     let path = dir.join("meta.json");
     let Some(text) = read_optional(&path)? else {

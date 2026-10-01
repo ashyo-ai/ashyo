@@ -1,5 +1,3 @@
-//! On quit, even by a panic, the chat closes, the terminal restores, and the runtime stops.
-
 mod logging;
 mod tui;
 
@@ -12,11 +10,9 @@ use std::thread;
 use ashyo::report::Chain;
 use ashyo::runtime::{Paths, Runtime};
 
-/// Held by a test while it sets the process's panic hook, so no two tests set it at once.
 #[cfg(test)]
 static PANIC_HOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Print `message` for the user, and log `entry`, the message with whatever explains it.
 fn fail(message: impl Display, entry: impl Display) {
     eprintln!("ashyo: {message}");
     log::error!("{entry}");

@@ -1,5 +1,3 @@
-//! A send, swipe, or continue is built off the lock.
-
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,10 +18,8 @@ use super::generation::GenerationState;
 use super::provider::stored_count;
 use super::{Answer, Connection, Error, Result, Runtime, Shared, view_turn};
 
-/// Sent after the chat is updated under the lock, so a frontend patches its copy and never rereads.
 #[derive(Debug)]
 pub enum StreamEvent {
-    /// A sent reply's turn is not yet in the chat; a swipe's is a preview until it finishes.
     Start {
         chat_id: String,
         turn: TurnView,
@@ -32,15 +28,12 @@ pub enum StreamEvent {
         chat_id: String,
         turn: TurnView,
     },
-    /// The sent turn once counted, and each earlier turn recounted while the prompt was estimated.
     Update {
         chat_id: String,
         turn: TurnView,
     },
-    /// A sent reply or swipe joins its chat only once finished; a continue's text is in it already.
     Delta {
         chat_id: String,
-        /// A sent reply's own new turn.
         turn_id: String,
         content: String,
         reasoning: String,
@@ -52,12 +45,10 @@ pub enum StreamEvent {
         chat_id: String,
         turn: TurnView,
     },
-    /// Its finish reason is `stop`.
     Stopped {
         chat_id: String,
         turn: TurnView,
     },
-    /// No turn for a sent reply, whose turn never joined the chat.
     Discarded {
         chat_id: String,
         turn: Option<TurnView>,
@@ -77,7 +68,6 @@ pub enum StreamEvent {
     Refreshed {
         chat_id: String,
     },
-    /// What a running request, a login, asks of the user, sent before its answer.
     Notice {
         request: u64,
         text: String,
@@ -106,7 +96,6 @@ impl Shared {
         });
     }
 
-    /// All but the turn with `except`, in the path's order.
     fn publish_restamped(&mut self, chat_id: &str, except: &str, stamped: &HashSet<String>) {
         let Some(chat) = self.open_chat(chat_id) else {
             return;
@@ -154,7 +143,6 @@ pub struct Generation {
 }
 
 enum Target {
-    /// Hangs from the leaf the request was built at, which it names as its parent.
     New(Turn),
     Swipe(String),
     Continue(String),
@@ -177,14 +165,12 @@ struct Prepared<'a> {
 }
 
 impl Runtime {
-    /// Handing out another disconnects this one.
     pub fn stream_events(&self) -> Receiver<StreamEvent> {
         let (sender, receiver) = mpsc::channel();
         self.lock().stream_events = Some(sender);
         receiver
     }
 
-    /// None may be streaming into it, and its connection needs a provider.
     pub(super) fn streamable_chat<'a>(shared: &'a mut Shared, chat_id: &str) -> Result<&'a mut Chat> {
         let config = &shared.config;
         let chat = match &mut shared.temporary_chat {
@@ -196,7 +182,6 @@ impl Runtime {
         Ok(chat)
     }
 
-    /// Empty `content` after formatting registers no turn; the reply follows the transcript as is.
     pub fn prepare_chat_send(&self, chat_id: &str, content: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let config = shared.config.clone();
@@ -219,7 +204,6 @@ impl Runtime {
         Runtime::claim_generation(&mut shared, chat_id, Intent::Send { sent })
     }
 
-    /// The chat streams from here until the generation ends, so a stop reaches it while it prepares.
     fn claim_generation(shared: &mut Shared, chat_id: &str, intent: Intent) -> Result<Generation> {
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.streaming = true;
@@ -247,7 +231,6 @@ impl Runtime {
         Ok((chat, turn, message))
     }
 
-    /// Only the tail turn's active message is swiped once run; any other finishes at once.
     pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let (_, _, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
@@ -278,8 +261,6 @@ impl Runtime {
         shared.publish(StreamEvent::Failed { chat_id, error });
     }
 
-    /// The stream ends within 100 ms; the provider abort runs on a worker thread without waiting.
-    /// A generation still preparing sends nothing and asks the provider nothing.
     pub fn stop_streaming(&self, chat_id: &str) -> Result<()> {
         let requested = {
             let mut shared = self.lock();
@@ -299,7 +280,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// A continued message's text goes into its chat first.
     fn publish_delta(
         &self,
         chat_id: &str,
@@ -325,7 +305,6 @@ impl Runtime {
         });
     }
 
-    /// A failure to record is logged and fails nothing; empty `message` is discarded.
     fn keep_message(
         &self,
         shared: &mut Shared,
@@ -372,15 +351,12 @@ impl Runtime {
     }
 }
 
-/// `info` for a refusal, which the user's settings cause and the failure shows them, else `error`.
 fn log_failure(chat_id: &str, error: &Error) {
     let level = if error.is_refusal() { Level::Info } else { Level::Error };
     log!(level, "Generation in chat {chat_id} failed: {}", Chain(error));
 }
 
 impl<'a> Connection<'a> {
-    /// A refusal the adapter recovers from is retried, at most once resent and once replanned one
-    /// margin smaller, in that order, unless stopped.
     pub fn stream(&self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
         info!("Generation started in chat {chat_id} through {}: {intent:?}", self.key.label());
@@ -462,7 +438,6 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// Swipeable means it is the active message of the tail turn.
     fn swiped(&self, chat_id: &str, message_id: &str) -> Result<(String, Role, bool)> {
         self.runtime.with_chat(chat_id, |chat| {
             let tail = chat.tail_turn().map(|turn| turn.id.as_str());
@@ -501,7 +476,6 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    /// Only when the connection names model providers to route to; a failed fetch learns nothing.
     fn ensure_model_provider_names(&self) {
         let listed = self
             .chat
@@ -518,8 +492,6 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// Leaves out `source_turn` for a swipe; a connection without the credential it needs is
-    /// refused before the backend is asked anything.
     fn prepare_stream_message(
         &self,
         chat_id: &str,
@@ -673,7 +645,6 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    /// The text the reasoning split held back is sent once the stream ends.
     fn stream_phase(
         &self,
         chat_id: &str,

@@ -1,6 +1,7 @@
-# The test runner is `cargo nextest run`: one process per test, every binary in parallel, about 4 s for
-# the suite against 17 s under `cargo test`. Iterate with `cargo nextest run --test <name>` or
-# `-E 'test(<name>)'`; run the whole suite once per commit.
+# The test runner is `cargo nextest run`: one process per test, all in parallel, about 4 s for the suite
+# against 17 s under `cargo test`. Every file in tests/ is a module of the one `suite` binary, so iterate on
+# a file with `cargo nextest run -E 'test(/^runtime::/)'` or on a test with `-E 'test(<name>)'`; run the
+# whole suite once per commit.
 
 [profile.default]
 # A hung test is killed after three periods instead of stalling the run.

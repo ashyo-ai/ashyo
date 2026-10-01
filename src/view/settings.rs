@@ -1,5 +1,3 @@
-//! A chat's settings as the TUI reads them.
-
 use serde_json::{Map, Value};
 
 use super::connection::{self, ChatValue, ConnectionFields};
@@ -14,7 +12,6 @@ use crate::config::{Config, Kind, Protocol, ProviderKey};
 pub struct ParticipantOption {
     pub name: String,
     pub description: String,
-    /// Whether it is the kind's shipped default.
     pub default: bool,
 }
 
@@ -33,34 +30,25 @@ pub struct SystemPromptOption {
     pub prompt: String,
 }
 
-/// Its rows carry their sections' labels.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContextTemplateOption {
     pub fields: Map<String, Value>,
     pub rows: Vec<ContextRowView>,
 }
 
-/// What the connection's credential row shows for its effective account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CredentialRow {
-    /// The connection names no account.
     NoAccount,
-    /// The connection names an account its provider does not have.
     UnknownAccount(String),
-    /// The account holds an API key, or not.
     Key { account: String, present: bool },
-    /// The account is logged in, or not.
     Login { account: String, logged_in: bool },
 }
 
-/// Without a protocol there are no samplers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatSettings {
-    /// If it exists.
     pub connection_preset: Option<String>,
     pub connection_provider: Option<ProviderKey>,
     pub connection_protocol: Option<Protocol>,
-    /// Whether the prompt is sent as one serialized text.
     pub prompt_serialized: bool,
     pub can_continue: bool,
     pub context_template: String,
@@ -68,7 +56,6 @@ pub struct ChatSettings {
     pub system_prompt_preset: Option<String>,
     pub system_prompt_default: String,
     pub system_prompt: Option<String>,
-    /// Applied under every text-completions sampler preset.
     pub global_banned_tokens: ItemValue,
     pub persona: String,
     pub character: String,
@@ -76,17 +63,13 @@ pub struct ChatSettings {
     pub characters: Vec<ParticipantOption>,
     pub connection_presets: Vec<ConnectionPresetOption>,
     pub connection_providers: Vec<NamedOption<ProviderKey>>,
-    /// The protocols the connection's provider speaks.
     pub connection_protocols: Vec<NamedOption<Protocol>>,
     pub context_templates: Vec<ContextTemplateOption>,
-    /// The chosen context template's.
     pub context_template_fields: Vec<LibraryField<ItemValue>>,
     pub instruct_templates: Vec<Map<String, Value>>,
-    /// The chosen instruct template's.
     pub instruct_template_fields: Vec<LibraryField<ItemValue>>,
     pub system_prompts: Vec<SystemPromptOption>,
     pub connection: ConnectionFields<ChatValue>,
-    /// None without a provider; read from `auth.json` by the runtime, which builds the view.
     pub connection_credential: Option<CredentialRow>,
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
@@ -94,14 +77,12 @@ pub struct ChatSettings {
 }
 
 impl ChatSettings {
-    /// The effective account, if the connection names one.
     pub fn connection_account(&self) -> Option<&str> {
         let fields = &self.connection.connection_fields;
         let field = fields.iter().find(|field| field.key == "account")?;
         field.value.value.as_str()
     }
 
-    /// A chat's, or the chat defaults; the credential row is left to the runtime.
     pub(crate) fn new(state: &State, config: &Config) -> Result<ChatSettings> {
         let provider_key = state.provider(config);
         let provider = provider_key.map(|key| config.provider(key));
@@ -200,7 +181,6 @@ impl ChatSettings {
     }
 }
 
-/// A chat's setting of `control` as a row shows it, overridden when it is not its base.
 pub fn setting_value(setting: Setting, control: Control) -> ChatValue {
     let overridden = setting.value != setting.base;
     ChatValue {

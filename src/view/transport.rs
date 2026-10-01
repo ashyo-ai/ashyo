@@ -1,28 +1,22 @@
-//! Transport status and how an endpoint displays.
-
 use crate::transport::{EndpointReport, Status, TransportStatus};
 
-/// Whether the detail counts the seconds since its anchor or until it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Since,
     Until,
 }
 
-/// `now` is in milliseconds since the Unix epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportView {
     pub now: u64,
     pub endpoints: Vec<EndpointView>,
 }
 
-/// `{seconds}` in `detail_template` counts from `now` to `detail_anchor`; all three null if none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointView {
     pub label: String,
     pub status: Status,
     pub status_label: &'static str,
-    /// Why it is not connected.
     pub cause: Option<String>,
     pub attempt: u32,
     pub detail_template: Option<&'static str>,

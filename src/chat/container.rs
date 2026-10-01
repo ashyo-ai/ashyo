@@ -1,5 +1,3 @@
-//! Ordered alternates with an optional active index, kept on the same item where one survives.
-
 pub(super) fn insert<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize, item: T) {
     items.insert(index, item);
     if let Some(active) = active
@@ -9,7 +7,6 @@ pub(super) fn insert<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: u
     }
 }
 
-/// Deleting the active item activates the next one, or the new last; none left makes it `None`.
 pub(super) fn delete<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize) -> T {
     let last_index = items.len() - 1;
     let item = items.remove(index);
@@ -31,7 +28,6 @@ pub(super) fn append<T>(items: &mut Vec<T>, active: &mut Option<usize>, item: T)
     *active = Some(index);
 }
 
-/// The active item stays active; returns false, changing nothing, when `from` equals `to`.
 pub(super) fn relocate<T>(items: &mut [T], active: &mut Option<usize>, from: usize, to: usize) -> bool {
     if from == to {
         return false;

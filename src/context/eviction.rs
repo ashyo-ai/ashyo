@@ -26,14 +26,11 @@ pub enum EvictionPolicy {
     Budget,
 }
 
-/// Its label says why the run was evicted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum EvictionStrategy {
-    /// Lowest priority first: the example messages.
     #[strum(serialize = "Evicted by priority to fit the context budget.")]
     Priority,
-    /// Oldest first: a contiguous run of chat messages.
     #[default]
     #[strum(serialize = "Evicted oldest-first to fit the context budget.")]
     OldestFirst,
@@ -45,7 +42,6 @@ impl EvictionStrategy {
     }
 }
 
-/// A field a record lacks reads as its default.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EvictionRun {
@@ -53,7 +49,6 @@ pub struct EvictionRun {
     pub first_source_id: Option<String>,
     pub last_source_id: Option<String>,
     pub count: usize,
-    /// Their estimates' tokens summed.
     pub estimate_sum: i64,
     pub policy: EvictionPolicy,
     pub strategy: EvictionStrategy,

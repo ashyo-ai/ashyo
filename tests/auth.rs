@@ -17,12 +17,9 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ring::digest::{SHA256, digest};
 use serde_json::{Value, json};
 
-#[path = "support/codex.rs"]
-mod codex_support;
-#[path = "support/http.rs"]
-mod http;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::codex_support;
+use crate::http;
+use crate::scratch;
 
 use codex_support::{
     ACCOUNT, ACCOUNT_ID, CLIENT, fetch, issued, login_entry, loopback_provider, point_codex, query as codex_query,
@@ -30,7 +27,6 @@ use codex_support::{
 };
 use http::serve;
 
-/// SHA-256, as `ring` computes it.
 struct Sha256;
 
 impl Sha256 {
@@ -47,7 +43,6 @@ fn read(path: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
-/// The credentials file holds `value`, owner-only, before the runtime is prepared.
 fn seeded(name: &str, value: &Value) -> (Paths, Runtime) {
     let paths = scratch::paths(name);
     let file = &paths.credentials_file;
@@ -73,7 +68,6 @@ fn key(key: &str) -> Value {
 fn the_file_lives_in_the_data_directory_beside_the_chats() {
     let root = scratch::dir("path");
     let data = root.join("data");
-    // SAFETY: the only test of this binary reading or writing the environment.
     unsafe {
         std::env::set_var("XDG_DATA_HOME", &data);
         std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
@@ -260,7 +254,6 @@ fn accounts_are_added_renamed_and_removed_under_the_preset_name_rules() {
     );
 }
 
-/// Every file under `dir`, recursively.
 fn files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).unwrap() {
@@ -293,20 +286,14 @@ fn no_source_file_but_the_path_log_and_clipboard_readers_reads_the_environment()
     assert_eq!(reading, allowed);
 }
 
-// OAuth logins, against a loopback issuer.
-
-/// Codex's login of [`ACCOUNT`] on the runtime, its issuer on the loopback `issuer`, by the test
-/// client.
 fn login<'a>(runtime: &'a Runtime, provider: &Provider) -> Oauth<'a> {
     Oauth { client: &CLIENT, ..codex::oauth(runtime, provider, ACCOUNT) }
 }
 
-/// Each request's path and body, as they have arrived.
 fn arrived(requests: &Receiver<(String, String)>) -> Vec<(String, String)> {
     requests.try_iter().collect()
 }
 
-/// The form `body` as its pairs, decoded.
 fn form(body: &str) -> Vec<(String, String)> {
     (body.split('&'))
         .map(|pair| {
@@ -321,7 +308,6 @@ fn pairs(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
     (pairs.iter()).map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect()
 }
 
-/// A token endpoint issuing `access-2` and `refresh-2`; 404 elsewhere.
 fn token_issuer() -> (u16, Receiver<(String, String)>) {
     serve(|path, _| match path {
         "/oauth/token" => (200, issued("access-2", "refresh-2")),
@@ -330,8 +316,6 @@ fn token_issuer() -> (u16, Receiver<(String, String)>) {
     })
 }
 
-/// The browser login of `runtime` running on its own thread through `run`, handed the URL the
-/// browser was sent to.
 fn browser_login(
     runtime: &Runtime,
     provider: &Provider,
@@ -353,7 +337,6 @@ fn browser_login(
     })
 }
 
-/// Where the authorize URL `url` sends the browser back, with `query` after it.
 fn callback(url: &str, query: &str) -> String {
     format!("{}?{query}", codex_query(url, "redirect_uri").unwrap())
 }

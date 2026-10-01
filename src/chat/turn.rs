@@ -1,5 +1,3 @@
-//! On its own a turn or message marks only itself; [`Chat`] methods also mark the chat.
-
 use uuid::Uuid;
 
 use super::container;
@@ -18,7 +16,6 @@ impl HumanMessage {
         HumanMessage::with_participant(Role::User, participant(chat, Role::User), content)
     }
 
-    /// A character's greeting speaks as the character.
     pub fn with_participant(role: Role, participant: String, content: String) -> HumanMessage {
         HumanMessage {
             id: Uuid::new_v4().to_string(),
@@ -42,7 +39,6 @@ impl ModelMessage {
         ModelMessage::with_role(chat, Role::Assistant)
     }
 
-    /// A swipe generates its alternate with the role of the message it replaces.
     pub fn with_role(chat: &Chat, role: Role) -> ModelMessage {
         ModelMessage {
             id: Uuid::new_v4().to_string(),
@@ -101,7 +97,6 @@ impl Message {
         authored!(self, message => (message.content_tokens, message.content_hash.as_deref()))
     }
 
-    /// Does not mark the message modified.
     pub fn stamp_content_tokens(&mut self, tokens: u64, hash: String) {
         authored!(self, message => {
             message.content_tokens = Some(tokens);
@@ -125,7 +120,6 @@ impl Message {
 }
 
 impl Turn {
-    /// Hangs from nothing until its chat registers it.
     pub fn new(message: Message) -> Turn {
         let mut turn = Turn {
             id: Uuid::new_v4().to_string(),
@@ -141,7 +135,6 @@ impl Turn {
         turn
     }
 
-    /// Copies each message with a fresh uuid; label, parent, and all else stay as they are.
     pub(super) fn copied(&self) -> Turn {
         let mut turn = self.clone();
         turn.id = Uuid::new_v4().to_string();
@@ -171,13 +164,11 @@ impl Turn {
         self.time_modified = Some(Timestamp::now());
     }
 
-    /// Keeps the active alternate active; panics if `index` exceeds the alternate count.
     pub fn insert_item(&mut self, index: usize, message: Message) {
         container::insert(&mut self.alternates, &mut self.active_message, index, message);
         self.mark_modified();
     }
 
-    /// Deleting the active alternate activates the next, or the new last; panics if out of range.
     pub fn delete_item(&mut self, index: usize) -> Message {
         let message = container::delete(&mut self.alternates, &mut self.active_message, index);
         self.mark_modified();
@@ -189,7 +180,6 @@ impl Turn {
         self.mark_modified();
     }
 
-    /// Keeps the active alternate active; panics if either index is out of range.
     pub fn move_item(&mut self, from: usize, to: usize) {
         if container::relocate(&mut self.alternates, &mut self.active_message, from, to) {
             self.mark_modified();
@@ -214,13 +204,11 @@ impl Turn {
         }
     }
 
-    /// False, changing nothing, when the turn has no alternates.
     pub fn cycle_left(&mut self) -> bool {
         let count = self.item_count();
         self.cycle(|active| (active + count - 1) % count)
     }
 
-    /// False, changing nothing, when the turn has no alternates.
     pub fn cycle_right(&mut self) -> bool {
         let count = self.item_count();
         self.cycle(|active| (active + 1) % count)

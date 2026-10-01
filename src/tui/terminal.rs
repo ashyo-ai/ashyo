@@ -1,5 +1,3 @@
-//! Terminal setup, released on the way out whether the interface quits or panics.
-
 use std::io::{self, Stdout, Write};
 use std::panic::{self, PanicHookInfo};
 
@@ -15,7 +13,6 @@ use crossterm::{cursor, execute};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-/// Cell-motion mode (drags report their button, bare motion does not), SGR encoding.
 pub const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 
@@ -39,7 +36,6 @@ pub fn leave(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     execute!(out, DisableBracketedPaste, LeaveAlternateScreen, cursor::Show)
 }
 
-/// Gives the terminal back before the panic is reported, so the report is readable.
 pub fn release_on_panic(
     release: impl Fn() + Send + Sync + 'static,
     previous: Box<dyn Fn(&PanicHookInfo) + Send + Sync>,
@@ -65,7 +61,6 @@ pub fn init() -> io::Result<(Screen, bool)> {
     Ok((screen?, enhanced))
 }
 
-/// A failure here is past mending, so it is ignored.
 pub fn restore(enhanced: bool) {
     let _ = leave(&mut io::stdout(), enhanced);
     let _ = disable_raw_mode();

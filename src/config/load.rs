@@ -36,7 +36,6 @@ fn singleton<T: Node>(root: &Map<String, Value>, key: &str) -> Result<T> {
     }
 }
 
-/// Each element loads against the built-in sharing its name; missing built-ins are seeded.
 fn items<T: Item>(
     value: Option<&Value>,
     path: &str,
@@ -72,8 +71,6 @@ fn no_check(_: &Map<String, Value>, _: &str) -> Result<()> {
     Ok(())
 }
 
-/// An API key a preset or chat held before keys moved to accounts: the name of its holder, the
-/// provider it authenticated with, and the key, which the runtime turns into an account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HeldKey {
     pub(crate) holder: String,
@@ -81,17 +78,14 @@ pub(crate) struct HeldKey {
     pub(crate) key: String,
 }
 
-/// The API keys a config still holds: its presets', then its defaults'.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct HeldKeys {
     pub(crate) presets: Vec<HeldKey>,
     pub(crate) defaults: Option<HeldKey>,
 }
 
-/// The field a preset or chat held its API key in before keys moved to accounts.
 pub(crate) const API_KEY: &str = "api_key";
 
-/// Checks a connection preset; `api_key` is still read, for the migration to accounts.
 fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
     for key in ["name", "provider", "protocol"] {
         if !object.contains_key(key) {
@@ -103,7 +97,6 @@ fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()
     check_keys(object, path, |key| key == API_KEY || ConnectionPreset::persists(key, &provider))
 }
 
-/// The presets, each `api_key` taken out of them as a held key; a blank one is dropped.
 fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset>, Vec<HeldKey>)> {
     const PATH: &str = "config.connection_presets";
     let mut value = root.get("connection_presets").cloned();
@@ -130,7 +123,6 @@ fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset
     Ok((presets, held))
 }
 
-/// Seeds the shipped items `root` lacks.
 fn shipped<T: Shipped>(root: &Map<String, Value>) -> Result<Vec<T>> {
     let path = field_path("config", T::KEY);
     items(root.get(T::KEY), &path, T::builtins(), no_check)
@@ -152,16 +144,10 @@ fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
 }
 
 impl Config {
-    /// A missing file yields the defaults and writes nothing; the file is never rewritten. An API
-    /// key a preset or the defaults still hold is dropped: [`Runtime::prepare`] moves it to an
-    /// account.
-    ///
-    /// [`Runtime::prepare`]: crate::runtime::Runtime::prepare
     pub fn load(path: &Path) -> Result<Config> {
         Ok(Config::load_holding_keys(path)?.0)
     }
 
-    /// As [`Config::load`], with the API keys the presets, then the defaults, still hold.
     pub(crate) fn load_holding_keys(path: &Path) -> Result<(Config, HeldKeys)> {
         match read_optional(path)? {
             Some(text) => {

@@ -17,14 +17,10 @@ use ashyo::settings_patch;
 use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
 
-#[path = "support/bundle.rs"]
-mod bundle;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/log.rs"]
-mod logs;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::bundle;
+use crate::json;
+use crate::logs;
+use crate::scratch;
 
 use bundle::{participant, participants_state, ts, user_turn, write};
 use json::map;
@@ -57,7 +53,6 @@ fn bundle_with_times(id: &str, time_modified: Option<&str>, time_saved: Option<&
     bundle
 }
 
-/// Selects the shipped persona and character, so opening it changes nothing.
 fn openable(mut bundle: Bundle) -> Bundle {
     bundle.state.participants = Participants { persona: participant("User"), character: participant("Assistant") };
     bundle.meta.persona = "User".to_owned();
@@ -74,7 +69,6 @@ fn run_loop(runtime: &Arc<Runtime>) -> thread::JoinHandle<()> {
     thread::spawn(move || runtime.run())
 }
 
-/// Polls every 10 ms, failing with `failure` after 5 s.
 fn wait_until(failure: &str, done: impl Fn() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !done() {
@@ -338,7 +332,6 @@ fn operations_that_save_write_the_chat() {
     assert_eq!(error.to_string(), "Chat not loaded.");
 }
 
-/// Turns a → b → c, the leaf c, each turn one message `<id>1`.
 fn chat_of_three(runtime: &Runtime) -> String {
     let id = runtime.create_chat(None);
     runtime
@@ -549,14 +542,10 @@ fn a_settings_patch_returns_the_greetings_turn_it_seeded_and_took_out() {
     assert!(runtime.open_chat(&id).unwrap().turns.is_empty());
 }
 
-// The context store and the temporary chat.
-
-/// A record a crash left for a message no chat holds.
 const STALE_RECORD_ID: &str = "00000000-0000-4000-8000-0000000000cc";
 
 const STALE_RECORD: &str = r#"{"kind":"context_record","version":0,"items":[]}"#;
 
-/// So a generation can freeze its inputs.
 fn connect(runtime: &Runtime, id: &str) {
     let patch = settings_patch!(connection_provider: Some(Some(koboldcpp::KEY)));
     runtime.update_chat_settings(id, &patch).unwrap();
@@ -649,7 +638,6 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     assert_eq!(record_ids(&store), [reply]);
 }
 
-/// The loop swallows a task's failure; context-gc fails here as the records dir is a file.
 #[test]
 fn a_failed_task_is_logged_once() {
     let paths = scratch::paths("task-failure");
@@ -750,9 +738,6 @@ fn a_ui_update_is_saved_and_kept_but_a_refused_or_unsaved_one_keeps_nothing() {
     assert_eq!(saved, json!({"version": 0, "ui": {"show_message_indices": false}}));
 }
 
-// Provider requests off the caller's thread.
-
-/// Holds each context-window request until released; endpoint probes, which send nothing, pass.
 struct HeldBackend {
     port: u16,
     arrivals: mpsc::Receiver<()>,
@@ -920,14 +905,11 @@ fn a_panicking_worker_is_logged_and_the_runtime_goes_on() {
     assert!(runtime.with_chat(&id, |_| ()).is_ok(), "the runtime's lock is taken still");
 }
 
-// The input history.
-
 fn history(name: &str) -> (PathBuf, History) {
     let path = scratch::dir(name).join("history.jsonl");
     (path.clone(), History::new(path))
 }
 
-/// `n` seconds into an hour.
 fn at(n: usize) -> jiff::Timestamp {
     format!("2026-08-02T10:00:{n:02}Z").parse().unwrap()
 }
@@ -936,7 +918,6 @@ fn texts(entries: &[HistoryEntry]) -> Vec<&str> {
     entries.iter().map(|entry| entry.text.as_str()).collect()
 }
 
-/// The texts of the file's lines in its order.
 fn lines(path: &Path) -> Vec<String> {
     (fs::read_to_string(path).unwrap().lines())
         .map(|line| serde_json::from_str::<Value>(line).unwrap()["text"].as_str().unwrap().to_owned())
@@ -987,7 +968,6 @@ fn a_torn_last_line_is_skipped_and_the_next_send_starts_its_own_line() {
 
 #[test]
 fn past_its_limit_the_history_is_rewritten_oldest_first_keeping_the_newest_entries() {
-    // Sends, the limit, the entries newest first, the file's lines oldest first.
     type Case<'a> = (&'a [&'a str], usize, &'a [&'a str], &'a [&'a str]);
     let cases: &[Case] = &[
         (&["one", "two", "three", "one"], 4, &["one", "three", "two"], &["one", "two", "three", "one"]),

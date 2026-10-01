@@ -1,6 +1,3 @@
-//! A subscription that
-//! routes among model providers and counts with a vocabulary and its reported usage.
-
 mod models;
 
 use std::collections::HashMap;
@@ -22,17 +19,13 @@ pub use models::{ModelSlugs, canonicalize_model_name};
 
 pub const KEY: ProviderKey = ProviderKey("openrouter");
 
-/// The models that route a request to another model rather than serving it.
 const PSEUDO_MODELS: &[&str] = &["openrouter/auto", "openrouter/free"];
 
-/// The quantizations OpenRouter routes by, the options of a connection's model quantizations.
 pub const MODEL_QUANTIZATIONS: &[&str] =
     &["int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"];
 
-/// The connection-preset fields routing takes.
 const FIELDS: &[&str] = &["model_providers", "model_quantizations", "allow_fallback_providers"];
 
-/// The chat-completions samplers OpenRouter takes, each under its own sampler key.
 const SAMPLERS: &[(&str, &str)] = &[
     ("frequency_penalty", "frequency_penalty"),
     ("logit_bias", "logit_bias"),
@@ -49,7 +42,6 @@ const SAMPLERS: &[(&str, &str)] = &[
     ("verbosity", "verbosity"),
 ];
 
-/// What the listings teach, kept for the session.
 #[derive(Default)]
 struct Learned {
     slugs: ModelSlugs,
@@ -57,7 +49,6 @@ struct Learned {
 
 pub struct Openrouter;
 
-/// A string `error`; else `message` plus the `raw` metadata's error or body; else `message`.
 fn parse_error(json: &Value) -> String {
     let error = value(json, "error");
     if let Some(Value::String(error)) = error {
@@ -83,7 +74,6 @@ fn parse_error(json: &Value) -> String {
     }
 }
 
-/// Streamed; routing only when there is any; context compression turned off.
 fn encode_chat_request(snapshot: &Snapshot) -> String {
     let inputs = &snapshot.inputs;
     let mut body = Map::new();
@@ -104,7 +94,6 @@ fn encode_chat_request(snapshot: &Snapshot) -> String {
     Value::Object(body).to_string()
 }
 
-/// Only its model providers if named, no fallbacks unless allowed, its quantizations if named.
 fn assemble_routing(chat: &Chat, config: &Config) -> Result<Vec<(String, Value)>> {
     let setting = |key| -> Result<Value> { Ok(chat.setting(config, Kind::Connection, key)?.value) };
     let listed = |value: &Value| value.as_array().is_some_and(|items| !items.is_empty());
@@ -123,12 +112,10 @@ fn assemble_routing(chat: &Chat, config: &Config) -> Result<Vec<(String, Value)>
     Ok(routing)
 }
 
-/// A `~`-prefixed alias whose canonical `slug` names no other model cannot be resolved.
 fn unresolvable_alias(id: &str, slug: Option<&str>) -> bool {
     id.starts_with('~') && slug.is_none_or(|slug| slug.is_empty() || slug == id)
 }
 
-/// Drops models without an id and unresolvable aliases, recording canonical slugs in `slugs`.
 pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
     let body = parse_answer(body);
     let mut models = Vec::new();
@@ -156,7 +143,6 @@ pub fn decode_model_list(body: &str, slugs: &mut ModelSlugs) -> Vec<Model> {
     models
 }
 
-/// The providers a provider-list answer holds, those without a slug left out.
 pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
     let body = parse_answer(body);
     value(&body, "data")
@@ -170,8 +156,6 @@ pub fn decode_model_provider_list(body: &str) -> Vec<ModelProvider> {
         .collect()
 }
 
-/// The names of the providers the routing is restricted to, by `names` learned from the provider
-/// listing; none when it is not.
 fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>) -> Vec<String> {
     let only = inputs.routing.iter().find(|(key, _)| key == "only").and_then(|(_, slugs)| slugs.as_array());
     only.into_iter()
@@ -181,12 +165,10 @@ fn envelope_candidate_providers(inputs: &Inputs, names: &HashMap<String, String>
         .collect()
 }
 
-/// The served providers the snapshot's routing lets answer.
 fn served_providers(runtime: &Runtime, snapshot: &Snapshot) -> Vec<String> {
     runtime.providers(|state| envelope_candidate_providers(&snapshot.inputs, &state.model_provider_names))
 }
 
-/// A 400 overflow for a model other than a pseudo model.
 fn recoverable_overflow(error: &Error, snapshot: &Snapshot) -> bool {
     let refused = matches!(error, Error::RequestFailed { status: 400, .. });
     refused && snapshot.inputs.model.as_deref().is_some_and(|model| !PSEUDO_MODELS.contains(&model))
@@ -225,7 +207,6 @@ impl Adapter for Openrouter {
         FIELDS
     }
 
-    /// The `model_quantizations` option vocabulary.
     fn field_options(&self, field: &str) -> Option<&'static [&'static str]> {
         (field == "model_quantizations").then_some(MODEL_QUANTIZATIONS)
     }
@@ -249,7 +230,6 @@ impl Adapter for Openrouter {
         assemble_routing(chat, config)
     }
 
-    /// Plans again smaller after a recoverable overflow.
     fn recover(&self, _connection: &Connection, error: &Error, snapshot: &Snapshot) -> Recovery {
         match recoverable_overflow(error, snapshot) {
             true => Recovery::Replan,
@@ -257,7 +237,6 @@ impl Adapter for Openrouter {
         }
     }
 
-    /// Resolves an alias through the slugs the listings recorded.
     fn canonicalize_model_name(&self, runtime: &Runtime, model: &str) -> Option<&'static str> {
         runtime.provider_state(KEY, |learned: &mut Learned| canonicalize_model_name(model, &learned.slugs))
     }
@@ -266,7 +245,6 @@ impl Adapter for Openrouter {
         calibrated_overhead(runtime, snapshot, &served_providers(runtime, snapshot))
     }
 
-    /// Records their canonical slugs.
     fn decode_model_list(&self, runtime: &Runtime, body: &str) -> Vec<Model> {
         runtime.provider_state(KEY, |learned: &mut Learned| decode_model_list(body, &mut learned.slugs))
     }
@@ -275,7 +253,6 @@ impl Adapter for Openrouter {
         decode_model_provider_list(body)
     }
 
-    /// The listed size of the connection's model.
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
         let model = connection.model()?;
         let url = connection.url(EndpointIntent::ModelList).ok()??;

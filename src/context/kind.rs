@@ -3,7 +3,6 @@ use strum::{EnumProperty, IntoStaticStr};
 use crate::chat::Chat;
 use crate::prompt::{Candidate, CandidateKind};
 
-/// The group of items an overview totals together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Category {
     #[strum(serialize = "System prompt")]
@@ -33,7 +32,6 @@ impl Origin {
     }
 }
 
-/// When the planner may evict an item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
 pub enum Eviction {
     #[strum(serialize = "Eviction: Never")]
@@ -48,11 +46,9 @@ impl Eviction {
     }
 }
 
-/// A fact an item's header shows, after its separator when the item has it.
 #[derive(Clone, Copy)]
 enum Fact {
     Label,
-    /// The one-based position of the item's turn on its branch.
     Ordinal,
     Participant,
 }
@@ -88,23 +84,18 @@ struct KindEntry {
 struct CategoryEntry {
     category: Category,
     origin: Origin,
-    /// Whether an overview counts its items.
     count: bool,
-    /// Whether an overview breaks it down by kind.
     children: bool,
-    /// Whether an undeclared kind belongs to it.
     fallback: bool,
     kinds: &'static [KindEntry],
 }
 
-/// The header of a kind declaring none: its label.
 const LABEL_HEADER: &[Fact] = &[Fact::Label];
 
 const fn kind(kind: CandidateKind) -> KindEntry {
     KindEntry { kind, evictable: false, header: LABEL_HEADER }
 }
 
-/// The categories, in overview order.
 const CATEGORIES: &[CategoryEntry] = &[
     CategoryEntry {
         category: Category::SystemPrompt,
@@ -146,7 +137,6 @@ const CATEGORIES: &[CategoryEntry] = &[
     },
 ];
 
-/// The declaration holds exactly one fallback category and declares each kind once.
 const _: () = {
     let mut fallbacks = 0;
     let mut i = 0;
@@ -180,7 +170,6 @@ fn find_kind(kind: CandidateKind) -> Option<(&'static CategoryEntry, &'static Ki
         .find_map(|category| category.kinds.iter().find(|entry| entry.kind == kind).map(|entry| (category, entry)))
 }
 
-/// The category of `kind`: its declared one, else the fallback.
 fn category_entry(kind: CandidateKind) -> &'static CategoryEntry {
     find_kind(kind).map_or_else(
         || CATEGORIES.iter().find(|category| category.fallback).expect("the declaration holds a fallback category"),
@@ -193,17 +182,14 @@ impl CandidateKind {
         self.into()
     }
 
-    /// Under the overview's injections category.
     pub fn overview_label(self) -> &'static str {
         self.get_str("overview").expect("every kind carries an overview label")
     }
 
-    /// The kind's category: its declared one, else the fallback.
     pub fn category(self) -> Category {
         category_entry(self).category
     }
 
-    /// Whether the planner may evict an item of the kind; an undeclared kind never.
     pub fn is_evictable(self) -> bool {
         find_kind(self).is_some_and(|(_, entry)| entry.evictable)
     }
@@ -218,7 +204,6 @@ pub struct Presentation {
 }
 
 impl Candidate {
-    /// The kind's facts, or its label; the turn ordinal is read from `chat`, left out without one.
     pub fn header(&self, chat: Option<&Chat>) -> String {
         let header = find_kind(self.kind).map_or(LABEL_HEADER, |(_, entry)| entry.header);
         let mut out = String::new();
@@ -245,11 +230,8 @@ impl Candidate {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group<'a> {
     pub category: Category,
-    /// In item order.
     pub items: Vec<&'a Candidate>,
-    /// How many items there are, for a category that counts them.
     pub count: Option<usize>,
-    /// For a category broken down by kind: declared kinds in order, then undeclared in item order.
     pub children: Vec<GroupChild<'a>>,
 }
 
@@ -278,7 +260,6 @@ fn collect_group_children<'a>(category: &CategoryEntry, items: &[&'a Candidate])
         .collect()
 }
 
-/// One group per category in declaration order, empty ones included.
 pub fn collect_context_item_groups<'a>(items: impl IntoIterator<Item = &'a Candidate>) -> Vec<Group<'a>> {
     let items: Vec<&Candidate> = items.into_iter().collect();
     CATEGORIES

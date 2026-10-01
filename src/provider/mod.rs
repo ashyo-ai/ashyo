@@ -1,5 +1,3 @@
-//! The provider methods and the adapters specializing them: one [`Adapter`] per provider, in [`ADAPTERS`].
-
 pub mod codex;
 mod fragments;
 pub mod koboldcpp;
@@ -24,20 +22,16 @@ use crate::runtime::{self, Connection, Notify, Runtime, counted, learned};
 use crate::tokenizer::find_canonical_vocabulary;
 use crate::transport::{self, Event};
 
-/// Every provider, in the order a picker offers them; the only list of providers there is.
 pub static ADAPTERS: &[&dyn Adapter] = &[&koboldcpp::Koboldcpp, &codex::Codex, &openrouter::Openrouter];
 
-/// A registered provider's name, as the config and the chat bundles write it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ProviderKey(&'static str);
 
 impl ProviderKey {
-    /// The registered provider named `name`.
     pub fn parse(name: &str) -> Option<ProviderKey> {
         ProviderKey::all().find(|key| key.0 == name)
     }
 
-    /// In registry order.
     pub fn all() -> impl Iterator<Item = ProviderKey> {
         ADAPTERS.iter().map(|adapter| adapter.key())
     }
@@ -49,12 +43,10 @@ impl ProviderKey {
             .expect("a provider key is only made for a registered adapter")
     }
 
-    /// The provider's name as its errors and the messages it generates show it.
     pub fn label(self) -> &'static str {
         self.adapter().label()
     }
 
-    /// As the config writes it.
     pub fn name(self) -> &'static str {
         self.0
     }
@@ -73,105 +65,75 @@ impl Serialize for ProviderKey {
 }
 
 impl<'de> Deserialize<'de> for ProviderKey {
-    /// An unregistered name is refused.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
         ProviderKey::parse(&name).ok_or_else(|| serde::de::Error::custom(format!("unknown provider {name:?}")))
     }
 }
 
-/// The provider methods; a method a provider lacks answers with its default.
-///
-/// A method reaching the backend takes the [`Connection`], one reading only what was learned takes
-/// the [`Runtime`], and a pure one takes neither.
 pub trait Adapter: Sync {
     fn key(&self) -> ProviderKey;
 
-    /// The provider's name as its errors and the messages it generates show it.
     fn label(&self) -> &'static str;
 
-    /// The provider's descriptor as shipped: its category, address, and endpoints.
     fn shipped(&self) -> Provider;
 
-    /// The connection-preset fields this provider adds beyond its category's.
     fn connection_fields(&self) -> &'static [&'static str] {
         &[]
     }
 
-    /// Whether `account`, one of this provider's, holds what a request needs; a store that cannot
-    /// be read counts as holding nothing.
     fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState;
 
-    /// The values a connection field of this provider takes, when it takes a closed set.
     fn field_options(&self, _field: &str) -> Option<&'static [&'static str]> {
         None
     }
 
-    /// Each as its sampler key and the name the provider takes it under; none for a protocol it
-    /// does not speak.
     fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)];
 
     fn encode_request(&self, snapshot: &Snapshot) -> String;
 
-    /// The provider's message in a JSON error body.
     fn parse_error(&self, json: &Value) -> String;
 
-    /// Each entry as the request sends it.
     fn assemble_routing(&self, _chat: &Chat, _config: &Config) -> chat::Result<Vec<(String, Value)>> {
         Ok(Vec::new())
     }
 
-    /// The headers every call to the backend sends, the credential among them; the account's
-    /// API key as a bearer by default, none when it is blank.
     fn headers(&self, connection: &Connection) -> runtime::Result<Vec<(String, String)>> {
         Ok(bearer(&connection.api_key()?))
     }
 
-    /// One streamed event's data, none once the stream ended; the transport's chat- and
-    /// text-completions reading by default.
     fn decode_event(&self, event: Option<&str>) -> transport::Result<Event> {
         transport::decode(event)
     }
 
-    /// What to do about the refusal `error` of the request `snapshot` planned: send it again,
-    /// plan it again smaller, or fail.
     fn recover(&self, _connection: &Connection, _error: &transport::Error, _snapshot: &Snapshot) -> Recovery {
         Recovery::No
     }
 
-    /// Logs `account` in by `method`, telling the user what to do through `notify`, whose stop
-    /// flag cancels it; a provider without a login refuses.
     fn login(&self, _runtime: &Runtime, _account: &str, _method: LoginMethod, _notify: &Notify) -> runtime::Result<()> {
         Err(runtime::Error::NoLogin(self.key()))
     }
 
-    /// Logs `account` out, leaving it holding nothing; a provider without a login refuses.
     fn logout(&self, _runtime: &Runtime, _account: &str) -> runtime::Result<()> {
         Err(runtime::Error::NoLogin(self.key()))
     }
 
-    /// Revokes what the account's `entry`, read before it goes, grants at the provider; nothing by
-    /// default.
     fn revoke(&self, _runtime: &Runtime, _entry: &Value) -> runtime::Result<()> {
         Ok(())
     }
 
-    /// How far a prompt's estimate may fall short of the backend's count before any is learned.
     fn estimator_margin(&self, _protocol: Protocol) -> i64 {
         COLD_START_ESTIMATOR_MARGIN
     }
 
-    /// The canonical name of the generation `model` belongs to, which selects a vocabulary.
     fn canonicalize_model_name(&self, _runtime: &Runtime, _model: &str) -> Option<&'static str> {
         None
     }
 
-    /// The prompt's overhead as the provider prices it.
     fn estimate_overhead(&self, _runtime: &Runtime, _snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
         None
     }
 
-    /// Records what the listing teaches.
     fn decode_model_list(&self, _runtime: &Runtime, _body: &str) -> Vec<Model> {
         Vec::new()
     }
@@ -180,7 +142,6 @@ pub trait Adapter: Sync {
         Vec::new()
     }
 
-    /// The model the backend serves the connection with.
     fn provider_model(&self, connection: &Connection) -> runtime::Result<Option<String>> {
         Ok(connection.model())
     }
@@ -189,12 +150,10 @@ pub trait Adapter: Sync {
         None
     }
 
-    /// The backend's count of `text` alone; none for empty text or when it cannot count.
     fn count_content_tokens(&self, _connection: &Connection, _text: &str) -> Option<i64> {
         None
     }
 
-    /// The backend's count of the candidate at `index` in `items` as the prompt renders it.
     fn count_item(
         &self,
         _connection: &Connection,
@@ -205,15 +164,12 @@ pub trait Adapter: Sync {
         None
     }
 
-    /// The whole prompt's count, and the method that counted it.
     fn count_prompt(&self, _connection: &Connection, _snapshot: &Snapshot) -> Option<(i64, Method)> {
         None
     }
 
-    /// Asks the backend to stop generating; a failure is ignored.
     fn abort_generation(&self, _connection: &Connection) {}
 
-    /// Settles the finished message's counts, learning what the reply taught.
     fn finalize(
         &self,
         _connection: &Connection,
@@ -225,18 +181,13 @@ pub trait Adapter: Sync {
     }
 }
 
-/// What a refused request does next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Recovery {
-    /// Fail with the refusal.
     No,
-    /// Plan the prompt again within one margin less and send that.
     Replan,
-    /// Send the same body again with fresh headers.
     Resend,
 }
 
-/// A bearer authorization of `key`; none when it is blank.
 pub fn bearer(key: &str) -> Vec<(String, String)> {
     if key.trim().is_empty() {
         return Vec::new();
@@ -244,16 +195,12 @@ pub fn bearer(key: &str) -> Vec<(String, String)> {
     vec![("Authorization".to_owned(), format!("Bearer {key}"))]
 }
 
-/// What an account of a provider holds, in the provider's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialState {
-    /// A provider authenticating with an API key, and whether the account holds one.
     Key { present: bool },
-    /// A provider authenticating with a login, and whether the account is logged in.
     Login { logged_in: bool },
 }
 
-/// The state of an account holding an API key, as every key provider reads it.
 fn key_credential_state(key: ProviderKey, runtime: &Runtime, account: &str) -> CredentialState {
     let api_key = learned(runtime.api_key(key, account), "Reading the account's API key");
     CredentialState::Key { present: api_key.flatten().is_some() }
@@ -262,17 +209,13 @@ fn key_credential_state(key: ProviderKey, runtime: &Runtime, account: &str) -> C
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Model {
     pub id: String,
-    /// Its name, else its id.
     pub name: String,
     pub context_length: Option<i64>,
 }
 
-/// A provider a provider routes to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModelProvider {
-    /// Its slug.
     pub id: String,
-    /// Its name, else its slug.
     pub name: String,
 }
 
@@ -284,7 +227,6 @@ fn maybe_parse(body: &str) -> Value {
     serde_json::from_str(body).unwrap_or(Value::Null)
 }
 
-/// An endpoint's answer `body` parsed as JSON, or null, logged at `warn`, when it is not JSON.
 fn parse_answer(body: &str) -> Value {
     serde_json::from_str(body).unwrap_or_else(|error| {
         warn!("A backend answer is not JSON, so it taught nothing: {error}");
@@ -292,7 +234,6 @@ fn parse_answer(body: &str) -> Value {
     })
 }
 
-/// Each sampler under the provider's name for it; a real keeps its fractional part.
 fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
     let supported = inputs.provider.adapter().supported_samplers(inputs.protocol);
     inputs
@@ -308,13 +249,11 @@ fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
         .collect()
 }
 
-/// The last message is left open when continuing.
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
     let continuing = snapshot.request_type == RequestType::CompletionContinue;
     snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), continuing).unwrap_or_default()
 }
 
-/// The vocabulary `adapter` selects for the inputs' model, by its canonical name.
 pub(crate) fn select_tokenizer_vocabulary(
     adapter: &dyn Adapter,
     runtime: &Runtime,
@@ -324,10 +263,6 @@ pub(crate) fn select_tokenizer_vocabulary(
     adapter.canonicalize_model_name(runtime, model).and_then(find_canonical_vocabulary)
 }
 
-// The chat-completions counting a provider without a count endpoint opts into: the vocabulary
-// count, the envelopes calibrated from reported usage, and the finalize from that usage.
-
-/// The ChatML proxy template a vocabulary counts it in, ending with an open assistant turn.
 pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
     let messages = snapshot.inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
     let mut prompt = String::new();
@@ -344,13 +279,10 @@ pub fn render_proxy_prompt(snapshot: &Snapshot) -> String {
     prompt
 }
 
-/// Among the fits of the served providers named `providers`, or of any when it is empty.
 fn envelope_fit(runtime: &Runtime, snapshot: &Snapshot, providers: &[String]) -> Option<Fit> {
     runtime.providers(|state| (state.calibration).select_prompt_envelope_fit(snapshot, providers).copied())
 }
 
-/// An envelope per selected item plus the fixed overhead, when a fit of `providers`, the served
-/// providers that may answer, or of any when it is empty, prices it.
 pub(crate) fn calibrated_overhead(
     runtime: &Runtime,
     snapshot: &Snapshot,
@@ -364,7 +296,6 @@ pub(crate) fn calibrated_overhead(
     ])
 }
 
-/// Tokenized items plus the fit's overhead, else the proxy prompt's count by the vocabulary.
 pub(crate) fn count_chat_prompt(
     connection: &Connection,
     snapshot: &Snapshot,
@@ -388,8 +319,6 @@ pub(crate) fn count_chat_prompt(
     Some((count, Method::Tokenizer))
 }
 
-/// The reported completion count drops reasoning past `reasoning_tokens_base`; the reported
-/// prompt count teaches the envelope calibration and the parity.
 pub(crate) fn finalize_from_usage(
     runtime: &Runtime,
     message: &mut ModelMessage,

@@ -1,5 +1,3 @@
-//! Serialization inputs and instruct rendering.
-
 mod format;
 mod inputs;
 mod messages;
@@ -33,7 +31,6 @@ impl From<chat::Role> for Role {
     }
 }
 
-/// Labeled as the itemization's breakdown names it; `overview` is its name under the overview's injections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, EnumProperty)]
 #[serde(rename_all = "snake_case")]
 pub enum CandidateKind {
@@ -51,7 +48,6 @@ pub enum CandidateKind {
     CharacterExampleMessages,
     #[strum(serialize = "Turn", props(overview = "Chat Message"))]
     ChatMessage,
-    /// Rendering adds it itself.
     #[strum(serialize = "User Filler Message", props(overview = "User Filler Message"))]
     UserFillerMessage,
 }
@@ -72,17 +68,12 @@ impl CandidateKind {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
     pub kind: CandidateKind,
-    /// The chat, persona or character name, or message; an eviction run names first and last.
     pub source_id: Option<String>,
     pub role: Role,
-    /// Shown by a speaker prefix; a past participant differs from the selected one by it.
     pub participant: Option<String>,
-    /// An example message's example block, a chat message's turn.
     pub parent_id: Option<String>,
     pub content: String,
-    /// The planner drops droppable candidates lowest first.
     pub priority: i32,
-    /// A backend counting the prompt's items reuses its cached token count.
     pub source_message: Option<chat::Message>,
     pub estimate: Estimate,
     pub provenance: Provenance,

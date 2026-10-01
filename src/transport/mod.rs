@@ -1,5 +1,3 @@
-//! Endpoints are refused until a connect is observed; no call holds the runtime lock across I/O.
-
 mod endpoint;
 mod error;
 mod http;

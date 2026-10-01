@@ -1,7 +1,6 @@
 use std::error::Error;
 use std::fmt;
 
-/// A source reading the same as the error before it (a pass-through wrapper) is written once.
 pub struct Chain<'a>(pub &'a (dyn Error + 'static));
 
 impl fmt::Display for Chain<'_> {

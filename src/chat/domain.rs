@@ -1,5 +1,3 @@
-//! Turns form a tree; the path from the root to the leaf is the transcript. Mutations never save.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,16 +22,11 @@ pub struct Chat {
     pub time_saved: Option<Timestamp>,
     pub state: State,
     pub turns: Vec<Turn>,
-    /// Cached while the chat is open; absent until cached and after a sweep compacts the log.
     pub context_item_index: Option<ItemIndex>,
-    /// From a generation's preparation until it ends.
     pub streaming: bool,
     pub active_request: Option<Arc<Request>>,
-    /// Held in memory only until the message leaves the chat; never saved.
     pub prompt_snapshots: HashMap<String, Snapshot>,
-    /// Totals of the last kept message's prompt, or the newest context record on load; never saved.
     pub prompt_total: Option<i64>,
-    /// Distinct per registration within the process; zero until registered, and never saved.
     pub opening: u64,
 }
 
@@ -57,7 +50,6 @@ pub(super) fn valid_label(label: &str) -> bool {
     label.trim() == label && check_label(label).is_ok()
 }
 
-/// Collapses spaces, tabs, line feeds, carriage returns, and form feeds; trims both ends.
 pub(crate) fn collapse_extra_whitespace(text: &str) -> String {
     text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
@@ -79,7 +71,6 @@ fn participant_selection(name: &str) -> ParticipantSelection {
 }
 
 impl Default for State {
-    /// No connection or sampler preset, the shipped default of every other kind, and no leaf.
     fn default() -> State {
         State {
             connection: selection(),
@@ -124,7 +115,6 @@ impl Chat {
         Ok(())
     }
 
-    /// Only text completions continues, and only the tail turn's non-blank model message.
     pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
         if !self.protocol(config).is_some_and(Protocol::continues_message) {
             return Err(Error::ContinueNeedsTextCompletions);
@@ -174,7 +164,6 @@ impl Chat {
         Ok(&self.turns[self.turn_index(id)?])
     }
 
-    /// Zero for a turn hanging from the chat; on the path it is the turn's index there.
     pub fn index_under(&self, parent: Option<&str>) -> usize {
         let mut index = 0;
         let mut step = parent;
@@ -205,13 +194,11 @@ impl Chat {
         Ok(&self.turns[turn].alternates[message])
     }
 
-    /// Marks nothing modified.
     pub fn find_message_mut(&mut self, id: &str) -> Result<&mut Message> {
         let (turn, message) = self.message_position(id)?;
         Ok(&mut self.turns[turn].alternates[message])
     }
 
-    /// Searches every branch, not only the path.
     pub fn message_turn(&self, id: &str) -> Result<&Turn> {
         let (turn, _) = self.message_position(id)?;
         Ok(&self.turns[turn])
@@ -225,7 +212,6 @@ impl Chat {
         self.time_modified = Some(Timestamp::now());
     }
 
-    /// Panics if `index` exceeds the path's length.
     pub fn insert_item(&mut self, index: usize, mut turn: Turn) {
         let path = self.path_indices();
         assert!(index <= path.len(), "insertion index out of range");
@@ -243,7 +229,6 @@ impl Chat {
         self.mark_modified();
     }
 
-    /// The turn stays in the chat, unchanged, while another branch still hangs from it.
     fn take_out_of_path(&mut self, id: &str) -> Result<Turn> {
         let path = self.path_indices();
         let position = (path.iter()).position(|&index| self.turns[index].id == id).ok_or(Error::TurnNotFound)?;
@@ -270,7 +255,6 @@ impl Chat {
         turn
     }
 
-    /// Panics if `index` is out of range.
     pub fn delete_item(&mut self, index: usize) -> Turn {
         let id = self.turns[self.path_indices()[index]].id.clone();
         self.take_out_of_path(&id).expect("the turn is on the path")
@@ -282,7 +266,6 @@ impl Chat {
         self.mark_modified();
     }
 
-    /// A never-branched chat's file keeps path order; shared turns are copied for the path instead.
     fn swap_down(&mut self, index: usize) {
         let path = self.path_indices();
         let (upper, lower) = (path[index], path[index + 1]);
@@ -322,7 +305,6 @@ impl Chat {
         }
     }
 
-    /// Swaps past each neighbor so the path reads as the list would; panics if out of range.
     pub fn move_item(&mut self, from: usize, to: usize) {
         let length = self.item_count();
         assert!(from < length && to < length, "move index out of range");
@@ -345,7 +327,6 @@ impl Chat {
         self.append_item(turn);
     }
 
-    /// Becomes the leaf only if its parent still is; an orphaned reply hangs from the leaf instead.
     pub fn register_reply(&mut self, turn: Turn) {
         let parent = turn.parent.as_deref();
         if parent == self.leaf() || parent.is_some_and(|id| self.find_turn(id).is_err()) {
@@ -356,12 +337,10 @@ impl Chat {
         }
     }
 
-    /// An off-path turn is not found; the turn stays while another branch hangs from it.
     pub fn unregister_turn(&mut self, id: &str) -> Result<Turn> {
         self.take_out_of_path(id)
     }
 
-    /// Skips ids of no turn on the path.
     pub fn unregister_turns(&mut self, ids: &[&str]) -> Vec<String> {
         let mut deleted = Vec::new();
         for &id in ids {
@@ -372,7 +351,6 @@ impl Chat {
         deleted
     }
 
-    /// Returns the moved turn's id, a copy's when it swapped past a turn shared with another branch.
     pub fn move_turn(&mut self, id: &str, index: usize) -> Result<String> {
         let from = (self.path().iter()).position(|turn| turn.id == id).ok_or(Error::TurnNotFound)?;
         if index >= self.item_count() {
@@ -382,7 +360,6 @@ impl Chat {
         Ok(self.path()[index].id.clone())
     }
 
-    /// With `None` the conversation sits on the chat itself, emptying the path.
     pub fn switch_leaf(&mut self, id: Option<&str>) -> Result<()> {
         if let Some(id) = id {
             self.find_turn(id)?;
@@ -401,7 +378,6 @@ impl Chat {
         })
     }
 
-    /// Refused while a generation streams into this chat.
     pub fn fork(&self, turn_id: &str) -> Result<Chat> {
         self.check_streamable()?;
         let mut turns = Vec::new();
@@ -457,7 +433,6 @@ impl Chat {
         self.change_turn(turn_id, |turn| turn.append_item(message))
     }
 
-    /// A replacement message takes the original's prompt snapshot with it.
     pub fn change_message<R>(&mut self, id: &str, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
         let (turn, message) = self.message_position(id)?;
         let turn = &mut self.turns[turn];
@@ -476,7 +451,6 @@ impl Chat {
         self.change_message(id, |message| message.edit(content))
     }
 
-    /// A human message has no reasoning: it refuses, changing nothing.
     pub fn edit_reasoning(&mut self, id: &str, reasoning: String) -> Result<()> {
         if !matches!(self.find_message(id)?, Message::Model(_)) {
             return Err(Error::ReasoningNotModel);
@@ -488,7 +462,6 @@ impl Chat {
         })
     }
 
-    /// Deleting a turn's only alternate unregisters the turn, which a turn off the path refuses.
     pub fn delete_message(&mut self, id: &str) -> Result<bool> {
         let (turn, message) = self.message_position(id)?;
         if self.turns[turn].item_count() == 1 {
@@ -503,7 +476,6 @@ impl Chat {
         }
     }
 
-    /// `None` when the turn is not the tail turn.
     fn swipe_message(&mut self, id: &str, cycle: fn(&mut Turn) -> bool) -> Result<Option<&Message>> {
         let (turn, _) = self.message_position(id)?;
         if self.leaf() != Some(self.turns[turn].id.as_str()) {
@@ -540,7 +512,6 @@ impl Chat {
             .unwrap_or_default()
     }
 
-    /// Rounded half to even.
     pub fn duration(&self) -> u64 {
         let seconds: f64 = self.turns.iter().filter_map(Turn::active).map(Message::duration).sum();
         seconds.round_ties_even() as u64

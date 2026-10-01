@@ -1,5 +1,3 @@
-//! Shipped built-in instances.
-
 use super::ProviderKey;
 use super::schema::*;
 
@@ -15,7 +13,6 @@ fn s(text: &str) -> String {
     text.to_owned()
 }
 
-/// Each registered provider's shipped descriptor, in registry order.
 pub fn providers() -> Vec<Provider> {
     ProviderKey::all().map(|key| key.adapter().shipped()).collect()
 }
@@ -28,7 +25,6 @@ fn row(section: ContextSection) -> ContextRow {
     ContextRow { section, prefix: String::new(), enabled: true }
 }
 
-/// In schema order.
 pub fn context_templates() -> Vec<ContextTemplate> {
     use ContextSection::*;
     vec![ContextTemplate {
@@ -75,7 +71,6 @@ fn stop(text: &str) -> Option<StopSequence> {
     Some(StopSequence::Text(s(text)))
 }
 
-/// In schema order.
 pub fn instruct_templates() -> Vec<InstructTemplate> {
     vec![
         InstructTemplate {
@@ -254,17 +249,14 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
     ]
 }
 
-/// In schema order.
 pub fn system_prompts() -> Vec<SystemPrompt> {
     vec![SystemPrompt { name: s(DEFAULT_SYSTEM_PROMPT), content: String::new() }]
 }
 
-/// In schema order.
 pub fn personas() -> Vec<Persona> {
     vec![Persona { name: s(DEFAULT_PERSONA), description: s("A curious human.") }]
 }
 
-/// In schema order.
 pub fn characters() -> Vec<Character> {
     vec![Character {
         name: s(DEFAULT_CHARACTER),

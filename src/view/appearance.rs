@@ -1,5 +1,3 @@
-//! The appearance settings.
-
 use serde_json::{Map, Value};
 
 use super::field::{Control, LabeledOption, display};
@@ -80,7 +78,6 @@ pub fn appearance_fields() -> &'static [AppearanceField] {
     APPEARANCE_FIELDS
 }
 
-/// Each field with its value in `ui`, the appearance preferences' values.
 pub fn appearance_values(ui: &Map<String, Value>) -> Vec<(&'static AppearanceField, ItemValue)> {
     (APPEARANCE_FIELDS.iter())
         .map(|field| {

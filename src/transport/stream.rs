@@ -5,14 +5,11 @@ use serde_json::Value;
 use super::{Error, Result};
 use crate::json::{non_empty, plain, value};
 
-/// One streamed event as the runtime applies it: a delta, then done or failed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     Done,
-    /// The provider's message.
     Failed(String),
     Delta(Delta),
-    /// The last delta, which ends the stream as [`Event::Done`] does once it is applied.
     Last(Delta),
 }
 
@@ -28,7 +25,6 @@ pub struct Delta {
     pub provider: Option<String>,
 }
 
-/// `data:` lines to a blank line, prefix and leading spaces stripped, joined by newlines.
 pub(crate) fn read_event(reader: &mut impl BufRead) -> io::Result<Option<String>> {
     let mut data: Vec<String> = Vec::new();
     let mut line = String::new();
@@ -58,7 +54,6 @@ fn count(data: &Value, key: &str) -> u64 {
     value(data, key).and_then(Value::as_u64).unwrap_or(0)
 }
 
-/// Its message and code, either alone, or a generic message; a string error is its own message.
 fn error_message(error: &Value) -> String {
     match error {
         Value::Object(_) => {
@@ -76,7 +71,6 @@ fn error_message(error: &Value) -> String {
     }
 }
 
-/// No event, `[DONE]`, or one with neither token nor choice ends it; `token` is text completions.
 pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
     let Some(event) = event.filter(|event| *event != "[DONE]") else {
         return Ok(Event::Done);

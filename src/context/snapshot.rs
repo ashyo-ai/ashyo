@@ -1,5 +1,3 @@
-//! A prompt's snapshot and context plan, read instead of live state.
-
 use serde::{Deserialize, Serialize};
 use strum::IntoStaticStr;
 use uuid::Uuid;
@@ -15,10 +13,8 @@ use super::{Budget, Estimate, EvictionRun, collect_context_candidates};
 pub enum RequestType {
     #[strum(serialize = "Send")]
     Completion,
-    /// Another alternate of the last turn, generated without it.
     #[strum(serialize = "Swipe")]
     CompletionSwipe,
-    /// The last message continued, left open.
     #[strum(serialize = "Completion Continue")]
     CompletionContinue,
 }
@@ -31,16 +27,12 @@ impl RequestType {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
-    /// Every candidate, in prompt order.
     pub candidates: Vec<Candidate>,
-    /// The indices into `candidates` of those the prompt holds, in prompt order.
     pub selected: Vec<usize>,
-    /// The runs of candidates the planner evicted, each recorded once.
     pub rejected: Vec<EvictionRun>,
 }
 
 impl Plan {
-    /// A plan selecting every one of `candidates`, rejecting none.
     pub fn new(candidates: Vec<Candidate>) -> Plan {
         let selected = (0..candidates.len()).collect();
         Plan { candidates, selected, rejected: Vec::new() }
@@ -53,31 +45,23 @@ impl Plan {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
-    /// A fresh random (version 4) uuid.
     pub id: String,
     pub plan: Plan,
     pub inputs: Inputs,
-    /// The budget the plan keeps the prompt within, when the connection has a context size.
     pub budget: Option<Budget>,
-    /// The whole prompt's count, when a provider or a vocabulary could count it.
     pub measured_count: Option<Estimate>,
     pub backend_count: Option<i64>,
     pub served_model: Option<String>,
     pub served_provider: Option<String>,
-    /// How many times the planner counted the prompt.
     pub preflight_passes: usize,
-    /// Why the backend refused the prompt as too long, when replanned after that refusal.
     pub overflow_retry: Option<String>,
-    /// Whether the request was sent again, fresh headers on the same body, after a refusal.
     pub resent: bool,
     pub request_type: RequestType,
-    /// The turn a swipe leaves out of the prompt.
     pub skipped_turn_id: Option<String>,
     pub time_created: Timestamp,
 }
 
 impl Snapshot {
-    /// Candidates are collected leaving out `skipped_turn`, all of them selected.
     pub fn new(
         chat: &Chat,
         config: &Config,

@@ -1,10 +1,7 @@
-//! Canonicalization: model ids to generations.
-
 use std::collections::HashMap;
 
 use crate::provider::fragments::canonical_fragment;
 
-/// OpenRouter ids naming no generation, mapped to the model each was inspected to be.
 const MODEL_EXCEPTIONS: &[(&str, &str)] = &[
     ("anthracite-org/magnum-v4-72b", "qwen-2.5"),
     ("cognitivecomputations/dolphin-mistral-24b-venice-edition", "mistral-small-3"),
@@ -28,7 +25,6 @@ const MODEL_EXCEPTIONS: &[(&str, &str)] = &[
     ("undi95/remm-slerp-l2-13b", "llama-2"),
 ];
 
-/// Recorded from OpenRouter's model list as it is fetched, so an alias resolves to its model.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelSlugs {
     slugs: HashMap<String, String>,
@@ -52,7 +48,6 @@ fn strip_model_variant(model: &str) -> &str {
     model.split(':').next().unwrap_or_default()
 }
 
-/// Exceptions win, else the shared fragment matcher's.
 pub fn canonicalize_model_name(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
     let model = model.to_lowercase();
     let model = strip_model_variant(&model);

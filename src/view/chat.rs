@@ -1,5 +1,3 @@
-//! Chats and turns as the TUI reads them.
-
 use crate::chat::{Chat, Message, Role, Timestamp, Turn, authored, collapse_extra_whitespace};
 use crate::config::Config;
 use crate::context::hash_context_content;
@@ -11,46 +9,35 @@ pub struct ChatView {
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub temporary: bool,
-    /// Whether its connection's protocol continues a message.
     pub can_continue: bool,
-    /// The turns of its path, root first: the transcript.
     pub turns: Vec<TurnView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeView {
-    /// Every turn, in the chat's file order.
     pub turns: Vec<TreeTurnView>,
-    /// The id of the turn the conversation is on; none while the path is empty.
     pub leaf: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeTurnView {
     pub id: String,
-    /// The id of the turn it hangs from; none for a turn hanging from the chat.
     pub parent: Option<String>,
-    /// The active message's role; none for a turn without messages.
     pub role: Option<Role>,
-    /// The active message's participant; none for a turn without messages.
     pub participant: Option<String>,
-    /// The active message's content with every run of whitespace collapsed to one space.
     pub content: String,
     pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ContextUsage {
-    /// As the last prompt's itemization totals them; none before one this session.
     pub used: Option<i64>,
-    /// The connection's context size, through the chat's overrides; none when it has none.
     pub size: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnView {
     pub id: String,
-    /// Its position on its branch, from 0: on the path, its index in the transcript.
     pub index: usize,
     pub enabled: bool,
     pub active_message: Option<usize>,
@@ -61,26 +48,20 @@ pub struct TurnView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageDeletion {
     pub id: String,
-    /// Whether the turn was unregistered, the message having been its only alternate.
     pub deleted: bool,
-    /// The turn without the message, unless it was unregistered.
     pub turn: Option<TurnView>,
 }
 
-/// Another character removes a lone greetings turn and seeds an empty chat with its greetings.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GreetingChange {
     pub removed: Option<String>,
-    /// The greetings turn seeded, the chat's first.
     pub seeded: Option<TurnView>,
 }
 
-/// A count is null once the text it counted was edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageView {
     pub id: String,
     pub role: Role,
-    /// The persona or character name the message was stamped with.
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
@@ -99,15 +80,12 @@ pub struct ModelView {
     pub completion_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
     pub reasoning_hash: Option<String>,
-    /// Seconds.
     pub content_duration: f64,
-    /// Seconds.
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,
     pub finish_reason: Option<String>,
 }
 
-/// A count with no hash is taken as current.
 fn count_current(hash: Option<&str>, text: &str) -> bool {
     hash.is_none_or(|hash| hash == hash_context_content(text))
 }
@@ -117,7 +95,6 @@ fn current(count: Option<u64>, current: bool) -> Option<u64> {
 }
 
 impl MessageView {
-    /// The reasoning count goes null on a reasoning edit, the others on a content edit.
     pub(crate) fn new(message: &Message) -> MessageView {
         let (content_tokens, content_hash) = message.content_tokens();
         let content_current = count_current(content_hash, message.content());

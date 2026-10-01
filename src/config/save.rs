@@ -1,5 +1,3 @@
-//! Saving: the sparse form, written atomically, and logged at `info` once written.
-
 use std::fs;
 use std::path::Path;
 
@@ -11,7 +9,6 @@ use super::schema::*;
 use super::{Config, Result, builtin, defaults};
 use crate::files::{io_error, write_atomic};
 
-/// Diffed against the same-named built-in, else schema defaults; a name-only built-in is omitted.
 fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
     items
         .iter()
@@ -45,13 +42,11 @@ fn insert_array(out: &mut Map<String, Value>, key: &str, array: Vec<Value>) {
     }
 }
 
-/// Only the items that differ from the shipped ones.
 fn insert_shipped<T: Shipped>(out: &mut Map<String, Value>, shipped: &[T]) {
     insert_array(out, T::KEY, items(shipped, &T::builtins()));
 }
 
 impl Config {
-    /// `version`, then only what differs from the defaults.
     pub fn to_value(&self) -> Value {
         let mut out = Map::new();
         out.insert("version".to_owned(), Value::from(self.version));
@@ -72,12 +67,10 @@ impl Config {
         Value::Object(out)
     }
 
-    /// Two-space indentation.
     pub fn to_json_string(&self) -> String {
         serde_json::to_string_pretty(&self.to_value()).expect("a JSON value serializes")
     }
 
-    /// Atomic: writes a `tmp` file beside `path`, then renames it into place.
     pub fn save(&self, path: &Path) -> Result<()> {
         if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             fs::create_dir_all(dir).map_err(io_error(path))?;

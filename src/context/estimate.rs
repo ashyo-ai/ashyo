@@ -8,13 +8,10 @@ pub const ESTIMATED_CONFIDENCE: f64 = 0.5;
 
 pub const MEASURED_CONFIDENCE: f64 = 1.0;
 
-/// A vocabulary's count or a calibrated fit's prediction.
 pub const TOKENIZED_CONFIDENCE: f64 = 0.9;
 
-/// The tokens each chat-completions message's envelope is assumed to add.
 pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 
-/// The least common multiple of the byte-class rates' denominators.
 const WEIGHT_DENOMINATOR: i64 = 84;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -39,7 +36,6 @@ pub enum Method {
     Tokenizer,
     #[strum(serialize = "Calibrated envelope")]
     Calibrated,
-    /// A backend count less the itemized entries.
     Remainder,
     Mixed,
 }
@@ -50,7 +46,6 @@ impl Method {
     }
 }
 
-/// Its message describes the tier to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumMessage)]
 pub enum Tier {
     #[strum(message = "The backend reported this count for the exact bytes sent.")]
@@ -78,7 +73,6 @@ impl Tier {
         }
     }
 
-    /// Estimated when there are none.
     pub fn combine(tiers: impl IntoIterator<Item = Tier>) -> Tier {
         let tiers: Vec<Tier> = tiers.into_iter().collect();
         if tiers.is_empty() || tiers.contains(&Tier::Estimated) {
@@ -91,14 +85,12 @@ impl Tier {
     }
 }
 
-/// A missing field reads as its default.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Estimate {
     pub unit: Unit,
     pub value: Option<i64>,
     pub method: Method,
-    /// From 0, not estimated, to 1, the backend's count.
     pub confidence: f64,
 }
 
@@ -107,7 +99,6 @@ impl Estimate {
         Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence: ESTIMATED_CONFIDENCE }
     }
 
-    /// Tokenized confidence for a vocabulary's count or calibrated prediction, else measured.
     pub fn measured(tokens: i64, method: Method) -> Estimate {
         let confidence = match method {
             Method::Tokenizer | Method::Calibrated => TOKENIZED_CONFIDENCE,
@@ -116,13 +107,11 @@ impl Estimate {
         Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence }
     }
 
-    /// The tier of the estimate's method.
     pub fn tier(&self) -> Tier {
         Tier::of(self.method)
     }
 }
 
-/// Exact, as a count of eighty-fourths of a token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct TokenWeight(i64);
 
@@ -154,7 +143,6 @@ impl Sum for TokenWeight {
     }
 }
 
-/// By UTF-8 length and, for one byte, whether space, letter, digit, or other symbol.
 #[derive(Clone, Copy)]
 enum ByteClass {
     Letter,
@@ -166,7 +154,6 @@ enum ByteClass {
 }
 
 impl ByteClass {
-    /// In 84ths: letter 1/4, digit 2/3, symbol 1/2, 2-byte 1/6, 3-byte 2/7, 4-byte 1/2.
     fn rate(self) -> i64 {
         match self {
             ByteClass::Letter => 21,
@@ -205,12 +192,10 @@ pub fn estimate_token_weight(weight: TokenWeight) -> Estimate {
     Estimate::estimated(weight.ceil(), Method::ByteClasses)
 }
 
-/// One not yet estimated counts none.
 pub fn sum_context_estimates(estimates: &[Estimate]) -> i64 {
     estimates.iter().map(|estimate| estimate.value.unwrap_or(0)).sum()
 }
 
-/// Unknown when there are none.
 pub fn combine_context_estimate_method(estimates: &[Estimate]) -> Method {
     let mut methods = estimates.iter().map(|estimate| estimate.method);
     match methods.next() {
@@ -220,7 +205,6 @@ pub fn combine_context_estimate_method(estimates: &[Estimate]) -> Method {
     }
 }
 
-/// At most 1; 0 when there are none.
 pub fn combine_context_estimate_confidence(estimates: &[Estimate]) -> f64 {
     if estimates.is_empty() { 0.0 } else { estimates.iter().map(|estimate| estimate.confidence).fold(1.0, f64::min) }
 }

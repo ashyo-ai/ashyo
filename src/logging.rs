@@ -1,5 +1,3 @@
-//! Other crates log at `warn` at most, so no dependency's debug output leaks request headers.
-
 use std::env;
 use std::fmt;
 use std::fs;
@@ -23,7 +21,6 @@ enum Output {
     Stderr,
 }
 
-/// None when unset or empty; an error when it is not Unicode.
 fn variable(name: &str) -> Result<Option<String>, String> {
     match env::var(name) {
         Ok(value) if value.trim().is_empty() => Ok(None),
@@ -33,7 +30,6 @@ fn variable(name: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Case-insensitive; `info` when there is none.
 fn parse_level(value: Option<&str>) -> Result<LevelFilter, String> {
     let Some(value) = value else {
         return Ok(LevelFilter::Info);
@@ -44,7 +40,6 @@ fn parse_level(value: Option<&str>) -> Result<LevelFilter, String> {
         .map_err(|_| format!("{LEVEL_VARIABLE} is {value:?}, not one of off, error, warn, info, debug, or trace."))
 }
 
-/// Case- and space-insensitive, deduplicated in first-named order; `file` when there is none.
 fn parse_outputs(value: Option<&str>) -> Result<Vec<Output>, String> {
     let Some(value) = value else {
         return Ok(vec![Output::File]);
@@ -66,12 +61,10 @@ fn parse_outputs(value: Option<&str>) -> Result<Vec<Output>, String> {
     Ok(outputs)
 }
 
-/// The time is RFC 3339 UTC.
 fn write_line(out: fern::FormatCallback, time: jiff::Timestamp, message: &fmt::Arguments, record: &Record) {
     out.finish(format_args!("{time:.6} {} {} {message}", record.level(), record.target()));
 }
 
-/// Nothing is configured at `off`.
 pub fn configure(data_dir: &Path) -> Result<(), String> {
     let level = parse_level(variable(LEVEL_VARIABLE)?.as_deref())?;
     let outputs = parse_outputs(variable(OUTPUT_VARIABLE)?.as_deref())?;
@@ -98,7 +91,6 @@ pub fn configure(data_dir: &Path) -> Result<(), String> {
     dispatch.apply().map_err(|error| error.to_string())
 }
 
-/// A panic off the main thread leaves the terminal alone and is logged instead; see [`on_panic`].
 pub fn install_panic_hook() {
     let main = thread::current().id();
     let previous = panic::take_hook();
@@ -126,7 +118,6 @@ mod tests {
 
     use super::*;
 
-    /// Formatted as `<LEVEL> <message>`.
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     struct Capture;
@@ -152,7 +143,6 @@ mod tests {
         });
     }
 
-    /// Returns whether the previous hook ran; probes take turns, each restoring the hook it found.
     fn probe(name: &'static str, message: &'static str, main: bool) -> bool {
         let _hook = crate::PANIC_HOOK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let previous_ran = Arc::new(AtomicBool::new(false));

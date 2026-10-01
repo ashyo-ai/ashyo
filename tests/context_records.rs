@@ -16,16 +16,11 @@ use ashyo::prompt::{CandidateKind, Inputs};
 use ashyo::provider::koboldcpp;
 use serde_json::{Map, Value, json};
 
-#[path = "support/chats.rs"]
-mod chats;
-#[path = "support/estimate.rs"]
-mod estimate;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
-#[path = "support/transcript.rs"]
-mod transcript;
+use crate::chats;
+use crate::estimate;
+use crate::json;
+use crate::scratch;
+use crate::transcript;
 
 use chats::{chat, openrouter_chat, stage_instruct};
 use estimate::{NoCounts, estimator, vocabulary_knowing_no_slugs};
@@ -42,12 +37,10 @@ fn scratch(name: &str) -> (PathBuf, Store) {
     (dir, store)
 }
 
-/// The shipped config with the default context template rendering only the system prompt.
 fn config() -> Config {
     chats::config(json!([{"section": "system_prompt"}]))
 }
 
-/// Estimated through the shipped vocabularies and planned as a generation does.
 fn planned(mut snapshot: Snapshot, provider: &dyn ProviderCounts) -> Snapshot {
     let estimator = estimator(provider);
     estimator.estimate_prompt_snapshot(&mut snapshot);
@@ -55,14 +48,12 @@ fn planned(mut snapshot: Snapshot, provider: &dyn ProviderCounts) -> Snapshot {
     snapshot
 }
 
-/// A snapshot of `chat` frozen, estimated, and planned as a generation does.
 fn freeze(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let snapshot = Snapshot::new(chat, config, inputs, None, request_type, skipped_turn);
     planned(snapshot.unwrap(), &NoCounts)
 }
 
-/// Records the new reply as generated from `snapshot`; returns its id.
 fn record_reply(store: &Store, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> String {
     let message = model_message(chat, content);
     let id = message.id.clone();
@@ -71,13 +62,11 @@ fn record_reply(store: &Store, chat: &mut Chat, content: &str, snapshot: &Snapsh
     id
 }
 
-/// Generate a reply holding `content` in a new turn and record it; the reply's id.
 fn generate(store: &Store, config: &Config, chat: &mut Chat, content: &str) -> String {
     let snapshot = freeze(chat, config, RequestType::Completion, None);
     record_reply(store, chat, content, &snapshot)
 }
 
-/// Generate another alternate of the last turn holding `content` and record it; its id.
 fn generate_swipe(store: &Store, config: &Config, chat: &mut Chat, content: &str) -> String {
     let turn_id = chat.tail_turn().unwrap().id.clone();
     let snapshot = freeze(chat, config, RequestType::CompletionSwipe, Some(&turn_id));
@@ -113,7 +102,6 @@ fn log_lines(store: &Store) -> Vec<String> {
     fs::read_to_string(store.item_log_file()).unwrap().lines().map(str::to_owned).collect()
 }
 
-/// The item log entries `record` references, in order.
 fn record_items(store: &Store, record: &Value) -> Vec<Value> {
     let entries = store.read_item_log().unwrap();
     record_ranges(record)
@@ -199,8 +187,6 @@ fn list_temp_files(store: &Store) -> Vec<PathBuf> {
 fn delete_message(chat: &mut Chat, id: &str) {
     chat.delete_message(id).unwrap();
 }
-
-// The store.
 
 #[test]
 fn the_content_hash_is_sha256() {
@@ -326,8 +312,6 @@ fn an_absent_store_reads_empty_and_is_not_created_by_reading() {
     assert!(!dir.exists());
 }
 
-// Records.
-
 #[test]
 fn record_send_first_generation() {
     let (_, store) = scratch("record-first");
@@ -391,7 +375,6 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     assert_eq!(inputs["instruct_values"]["user_prefix"], instruct.user_prefix.as_str());
 }
 
-/// Six long user turns over a 1300-token context, so the planned snapshot evicts a run.
 fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
@@ -611,8 +594,6 @@ fn record_of_a_message_in_no_turn_writes_nothing() {
     persist_context_record(&store, &mut chat, "nowhere", &snapshot).unwrap();
     assert!(!store.dir().exists());
 }
-
-// Sweeping.
 
 #[test]
 fn gc_record_collects_deleted_messages() {
@@ -852,8 +833,6 @@ fn gc_empty_store_sweeps_cleanly() {
     assert!(!dir.exists());
 }
 
-// Itemization.
-
 struct Counts(i64, Method);
 
 impl ProviderCounts for Counts {
@@ -866,14 +845,12 @@ impl ProviderCounts for Counts {
     }
 }
 
-/// Estimated through the shipped vocabularies, `provider` counting.
 fn freeze_priced(chat: &Chat, config: &Config, provider: &dyn ProviderCounts, budget: Option<Budget>) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let snapshot = Snapshot::new(chat, config, inputs, budget, RequestType::Completion, None);
     planned(snapshot.unwrap(), provider)
 }
 
-/// Frozen as [`freeze_priced`] freezes it; returns the reply's id and the snapshot.
 fn generate_priced(
     store: &Store,
     config: &Config,
@@ -891,7 +868,6 @@ fn estimate_total(snapshot: &Snapshot) -> i64 {
     estimator.build_prompt_estimate(snapshot).total
 }
 
-/// The text-completions prompt, or the chat-completions messages.
 fn request_prompt(snapshot: &Snapshot) -> Value {
     let body: Value = serde_json::from_str(&snapshot.inputs.provider.adapter().encode_request(snapshot)).unwrap();
     match body.get("prompt") {
@@ -900,7 +876,6 @@ fn request_prompt(snapshot: &Snapshot) -> Value {
     }
 }
 
-/// The prompt an itemization shows, a chat-completions artifact decoded.
 fn artifact(prompt: &ItemizedPrompt) -> Value {
     match prompt.snapshot.inputs.protocol {
         Protocol::ChatCompletions => serde_json::from_str(&prompt.artifact).unwrap(),
@@ -912,7 +887,6 @@ fn itemize(store: &Store, chat: &Chat, message_id: &str) -> Itemization {
     read_message_itemization(store, chat, message_id, &estimator(&NoCounts)).unwrap()
 }
 
-/// The itemized prompt of `message_id`, which must have one.
 fn itemized(store: &Store, chat: &Chat, message_id: &str) -> ItemizedPrompt {
     itemize(store, chat, message_id).prompt.unwrap()
 }
@@ -1091,7 +1065,6 @@ fn itemization_falls_back_to_memory_when_the_record_does_not_read_back() {
     assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::Unavailable);
 }
 
-/// Each alternate's prompt snapshot is held in memory; returns the turn's and alternates' ids.
 fn chat_holding_snapshots(config: &mut Config) -> (Chat, String, [String; 2]) {
     let mut chat = chat(config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
@@ -1522,7 +1495,6 @@ fn a_priority_eviction_round_trips_through_the_record() {
     assert_eq!(rejected[0].strategy.label(), "Evicted by priority to fit the context budget.");
 }
 
-/// One token per `per` characters of the text-completions rendering, rounded up.
 struct PromptCounter(usize);
 
 impl ProviderCounts for PromptCounter {

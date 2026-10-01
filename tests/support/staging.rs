@@ -17,19 +17,15 @@ use crate::transcript;
 
 pub const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
 
-/// The OpenRouter account [`stage_stub_account`] adds.
 pub const STUB_ACCOUNT: &str = "Stub";
 
-/// The key [`STUB_ACCOUNT`] holds.
 pub const STUB_KEY: &str = "stub-key";
 
-/// The account of `provider` named `account` holds the API key `key`.
 pub fn stage_account(runtime: &Runtime, provider: ProviderKey, account: &str, key: &str) {
     let credential = json!({"type": "api_key", "api_key": key});
     runtime.set_credential(provider, account, credential).unwrap();
 }
 
-/// OpenRouter's account [`STUB_ACCOUNT`], holding [`STUB_KEY`].
 pub fn stage_stub_account(runtime: &Runtime) {
     stage_account(runtime, openrouter::KEY, STUB_ACCOUNT, STUB_KEY);
 }
@@ -41,13 +37,11 @@ pub fn fixture(name: &str) -> String {
     fs::read_to_string(path).unwrap()
 }
 
-/// `tests/goldens/<name>.golden`.
 pub fn golden(name: &str) -> String {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("{name}.golden"));
     fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// The instruct baseline on the default instruct template, with `values` over it.
 pub fn stage_instruct(runtime: &Runtime, values: Value) {
     let mut instruct = map(json!({
         "stop_sequence": "",
@@ -71,24 +65,19 @@ pub fn stage_instruct(runtime: &Runtime, values: Value) {
     runtime.save_library_object(Kind::InstructTemplate, Some(name), name, &instruct).unwrap();
 }
 
-/// `values` over the default context template.
 pub fn stage_context(runtime: &Runtime, values: Value) {
     runtime.save_library_object(Kind::ContextTemplate, Some("Default"), "Default", &map(values)).unwrap();
 }
 
-/// The default context template renders the context `rows`, untrimmed and without names as stop strings.
 pub fn stage_rows(runtime: &Runtime, rows: Value) {
     stage_context(runtime, json!({"rows": rows, "trim_spaces": false, "names_as_stop_strings": false}));
 }
 
-/// The staged config: the instruct baseline with `values` over it, and only the system row.
 pub fn stage(runtime: &Runtime, values: Value) {
     stage_instruct(runtime, values);
     stage_rows(runtime, json!([{"section": "system_prompt"}]));
 }
 
-/// A chat on `provider`, its system prompt overridden to `system_prompt` when given, and `connection`
-/// overriding its connection.
 pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option<&str>, connection: Value) -> String {
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
@@ -100,7 +89,6 @@ pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option
     id
 }
 
-/// The config of `runtime` with OpenRouter reached over plain HTTP on the loopback `port`.
 pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {
     let mut config = runtime.config();
     let provider = config.providers.iter_mut().find(|provider| provider.key == openrouter::KEY).unwrap();
@@ -131,7 +119,6 @@ pub fn populate(runtime: &Runtime, id: &str, populate: impl FnOnce(&mut Chat)) {
     runtime.with_chat(id, populate).unwrap();
 }
 
-/// Waits until the off-thread connection metadata refresh of chat `id` is applied.
 pub fn wait_refreshed(events: &Receiver<StreamEvent>, id: &str) {
     loop {
         match events.recv_timeout(Duration::from_secs(10)) {

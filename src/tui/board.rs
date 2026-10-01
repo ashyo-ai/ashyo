@@ -1,5 +1,3 @@
-//! The settings and library box.
-
 use ashyo::auth::Method;
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
@@ -21,57 +19,42 @@ use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, ne
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
 
-/// The two rows describing the highlighted row.
 const DESCRIPTION_ROWS: u16 = 2;
 
-/// The keys of a box's delete question in its title row.
 pub const DELETE_KEYS: &str = "enter: answer, tab: next, esc: keep";
 
-/// The answer a box's delete question shows, keep first as `[y/N]` defaults to it.
 pub fn delete_answer(yes: bool) -> &'static str {
     if yes { "delete" } else { "keep" }
 }
 
-/// The rule over the description rows, and those.
 const CHROME: u16 = 1 + DESCRIPTION_ROWS;
 
-/// When every provider is listed already.
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
 
-/// While the providers are listed.
 pub const LOADING: &str = "Loading...";
 
 pub const NAME_REQUIRED: &str = "Name is required.";
 
 pub const CARD_PATH: &str = "Path to a .json or .png file.";
 
-/// The question a checkbox list's entry's Delete asks, its text under it.
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
-/// A child's blanks: a row's under its section's heading's text, a checkbox list's entry's under its row's name.
 const INDENT: &str = "  ";
 
-/// The last choice of the Account row's list, asking the new account's name.
 pub const ADD_ACCOUNT: &str = "Add account…";
 
-/// The Login row's list for an account logged out.
 pub const LOG_IN_BROWSER: &str = "Log in with the browser";
 
 pub const LOG_IN_DEVICE: &str = "Log in with a device code";
 
-/// The Login row's list for an account logged in.
 pub const LOG_OUT: &str = "Log out";
 
-/// The Login row's empty list while another account's login is pending.
 pub const NOTHING_TO_START: &str = "Nothing to start while another login is pending.";
 
-/// The Login row's list while a login is pending.
 pub const CANCEL_LOGIN: &str = "Cancel login";
 
-/// What deleting an account does, under its question.
 pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will have none.";
 
-/// The appearance preference whose list previews each scheme as its highlight moves.
 const COLOR_SCHEME: &str = "color_scheme";
 
 pub trait Content {
@@ -79,27 +62,20 @@ pub trait Content {
 
     fn categories(&self) -> Vec<&'static str>;
 
-    /// Whether the category at `index` can be highlighted.
     fn offered(&self, index: usize) -> bool;
 
-    /// The tab at `index`, which only the board lays out.
     fn sections(&self, index: usize) -> Vec<Section>;
 
-    /// The line over the rows of the category at `index`, if any.
     fn status(&self, index: usize) -> Option<Line<'static>>;
 
-    /// In the order Tab cycles it.
     fn actions(&self, row: &Row) -> Vec<Act>;
 
     fn run(&self, row: &Row, act: Act) -> Option<Run>;
 
-    /// `text` is never blank.
     fn named(&self, row: &Row, ask: Ask, text: String) -> Option<Action>;
 
-    /// The question, the line under it, and the deletion.
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)>;
 
-    /// The provider whose accounts an Account row lists.
     fn provider(&self) -> Option<ProviderKey>;
 }
 
@@ -108,7 +84,6 @@ pub enum Run {
     Do(Action),
 }
 
-/// In Tab's cycling order; a selection's preset actions appear only where they apply.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Act {
     Save,
@@ -123,9 +98,7 @@ pub enum Act {
     ImportCard,
     RenameAccount,
     DeleteAccount,
-    /// The model provider id to take out of the list.
     Remove(String),
-    /// What a checkbox list's entry offers.
     Entry(EntryAction),
 }
 
@@ -159,13 +132,11 @@ pub fn removals(field: &Field) -> Vec<Act> {
     ids.map(|id| Act::Remove(id.to_owned())).collect()
 }
 
-/// The account an Account row names, if any.
 pub fn account(row: &Row) -> Option<(&Field, &str)> {
     let field = row.field.as_ref().filter(|f| f.control == Control::Account)?;
     Some((field, field.value.as_str()?))
 }
 
-/// Renaming and deleting the account the row names.
 pub fn account_actions(row: &Row) -> Vec<Act> {
     match account(row) {
         Some(_) => vec![Act::RenameAccount, Act::DeleteAccount],
@@ -173,7 +144,6 @@ pub fn account_actions(row: &Row) -> Vec<Act> {
     }
 }
 
-/// Rename asks the new name, Delete asks first.
 pub fn account_run(row: &Row, act: &Act) -> Option<Run> {
     let (_, name) = account(row)?;
     match act {
@@ -183,7 +153,6 @@ pub fn account_run(row: &Row, act: &Act) -> Option<Run> {
     }
 }
 
-/// An account renamed, or one added and named in the row's field.
 pub fn account_named(row: &Row, provider: Option<ProviderKey>, ask: Ask, text: String) -> Option<Action> {
     let field = row.field.as_ref().filter(|f| f.control == Control::Account)?;
     let provider = provider?;
@@ -197,14 +166,12 @@ pub fn account_named(row: &Row, provider: Option<ProviderKey>, ask: Ask, text: S
     }
 }
 
-/// The question, by the account's name, with what presets and chats naming it are left with.
 pub fn account_deletion(row: &Row, provider: Option<ProviderKey>) -> Option<(String, Option<String>, Action)> {
     let (_, name) = account(row)?;
     let action = Action::DeleteAccount(provider?, name.to_owned());
     Some((format!("Delete {name}?"), Some(ACCOUNT_DELETION.to_owned()), action))
 }
 
-/// Sets `field` to its list less the model provider with `id`.
 pub fn removal(field: &Field, id: &str) -> Action {
     let mut listed = field.value.as_array().cloned().unwrap_or_default();
     listed.retain(|value| value.as_str() != Some(id));
@@ -215,18 +182,13 @@ pub fn removal(field: &Field, id: &str) -> Action {
 pub enum Ask {
     SaveAs,
     Rename,
-    /// A new library item of the kind with this singular.
     New(&'static str),
-    /// The path of a character card to import.
     Import,
-    /// A new account of the row's provider, named in its field once added.
     Account,
-    /// The prefix of a checkbox list's entry, kept as typed, blank or not.
     Prefix,
 }
 
 impl Ask {
-    /// The prompt's words in the title row, and the verb Enter does.
     fn words(self) -> (String, &'static str) {
         match self {
             Ask::SaveAs => ("save as".to_owned(), "save"),
@@ -257,17 +219,12 @@ impl Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choosing {
     Options,
-    /// Narrowed by what is typed, as the model picker lists them.
     Models,
-    /// The model providers not yet listed.
     Providers,
-    /// The provider's accounts, none, and adding one, last.
     Accounts,
-    /// What an account's login can do in its state.
     Login,
 }
 
-/// `description` is muted beside the label, `tail` muted at the end.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice {
     pub value: Value,
@@ -276,7 +233,6 @@ pub struct Choice {
     pub tail: String,
 }
 
-/// `loading` is the number of the listing awaited, `choices` empty meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 pub struct List {
     pub field: Field,
@@ -289,12 +245,10 @@ pub struct List {
 }
 
 impl List {
-    /// The narrowing text empty and nothing loading.
     fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
         List { field, choosing, choices, text: String::new(), cursor, offset: 0, loading: None }
     }
 
-    /// The highlight on the field's value.
     fn options(field: Field) -> List {
         let choices = (field.options.iter())
             .map(|(value, label)| Choice {
@@ -312,7 +266,6 @@ impl List {
         List { loading: Some(request), ..List::new(field, choosing, Vec::new(), 0) }
     }
 
-    /// The accounts, `None`, then [`ADD_ACCOUNT`]; the highlight on the field's.
     fn accounts(field: Field, accounts: Vec<String>) -> List {
         let choice = |value: Value, label: &str| Choice {
             value,
@@ -328,7 +281,6 @@ impl List {
         List::new(field, Choosing::Accounts, choices, cursor)
     }
 
-    /// Logging in two ways when logged out, out when logged in, or cancelling a pending login.
     fn login(field: Field) -> List {
         let choice = |value: &str, label: &str| Choice {
             value: Value::from(value),
@@ -345,12 +297,10 @@ impl List {
         List::new(field, Choosing::Login, choices, 0)
     }
 
-    /// Whether the highlight is on [`ADD_ACCOUNT`].
     fn adds_account(&self) -> bool {
         self.choosing == Choosing::Accounts && self.cursor + 1 == self.choices.len()
     }
 
-    /// Each marked when it is the field's, with its id and its context length when known.
     fn models(field: Field, models: Vec<Model>) -> List {
         let current = field.value.as_str().unwrap_or_default().to_owned();
         let choices: Vec<Choice> = (models.into_iter())
@@ -370,7 +320,6 @@ impl List {
         List::new(field, Choosing::Models, choices, cursor)
     }
 
-    /// Each choice, labeled `name · id`, appends its provider at the end.
     fn providers(field: Field, providers: Vec<ModelProvider>) -> List {
         let listed: Vec<Value> = field.value.as_array().cloned().unwrap_or_default();
         let choices = (providers.into_iter())
@@ -389,7 +338,6 @@ impl List {
         List::new(field, Choosing::Providers, choices, 0)
     }
 
-    /// Models matching the trimmed text by name or id, ignoring case, at most a hundred.
     pub fn shown(&self) -> Vec<&Choice> {
         if self.choosing != Choosing::Models {
             return self.choices.iter().collect();
@@ -403,12 +351,10 @@ impl List {
             .collect()
     }
 
-    /// Whether it lists the color schemes, each previewed as the highlight moves.
     fn previews(&self) -> bool {
         self.field.target == Target::Ui(COLOR_SCHEME)
     }
 
-    /// With the highlighted line; with no choice, why not, the loading row while waiting.
     fn lines(&self, columns: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let shown = self.shown();
         if shown.is_empty() {
@@ -449,22 +395,10 @@ impl List {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     Rows,
-    /// Showing the highlighted row's action at this index in the title row.
     Act(usize),
-    /// Asking for a name or a path in the title row.
-    Name {
-        ask: Ask,
-        text: String,
-    },
-    /// Asking whether to delete, the answer shown deleting if true.
+    Name { ask: Ask, text: String },
     Delete(bool),
-    /// Asking what to do with unsaved changes of `kind` before switching to `name`, if any.
-    Switch {
-        kind: Kind,
-        name: Option<String>,
-        answers: Vec<Answer>,
-        answer: usize,
-    },
+    Switch { kind: Kind, name: Option<String>, answers: Vec<Answer>, answer: usize },
     List(List),
     Edit(Editor),
 }
@@ -474,13 +408,10 @@ pub struct Board<C> {
     pub category: usize,
     pub category_offset: usize,
     pub on_rows: bool,
-    /// The tab's sections laid out, a blank line between two an empty heading.
     pub rows: Vec<Row>,
-    /// Per row, whether it sits under a heading.
     nested: Vec<bool>,
     pub cursor: usize,
     pub offset: usize,
-    /// Whether the next draw brings the focused list's highlight into its window.
     follow: bool,
     pub mode: Mode,
 }
@@ -489,7 +420,6 @@ fn body(height: usize) -> usize {
     height.saturating_sub(usize::from(CHROME)).max(1)
 }
 
-/// The sections' headings and rows, a blank line between two; a section with neither is left out.
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
     let mut laid = Vec::new();
     for section in sections.into_iter().filter(|s| s.heading.is_some() || !s.rows.is_empty()) {
@@ -503,8 +433,6 @@ fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
     laid.into_iter().unzip()
 }
 
-/// `* ` before an overridden row's name, [`INDENT`] under a heading; a sub-row's checkbox
-/// [`INDENT`] past its row's.
 fn row_name(row: &Row, nested: bool) -> String {
     let indent = if nested { INDENT } else { "" };
     if let Some(entry) = &row.entry {
@@ -514,8 +442,6 @@ fn row_name(row: &Row, nested: bool) -> String {
     format!("{marker}{}", row.label)
 }
 
-/// Name left, value right in its role, cut to fit; a sub-row's
-/// checkbox and its entry's text, cut to fit.
 fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
@@ -556,7 +482,6 @@ impl<C: Content> Board<C> {
         this
     }
 
-    /// The highlight stays on its row, or the nearest one before it that can take it.
     pub fn rebuild(&mut self) {
         (self.rows, self.nested) = lay_out(self.content.sections(self.category));
         if self.rows.get(self.cursor).is_none_or(Row::is_heading) {
@@ -576,7 +501,6 @@ impl<C: Content> Board<C> {
         self.cursor = self.first();
     }
 
-    /// The first row that is not a heading.
     fn first(&self) -> usize {
         field::first(&self.rows)
     }
@@ -585,7 +509,6 @@ impl<C: Content> Board<C> {
         self.rows.get(self.cursor).filter(|row| !row.is_heading())
     }
 
-    /// A sub-row offers its entry's actions.
     pub fn actions(&self) -> Vec<Act> {
         match self.current() {
             Some(Row { entry: Some(entry), .. }) => entry.actions.iter().copied().map(Act::Entry).collect(),
@@ -594,13 +517,11 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// The highlighted sub-row's entry and its list's field.
     fn entry(&self) -> Option<(&ListEntry, &Field)> {
         let row = self.current()?;
         Some((row.entry.as_ref()?, row.field.as_ref()?))
     }
 
-    /// The highlighted sub-row's list with its entry changed by `change`, saved to the list's target.
     fn set_entry(&self, change: impl FnOnce(&mut Vec<Value>, usize)) -> Option<Action> {
         let (entry, field) = self.entry()?;
         let index = entry.index?;
@@ -612,7 +533,6 @@ impl<C: Content> Board<C> {
         Some(Action::Set(field.target.clone(), Value::Array(list)))
     }
 
-    /// Opens the highlighted row's text in its editor.
     pub fn edit(&mut self, text: String) {
         self.mode = Mode::Edit(Editor::new(text));
         self.follow = true;
@@ -625,7 +545,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Lists in place the accounts `field`'s provider has.
     pub fn list_accounts(&mut self, field: Field, accounts: Vec<String>) {
         self.mode = Mode::List(List::accounts(field, accounts));
         self.follow = true;
@@ -635,7 +554,6 @@ impl<C: Content> Board<C> {
         matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
     }
 
-    /// Keeps what was typed; a refusal takes the list down and is returned.
     pub fn answer(&mut self, answer: runtime::Result<runtime::Answer>) -> runtime::Result<()> {
         let Mode::List(list) = std::mem::replace(&mut self.mode, Mode::Rows) else {
             return Ok(());
@@ -657,7 +575,6 @@ impl<C: Content> Board<C> {
         Ok(())
     }
 
-    /// The frame is drawn in the Theme colors list's highlighted scheme until the list closes.
     pub fn previewed_scheme(&self) -> Option<ColorScheme> {
         let Mode::List(list) = &self.mode else {
             return None;
@@ -678,7 +595,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// One line only in the name or path asked for or the models' filter; none in a number.
     pub fn paste(&mut self, text: &str) {
         let line = text.replace(['\r', '\n'], " ");
         let pastes = self.takes_text();
@@ -694,7 +610,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// The box owns every key; what it asks owns every key while it asks.
     pub fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
         let visible = body(height);
         match std::mem::replace(&mut self.mode, Mode::Rows) {
@@ -708,7 +623,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Esc closes; ← → move focus, ↑ ↓ the highlight, pages the window; Enter changes, Tab offers.
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Esc => return Command::Back,
@@ -727,7 +641,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Skips rows that cannot take the highlight and stops at either end.
     fn step(&mut self, delta: isize) {
         self.follow = true;
         if self.on_rows {
@@ -747,7 +660,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Leaves the highlight in place; the draw clamps the window.
     fn page(&mut self, rows: isize) {
         let offset = match &mut self.mode {
             Mode::List(list) => &mut list.offset,
@@ -757,7 +669,6 @@ impl<C: Content> Board<C> {
         *offset = offset.saturating_add_signed(rows);
     }
 
-    /// Scrolls the list under the pointer, its highlight left in place; nothing under the lists.
     pub fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) {
         let lists = body(usize::from(window.height)) as u16;
         if !(window.y..window.y + lists).contains(&y) {
@@ -772,7 +683,6 @@ impl<C: Content> Board<C> {
         *offset = offset.saturating_add_signed(rows);
     }
 
-    /// An entry's flag flips, but a locked one's; the blank last entry adds one and opens its text.
     fn change_entry(&self) -> Command {
         let Some((entry, field)) = self.entry() else {
             return Command::None;
@@ -792,7 +702,6 @@ impl<C: Content> Board<C> {
         self.set_entry(flip).map_or(Command::None, Command::Do)
     }
 
-    /// Moves the entry, the highlight with it; asks the prefix or opens the text; Delete asks first.
     fn run_entry(&mut self, action: EntryAction) -> Command {
         let text = |key: &str| {
             let (entry, field) = self.entry()?;
@@ -830,8 +739,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Booleans flip; models, providers, and options list; a checkbox list's row does nothing, its
-    /// entries change; others edit; no value runs an action.
     fn change(&mut self) -> Command {
         if self.entry().is_some() {
             return self.change_entry();
@@ -871,7 +778,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Tab shows the next, Enter runs it, Esc backs out; every other key is ignored.
     fn act_key(&mut self, key: KeyEvent, at: usize) -> Command {
         let acts = self.actions();
         if acts.is_empty() {
@@ -902,7 +808,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// A blank name is refused; a blank path drops it.
     fn name_key(&mut self, key: KeyEvent, ask: Ask, mut text: String) -> Command {
         let Some(row) = self.current() else {
             return Command::None;
@@ -938,7 +843,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Tab shows the other answer, Enter gives the one shown; `y` deletes, `n` and Esc keep.
     fn delete_key(&mut self, key: KeyEvent, yes: bool) -> Command {
         let plain = key.modifiers.is_empty();
         match key.code {
@@ -959,7 +863,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// A sub-row's entry by its text, taken out of its list; else the content's.
     fn deletion(&self) -> Option<(String, Option<String>, Action)> {
         if let Some((entry, _)) = self.entry() {
             let text = entry.text.clone();
@@ -971,7 +874,6 @@ impl<C: Content> Board<C> {
         self.current().and_then(|row| self.content.deletion(row))
     }
 
-    /// Tab shows the next answer, Enter gives the one shown, Esc cancels.
     fn switch_key(
         &mut self,
         key: KeyEvent,
@@ -997,7 +899,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Esc clears the models' filter before returning to the rows; typing narrows the models.
     fn list_key(&mut self, key: KeyEvent, mut list: List, visible: usize) -> Command {
         let shown = list.shown().len();
         let narrows = list.choosing == Choosing::Models;
@@ -1045,8 +946,6 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// Enter saves, a credential to its account, the field staying until the value is taken; Esc
-    /// restores; Tab does nothing; a character the field does not admit does nothing.
     fn edit_key(&mut self, key: KeyEvent, mut editor: Editor) -> Command {
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return Command::None;
@@ -1082,14 +981,12 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// The longest name and its list's chrome.
     fn category_width(&self, columns: u16) -> u16 {
         let longest = self.content.categories().into_iter().map(width).max();
         let wanted = longest.unwrap_or(0) as u16 + LIST_CHROME;
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    /// Only the box's name is dropped when it does not fit; the frame cuts what still overruns.
     pub fn title(&self, columns: usize) -> String {
         let label = self.current().map_or("", |row| row.label.as_str());
         let (topic, keys) = match &self.mode {
@@ -1153,7 +1050,6 @@ impl<C: Content> Board<C> {
         fitting(columns, &candidates)
     }
 
-    /// The previewed scheme, a question, or the note.
     pub fn description(&self) -> String {
         match &self.mode {
             Mode::List(list) if self.previewed_scheme().is_some() => {
@@ -1179,8 +1075,6 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// The status line, a blank line under it as between two sections, then the rows; also the highlighted row's
-    /// first line and the line the window follows, the edit cursor's.
     fn row_lines(&mut self, columns: usize) -> (Vec<Line<'static>>, usize, usize) {
         let status = self.content.status(self.category);
         let mut lines: Vec<Line<'static>> = status.into_iter().flat_map(|line| [line, Line::default()]).collect();
@@ -1285,7 +1179,6 @@ impl<C: Content> Board<C> {
     }
 }
 
-/// The Login row's choice as the action it runs.
 fn login(field: Field, choice: &Value) -> Command {
     let Target::Login(provider, account) = field.target else {
         return Command::None;
@@ -1300,7 +1193,6 @@ fn login(field: Field, choice: &Value) -> Command {
     })
 }
 
-/// Choosing a selection's current item does nothing, but the character's, which is chosen again.
 fn choose(field: Field, value: Value) -> Command {
     if let Target::Select(kind) = field.target
         && value == field.value

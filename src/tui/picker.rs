@@ -1,5 +1,3 @@
-//! The chat picker; temporary chats never list.
-
 use ashyo::runtime::CatalogEntry;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -14,7 +12,6 @@ use super::scroll::{
 };
 use super::theme::{P, band, bold, fg};
 
-/// The catalog entry is none for a chat never saved.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
     pub id: String,
@@ -28,7 +25,6 @@ pub enum Row<'a> {
     Rule,
 }
 
-/// In the order Tab cycles them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     Details,
@@ -38,11 +34,8 @@ pub enum Act {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Rows,
-    /// Shown in the title row.
     Act(Act),
-    /// Asking whether to delete, the answer shown deleting if true.
     Delete(bool),
-    /// Scrolled this far, in place of the rows.
     Details(usize),
 }
 
@@ -55,7 +48,6 @@ pub struct Picker {
     pub mode: Mode,
 }
 
-/// Open chats whose name holds `text` case-insensitively, the rule if both have rows, then disk.
 fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> {
     let needle = text.to_lowercase();
     let matching = |entries: &'a [Entry]| -> Vec<Row<'a>> {
@@ -74,7 +66,6 @@ impl Picker {
         picker
     }
 
-    /// Keeps the highlight on its chat while that is still listed.
     pub fn refresh(&mut self, open: Vec<Entry>, disk: Vec<Entry>) {
         self.narrow(|picker| {
             picker.open = open;
@@ -96,7 +87,6 @@ impl Picker {
         }
     }
 
-    /// The highlight stays on its chat if still a row, else the first.
     fn narrow(&mut self, change: impl FnOnce(&mut Picker)) {
         let was = self.chosen().map(|entry| entry.id.clone());
         change(self);
@@ -106,7 +96,6 @@ impl Picker {
         self.cursor = at.unwrap_or_else(|| nearest_row(0, 1, rows.len(), chat));
     }
 
-    /// Steps over the rule and stops at either end.
     fn step(&mut self, delta: isize) {
         let rows = self.rows();
         let chat = |i: usize| matches!(rows[i], Row::Chat(_));
@@ -114,7 +103,6 @@ impl Picker {
         self.cursor = if delta < 0 && self.cursor == 0 { 0 } else { nearest_row(target, delta, rows.len(), chat) };
     }
 
-    /// Scrolls the details, or the rows with the highlight brought along, never onto the rule.
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         if let Mode::Details(offset) = &mut self.mode {
             *offset = offset.saturating_add_signed(rows);
@@ -128,7 +116,6 @@ impl Picker {
         self.cursor = nearest_row(dragged, rows, total, chat);
     }
 
-    /// The box owns every key.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let plain = key.modifiers.is_empty();
         let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
@@ -179,7 +166,6 @@ impl Picker {
         }
     }
 
-    /// Esc clears the text, else closes; Enter with no row creates a chat named by the text.
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Esc if self.text.is_empty() => return Command::Back,
@@ -255,7 +241,6 @@ impl Picker {
         fitting(columns, &candidates)
     }
 
-    /// The excerpt cut to one line.
     fn details(&self, columns: usize) -> Vec<Line<'static>> {
         let Some(entry) = self.chosen().and_then(|entry| entry.entry.as_ref()) else {
             return Vec::new();
@@ -287,7 +272,6 @@ impl Picker {
         lines
     }
 
-    /// The last column is the scrollbar's; with no row, says why not.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let visible = usize::from(window.height);
         if let Mode::Details(offset) = self.mode {

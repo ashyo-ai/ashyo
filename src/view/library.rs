@@ -1,5 +1,3 @@
-//! The library; unloadable template rows log at `warn`.
-
 use log::warn;
 use serde_json::{Map, Value, json};
 
@@ -14,14 +12,11 @@ use crate::config::{Config, ContextRow, ContextSection, Greeting, Kind, Protocol
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryKind {
     pub key: Kind,
-    /// The kind's items, as a heading.
     pub label: &'static str,
-    /// One item of the kind.
     pub singular: &'static str,
     pub sampler: bool,
 }
 
-/// In the order the library lists them.
 pub fn library_kinds() -> Vec<LibraryKind> {
     let kind = |key, label, singular, sampler| LibraryKind { key, label, singular, sampler };
     vec![
@@ -41,7 +36,6 @@ impl ContextSection {
         self.into()
     }
 
-    /// Whether a row of the section cannot be disabled, its checkbox kept on.
     pub fn locked(self) -> bool {
         matches!(self, ContextSection::LoreEarly | ContextSection::LoreLate)
     }
@@ -79,7 +73,6 @@ pub struct LibraryField<V> {
     pub value: V,
 }
 
-/// A checkbox list's `entries` are its sub-rows; none for any other control.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemValue {
     pub value: Value,
@@ -114,7 +107,6 @@ const PROMPT_POST_PROCESSING: &[LabeledOption] = &[
 const INCLUDE_NAMES: &[LabeledOption] =
     &[option("always", "Always"), option("never", "Never"), option("past_participants", "Past participants")];
 
-/// None for a connection or sampler preset, which have their own specs.
 pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     use Control::{Boolean, Enum, Text, TextArea};
     match kind {
@@ -169,7 +161,6 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
 
 valued! { LibraryField { key, label, control, text_only, chat_only, options } }
 
-/// A checkbox list as the config takes it back, with its entries; unloadable entries as none.
 pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let mut value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     let mut entries = Vec::new();
@@ -182,8 +173,6 @@ pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) 
     ItemValue { display: display(&value, field.control, field.options, &[]), value, entries }
 }
 
-/// Each row's section and any prefix, moved within the list and its prefix edited; locked sections
-/// never disabled.
 fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     let rows: Vec<ContextRow> = load_vec(value, "rows").unwrap_or_else(|error| {
         warn!("Showing no context rows: they do not load: {error}");
@@ -207,7 +196,6 @@ fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     (value, entries)
 }
 
-/// Each greeting's text, edited or deleted, then a blank entry adding one.
 fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     let greetings: Vec<Greeting> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
         warn!("Showing no greetings: they do not load: {error}");
@@ -223,7 +211,6 @@ fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     (value, entries)
 }
 
-/// Also the providers and protocols to choose from, and the fields the provider takes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryConnection {
     pub name: Option<String>,
@@ -268,8 +255,6 @@ pub(super) fn protocol_options(provider: Option<&Provider>) -> Vec<NamedOption<P
         .collect()
 }
 
-/// Without `name`, the kind's default; a connection preset shows `provider`'s fields instead, and
-/// no account on a provider other than its own, accounts being a provider's.
 pub(crate) fn library_item(
     config: &Config,
     kind: Kind,

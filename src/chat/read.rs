@@ -26,11 +26,9 @@ const META_KEYS: &[&str] = &[
     "character",
     "characters",
 ];
-/// Also the shape of the config's chat defaults.
 const SETTINGS_KEYS: &[&str] = &["connection", "samplers", "prompt", "participants"];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
-/// `hidden_groups` is read and dropped: a chat written while sampler groups could be hidden carries it.
 const SAMPLER_SELECTION_KEYS: &[&str] = &["preset", "overrides", "hidden_groups"];
 const PROMPT_KEYS: &[&str] = &["system_prompt", "context_template", "instruct_template"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
@@ -71,7 +69,6 @@ struct Object<'a> {
 }
 
 impl<'a> Object<'a> {
-    /// A key outside `known` is an error.
     fn new(value: &'a Value, path: String, known: &[&[&str]]) -> Result<Self> {
         let map = value.as_object().ok_or_else(|| invalid(path.clone()))?;
         let object = Object { map, path };
@@ -89,7 +86,6 @@ impl<'a> Object<'a> {
         self.map.get(key).ok_or_else(|| Error::MissingKey { path: self.path(key) })
     }
 
-    /// `decode` rejects a wrong type or value.
     fn decode<T>(&self, key: &str, decode: impl FnOnce(&'a Value) -> Option<T>) -> Result<T> {
         decode(self.get(key)?).ok_or_else(|| invalid(self.path(key)))
     }
@@ -101,7 +97,6 @@ impl<'a> Object<'a> {
         }
     }
 
-    /// A written value, null included, must decode.
     fn optional<T>(&self, key: &str, decode: impl FnOnce(&'a Value) -> Option<T>) -> Result<Option<T>> {
         match self.map.get(key) {
             None => Ok(None),
@@ -134,7 +129,6 @@ fn overrides(value: &Value) -> Option<Overrides> {
     value.as_object().cloned()
 }
 
-/// The path names the offending element.
 fn strings(object: &Object<'_>, key: &str, valid: impl Fn(&str) -> bool) -> Result<Vec<String>> {
     object
         .array(key)?
@@ -227,7 +221,6 @@ fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
     Ok(State { connection, samplers, prompt, participants, leaf })
 }
 
-/// Every key required and none other allowed, validated as `state.json` is; the state has no leaf.
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
     settings(&Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?, None)
 }
@@ -240,7 +233,6 @@ fn role(value: &Value) -> Option<Role> {
     }
 }
 
-/// Its fields are the model message's known keys only when `generated` is true.
 fn message(value: &Value, path: String) -> Result<Message> {
     let object = Object::new(value, path, &[MESSAGE_KEYS, MODEL_KEYS])?;
     let generated = object.decode("generated", Value::as_bool)?;
@@ -326,7 +318,6 @@ pub fn parse_state(text: &str) -> Result<State> {
     state(&parse_json(text, "state")?)
 }
 
-/// Every parent must name a turn of the file, and no turn may hang below itself.
 pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
     let turns = text
         .lines()

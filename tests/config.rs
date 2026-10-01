@@ -9,8 +9,7 @@ use ashyo::config::{
 use ashyo::provider::koboldcpp;
 use serde_json::{Value, json};
 
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::scratch;
 
 fn load(value: Value) -> Result<Config, Error> {
     Config::from_value(&value)
@@ -618,13 +617,10 @@ fn parse_errors_and_non_object_roots_are_reported() {
     assert_eq!(error_path(json!([])).1, "config");
 }
 
-// API keys moved to accounts.
-
 fn api_key(value: &str) -> Value {
     json!({"type": "api_key", "api_key": value})
 }
 
-/// Every key anywhere in `value`, recursively.
 fn all_keys(value: &Value) -> Vec<String> {
     match value {
         Value::Object(object) => {

@@ -1,6 +1,3 @@
-//! Every module logs through the `log` facade; only a binary configures where entries go.
-
-/// musl's allocator serializes threads and crawls on the vocabularies' parse; mimalloc does neither.
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 

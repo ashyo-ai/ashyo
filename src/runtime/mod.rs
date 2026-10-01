@@ -1,5 +1,3 @@
-//! [`Runtime::run`] blocks; provider requests run on worker threads, answering via stream events.
-
 mod accounts;
 mod catalog;
 mod error;
@@ -53,19 +51,14 @@ const PASS_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    /// To the previous alternate, wrapping from the first to the last.
     Left,
-    /// To the next alternate, wrapping from the last to the first.
     Right,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
-    /// The config file; its parent is the config directory.
     pub config_file: PathBuf,
-    /// The chats directory; its parent is the data directory.
     pub chats_dir: PathBuf,
-    /// `auth.json`, every credential, in the data directory.
     pub credentials_file: PathBuf,
     pub shipped_tokenizers_dir: PathBuf,
 }
@@ -81,12 +74,10 @@ impl Paths {
         })
     }
 
-    /// `auth.json` in the data directory, the parent of `chats_dir`.
     pub fn credentials_file(chats_dir: &Path) -> PathBuf {
         chats_dir.parent().unwrap_or(chats_dir).join(auth::FILE)
     }
 
-    /// The data directory: the chats directory's parent, else the chats directory itself.
     pub fn data_dir(&self) -> &Path {
         self.chats_dir.parent().unwrap_or(&self.chats_dir)
     }
@@ -97,23 +88,17 @@ struct Shared {
     catalog: Catalog,
     registered_chats: HashMap<String, Chat>,
     temporary_chat: Option<Chat>,
-    /// Latest opening's number (a chat loaded, created, or temporary); never repeats in-process.
     openings: u64,
-    /// Latest off-thread provider request's number; never repeats in-process.
     requests: u64,
-    /// The stop flags of the running requests that can be cancelled, by number.
     stops: HashMap<u64, Arc<AtomicBool>>,
-    /// The stop flag of each streaming chat's generation, shared by its requests; set before any.
     generation_stops: HashMap<String, Arc<AtomicBool>>,
     endpoints: transport::Endpoints,
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
-    /// Where stream events go, once a receiver was handed out.
     stream_events: Option<Sender<StreamEvent>>,
 }
 
 impl Shared {
-    /// Its state copies the chat defaults, seeded with their character's greetings.
     fn new_chat(&self, chat: Chat) -> Chat {
         let config = &self.config;
         let mut chat = Chat { state: config.defaults.clone(), ..chat };
@@ -128,7 +113,6 @@ impl Shared {
         chat
     }
 
-    /// The open chat with `id`: the temporary chat, else a registered one.
     fn open_chat(&mut self, id: &str) -> Option<&mut Chat> {
         match &mut self.temporary_chat {
             Some(chat) if chat.id == id => Some(chat),
@@ -147,15 +131,12 @@ impl Shared {
     }
 }
 
-/// The runtime's lock, shared with the endpoint supervisors.
 struct State {
     shared: Mutex<Shared>,
-    /// Signaled whenever an endpoint changes, waking the gates waiting on it.
     endpoint_changed: Condvar,
 }
 
 impl State {
-    /// Poisoning is ignored: a task panicking while holding it leaves nothing half done.
     fn lock(&self) -> MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -165,7 +146,6 @@ pub struct Runtime {
     paths: Paths,
     running: Arc<AtomicBool>,
     state: Arc<State>,
-    /// Its lock is its own, and nothing holding it takes the state's lock.
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
@@ -195,12 +175,10 @@ fn test_runtime(module: &str, name: &str) -> Runtime {
     .unwrap()
 }
 
-/// The id of the turn of `chat`, on any branch, holding the message with `message_id`.
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     Ok(chat.message_turn(message_id)?.id.clone())
 }
 
-/// Clears the running flag on drop, so any exit path, a panic included, leaves nothing running.
 struct Teardown<'a>(&'a AtomicBool);
 
 impl Drop for Teardown<'_> {
@@ -210,15 +188,11 @@ impl Drop for Teardown<'_> {
 }
 
 impl Runtime {
-    /// The returned runtime is running, though no loop runs until [`Runtime::run`] is called. An
-    /// API key the config still holds moves to an account, which the preset or defaults name.
     pub fn prepare(paths: Paths) -> Result<Runtime> {
         let vocabularies = Arc::new(Vocabularies::new(paths.shipped_tokenizers_dir.clone()));
         Runtime::prepare_sharing(paths, vocabularies)
     }
 
-    /// As [`Runtime::prepare`], over `vocabularies` other runtimes may share, so a test binary
-    /// parses each shipped vocabulary once.
     pub fn prepare_sharing(paths: Paths, vocabularies: Arc<Vocabularies>) -> Result<Runtime> {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
@@ -261,7 +235,6 @@ impl Runtime {
         })
     }
 
-    /// A task that fails or panics is logged at `error` and the loop continues.
     pub fn run(&self) {
         let _teardown = Teardown(&self.running);
         while self.running.load(Ordering::SeqCst) {
@@ -272,8 +245,6 @@ impl Runtime {
         }
     }
 
-    /// Endpoint supervisors end after any running probe, and every gate, waiting or later,
-    /// fails at once; returns whether the runtime was running.
     pub fn stop(&self) -> bool {
         self.lock().endpoints.close();
         self.state.endpoint_changed.notify_all();
@@ -288,8 +259,6 @@ impl Runtime {
         self.lock().config.clone()
     }
 
-    /// Replaces the descriptor of `provider`'s key for this session, never saved: providers are
-    /// code-owned, so this is how a test points one at a loopback server.
     pub fn set_provider(&self, provider: config::Provider) {
         let mut shared = self.lock();
         let shipped = (shared.config.providers.iter_mut())
@@ -298,18 +267,14 @@ impl Runtime {
         *shipped = provider;
     }
 
-    /// The credential store, `auth.json`, whose lock and generations every account operation
-    /// shares; the adapters' logins go through it.
     pub fn credentials(&self) -> &auth::Store {
         &self.auth
     }
 
-    /// Cached after first load, a rejection included.
     pub fn vocabulary(&self, name: &str) -> tokenizer::Result<Arc<Vocabulary>> {
         self.vocabularies.get(name)
     }
 
-    /// Stored as `history.jsonl` at the root of the data directory.
     pub fn history(&self) -> History {
         History::new(self.paths.data_dir().join(history::FILE))
     }
@@ -318,7 +283,6 @@ impl Runtime {
         self.lock().catalog.clone()
     }
 
-    /// An open chat's summary is its own, which is ahead of the catalog until the chat saves.
     pub fn catalog_entry(&self, id: &str) -> Option<CatalogEntry> {
         let mut shared = self.lock();
         let mut entry = shared.catalog.get(id)?.clone();
@@ -333,7 +297,6 @@ impl Runtime {
         Store::new(&self.paths.chats_dir.join(id))
     }
 
-    /// Unsaved; its state copies the chat defaults, seeded with their character's greetings.
     pub fn create_chat(&self, name: Option<String>) -> String {
         let mut shared = self.lock();
         let chat = shared.new_chat(Chat { context_item_index: Some(Default::default()), ..Chat::new(name) });
@@ -345,7 +308,6 @@ impl Runtime {
         id
     }
 
-    /// Replaces any other temporary chat; never saved, and no record is written for it.
     pub fn create_temporary_chat(&self, name: Option<String>) -> String {
         let mut shared = self.lock();
         let chat = shared.new_chat(Chat::new(name));
@@ -356,7 +318,6 @@ impl Runtime {
         id
     }
 
-    /// Stops any generation streaming into it first; fails when no temporary chat is open.
     pub fn discard_temporary_chat(&self, id: &str) -> Result<()> {
         let streaming = (self.lock().temporary_chat.as_ref()).is_some_and(|chat| chat.id == id && chat.streaming);
         if streaming {
@@ -373,7 +334,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Opening loads and refreshes connection metadata on a worker; an open chat is renormalized.
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
         {
             let mut shared = self.lock();
@@ -402,7 +362,6 @@ impl Runtime {
         shared.open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
-    /// The temporary chat is discarded instead; refused while a generation streams into it.
     pub fn close_chat(&self, id: &str) -> Result<()> {
         let mut shared = self.lock();
         let shared = &mut *shared;
@@ -421,7 +380,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Stops any generation streaming into it first.
     pub fn delete_chat(&self, id: &str) -> Result<()> {
         let dir = self.paths.chats_dir.join(id);
         if !dir.is_dir() {
@@ -439,19 +397,16 @@ impl Runtime {
         Ok(())
     }
 
-    /// The snapshot task saves it later; the temporary chat is never saved.
     pub fn with_chat<R>(&self, id: &str, f: impl FnOnce(&mut Chat) -> R) -> Result<R> {
         let mut shared = self.lock();
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         Ok(f(chat))
     }
 
-    /// Writes nothing for the temporary chat.
     pub fn persist_context_record(&self, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
         self.persist_record(&mut self.lock(), chat_id, message_id, snapshot)
     }
 
-    /// [`Runtime::persist_context_record`] under the lock already held.
     fn persist_record(&self, shared: &mut Shared, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
         if shared.is_temporary(chat_id) {
             return Ok(());
@@ -461,7 +416,6 @@ impl Runtime {
         Ok(())
     }
 
-    /// Saves only if `save` accepts the result and it is not the temporary chat.
     fn change_chat<R>(
         &self,
         id: &str,
@@ -480,18 +434,14 @@ impl Runtime {
         Ok(result)
     }
 
-    /// [`Chat::unregister_turn`] on the open chat with `chat_id`, then save it.
     pub fn unregister_turn(&self, chat_id: &str, turn_id: &str) -> Result<Turn> {
         self.change_chat(chat_id, |chat| chat.unregister_turn(turn_id), |_| true)
     }
 
-    /// [`Chat::unregister_turns`], saving the chat if any turn was removed.
     pub fn unregister_turns(&self, chat_id: &str, turn_ids: &[&str]) -> Result<Vec<String>> {
         self.change_chat(chat_id, |chat| Ok(chat.unregister_turns(turn_ids)), |deleted| !deleted.is_empty())
     }
 
-    /// Saves the chat; a frontend shifts the turns between the old and new index itself, unless the
-    /// view's id is a copy's: then the path's shared turns were copied, and it reprojects instead.
     pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
         self.change_chat(
             chat_id,
@@ -503,7 +453,6 @@ impl Runtime {
         )
     }
 
-    /// Stops a streaming generation first; its reply stays on the branch it was generated for.
     pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {
         let streaming = self.with_chat(chat_id, |chat| {
             turn_id.map(|id| chat.find_turn(id)).transpose()?;
@@ -518,7 +467,6 @@ impl Runtime {
         self.change_chat(chat_id, |chat| chat.switch_leaf(turn_id), |_| true)
     }
 
-    /// [`Chat::label_turn`], then save; returns the label as the turn now holds it.
     pub fn label_turn(&self, chat_id: &str, turn_id: &str, label: &str) -> Result<String> {
         self.change_chat(
             chat_id,
@@ -530,7 +478,6 @@ impl Runtime {
         )
     }
 
-    /// The fork is registered open and saved; refused while a generation streams into the chat.
     pub fn fork_chat(&self, chat_id: &str, turn_id: &str) -> Result<String> {
         let mut shared = self.lock();
         let shared = &mut *shared;
@@ -544,7 +491,6 @@ impl Runtime {
         Ok(id)
     }
 
-    /// [`Chat::edit_message`], left for the snapshot task to save.
     pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
@@ -553,7 +499,6 @@ impl Runtime {
         Ok(view_turn(chat, &message_turn(chat, message_id)?)?)
     }
 
-    /// [`Chat::edit_reasoning`], left for the snapshot task to save.
     pub fn edit_reasoning(&self, chat_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
         self.change_chat(
             chat_id,
@@ -565,7 +510,6 @@ impl Runtime {
         )
     }
 
-    /// [`Chat::toggle_turn`], left for the snapshot task to save.
     pub fn toggle_turn(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
         self.change_chat(
             chat_id,
@@ -577,7 +521,6 @@ impl Runtime {
         )
     }
 
-    /// Left for the snapshot task to save; refused while a generation streams into the chat.
     pub fn swipe_turn(&self, chat_id: &str, turn_id: &str, direction: Direction) -> Result<TurnView> {
         self.change_chat(
             chat_id,
@@ -593,7 +536,6 @@ impl Runtime {
         )
     }
 
-    /// [`Chat::delete_message`], then save the chat.
     pub fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<MessageDeletion> {
         self.change_chat(
             chat_id,
@@ -607,7 +549,6 @@ impl Runtime {
         )
     }
 
-    /// [`Chat::rename`], then save; returns the name as the chat now holds it.
     pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<String> {
         self.change_chat(
             chat_id,
@@ -619,7 +560,6 @@ impl Runtime {
         )
     }
 
-    /// Works on copies of the chat and config, so a failed change leaves both as they were.
     fn change_settings<R>(
         &self,
         chat_id: &str,
@@ -645,7 +585,6 @@ impl Runtime {
         Ok(result)
     }
 
-    /// Also saves the config if the patch replaced its global banned tokens.
     pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
             let only = match chat.turns.as_slice() {
@@ -660,32 +599,27 @@ impl Runtime {
         })
     }
 
-    /// [`Chat::save_preset`] on the open chat with `chat_id`, then save the config and the chat.
     pub fn save_preset(&self, chat_id: &str, kind: Kind) -> Result<()> {
         self.change_settings(chat_id, |chat, config| chat.save_preset(config, kind))?;
         info!("Saved chat {chat_id}'s {kind:?} settings into its preset");
         Ok(())
     }
 
-    /// [`Chat::save_preset_as`], then save the config and the chat.
     pub fn save_preset_as(&self, chat_id: &str, kind: Kind, name: &str) -> Result<String> {
         let saved = self.change_settings(chat_id, |chat, config| chat.save_preset_as(config, kind, name))?;
         info!("Created library item {kind:?} {saved:?} from chat {chat_id}");
         Ok(saved)
     }
 
-    /// Every site naming it follows the rename, through `Runtime::propagate`; built-ins refuse.
     pub fn rename_preset(&self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         self.save_library_object(kind, Some(name), new_name, &Map::new())
     }
 
-    /// Every site naming it falls to the kind's default or none, through `Runtime::propagate`.
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let referent = Referent::Preset(kind, name.to_owned());
         self.propagate(referent, Op::Delete, |_, _| Ok(())).map(drop)
     }
 
-    /// Writes `state.json` only if normalizing changed it; the temporary chat's stays in memory.
     fn normalize_open_chat(&self, shared: &mut Shared, id: &str) -> Result<()> {
         let config = &shared.config;
         if let Some(chat) = shared.temporary_chat.as_mut().filter(|chat| chat.id == id) {
@@ -698,19 +632,16 @@ impl Runtime {
         Ok(())
     }
 
-    /// [`Config::import_character_card`], then save the config. Returns the new character's name.
     pub fn import_character_card(&self, body: &[u8]) -> Result<String> {
         let name = self.change_config(|config| config.import_character_card(body))?;
         info!("Created library item {:?} {name:?} from a character card", Kind::Character);
         Ok(name)
     }
 
-    /// On a refusal or a failed save the runtime keeps the config it had.
     pub fn update_ui(&self, values: &Map<String, Value>) -> Result<()> {
         self.change_config(|config| config.update_ui(values))
     }
 
-    /// On a refusal or a failed save the runtime keeps the config it had.
     fn change_config<R, E: Into<Error>>(
         &self,
         change: impl FnOnce(&mut Config) -> std::result::Result<R, E>,
@@ -718,7 +649,6 @@ impl Runtime {
         self.commit_config(&mut self.lock(), change)
     }
 
-    /// [`Runtime::change_config`] with the lock `shared` already held.
     fn commit_config<R, E: Into<Error>>(
         &self,
         shared: &mut Shared,
@@ -731,26 +661,22 @@ impl Runtime {
         Ok(result)
     }
 
-    /// No chat, open or saved, sees the change; on failure the runtime keeps the config it had.
     pub fn update_defaults(&self, patch: &SettingsPatch) -> Result<()> {
         self.change_config(|config| config.update_defaults(patch))
     }
 
-    /// [`Config::save_default_preset`], then save the config.
     pub fn save_default_preset(&self, kind: Kind) -> Result<()> {
         self.change_config(|config| config.save_default_preset(kind))?;
         info!("Saved the chat defaults' {kind:?} settings into its preset");
         Ok(())
     }
 
-    /// [`Config::save_default_preset_as`], then save the config. Returns the new item's name.
     pub fn save_default_preset_as(&self, kind: Kind, name: &str) -> Result<String> {
         let saved = self.change_config(|config| config.save_default_preset_as(kind, name))?;
         info!("Created library item {kind:?} {saved:?} from the chat defaults");
         Ok(saved)
     }
 
-    /// Without `name`, adds `new_name` from the kind's default; else renames as `rename_preset`.
     pub fn save_library_object(
         &self,
         kind: Kind,
@@ -773,7 +699,6 @@ impl Runtime {
         self.state.lock()
     }
 
-    /// A second handle on this runtime, sharing everything it holds, for a worker thread.
     fn handle(&self) -> Runtime {
         Runtime {
             paths: self.paths.clone(),
@@ -785,7 +710,6 @@ impl Runtime {
         }
     }
 
-    /// The state, for a thread that must not keep the runtime alive.
     fn weak_state(&self) -> Weak<State> {
         Arc::downgrade(&self.state)
     }

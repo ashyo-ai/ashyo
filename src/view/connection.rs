@@ -1,5 +1,3 @@
-//! Connection fields and the adapters' option lists.
-
 use serde_json::{Map, Value};
 
 use super::field::{Control, Group, NamedOption, Spec, display, grouped, valued};
@@ -20,20 +18,16 @@ pub struct ConnectionField<V> {
     pub value: V,
 }
 
-/// A secret's values are null, its display only whether it is set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatValue {
-    /// The chat's override, else the preset's value.
     pub value: Value,
     pub display: String,
     pub inherited_value: Value,
     pub inherited_display: String,
-    /// Null when there is none.
     pub override_value: Value,
     pub overridden: bool,
 }
 
-/// A secret's value is null, its display only whether it is set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryValue {
     pub value: Value,
@@ -72,7 +66,6 @@ fn integer(key: &'static str, label: &'static str, min: i64, max: Option<i64>) -
     }
 }
 
-/// Every provider's fields; a field's options are its provider's.
 fn spec() -> Spec<ConnectionField<()>> {
     vec![
         (
@@ -106,7 +99,6 @@ pub(super) fn field_label(key: &str) -> Option<&'static str> {
     spec().into_iter().flat_map(|(_, _, fields)| fields).find(|field| field.key == key).map(|field| field.label)
 }
 
-/// None without a provider; a group left without fields is left out; options are the provider's.
 pub(super) fn connection_fields<V>(
     provider: Option<&Provider>,
     value: impl FnMut(&ConnectionField<()>) -> Result<V>,
@@ -144,7 +136,6 @@ pub(super) fn chat_value(state: &State, config: &Config, field: &ConnectionField
     })
 }
 
-/// A null address or port takes the value of `provider`, the preset's own.
 pub(super) fn library_value(
     fields: &Map<String, Value>,
     provider: Option<&Provider>,

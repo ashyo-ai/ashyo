@@ -1,12 +1,9 @@
-//! Each view is read from the config and chats under the runtime's lock.
-
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
 use crate::view::{self, ChatList, ChatQuery, ChatSettings, ChatView, LibraryItem, TransportView, TreeView, TurnView};
 
 use super::{Error, Result, Runtime};
 
-/// On any branch, at its index on its branch.
 pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
     Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
 }
@@ -28,7 +25,6 @@ impl Runtime {
         self.with_chat(id, |chat| TreeView::new(chat))
     }
 
-    /// With the credential row of its effective account, read from `auth.json` after the lock.
     pub fn chat_settings(&self, id: &str) -> Result<ChatSettings> {
         let settings = {
             let mut shared = self.lock();
@@ -39,7 +35,6 @@ impl Runtime {
         self.with_credential(settings)
     }
 
-    /// The same settings a chat's are, read from the defaults.
     pub fn default_settings(&self) -> Result<ChatSettings> {
         let settings = {
             let config = &self.lock().config;
@@ -59,7 +54,6 @@ impl Runtime {
         view::list_chats(&self.lock().catalog, query)
     }
 
-    /// A connection preset shows `provider`'s fields in place of its own, and speaks `protocol`.
     pub fn library_item(
         &self,
         kind: Kind,

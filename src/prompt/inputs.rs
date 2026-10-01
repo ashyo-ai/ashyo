@@ -50,32 +50,24 @@ impl From<&InstructTemplate> for InstructValues {
     }
 }
 
-/// Frozen so that nothing changing afterwards alters it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inputs {
     pub provider: ProviderKey,
     pub model: Option<String>,
     pub protocol: Protocol,
-    /// Active samplers the provider takes, in schema order, under the provider's names.
     pub samplers: Vec<(String, Value)>,
-    /// Each entry as it is sent; empty unless the provider routes.
     pub routing: Vec<(String, Value)>,
-    /// For text completions only.
     pub instruct_template: Option<String>,
-    /// For text completions only.
     pub instruct: Option<InstructValues>,
-    /// The context template's rows.
     pub rows: Vec<ContextRow>,
     pub example_separator: String,
     pub chat_start: String,
     pub squash_system_messages: bool,
-    /// The context template's, for chat completions; none for text completions.
     pub prompt_post_processing: PromptPostProcessing,
     pub persona: String,
     pub character: String,
 }
 
-/// Text completions follow the global banned tokens and use the chat's stop sequences.
 fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Protocol) -> Result<Vec<(String, Value)>> {
     let supported = provider.adapter().supported_samplers(protocol);
     let mut samplers = Vec::new();
@@ -104,7 +96,6 @@ fn samplers(chat: &Chat, config: &Config, provider: ProviderKey, protocol: Proto
 }
 
 impl Inputs {
-    /// The connection needs a provider.
     pub fn freeze(chat: &Chat, config: &Config) -> Result<Inputs> {
         let provider = chat.provider(config).ok_or(Error::NoProvider)?;
         let protocol = chat.protocol(config).ok_or(Error::NoProvider)?;

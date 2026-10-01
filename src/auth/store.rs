@@ -1,6 +1,3 @@
-//! One 0600 file in a 0700 directory,
-//! written atomically, each entry's writes counted for conditional replaces and removes.
-
 use std::collections::HashMap;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
@@ -16,7 +13,6 @@ use crate::provider::ProviderKey;
 
 const ACCOUNTS: &str = "accounts";
 
-/// The file's content: the accounts it interprets and every other key and entry as it was read.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sidecar {
     root: Map<String, Value>,
@@ -42,7 +38,6 @@ impl Sidecar {
         self.providers()?.get(provider).and_then(Value::as_object)
     }
 
-    /// The accounts of `provider`, as the file orders them.
     pub fn accounts(&self, provider: &str) -> Vec<String> {
         self.provider(provider).map(|accounts| accounts.keys().cloned().collect()).unwrap_or_default()
     }
@@ -51,7 +46,6 @@ impl Sidecar {
         self.provider(provider)?.get(account)
     }
 
-    /// The accounts of `provider`, made on first use.
     fn provider_mut(&mut self, provider: &str) -> &mut Map<String, Value> {
         let providers = self.root.entry(ACCOUNTS).or_insert_with(|| Value::Object(Map::new()));
         let providers = providers.as_object_mut().expect("a loaded envelope");
@@ -69,7 +63,6 @@ impl Sidecar {
     }
 }
 
-/// The envelope, or where it is not one; every other key is kept as it is.
 fn envelope(value: Value, path: &Path) -> Result<Sidecar> {
     let invalid = |at: &str| Error::Envelope { path: path.to_owned(), at: at.to_owned() };
     let Value::Object(root) = value else {
@@ -97,7 +90,6 @@ fn is_credential(entry: &Value) -> bool {
     entry.as_object().is_some_and(|entry| entry.get("type").is_some_and(Value::is_string))
 }
 
-/// Trimmed, inner whitespace collapsed, non-blank.
 fn account_name(name: &str) -> Result<String> {
     let name = collapse_extra_whitespace(name);
     if name.is_empty() {
@@ -112,12 +104,9 @@ fn unknown(provider: ProviderKey, account: &str) -> Error {
 
 type Generations = HashMap<(String, String), u64>;
 
-/// Orders the writers of one process only; two processes are still last writer wins.
 pub struct Store {
     path: PathBuf,
     generations: Mutex<Generations>,
-    /// Admits one token refresh at a time: the issuer rotates the refresh token, so two built on
-    /// one would race to invalidate each other. Never held with the generations' lock taken.
     refreshing: Mutex<()>,
 }
 
@@ -130,8 +119,6 @@ impl Store {
         &self.path
     }
 
-    /// An absent file is empty; a symlink, anything but a regular file, permissions beyond 0600, a
-    /// version other than 1, or a body that is not the envelope is refused.
     pub fn load(&self) -> Result<Sidecar> {
         let path = &self.path;
         let metadata = match fs::symlink_metadata(path) {
@@ -154,8 +141,6 @@ impl Store {
         envelope(value, path)
     }
 
-    /// Creates a missing directory at 0700 and chmods it so, then writes the file at 0600
-    /// atomically.
     pub fn write(&self, sidecar: &Sidecar) -> Result<()> {
         if let Some(dir) = self.path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             create_dir_with_mode(dir, 0o700)?;
@@ -163,13 +148,10 @@ impl Store {
         Ok(write_atomic_with_mode(&self.path, &sidecar.to_text(), 0o600)?)
     }
 
-    /// Poisoning is ignored: every change lands whole in the file or not at all.
     fn lock(&self) -> MutexGuard<'_, Generations> {
         self.generations.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// `change` edits the file under the store's lock; it is written when it returns true, the
-    /// entries it names counted before the write lands.
     fn change<R>(
         &self,
         change: impl FnOnce(&mut Sidecar, &Generations) -> Result<(R, Vec<(String, String)>)>,
@@ -199,8 +181,6 @@ impl Store {
         Ok(self.load()?.entry(provider.name(), account).cloned())
     }
 
-    /// The entry and its generation read together, so a write conditional on the generation is
-    /// conditional on that entry.
     pub(crate) fn credential_generation(&self, provider: ProviderKey, account: &str) -> Result<(Option<Value>, u64)> {
         let generations = self.lock();
         let entry = self.load()?.entry(provider.name(), account).cloned();
@@ -208,19 +188,15 @@ impl Store {
         Ok((entry, generations.get(&key).copied().unwrap_or(0)))
     }
 
-    /// Held across a refresh's network call, so refreshes run one at a time; poisoning is ignored,
-    /// a refresh landing whole or not at all.
     pub(crate) fn refresh_slot(&self) -> MutexGuard<'_, ()> {
         self.refreshing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The count of the entry's writes this process made, a conditional write's token.
     pub(crate) fn generation(&self, provider: ProviderKey, account: &str) -> u64 {
         let key = (provider.name().to_owned(), account.to_owned());
         self.lock().get(&key).copied().unwrap_or(0)
     }
 
-    /// Creates the account when it has none; with `generation`, only if the entry is unchanged.
     pub(crate) fn set_credential(
         &self,
         provider: ProviderKey,
@@ -240,7 +216,6 @@ impl Store {
         })
     }
 
-    /// The account stays, holding no credential; only if the entry is unchanged since `generation`.
     pub(crate) fn remove_credential(&self, provider: ProviderKey, account: &str, generation: u64) -> Result<()> {
         let key = (provider.name().to_owned(), account.to_owned());
         self.change(|sidecar, generations| {
@@ -252,7 +227,6 @@ impl Store {
         })
     }
 
-    /// An entry holding no credential; returns the name as the store took it.
     pub(crate) fn add_account(&self, provider: ProviderKey, name: &str) -> Result<String> {
         let name = account_name(name)?;
         self.change(|sidecar, _| {
@@ -266,7 +240,6 @@ impl Store {
         })
     }
 
-    /// Refuses a missing account or a name another account has; returns the name as taken.
     pub(crate) fn rename_account(&self, provider: ProviderKey, from: &str, to: &str) -> Result<String> {
         let to = account_name(to)?;
         self.change(|sidecar, _| {
@@ -304,8 +277,6 @@ impl Store {
         })
     }
 
-    /// The account of `provider` already holding `key`, else a new one holding it named after
-    /// `name`, `-2`, `-3` appended while the name is taken.
     pub(crate) fn adopt_key(&self, provider: ProviderKey, name: &str, key: &str) -> Result<String> {
         let base = account_name(name).unwrap_or_else(|_| "Account".to_owned());
         self.change(|sidecar, _| {
@@ -329,7 +300,6 @@ impl Store {
     }
 }
 
-/// None writes unconditionally.
 fn check_generation(generations: &Generations, key: &(String, String), generation: Option<u64>) -> Result<()> {
     match generation {
         Some(generation) if generations.get(key).copied().unwrap_or(0) != generation => Err(Error::Superseded),

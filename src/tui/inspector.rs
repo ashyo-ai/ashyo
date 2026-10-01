@@ -1,5 +1,3 @@
-//! The prompt inspector and itemization in a box, scrolled as the key help scrolls.
-
 use ashyo::context::{self, ItemizedPrompt, Overview};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
@@ -21,7 +19,6 @@ fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
 }
 
-/// Up and down a row, pages a window, Home and End the whole way; none for any other key.
 fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
     let page = visible.max(1) as isize;
     let rows = match key.code {
@@ -36,9 +33,7 @@ fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
     Some(offset.saturating_add_signed(rows))
 }
 
-/// Held until sent or canceled; `loading` is the inspection awaited, title and artifact empty.
 pub struct Inspector {
-    /// The subtitle is the provider and the model.
     pub title: String,
     pub subtitle: String,
     pub artifact: String,
@@ -77,7 +72,6 @@ impl Inspector {
         }
     }
 
-    /// The title dropped first when it does not fit, then the subtitle.
     pub fn title(&self, columns: usize) -> String {
         let keys = if self.loading.is_some() { "esc: cancel" } else { "enter: send, esc: cancel" };
         let mut candidates = Vec::new();
@@ -91,7 +85,6 @@ impl Inspector {
         fitting(columns, &candidates)
     }
 
-    /// Enter sends the prompt once it is there, Esc cancels the generation.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
             KeyCode::Enter if self.loading.is_some() => Command::None,
@@ -106,7 +99,6 @@ impl Inspector {
         }
     }
 
-    /// The loading row, muted, until the artifact is there.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         if self.loading.is_some() {
             buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
@@ -117,7 +109,6 @@ impl Inspector {
     }
 }
 
-/// The itemization's tabs, by name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum View {
     Overview,
@@ -136,7 +127,6 @@ pub struct Itemization {
     pub itemization: context::Itemization,
     pub view: View,
     pub offset: usize,
-    /// With `follow`, whether the window is to bring it into view.
     pub cursor: usize,
     follow: bool,
     pub expanded: Vec<bool>,
@@ -155,7 +145,6 @@ impl Itemization {
         }
     }
 
-    /// The prompt, when it itemizes anything.
     fn prompt(&self) -> Option<&ItemizedPrompt> {
         self.itemization.prompt.as_ref().filter(|prompt| !prompt.items.is_empty())
     }
@@ -164,7 +153,6 @@ impl Itemization {
         self.prompt().map_or(&[], |prompt| &prompt.items)
     }
 
-    /// In tab order; none when it itemizes nothing, Prompt as sent only when it holds the prompt.
     fn views(&self) -> Vec<View> {
         let Some(prompt) = self.prompt() else {
             return Vec::new();
@@ -176,7 +164,6 @@ impl Itemization {
         views
     }
 
-    /// The title dropped first when it does not fit.
     pub fn title(&self, columns: usize) -> String {
         let keys = match self.view {
             View::Breakdown => "enter: open, esc: close",
@@ -189,7 +176,6 @@ impl Itemization {
         fitting(columns, &[format!("Prompt itemization — {view} — {keys}"), format!("{view} — {keys}")])
     }
 
-    /// Tab cycles views, Esc closes; in the breakdown ↑ ↓ move and Enter opens or folds the item.
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let views = self.views();
         match key.code {
@@ -219,7 +205,6 @@ impl Itemization {
         Command::None
     }
 
-    /// Also the row the breakdown's highlighted item starts on.
     fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let status = self.itemization.status;
         let mut lines = wrapped(status.label(), width, bold(P.text));
@@ -242,7 +227,6 @@ impl Itemization {
         (lines, cursor)
     }
 
-    /// The breakdown's highlight is brought into view after it moved.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (lines, cursor) = fitted(window, |width| self.lines(width.max(1)), |built| built.0.len());
         if let Some(cursor) = cursor.filter(|_| self.follow) {
@@ -253,7 +237,6 @@ impl Itemization {
         self.offset = draw_lines(buffer, window, &lines, self.offset);
     }
 
-    /// The breakdown: a header, a preview while folded, origin, eviction, trigger, and content once opened.
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {
         let mut lines = Vec::new();
         let mut cursor = 0;
@@ -300,7 +283,6 @@ impl Itemization {
     }
 }
 
-/// The overview: sources, composition by category, and budget with its usage bar.
 fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     let row = |label: &str, value: String| {
         Line::from(vec![Span::styled(format!("{label}: "), fg(P.muted)), Span::raw(value)])
@@ -375,7 +357,6 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     lines
 }
 
-/// Rounded, thousands separated by commas.
 fn thousands(value: f64) -> String {
     let digits = (value.round() as i64).abs().to_string();
     let mut out = String::new();

@@ -1,5 +1,3 @@
-//! Prompt inspection and the itemization of context records.
-
 use serde_json::{Value, json};
 use strum::{EnumMessage, IntoStaticStr};
 
@@ -12,7 +10,6 @@ use super::{
     build_prompt_overview, build_prompt_tree, decode_context_record,
 };
 
-/// Where an itemization's prompt came from; its message describes that to the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumMessage)]
 pub enum ItemizationStatus {
     #[strum(message = "Frozen when this message was generated and read back from disk.")]
@@ -36,7 +33,6 @@ impl ItemizationStatus {
     }
 }
 
-/// Text-completions gives the prompt; chat-completions the messages as an indented JSON array.
 fn build_prompt_artifact(snapshot: &Snapshot) -> String {
     match snapshot.inputs.protocol {
         Protocol::TextCompletions => crate::provider::render_text_completions_prompt(snapshot),
@@ -52,23 +48,19 @@ fn build_prompt_artifact(snapshot: &Snapshot) -> String {
     }
 }
 
-/// A selected candidate with how the breakdown presents it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
     pub candidate: Candidate,
     pub presentation: Presentation,
 }
 
-/// A prompt priced as its provider prices it from what the runtime learned: a message's, or one inspected before it is sent.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemizedPrompt {
     pub snapshot: Snapshot,
     pub artifact: String,
     pub tree: TreeNode,
     pub overview: Overview,
-    /// None without a context size.
     pub budget: Option<PromptBudget>,
-    /// The plan's selected candidates, in prompt order.
     pub items: Vec<Item>,
 }
 
@@ -94,11 +86,9 @@ pub struct Itemization {
     pub status: ItemizationStatus,
     pub message_id: String,
     pub turn_id: Option<String>,
-    /// None when unavailable.
     pub prompt: Option<ItemizedPrompt>,
 }
 
-/// Falls back from the record to the in-memory snapshot; a gone content blob gets a placeholder.
 pub fn read_message_itemization(
     store: &Store,
     chat: &Chat,

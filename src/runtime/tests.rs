@@ -1,5 +1,3 @@
-//! The runtime's tests that reach into its private state.
-
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
@@ -16,7 +14,6 @@ use crate::settings_patch;
 
 const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 
-/// OpenRouter over loopback HTTP; providers are code-owned, so no config can point one there.
 fn loopback_runtime(name: &str, port: u16) -> Runtime {
     let runtime = test_runtime("provider", name);
     let mut shared = runtime.lock();
@@ -38,7 +35,6 @@ fn openrouter_chat(runtime: &Runtime) -> String {
     id
 }
 
-/// Answers each request with the status and body `handler` gives for its path.
 fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -84,7 +80,6 @@ fn a_chat_reopened_while_its_metadata_is_fetched_records_no_provider_names() {
                 runtime.open_chat(id).unwrap();
                 (200, PROVIDERS.to_owned())
             }
-            // The reopening's own refresh, which learns nothing.
             1 => (500, String::new()),
             _ => (200, PROVIDERS.to_owned()),
         }

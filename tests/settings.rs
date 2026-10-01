@@ -12,10 +12,8 @@ use ashyo::settings_patch;
 use ashyo::view::{LibraryItem, Number, appearance_fields};
 use serde_json::{Map, Value, json};
 
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::json;
+use crate::scratch;
 
 use json::map;
 
@@ -74,8 +72,6 @@ fn local_chat(config: &mut Config) -> Chat {
 fn update(chat: &mut Chat, config: &mut Config, patch: SettingsPatch) -> chat::Result<()> {
     chat.update_settings(config, &patch)
 }
-
-// Reading through overrides.
 
 #[test]
 fn every_kind_resolves_its_selection_by_name_and_reads_through_overrides() {
@@ -155,8 +151,6 @@ fn reading_an_unknown_field_names_its_path() {
     assert_eq!(error_path(error), "state.participants.persona.overrides.nope");
 }
 
-// Setting and resetting.
-
 #[test]
 fn an_override_is_stored_only_while_it_differs_from_the_base() {
     let config = config();
@@ -226,8 +220,6 @@ fn overrides_round_trip_through_state_json_sparsely() {
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["samplers"]["text_completions"]["overrides"], json!({"top_p": 0.5}));
 }
-
-// Selections.
 
 #[test]
 fn selecting_a_connection_preset_clears_its_overrides() {
@@ -441,9 +433,6 @@ fn selecting_another_participant_clears_its_overrides() {
     assert!(chat.state.participants.character.overrides.is_empty());
 }
 
-// Greetings.
-
-/// Nyx's greetings include a blank one, a disabled one, and the persona and character tokens.
 fn add_nyx(config: &mut Config) {
     let values = map(json!({
         "description": "Cat.",
@@ -626,8 +615,6 @@ fn a_chat_with_a_turn_after_the_greeting_keeps_it_on_a_character_switch() {
     assert_eq!(contents(&chat.turns[0])[0], "You made it after all.");
 }
 
-// Config helpers.
-
 #[test]
 fn providers_expose_their_endpoints_protocols_and_connection_fields() {
     let config = Config::default();
@@ -707,8 +694,6 @@ fn the_patch_replaces_the_global_banned_tokens() {
     assert_eq!(config.sampler_globals.banned_tokens, ["ban"]);
 }
 
-// Connection URLs and derivation at load.
-
 #[test]
 fn endpoint_urls_use_the_connections_fields_the_provider_shares() {
     let mut config = config();
@@ -756,8 +741,6 @@ fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     assert!(loaded.state.connection.overrides.is_empty());
 }
 
-// Stop sequences.
-
 #[test]
 fn stop_sequences_gather_the_sampler_instruct_and_context_stops() {
     let mut config = Config::default();
@@ -788,8 +771,6 @@ fn stop_sequences_gather_the_sampler_instruct_and_context_stops() {
     config.context_templates[0].separators_as_stop_strings = false;
     assert!(chat.text_completions_stop_sequences(&config).unwrap().is_empty());
 }
-
-// Config items.
 
 #[test]
 fn config_items_are_created_renamed_updated_and_deleted_by_name() {
@@ -840,8 +821,6 @@ fn config_item_changes_validate_names_values_and_defaults() {
     assert_eq!(config, self::config());
 }
 
-// The runtime.
-
 fn runtime(name: &str) -> (Paths, Runtime) {
     scratch::seeded(name, &config_value().to_string())
 }
@@ -865,8 +844,6 @@ fn chat_error(error: runtime::Error) -> chat::Error {
     }
 }
 
-/// The value written to `key` of `kind` through `via`, a chat's, the defaults', or the library's
-/// `item`; what refuses it.
 fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), key: &str, value: &Value) -> String {
     let values = Map::from_iter([(key.to_owned(), value.clone())]);
     let patch = match kind {
@@ -881,8 +858,6 @@ fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), k
     result.err().map(|error| error.to_string()).unwrap_or_default()
 }
 
-/// Just outside each bound, refused, then the bound itself, taken; then outside the options, a
-/// string none of them is and a number, each refused.
 fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]) -> Vec<(Value, String)> {
     let refusal = match (min, max) {
         (Some(min), Some(max)) => format!("{label} must be between {min} and {max}."),
@@ -1185,8 +1160,6 @@ fn a_built_in_item_keeps_its_name_but_not_its_other_fields() {
     assert!(config.item_exists(Kind::Persona, "Copy"));
 }
 
-// The chat defaults.
-
 #[test]
 fn a_new_chat_and_a_new_temporary_chat_start_with_the_defaults() {
     let (paths, runtime) = runtime("defaults-new");
@@ -1395,9 +1368,6 @@ fn the_settings_view_over_the_defaults_is_the_one_a_new_chat_shows() {
     assert_eq!(view, runtime.chat_settings(&id).unwrap());
 }
 
-// Renames and deletes follow every reference.
-
-/// Each kind's preset in the config, the one every site of a propagation test names.
 const PRESETS: [(Kind, &str); 8] = [
     (Kind::Connection, "Local"),
     (Kind::ChatCompletions, "Creative"),
@@ -1409,7 +1379,6 @@ const PRESETS: [(Kind, &str); 8] = [
     (Kind::Character, "Aria"),
 ];
 
-/// Every site a preset's name lives in, each selecting every kind's preset with overrides.
 struct Sites {
     paths: Paths,
     runtime: Runtime,
@@ -1449,8 +1418,6 @@ fn sites(test: &str) -> Sites {
 }
 
 impl Sites {
-    /// The defaults in memory and saved, the temporary chat, the open saved chat in memory and
-    /// saved, the open unsaved chat in memory and written once it was, and the closed chat saved.
     fn states(&self) -> Vec<(&'static str, chat::State)> {
         let (paths, runtime) = (&self.paths, &self.runtime);
         let mut states = vec![
@@ -1519,7 +1486,6 @@ fn clear_overrides(state: &mut chat::State, kind: Kind) {
     }
 }
 
-/// The open saved chat's prompt inputs, which name its instruct template.
 fn inputs(sites: &Sites) -> Inputs {
     let config = sites.runtime.config();
     Inputs::freeze(&open(&sites.runtime, &sites.saved), &config).unwrap()
@@ -1679,16 +1645,10 @@ fn a_rename_to_the_same_name_touches_nothing() {
     assert_eq!(runtime.parity(|parity| parity.delta(&inputs)), Some(12));
 }
 
-// Account renames and deletes follow every reference.
-
 fn api_key(key: &str) -> Value {
     json!({"type": "api_key", "api_key": key})
 }
 
-/// OpenRouter's accounts Personal and Work, KoboldCPP's Personal; two OpenRouter presets and the
-/// local one on Personal; the defaults, and every chat copying them, on Router overriding Work;
-/// and a chat on Local overriding a Work KoboldCPP does not have, which no OpenRouter change
-/// touches.
 fn account_sites(test: &str) -> (Sites, String) {
     let mut value = config_value();
     value["connection_presets"] = json!([
@@ -1730,7 +1690,6 @@ fn named_accounts(names: [(&str, Option<&str>); 3]) -> Vec<(String, Option<Strin
     (names.into_iter()).map(|(preset, account)| (preset.to_owned(), account.map(str::to_owned))).collect()
 }
 
-/// The chat on Local still overrides the account Work.
 fn assert_local_untouched(sites: &Sites, local: &str) {
     let expected = map(json!({"account": "Work"}));
     let connection = open(&sites.runtime, local).state.connection;

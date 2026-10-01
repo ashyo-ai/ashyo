@@ -5,12 +5,10 @@ use jiff::tz::TimeZone;
 use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
-/// In the system's time zone, as `March 4, 2026, 9:05`.
 pub fn time(timestamp: Timestamp) -> String {
     timestamp.0.to_zoned(TimeZone::system()).strftime("%B %-d, %Y, %-H:%M").to_string()
 }
 
-/// Local time: `Mar 4, 2026, 9:05:07`; `unknown` without one.
 pub fn timestamp(timestamp: Option<Timestamp>) -> String {
     match timestamp {
         Some(timestamp) => timestamp.0.to_zoned(TimeZone::system()).strftime("%b %-d, %Y, %-H:%M:%S").to_string(),
@@ -18,7 +16,6 @@ pub fn timestamp(timestamp: Option<Timestamp>) -> String {
     }
 }
 
-/// To two decimals, `0s` for none.
 pub fn seconds(seconds: Option<f64>) -> String {
     match seconds {
         Some(seconds) => format!("{}s", fixed(seconds, 2)),
@@ -26,13 +23,11 @@ pub fn seconds(seconds: Option<f64>) -> String {
     }
 }
 
-/// As JavaScript's `toFixed`: a tie rounds away from zero, where Rust's formatting rounds to even.
 pub fn fixed(value: f64, digits: usize) -> String {
     let scaled = value * 10f64.powi(digits as i32);
     if (scaled.fract().abs() - 0.5).abs() > 1e-6 {
         return format!("{value:.digits$}");
     }
-    // Near a tie, round the exact decimal expansion, which Rust writes out in full.
     let exact = format!("{value:.1100}");
     let keep = exact.find('.').map_or(exact.len(), |point| point + 1 + digits);
     let mut kept = exact.as_bytes()[..keep].to_vec();
@@ -60,12 +55,10 @@ pub fn fixed(value: f64, digits: usize) -> String {
     String::from_utf8(kept).unwrap_or_default()
 }
 
-/// `—` without one.
 pub fn maybe_time(timestamp: Option<Timestamp>) -> String {
     timestamp.map_or_else(|| "—".to_owned(), time)
 }
 
-/// The largest binary unit it reaches, to one decimal.
 pub fn size(bytes: u64) -> String {
     let units = ["KiB", "MiB", "GiB"];
     let mut value = bytes as f64;
@@ -80,7 +73,6 @@ pub fn size(bytes: u64) -> String {
     if unit == "B" { format!("{bytes} B") } else { format!("{value:.1} {unit}") }
 }
 
-/// Fixed-width units, leading zero units blank; `—` for none.
 pub fn duration(seconds: u64) -> String {
     if seconds == 0 {
         return "—".to_owned();
@@ -93,12 +85,10 @@ pub fn duration(seconds: u64) -> String {
         .join(" ")
 }
 
-/// Plural unless one.
 pub fn count(count: usize, noun: &str) -> String {
     if count == 1 { format!("1 {noun}") } else { format!("{count} {noun}s") }
 }
 
-/// A word longer than `width` is broken.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     (wrap_ranges(text, width).into_iter()).map(|range| text[range].to_owned()).collect()
 }
@@ -119,13 +109,11 @@ pub fn char_width(c: char) -> usize {
     UnicodeWidthChar::width(c).unwrap_or(0)
 }
 
-/// Breaks drop the space or newline they fell on; a line's leading spaces stay with its first word.
 pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
     let width = width.max(1);
     let mut lines = Vec::new();
     let mut offset = 0;
     for paragraph in text.split('\n') {
-        // A line is empty until its first word, and starts there.
         let mut start = offset;
         let mut end = offset;
         let mut line_width = 0;
@@ -166,7 +154,6 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
     lines
 }
 
-/// Spaces collapsed, over-wide words broken; one empty line for none.
 pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
     let width = width.max(1);
     let mut lines = Vec::new();
@@ -209,7 +196,6 @@ pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-/// A title is cut from the right, so shorter phrasings keep every key.
 pub fn fitting(width: usize, candidates: &[String]) -> String {
     (candidates.iter())
         .find(|candidate| self::width(candidate) <= width)
@@ -217,7 +203,6 @@ pub fn fitting(width: usize, candidates: &[String]) -> String {
         .clone()
 }
 
-/// Ending in `…` when it was cut.
 pub fn truncate(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();

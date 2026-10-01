@@ -1,5 +1,3 @@
-#![recursion_limit = "256"]
-
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::collect_context_candidates;
@@ -8,14 +6,10 @@ use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
-#[path = "support/chats.rs"]
-mod chats;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/staging.rs"]
-mod staging;
-#[path = "support/transcript.rs"]
-mod transcript;
+use crate::chats;
+use crate::json;
+use crate::staging;
+use crate::transcript;
 
 use chats::{chat, stage_context};
 use json::map;
@@ -24,8 +18,6 @@ use transcript::{
     populate_past_participant_transcript, populate_standard_transcript,
 };
 
-/// The default context template rendering only the system prompt row, untrimmed, no persona stop.
-/// Names are no stop strings either.
 fn config() -> Config {
     let mut config = chats::config(json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"names_as_stop_strings": false}));
@@ -48,7 +40,6 @@ fn set_instruct_value(chat: &Chat, config: &mut Config, key: &str, value: Value)
     config.update_item(Kind::InstructTemplate, &name, &values).unwrap();
 }
 
-/// Set the selected character's example-message blocks.
 fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
     chat.set_setting(config, Kind::Character, "example_messages", &json!(blocks)).unwrap();
 }
@@ -63,7 +54,6 @@ fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
     inputs.render_text_completions_prompt(&candidates(chat, config), continuing).unwrap()
 }
 
-/// Each golden's file-name stem and the shipped instruct template it renders.
 const TEMPLATES: &[(&str, &str)] = &[
     ("alpaca", "Alpaca"),
     ("chatml", "ChatML"),
@@ -82,7 +72,6 @@ const TEMPLATES: &[(&str, &str)] = &[
     ("raw-role-labels", "Raw role labels"),
 ];
 
-/// Compares each template's render of `case` with its golden, naming every mismatch.
 fn check_goldens(
     templates: &[(&str, &str)],
     case: &str,
@@ -103,8 +92,6 @@ fn check_goldens(
     }
     assert!(mismatches.is_empty(), "mismatched goldens: {mismatches:?}");
 }
-
-// Text-completions goldens.
 
 #[test]
 fn baseline_renders_every_template_as_its_golden() {
@@ -200,7 +187,6 @@ fn the_history_is_built_from_the_path_after_a_switch() {
     assert_eq!(render(&chat, &config, false), story, "the old branch is kept");
 }
 
-/// The default instruct template with a story-string suffix and the context template's `rows`.
 fn rows_chat(config: &mut Config, rows: Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     config
@@ -273,8 +259,6 @@ fn separators_precede_each_example_block_and_the_chat() {
     assert_eq!(render(&chat, &config, false), expected);
 }
 
-// Freezing.
-
 fn instruct_values(config: &Config, name: &str) -> InstructValues {
     let template = config.instruct_templates.iter().find(|template| template.name == name).unwrap();
     template.into()
@@ -343,7 +327,6 @@ fn freezing_needs_a_provider() {
     assert!(matches!(Inputs::freeze(&chat, &config), Err(chat::Error::NoProvider)));
 }
 
-/// In the settings' canonical JSON: an integral real written as an integer.
 fn sampler_pairs(inputs: &Inputs) -> Value {
     let mut object = Map::new();
     for (name, value) in &inputs.samplers {
@@ -414,13 +397,10 @@ fn openrouter_samplers_are_the_active_ones_it_takes() {
     assert_eq!(sampler_pairs(&inputs), expected);
 }
 
-// Chat-completions messages.
-
 fn roles(messages: &[ChatMessage]) -> Vec<Role> {
     messages.iter().map(|message| message.role).collect()
 }
 
-/// A chat-completions chat with the system prompt `Be brief.` and the context template's `rows`.
 fn messages_chat(config: &mut Config, rows: Value) -> Chat {
     stage_context(config, json!({"rows": rows}));
     chat(config, openrouter::KEY, Some("Be brief."))
@@ -542,8 +522,6 @@ fn single_user_collapses_everything_into_one_user_message() {
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert!(inputs.build_chat_completions_messages(&[]).is_empty());
 }
-
-// Context formatting.
 
 #[test]
 fn editing_a_message_formats_its_content_as_the_context_template_sets() {

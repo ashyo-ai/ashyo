@@ -1,5 +1,3 @@
-//! The standard conversations are the ones the prompt goldens render.
-
 #![allow(dead_code)]
 
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Turn};
@@ -19,12 +17,10 @@ pub fn add_turn(chat: &mut Chat, message: impl FnOnce(&Chat) -> Message) -> Stri
     id
 }
 
-/// Add a turn of one user message holding `content`; the message's id.
 pub fn add_user_turn(chat: &mut Chat, content: &str) -> String {
     add_turn(chat, |chat| Message::Human(HumanMessage::new(chat, content.to_owned())))
 }
 
-/// Add a turn of one model message holding `content`; the message's id.
 pub fn add_model_turn(chat: &mut Chat, content: &str) -> String {
     add_turn(chat, |chat| Message::Model(model_message(chat, content)))
 }
@@ -61,7 +57,6 @@ pub fn populate_past_participant_transcript(chat: &mut Chat) {
     add_model_turn(chat, "A stone bridge, then the village.");
 }
 
-/// `pairs` numbered questions and answers about the road, then a last question.
 pub fn populate_long_transcript(chat: &mut Chat, pairs: usize) {
     for index in 1..=pairs {
         let question = format!("Question {index} about the road past the old mill.");

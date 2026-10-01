@@ -1,6 +1,3 @@
-//! Why a value is refused: each validator names the bounds it checks, and a decode failing on a
-//! value's type names the type it wanted.
-
 use std::cell::Cell;
 use std::fmt;
 
@@ -8,7 +5,6 @@ use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{self, DeserializeOwned, Deserializer, Expected, IntoDeserializer, Unexpected, Visitor};
 use serde_json::{Map, Value};
 
-/// A real is written with its fractional part.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Number {
     Integer(i64),
@@ -33,7 +29,6 @@ impl Number {
 }
 
 impl fmt::Display for Number {
-    /// As JSON writes it: `1`, `0.0`, `0.01`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match *self {
             Number::Integer(value) => write!(f, "{value}"),
@@ -42,7 +37,6 @@ impl fmt::Display for Number {
     }
 }
 
-/// Why a field refuses a value; `WrongType` for any reason the others do not name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Refusal {
     Required,
@@ -55,26 +49,19 @@ pub enum Refusal {
 }
 
 thread_local! {
-    /// A validator's refusal, which serde's error cannot carry out of the decode.
     static REFUSED: Cell<Option<Refusal>> = const { Cell::new(None) };
 }
 
-/// Called by a validator as it refuses a value.
 pub(crate) fn refuse(refusal: Refusal) {
     REFUSED.set(Some(refusal));
 }
 
-/// Why `value` does not decode as `T`: a validator's refusal, else the type the decode wanted.
 pub(crate) fn refusal<T: DeserializeOwned>(value: Value) -> Refusal {
     REFUSED.set(None);
     let wanted = T::deserialize(Probe(value)).err().map(|Refused(refusal)| refusal);
     REFUSED.take().or(wanted).unwrap_or(Refusal::WrongType)
 }
 
-/// Why `fields` does not decode as `T` for its field `key`. A field with options refuses any value
-/// not among them by naming them, whatever its type: under
-/// `#[serde(flatten)]` serde loses the variants of a value that is not a string, so a string none of
-/// them is asks again.
 pub(crate) fn field_refusal<T: DeserializeOwned>(mut fields: Map<String, Value>, key: &str) -> Refusal {
     let refused = refusal::<T>(Value::Object(fields.clone()));
     if refused != Refusal::WrongType || fields.get(key).is_none_or(Value::is_string) {
@@ -103,7 +90,6 @@ impl de::Error for Refused {
         Refused(Refusal::WrongType)
     }
 
-    /// A primitive's visitor expects the primitive's name.
     fn invalid_type(unexpected: Unexpected, expected: &dyn Expected) -> Self {
         Refused(match (unexpected, expected.to_string().as_str()) {
             (Unexpected::Unit, _) => Refusal::Required,
@@ -119,7 +105,6 @@ impl de::Error for Refused {
     }
 }
 
-/// A JSON value decoded as `serde_json` decodes it, failing with a [`Refusal`].
 struct Probe(Value);
 
 impl<'de> IntoDeserializer<'de, Refused> for Probe {

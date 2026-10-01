@@ -8,8 +8,7 @@ use ashyo::tokenizer::{
 };
 use serde::Deserialize;
 
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::scratch;
 
 use scratch::vocabularies;
 
@@ -37,8 +36,6 @@ fn reason(vocabularies: &Vocabularies, name: &str) -> String {
         error => panic!("not a rejection: {error}"),
     }
 }
-
-// Selection.
 
 #[test]
 fn the_canonical_table_maps_generations_to_vocabularies() {
@@ -88,8 +85,6 @@ fn every_canonical_vocabulary_is_shipped() {
     }
 }
 
-// Resolution.
-
 #[test]
 fn a_vocabulary_resolves_to_the_shipped_set() {
     let shipped = shipped_tokenizers_dir();
@@ -117,8 +112,6 @@ fn the_runtime_loads_from_its_shipped_vocabularies() {
     fs::copy(shipped_tokenizers_dir().join("llama3.json"), paths.shipped_tokenizers_dir.join("llama3.json")).unwrap();
     assert_eq!(runtime.vocabulary("llama3").unwrap_err(), missing);
 }
-
-// Loading.
 
 #[test]
 fn a_vocabulary_reads_its_added_tokens_by_id() {
@@ -194,8 +187,6 @@ fn an_unreadable_or_refused_file_is_rejected() {
     }
 }
 
-// The cache.
-
 #[test]
 fn the_cache_keeps_both_outcomes() {
     let dir = staged("cache", &["llama1"]);
@@ -211,8 +202,6 @@ fn the_cache_keeps_both_outcomes() {
     assert!(fresh.get("llama1").is_err());
     assert!(fresh.get("llama3").is_ok());
 }
-
-// The shipped vocabularies.
 
 const SHIPPED: &[&str] = &[
     "command-a",
@@ -235,7 +224,6 @@ const SHIPPED: &[&str] = &[
     "qwen3.5",
 ];
 
-/// One line per text, before the added-token case.
 const GOLDEN_CORPUS: &[&str] = &[
     "",
     " ",
@@ -260,7 +248,6 @@ const GOLDEN_CORPUS: &[&str] = &[
     "she offered him tea\tthen coffee\tthen silence",
 ];
 
-/// The added tokens a vocabulary file declares, in its order; the rest of the file is skipped, not built.
 #[derive(Deserialize)]
 struct DeclaredTokens {
     added_tokens: Vec<DeclaredToken>,
@@ -272,7 +259,6 @@ struct DeclaredToken {
     content: String,
 }
 
-/// Loaded, its added tokens as the file declares them in its order, and its golden encoding.
 fn check_shipped(vocabularies: &Vocabularies, name: &str) -> Result<(), String> {
     let vocabulary = vocabularies.get(name).map_err(|error| error.to_string())?;
     let file = shipped_tokenizers_dir().join(format!("{name}.json"));
@@ -299,7 +285,6 @@ fn check_shipped(vocabularies: &Vocabularies, name: &str) -> Result<(), String> 
     Ok(())
 }
 
-/// The shipped set is exactly `SHIPPED`, each loaded once for every check, all of them in parallel.
 #[test]
 fn every_shipped_vocabulary_loads_with_its_declared_added_tokens_and_encodes_its_golden() {
     let vocabularies = vocabularies();

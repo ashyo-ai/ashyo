@@ -1,6 +1,3 @@
-//! A canonical generation name to its vocabulary.
-
-/// Closed: a canonical name absent here has no vocabulary.
 const CANONICAL_VOCABULARIES: &[(&str, &str)] = &[
     ("codestral", "mistral-tekken"),
     ("command-a", "command-a"),

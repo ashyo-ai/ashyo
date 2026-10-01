@@ -16,7 +16,6 @@ pub(super) type Task = (&'static str, fn(&Runtime) -> Result<()>);
 
 pub(super) const TASKS: &[Task] = &[("snapshot-chats", snapshot_chats), ("context-gc", context_gc)];
 
-/// Failures and panics are logged, not propagated; `State::lock` takes poisoned locks as-is.
 pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
     match panic::catch_unwind(AssertUnwindSafe(|| task(runtime))) {
         Ok(Ok(())) => {}
@@ -25,7 +24,6 @@ pub(super) fn run_task(runtime: &Runtime, (name, task): &Task) {
     }
 }
 
-/// Falls back to `Box<dyn Any>` for other payloads, as the standard panic hook prints it.
 pub(super) fn panic_message(payload: &(dyn Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
@@ -47,7 +45,6 @@ fn snapshot_chats(runtime: &Runtime) -> Result<()> {
     Ok(())
 }
 
-/// Sweeps from the first pass on, then every `CONTEXT_GC_INTERVAL`.
 fn context_gc(runtime: &Runtime) -> Result<()> {
     let mut shared = runtime.lock();
     let now = Instant::now();
@@ -71,7 +68,6 @@ mod tests {
     use super::*;
     use crate::runtime::test_runtime;
 
-    /// Formatted as `<LEVEL> <message>`.
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     struct Capture;

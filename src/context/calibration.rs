@@ -1,5 +1,3 @@
-//! Fits reported prompt overhead as fixed plus per-message envelope.
-
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::ops::{Add, Div, Mul, Sub};
@@ -8,7 +6,6 @@ use super::{Method, Snapshot};
 
 const ENVELOPE_SAMPLE_LIMIT: usize = 32;
 
-/// Kept in lowest terms with a positive denominator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Ratio {
     numerator: i128,
@@ -24,7 +21,6 @@ fn gcd(a: i128, b: i128) -> i128 {
 }
 
 impl Ratio {
-    /// `denominator` must not be zero.
     fn new(numerator: i128, denominator: i128) -> Ratio {
         let divisor = gcd(numerator, denominator) * denominator.signum();
         Ratio { numerator: numerator / divisor, denominator: denominator / divisor }
@@ -101,7 +97,6 @@ pub struct Sample {
     pub overhead: i64,
 }
 
-/// A least-squares line through samples, with the largest distance of a sample from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Fit {
     pub fixed: Ratio,
@@ -115,11 +110,9 @@ impl Fit {
     }
 }
 
-/// Samples are newest first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Envelope {
     pub samples: Vec<Sample>,
-    /// None until the samples hold two distinct message counts.
     pub fit: Option<Fit>,
 }
 
@@ -170,7 +163,6 @@ impl Calibration {
         self.envelopes.get(&(model.to_owned(), provider.to_owned()))
     }
 
-    /// Keeps only the newest samples and refits.
     pub fn record_envelope_sample(&mut self, model: &str, provider: &str, messages: i64, overhead: i64) {
         let envelope = self
             .envelopes
@@ -181,7 +173,6 @@ impl Calibration {
         envelope.fit = fit_envelope_samples(&envelope.samples);
     }
 
-    /// Prefers `providers`' fits unless none; the largest prediction wins, the first among equals.
     pub fn select_envelope_fit(&self, model: &str, providers: &[String], messages: i64) -> Option<&Fit> {
         let mut best: Option<&Fit> = None;
         for ((fit_model, provider), envelope) in &self.envelopes {
@@ -198,7 +189,6 @@ impl Calibration {
         best
     }
 
-    /// Only when a vocabulary counted every selected item.
     pub fn select_prompt_envelope_fit(&self, snapshot: &Snapshot, providers: &[String]) -> Option<&Fit> {
         if !all_tokenized_context_items(snapshot) {
             return None;
@@ -207,7 +197,6 @@ impl Calibration {
         self.select_envelope_fit(model, providers, snapshot.plan.selected.len() as i64)
     }
 
-    /// Needs a backend count, a provider serving the asked model, and every item tokenized.
     pub fn record_prompt_envelope_sample(&mut self, snapshot: &Snapshot) {
         let (Some(backend), Some(provider), Some(model)) =
             (snapshot.backend_count, &snapshot.served_provider, &snapshot.inputs.model)

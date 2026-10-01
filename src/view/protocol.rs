@@ -1,5 +1,3 @@
-//! Protocols and their definitions.
-
 use crate::config::Protocol;
 
 impl Protocol {
@@ -7,7 +5,6 @@ impl Protocol {
         self.into()
     }
 
-    /// Sent as one serialized text rather than as a message list.
     pub fn serializes_prompt(self) -> bool {
         match self {
             Protocol::ChatCompletions => false,

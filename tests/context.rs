@@ -16,16 +16,11 @@ use ashyo::settings_patch;
 use ashyo::tokenizer::find_canonical_vocabulary;
 use serde_json::{Value, json};
 
-#[path = "support/chats.rs"]
-mod chats;
-#[path = "support/estimate.rs"]
-mod estimate;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
-#[path = "support/transcript.rs"]
-mod transcript;
+use crate::chats;
+use crate::estimate;
+use crate::json;
+use crate::scratch;
+use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_instruct};
 use estimate::{NoCounts, estimator};
@@ -52,7 +47,6 @@ fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot
     Snapshot::new(chat, config, inputs, None, request_type, None).unwrap()
 }
 
-/// A provider whose backend counts every item as `item` tokens and the prompt as `prompt`.
 struct StubCounts {
     item: Option<i64>,
     prompt: Option<(i64, Method)>,
@@ -68,7 +62,6 @@ impl ProviderCounts for StubCounts {
     }
 }
 
-/// A candidate of `kind` speaking as `system`, with no content.
 fn item(kind: CandidateKind) -> Candidate {
     Candidate::new(kind, Role::System, String::new(), 0, Collector::Transcript)
 }
@@ -76,8 +69,6 @@ fn item(kind: CandidateKind) -> Candidate {
 fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str>) -> Candidate {
     Candidate { participant: participant.map(str::to_owned), parent_id: parent.map(str::to_owned), ..item(kind) }
 }
-
-// Item kinds.
 
 fn classify(kind: CandidateKind) -> (Category, Origin, Eviction) {
     let presentation = item(kind).presentation(None);
@@ -158,8 +149,6 @@ fn groups_partition_items_by_category_and_their_children_by_declaration_order() 
     assert!(groups[0].children.is_empty());
     assert!(groups[2].children.is_empty());
 }
-
-// Candidates.
 
 fn examples_config() -> Config {
     config(json!([{"section": "system_prompt"}, {"section": "character"}]))
@@ -280,7 +269,6 @@ fn candidates_are_collected_in_prompt_order_with_priority_and_provenance() {
     assert_default_provenance(&candidates);
 }
 
-/// Always included, with no tier and no dependencies.
 fn assert_default_provenance(candidates: &[Candidate]) {
     for candidate in candidates {
         let provenance = &candidate.provenance;
@@ -392,11 +380,8 @@ fn an_imported_card_renders_through_the_character_rows() {
     }
 }
 
-// Estimates.
-
 #[test]
 fn token_weight_prices_each_byte_by_its_class() {
-    // 1/4 + 2/3 + 1/2 + 1/4 + 1/3 + 6/7 + 2 = 4 + 47/84; multibyte bytes cost 1/6, 2/7, 1/2.
     let weight = measure_token_weight("a1! é€😀");
     let estimate = estimate_token_weight(weight);
     assert_eq!(estimate.value, Some(5));
@@ -427,7 +412,6 @@ fn estimates_carry_their_confidence_and_tier() {
     assert_eq!(Tier::combine([Tier::Counted, Tier::Estimated, Tier::Measured]), Tier::Estimated);
 }
 
-/// Each of story string, messages, and generation prefix: its items' weight plus overhead.
 fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight {
     let inputs = &snapshot.inputs;
     let instruct = inputs.instruct.as_ref().unwrap();
@@ -448,7 +432,6 @@ fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight 
         + measure_token_weight(&prefix)
 }
 
-/// Also the total's distance from the weight rounded up, and how many entries rounded up.
 fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapshot, i64, i64) {
     let estimator = estimator(&NoCounts);
     let mut snapshot = snapshot(chat, config, request_type);
@@ -461,7 +444,6 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
     (snapshot, drift, nodes)
 }
 
-/// The estimate's total is within one token per entry of the rendered weight.
 fn check_partition(chat: &Chat, config: &Config, label: &str) {
     let (snapshot, drift, nodes) = reconcile(chat, config, RequestType::Completion);
     let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), false).unwrap();
@@ -502,7 +484,6 @@ fn the_estimate_partitions_the_prompt_under_each_template_option() {
         {"section": "persona", "prefix": "Persona: ", "enabled": false},
         {"section": "character"}
     ]);
-    // The context rows, the instruct values, the system prompt, and the chat's content.
     type Case<'a> = (&'a str, Value, Value, &'a str, fn(&mut Chat, &Config));
     let cases: [Case; 11] = [
         ("the baseline", baseline(), json!({}), SYSTEM_PROMPT, standard),
@@ -552,8 +533,6 @@ fn continuing_drops_the_generation_prefix() {
     let overhead: Vec<Overhead> = estimator.estimate_overhead(&snapshot).iter().map(|&(name, _)| name).collect();
     assert_eq!(overhead, [Overhead::StoryString, Overhead::FillerMessage]);
 }
-
-// Estimator.
 
 #[test]
 fn a_row_item_is_priced_as_its_row_renders_it() {
@@ -783,8 +762,6 @@ fn the_overview_totals_each_category_and_counts_injections() {
     assert_eq!(overview.categories[0].total, estimate.overhead_total);
 }
 
-// Calibration.
-
 #[test]
 fn a_fit_solves_two_distinct_counts() {
     let mut calibration = Calibration::default();
@@ -839,7 +816,6 @@ fn a_fractional_fit_predicts_exactly_and_keeps_its_residual() {
     calibration.record_envelope_sample("m", "p", 2, 10);
     calibration.record_envelope_sample("m", "p", 3, 11);
     let fit = calibration.select_envelope_fit("m", &[], 3).unwrap();
-    // Least squares through (1, 10), (2, 10), (3, 11): 28/3 + 1/2 per message; 40/3 for 8.
     let ratio = |numerator: i64, denominator: i64| Ratio::from(numerator) / Ratio::from(denominator);
     assert_eq!(fit.envelope, ratio(1, 2));
     assert_eq!(fit.fixed, ratio(28, 3));
@@ -848,7 +824,6 @@ fn a_fractional_fit_predicts_exactly_and_keeps_its_residual() {
     assert_eq!(fit.predict(8).ceil(), 14);
 }
 
-/// A tokenized snapshot of an OpenRouter chat on the Llama 3 vocabulary.
 fn tokenized_snapshot() -> Snapshot {
     let mut config = baseline_config();
     let mut chat = openrouter_chat(&mut config, LLAMA, Some("Be brief."));
@@ -908,7 +883,6 @@ fn an_untokenized_prompt_is_neither_sampled_nor_fitted() {
     assert_eq!(calibration.select_prompt_envelope_fit(&snapshot, &[]), None);
 }
 
-/// A provider pricing the envelope from a calibrated fit.
 struct CalibratedCounts<'a> {
     calibration: &'a Calibration,
 }
@@ -942,8 +916,6 @@ fn the_provider_prices_the_overhead_first() {
     assert_eq!(tree.tier, Tier::Counted);
 }
 
-// Candidate sources.
-
 #[test]
 fn each_candidate_names_its_source() {
     let mut config = config(json!([{"section": "persona"}, {"section": "character"}]));
@@ -967,8 +939,6 @@ fn each_candidate_names_its_source() {
     );
 }
 
-// Context budget.
-
 fn set_context_size(chat: &mut Chat, config: &Config, size: i64) {
     chat.set_setting(config, Kind::Connection, "context_size", &json!(size)).unwrap();
 }
@@ -986,7 +956,6 @@ fn measure_budget(budget: Option<Budget>) -> Option<(i64, i64, i64, i64)> {
     budget.map(|budget| (budget.context_size, budget.generation_reserve, budget.margin, budget.effective))
 }
 
-/// A koboldcpp chat with one user turn.
 fn greeting_chat(config: &mut Config) -> Chat {
     let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     add_user_turn(&mut chat, "Hello there.");
@@ -1116,7 +1085,6 @@ fn a_measured_count_is_what_the_prompt_uses() {
     assert_eq!((budget.used, budget.remaining, budget.over), (1234, 2606, false));
 }
 
-/// A provider whose backend reports `size` as the model's context window.
 struct ReportedSize(Option<i64>);
 
 impl ProviderCounts for ReportedSize {
@@ -1158,9 +1126,6 @@ fn a_set_context_size_is_refetched_only_when_it_auto_updates() {
     assert_eq!(effective_context_size(&chat, &config).unwrap(), Some(8192));
 }
 
-// Planning.
-
-/// Frozen and planned as a generation plans it, with `provider` counting.
 fn plan_snapshot(
     chat: &Chat,
     config: &Config,
@@ -1188,17 +1153,14 @@ fn plan_failure_message(chat: &Chat, config: &Config, provider: &dyn ProviderCou
     }
 }
 
-/// A backend counting the prompt as `count` tokens.
 fn prompt_count(count: i64) -> StubCounts {
     StubCounts { item: None, prompt: Some((count, Method::TokenCount)) }
 }
 
-/// A vocabulary counting the prompt as `count` tokens.
 fn tokenizer_count(count: i64) -> StubCounts {
     StubCounts { item: None, prompt: Some((count, Method::Tokenizer)) }
 }
 
-/// A token per so many characters of the rendered text-completions prompt, rounded up.
 struct DenseCounts(i64);
 
 impl ProviderCounts for DenseCounts {
@@ -1212,7 +1174,6 @@ impl ProviderCounts for DenseCounts {
 
 const LAST_QUESTION: &str = "And what lies beyond the village?";
 
-/// Koboldcpp; six question and answer pairs, a last question, and a reserve of 1024 tokens.
 fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
     let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 6);
@@ -1223,7 +1184,6 @@ fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
     chat
 }
 
-/// On a model without a vocabulary; six question and answer pairs and a last question.
 fn long_openrouter_chat(config: &mut Config) -> Chat {
     let mut chat = chat(config, openrouter::KEY, Some(SYSTEM_PROMPT));
     chat.set_setting(config, Kind::Connection, "model", &json!("test/model-1")).unwrap();
@@ -1429,7 +1389,6 @@ fn an_overflow_retry_evicts_one_margin_deeper() {
     assert!(!retry.plan.rejected.is_empty());
 }
 
-/// Koboldcpp; example `block`, four Q&A pairs, context size `short` tokens short of the prompt.
 fn example_chat(config: &mut Config, block: &str, short: i64) -> Chat {
     let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     set_character(&mut chat, config, "example_messages", json!([block]));

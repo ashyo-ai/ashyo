@@ -8,12 +8,9 @@ use ashyo::chat::{
 };
 use serde_json::{Map, Value, json};
 
-#[path = "support/bundle.rs"]
-mod bundle;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::bundle;
+use crate::json;
+use crate::scratch;
 
 use bundle::ts;
 use json::map;
@@ -324,7 +321,6 @@ fn files_have_the_exact_wire_text() {
     assert_eq!(parse_messages(MESSAGES_TEXT).unwrap(), bundle.turns);
 }
 
-/// The second, labeled, hanging from the first and the leaf.
 fn tree_bundle() -> Bundle {
     let mut turns = small_turns();
     turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
@@ -475,7 +471,6 @@ enum Document {
     Messages,
 }
 
-/// The error of the document parsed with `edit` applied to its JSON, the messages as an array of lines.
 fn document_error(document: Document, edit: &dyn Fn(&mut Value)) -> Error {
     match document {
         Document::Meta => {
@@ -698,9 +693,6 @@ fn a_missing_state_or_messages_file_is_named() {
     }
 }
 
-// API keys moved to accounts.
-
-/// A bundle on OpenRouter overriding its API key with `key`, named `name`.
 fn keyed_bundle(id: &str, name: Option<&str>, key: &str) -> Bundle {
     let mut state = bundle::participants_state("User", "Assistant");
     state.connection.overrides = map(json!({

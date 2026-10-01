@@ -1,5 +1,3 @@
-//! Prompt inspection; freezes a chat copy, so nothing persists.
-
 use serde_json::Value;
 
 use crate::chat::{Chat, HumanMessage, Message, Timestamp, Turn};
@@ -13,7 +11,6 @@ use crate::view::ContextUsage;
 
 use super::{Connection, Result, Runtime};
 
-/// Prices a recorded prompt with none of the backend's counts, only what its provider learned.
 struct Recorded<'a>(&'a Runtime);
 
 impl ProviderCounts for Recorded<'_> {
@@ -28,7 +25,6 @@ impl ProviderCounts for Recorded<'_> {
 }
 
 impl Connection<'_> {
-    /// Leaves out `source_turn` for a swipe, frozen and planned as the generation freezes it.
     fn inspect_prompt(&self, request_type: RequestType, source_turn: Option<&str>) -> Result<ItemizedPrompt> {
         let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, false)?;
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
@@ -37,7 +33,6 @@ impl Connection<'_> {
 }
 
 impl Runtime {
-    /// As [`Runtime::prepare_chat_send`] accepts it; the chat is left as it was.
     pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<ItemizedPrompt> {
         let (mut chat, config) = {
             let mut shared = self.lock();
@@ -73,7 +68,6 @@ impl Runtime {
         Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionContinue, None)
     }
 
-    /// Its overhead is priced as its provider prices it from what the runtime learned.
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {
         let chat = self.with_chat(chat_id, |chat| chat.clone())?;
         let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
@@ -81,7 +75,6 @@ impl Runtime {
         Ok(context::read_message_itemization(&store, &chat, message_id, &estimator)?)
     }
 
-    /// The last built prompt's total as the chat holds it; nothing is read from disk.
     pub fn context_usage(&self, chat_id: &str) -> Result<ContextUsage> {
         let config = self.config();
         let (used, size) =
@@ -94,7 +87,6 @@ impl Runtime {
         build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
     }
 
-    /// The newest context record that reads back, by prompt build time; none when none does.
     pub(super) fn recorded_prompt_total(&self, chat: &Chat) -> Result<Option<i64>> {
         let store = self.store(&chat.id);
         let mut records = Vec::new();

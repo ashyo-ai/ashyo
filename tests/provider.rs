@@ -19,20 +19,13 @@ use ashyo::tokenizer::find_canonical_vocabulary;
 use ashyo::transport::{Delta, Error as TransportError, Event};
 use serde_json::{Map, Value, json};
 
-#[path = "support/codex.rs"]
-mod codex_support;
-#[path = "support/estimate.rs"]
-mod estimate;
-#[path = "support/http.rs"]
-mod http;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
-#[path = "support/staging.rs"]
-mod staging;
-#[path = "support/transcript.rs"]
-mod transcript;
+use crate::codex_support;
+use crate::estimate;
+use crate::http;
+use crate::json;
+use crate::scratch;
+use crate::staging;
+use crate::transcript;
 
 use codex_support::{ACCOUNT as CODEX_ACCOUNT, ACCOUNT_ID as CODEX_ACCOUNT_ID, loopback_codex_config, stage_login};
 use estimate::estimator;
@@ -49,12 +42,9 @@ use transcript::{
     populate_standard_transcript,
 };
 
-/// The fixture `name`, kept for a backend to answer with for the rest of the run.
 fn static_fixture(name: &str) -> &'static str {
     Box::leak(fixture(name).into_boxed_str())
 }
-
-// A loopback backend.
 
 fn received(requests: &Receiver<(String, String)>) -> Vec<(String, String)> {
     requests.try_iter().collect()
@@ -65,7 +55,6 @@ fn counted_prompt(body: &str) -> String {
     body["prompt"].as_str().unwrap().to_owned()
 }
 
-/// One token per `per` characters, rounded up; refuses empty text so only whole prompts count.
 fn prompt_counter(per: usize) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static {
     move |path, body| {
         let prompt = counted_prompt(body);
@@ -77,7 +66,6 @@ fn prompt_counter(per: usize) -> impl Fn(&str, &str) -> (u16, String) + Send + S
     }
 }
 
-/// One token per character, plus one for any text, empty text included.
 fn character_counter(path: &str, body: &str) -> (u16, String) {
     if !path.ends_with("tokencount") {
         return (404, String::new());
@@ -85,8 +73,6 @@ fn character_counter(path: &str, body: &str) -> (u16, String) {
     let count = counted_prompt(body).chars().count() + 1;
     (200, json!({"value": count}).to_string())
 }
-
-// Staging.
 
 fn stage_mistral(runtime: &Runtime) {
     stage(
@@ -111,7 +97,6 @@ fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> 
     open_chat(runtime, koboldcpp::KEY, system_prompt, connection)
 }
 
-/// Pinned to the model `test/model-1`.
 fn openrouter_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
     let mut values = map(json!({"model": "test/model-1"}));
     values.extend(map(connection));
@@ -122,7 +107,6 @@ fn update(runtime: &Runtime, id: &str, patch: SettingsPatch) {
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
-/// Panics on a candidate not yet estimated.
 fn estimated_candidates(snapshot: &Snapshot) -> i64 {
     snapshot.plan.candidates.iter().map(|item| item.estimate.value.unwrap()).sum()
 }
@@ -157,7 +141,6 @@ fn decode(body: &str) -> Value {
     serde_json::from_str(body).unwrap()
 }
 
-/// The inspection's provider, model, prompt, count, tree, and budget as the golden holds them.
 fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
     fn shape(node: &TreeNode) -> Value {
         let children: Vec<Value> = node.children.iter().map(shape).collect();
@@ -193,12 +176,10 @@ fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
     assert_eq!(snapshot.plan.rejected.len(), golden["rejected"].as_array().unwrap().len(), "{name}");
 }
 
-/// As the snapshot's provider encodes it.
 fn encode_request(snapshot: &Snapshot) -> String {
     snapshot.inputs.provider.adapter().encode_request(snapshot)
 }
 
-/// Whether the snapshot's provider plans again after `error`.
 fn recoverable_overflow(runtime: &Runtime, id: &str, error: &TransportError, snapshot: &Snapshot) -> bool {
     let connection = runtime.connection(id).unwrap();
     let adapter = snapshot.inputs.provider.adapter();
@@ -210,7 +191,6 @@ fn finalize(connection: &Connection, message: &mut ModelMessage, base: u64, snap
     adapter.finalize(connection, message, base, snapshot).unwrap();
 }
 
-/// OpenRouter's vocabulary for `model` once the listings taught `slugs`.
 fn vocabulary(model: &str, slugs: &ModelSlugs) -> Option<&'static str> {
     canonicalize_model_name(model, slugs).and_then(find_canonical_vocabulary)
 }
@@ -226,8 +206,6 @@ fn loopback_openrouter_chat(config: &Config, connection: Value) -> Chat {
     chat.update_settings(&mut config.clone(), &patch).unwrap();
     chat
 }
-
-// Request goldens.
 
 #[test]
 fn koboldcpp_baseline_sends_and_swipes_as_its_goldens() {
@@ -264,7 +242,6 @@ fn koboldcpp_sends_each_staged_template_as_its_golden() {
         "assistant_suffix": "</s>",
         "turn_end_assistant_prefix": "[/INST]",
     });
-    // The instruct values over the baseline, the system prompt, the transcript, and the golden.
     type Case<'a> = (Value, Option<&'a str>, fn(&mut Chat), &'a str);
     let cases: [Case; 5] = [
         (
@@ -478,9 +455,6 @@ fn openrouter_routing_sends_as_its_goldens() {
     assert_eq!(encode(&runtime, &id), golden("25_openrouter_chat_routing_no_fallbacks"));
 }
 
-// Routing.
-
-/// The routing entries of an encoded request, sorted by key.
 fn routing_pairs(body: &str) -> Vec<(String, Value)> {
     let mut pairs: Vec<(String, Value)> = decode(body)
         .get("provider")
@@ -568,8 +542,6 @@ fn the_context_size_never_reaches_the_openrouter_request() {
     assert_eq!(encode_request(&budgeted), encode_request(&unbudgeted));
 }
 
-// Errors.
-
 #[test]
 fn each_provider_reads_its_error_message() {
     let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
@@ -654,8 +626,6 @@ fn the_connection_test_plans_without_a_budget() {
     assert!(!encode_request(&snapshot).is_empty());
 }
 
-// Overflow.
-
 fn rejection(status: u16) -> TransportError {
     TransportError::RequestFailed {
         message: "Maximum context length exceeded.".to_owned(),
@@ -703,8 +673,6 @@ fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     let refused = adapter.recover(&rejection(503), &snapshot, None).unwrap();
     assert!(refused.is_none());
 }
-
-// Usage.
 
 #[test]
 fn openrouter_reasoning_is_not_counted_twice() {
@@ -775,7 +743,6 @@ fn openrouter_usage_calibrates_the_envelope() {
     assert_eq!(snapshot.measured_count, Some(Estimate::measured(items + 30, Method::Tokenizer)));
 }
 
-/// `LLAMA` via provider `Alpha`: a fixed 10 plus 5 per message beyond a prompt's items.
 fn sample_alpha_envelope(runtime: &Runtime) {
     let id = openrouter_chat(runtime, Some("Be brief."), json!({"model": LLAMA}));
     add_user_turn(runtime, &id, "Hello there.");
@@ -795,7 +762,6 @@ fn sample_alpha_envelope(runtime: &Runtime) {
     sample(&mut message, 30);
 }
 
-/// An OpenRouter chat on `LLAMA` pinned to the provider slug `alpha`, asking one question.
 fn pinned_alpha_chat(runtime: &Runtime) -> String {
     let connection = json!({
         "model": LLAMA,
@@ -867,8 +833,6 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     assert_eq!((message.completion_tokens, message.reasoning_tokens), (4, 7));
 }
 
-// The backend's other endpoints.
-
 #[test]
 fn stopping_koboldcpp_signals_its_abort_endpoint() {
     let runtime = runtime("abort");
@@ -898,8 +862,6 @@ fn the_provider_names_the_model_it_serves() {
     let model = openrouter::KEY.adapter().provider_model(&connection).unwrap();
     assert_eq!(model.as_deref(), Some("test/model-1"));
 }
-
-// Context size retrieval.
 
 fn max_context(body: &'static str) -> (u16, Receiver<(String, String)>) {
     serve(move |_, _| (200, body.to_owned()))
@@ -942,8 +904,6 @@ fn openrouter_reads_the_selected_models_window() {
     let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
     assert_eq!(paths, ["/api/v1/models"; 3]);
 }
-
-// Koboldcpp's counts.
 
 #[test]
 fn koboldcpp_counts_each_item_less_its_empty_text_count_and_stamps_messages() {
@@ -1054,8 +1014,6 @@ fn koboldcpp_content_counts_skip_empty_text_and_fail_to_none_after_the_offset() 
     assert_eq!(counted, ["", "The road is long.", "Beyond the village.", "After the well runs dry."]);
 }
 
-// OpenRouter's counts and canonical slugs.
-
 #[test]
 fn the_model_list_resolves_aliases() {
     let mut slugs = ModelSlugs::default();
@@ -1123,8 +1081,6 @@ fn openrouter_counts_through_the_selected_vocabulary() {
     set_connection(&runtime, &id, json!({"model": "anthropic/claude-sonnet-5"}));
     assert_eq!(freeze(&runtime, &id).measured_count, None);
 }
-
-// Model and provider listings.
 
 #[test]
 fn openrouter_lists_its_models() {
@@ -1232,9 +1188,6 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
     assert!(!fs::read_to_string(state).unwrap().contains("context_size"));
 }
 
-// Inspection.
-
-/// A koboldcpp token counter answering `count` for any text but empty text, which it refuses.
 fn fixed_counter(count: i64) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static {
     move |path, body| {
         if !path.ends_with("tokencount") || counted_prompt(body).is_empty() {
@@ -1330,18 +1283,14 @@ fn an_inspection_budgets_by_the_backends_count_over_the_estimate() {
     assert_eq!(inspect(&runtime, &id).snapshot.measured_count, None, "the estimate path");
 }
 
-// OpenRouter's model canonicalization.
-
 #[test]
 fn openrouter_models_canonicalize_by_exception_or_their_longest_lowercased_fragment_or_to_nothing() {
     let cases: &[(&str, Option<&str>)] = &[
-        // The exceptions.
         ("thedrummer/rocinante-12b", Some("mistral-nemo")),
         ("microsoft/wizardlm-2-8x22b", Some("mixtral")),
         ("deepseek/deepseek-r1-distill-llama-70b", Some("llama-3")),
         ("gryphe/mythomax-l2-13b", Some("llama-2")),
         ("mancer/weaver", Some("llama-2")),
-        // Publisher generations.
         ("meta-llama/llama-3.1-8b-instruct", Some("llama-3")),
         ("google/gemma-4-31b-it:free", Some("gemma-4")),
         ("google/gemini-2.5-flash", Some("gemini-2")),
@@ -1352,9 +1301,7 @@ fn openrouter_models_canonicalize_by_exception_or_their_longest_lowercased_fragm
         ("z-ai/glm-5.2", Some("glm-5")),
         ("qwen/qwen3.6-35b-a3b", Some("qwen-3.6")),
         ("moonshotai/kimi-k2.7-code", Some("kimi-k2")),
-        // Lowercased.
         ("Meta-Llama/Llama-3.1-8B-Instruct", Some("llama-3")),
-        // The longest fragment.
         ("openai/gpt-4o-mini", Some("gpt-4o")),
         ("openai/gpt-4.1-nano", Some("gpt-4.1")),
         ("openai/gpt-4-turbo", Some("gpt-4")),
@@ -1362,7 +1309,6 @@ fn openrouter_models_canonicalize_by_exception_or_their_longest_lowercased_fragm
         ("cohere/command-r-plus-08-2024", Some("command-r")),
         ("qwen/qwen3.5-27b", Some("qwen-3.5")),
         ("qwen/qwen3-coder-next", Some("qwen-3")),
-        // Unmapped.
         ("openrouter/auto", None),
         ("openrouter/free", None),
         ("anthropic/claude-sonnet-5", None),
@@ -1388,8 +1334,6 @@ fn a_provider_without_canonicalization_selects_no_vocabulary() {
     let adapter = openrouter::KEY.adapter();
     assert_eq!(adapter.canonicalize_model_name(&runtime, model), Some("llama-3"));
 }
-
-// The registry.
 
 #[test]
 fn the_registry_lists_each_provider_once_with_what_it_needs() {
@@ -1438,7 +1382,6 @@ fn a_provider_key_is_its_registered_name() {
     assert!(serde_json::from_value::<ProviderKey>(json!("ollama")).is_err());
 }
 
-/// Every file under `dir`, recursively.
 fn files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).unwrap() {
@@ -1472,8 +1415,6 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
     }
     assert_eq!(named, Vec::<String>::new());
 }
-
-// Accounts.
 
 #[test]
 fn the_connection_test_and_the_model_listing_read_the_account() {
@@ -1561,16 +1502,12 @@ fn a_key_provider_holds_a_key_and_a_login_provider_a_login() {
     }
 }
 
-// OpenAI Codex.
-
-/// A Codex chat on `gpt-5.3-codex` for [`CODEX_ACCOUNT`], with `connection` over it.
 fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
     let mut values = map(json!({"model": "gpt-5.3-codex", "account": CODEX_ACCOUNT}));
     values.extend(map(connection));
     open_chat(runtime, codex::KEY, system_prompt, Value::Object(values))
 }
 
-/// The chat's connection with Codex on loopback.
 fn codex_connection<'a>(runtime: &'a Runtime, id: &str, backend: u16, issuer: u16) -> Connection<'a> {
     let config = loopback_codex_config(runtime, backend, issuer);
     let chat = runtime.with_chat(id, |chat| chat.clone()).unwrap();

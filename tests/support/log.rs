@@ -1,6 +1,3 @@
-//! One file per process at `target/tmp/log/<binary>-<pid>.log`, so under nextest each test has its own and
-//! under `cargo test` a binary's parallel tests read only since their mark.
-
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
@@ -32,7 +29,6 @@ fn configure() {
     });
 }
 
-/// Configures the logger first.
 pub fn mark() -> u64 {
     configure();
     fs::metadata(path()).unwrap().len()
@@ -46,7 +42,6 @@ pub fn lines_since(mark: u64) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
 }
 
-/// Entries at `warn` or `error` naming `id`: what reports a failure or a degradation.
 pub fn reports_since(mark: u64, id: &str) -> Vec<String> {
     lines_since(mark)
         .into_iter()

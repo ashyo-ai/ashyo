@@ -17,7 +17,6 @@ pub enum Protocol {
     TextCompletions,
 }
 
-/// When an instruct template prefixes messages with speaker names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum IncludeNames {
@@ -26,7 +25,6 @@ pub enum IncludeNames {
     PastParticipants,
 }
 
-/// A section of the story string a context-template row renders.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum ContextSection {
@@ -41,7 +39,6 @@ pub enum ContextSection {
     LoreLate,
 }
 
-/// What a provider endpoint is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EndpointIntent {
@@ -53,29 +50,21 @@ pub enum EndpointIntent {
     TokenCount,
     Abort,
     MaxContext,
-    /// An OAuth issuer's authorization page, which a browser login opens.
     Authorize,
-    /// An OAuth issuer's token endpoint, exchanging a code or a refresh token.
     Token,
-    /// An OAuth issuer's revocation endpoint.
     Revoke,
-    /// An OAuth issuer's device-code request.
     DeviceUserCode,
-    /// An OAuth issuer's device-code poll.
     DeviceToken,
 }
 
-/// A provider category, which decides the connection-preset fields that apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProviderCategory {
     SelfHosted,
     Subscription,
-    /// A subscription reached through an OAuth login rather than an API key.
     OauthSubscription,
 }
 
-/// How a context template post-processes the chat-completions message list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptPostProcessing {
@@ -87,7 +76,6 @@ pub enum PromptPostProcessing {
     SingleUser,
 }
 
-/// The chat-completions `reasoning_effort` sampler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningEffort {
@@ -99,7 +87,6 @@ pub enum ReasoningEffort {
     Xhigh,
 }
 
-/// The chat-completions `verbosity` sampler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verbosity {
@@ -121,7 +108,6 @@ pub enum ColorScheme {
     Mist,
 }
 
-/// Which reasoning blocks open expanded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningDisplay {
@@ -130,7 +116,6 @@ pub enum ReasoningDisplay {
     LastExpanded,
 }
 
-/// Where a message's timing lines are drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageTimingDisplay {
@@ -149,7 +134,6 @@ fn s(text: &str) -> String {
     text.to_owned()
 }
 
-/// The appearance preferences, applied the moment one changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ui {
     pub color_scheme: ColorScheme,
@@ -181,7 +165,6 @@ impl Default for Ui {
     }
 }
 
-/// HTTP timeouts, in seconds, for backend requests.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Backend {
     #[serde(deserialize_with = "v::positive_integer")]
@@ -200,11 +183,9 @@ impl Default for Backend {
 pub struct ProviderEndpoint {
     pub intent: EndpointIntent,
     pub path: String,
-    /// The host, and port if any, serving it in place of the provider's address and port.
     pub host: Option<String>,
 }
 
-/// Code-owned: never in the config file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Provider {
     pub key: ProviderKey,
@@ -215,13 +196,11 @@ pub struct Provider {
     pub endpoints: Vec<ProviderEndpoint>,
 }
 
-/// Only universal, category, and provider-specific fields are read from or written to the file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConnectionPreset {
     pub name: String,
     pub provider: ProviderKey,
     pub protocol: Protocol,
-    /// One of the provider's accounts in `auth.json`, by name; none sends no credential.
     #[serde(deserialize_with = "v::optional_string")]
     pub account: Option<String>,
     pub address: Option<String>,
@@ -238,7 +217,6 @@ pub struct ConnectionPreset {
 }
 
 impl Default for ConnectionPreset {
-    /// The name, provider, and protocol are placeholders: a load requires them.
     fn default() -> Self {
         ConnectionPreset {
             name: String::new(),
@@ -257,7 +235,6 @@ impl Default for ConnectionPreset {
     }
 }
 
-/// Samplers applied under every preset.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SamplerGlobals {
     pub banned_tokens: Vec<String>,
@@ -444,14 +421,12 @@ impl Default for ChatCompletionsSamplers {
     }
 }
 
-/// The sampler defaults per protocol. Code-owned: never in the config file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SamplerDefaults {
     pub text_completions: TextCompletionsSamplers,
     pub chat_completions: ChatCompletionsSamplers,
 }
 
-/// A named set of text-completions samplers. In JSON the samplers sit beside `name`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct TextCompletionsPreset {
     pub name: String,
@@ -459,7 +434,6 @@ pub struct TextCompletionsPreset {
     pub samplers: TextCompletionsSamplers,
 }
 
-/// A named set of chat-completions samplers. In JSON the samplers sit beside `name`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ChatCompletionsPreset {
     pub name: String,
@@ -481,13 +455,11 @@ pub struct ContextRow {
 }
 
 impl Default for ContextRow {
-    /// The section is a placeholder: a load requires it.
     fn default() -> Self {
         ContextRow { section: ContextSection::SystemPrompt, prefix: String::new(), enabled: true }
     }
 }
 
-/// How the story string and chat history are assembled.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContextTemplate {
     pub name: String,
@@ -521,7 +493,6 @@ impl Default for ContextTemplate {
     }
 }
 
-/// The rows are nodes: each loads by its own rules and is written sparsely.
 impl Node for ContextTemplate {
     const REQUIRED: &'static [&'static str] = &["name"];
 
@@ -538,7 +509,6 @@ impl Node for ContextTemplate {
     }
 }
 
-/// The turn formatting of a text-completions model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InstructTemplate {
     pub name: String,
@@ -602,7 +572,6 @@ pub struct Persona {
     pub description: String,
 }
 
-/// A character's greeting; a disabled one is not seeded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Greeting {
     pub text: String,
@@ -610,7 +579,6 @@ pub struct Greeting {
 }
 
 impl Default for Greeting {
-    /// The text is a placeholder: a load requires it.
     fn default() -> Self {
         Greeting { text: String::new(), enabled: true }
     }
@@ -626,7 +594,6 @@ pub struct Character {
     pub greetings: Vec<Greeting>,
 }
 
-/// A greeting loads from a plain string, enabled, or from its object; each is written whole.
 impl Node for Character {
     const REQUIRED: &'static [&'static str] = &["name", "description"];
 
@@ -665,7 +632,6 @@ const SELF_HOSTED_FIELDS: &[&str] = &["address", "port"];
 const SUBSCRIPTION_FIELDS: &[&str] = &["model"];
 
 impl ProviderCategory {
-    /// The connection-preset fields this category adds to the universal ones.
     pub fn connection_fields(self) -> &'static [&'static str] {
         match self {
             ProviderCategory::SelfHosted => SELF_HOSTED_FIELDS,
@@ -675,19 +641,16 @@ impl ProviderCategory {
 }
 
 impl ConnectionPreset {
-    /// Whether the schema has a field `key`, whoever claims it.
     pub fn is_known_field(key: &str) -> bool {
         is_known::<Self>(key)
     }
 
-    /// Known, and claimed by no category and no registered provider.
     pub fn is_universal_field(key: &str) -> bool {
         Self::is_known_field(key)
             && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS].iter().any(|fields| fields.contains(&key))
             && !ProviderKey::all().any(|provider| provider.adapter().connection_fields().contains(&key))
     }
 
-    /// Whether `key` is read from and written to the file for a preset of `provider`.
     pub fn persists(key: &str, provider: &Provider) -> bool {
         Self::is_universal_field(key) || provider.connection_fields().contains(&key)
     }

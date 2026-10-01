@@ -1,5 +1,3 @@
-//! Stalls log at `warn` with their read error; stream events at `trace`; callers report errors.
-
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufReader};
@@ -41,9 +39,7 @@ impl Entry {
 #[derive(Default)]
 pub(super) struct Endpoints {
     entries: HashMap<(String, u16), Entry>,
-    /// Never reused, so a call or probe outliving a teardown never touches its replacement.
     next_id: u64,
-    /// Set by `Runtime::stop`: no endpoint is made after.
     closed: bool,
 }
 
@@ -67,14 +63,12 @@ impl Endpoints {
         self.entries.get_mut(&(claim.host.clone(), claim.port)).filter(|entry| entry.id == claim.id)
     }
 
-    /// Dropping each order channel ends its supervisor after any probe it is running.
     pub(super) fn close(&mut self) {
         self.closed = true;
         self.entries.clear();
     }
 }
 
-/// Probes off the lock, then applies the verdict if the endpoint still exists.
 fn supervise(state: Weak<State>, (host, port, id): (String, u16, u64), orders: Receiver<u64>) {
     while let Ok(token) = orders.recv() {
         let verdict = transport::run_probe(&host, port);
@@ -105,16 +99,12 @@ impl Claim {
     }
 }
 
-/// How long a gate waits for its endpoint.
 #[derive(Debug, Clone, Copy)]
 pub enum Gate<'a> {
-    /// A metadata call's gate: up to 3 s, failing as refused if the endpoint is refused then.
     Immediate,
-    /// A send's gate: up to the duration, stopping early once the flag is set.
     Wait(Duration, &'a AtomicBool),
 }
 
-/// Its body unread; dropping it closes the connection.
 pub struct Response {
     body: BodyReader<'static>,
     claim: Claim,
@@ -126,7 +116,6 @@ impl fmt::Debug for Response {
     }
 }
 
-/// Dropping it abandons the thread, which ends once its I/O sees the request's cancellation.
 struct Worker<T> {
     results: Receiver<T>,
     thread: Option<JoinHandle<()>>,
@@ -147,7 +136,6 @@ impl<T: Send + 'static> Worker<T> {
     }
 }
 
-/// Whether a body read waited out the read timeout with nothing sent by the server.
 fn timed_out(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::TimedOut
         || error
@@ -156,8 +144,6 @@ fn timed_out(error: &io::Error) -> bool {
             .is_some_and(|inner| matches!(inner, ureq::Error::Timeout(_)))
 }
 
-/// The provider's message from a JSON body; else, the empty body too, one line naming the
-/// provider and the status, never the body, which only the transport's `trace` shows.
 fn error_message(request: &Request, status: u16, body: &str) -> String {
     match serde_json::from_str::<Value>(body) {
         Ok(json) => (request.parse_error)(&json),
@@ -166,8 +152,6 @@ fn error_message(request: &Request, status: u16, body: &str) -> String {
 }
 
 impl Runtime {
-    /// Passes if connected in the last 10 s; fails fast if refused within 10 s; None if cancelled.
-    /// Once the runtime stopped, fails at once as its deadline would.
     pub fn claim_endpoint(&self, url: &str, gate: Gate) -> Result<Option<Claim>> {
         let (host, port) = transport::address(url)?;
         let (wait, cancel, hard_fail_only) = match gate {
@@ -206,7 +190,6 @@ impl Runtime {
         }
     }
 
-    /// Probes an idle endpoint used in the last 10 minutes once its backoff has passed.
     pub fn transport_status(&self) -> TransportStatus {
         let now = now_ms();
         let mut shared = self.lock();
@@ -224,8 +207,6 @@ impl Runtime {
         TransportStatus { now, endpoints }
     }
 
-    /// Sends `headers`; passes the immediate gate first; a rejection fails with `error_message`
-    /// and the status.
     pub fn http_get(&self, url: &str, headers: &[(String, String)], error_message: &str) -> Result<String> {
         let read_timeout = self.read_timeout();
         let claim = self.claim_immediate(url)?;
@@ -233,8 +214,6 @@ impl Runtime {
         self.settle(&claim, reply, |_, _| error_message.to_owned())
     }
 
-    /// Sends `headers` and `content`, a body of `content_type`; passes the immediate gate first;
-    /// a rejection fails with `error_message` and the status.
     pub fn http_post(
         &self,
         url: &str,
@@ -249,7 +228,6 @@ impl Runtime {
         self.settle(&claim, reply, |_, _| error_message.to_owned())
     }
 
-    /// On its own thread; a response slower than the read timeout abandons it and marks a stall.
     pub fn send_request(&self, request: &Request) -> Result<Option<Response>> {
         let gate = Gate::Wait(request.connect_timeout, &request.stop);
         let Some(claim) = self.claim_endpoint(&request.url, gate)? else {
@@ -271,7 +249,6 @@ impl Runtime {
         Ok(Some(Response { body, claim }))
     }
 
-    /// Reads off-thread; an event slower than the read timeout abandons it and marks a stall.
     pub fn run_request_stream(&self, request: &Request, mut on_delta: impl FnMut(&Delta)) -> Result<()> {
         let Some(response) = self.send_request(request)? else {
             return Ok(());
@@ -329,7 +306,6 @@ impl Runtime {
         }
     }
 
-    /// Polls cancellation every 100 ms; None once cancelled, since a cancel fails the worker I/O.
     fn wait_for_worker<T: Send + 'static>(
         &self,
         worker: &mut Worker<T>,
@@ -365,7 +341,6 @@ impl Runtime {
         }
     }
 
-    /// An answer, a rejection included, records a connect; a timeout or failure probes it.
     fn settle<T>(&self, claim: &Claim, reply: Reply<T>, error_message: impl FnOnce(u16, &str) -> String) -> Result<T> {
         let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms());
         match reply {
@@ -394,7 +369,6 @@ impl Runtime {
         Ok(claim.expect("an immediate gate is never cancelled"))
     }
 
-    /// Wakes every gate afterward.
     fn with_endpoint(&self, claim: &Claim, f: impl FnOnce(&mut Endpoint)) {
         if let Some(entry) = self.lock().endpoints.claimed(claim) {
             f(&mut entry.endpoint);
@@ -414,7 +388,6 @@ impl Runtime {
     }
 }
 
-/// The OAuth engine's calls, through the immediate gate; neither body is ever logged.
 impl auth::Http for Runtime {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> Result<(u16, String)> {
         let claim = self.claim_immediate(url)?;

@@ -1,5 +1,3 @@
-//! Provider requests, connection tests, and fetches.
-
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -24,16 +22,11 @@ use super::{Error, Result, Runtime};
 
 const CONNECTION_TEST_MESSAGE: &str = "Reply with OK.";
 
-/// What the adapters learn from the backends, kept for the session.
 #[derive(Default)]
 pub(crate) struct ProviderState {
-    /// How far each prompt shape's backend count came out from its measured count.
     pub(crate) parity: ParityDeltas,
-    /// The envelopes sampled from reported usage.
     pub(crate) calibration: Calibration,
-    /// The names of the providers a provider routes to, by slug.
     pub(crate) model_provider_names: HashMap<String, String>,
-    /// What only one adapter reads or writes, by its provider.
     slots: HashMap<ProviderKey, Box<dyn Any + Send>>,
 }
 
@@ -44,8 +37,6 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
     }
 }
 
-/// Whether `error` or a source of it is an endpoint refusing or not answering, which the endpoint
-/// reports itself.
 fn endpoint_down(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |error| error.source()).any(|error| {
         matches!(
@@ -55,39 +46,32 @@ fn endpoint_down(error: &(dyn std::error::Error + 'static)) -> bool {
     })
 }
 
-/// `warn` for what degraded the endpoint did not already report, else `debug`.
 fn degraded(error: &(dyn std::error::Error + 'static), what: &str, outcome: &str) {
     let level = if endpoint_down(error) { Level::Debug } else { Level::Warn };
     log!(level, "{what} {outcome}: {}", Chain(error));
 }
 
-/// None when it failed, logged as `what` learning nothing.
 pub(crate) fn learned<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
     result.inspect_err(|error| degraded(error, what, "learned nothing")).ok()
 }
 
-/// None when it failed, logged as `what` falling back a rung.
 pub(crate) fn counted<T, E: std::error::Error + 'static>(result: Result<T, E>, what: &str) -> Option<T> {
     result.inspect_err(|error| degraded(error, what, "fell back a rung")).ok()
 }
 
-/// A count as a message keeps it, none below zero.
 pub(crate) fn stored_count(count: i64) -> u64 {
     u64::try_from(count).unwrap_or(0)
 }
 
-/// Binds a chat to its provider as of the connection's making; the chat's [`ProviderCounts`].
 pub struct Connection<'a> {
     pub(crate) runtime: &'a Runtime,
     pub(crate) chat: Chat,
     pub(crate) config: Config,
     pub(crate) key: ProviderKey,
-    /// Each with the hash of the content it counted, by message id.
     stamps: RefCell<HashMap<String, (i64, String)>>,
 }
 
 impl<'a> Connection<'a> {
-    /// Works on copies of `chat` and `config`; the connection needs a provider.
     pub fn new(runtime: &'a Runtime, chat: &Chat, config: &Config) -> Result<Connection<'a>> {
         let key = chat.provider(config).ok_or(chat::Error::NoProvider)?;
         Ok(Connection {
@@ -103,7 +87,6 @@ impl<'a> Connection<'a> {
         self.key
     }
 
-    /// The adapter speaking to the connection's provider.
     pub fn adapter(&self) -> &'static dyn Adapter {
         self.key.adapter()
     }
@@ -112,12 +95,10 @@ impl<'a> Connection<'a> {
         self.stamps.borrow().keys().cloned().collect()
     }
 
-    /// None when the provider has no endpoint with `intent`.
     pub(crate) fn url(&self, intent: EndpointIntent) -> Result<Option<String>> {
         Ok(self.chat.endpoint_url(&self.config, intent)?)
     }
 
-    /// The connection setting `key` as text; empty when it has none.
     pub(crate) fn setting(&self, key: &str) -> String {
         self.chat
             .setting(&self.config, Kind::Connection, key)
@@ -126,15 +107,11 @@ impl<'a> Connection<'a> {
             .unwrap_or_default()
     }
 
-    /// The effective `account` setting; none when the connection names none.
     pub fn account(&self) -> Option<String> {
         let account = self.setting("account");
         (!account.is_empty()).then_some(account)
     }
 
-    /// The effective account's API key from `auth.json`, empty, and no `Authorization` sent, for
-    /// a provider that needs none; a provider that needs one refuses without it, and an account
-    /// the provider lacks is refused.
     pub(crate) fn api_key(&self) -> Result<String> {
         let key = match self.account() {
             Some(account) => self.runtime.api_key(self.key, &account)?,
@@ -147,26 +124,22 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// None when it has none.
     pub(crate) fn model(&self) -> Option<String> {
         let model = self.setting("model");
         (!model.is_empty()).then_some(model)
     }
 
-    /// [`Runtime::http_get`] with the adapter's headers.
     pub(crate) fn http_get(&self, url: &str, error_message: &str) -> Result<String> {
         let headers = self.adapter().headers(self)?;
         Ok(self.runtime.http_get(url, &headers, error_message)?)
     }
 
-    /// [`Runtime::http_post`] of a JSON body with the adapter's headers.
     pub(crate) fn http_post(&self, url: &str, content: &str, error_message: &str) -> Result<String> {
         let headers = self.adapter().headers(self)?;
         let body = (ContentType::Json, content);
         Ok(self.runtime.http_post(url, &headers, body, error_message)?)
     }
 
-    /// With the adapter's headers; reads an error body and the stream as the provider does.
     fn request(&self, prompt: String) -> Result<Request> {
         let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         let url = self.url(protocol_intent(protocol))?.expect("a provider has an endpoint for each protocol it speaks");
@@ -179,7 +152,6 @@ impl<'a> Connection<'a> {
         Ok(request.decoding(move |event| adapter.decode_event(event)))
     }
 
-    /// Leaves out `source_turn` for a swipe; `overflow_retry` plans within one margin less.
     pub fn freeze_prompt_snapshot(
         &self,
         request_type: RequestType,
@@ -212,9 +184,6 @@ impl<'a> Connection<'a> {
         Ok((request, snapshot))
     }
 
-    /// As the adapter recovers from `error`: the same body with fresh headers, marked resent, or
-    /// a replan within one margin less; none when it does not, or has recovered so already, a
-    /// resend only before a replan.
     pub fn recover(
         &self,
         error: &transport::Error,
@@ -238,7 +207,6 @@ impl<'a> Connection<'a> {
         }
     }
 
-    /// Text completions add the system prompt; the samplers are overridden to allow a single token.
     pub fn connection_test_snapshot(&self) -> Result<Snapshot> {
         let protocol = self.chat.protocol(&self.config).ok_or(chat::Error::NoProvider)?;
         let mut candidates = Vec::new();
@@ -266,7 +234,6 @@ impl<'a> Connection<'a> {
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, None, RequestType::Completion, None))
     }
 
-    /// A provider that needs a credential refuses to without one, as every request does.
     pub fn test_connection(&self) -> Result<()> {
         self.adapter().headers(self)?;
         let snapshot = self.connection_test_snapshot()?;
@@ -275,7 +242,6 @@ impl<'a> Connection<'a> {
         Ok(())
     }
 
-    /// Records what the listing teaches; a provider without a model-list endpoint refuses.
     pub fn list_models(&self) -> Result<Vec<Model>> {
         let unavailable = Error::ModelPickerUnavailable(self.key);
         let url = self.url(EndpointIntent::ModelList)?.ok_or(unavailable)?;
@@ -283,7 +249,6 @@ impl<'a> Connection<'a> {
         Ok(self.adapter().decode_model_list(self.runtime, &body))
     }
 
-    /// Cached while the content is unchanged, else the backend's count stamped on the open chat.
     pub(crate) fn resolve_content_tokens(&self, message: &Message) -> Option<i64> {
         let content = message.content();
         let hash = hash_context_content(content);
@@ -328,18 +293,14 @@ impl ProviderCounts for Connection<'_> {
 }
 
 impl Runtime {
-    /// The state shared among the adapters, locked only while `f` runs.
     pub(crate) fn providers<R>(&self, f: impl FnOnce(&mut ProviderState) -> R) -> R {
         f(&mut self.lock().providers)
     }
 
-    /// The session's parity deltas, locked only while `f` runs.
     pub fn parity<R>(&self, f: impl FnOnce(&mut ParityDeltas) -> R) -> R {
         f(&mut self.lock().providers.parity)
     }
 
-    /// The slot only the adapter of `key` reads or writes, made on first use; locked only while
-    /// `f` runs.
     pub(crate) fn provider_state<T: Default + Send + 'static, R>(
         &self,
         key: ProviderKey,
@@ -358,7 +319,6 @@ impl Runtime {
         Connection::new(self, chat, &config)
     }
 
-    /// As a new chat would start with it.
     pub fn default_connection(&self) -> Result<Connection<'_>> {
         let config = self.config();
         let mut chat = Chat::new(None);
@@ -366,7 +326,6 @@ impl Runtime {
         Connection::new(self, &chat, &config)
     }
 
-    /// Only if the content still hashes to `hash`; returns whether it did.
     pub(super) fn stamp_content_tokens(&self, chat_id: &str, message_id: &str, tokens: u64, hash: String) -> bool {
         let mut shared = self.lock();
         let Some(chat) = shared.open_chat(chat_id) else {
@@ -386,7 +345,6 @@ impl Runtime {
         }
     }
 
-    /// At the provider's own address without an API key.
     pub(super) fn fetch_model_provider_list(&self, provider: &Provider) -> Result<Option<Vec<ModelProvider>>> {
         let Some(url) = provider.endpoint_url(EndpointIntent::ModelProviderList) else {
             return Ok(None);
@@ -395,7 +353,6 @@ impl Runtime {
         Ok(Some(provider.key.adapter().decode_model_provider_list(&body)))
     }
 
-    /// Records their names; a provider without a model-provider-list endpoint refuses.
     pub fn list_model_providers(&self, provider: &Provider) -> Result<Vec<ModelProvider>> {
         let providers =
             self.fetch_model_provider_list(provider)?.ok_or(Error::ModelProvidersUnavailable(provider.key))?;
@@ -415,12 +372,10 @@ impl Runtime {
         self.lock().providers.model_provider_names.is_empty()
     }
 
-    /// Learns context size and routed provider names only while the same opening stays open.
     pub fn refresh_chat_connection_metadata(&self, chat_id: &str) -> Result<()> {
         self.refresh_opening(chat_id, None).map(drop)
     }
 
-    /// With `opening` none, whichever opening; false when no provider or the opening changed.
     pub(super) fn refresh_opening(&self, chat_id: &str, opening: Option<u64>) -> Result<bool> {
         let connection = match self.connection(chat_id) {
             Err(Error::Chat(chat::Error::NoProvider)) => return Ok(false),
@@ -467,13 +422,11 @@ impl Runtime {
         Ok(true)
     }
 
-    /// As [`Connection::test_connection`], then refresh what it reports.
     pub fn test_chat_connection(&self, chat_id: &str) -> Result<()> {
         self.connection(chat_id)?.test_connection()?;
         self.refresh_chat_connection_metadata(chat_id)
     }
 
-    /// Of the named connection preset, or the default connection, with `values` set on it.
     pub fn list_library_connection_models(
         &self,
         name: Option<&str>,

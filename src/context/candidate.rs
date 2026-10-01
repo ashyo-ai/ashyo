@@ -1,5 +1,3 @@
-//! Collecting a chat's prompt candidates.
-
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
@@ -45,11 +43,9 @@ impl Collector {
     }
 }
 
-/// Serialized as an object of its `kind` with the kind's own fields beside it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
-    /// Included whenever its collector runs.
     #[default]
     #[strum(serialize = "Always included")]
     Always,
@@ -64,7 +60,6 @@ impl Trigger {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Provenance {
     pub collector: Collector,
-    /// Present, if only as null; an entry without it does not read back.
     #[serde(deserialize_with = "Option::deserialize")]
     pub tier: Option<String>,
     pub trigger: Trigger,
@@ -72,19 +67,16 @@ pub struct Provenance {
 }
 
 impl Provenance {
-    /// Always included, with no tier and no dependencies.
     pub fn new(collector: Collector) -> Provenance {
         Provenance { collector, trigger: Trigger::default(), tier: None, dependencies: Vec::new() }
     }
 }
 
-/// Empty when it is not text.
 fn text_setting(chat: &Chat, config: &Config, kind: Kind, key: &str) -> Result<String> {
     let value = chat.setting(config, kind, key)?.value;
     Ok(value.as_str().unwrap_or_default().to_owned())
 }
 
-/// Formatted as `template` sets, collected from `source_id`, skipped when that leaves it empty.
 fn collect_system_candidate(
     candidates: &mut Vec<Candidate>,
     template: &ContextTemplate,
@@ -103,7 +95,6 @@ fn collect_system_candidate(
     }
 }
 
-/// A persona or character `Name:` line opens a message; leading unmarked lines and empties drop.
 fn parse_example_message_block(block: &str, persona: &str, character: &str) -> Vec<(Role, String)> {
     let user_marker = format!("{persona}:");
     let assistant_marker = format!("{character}:");
@@ -140,7 +131,6 @@ fn parse_example_message_block(block: &str, persona: &str, character: &str) -> V
     messages
 }
 
-/// `{{user}}`/`{{char}}` expanded; a non-blank block parsing into no messages is one `system`.
 fn collect_example_message_candidates(
     candidates: &mut Vec<Candidate>,
     template: &ContextTemplate,
@@ -180,7 +170,6 @@ fn collect_example_message_candidates(
     }
 }
 
-/// Per enabled row of a section no earlier row has.
 fn collect_context_row_candidates(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
@@ -232,7 +221,6 @@ fn collect_context_row_candidates(
     Ok(())
 }
 
-/// Each enabled turn's active message but `skipped_turn`'s, parented to its turn.
 fn collect_chat_message_candidates(candidates: &mut Vec<Candidate>, chat: &Chat, skipped_turn: Option<&str>) {
     for turn in chat.path() {
         if !turn.enabled || skipped_turn == Some(turn.id.as_str()) {
@@ -256,7 +244,6 @@ fn collect_chat_message_candidates(candidates: &mut Vec<Candidate>, chat: &Chat,
     }
 }
 
-/// Read through the chat's overrides, formatted by its context template, skipped when empty.
 pub(crate) fn collect_system_prompt_candidate(
     candidates: &mut Vec<Candidate>,
     chat: &Chat,
@@ -275,7 +262,6 @@ pub(crate) fn collect_system_prompt_candidate(
     Ok(())
 }
 
-/// In prompt order; system prompt and rows skip when their formatted text is empty.
 pub fn collect_context_candidates(
     chat: &Chat,
     config: &Config,

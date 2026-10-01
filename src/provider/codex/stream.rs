@@ -1,5 +1,3 @@
-//! The Responses stream's events as the runtime applies them.
-
 use serde_json::Value;
 
 use super::SERVED_PROVIDER;
@@ -22,8 +20,6 @@ fn reasoning(text: String) -> Event {
     Event::Delta(Delta { reasoning: text, ..Delta::default() })
 }
 
-/// The finished response's usage and model, with `finish_reason`, served by OpenAI; the last
-/// event, which ends the stream whether or not the connection closes.
 fn finished(data: &Value, finish_reason: Option<String>) -> Event {
     let response = value(data, "response");
     let usage = response.and_then(|response| value(response, "usage"));
@@ -39,8 +35,6 @@ fn finished(data: &Value, finish_reason: Option<String>) -> Event {
     })
 }
 
-/// The event's `error`, else its response's, read for its message and code, either nested one
-/// deeper under `error`; the code leads.
 fn failure(data: &Value) -> String {
     let error = value(data, "error")
         .or_else(|| value(data, "response").and_then(|response| value(response, "error")))
@@ -58,8 +52,6 @@ fn failure(data: &Value) -> String {
     }
 }
 
-/// None or `[DONE]` ends the stream, and so do `response.completed` and `response.incomplete`
-/// after their delta; an event of a type the runtime does not apply is an empty delta.
 pub fn decode_event(event: Option<&str>) -> Result<Event> {
     let Some(event) = event.filter(|event| *event != "[DONE]") else {
         return Ok(Event::Done);
@@ -69,8 +61,6 @@ pub fn decode_event(event: Option<&str>) -> Result<Event> {
     Ok(match kind {
         "response.output_text.delta" => content(text(&data, "delta")),
         "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => reasoning(text(&data, "delta")),
-        // A part's deltas carry no break before the next, so every part after the first opens a
-        // blank line.
         "response.reasoning_summary_part.added" if value(&data, "summary_index").and_then(Value::as_u64) > Some(0) => {
             reasoning("\n\n".to_owned())
         }

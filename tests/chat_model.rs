@@ -8,12 +8,9 @@ use ashyo::chat::{
 use ashyo::config::Config;
 use serde_json::{Value, json};
 
-#[path = "support/bundle.rs"]
-mod bundle;
-#[path = "support/json.rs"]
-mod json;
-#[path = "support/scratch.rs"]
-mod scratch;
+use crate::bundle;
+use crate::json;
+use crate::scratch;
 
 use bundle::{generated, human, message, model, ts, turn, user};
 use json::map;
@@ -26,7 +23,6 @@ fn alternate_ids(turn: &Turn) -> Vec<&str> {
     turn.alternates.iter().map(Message::id).collect()
 }
 
-/// `turns` each hanging from the one before it: a chat's turns that never branched.
 fn chain(mut turns: Vec<Turn>) -> Vec<Turn> {
     for index in 1..turns.len() {
         turns[index].parent = Some(turns[index - 1].id.clone());
@@ -34,7 +30,6 @@ fn chain(mut turns: Vec<Turn>) -> Vec<Turn> {
     turns
 }
 
-/// A chat that never branched: `turns` chained, the last the leaf.
 fn chat(turns: Vec<Turn>) -> Chat {
     let mut chat = Chat::new(None);
     chat.state.leaf = turns.last().map(|turn| turn.id.clone());
@@ -50,11 +45,8 @@ fn turn_ids(chat: &Chat) -> Vec<&str> {
     chat.turns.iter().map(|t| t.id.as_str()).collect()
 }
 
-// Turn container.
-
 #[test]
 fn inserting_an_alternate_shifts_the_active_index_past_it_and_appending_activates_the_new_one() {
-    // The insertion index, the alternates after, and the active index after, from `a b c` with `b` active.
     let cases = [(0, ["x", "a", "b", "c"], 2), (1, ["a", "x", "b", "c"], 2), (2, ["a", "b", "x", "c"], 1)];
     for (index, ids, active) in cases {
         let mut turn = alternates(&["a", "b", "c"], 1);
@@ -72,7 +64,6 @@ fn inserting_an_alternate_shifts_the_active_index_past_it_and_appending_activate
 
 #[test]
 fn deleting_an_alternate_keeps_the_active_one_or_activates_the_next_or_the_new_last() {
-    // The alternates and the active index, the deleted index, then the alternates and the active index after.
     type Case<'a> = (&'a [&'a str], usize, usize, &'a [&'a str], Option<usize>);
     let cases: [Case; 5] = [
         (&["a", "b", "c"], 1, 0, &["b", "c"], Some(0)),
@@ -92,7 +83,6 @@ fn deleting_an_alternate_keeps_the_active_one_or_activates_the_next_or_the_new_l
 
 #[test]
 fn moving_an_alternate_keeps_the_active_one_active_and_onto_its_own_index_changes_nothing() {
-    // The active index and the move, then the alternates and the active index after, from `a b c d`.
     let cases = [
         (1, (0, 2), ["b", "c", "a", "d"], 0),
         (1, (3, 0), ["d", "a", "b", "c"], 2),
@@ -111,8 +101,6 @@ fn moving_an_alternate_keeps_the_active_one_active_and_onto_its_own_index_change
     turn.move_item(1, 1);
     assert_eq!(turn, alternates(&["a", "b"], 0));
 }
-
-// Chat container.
 
 #[test]
 fn chat_insert_places_the_turn_before_at_or_after_others() {
@@ -173,8 +161,6 @@ fn finding_an_unknown_turn_or_message_fails() {
     assert!(matches!(error, Error::MessageNotFound));
     assert_eq!(error.to_string(), "Message not found.");
 }
-
-// Operations.
 
 #[test]
 fn register_turn_appends_it() {
@@ -438,9 +424,6 @@ fn chat_duration_rounds_the_active_messages_sum() {
     assert_eq!(chat_with(&[1.2, 0.2]).duration(), 1);
 }
 
-// The turn tree.
-
-/// The ids of the path's turns, root first.
 fn path_ids(chat: &Chat) -> Vec<&str> {
     chat.path().into_iter().map(|turn| turn.id.as_str()).collect()
 }
@@ -453,7 +436,6 @@ fn child(id: &str, parent: Option<&str>) -> Turn {
     Turn { parent: parent.map(str::to_owned), ..turn(id, vec![user(&format!("{id}-m"))], 0) }
 }
 
-/// A chat whose turns hang as `tree` says, each `(id, parent)`, on the branch ending at `leaf`.
 fn tree(tree: &[(&str, Option<&str>)], leaf: &str) -> Chat {
     let mut chat = Chat::new(None);
     chat.turns = (tree.iter()).map(|&(id, parent)| child(id, parent)).collect();
@@ -461,7 +443,6 @@ fn tree(tree: &[(&str, Option<&str>)], leaf: &str) -> Chat {
     chat
 }
 
-/// a → b → c, with b's branch x → y beside c.
 fn forked(leaf: &str) -> Chat {
     tree(&[("a", None), ("b", Some("a")), ("c", Some("b")), ("x", Some("b")), ("y", Some("x"))], leaf)
 }
@@ -541,7 +522,6 @@ fn a_reply_hangs_from_the_turn_it_was_generated_after() {
     assert_eq!(path_ids(&chat), ["a", "b", "r", "t"]);
 }
 
-/// The ids of the branch ending at the turn with `id`, root first.
 fn branch<'a>(chat: &'a Chat, id: &'a str) -> Vec<&'a str> {
     let mut ids = vec![id];
     let mut step = parent(chat, id);
@@ -726,8 +706,6 @@ fn a_fork_copies_the_path_down_to_the_turn_with_its_labels_and_settings() {
     assert!(matches!(error, Error::StreamingInProgress));
 }
 
-// Bundle conversion.
-
 fn transcript() -> Vec<Turn> {
     vec![
         turn("t1", vec![message("m1", Role::User, "Ada"), user("m2")], 0),
@@ -840,7 +818,6 @@ fn a_new_chat_selects_the_shipped_defaults() {
     assert!(chat.turns.is_empty());
 }
 
-/// Whether `id` is a lowercase hyphenated version 4, variant 1 uuid.
 fn uuid_shape(id: &str) -> bool {
     let bytes = id.as_bytes();
     id.len() == 36
@@ -850,9 +827,6 @@ fn uuid_shape(id: &str) -> bool {
         && b"89ab".contains(&bytes[19])
 }
 
-// Loading with normalization.
-
-/// A config holding every item the full state names.
 fn full_config() -> Config {
     Config::from_value(&json!({
         "connection_presets": [
@@ -871,7 +845,6 @@ fn full_config() -> Config {
     .unwrap()
 }
 
-/// A bundle selecting every item of [`full_config`], each selection with overrides.
 fn full_bundle(turns: Vec<Turn>) -> Bundle {
     let mut bundle = bundle();
     bundle.state.leaf = turns.last().map(|turn| turn.id.clone());
@@ -894,7 +867,6 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     bundle
 }
 
-/// Written as no rewrite would: compact `state.json`, trailing spaces in `messages.jsonl`.
 struct Written {
     state: String,
     messages: String,

@@ -5,7 +5,6 @@ const SENTENCE_ENDS: [char; 4] = ['.', '!', '?', '…'];
 
 const SENTENCE_CLOSERS: [char; 8] = ['"', '\'', '’', '”', '*', ')', ']', '»'];
 
-/// Keeps at most two line feeds per run.
 fn normalize_whitespace(text: &str) -> String {
     let mut run = 0;
     let mut normalized = String::with_capacity(text.len());
@@ -22,7 +21,6 @@ fn normalize_whitespace(text: &str) -> String {
     trim_whitespace(&normalized).to_owned()
 }
 
-/// Keeps closing quotes, asterisks, and brackets after the last sentence end; all without one.
 fn trim_incomplete_sentence(text: &str) -> &str {
     let Some(end) = text.rfind(SENTENCE_ENDS) else {
         return text;
@@ -32,7 +30,6 @@ fn trim_incomplete_sentence(text: &str) -> &str {
     &text[..cut]
 }
 
-/// Model output also loses an incomplete trailing sentence.
 pub fn apply_context_formatting(template: &ContextTemplate, text: &str, output: bool) -> String {
     let text = if template.normalize_whitespace { normalize_whitespace(text) } else { text.to_owned() };
     let text =

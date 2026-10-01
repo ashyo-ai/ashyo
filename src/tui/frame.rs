@@ -1,5 +1,3 @@
-//! The screen; below 24 by 12, the resize notice.
-
 use ashyo::config::ColorScheme;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -21,30 +19,22 @@ use super::{keyshelp, status};
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
 
-/// The rows the transcript keeps whatever else takes rows.
 const MIN_TRANSCRIPT_ROWS: i32 = 5;
-/// The share of the rows a docked prompt takes at most.
 const PROMPT_CAP: f64 = 0.40;
-/// The rows the composer's text takes at most before it scrolls.
 const COMPOSER_MAX_ROWS: i32 = 5;
 const COMPOSER_CHROME: i32 = 2;
-/// The columns left of the composer's text: the `❯` on its first row, blanks after.
 const COMPOSER_GUTTER: u16 = 2;
-/// The columns left of the transcript's text: its mark, and a blank.
 const TRANSCRIPT_GUTTER: u16 = 2;
 
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
 const QUIT_KEYS: &str = "  y: quit   n / esc: keep working";
 
-/// The spinner the activity row turns, a frame every 120 milliseconds.
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Layout {
     pub transcript: u16,
-    /// The activity row and the blank over it, while a generation runs.
     pub activity: u16,
-    /// Its rule, its content, and its keys.
     pub prompt: u16,
     pub prompt_content: u16,
     pub body: u16,
@@ -52,7 +42,6 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// The prompt is capped at 40% and never takes the transcript's five rows; the composer's five.
     pub fn new(height: u16, active: bool, prompt: Option<(u16, usize)>, text: usize, rows: usize) -> Layout {
         let height = i32::from(height);
         let activity = if active { 2 } else { 0 };
@@ -100,7 +89,6 @@ impl Layout {
     }
 }
 
-/// Three quarters of the screen, centered; returns the border, the title row, and the window.
 pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let (w, h) = (screen.width, screen.height);
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
@@ -120,7 +108,6 @@ fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
 }
 
 impl App {
-    /// The one the color scheme list highlights while it is up, else the preferences'.
     pub fn scheme(&self) -> ColorScheme {
         let previewed = match self.boxes.last() {
             Some(Surface::Settings(settings)) => settings.previewed_scheme(),
@@ -129,17 +116,14 @@ impl App {
         previewed.unwrap_or(self.ui.color_scheme)
     }
 
-    /// Whether the terminal is too small to draw the frame on, and input is held.
     pub fn too_small(&self) -> bool {
         self.size.0 < MIN_WIDTH || self.size.1 < MIN_HEIGHT
     }
 
-    /// The width less the scrollbar, the blank before it, and the gutter.
     pub fn text_width(&self) -> usize {
         usize::from(self.size.0.saturating_sub(2 + COMPOSER_GUTTER))
     }
 
-    /// The quit question over whatever else is docked, the deletion's question; none for actions.
     pub fn prompt_lines(&self) -> Vec<String> {
         let question = match &self.docked {
             _ if self.quit_prompt.is_some() => QUIT_QUESTION,
@@ -149,7 +133,6 @@ impl App {
         wrap_words(question, usize::from(self.size.0.saturating_sub(2)))
     }
 
-    /// The docked prompt's rows under its content: its keys, or one row an action.
     fn prompt_footer(&self) -> Vec<Line<'static>> {
         let keys = match &self.docked {
             _ if self.quit_prompt.is_some() => QUIT_KEYS,
@@ -170,7 +153,6 @@ impl App {
         vec![Line::raw(keys)]
     }
 
-    /// The rows the composer takes: its text's, or the two rows selecting turns reads.
     fn composer_text_rows(&self) -> usize {
         match self.chat.as_ref().and_then(|chat| chat.selection_lines()) {
             Some(_) => 2,
@@ -186,14 +168,12 @@ impl App {
         Layout::new(self.size.1, self.live().is_some(), prompt, self.composer_text_rows(), dock)
     }
 
-    /// The rows a dock opening now would have: none when the terminal has no room for one.
     pub fn dock_room(&self) -> usize {
         let layout = self.layout_with(0);
         let taken = 1 + layout.prompt + layout.composer_rows() + MIN_TRANSCRIPT_ROWS as u16;
         usize::from(self.size.1.saturating_sub(taken)).min(LIMIT)
     }
 
-    /// Lay the frame out for its size and what it holds, closing a dock it has no room for.
     pub fn lay_out(&mut self) {
         let width = self.text_width();
         self.composer.editor.set_width(width);
@@ -209,7 +189,6 @@ impl App {
         }
     }
 
-    /// Every cell is painted in the scheme's base first.
     pub fn render(&mut self, frame: &mut Frame) {
         let area = frame.area();
         theme::show(self.scheme());
@@ -239,7 +218,6 @@ impl App {
         self.render_box(frame);
     }
 
-    /// A notice naming each dimension that is short, centered both ways.
     fn render_resize(&self, frame: &mut Frame) {
         let area = frame.area();
         let (w, h) = self.size;
@@ -332,13 +310,11 @@ impl App {
         view.rows = rows;
     }
 
-    /// The selection's ends, the earlier first.
     pub fn selection_bounds(&self) -> ((usize, usize), (usize, usize)) {
         let (a, b) = (self.selection.anchor, self.selection.head);
         if b < a { (b, a) } else { (a, b) }
     }
 
-    /// The activity row, under a blank: the spinner, what the generation does, and how long.
     fn render_activity(&self, frame: &mut Frame) {
         let Some(live) = self.live() else {
             return;
@@ -365,7 +341,6 @@ impl App {
         put(buffer, 0, y, &rule, self.size.0);
     }
 
-    /// A bare rule, the question, and its keys; or the rule and the actions behind the `❯` band.
     fn render_prompt(&mut self, frame: &mut Frame) {
         if !self.docked_prompt() {
             return;
@@ -392,7 +367,6 @@ impl App {
         }
     }
 
-    /// Text between rules behind the `❯` gutter, the argument hint, and a bar once it overflows.
     fn render_composer(&mut self, frame: &mut Frame) {
         let (w, _) = self.size;
         let top = self.layout.composer_top();
@@ -427,14 +401,12 @@ impl App {
             {
                 line.spans.push(Span::styled(hint.clone(), fg(P.muted)));
             }
-            // The blank before the bar holds the cursor past a row the text fills.
             put(buffer, COMPOSER_GUTTER, y, &line, text as u16 + 1);
         }
         let window = Rect::new(0, top + 1, w, self.layout.body);
         scrollbar(buffer, window, self.composer_offset, rows.len());
     }
 
-    /// Label, description muted but on the highlighted row, tail right-aligned in a shared column.
     fn render_dock(&self, frame: &mut Frame) {
         let Some(dock) = &self.dock else {
             return;

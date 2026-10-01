@@ -1,5 +1,3 @@
-//! Evicts by estimates, then verifies by provider count.
-
 use log::{Level, debug, log_enabled};
 
 use crate::chat::{Error, Result};
@@ -7,14 +5,12 @@ use crate::prompt::{Candidate, CandidateKind, Role};
 
 use super::{Budget, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, RequestType, Snapshot};
 
-/// Applies while seeding and again while verifying.
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
 
 fn find_last_chat_message(candidates: &[Candidate], role: Role) -> Option<usize> {
     candidates.iter().rposition(|item| item.kind == CandidateKind::ChatMessage && item.role == role)
 }
 
-/// Lowest priority first; never the last user message, nor the last assistant one when continuing.
 fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
     let candidates = &snapshot.plan.candidates;
     let pinned = find_last_chat_message(candidates, Role::User);
@@ -29,7 +25,6 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
     droppable
 }
 
-/// All of them if they cannot shed `over` by their estimates.
 fn extend_context_eviction(candidates: &[Candidate], droppable: &[usize], drop_count: usize, over: i64) -> usize {
     let mut shed = 0;
     let mut index = drop_count;
@@ -40,7 +35,6 @@ fn extend_context_eviction(candidates: &[Candidate], droppable: &[usize], drop_c
     index
 }
 
-/// The example messages as one run by priority, then each contiguous run of the rest oldest first.
 fn record_context_evictions(snapshot: &mut Snapshot, droppable: &[usize], drop_count: usize) {
     let plan = &mut snapshot.plan;
     let candidates = &plan.candidates;
@@ -58,7 +52,6 @@ fn record_context_evictions(snapshot: &mut Snapshot, droppable: &[usize], drop_c
     plan.rejected = rejected;
 }
 
-/// A count only approximating the backend's gets the margin on top of the effective budget.
 fn check_context_plan_fits(snapshot: &Snapshot, budget: &Budget) -> Result<()> {
     let Some(measured) = &snapshot.measured_count else {
         return Ok(());
@@ -72,7 +65,6 @@ fn check_context_plan_fits(snapshot: &Snapshot, budget: &Budget) -> Result<()> {
 }
 
 impl Estimator<'_> {
-    /// Rendered rows' estimates change once the selection changes.
     fn refresh_context_row_estimates(&self, snapshot: &mut Snapshot) {
         if snapshot.inputs.rows.is_empty() {
             return;
@@ -91,7 +83,6 @@ impl Estimator<'_> {
         self.refresh_context_row_estimates(snapshot);
     }
 
-    /// None when nothing is left to drop.
     fn evict_context_overflow(
         &self,
         snapshot: &mut Snapshot,
@@ -106,7 +97,6 @@ impl Estimator<'_> {
         })
     }
 
-    /// Stops when it fits `effective`, nothing is left to drop, or the passes run out.
     fn seed_context_plan(&self, snapshot: &mut Snapshot, droppable: &[usize], effective: i64) -> usize {
         let mut drop_count = 0;
         for _ in 0..MAX_PREFLIGHT_PASSES {
@@ -122,7 +112,6 @@ impl Estimator<'_> {
         drop_count
     }
 
-    /// Without a count, nothing more is dropped.
     fn verify_context_plan(
         &self,
         snapshot: &mut Snapshot,
@@ -148,7 +137,6 @@ impl Estimator<'_> {
         (drop_count, passes)
     }
 
-    /// `overflow_retry` plans a margin less after a too-long refusal; with no budget, measures.
     pub fn plan_prompt_snapshot(&self, snapshot: &mut Snapshot, overflow_retry: bool) -> Result<()> {
         let Some(budget) = snapshot.budget else {
             self.measure_prompt_snapshot(snapshot);

@@ -1,5 +1,3 @@
-//! The status line: overflow drops the right part, then left pieces, not the report.
-
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -8,13 +6,10 @@ use super::chat::Chat;
 use super::format::{spans_width, width};
 use super::theme::{P, fg};
 
-/// The bar takes what the line leaves, never more.
 const MAX_BAR_CELLS: usize = 24;
 
-/// A line that cannot keep this gap before its right part loses it.
 const RIGHT_GAP: usize = 2;
 
-/// A token count as `812`, `237.4k`, or `1.05m`; nothing for none.
 pub fn count(tokens: i64) -> String {
     if tokens <= 0 {
         return String::new();
@@ -31,13 +26,11 @@ pub fn count(tokens: i64) -> String {
     }
 }
 
-/// Right-aligned in six cells, so what follows stands in one column.
 fn aligned(tokens: i64) -> String {
     let count = if tokens <= 0 { "0".to_owned() } else { count(tokens) };
     format!("{count:>6}")
 }
 
-/// Full cells, an eighth-step part cell, then the rail.
 pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     if cells == 0 {
         return Vec::new();

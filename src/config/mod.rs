@@ -1,5 +1,3 @@
-//! The file holds only what differs from the defaults; load fills defaults and never rewrites it.
-
 pub mod builtin;
 mod card;
 mod defaults;
@@ -27,10 +25,8 @@ pub use schema::*;
 
 pub use crate::provider::ProviderKey;
 
-/// The only valid config version until a release is published.
 pub const VERSION: i64 = 0;
 
-/// `providers` and `sampler_defaults` are code-owned: from [`builtin`], never in the file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
     pub version: i64,
@@ -46,12 +42,10 @@ pub struct Config {
     pub system_prompts: Vec<SystemPrompt>,
     pub personas: Vec<Persona>,
     pub characters: Vec<Character>,
-    /// Copied into a new chat's state and never read by a chat afterwards; its leaf is always none.
     pub defaults: State,
 }
 
 impl Default for Config {
-    /// Named vectors are sorted by name as a load would sort them.
     fn default() -> Self {
         Config {
             version: VERSION,
@@ -72,14 +66,12 @@ impl Default for Config {
     }
 }
 
-/// Sorted as a load sorts them.
 fn sorted_builtins<T: node::Shipped>() -> Vec<T> {
     let mut items = T::builtins();
     node::sort_by_name(&mut items);
     items
 }
 
-/// `$XDG_CONFIG_HOME/ashyo/ashyo.json`, else `$HOME/.config/ashyo/ashyo.json`.
 pub fn default_path() -> Result<PathBuf> {
     let absolute = |name| env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute());
     let base = absolute("XDG_CONFIG_HOME")

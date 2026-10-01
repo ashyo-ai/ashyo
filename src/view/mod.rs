@@ -1,5 +1,3 @@
-//! Plain data the TUI reads in-process.
-
 mod appearance;
 mod chat;
 mod connection;
@@ -35,7 +33,6 @@ pub(crate) use listing::list_chats;
 pub use crate::config::Number;
 use crate::config::{Field, Kind, Protocol};
 
-/// The label a spec shows the field under; none for a field no spec shows.
 pub(crate) fn field_label(field: &Field) -> Option<String> {
     let (kind, key) = match field {
         Field::Item(kind, key) => (*kind, key.as_str()),

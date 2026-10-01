@@ -1,5 +1,3 @@
-//! Estimating through the shipped vocabularies the binary's runtimes share.
-
 #![allow(dead_code)]
 
 use ashyo::context::{Estimator, ProviderCounts};
@@ -9,7 +7,6 @@ use ashyo::tokenizer::find_canonical_vocabulary;
 
 pub use crate::scratch::vocabularies;
 
-/// Counts nothing, and selects the vocabulary a provider knowing no model slugs would.
 pub struct NoCounts;
 
 impl ProviderCounts for NoCounts {
@@ -18,7 +15,6 @@ impl ProviderCounts for NoCounts {
     }
 }
 
-/// The vocabulary the inputs' model selects before any model listing taught an alias.
 pub fn vocabulary_knowing_no_slugs(inputs: &Inputs) -> Option<&'static str> {
     let model = inputs.model.as_deref()?;
     if inputs.provider != openrouter::KEY {

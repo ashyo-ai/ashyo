@@ -1,6 +1,3 @@
-//! Logs method, URL, status, duration at `debug`, bodies at `trace`; never headers (credentials),
-//! and never a secret call's bodies.
-
 use std::cell::RefCell;
 use std::io;
 use std::sync::Arc;
@@ -21,22 +18,16 @@ use super::endpoint::{GATED_CONNECT_TIMEOUT, WAIT_INTERVAL};
 
 pub(crate) enum Reply<T> {
     Ok(T),
-    /// The server answered with a 4xx or 5xx status and this body.
-    Rejected {
-        status: u16,
-        body: String,
-    },
+    Rejected { status: u16, body: String },
     TimedOut,
     Failed(String),
     Broken(ureq::Error),
 }
 
 thread_local! {
-    /// The cancellation of the request whose calls this thread makes, if it makes a request's.
     static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
 }
 
-/// A cancelled call's pending read gives up within the wait interval and its next write fails.
 pub(crate) fn cancel_calls_on_this_thread(cancel: Arc<AtomicBool>) {
     CANCEL.set(Some(cancel));
 }
@@ -49,7 +40,6 @@ fn cancelled_error() -> ureq::Error {
     ureq::Error::Io(io::Error::new(io::ErrorKind::ConnectionAborted, "the request was cancelled"))
 }
 
-/// Bounds each socket read: ureq bounds only phases, so a silent stream would hold a read forever.
 #[derive(Debug)]
 struct ReadBound;
 
@@ -62,7 +52,6 @@ impl<In: Transport> Connector<In> for ReadBound {
     }
 }
 
-/// A read waits in wait-interval slices on a cancellable thread; a cancelled call writes nothing.
 #[derive(Debug)]
 struct BoundedReads<T> {
     inner: T,
@@ -70,7 +59,6 @@ struct BoundedReads<T> {
 }
 
 impl<T: Transport> BoundedReads<T> {
-    /// A timed-out slice is no failure until `timeout` passes, then fails as one wait of it would.
     fn await_input_sliced(&mut self, timeout: NextTimeout, cancel: &AtomicBool) -> Result<bool, ureq::Error> {
         let deadline = timeout.not_zero().and_then(|limit| Instant::now().checked_add(*limit));
         loop {
@@ -124,7 +112,6 @@ impl<T: Transport> Transport for BoundedReads<T> {
     }
 }
 
-/// Statuses are answers, not errors; connects time out after 10 s; the read bound sits under TLS.
 pub(crate) fn agent() -> Agent {
     let config =
         Agent::config_builder().http_status_as_error(false).timeout_connect(Some(GATED_CONNECT_TIMEOUT)).build();
@@ -136,16 +123,12 @@ pub(crate) fn agent() -> Agent {
     Agent::with_parts(config, connector, DefaultResolver::default())
 }
 
-/// The largest body a secret call reads, an OAuth answer among them.
 const SECRET_BODY_LIMIT: u64 = 1 << 20;
 
-/// What a request's body is.
-/// What a request's body is, as its MIME type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum ContentType {
     #[strum(serialize = "application/json")]
     Json,
-    /// As an OAuth token call posts.
     #[strum(serialize = "application/x-www-form-urlencoded")]
     Form,
 }
@@ -156,7 +139,6 @@ impl ContentType {
     }
 }
 
-/// Each of `headers`, in order.
 fn headers<B>(builder: RequestBuilder<B>, headers: &[(String, String)]) -> RequestBuilder<B> {
     (headers.iter()).fold(builder, |builder, (name, value)| builder.header(name, value))
 }
@@ -183,7 +165,6 @@ impl<'a> Call<'a> {
         Call { method, url, start: Instant::now() }
     }
 
-    /// Log the call's answer, or that it got none.
     fn log(&self, status: Option<u16>) {
         let (method, url) = (self.method, self.url);
         let elapsed = self.start.elapsed().as_secs_f64();
@@ -230,7 +211,6 @@ fn read_all(body: Body) -> Result<String, ureq::Error> {
     body.into_with_config().limit(u64::MAX).read_to_string()
 }
 
-/// Receiving the response and its body each time out after `read_timeout`.
 pub(crate) fn get(agent: &Agent, url: &str, sent: &[(String, String)], read_timeout: Duration) -> Reply<String> {
     let call = Call::start("GET", url);
     let request = headers(agent.get(url), sent)
@@ -242,7 +222,6 @@ pub(crate) fn get(agent: &Agent, url: &str, sent: &[(String, String)], read_time
     finish(&call, request.call(), |body| read_logged(&call, body))
 }
 
-/// Receiving the response and its body each time out after `read_timeout`.
 pub(crate) fn post(
     agent: &Agent,
     url: &str,
@@ -261,7 +240,6 @@ pub(crate) fn post(
     finish(&call, request.send(content), |body| read_logged(&call, body))
 }
 
-/// A JSON body; the streamed body times out only per read, after `read_timeout` without data.
 pub(crate) fn post_stream(
     agent: &Agent,
     url: &str,
@@ -279,8 +257,6 @@ pub(crate) fn post_stream(
     finish(&call, request.send(content), |body| Ok(body.into_reader()))
 }
 
-/// A post whose bodies both ways are secrets, never logged, the answer's bounded at 1 MiB; every
-/// status is an answer, each with its body; receiving each times out after `timeout`.
 pub(crate) fn post_secret(
     agent: &Agent,
     url: &str,

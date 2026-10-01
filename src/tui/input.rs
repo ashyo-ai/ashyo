@@ -1,5 +1,3 @@
-//! Keys, mouse, selection, and history input.
-
 use std::time::Duration;
 
 use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
@@ -17,7 +15,6 @@ use super::format::char_width;
 use super::frame::box_areas;
 use super::scroll::{WHEEL_STEP, moved};
 
-/// A second Ctrl-C quits in it, and a second Esc clears the composer in it.
 const PAIR_WINDOW: Duration = Duration::from_millis(500);
 
 pub const NO_CHAT: &str = "no chat is open; press ctrl+s to pick a chat";
@@ -32,7 +29,6 @@ fn plain(key: &KeyEvent, code: KeyCode) -> bool {
     key.code == code && key.modifiers.is_empty()
 }
 
-/// The start of the character covering `column`, or the end.
 fn byte_at(text: &str, column: usize) -> usize {
     let mut taken = 0;
     for (at, c) in text.char_indices() {
@@ -55,7 +51,6 @@ fn byte_after(text: &str, column: usize) -> usize {
     text.len()
 }
 
-/// Stops at the slash starting the last segment, so a press takes back one segment.
 fn slash_segment(before: &str) -> Option<usize> {
     let end = before.trim_end().len();
     let start = before[..end].rfind(char::is_whitespace).map_or(0, |i| i + 1);
@@ -80,7 +75,6 @@ impl App {
         }
     }
 
-    /// The paste answer, then prompt, selection, search, box, dock, edit, chords, focused region.
     pub fn handle_key(&mut self, key: KeyEvent) {
         if self.capture_key(&key) || self.too_small() {
             return;
@@ -163,7 +157,6 @@ impl App {
         }
     }
 
-    /// Its escape arrives as keys: `Alt-]` opens it, `Ctrl-G` or `Alt-\` closes it.
     fn capture_key(&mut self, key: &KeyEvent) -> bool {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         match self.capture.take() {
@@ -189,13 +182,11 @@ impl App {
         }
     }
 
-    /// Owns every key while docked: `y` quits, `n` and Esc keep the generation running.
     fn quit_prompt_key(&mut self, key: KeyEvent) {
         match key.code {
             KeyCode::Char('y') if key.modifiers.is_empty() => self.quit = true,
             KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if let Some(back) = self.quit_prompt.take() {
-                    // Resolved meanwhile, what was docked has no focus to go back to.
                     let back = if back == Focus::Prompt && self.docked.is_none() { self.docked_return } else { back };
                     self.set_focus(back);
                 }
@@ -208,7 +199,6 @@ impl App {
         self.selection.on || self.composer.editor.selection().is_some()
     }
 
-    /// The transcript's as it was said rather than as it wrapped, else the composer's.
     pub fn selected_text(&self) -> Option<String> {
         if self.selection.on {
             return Some(self.transcript_text());
@@ -216,7 +206,6 @@ impl App {
         self.composer.editor.selected_text().map(str::to_owned)
     }
 
-    /// Each text sliced from the first selected cell to the last, joined by a blank line.
     fn transcript_text(&self) -> String {
         let (start, end) = self.selection_bounds();
         let rows = &self.transcript.rows;
@@ -270,7 +259,6 @@ impl App {
         self.clear_selection();
     }
 
-    /// Ctrl-C and Ctrl-Shift-C copy, Ctrl-X cuts the composer's, and Esc takes it down.
     fn selection_key(&mut self, key: &KeyEvent) -> bool {
         if !self.has_selection() {
             return false;
@@ -298,7 +286,6 @@ impl App {
         false
     }
 
-    /// The top box owns every key.
     fn box_key(&mut self, key: KeyEvent) {
         let visible = usize::from(box_areas(self.frame_area()).2.height);
         let command = match self.boxes.last_mut() {
@@ -337,7 +324,6 @@ impl App {
         Rect::new(0, 0, self.size.0, self.size.1)
     }
 
-    /// Answered ahead of the composer; a command's argument values are offered untouched.
     fn dock_key(&mut self, key: &KeyEvent) -> bool {
         let visible = usize::from(self.layout.dock).max(1);
         let Some(dock) = &mut self.dock else {
@@ -391,7 +377,6 @@ impl App {
         true
     }
 
-    /// As an undo step.
     fn put_composer(&mut self, text: String) {
         self.composer.edit(EditKind::Other, |editor| {
             let end = text.len();
@@ -399,7 +384,6 @@ impl App {
         });
     }
 
-    /// Opened only where there is room: the history or models while either is up, else commands.
     fn derive_dock(&mut self) {
         let open = self.dock.is_some();
         let temporary = self.chat.as_ref().is_some_and(|chat| chat.view.temporary);
@@ -417,7 +401,6 @@ impl App {
         }
     }
 
-    /// The history is read again first, since another Ashyo may have sent since.
     fn open_history_dock(&mut self) {
         if self.focus != Focus::Composer || self.dock.as_ref().is_some_and(Dock::is_history) || self.dock_room() == 0 {
             return;
@@ -432,14 +415,12 @@ impl App {
         }
     }
 
-    /// Only from an empty composer, since a draft is what the picker would take as its filter.
     fn request_model_picker(&mut self) {
         if self.focus == Focus::Composer && self.composer.text().trim().is_empty() {
             self.open_model_picker();
         }
     }
 
-    /// Opens on the loading row; the listing runs off-thread and [`App::answer`] fills it.
     fn open_model_picker(&mut self) {
         let Some(chat) = &self.chat else {
             return self.fail(Failure::refusal(NO_CHAT));
@@ -452,7 +433,6 @@ impl App {
         self.dock = Some(Dock::loading(request, current));
     }
 
-    /// Only from an empty composer or the unedited last recall; past the newest empties it.
     fn history_key(&mut self, up: bool) -> bool {
         if (self.recall.as_ref()).is_some_and(|(index, _)| *index >= self.history.len()) {
             self.recall = None;
@@ -483,7 +463,6 @@ impl App {
         true
     }
 
-    /// As a step, the dock closed.
     fn recall_entry(&mut self, index: usize) {
         let text = self.history[index].text.clone();
         self.dock = None;
@@ -491,7 +470,6 @@ impl App {
         self.recall = Some((index, text));
     }
 
-    /// The list the file reads back replaces the one held; unwritable, the text goes atop the held.
     fn record_input(&mut self, text: &str) {
         if text.is_empty() {
             return;
@@ -523,7 +501,6 @@ impl App {
         }
     }
 
-    /// While a generation runs in any open chat, dock a prompt asking first.
     fn request_quit(&mut self) {
         if !self.streaming() {
             self.quit = true;
@@ -536,7 +513,6 @@ impl App {
         }
     }
 
-    /// The clipboard tool's text, else ask the terminal for it.
     pub fn paste_key(&mut self) {
         match (self.read_clipboard)() {
             Ok(text) => self.paste(&text),
@@ -547,7 +523,6 @@ impl App {
         }
     }
 
-    /// A textual value edited in its row, a name or a path it asks for, or the models' filter.
     fn box_takes_text(&self) -> bool {
         match self.boxes.last() {
             Some(Surface::Settings(settings)) => settings.takes_text(),
@@ -556,7 +531,6 @@ impl App {
         }
     }
 
-    /// In place of the composer's selection; nothing else lands while a box is up.
     pub fn paste(&mut self, text: &str) {
         if text.is_empty() {
             return;
@@ -574,14 +548,12 @@ impl App {
         if self.quit_prompt.is_some() {
             return;
         }
-        // Terminals send a paste's line feeds as CR (tmux, xterm).
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         self.set_focus(Focus::Composer);
         self.composer.edit(EditKind::Other, |editor| editor.insert_str(&text));
         self.derive_dock();
     }
 
-    /// The docked prompt is a region only while it is docked.
     fn step_focus(&mut self, delta: isize) {
         let mut order = vec![Focus::Transcript];
         if self.docked_prompt() {
@@ -601,7 +573,6 @@ impl App {
         self.quit_prompt.is_some() || self.docked.is_some()
     }
 
-    /// Order: selection mode, stop generation, turn tree on empty composer, double press clears.
     fn escape(&mut self) {
         if let Some(chat) = &mut self.chat
             && chat.selecting.is_some()
@@ -630,7 +601,6 @@ impl App {
         }
     }
 
-    /// The composer scrolls only once it holds more than it shows.
     fn page(&mut self, key: KeyEvent) {
         let up = key.code == KeyCode::PageUp;
         let rows = |visible: u16| {
@@ -664,7 +634,6 @@ impl App {
         self.composer.editor.rows(self.text_width()) > usize::from(self.layout.body)
     }
 
-    /// The cursor moves to the window's first row going up and its last going down.
     fn scroll_composer(&mut self, rows: isize) {
         let width = self.text_width();
         let visible = usize::from(self.layout.body);
@@ -682,7 +651,6 @@ impl App {
         self.composer_offset = target;
     }
 
-    /// Left and right answer the chat on an empty composer; word delete in a command stops at `/`.
     fn composer_key(&mut self, key: KeyEvent) {
         if self.chat.as_ref().is_some_and(|chat| chat.selecting.is_some()) {
             return;
@@ -727,7 +695,6 @@ impl App {
         }
     }
 
-    /// Recorded in history first; with no chat shown, refused and emptied.
     fn submit(&mut self) {
         self.dock = None;
         let text = self.composer.text().trim().to_owned();
@@ -810,7 +777,6 @@ impl App {
         }
     }
 
-    /// A box scrolls whatever the pointer is over; else by the region under it.
     fn wheel(&mut self, x: u16, y: u16, rows: isize) {
         let window = box_areas(self.frame_area()).2;
         let visible = usize::from(window.height);
@@ -845,7 +811,6 @@ impl App {
         self.scroll_transcript(rows);
     }
 
-    /// A row of the whole transcript and a column past its gutter.
     fn transcript_cell(&self, x: u16, y: u16) -> (usize, usize) {
         let total = self.transcript.rows.rows.len();
         let row = (self.transcript.offset + usize::from(y)).min(total.saturating_sub(1));
@@ -859,7 +824,6 @@ impl App {
         self.composer.editor.position(self.text_width(), row, column)
     }
 
-    /// The activity row focuses the transcript and selects nothing; nothing while a box is up.
     fn click(&mut self, x: u16, y: u16) {
         if !self.boxes.is_empty() {
             return;
@@ -887,7 +851,6 @@ impl App {
         }
     }
 
-    /// The transcript scrolls a row for every motion past its bottom.
     fn drag_to(&mut self, x: u16, y: u16) {
         match self.drag {
             Some(Drag::Composer) => {
@@ -909,8 +872,6 @@ impl App {
         }
     }
 
-    /// A selection stands only if it moved off the cell it began on; else it was a click.
-    /// It shows while the drag goes, and a release settles it.
     fn release(&mut self) {
         if self.drag.take() == Some(Drag::Transcript) {
             self.selection.on = self.selection.anchor != self.selection.head;

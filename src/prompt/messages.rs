@@ -1,12 +1,9 @@
-//! Each list rendered is logged at `trace`.
-
 use log::trace;
 
 use super::text::RowUnit;
 use super::{Candidate, CandidateKind, Inputs, Role};
 use crate::config::PromptPostProcessing;
 
-/// Strict post-processing inserts it where the list does not open with a user message.
 const STRICT_PLACEHOLDER: &str = "[Start a new chat]";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -35,7 +32,6 @@ fn merge_consecutive(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     merged
 }
 
-/// Every system message after the first message becomes a user message, then all merge.
 fn restrict_system_messages(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     let demoted = messages
         .into_iter()
@@ -50,7 +46,6 @@ fn restrict_system_messages(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     merge_consecutive(demoted)
 }
 
-/// Goes after a leading system message, or at the start, unless a user message is already there.
 fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     let position = match messages.first() {
         Some(first) if first.role == Role::System => 1,
@@ -62,7 +57,6 @@ fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessa
     messages
 }
 
-/// A row's candidate renders as the row renders it, with its row prefix.
 fn chat_completions_content(units: &[RowUnit], index: usize, item: &Candidate) -> String {
     match units.iter().find(|unit| unit.index == index) {
         Some(unit) if item.kind.is_context_row() => format!("{}{}", unit.prefix, unit.content),
@@ -71,7 +65,6 @@ fn chat_completions_content(units: &[RowUnit], index: usize, item: &Candidate) -
 }
 
 impl Inputs {
-    /// Before squashing and post-processing.
     pub fn render_chat_completions_item(&self, items: &[Candidate], index: usize) -> String {
         chat_completions_content(&self.row_units(items), index, &items[index])
     }
@@ -92,7 +85,6 @@ impl Inputs {
         }
     }
 
-    /// With template squashing, each run of system candidates other than examples joins as one.
     pub fn build_chat_completions_messages(&self, selected: &[Candidate]) -> Vec<ChatMessage> {
         let units = self.row_units(selected);
         let mut messages: Vec<ChatMessage> = Vec::new();

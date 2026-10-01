@@ -1,5 +1,3 @@
-//! Chat defaults: the settings a new chat starts from, stored sparsely against `State::default`.
-
 use log::debug;
 use serde_json::{Map, Value};
 
@@ -10,7 +8,6 @@ use crate::text::is_blank;
 
 const PATH: &str = "config.defaults";
 
-/// Objects merge key by key; any other value replaces `base`.
 fn overlay(base: &mut Value, value: &Value) {
     match (base, value) {
         (Value::Object(base), Value::Object(value)) => {
@@ -27,7 +24,6 @@ fn overlay(base: &mut Value, value: &Value) {
     }
 }
 
-/// Objects diff key by key, recursively; `None` when equal.
 fn difference(value: &Value, base: &Value) -> Option<Value> {
     match (value, base) {
         _ if value == base => None,
@@ -59,12 +55,8 @@ fn read_error(error: chat::Error) -> Error {
     }
 }
 
-/// The name of the account an API key the defaults still override becomes.
 const HOLDER: &str = "Defaults";
 
-/// Laid over [`State::default`]; the default when `root` has no `defaults` key. An `api_key`
-/// connection override comes back as a held key when the defaults have a provider, and is kept
-/// as it is when they have none, as nothing reads it.
 pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<(State, Option<HeldKey>)> {
     let Some(value) = root.get("defaults") else {
         return Ok((State::default(), None));
@@ -100,7 +92,6 @@ pub(super) fn save(defaults: &State) -> Map<String, Value> {
 }
 
 impl Config {
-    /// A refusal still leaves the banned tokens it set, so the caller applies it to a copy.
     pub fn update_defaults(&mut self, patch: &SettingsPatch) -> chat::Result<()> {
         debug!("Patching the chat defaults: {patch:?}");
         let mut defaults = self.defaults.clone();
@@ -109,7 +100,6 @@ impl Config {
         Ok(())
     }
 
-    /// As [`chat::Chat::save_preset`] does for a chat.
     pub fn save_default_preset(&mut self, kind: Kind) -> chat::Result<()> {
         let mut defaults = self.defaults.clone();
         defaults.save_preset(self, kind)?;
@@ -117,7 +107,6 @@ impl Config {
         Ok(())
     }
 
-    /// As [`chat::Chat::save_preset_as`] does for a chat; returns the name, trimmed.
     pub fn save_default_preset_as(&mut self, kind: Kind, name: &str) -> chat::Result<String> {
         let mut defaults = self.defaults.clone();
         let name = defaults.save_preset_as(self, kind, name)?;

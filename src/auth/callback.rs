@@ -1,6 +1,3 @@
-//! The browser login's loopback callback, a server on std's `TcpListener`: each connection hand-parsed
-//! on its own thread, the first arrival bearing the login's state claiming it, the rest refused.
-
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -15,14 +12,10 @@ use percent_encoding::percent_decode_str;
 use super::oauth::{CALLBACK_PATH, WAIT_INTERVAL};
 use super::{Error, Result};
 
-/// How long the listener stays up after the login ends, to refuse a late arrival rather than
-/// drop it; short, since it also holds the port a retried login rebinds.
 const LINGER: Duration = Duration::from_secs(1);
 
-/// The longest request head read.
 const HEAD_LIMIT: usize = 8 * 1024;
 
-/// How long a connection may take to send its request.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 const COMPLETE: &str = "Ashyo authentication complete. You may close this tab.";
@@ -39,7 +32,6 @@ const LOGIN_FAILED: &str = "Ashyo's login failed before it finished. Return to A
 
 const STATE_MISMATCH: &str = "OAuth state mismatch";
 
-/// One request's path and query.
 struct Arrival {
     path: String,
     query: Vec<(String, String)>,
@@ -56,7 +48,6 @@ fn decode(text: &str) -> String {
     percent_decode_str(&text).decode_utf8_lossy().into_owned()
 }
 
-/// The request line's target, from a head read whole; none for anything else.
 fn read_arrival(stream: &mut TcpStream) -> Option<Arrival> {
     stream.set_nonblocking(false).ok()?;
     stream.set_read_timeout(Some(HEAD_TIMEOUT)).ok()?;
@@ -82,7 +73,6 @@ fn read_arrival(stream: &mut TcpStream) -> Option<Arrival> {
     Some(Arrival { path: path.to_owned(), query })
 }
 
-/// Plain text, the connection closed after it.
 fn respond(stream: &mut TcpStream, status: u16, text: &str) {
     let reason = match status {
         200 => "OK",
@@ -102,8 +92,6 @@ fn respond(stream: &mut TcpStream, status: u16, text: &str) {
     }
 }
 
-/// Whether `a` and `b` are equal, in time independent of where they differ: unequal lengths are
-/// refused first, then the XOR of every byte pair is folded into one accumulator before deciding.
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -112,38 +100,29 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     difference == 0
 }
 
-/// Constant time, as both endpoints are URLs any page loaded meanwhile can fetch and time.
 fn same_state(got: Option<&str>, want: &str) -> bool {
     got.is_some_and(|got| constant_time_eq(got.as_bytes(), want.as_bytes()))
 }
 
-/// Who took the login: nobody yet, a callback (a login completing or failed), a `/cancel`, or the
-/// login's own end (stopped) before either.
 const UNCLAIMED: u8 = 0;
 const BY_CALLBACK: u8 = 1;
 const BY_CANCEL: u8 = 2;
 const BY_END: u8 = 3;
 
-/// What the claiming arrival hands the login.
 enum Claimed {
-    /// The code to exchange, and where to say whether the exchange succeeded, for the page.
     Code(String, Sender<bool>),
     Failed(Error),
     Cancelled,
 }
 
-/// What every connection's thread reads and the login decides.
 struct Shared {
     state: String,
     claim: AtomicU8,
-    /// The late arrivals' answer, set once the login has an outcome.
     refusal: Mutex<Option<&'static str>>,
-    /// When the login ended, a second before the listener closes.
     ended: Mutex<Option<Instant>>,
 }
 
 impl Shared {
-    /// The claim's, or its absence's, answer to an arrival that lost the login.
     fn refused(&self) -> &'static str {
         if let Some(refusal) = *self.refusal.lock().unwrap_or_else(PoisonError::into_inner) {
             return refusal;
@@ -159,7 +138,6 @@ impl Shared {
     }
 }
 
-/// One connection, on its own thread: a silent one holds up nothing else.
 fn answer(mut stream: TcpStream, shared: &Shared, claimed: &Sender<Claimed>) {
     let Some(arrival) = read_arrival(&mut stream) else {
         return;
@@ -197,15 +175,12 @@ fn answer(mut stream: TcpStream, shared: &Shared, claimed: &Sender<Claimed>) {
     }
 }
 
-/// The listeners of one port, IPv4's and, when it binds, IPv6's: the redirect names
-/// `localhost`, which a dual-stack machine resolves to `::1` first.
 pub(super) struct Callback {
     families: Vec<TcpListener>,
     port: u16,
 }
 
 impl Callback {
-    /// On the first of `ports` that binds on `127.0.0.1`, `::1` added on it when it binds.
     pub(super) fn bind(ports: &[u16]) -> Result<Callback> {
         let mut failures = Vec::new();
         for &port in ports {
@@ -232,7 +207,6 @@ impl Callback {
         self.port
     }
 
-    /// A connection waiting on any family, without waiting.
     fn accept(&self) -> Option<TcpStream> {
         (self.families.iter()).find_map(|family| match family.accept() {
             Ok((stream, _)) => Some(stream),
@@ -244,8 +218,6 @@ impl Callback {
         })
     }
 
-    /// Accepts every 100 ms until a second after the login ended, each connection answered on
-    /// its own thread.
     fn listen(self, shared: Arc<Shared>, claimed: Sender<Claimed>) {
         loop {
             let ended = *shared.ended.lock().unwrap_or_else(PoisonError::into_inner);
@@ -266,11 +238,6 @@ impl Callback {
         }
     }
 
-    /// Listens on its own thread until an arrival bearing `state` claims the login:
-    /// `/auth/callback` with its code, which `complete` exchanges here, or its error; `/cancel`.
-    /// Waits looking at `stop` every 100 ms. The claiming page is told the outcome; later
-    /// arrivals are refused 409 at once, the exchange running or not, and the listener closes a
-    /// second after the outcome.
     pub(super) fn serve(self, stop: &AtomicBool, state: &str, complete: impl FnOnce(&str) -> Result<()>) -> Result<()> {
         let shared = Arc::new(Shared {
             state: state.to_owned(),

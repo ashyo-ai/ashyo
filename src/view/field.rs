@@ -1,5 +1,3 @@
-//! Field specs, fields, and library values' display form.
-
 use serde_json::Value;
 use strum::IntoStaticStr;
 
@@ -9,15 +7,12 @@ use crate::text::is_blank;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
-    /// One of the connection's provider's accounts, listed from `auth.json` when chosen.
     Account,
     BannedTokens,
     Boolean,
-    /// A list of entries each with an `enabled` flag, its row followed by one sub-row per entry.
     CheckboxList,
     Enum,
     Json,
-    /// An account's login, logged into or out of from a list of what it can do.
     Login,
     ModelPicker,
     ModelProviderPicker,
@@ -30,7 +25,6 @@ pub enum Control {
     TextList,
 }
 
-/// What Tab offers on a checkbox list's entry, in the order it cycles them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum EntryAction {
     #[strum(serialize = "Move up")]
@@ -50,16 +44,12 @@ impl EntryAction {
     }
 }
 
-/// One entry of a checkbox list as its sub-row shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListEntry {
-    /// In the list; none for the blank last sub-row, whose Enter adds an entry.
     pub index: Option<usize>,
     pub enabled: bool,
-    /// The flag as a checkbox, `[x]` or `[ ]`.
     pub checkbox: String,
     pub text: String,
-    /// Whether its flag cannot be toggled.
     pub locked: bool,
     pub actions: Vec<EntryAction>,
 }
@@ -71,7 +61,6 @@ impl ListEntry {
     }
 }
 
-/// A provider, a protocol, or a vocabulary entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NamedOption<T> {
     pub value: T,
@@ -84,7 +73,6 @@ pub struct LabeledOption {
     pub label: &'static str,
 }
 
-/// The size is the columns taken when shown compactly; the keys follow in field order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
@@ -102,7 +90,6 @@ pub(super) trait Valued {
     fn with_value<V>(self, value: V) -> Self::With<V>;
 }
 
-/// `$part`s are every part besides `value`.
 macro_rules! valued {
     ($field:ident { $($part:ident),+ $(,)? }) => {
         impl super::field::Valued for $field<()> {
@@ -125,7 +112,6 @@ pub(super) use valued;
 
 pub(super) type Grouped<F, V> = (Vec<Group>, Vec<<F as Valued>::With<V>>);
 
-/// A group left without fields is left out.
 pub(super) fn grouped<F: Valued, V>(
     spec: Spec<F>,
     keep: impl Fn(&F) -> bool,
@@ -151,9 +137,6 @@ pub(super) fn secret_present(value: &Value) -> bool {
     value.as_str().is_some_and(|text| !is_blank(text))
 }
 
-/// The one text a row shows for a value of `control`, `order` naming an orderable's indices: an enum's
-/// label, a checkbox, Saved key/No key, a text list's count, a checkbox list's entries enabled, an order's labels,
-/// `Any provider` for no model providers, `None` if empty, a string as its text, else JSON-ish text.
 pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
     let labels = || -> Vec<&str> {
         let indices = value.as_array().into_iter().flatten();
@@ -181,7 +164,6 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
     }
 }
 
-/// `None` if empty, a string as its text, a list's items joined by `, `.
 fn scalar(value: &Value) -> String {
     match value {
         Value::Null => "None".to_owned(),

@@ -1,5 +1,3 @@
-//! Chat metadata, listed.
-
 use std::cmp::Ordering;
 
 use crate::runtime::{Catalog, CatalogEntry};
@@ -8,14 +6,12 @@ use crate::runtime::{Catalog, CatalogEntry};
 pub enum ChatSort {
     DisplayName,
     TimeCreated,
-    /// When it was last modified, else when it was created.
     TimeModified,
     TurnCount,
     Duration,
     FileSize,
 }
 
-/// Descending unless `ascending`; `page` counts runs of `page_size` from 1.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatQuery {
     pub page: usize,
@@ -25,14 +21,12 @@ pub struct ChatQuery {
     pub query: String,
 }
 
-/// A page past the end has no items.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatList {
     pub items: Option<Vec<CatalogEntry>>,
     pub total: usize,
 }
 
-/// `query` is a lowercase needle, matched against names, excerpt, and participants, any case.
 fn matches(entry: &CatalogEntry, query: &str) -> bool {
     let meta = &entry.meta;
     [&entry.display_name, &meta.last_message_excerpt, &meta.persona, &meta.character]
@@ -57,7 +51,6 @@ fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
     }
 }
 
-/// Whitespace in the query collapses; an empty one matches all; equal sorts keep id order.
 pub(crate) fn list_chats(catalog: &Catalog, query: &ChatQuery) -> ChatList {
     let needle = crate::chat::collapse_extra_whitespace(&query.query).to_lowercase();
     let mut matching: Vec<&CatalogEntry> =

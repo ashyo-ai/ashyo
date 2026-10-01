@@ -1,12 +1,9 @@
-//! The twelve roles and the warning, from each scheme's colors; the only place colors live.
-
 use std::cell::Cell;
 use std::ops::Deref;
 
 use ashyo::config::ColorScheme;
 use ratatui::style::{Color, Modifier, Style};
 
-/// The background every cell is painted in, and each role's color.
 pub struct Palette {
     pub base: Color,
     pub text: Color,
@@ -24,7 +21,6 @@ pub struct Palette {
     pub warning: Color,
 }
 
-/// A scheme's own colors, each `0xrrggbb`.
 struct Source {
     base: u32,
     undertone: u32,
@@ -39,7 +35,6 @@ const fn rgb(color: u32) -> Color {
     Color::Rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
 }
 
-/// CSS's `color-mix(in srgb, …)`, rounded half up, which the graphite and mist schemes' mixes need.
 const fn mix(color: u32, percent: u32, base: u32) -> Color {
     const fn channel(color: u32, percent: u32, base: u32, shift: u32) -> u8 {
         let (a, b) = ((color >> shift) & 0xff, (base >> shift) & 0xff);
@@ -53,17 +48,13 @@ impl Source {
         Palette {
             base: rgb(self.base),
             text: rgb(self.text),
-            // Subtle text: the text 45% into the base.
             muted: mix(self.text, 45, self.base),
-            // Muted text: the text 68% into the base.
             dim: mix(self.text, 68, self.base),
             accent: rgb(self.highlight),
             border: rgb(self.undertone),
-            // `--ui-border-accented`, the highlight 62% into the base.
             border_accent: mix(self.highlight, 62, self.base),
             success: rgb(self.success),
             error: rgb(self.error),
-            // A selected panel's background: the undertone 45% into the base.
             selected_bg: mix(self.undertone, 45, self.base),
             selection: mix(self.highlight, 35, self.base),
             user: rgb(self.highlight),
@@ -73,7 +64,6 @@ impl Source {
     }
 }
 
-/// A dark scheme in `highlight`.
 const fn graphite(highlight: u32) -> Palette {
     Source {
         base: 0x0c0e12,
@@ -87,7 +77,6 @@ const fn graphite(highlight: u32) -> Palette {
     .palette()
 }
 
-/// A light scheme in `highlight`.
 const fn mist(highlight: u32) -> Palette {
     Source {
         base: 0xd6dbe3,
@@ -129,11 +118,9 @@ pub const fn palette(scheme: ColorScheme) -> &'static Palette {
 }
 
 thread_local! {
-    /// The scheme this thread draws in, the config's default until a frame is drawn.
     static SHOWN: Cell<ColorScheme> = const { Cell::new(ColorScheme::BlueGraphite) };
 }
 
-/// The palette the screen is drawn in, as `P`.
 pub struct Shown;
 
 impl Deref for Shown {
@@ -144,7 +131,6 @@ impl Deref for Shown {
     }
 }
 
-/// The palette the screen is drawn in: the scheme's [`show`] last chose on this thread.
 pub static P: Shown = Shown;
 
 pub fn show(scheme: ColorScheme) {
@@ -155,7 +141,6 @@ pub fn shown() -> ColorScheme {
     SHOWN.with(Cell::get)
 }
 
-/// What every cell is painted in before anything is drawn on it: the text on the base.
 pub fn screen() -> Style {
     Style::new().bg(P.base).fg(P.text)
 }
@@ -168,7 +153,6 @@ pub fn bold(color: Color) -> Style {
     fg(color).add_modifier(Modifier::BOLD)
 }
 
-/// The band a picker lays under its chosen row: the selectedBg background and the accent.
 pub fn band() -> Style {
     Style::new().bg(P.selected_bg).fg(P.accent)
 }

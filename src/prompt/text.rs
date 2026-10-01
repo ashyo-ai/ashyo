@@ -1,5 +1,3 @@
-//! The story string, the messages, then the generation prefix; each prompt is logged at `trace`.
-
 use log::trace;
 
 use super::format::expand_participant_names;
@@ -7,14 +5,12 @@ use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::config::{ContextSection, IncludeNames};
 use crate::text::{WHITESPACE, trim_whitespace};
 
-/// Prefix and content have the persona and character tokens expanded.
 pub(super) struct RowUnit {
     pub index: usize,
     pub prefix: String,
     pub content: String,
 }
 
-/// In order.
 fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
     match section {
         ContextSection::SystemPrompt => &[CandidateKind::SystemPrompt],
@@ -25,7 +21,6 @@ fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
     }
 }
 
-/// A candidate's, or the filler message's.
 #[derive(Clone, Copy)]
 struct Speech<'a> {
     kind: CandidateKind,
@@ -48,12 +43,10 @@ enum Sequence {
 }
 
 impl Inputs {
-    /// `{{user}}` is replaced first, then `{{char}}`.
     fn expand_row_text(&self, text: &str) -> String {
         expand_participant_names(text, &self.persona, &self.character)
     }
 
-    /// Per enabled row with a new section, its kinds' first candidates, prefixed once.
     pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit> {
         let mut units = Vec::new();
         let mut seen = Vec::new();
@@ -78,7 +71,6 @@ impl Inputs {
         units
     }
 
-    /// A line feed between row units.
     fn render_rows(&self, items: &[Candidate]) -> String {
         self.row_units(items)
             .iter()
@@ -87,7 +79,6 @@ impl Inputs {
             .join("\n")
     }
 
-    /// With the line feed after it unless it is the last row unit; none when no row renders it.
     pub fn render_context_row_item(&self, items: &[Candidate], index: usize) -> Option<String> {
         let units = self.row_units(items);
         let position = units.iter().position(|unit| unit.index == index)?;
@@ -96,7 +87,6 @@ impl Inputs {
         Some(format!("{}{}{newline}", unit.prefix, unit.content))
     }
 
-    /// The participant, else the persona for `user`, the character for `assistant`, else `System`.
     fn speaker_name<'a>(&'a self, role: Role, item: Option<Speech<'a>>) -> &'a str {
         match item.and_then(|item| item.participant) {
             Some(name) => name,
@@ -108,7 +98,6 @@ impl Inputs {
         }
     }
 
-    /// Against the persona for a `user` candidate, else against the character.
     fn past_participant(&self, item: Speech) -> bool {
         let current = match item.role {
             Role::User => &self.persona,
@@ -128,12 +117,10 @@ impl Inputs {
 }
 
 impl InstructValues {
-    /// Only when sequences are wrapped.
     fn separator(&self) -> &'static str {
         if self.wrap_sequences_with_newlines { "\n" } else { "" }
     }
 
-    /// `system` takes the user prefix when the system uses the user format; the filler is `user`.
     fn prefix_sequence(&self, item: Speech) -> Sequence {
         match item.role {
             Role::User => Sequence::User,
@@ -144,7 +131,6 @@ impl InstructValues {
         }
     }
 
-    /// By role, as for the prefix.
     fn suffix_sequence(&self, item: Speech) -> Sequence {
         match item.role {
             Role::User => Sequence::User,
@@ -170,7 +156,6 @@ impl InstructValues {
         }
     }
 
-    /// An empty suffix is a line feed when wrapped; nothing without a prefix or non-blank content.
     fn write_story_string(&self, out: &mut String, context: &str) {
         let prefix = &self.story_string_prefix;
         let suffix = &self.story_string_suffix;
@@ -189,7 +174,6 @@ impl InstructValues {
         }
     }
 
-    /// An empty suffix is a line feed when wrapped; an open message has no suffix.
     fn message_parts(&self, inputs: &Inputs, item: Speech, open: bool) -> (String, String) {
         let name = inputs.speaker_name(item.role, Some(item));
         let prefix_sequence = self.prefix(self.prefix_sequence(item));
@@ -213,7 +197,6 @@ impl InstructValues {
         (prefix, suffix.to_owned())
     }
 
-    /// Content whitespace-trimmed for `assistant`.
     fn write_message(&self, out: &mut String, inputs: &Inputs, item: Speech, open: bool) {
         let (prefix, suffix) = self.message_parts(inputs, item, open);
         out.push_str(&prefix);
@@ -225,7 +208,6 @@ impl InstructValues {
         out.push_str(&suffix);
     }
 
-    /// If the template has one.
     fn write_filler_message(&self, out: &mut String, inputs: &Inputs) {
         if !self.user_filler_message.is_empty() {
             let filler = Speech {
@@ -238,7 +220,6 @@ impl InstructValues {
         }
     }
 
-    /// The filler goes before a first message not from `user`, or at the end when there is none.
     fn write_messages(&self, out: &mut String, inputs: &Inputs, items: &[&Candidate], open_tail: bool) {
         let mut chat_message_seen = false;
         let mut previous_example_parent: Option<&str> = None;
@@ -268,7 +249,6 @@ impl InstructValues {
         }
     }
 
-    /// The turn-end assistant prefix, else the assistant one; any empty reasoning block; the name.
     fn write_generation_prefix(&self, out: &mut String, inputs: &Inputs) {
         let name = inputs.speaker_name(Role::Assistant, None);
         let sequence = if self.turn_end_assistant_prefix.is_empty() {
@@ -312,7 +292,6 @@ impl InstructValues {
         out
     }
 
-    /// `items` hold no candidate a row renders; `open_tail` leaves the last message open.
     pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate], open_tail: bool) -> String {
         let mut out = String::new();
         self.write_messages(&mut out, inputs, items, open_tail);
@@ -327,7 +306,6 @@ impl InstructValues {
 }
 
 impl Inputs {
-    /// `continuing` leaves the last message open, with no generation prefix; none for chat inputs.
     pub fn render_text_completions_prompt(&self, selected: &[Candidate], continuing: bool) -> Option<String> {
         let instruct = self.instruct.as_ref()?;
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();

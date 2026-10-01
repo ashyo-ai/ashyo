@@ -1,5 +1,3 @@
-//! Each file in its wire form, atomically.
-
 use std::fs;
 use std::path::Path;
 
@@ -30,7 +28,6 @@ struct AuthoredWire<'a> {
 }
 
 impl<'a> AuthoredWire<'a> {
-    /// `generated` is set exactly for a model message.
     fn of(message: &'a Message) -> AuthoredWire<'a> {
         authored!(message, m => AuthoredWire {
             id: &m.id,
@@ -89,12 +86,10 @@ impl Serialize for Message {
     }
 }
 
-/// Compact, on one line, without a trailing newline.
 pub fn meta_to_string(meta: &Meta) -> String {
     serde_json::to_string(&Tagged { kind: "meta", body: meta }).expect("meta serializes")
 }
 
-/// Two-space indentation, without a trailing newline.
 pub fn state_to_string(state: &State) -> String {
     serde_json::to_string_pretty(&Tagged { kind: "state", body: state }).expect("state serializes")
 }
@@ -107,7 +102,6 @@ pub fn messages_to_string(turns: &[Turn]) -> String {
 }
 
 impl Bundle {
-    /// `meta.json` is written last, so a directory that first gains it already holds the other two.
     pub fn write(&self, dir: &Path) -> Result<()> {
         fs::create_dir_all(dir).map_err(io_error(dir))?;
         write_atomic(&dir.join("messages.jsonl"), &messages_to_string(&self.turns))?;

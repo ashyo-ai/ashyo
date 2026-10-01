@@ -1,13 +1,9 @@
-//! Undo and redo: typing coalesced by word, deletions by run.
-
 use crossterm::event::KeyEvent;
 
 use super::editor::{EditKind, Editor};
 
-/// Every keystroke is at most one step, so this is far more typing than a message holds.
 const HISTORY_LIMIT: usize = 500;
 
-/// The composer at one moment: its text, and where its cursor was.
 type State = (String, usize);
 
 #[derive(Debug, Default)]
@@ -15,7 +11,6 @@ pub struct Composer {
     pub editor: Editor,
     undo: Vec<State>,
     redo: Vec<State>,
-    /// How the last change edited, for coalescing; none once a move ended the run.
     last: Option<EditKind>,
 }
 
@@ -28,7 +23,6 @@ impl Composer {
         (self.editor.text().to_owned(), self.editor.cursor())
     }
 
-    /// A new step unless it continues the run; a move that changed nothing ends the run.
     fn record(&mut self, before: State, kind: EditKind) {
         if before.0 == self.editor.text() {
             if before.1 != self.editor.cursor() {
@@ -48,7 +42,6 @@ impl Composer {
         self.last = Some(kind);
     }
 
-    /// Apply `key` to the editor, recording what it changed; returns whether it is bound.
     pub fn handle_key(&mut self, key: KeyEvent) -> bool {
         let before = self.state();
         let Some(kind) = self.editor.handle_key(key) else {
@@ -58,14 +51,12 @@ impl Composer {
         true
     }
 
-    /// A paste, a cut, a completion, or a clear is a step of its own.
     pub fn edit(&mut self, kind: EditKind, edit: impl FnOnce(&mut Editor)) {
         let before = self.state();
         edit(&mut self.editor);
         self.record(before, kind);
     }
 
-    /// Take the text, sent, leaving the editor and its history empty.
     pub fn take(&mut self) -> String {
         self.undo.clear();
         self.redo.clear();

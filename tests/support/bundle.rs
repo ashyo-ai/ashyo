@@ -7,12 +7,10 @@ use ashyo::chat::{
 use ashyo::runtime::Paths;
 use serde_json::Map;
 
-/// `text` in RFC 3339.
 pub fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
 }
 
-/// Saying hi, at ten on the second of August.
 pub fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
     HumanMessage {
         id: id.to_owned(),
@@ -34,7 +32,6 @@ pub fn user(id: &str) -> Message {
     message(id, Role::User, "User")
 }
 
-/// Saying hi after a thought, by the shipped assistant over KoboldCPP.
 pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelMessage {
     ModelMessage {
         id: id.to_owned(),
@@ -62,7 +59,6 @@ pub fn generated(id: &str, content_duration: f64, reasoning_duration: f64) -> Me
     Message::Model(model(id, content_duration, reasoning_duration))
 }
 
-/// Enabled, from no parent, `active` when there are alternates.
 pub fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
     Turn {
         id: id.to_owned(),
@@ -76,7 +72,6 @@ pub fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
     }
 }
 
-/// A user message per id, the first active.
 pub fn user_turn(id: &str, messages: &[&str]) -> Turn {
     turn(id, messages.iter().map(|id| user(id)).collect(), 0)
 }
@@ -93,7 +88,6 @@ pub fn participant(name: &str) -> ParticipantSelection {
     ParticipantSelection { preset: name.to_owned(), overrides: Map::new() }
 }
 
-/// Selects nothing else, and has no leaf.
 pub fn participants_state(persona: &str, character: &str) -> State {
     State {
         connection: selection(),

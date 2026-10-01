@@ -1,5 +1,3 @@
-//! A chat bundle's `context/` directory.
-
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write as _};
@@ -12,7 +10,6 @@ use serde_json::Value;
 use crate::chat::{Error, Result};
 use crate::files::{io_error, read_optional, write_atomic};
 
-/// So that one a generation is still writing survives a sweep.
 pub const CONTEXT_SWEEP_GRACE: Duration = Duration::from_secs(600);
 
 pub fn hash_context_content(content: &str) -> String {
@@ -79,14 +76,12 @@ fn ends_torn(path: &Path) -> io::Result<bool> {
     Ok(last[0] != b'\n')
 }
 
-/// Through a `tmp` file renamed into place, creating the directory.
 fn write_atomically(path: &Path, text: &str) -> Result<()> {
     let dir = path.parent().expect("a store file has a directory");
     fs::create_dir_all(dir).map_err(io_error(dir))?;
     Ok(write_atomic(path, text)?)
 }
 
-/// A last line without its line feed was torn by a crash and is skipped.
 fn parse_item_log(text: &str) -> Vec<(&str, Value)> {
     text.split_inclusive('\n')
         .filter_map(|line| line.strip_suffix('\n'))
@@ -131,7 +126,6 @@ impl Store {
         self.dir.join("items.jsonl")
     }
 
-    /// Blobs are named by content hash and written once.
     pub fn write_blob(&self, content: &str) -> Result<String> {
         let hash = hash_context_content(content);
         let file = self.blob_file(&hash);
@@ -145,7 +139,6 @@ impl Store {
         Ok(read_optional(&self.blob_file(hash))?)
     }
 
-    /// Skips temporary files.
     pub fn list_blob_hashes(&self) -> Result<Vec<String>> {
         Ok(list_files(&self.blobs_dir())?
             .iter()
@@ -158,7 +151,6 @@ impl Store {
         delete_file(&self.blob_file(hash))
     }
 
-    /// Returns how many.
     pub fn sweep_blobs(&self, live: impl Fn(&str) -> bool, grace: Duration) -> Result<usize> {
         let deadline = SystemTime::now() - grace;
         let mut count = 0;
@@ -179,12 +171,10 @@ impl Store {
         write_atomically(&self.record_file(message_id), data)
     }
 
-    /// None also when it does not parse.
     pub fn read_record(&self, message_id: &str) -> Result<Option<Value>> {
         Ok(read_optional(&self.record_file(message_id))?.and_then(|text| serde_json::from_str(&text).ok()))
     }
 
-    /// Skips temporary files.
     pub fn list_record_ids(&self) -> Result<Vec<String>> {
         Ok(list_files(&self.records_dir())?
             .iter()
@@ -197,7 +187,6 @@ impl Store {
         delete_file(&self.record_file(message_id))
     }
 
-    /// A torn last line is ended first, so it stays a line of its own that reading skips.
     pub fn append_item_log(&self, lines: &[String]) -> Result<()> {
         if lines.iter().any(String::is_empty) {
             return Err(Error::EmptyContextItemLogLine { lines: lines.to_vec() });
@@ -218,19 +207,16 @@ impl Store {
         Ok(())
     }
 
-    /// Skips torn or unparsable lines.
     pub fn read_item_log(&self) -> Result<Vec<Value>> {
         let text = read_optional(&self.item_log_file())?.unwrap_or_default();
         Ok(parse_item_log(&text).into_iter().map(|(_, entry)| entry).collect())
     }
 
-    /// Skips torn or unparsable lines.
     pub fn read_item_log_lines(&self) -> Result<Vec<String>> {
         let text = read_optional(&self.item_log_file())?.unwrap_or_default();
         Ok(parse_item_log(&text).into_iter().map(|(line, _)| line.to_owned()).collect())
     }
 
-    /// Drops torn and unparsable lines; returns how many it keeps; an absent log stays absent.
     pub fn compact_item_log(&self, retain: impl Fn(&Value) -> bool) -> Result<usize> {
         let file = self.item_log_file();
         let Some(text) = read_optional(&file)? else {
@@ -245,7 +231,6 @@ impl Store {
         Ok(kept.lines().count())
     }
 
-    /// Returns how many.
     pub fn sweep_temp_files(&self, grace: Duration) -> Result<usize> {
         if !self.dir.is_dir() {
             return Ok(0);

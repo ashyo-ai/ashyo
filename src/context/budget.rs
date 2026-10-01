@@ -9,16 +9,13 @@ use crate::prompt::Inputs;
 
 use super::{PromptEstimate, ProviderCounts, Snapshot};
 
-/// Assumed shortfall of an estimate against the backend's count until a parity delta is learned.
 pub const COLD_START_ESTIMATOR_MARGIN: i64 = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Budget {
     pub context_size: i64,
-    /// The samplers' `max_tokens`.
     pub generation_reserve: i64,
     pub margin: i64,
-    /// Negative when the reserve and margin exceed the context size.
     pub effective: i64,
 }
 
@@ -31,14 +28,11 @@ impl Budget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PromptBudget {
     pub budget: Budget,
-    /// Its measured count, else its estimate's total.
     pub used: i64,
-    /// Negative when it is over.
     pub remaining: i64,
     pub over: bool,
 }
 
-/// A line of the budget as the itemization shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BudgetRow {
     pub label: &'static str,
@@ -47,7 +41,6 @@ pub struct BudgetRow {
 }
 
 impl PromptBudget {
-    /// Its limits, then the remaining, last.
     pub fn rows(&self) -> [BudgetRow; 5] {
         let limits = self.budget;
         let row = |label, description, value| BudgetRow { label, description, value };
@@ -73,12 +66,10 @@ impl PromptBudget {
     }
 }
 
-/// Through the chat's overrides.
 pub fn effective_context_size(chat: &Chat, config: &Config) -> Result<Option<i64>> {
     Ok(chat.setting(config, Kind::Connection, "context_size")?.value.as_i64())
 }
 
-/// Only when the connection has none or updates it automatically, and the report is positive.
 pub fn fetch_chat_connection_context_size(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Option<i64> {
     let auto_update =
         chat.setting(config, Kind::Connection, "context_size_auto_update").ok()?.value.as_bool().unwrap_or(false);
@@ -100,7 +91,6 @@ pub fn update_chat_connection_context_size(
     Ok(())
 }
 
-/// An error when there is still none after asking `provider`.
 pub fn ensure_chat_context_size(chat: &mut Chat, config: &Config, provider: &dyn ProviderCounts) -> Result<()> {
     if effective_context_size(chat, config)?.is_none() {
         update_chat_connection_context_size(chat, config, provider)?;
@@ -116,7 +106,6 @@ pub struct ParityKey {
     pub provider: ProviderKey,
     pub protocol: Protocol,
     pub model: Option<String>,
-    /// For text completions only.
     pub instruct_template: Option<String>,
 }
 
@@ -131,7 +120,6 @@ impl ParityKey {
     }
 }
 
-/// The backend's count less the measured count, the latest per prompt shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParityDeltas {
     deltas: HashMap<ParityKey, i64>,
@@ -146,7 +134,6 @@ impl ParityDeltas {
         self.deltas.insert(ParityKey::of(inputs), delta);
     }
 
-    /// Rekey every delta learned under the instruct template `name` to `new_name`.
     pub fn rename_instruct_template(&mut self, name: &str, new_name: &str) {
         let keys: Vec<ParityKey> =
             (self.deltas.keys()).filter(|key| key.instruct_template.as_deref() == Some(name)).cloned().collect();
@@ -165,13 +152,11 @@ impl ParityDeltas {
         }
     }
 
-    /// The learned delta, else the provider's estimator margin; never below zero.
     fn margin(&self, inputs: &Inputs) -> i64 {
         self.delta(inputs).unwrap_or_else(|| inputs.provider.adapter().estimator_margin(inputs.protocol)).max(0)
     }
 }
 
-/// None when the connection has no context size.
 pub fn freeze_context_budget(
     chat: &Chat,
     config: &Config,

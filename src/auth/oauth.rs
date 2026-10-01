@@ -1,7 +1,3 @@
-//! OAuth login and tokens, pinned to a vendor CLI's own login: the browser and device grants, the code
-//! exchange, the refresh one at a time with conditional writes, and the revoke. Every value an issuer
-//! needs is its client's [`OauthClient`], so this names no provider.
-
 use std::io;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,46 +18,31 @@ use super::{Error, OAUTH, Result, Store};
 use crate::provider::ProviderKey;
 use crate::transport::{self, ContentType};
 
-/// The path the browser flow's redirect names on the loopback callback.
 pub(super) const CALLBACK_PATH: &str = "/auth/callback";
 
-/// How often a wait looks at its request's stop flag.
 pub(super) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 
-/// One year, the longest `expires_in` taken.
 const EXPIRES_IN_LIMIT: i64 = 365 * 24 * 60 * 60;
 
-/// What a form value keeps unescaped: the unreserved characters.
 const FORM: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
 
-/// Everything one provider's issuer needs of a login, as its client registered it.
 #[derive(Debug, Clone, Copy)]
 pub struct OauthClient {
     pub client_id: &'static str,
     pub scope: &'static str,
-    /// Sent on the authorize URL after the standard parameters.
     pub authorize_parameters: &'static [(&'static str, &'static str)],
-    /// Tried in order for the browser flow's loopback callback; 0 binds any free port.
     pub callback_ports: &'static [u16],
-    /// Where the device flow's notice sends the user.
     pub device_verification_url: &'static str,
-    /// The redirect the device flow's code exchange names.
     pub device_redirect: &'static str,
-    /// The id token's claim holding the account id: the object's key, then the field's.
     pub account_claim: (&'static str, &'static str),
-    /// How long before its expiry a token is refreshed.
     pub refresh_window: Duration,
-    /// Bounds each login call.
     pub request_timeout: Duration,
     pub refresh_timeout: Duration,
     pub revoke_timeout: Duration,
-    /// How long the device flow polls before giving up.
     pub device_deadline: Duration,
-    /// The shortest wait between device polls, whatever the issuer asks.
     pub device_poll_floor: Duration,
 }
 
-/// The issuer's endpoints, as the provider's descriptor resolves them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Issuer {
     pub authorize: String,
@@ -71,33 +52,26 @@ pub struct Issuer {
     pub device_token: String,
 }
 
-/// How a login proves the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
-    /// PKCE through the system browser and a loopback callback.
     Browser,
-    /// A code the user enters on the issuer's page, for a machine without a browser.
     Device,
 }
 
-/// The calls the engine makes: every status is an answer with its body, never logged.
 pub trait Http {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> transport::Result<(u16, String)>;
 }
 
-/// A login's tokens, as an account's entry holds them.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tokens {
     pub access_token: String,
     pub refresh_token: String,
     pub id_token: String,
-    /// The issuer's account id, from the id token; not the account's name.
     pub account_id: String,
     pub expires_at: Timestamp,
 }
 
 impl Tokens {
-    /// As `auth.json` keeps it, the expiry in RFC 3339.
     pub fn entry(&self) -> Value {
         json!({
             "type": OAUTH,
@@ -109,8 +83,6 @@ impl Tokens {
         })
     }
 
-    /// None unless `entry` is a login with an access token; an expiry that does not parse has
-    /// passed.
     pub fn from_entry(entry: &Value) -> Option<Tokens> {
         if entry["type"] != OAUTH {
             return None;
@@ -132,8 +104,6 @@ impl Tokens {
     }
 }
 
-/// Opens `url` in the desktop's browser through `xdg-open`, never waited on; a failure to start
-/// it is the caller's to report.
 pub fn open_browser(url: &str) -> io::Result<()> {
     let mut child =
         Command::new("xdg-open").arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
@@ -145,7 +115,6 @@ fn stopped(stop: &AtomicBool) -> bool {
     stop.load(Ordering::SeqCst)
 }
 
-/// `pairs` as a form body or a query string, in order.
 fn form(pairs: &[(&str, &str)]) -> String {
     (pairs.iter())
         .map(|(key, value)| {
@@ -156,7 +125,6 @@ fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-/// `size` random bytes, base64url without padding.
 fn random_token(size: usize) -> Result<String> {
     let mut bytes = vec![0; size];
     SystemRandom::new()
@@ -165,7 +133,6 @@ fn random_token(size: usize) -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-/// The PKCE S256 challenge of `verifier`.
 fn challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(digest(&SHA256, verifier.as_bytes()))
 }
@@ -178,7 +145,6 @@ fn is_success(status: u16) -> bool {
     (200..300).contains(&status)
 }
 
-/// The account id `claim` of the id token's payload; why not, when it has none.
 fn account_id(id_token: &str, (object, field): (&str, &str)) -> Result<String, String> {
     if id_token.is_empty() {
         return Err("there is no id token to read the account id from".to_owned());
@@ -200,8 +166,6 @@ fn account_id(id_token: &str, (object, field): (&str, &str)) -> Result<String, S
         .ok_or_else(|| format!("the id token carries no {object:?} {field} claim"))
 }
 
-/// The refresh and id tokens fall back to `previous`'s, and so does
-/// the account id when the id token carries none.
 fn decode_tokens(body: &str, previous: Option<&Tokens>, now: Timestamp, claim: (&str, &str)) -> Result<Tokens, String> {
     let payload: Value =
         serde_json::from_str(body).map_err(|error| format!("the token response is not JSON: {error}"))?;
@@ -241,7 +205,6 @@ fn decode_tokens(body: &str, previous: Option<&Tokens>, now: Timestamp, claim: (
     Ok(Tokens { access_token, refresh_token, id_token, account_id, expires_at })
 }
 
-/// A login of one account of one provider, at its issuer.
 pub struct Oauth<'a> {
     pub client: &'a OauthClient,
     pub issuer: Issuer,
@@ -251,7 +214,6 @@ pub struct Oauth<'a> {
     pub account: &'a str,
 }
 
-/// What the device flow's first call hands out.
 struct DeviceCode {
     device_auth_id: String,
     user_code: String,
@@ -259,8 +221,6 @@ struct DeviceCode {
 }
 
 impl Oauth<'_> {
-    /// Posts `body` to `url`; a failure to get an answer names `call`, or is a cancel once `stop`
-    /// is set.
     fn post(
         &self,
         call: &str,
@@ -283,7 +243,6 @@ impl Oauth<'_> {
             .map_err(|reason| Error::Oauth(format!("{call} failed: {reason}.")))
     }
 
-    /// The entry's tokens and generation; none when the account holds no login.
     fn stored(&self) -> Result<Option<(Tokens, u64)>> {
         let (entry, generation) = (self.store).credential_generation(self.provider, self.account)?;
         let entry =
@@ -291,17 +250,12 @@ impl Oauth<'_> {
         Ok(Tokens::from_entry(&entry).map(|tokens| (tokens, generation)))
     }
 
-    /// A token without an account id is refreshed too: the account id is what the backend
-    /// refuses every request without.
     fn needs_refresh(&self, tokens: &Tokens, force: bool) -> bool {
         let window = SignedDuration::try_from(self.client.refresh_window).unwrap_or_default();
         let soon = Timestamp::now().checked_add(window).unwrap_or(Timestamp::MAX);
         force || tokens.account_id.is_empty() || tokens.expires_at <= soon
     }
 
-    /// The account's tokens, refreshed first when forced, within the refresh window of expiry, or
-    /// lacking an account id; none when it holds no login. One refresh runs at a time, its write
-    /// conditional on the entry it read; a refresh finding its entry superseded answers the newer.
     pub fn tokens(&self, force: bool) -> Result<Option<Tokens>> {
         let Some((tokens, _)) = self.stored()? else {
             return Ok(None);
@@ -322,8 +276,6 @@ impl Oauth<'_> {
         }
     }
 
-    /// The write that won is newer and what the user asked for, so it is answered: refreshed once
-    /// more if it is due itself, never twice.
     fn after_supersede(&self) -> Result<Option<Tokens>> {
         let Some((tokens, generation)) = self.stored()? else {
             return Ok(None);
@@ -356,7 +308,6 @@ impl Oauth<'_> {
         Ok(refreshed)
     }
 
-    /// A refresh that existed only to prove an account id reports the login to redo.
     fn refresh(&self, old: &Tokens) -> Result<Tokens> {
         let call = "Refreshing the token";
         let url = &self.issuer.token;
@@ -380,7 +331,6 @@ impl Oauth<'_> {
         }
     }
 
-    /// Exchanges an authorization `code` and its PKCE `verifier` for tokens.
     fn exchange(&self, code: &str, verifier: &str, redirect: &str, stop: &AtomicBool) -> Result<Tokens> {
         let call = "The authorization code exchange";
         let url = &self.issuer.token;
@@ -399,7 +349,6 @@ impl Oauth<'_> {
         self.decode(call, &answer, None)
     }
 
-    /// Saves the tokens a code bought, unless the login was cancelled on either side of it.
     fn complete(&self, code: &str, verifier: &str, redirect: &str, stop: &AtomicBool) -> Result<()> {
         if stopped(stop) {
             return Err(Error::Cancelled);
@@ -427,8 +376,6 @@ impl Oauth<'_> {
         format!("{}?{}", self.issuer.authorize, form(&pairs))
     }
 
-    /// The PKCE authorization-code grant: `open` shows the authorize URL, a notice naming it when
-    /// that fails; the loopback callback's first arrival bearing the state claims the login.
     pub fn browser_login(
         &self,
         stop: &AtomicBool,
@@ -478,8 +425,6 @@ impl Oauth<'_> {
         })
     }
 
-    /// The issued code and verifier, or none while the user has not finished: a 403 or 404, or a
-    /// poll that timed out.
     fn poll_device(&self, device: &DeviceCode, stop: &AtomicBool) -> Result<Option<(String, String)>> {
         let call = "The device login";
         let url = &self.issuer.device_token;
@@ -509,7 +454,6 @@ impl Oauth<'_> {
         }
     }
 
-    /// Waits `interval` a slice at a time, refused once stopped or past `deadline`.
     fn wait(&self, interval: Duration, deadline: Instant, stop: &AtomicBool) -> Result<()> {
         let until = Instant::now() + interval;
         loop {
@@ -528,8 +472,6 @@ impl Oauth<'_> {
         }
     }
 
-    /// The device grant: a notice names the verification URL and the code, then the issuer is
-    /// polled each interval until the user finishes, the deadline passes, or the login stops.
     pub fn device_login(&self, stop: &AtomicBool, notify: &dyn Fn(String)) -> Result<()> {
         let device = self.request_device_code(stop)?;
         notify(format!("Open {} and enter code {}", self.client.device_verification_url, device.user_code));
@@ -545,7 +487,6 @@ impl Oauth<'_> {
         }
     }
 
-    /// Revokes the entry's refresh token at the issuer; an entry holding no login has none.
     pub fn revoke(&self, entry: &Value) -> Result<()> {
         let Some(tokens) = Tokens::from_entry(entry) else {
             return Ok(());
@@ -561,8 +502,6 @@ impl Oauth<'_> {
         Ok(())
     }
 
-    /// Revokes the login and leaves the account logged out, whatever the revoke did; a failed
-    /// revoke is reported after. The removal is conditional on the entry still being the one read.
     pub fn logout(&self) -> Result<()> {
         let (entry, generation) = (self.store).credential_generation(self.provider, self.account)?;
         let entry =

@@ -1,5 +1,3 @@
-//! State changes only on an observed connect: a probe's verdict, or a call that reached the server.
-
 use std::io;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -9,25 +7,18 @@ use ureq::http::Uri;
 
 use super::{Error, Result};
 
-/// The first probe backoff, in seconds.
 const PROBE_BACKOFF_BASE: u64 = 1;
 
-/// The longest probe backoff, in seconds.
 const PROBE_BACKOFF_CAP: u64 = 30;
 
-/// How long a connect or probe result stays current, in milliseconds.
 const FRESHNESS: u64 = 10_000;
 
-/// How long a metadata call's gate waits for its endpoint.
 pub(crate) const IMMEDIATE_GATE: Duration = Duration::from_secs(3);
 
-/// The connect timeout of a gated call, and of a probe.
 pub(crate) const GATED_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// Gate and wait poll interval, and the longest slice a cancellable socket read blocks.
 pub(crate) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 
-/// How long after its last use a polled endpoint is still probed, in milliseconds.
 const POLL_INTEREST: u64 = 600_000;
 
 pub(crate) fn now_ms() -> u64 {
@@ -36,13 +27,10 @@ pub(crate) fn now_ms() -> u64 {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// No connect has been observed, or the last one is in doubt.
     Unverified,
     Probing,
     Connected,
-    /// The last probe failed hard: refused, unresolvable, or unreachable.
     Refused,
-    /// The last probe got no answer.
     NoAnswer,
 }
 
@@ -52,7 +40,6 @@ pub enum Cause {
     Dns,
     HostUnreachable,
     NoAnswer,
-    /// A call through it received nothing within the read timeout.
     Stalled,
 }
 
@@ -68,7 +55,6 @@ pub enum Verdict {
     Failed(Cause, String),
 }
 
-/// Every time is in milliseconds since the Unix epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EndpointReport {
     pub label: String,
@@ -82,7 +68,6 @@ pub struct EndpointReport {
     pub last_activity_at: Option<u64>,
 }
 
-/// Every endpoint's report, sorted by label, and the time they were taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportStatus {
     pub now: u64,
@@ -90,21 +75,17 @@ pub struct TransportStatus {
 }
 
 pub(crate) enum GateStep {
-    /// The endpoint connected recently: the call may go.
     Pass,
     Stopped,
     Fail(Error),
-    /// Wait for a change, having launched the probe with this token, if any.
     Wait(Option<u64>),
 }
 
-/// The seconds to wait after the `attempt`th failed probe: doubling from 1, capped at 30.
 pub fn probe_backoff(attempt: u32) -> u64 {
     let factor = 1u64.checked_shl(attempt.saturating_sub(1)).unwrap_or(u64::MAX);
     PROBE_BACKOFF_BASE.saturating_mul(factor).min(PROBE_BACKOFF_CAP)
 }
 
-/// The host and port of `url`, the port defaulting by scheme.
 pub(crate) fn address(url: &str) -> Result<(String, u16)> {
     let invalid = || Error::InvalidUrl(url.to_owned());
     let uri: Uri = url.parse().map_err(|_| invalid())?;
@@ -130,7 +111,6 @@ fn probe_failure(error: &io::Error) -> Verdict {
     }
 }
 
-/// Tries each resolved address in turn; the verdict is the first connect or the last failure.
 pub(crate) fn run_probe(host: &str, port: u16) -> Verdict {
     let addresses: Vec<SocketAddr> = match (host, port).to_socket_addrs() {
         Ok(addresses) => addresses.collect(),
@@ -163,7 +143,6 @@ pub struct Endpoint {
 }
 
 impl Endpoint {
-    /// An unverified endpoint for `host` and `port`, labeled `host:port`.
     pub fn new(host: &str, port: u16) -> Endpoint {
         Endpoint {
             label: format!("{host}:{port}"),
@@ -189,12 +168,10 @@ impl Endpoint {
         self.status
     }
 
-    /// The failed probes since the last connect.
     pub fn attempt(&self) -> u32 {
         self.attempt
     }
 
-    /// The token of the latest probe launched; only its verdict is applied.
     pub fn probe_token(&self) -> u64 {
         self.probe_token
     }
@@ -207,7 +184,6 @@ impl Endpoint {
         self.last_result_at
     }
 
-    /// Ignored if a later probe superseded it; a failure schedules the next probe after backoff.
     pub fn report_probe_result(&mut self, token: u64, verdict: Verdict, now: u64) {
         if token != self.probe_token {
             return;
@@ -251,7 +227,6 @@ impl Endpoint {
         self.probe_token
     }
 
-    /// `override_backoff` launches even before the backoff has passed.
     fn ensure_probe_scheduled(&mut self, now: u64, override_backoff: bool) -> Option<u64> {
         let due = override_backoff || self.next_probe_at.is_none_or(|at| now >= at);
         (self.status != Status::Probing && due).then(|| self.launch_probe(now))
@@ -282,12 +257,10 @@ impl Endpoint {
         }
     }
 
-    /// Refused if `hard_fail_only` and the endpoint is refused, else unavailable.
     pub(crate) fn deadline_error(&self, seconds: u64, hard_fail_only: bool) -> Error {
         if hard_fail_only && self.status == Status::Refused { self.refused() } else { self.unavailable(seconds) }
     }
 
-    /// Hard failures count from `FRESHNESS` before `start`; a stale result probes past the backoff.
     pub(crate) fn gate_step(
         &mut self,
         now: u64,
@@ -314,7 +287,6 @@ impl Endpoint {
         self.last_used_at = Some(now);
     }
 
-    /// A call reached the server: the endpoint is connected.
     pub(crate) fn record_success(&mut self, now: u64) {
         self.connect(now);
         self.last_activity_at = Some(now);
@@ -324,7 +296,6 @@ impl Endpoint {
         self.last_activity_at = Some(now);
     }
 
-    /// A connected endpoint falls into doubt; a probe is launched unless one is running.
     pub(crate) fn note_failure(&mut self, now: u64) -> Option<u64> {
         if self.status == Status::Connected {
             self.set_status(Status::Unverified);
@@ -340,7 +311,6 @@ impl Endpoint {
         self.last_result_at = Some(now);
     }
 
-    /// Probes if neither connected nor probing, used within `POLL_INTEREST`, and past its backoff.
     pub(crate) fn poll(&mut self, now: u64) -> Option<u64> {
         let interested = self.last_used_at.is_some_and(|used| now.saturating_sub(used) <= POLL_INTEREST);
         let idle = !matches!(self.status, Status::Connected | Status::Probing);

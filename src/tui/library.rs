@@ -1,5 +1,3 @@
-//! The library in the [`super::board`] box: kinds as categories, items saved as edited.
-
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::view::{Control, LibraryItem, LibraryKind, library_kinds};
@@ -16,24 +14,19 @@ use super::theme::P;
 
 pub const DELETE_ITEM: &str = "Delete this item?";
 
-/// The line under an empty kind's name.
 pub const EMPTY: &str = "This collection is empty.";
 
 pub const NEW_ITEM: &str = "New item";
 
 pub struct Library {
     pub kinds: Vec<LibraryKind>,
-    /// The shown connection preset's, whose accounts its Account row lists.
     pub provider: Option<ProviderKey>,
-    /// In the config's order.
     pub names: Vec<Vec<String>>,
-    /// The first when none or gone.
     pub shown: Vec<Option<String>>,
     items: Vec<Vec<Section>>,
 }
 
 impl Board<Library> {
-    /// Opens on the connection presets; a failed item read is reported by the refresh that follows.
     pub fn library(runtime: &Runtime) -> Self {
         let kinds = library_kinds();
         let count = kinds.len();
@@ -54,7 +47,6 @@ impl Board<Library> {
         loaded
     }
 
-    /// Applied once the items are re-read, the highlight on the row naming it.
     pub fn show(&mut self, kind: Kind, name: String) {
         if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
             self.content.shown[index] = Some(name);
@@ -64,7 +56,6 @@ impl Board<Library> {
 }
 
 impl Library {
-    /// Returns the first failure to read one.
     fn load(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let config = runtime.config();
         let mut failure = None;
@@ -99,7 +90,6 @@ impl Library {
     }
 }
 
-/// Only for the row naming the item of its kind.
 fn naming(row: &Row) -> Option<(Kind, String)> {
     let field = row.field.as_ref()?;
     match (&field.target, &field.value) {
@@ -119,8 +109,6 @@ impl Content for Library {
         true
     }
 
-    /// An empty kind shows two lines, then its New item; a shown item's row, as a group of no rows,
-    /// then the item's sections.
     fn sections(&self, index: usize) -> Vec<Section> {
         let kind = &self.kinds[index];
         let Some(name) = &self.shown[index] else {
@@ -146,7 +134,6 @@ impl Content for Library {
         None
     }
 
-    /// The toolbar: New, Import card on characters, Rename, Delete; New on an empty kind.
     fn actions(&self, row: &Row) -> Vec<Act> {
         match (row.kind, &row.field) {
             (Some(kind), Some(_)) => {
@@ -163,7 +150,6 @@ impl Content for Library {
         }
     }
 
-    /// New and Rename ask for the name; Delete asks first.
     fn run(&self, row: &Row, act: Act) -> Option<Run> {
         let name = |ask, text| Some(Run::Ask(Mode::Name { ask, text }));
         match act {
@@ -205,7 +191,6 @@ impl Content for Library {
     }
 }
 
-/// The tabs without groups' fields in one section with no heading.
 fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
     let target = |key: &str| Target::Item(kind, name.to_owned(), key.to_owned());
     let mut sections = Vec::new();

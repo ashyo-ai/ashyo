@@ -1,5 +1,3 @@
-//! Each crate error converts from [`FileError`], so `?` lifts it into theirs.
-
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -27,16 +25,12 @@ pub(crate) fn read_optional(path: &Path) -> Result<Option<String>, FileError> {
     }
 }
 
-/// Written to a `tmp` file beside `path`, then renamed into place; removed on failure.
 pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
     let temp = path.with_extension("tmp");
     let result = fs::write(&temp, text).and_then(|()| fs::rename(&temp, path));
     finish(result, &temp, path)
 }
 
-/// Written through a temporary beside `path` named uniquely for the write and
-/// created exclusively at `mode`, so nothing already at that name, a symlink included, is
-/// followed; synced, renamed into place, and the directory synced. Removed on failure.
 pub(crate) fn write_atomic_with_mode(path: &Path, text: &str, mode: u32) -> Result<(), FileError> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
@@ -63,7 +57,6 @@ pub(crate) fn write_atomic_with_mode(path: &Path, text: &str, mode: u32) -> Resu
     finish(result, &temp, path)
 }
 
-/// Every missing directory of `dir` made at `mode`, then `dir` set to it.
 pub(crate) fn create_dir_with_mode(dir: &Path, mode: u32) -> Result<(), FileError> {
     fs::DirBuilder::new()
         .recursive(true)

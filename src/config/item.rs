@@ -5,7 +5,6 @@ use super::node::{self, Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
-/// Displays as its noun; its `path` is where the config file holds its items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, EnumProperty)]
 pub enum Kind {
     #[strum(serialize = "connection preset", props(path = "config.connection_presets"))]
@@ -34,7 +33,6 @@ impl Kind {
         }
     }
 
-    /// Connection and sampler presets have none; their default is the schema defaults.
     pub fn default_name(self) -> Option<&'static str> {
         match self {
             Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => None,
@@ -46,7 +44,6 @@ impl Kind {
         }
     }
 
-    /// Every load seeds a missing built-in.
     fn is_builtin(self, name: &str) -> bool {
         fn named<T: Item>(items: Vec<T>, name: &str) -> bool {
             items.iter().any(|item| item.name() == name)
@@ -66,7 +63,6 @@ impl Kind {
     }
 }
 
-/// Binds `$items` to `$kind`'s vector by reference (`&items`) or mutably (`&mut items`).
 macro_rules! with_items {
     ($config:expr, $kind:expr, &mut $items:ident => $body:expr) => {
         with_items!(@ $config, $kind, $items, [mut], $body)
@@ -120,7 +116,6 @@ fn index_of<T: Item>(items: &[T], kind: Kind, name: &str) -> Result<usize> {
     position(items, name).ok_or_else(|| Error::unknown_item(kind, name))
 }
 
-/// Falls back to the shipped item named `default`, else the schema defaults.
 fn current_fields<T: Item>(
     items: &[T],
     kind: Kind,
@@ -155,7 +150,6 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
     }
 }
 
-/// Trimmed; must be non-empty and used by no item other than the one at `allowed`.
 fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Result<String> {
     let name = trim_whitespace(name);
     if name.is_empty() {
@@ -168,7 +162,6 @@ fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Re
     Ok(name.to_owned())
 }
 
-/// Rejects `name`; a refused value names its field.
 fn decode_values<T: Node>(
     items: &[T],
     kind: Kind,
@@ -238,7 +231,6 @@ impl Config {
         with_items!(self, kind, &items => position(items, name).is_some())
     }
 
-    /// No name is always accepted.
     pub fn check_item(&self, kind: Kind, name: Option<&str>) -> Result<()> {
         match name {
             Some(name) if !self.item_exists(kind, name) => Err(Error::unknown_item(kind, name)),
@@ -246,28 +238,22 @@ impl Config {
         }
     }
 
-    /// In the order the config keeps them: by name.
     pub fn item_names(&self, kind: Kind) -> Vec<String> {
         with_items!(self, kind, &items => items.iter().map(|item| item.name().to_owned()).collect())
     }
 
-    /// Falls back to the kind's default: its shipped item, else schema defaults with nulls.
     pub fn current_fields(&self, kind: Kind, name: Option<&str>) -> Result<Map<String, Value>> {
         with_items!(self, kind, &items => current_fields(items, kind, name, kind.default_name()))
     }
 
-    /// Validated as a load validates it; `name` is not settable this way.
     pub(crate) fn decode_field(&self, kind: Kind, key: &str, value: &Value, path: &str) -> Result<Value> {
         with_items!(self, kind, &items => decode_field(items, key, value, path))
     }
 
-    /// Settable through [`Config::decode_field`].
     pub(crate) fn check_field(&self, kind: Kind, key: &str, path: &str) -> Result<()> {
         with_items!(self, kind, &items => check_field(items, key, path))
     }
 
-    /// Copies `source`, or the kind's default when none or missing; trimmed `name` must be unused.
-    /// A connection preset copied onto another provider leaves the source's account behind.
     pub fn create_item(
         &mut self,
         kind: Kind,
@@ -282,15 +268,12 @@ impl Config {
         Ok(name)
     }
 
-    /// The provider of the connection preset named `name`, if `kind` is the connection's.
     fn preset_provider(&self, kind: Kind, name: Option<&str>) -> Option<ProviderKey> {
         let name = name.filter(|_| kind == Kind::Connection)?;
         let preset = self.connection_presets.iter().find(|p| p.name == name)?;
         Some(preset.provider)
     }
 
-    /// Accounts are a provider's: a connection preset whose provider is no longer `provider` names
-    /// none, unless `values` named one along with the change.
     fn drop_foreign_account(
         &mut self,
         kind: Kind,
@@ -308,12 +291,10 @@ impl Config {
         }
     }
 
-    /// A built-in keeps its name, as every load reseeds a missing built-in.
     pub fn rename_item(&mut self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
         with_items!(self, kind, &mut items => rename(items, kind, name, new_name))
     }
 
-    /// A connection preset whose provider changes names no account, unless `values` names one.
     pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
@@ -321,7 +302,6 @@ impl Config {
         Ok(())
     }
 
-    /// The kind's shipped default cannot be removed.
     pub fn delete_item(&mut self, kind: Kind, name: &str) -> Result<()> {
         with_items!(self, kind, &mut items => delete(items, kind, name))
     }

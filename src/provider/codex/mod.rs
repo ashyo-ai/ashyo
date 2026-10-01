@@ -1,6 +1,3 @@
-//! The Codex provider: the ChatGPT subscription's model backend, spoken as the OpenAI Responses wire
-//! format and reached through an OAuth login; counted with a vocabulary and its reported usage.
-
 mod stream;
 
 use std::time::Duration;
@@ -24,24 +21,16 @@ pub use stream::decode_event;
 
 pub const KEY: ProviderKey = ProviderKey("openai-codex");
 
-/// The issuer's host, a second one beside the backend's.
 const ISSUER: &str = "auth.openai.com";
 
-/// Whose models the backend serves, the provider every calibration envelope is sampled under.
 pub const SERVED_PROVIDER: &str = "openai";
 
-/// The client Codex's requests and login name themselves as.
 const ORIGINATOR: &str = "ashyo";
 
-/// The chat-completions samplers the Codex CLI's own request carries, under their dotted places
-/// in the Responses body.
 const SAMPLERS: &[(&str, &str)] = &[("reasoning_effort", "reasoning.effort"), ("verbosity", "text.verbosity")];
 
-/// The phrases an overflow's 400 names: OpenAI's code, then the prose its upstreams use.
 const OVERFLOW_PHRASES: &[&str] = &["context_length_exceeded", "maximum context length", "context length exceeded"];
 
-/// The Codex CLI's login, pinned at `openai/codex@f60dfe80b5c97be25e7c69b3792c0bf4bfcd3c50`
-/// (`codex-rs/login/src/server.rs`, `device_code_auth.rs`).
 pub const OAUTH_CLIENT: OauthClient = OauthClient {
     client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
     scope: "openid profile email offline_access api.connectors.read api.connectors.invoke",
@@ -50,7 +39,6 @@ pub const OAUTH_CLIENT: OauthClient = OauthClient {
         ("codex_cli_simplified_flow", "true"),
         ("originator", ORIGINATOR),
     ],
-    // The second is in the client's Hydra redirect URI allow-list too.
     callback_ports: &[1455, 1457],
     device_verification_url: "https://auth.openai.com/codex/device",
     device_redirect: "https://auth.openai.com/deviceauth/callback",
@@ -69,7 +57,6 @@ fn issuer_endpoint(intent: EndpointIntent, path: &str) -> ProviderEndpoint {
     ProviderEndpoint { intent, path: path.to_owned(), host: Some(ISSUER.to_owned()) }
 }
 
-/// The issuer's endpoints as `provider` places them.
 fn issuer(provider: &Provider) -> Issuer {
     let url = |intent| provider.endpoint_url(intent).unwrap_or_default();
     Issuer {
@@ -81,7 +68,6 @@ fn issuer(provider: &Provider) -> Issuer {
     }
 }
 
-/// The login of `account`, at the issuer `provider` names.
 pub fn oauth<'a>(runtime: &'a Runtime, provider: &Provider, account: &'a str) -> Oauth<'a> {
     Oauth {
         client: &OAUTH_CLIENT,
@@ -93,7 +79,6 @@ pub fn oauth<'a>(runtime: &'a Runtime, provider: &Provider, account: &'a str) ->
     }
 }
 
-/// The connection's account's tokens, refreshed as due or when forced; refused without a login.
 fn tokens(connection: &Connection, force: bool) -> Result<Tokens> {
     let account = connection.account().ok_or(Error::NotLoggedIn(KEY))?;
     let provider = connection.config.provider(KEY);
@@ -101,7 +86,6 @@ fn tokens(connection: &Connection, force: bool) -> Result<Tokens> {
     oauth.tokens(force)?.ok_or(Error::NotLoggedIn(KEY))
 }
 
-/// Every request's: the bearer, the ChatGPT account, the client, and the chat as the session.
 pub fn request_headers(tokens: &Tokens, session: &str) -> Vec<(String, String)> {
     [
         ("Authorization", format!("Bearer {}", tokens.access_token)),
@@ -115,26 +99,21 @@ pub fn request_headers(tokens: &Tokens, session: &str) -> Vec<(String, String)> 
     .collect()
 }
 
-/// `error.message`, else `message`, else the body.
 fn parse_error(json: &Value) -> String {
     (value(json, "error").and_then(|error| non_empty(error, "message")))
         .or_else(|| non_empty(json, "message"))
         .map_or_else(|| json.to_string(), str::to_owned)
 }
 
-/// Whether a refusal's body names the context window.
 fn names_overflow(body: &str) -> bool {
     let body = body.to_lowercase();
     OVERFLOW_PHRASES.iter().any(|phrase| body.contains(phrase))
 }
 
-/// A message item of `role` with one text part of `kind`.
 fn item(role: &str, kind: &str, text: String) -> Value {
     json!({"type": "message", "role": role, "content": [{"type": kind, "text": text}]})
 }
 
-/// The Responses body less the tool machinery: the system messages as the instructions, the
-/// rest as input items, and each sampler set at its dotted place.
 fn encode_responses_request(snapshot: &Snapshot) -> String {
     let inputs = &snapshot.inputs;
     let messages = inputs.build_chat_completions_messages(&snapshot.plan.selected_items());
@@ -167,8 +146,6 @@ fn encode_responses_request(snapshot: &Snapshot) -> String {
     Value::Object(body).to_string()
 }
 
-/// Each listed model the account may run: `slug` else `id`, `display_name` with its dashes as
-/// spaces, and `context_window` else `max_context_window`; hidden rows left out.
 pub fn decode_model_list(body: &str) -> Vec<Model> {
     let body = parse_answer(body);
     let rows = value(&body, "models").and_then(Value::as_array);
@@ -197,7 +174,6 @@ impl Adapter for Codex {
         "OpenAI Codex"
     }
 
-    /// Logged in when the account holds a login's tokens; read without asking the issuer.
     fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState {
         let entry = learned(runtime.credential(KEY, account), "Reading the account's login");
         CredentialState::Login { logged_in: (entry.flatten().as_ref()).and_then(Tokens::from_entry).is_some() }
@@ -238,7 +214,6 @@ impl Adapter for Codex {
         parse_error(json)
     }
 
-    /// The login's, refreshed when due.
     fn headers(&self, connection: &Connection) -> Result<Vec<(String, String)>> {
         Ok(request_headers(&tokens(connection, false)?, &connection.chat.id))
     }
@@ -247,7 +222,6 @@ impl Adapter for Codex {
         decode_event(event)
     }
 
-    /// A 401 not yet resent refreshes the login and resends; a 400 naming the window replans.
     fn recover(&self, connection: &Connection, error: &transport::Error, snapshot: &Snapshot) -> Recovery {
         match error {
             transport::Error::RequestFailed { status: 401, .. } if !snapshot.resent => match tokens(connection, true) {
@@ -283,7 +257,6 @@ impl Adapter for Codex {
         Ok(oauth(runtime, &provider, "").revoke(entry)?)
     }
 
-    /// Through the shared fragment table, so `gpt-5.3-codex` is a `gpt-5`.
     fn canonicalize_model_name(&self, _runtime: &Runtime, model: &str) -> Option<&'static str> {
         canonical_fragment(&model.to_lowercase())
     }
@@ -296,7 +269,6 @@ impl Adapter for Codex {
         decode_model_list(body)
     }
 
-    /// The listed window of the connection's model.
     fn max_context_size(&self, connection: &Connection) -> Option<i64> {
         let model = connection.model()?;
         let url = connection.url(EndpointIntent::ModelList).ok()??;

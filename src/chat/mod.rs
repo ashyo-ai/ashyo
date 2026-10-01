@@ -1,6 +1,3 @@
-//! A bundle is `<chats dir>/<id>/`: `meta.json`, `state.json`, `messages.jsonl`, and `context/`.
-
-/// `$body` over either message kind, bound as `$m`, for the fields both share.
 macro_rules! authored {
     ($message:expr, $m:ident => $body:expr) => {
         match $message {
@@ -41,11 +38,9 @@ pub use write::{messages_to_string, meta_to_string, state_to_string};
 pub struct Bundle {
     pub meta: Meta,
     pub state: State,
-    /// One element per line of `messages.jsonl`, every turn on every branch.
     pub turns: Vec<Turn>,
 }
 
-/// What a chat listing reads without loading the transcript.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Meta {
     pub id: String,
@@ -53,19 +48,15 @@ pub struct Meta {
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
     pub time_saved: Option<Timestamp>,
-    /// Whole seconds spent generating the active messages, rounded.
     pub duration: u64,
     pub turn_count: u64,
     pub last_message_excerpt: String,
     pub persona: String,
-    /// Distinct user-message participant names, in first-appearance order.
     pub personas: Vec<String>,
     pub character: String,
-    /// Distinct assistant-message participant names, in first-appearance order.
     pub characters: Vec<String>,
 }
 
-/// Keyed by config field name; the chat's settings, not the bundle I/O, decode and validate them.
 pub type Overrides = Map<String, Value>;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -74,7 +65,6 @@ pub struct State {
     pub samplers: Samplers,
     pub prompt: Prompt,
     pub participants: Participants,
-    /// The end of the path the transcript shows; none while the path is empty.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leaf: Option<String>,
 }
@@ -104,7 +94,6 @@ pub struct Prompt {
     pub instruct_template: TemplateSelection,
 }
 
-/// Without overrides.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TemplateSelection {
     pub preset: Option<String>,
@@ -122,20 +111,16 @@ pub struct ParticipantSelection {
     pub overrides: Overrides,
 }
 
-/// A node of the chat's turn tree holding alternate messages (swipes), one of them active.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Turn {
     pub id: String,
-    /// None for a turn hanging from the chat itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    /// Trimmed, non-empty, at most 80 characters, one line.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub enabled: bool,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    /// `None` only when there are no alternates.
     pub active_message: Option<usize>,
     pub alternates: Vec<Message>,
 }
@@ -147,19 +132,16 @@ pub enum Role {
     Assistant,
 }
 
-/// Written flat: the authored fields, then `generated` (true exactly for a model), then its own.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
     Human(HumanMessage),
     Model(ModelMessage),
 }
 
-/// Its role is `user` unless given otherwise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HumanMessage {
     pub id: String,
     pub role: Role,
-    /// Stamped when the message was created.
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
@@ -168,12 +150,10 @@ pub struct HumanMessage {
     pub content_hash: Option<String>,
 }
 
-/// Its role is `assistant` unless given otherwise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelMessage {
     pub id: String,
     pub role: Role,
-    /// Stamped when the message was created.
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
@@ -186,9 +166,7 @@ pub struct ModelMessage {
     pub completion_tokens: u64,
     pub reasoning_tokens: u64,
     pub reasoning_hash: Option<String>,
-    /// Seconds.
     pub content_duration: f64,
-    /// Seconds.
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,
     pub finish_reason: Option<String>,

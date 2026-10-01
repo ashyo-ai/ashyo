@@ -1,6 +1,3 @@
-//! The slash commands, one table the dock, help, and send share.
-
-/// What a command's argument is; a set's values are offered once the name and a space are typed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     None,
@@ -8,7 +5,6 @@ pub enum Kind {
     Values(&'static [&'static str]),
 }
 
-/// The name includes the leading slash; the description is capitalized, standing beside the name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Command {
     pub name: &'static str,
@@ -22,7 +18,6 @@ impl Command {
         Command { name, argument: None, kind: Kind::None, description }
     }
 
-    /// Whether taking the name from the dock leaves a space for an argument after it.
     pub fn takes_argument(&self) -> bool {
         self.kind != Kind::None
     }
@@ -41,10 +36,8 @@ pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
 pub const QUIT: &str = "/quit";
 
-/// A temporary chat in place of the picker.
 pub const TEMP: &str = "temp";
 
-/// In the order they are listed.
 pub const COMMANDS: &[Command] = &[
     Command {
         name: MODEL,
@@ -73,7 +66,6 @@ pub const COMMANDS: &[Command] = &[
 const INSPECTOR_OFF: &str = "Inspector: off";
 const INSPECTOR_ON: &str = "Inspector: on";
 
-/// State-carrying commands read their state.
 pub fn description(command: &Command, inspector: bool) -> &'static str {
     if command.name == INSPECTOR && inspector { INSPECTOR_ON } else { command.description }
 }
@@ -82,7 +74,6 @@ pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {
     commands.iter().find(|command| command.name == name)
 }
 
-/// As the key help lists a command.
 pub fn label(command: &Command) -> String {
     match command.argument {
         Some(argument) => format!("{} {argument}", command.name),
@@ -90,7 +81,6 @@ pub fn label(command: &Command) -> String {
     }
 }
 
-/// For a named argument-taking command and one space at the cursor; optional brackets dropped.
 pub fn argument_hint(commands: &[Command], text: &str) -> Option<String> {
     if text.contains('\n') {
         return None;

@@ -1,5 +1,3 @@
-//! Vocabularies over the `tokenizers` crate.
-
 use std::fs;
 use std::path::Path;
 
@@ -8,7 +6,6 @@ use tokenizers::Tokenizer;
 
 use super::{Error, Result};
 
-/// A token matched in the raw text before normalizing and pre-tokenizing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AddedToken {
     pub id: u32,
@@ -32,7 +29,6 @@ fn reject(name: &str, reason: impl Into<String>) -> Error {
     Error::Rejected { vocabulary: name.to_owned(), reason: reason.into() }
 }
 
-/// A sequence is flattened in order.
 fn post_processors(value: Value) -> Vec<Value> {
     match value {
         Value::Object(mut object) if object.get("type") == Some(&"Sequence".into()) => {
@@ -45,7 +41,6 @@ fn post_processors(value: Value) -> Vec<Value> {
     }
 }
 
-/// Each single-sequence template special token's declared ids, in order.
 fn template_overhead_ids(post_processors: &[Value]) -> Vec<u32> {
     post_processors
         .iter()
@@ -94,12 +89,10 @@ impl Vocabulary {
         Ok(Vocabulary { name: name.to_owned(), tokenizer, added_tokens, template_overhead_ids })
     }
 
-    /// The file's stem.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// Leaves out the ids a template adds around the text.
     pub fn encode(&self, text: &str) -> Result<Vec<u32>> {
         self.tokenizer
             .encode_fast(text, false)

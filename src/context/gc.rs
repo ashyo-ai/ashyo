@@ -1,5 +1,3 @@
-//! A deleted or edited message's text does not outlive it.
-
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -10,14 +8,12 @@ use crate::chat::{Chat, Result};
 
 use super::{Store, hash_context_content};
 
-/// The unreferenced log share at which a sweep compacts, as numerator and denominator.
 const CONTEXT_LOG_COMPACTION_RATIO: (usize, usize) = (1, 4);
 
 fn chat_messages(chat: &Chat) -> impl Iterator<Item = &crate::chat::Message> {
     chat.turns.iter().flat_map(|turn| &turn.alternates)
 }
 
-/// Delete the record of every message `chat` no longer holds; how many.
 pub fn sweep_chat_context_records(store: &Store, chat: &Chat) -> Result<usize> {
     let live: HashSet<&str> = chat_messages(chat).map(|message| message.id()).collect();
     let mut count = 0;
@@ -30,7 +26,6 @@ pub fn sweep_chat_context_records(store: &Store, chat: &Chat) -> Result<usize> {
     Ok(count)
 }
 
-/// Returns whether its shape is understood: its items are ranges of two sequence numbers.
 fn mark_context_record_references(record: &Value, hashes: &mut HashSet<String>, seqs: &mut HashSet<u64>) -> bool {
     if let Some(hash) = record.get("inputs_hash").and_then(Value::as_str) {
         hashes.insert(hash.to_owned());
@@ -51,7 +46,6 @@ fn mark_context_record_references(record: &Value, hashes: &mut HashSet<String>, 
     true
 }
 
-/// Deletes versionless (crash-torn) records; returns whether all are version 0 and understood.
 fn mark_context_store_references(store: &Store, hashes: &mut HashSet<String>, seqs: &mut HashSet<u64>) -> Result<bool> {
     let mut understood = true;
     for message_id in store.list_record_ids()? {
@@ -70,7 +64,6 @@ fn mark_context_store_references(store: &Store, hashes: &mut HashSet<String>, se
     Ok(understood)
 }
 
-/// Skips blobs whose content no message of `chat` still has; returns entry and retained counts.
 fn mark_context_item_log_references(
     store: &Store,
     chat: &Chat,
@@ -95,7 +88,6 @@ fn mark_context_item_log_references(
     Ok((entries.len(), retained))
 }
 
-/// Blobs and log compaction only when every record is understood; drops the cached item index.
 pub fn sweep_chat_context_store(store: &Store, chat: &mut Chat, grace: Duration) -> Result<()> {
     let mut hashes = HashSet::new();
     let mut seqs = HashSet::new();

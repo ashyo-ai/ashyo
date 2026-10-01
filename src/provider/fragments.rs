@@ -1,6 +1,3 @@
-//! The fragment table every chat-completions adapter canonicalizes a model id through.
-
-/// Fragments of model ids, each with the canonical name of the generation it names.
 const MODEL_FRAGMENTS: &[(&str, &str)] = &[
     ("codestral", "codestral"),
     ("command-a", "command-a"),
@@ -54,8 +51,6 @@ const MODEL_FRAGMENTS: &[(&str, &str)] = &[
     ("voxtral", "voxtral"),
 ];
 
-/// The canonical name of the longest fragment `model`, lowercased, contains; the earliest listed
-/// among equals.
 pub(crate) fn canonical_fragment(model: &str) -> Option<&'static str> {
     let mut best: Option<(&str, &'static str)> = None;
     for &(fragment, name) in MODEL_FRAGMENTS {
