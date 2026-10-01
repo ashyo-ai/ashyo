@@ -140,9 +140,13 @@ impl Content for Library {
         rows
     }
 
-    /// None on the row naming the item, its name where a heading's starts; one blank on the rest.
+    /// One blank on a row under a heading, the kinds with groups', and on an empty kind's New item;
+    /// none on the rest, the item row's, its name where a heading's starts.
     fn indent(&self, row: &Row) -> &'static str {
-        if naming(row).is_some() { "" } else { " " }
+        match row.field.as_ref().map(|field| &field.target) {
+            Some(Target::Item(Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions, ..)) | None => " ",
+            _ => "",
+        }
     }
 
     fn status(&self, _: usize) -> Option<Line<'static>> {
@@ -208,6 +212,14 @@ impl Content for Library {
     }
 }
 
+/// A group's heading, after a blank line unless it leads, the blank line under the item row before it.
+fn heading(rows: &mut Vec<Row>, title: &str) {
+    if !rows.is_empty() {
+        rows.push(Row::heading(""));
+    }
+    rows.push(Row::heading(title));
+}
+
 fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
     let target = |key: &str| Target::Item(kind, name.to_owned(), key.to_owned());
     let mut rows = Vec::new();
@@ -224,7 +236,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
         LibraryItem::Samplers(item) => {
             let fields = &item.fields.sampler_fields;
             for group in &item.fields.sampler_groups {
-                rows.push(Row::heading(group.title));
+                heading(&mut rows, group.title);
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                         .integer(field.integer, field.min)
@@ -235,7 +247,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
             }
         }
         LibraryItem::Connection(item) => {
-            rows.push(Row::heading("Route"));
+            heading(&mut rows, "Route");
             let mut providers = vec![(Value::Null, "None".to_owned())];
             providers.extend(field::choices(&item.connection_providers));
             let provider = Field::new(target("provider"), Control::Enum, json!(item.connection_provider));
@@ -251,7 +263,7 @@ fn item_rows(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Row> {
             }
             let fields = &item.fields.connection_fields;
             for group in &item.fields.connection_groups {
-                rows.push(Row::heading(group.title));
+                heading(&mut rows, group.title);
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
                         .integer(field.integer, field.min)

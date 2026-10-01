@@ -2995,6 +2995,13 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
         "the item's fields, each its display text, one blank in from a heading:\n{}",
         right.join("\n")
     );
+    let blank = 4 + (right[4..].iter()).position(|row| row.is_empty()).unwrap();
+    let next = right[blank + 1].strip_prefix("  ").unwrap();
+    assert!(
+        !next.starts_with(' ') && right[blank + 2].starts_with("   ") && !right[blank + 2].starts_with("    "),
+        "a blank line over the next group's heading, its rows one blank in:\n{}",
+        right.join("\n")
+    );
     press(&mut app, &[KeyCode::Right]);
     assert!(drawn_rows(&mut app)[0].starts_with("❯ Connection preset "), "the chevron's blank alone");
     assert_eq!(box_title(&mut app), "library — enter: change, tab: actions, esc: close");
@@ -3017,8 +3024,9 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
     let drawn = drawn_rows(&mut app);
     assert!(drawn[0].starts_with("  Persona ") && drawn[1].is_empty(), "{}", drawn.join("\n"));
     assert!(
-        drawn[2].starts_with("❯  ") && !drawn[2].starts_with("❯   "),
-        "↓ skips the blank line to a sibling one blank in"
+        drawn[2].starts_with("❯ ") && !drawn[2].starts_with("❯  "),
+        "↓ skips the blank line to a sibling in the item row's column:\n{}",
+        drawn.join("\n")
     );
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
@@ -5512,7 +5520,7 @@ fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_delete
     assert_eq!(value_of(&mut app, "Greetings", 0).0, "2 of 2 enabled");
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Greetings ")).unwrap();
-    assert_eq!(drawn[at + 1..at + 4], ["     [x] Hi.", "     [x] Hello.", "     [ ]"], "{}", drawn.join("\n"));
+    assert_eq!(drawn[at + 1..at + 4], ["    [x] Hi.", "    [x] Hello.", "    [ ]"], "{}", drawn.join("\n"));
     let greetings = |app: &mut App| {
         let config = app.runtime.config();
         let aria = config.characters.iter().find(|character| character.name == "Aria").unwrap();
