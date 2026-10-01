@@ -114,15 +114,29 @@ impl From<chat::Error> for Error {
 }
 
 impl Error {
-    /// Whether the user asked for what the runtime or config refuses, not what failed; shown, not logged.
+    /// Whether the request itself made it impossible, worded so the user knows what to do instead,
+    /// rather than something going wrong doing it; shown, not logged.
     pub fn is_refusal(&self) -> bool {
         match self {
             Error::Config(error) => error.is_refusal(),
-            Error::Chat(
-                chat::Error::NoProvider | chat::Error::PromptOverBudget { .. } | chat::Error::UnknownContextSize,
-            )
+            Error::Chat(error) => error.is_refusal(),
+            Error::InvalidValue { .. }
+            | Error::ApiKeyRequired
+            | Error::NotLoggedIn(_)
+            | Error::NoLogin(_)
+            | Error::UnknownAccount { .. }
+            | Error::CredentialSuperseded
+            | Error::ModelPickerUnavailable(_)
+            | Error::ModelProvidersUnavailable(_)
+            | Error::NotStreaming
             | Error::ClosingWhileStreaming => true,
-            _ => false,
+            Error::Io { .. }
+            | Error::ChatNotFound
+            | Error::ChatNotLoaded
+            | Error::Transport(_)
+            | Error::Auth(_)
+            | Error::Panicked(_)
+            | Error::PropagationIncomplete { .. } => false,
         }
     }
 }

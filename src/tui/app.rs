@@ -45,6 +45,36 @@ pub enum Report {
     Notice(String),
 }
 
+/// What [`App::fail`] shows: its text, and whether it is a refusal, the request itself making it
+/// impossible, which is shown and not logged. Built from a [`runtime::Error`] by its classification,
+/// or by the TUI for a refusal of its own; never from a bare message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    text: String,
+    refusal: bool,
+}
+
+impl Failure {
+    /// The TUI's own: an unknown command, a bad argument, no chat open.
+    pub fn refusal(text: impl Into<String>) -> Failure {
+        Failure { text: text.into(), refusal: true }
+    }
+
+    /// The one place a failure the TUI shows is logged: at `error`, unless it is a refusal.
+    fn shown(self) -> Report {
+        if !self.refusal {
+            error!("{}", self.text);
+        }
+        Report::Failure(self.text)
+    }
+}
+
+impl From<runtime::Error> for Failure {
+    fn from(error: runtime::Error) -> Failure {
+        Failure { text: error.to_string(), refusal: error.is_refusal() }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Focus {
     Transcript,
@@ -96,7 +126,7 @@ impl Live {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    Report(Report),
+    Fail(Failure),
     /// Opens the chat first if it is not open.
     OpenChat(String),
     CreateChat(Option<String>),
@@ -282,7 +312,7 @@ pub struct App {
     pub layout: super::frame::Layout,
 }
 
-type Outcome = Result<(), String>;
+type Outcome = Result<(), Failure>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listing {
@@ -296,12 +326,9 @@ pub type ListModels = Arc<dyn Fn(&Runtime, &Listing) -> ashyo::runtime::Result<V
 pub type ListModelProviders =
     Arc<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>> + Send + Sync>;
 
-fn error(error: impl ToString) -> String {
-    error.to_string()
-}
-
-fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_json::from_value(value).map_err(error)
+/// A value the TUI's own field gave of a type its target does not take is a bad argument.
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
+    serde_json::from_value(value).map_err(|e| Failure::refusal(e.to_string()))
 }
 
 impl App {
@@ -433,7 +460,7 @@ impl App {
         };
         match self.runtime.tree_view(&chat.id) {
             Ok(view) => self.boxes.push(Surface::Tree(Tree::new(view))),
-            Err(e) => self.fail(e.to_string()),
+            Err(e) => self.fail(e.into()),
         }
     }
 
@@ -464,8 +491,8 @@ impl App {
         self.boxes.retain(|surface| !matches!(surface, Surface::Picker(_)));
     }
 
-    fn chat_id(&self) -> Result<String, String> {
-        self.chat.as_ref().map(|chat| chat.id.clone()).ok_or_else(|| super::input::NO_CHAT.to_owned())
+    fn chat_id(&self) -> Result<String, Failure> {
+        self.chat.as_ref().map(|chat| chat.id.clone()).ok_or_else(|| Failure::refusal(super::input::NO_CHAT))
     }
 
     /// The transcript is patched instead; reports the first failure.
@@ -485,13 +512,13 @@ impl App {
                     Ok(())
                 }
                 Surface::Tree(tree) => match self.chat.as_ref() {
-                    Some(chat) => (runtime.tree_view(&chat.id)).map(|view| tree.refresh(view)).map_err(error),
+                    Some(chat) => (runtime.tree_view(&chat.id)).map(|view| tree.refresh(view)),
                     None => Ok(()),
                 },
                 Surface::Keys(_) | Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
             };
-            if let Err(message) = result {
-                failure.get_or_insert(message);
+            if let Err(e) = result {
+                failure.get_or_insert(e);
             }
         }
         if let Some(Docked::Actions { turn, .. }) = &self.docked
@@ -499,14 +526,13 @@ impl App {
         {
             self.close_docked();
         }
-        if let Some(message) = failure {
-            self.fail(message);
+        if let Some(e) = failure {
+            self.fail(e.into());
         }
     }
 
-    pub fn fail(&mut self, message: String) {
-        error!("{message}");
-        self.show(Report::Failure(message));
+    pub fn fail(&mut self, failure: Failure) {
+        self.show(failure.shown());
     }
 
     /// A transcript row while a chat is open and no box is up, else on the status row.
@@ -546,9 +572,9 @@ impl App {
     pub fn perform(&mut self, action: Action) {
         match self.act(action) {
             Ok(()) => self.refresh(),
-            Err(message) => {
+            Err(failure) => {
                 self.refresh();
-                self.fail(message);
+                self.fail(failure);
             }
         }
     }
@@ -556,7 +582,7 @@ impl App {
     fn act(&mut self, action: Action) -> Outcome {
         let runtime = Arc::clone(&self.runtime);
         match action {
-            Action::Report(report) => self.show(report),
+            Action::Fail(failure) => self.fail(failure),
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
                     self.close_picker();
@@ -565,7 +591,7 @@ impl App {
                     self.leave_chat();
                     self.show_chat(chat, transcript);
                 } else {
-                    runtime.open_chat(&id).map_err(error)?;
+                    runtime.open_chat(&id)?;
                     let chat = Chat::open(&runtime, id)?;
                     self.leave_chat();
                     self.show_chat(chat, Transcript::bottom());
@@ -583,13 +609,13 @@ impl App {
             }
             Action::RenameChat(name) => {
                 let id = self.chat_id()?;
-                let renamed = runtime.rename_chat(&id, &name).map_err(error)?;
+                let renamed = runtime.rename_chat(&id, &name)?;
                 if let Some(chat) = &mut self.chat {
                     chat.view.name = Some(renamed);
                 }
             }
             Action::DeleteChat(id) => {
-                runtime.delete_chat(&id).map_err(error)?;
+                runtime.delete_chat(&id)?;
                 self.parked.retain(|(chat, _)| chat.id != id);
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
                     self.chat = None;
@@ -599,9 +625,9 @@ impl App {
             Action::CloseChat => {
                 let id = self.chat_id()?;
                 if self.chat.as_ref().is_some_and(|chat| chat.view.temporary) {
-                    runtime.discard_temporary_chat(&id).map_err(error)?;
-                } else if self.unless_refused(runtime.close_chat(&id))?.is_none() {
-                    return Ok(());
+                    runtime.discard_temporary_chat(&id)?;
+                } else {
+                    runtime.close_chat(&id)?;
                 }
                 self.chat = None;
                 self.show_next();
@@ -626,27 +652,27 @@ impl App {
                 let inspector = Inspector::loading(generate, request);
                 self.boxes.push(Surface::Inspector(inspector));
             }
-            Action::Stop => runtime.stop_streaming(&self.chat_id()?).map_err(error)?,
+            Action::Stop => runtime.stop_streaming(&self.chat_id()?)?,
             Action::EditMessage(message, content) => {
-                let turn = runtime.edit_message(&self.chat_id()?, &message, &content).map_err(error)?;
+                let turn = runtime.edit_message(&self.chat_id()?, &message, &content)?;
                 self.put_edited(turn);
             }
             Action::EditReasoning(message, reasoning) => {
-                let turn = runtime.edit_reasoning(&self.chat_id()?, &message, &reasoning).map_err(error)?;
+                let turn = runtime.edit_reasoning(&self.chat_id()?, &message, &reasoning)?;
                 self.put_edited(turn);
             }
             Action::ToggleTurn(turn) => {
-                let turn = runtime.toggle_turn(&self.chat_id()?, &turn).map_err(error)?;
+                let turn = runtime.toggle_turn(&self.chat_id()?, &turn)?;
                 self.put(turn);
             }
             Action::DeleteTurn(turn) => {
-                let turn = runtime.unregister_turn(&self.chat_id()?, &turn).map_err(error)?;
+                let turn = runtime.unregister_turn(&self.chat_id()?, &turn)?;
                 if let Some(chat) = &mut self.chat {
                     chat.remove(&turn.id);
                 }
             }
             Action::DeleteMessage(message) => {
-                let deletion = runtime.delete_message(&self.chat_id()?, &message).map_err(error)?;
+                let deletion = runtime.delete_message(&self.chat_id()?, &message)?;
                 if let Some(chat) = &mut self.chat {
                     match deletion.turn {
                         Some(turn) if !deletion.deleted => chat.put(turn),
@@ -656,7 +682,7 @@ impl App {
             }
             Action::DeleteTurns(turns) => {
                 let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
-                let deleted = runtime.unregister_turns(&self.chat_id()?, &turns).map_err(error)?;
+                let deleted = runtime.unregister_turns(&self.chat_id()?, &turns)?;
                 if let Some(chat) = &mut self.chat {
                     for turn in &deleted {
                         chat.remove(turn);
@@ -665,7 +691,7 @@ impl App {
                 }
             }
             Action::MoveTurn(id, index) => {
-                let turn = runtime.move_turn(&self.chat_id()?, &id, index).map_err(error)?;
+                let turn = runtime.move_turn(&self.chat_id()?, &id, index)?;
                 if let Some(chat) = &mut self.chat {
                     let index = turn.index;
                     if turn.id == id {
@@ -678,25 +704,25 @@ impl App {
                 self.transcript.follow = true;
             }
             Action::CycleTurn(turn, direction) => {
-                let turn = runtime.swipe_turn(&self.chat_id()?, &turn, direction).map_err(error)?;
+                let turn = runtime.swipe_turn(&self.chat_id()?, &turn, direction)?;
                 self.put(turn);
             }
             Action::Itemization(message) => {
-                let itemization = runtime.read_message_itemization(&self.chat_id()?, &message).map_err(error)?;
+                let itemization = runtime.read_message_itemization(&self.chat_id()?, &message)?;
                 self.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
             Action::SwitchLeaf(turn) => {
                 self.close_tree();
                 let id = self.chat_id()?;
-                runtime.switch_leaf(&id, turn.as_deref()).map_err(error)?;
+                runtime.switch_leaf(&id, turn.as_deref())?;
                 self.reproject()?;
             }
             Action::LabelTurn(turn, label) => {
-                runtime.label_turn(&self.chat_id()?, &turn, &label).map_err(error)?;
+                runtime.label_turn(&self.chat_id()?, &turn, &label)?;
             }
             Action::ForkChat(turn) => {
                 self.close_tree();
-                let fork = runtime.fork_chat(&self.chat_id()?, &turn).map_err(error)?;
+                let fork = runtime.fork_chat(&self.chat_id()?, &turn)?;
                 return self.act(Action::OpenChat(fork));
             }
             Action::OpenSettings => {
@@ -729,38 +755,33 @@ impl App {
                 match self.subject()? {
                     Some(id) => runtime.save_preset(&id, kind),
                     None => runtime.save_default_preset(kind),
-                }
-                .map_err(error)?;
+                }?;
                 self.patch(select_patch(kind, name, false)?)?;
             }
             Action::SavePreset(kind) => {
                 match self.subject()? {
                     Some(id) => runtime.save_preset(&id, kind),
                     None => runtime.save_default_preset(kind),
-                }
-                .map_err(error)?;
+                }?;
                 self.show(Report::Notice("Saved.".to_owned()));
             }
             Action::SavePresetAs(kind, name) => {
                 let name = match self.subject()? {
                     Some(id) => runtime.save_preset_as(&id, kind, &name),
                     None => runtime.save_default_preset_as(kind, &name),
-                }
-                .map_err(error)?;
+                }?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 self.show(Report::Notice(format!("Saved as {name}.")));
             }
             Action::RenamePreset(kind, name, new_name) => {
-                if self.unless_refused(runtime.rename_preset(kind, &name, &new_name))?.is_none() {
-                    return Ok(());
-                }
+                runtime.rename_preset(kind, &name, &new_name)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(kind, new_name);
                 }
             }
             Action::DeletePreset(kind, name) => {
-                self.unless_refused(runtime.delete_preset(kind, &name))?;
+                runtime.delete_preset(kind, &name)?;
             }
             Action::PickModel(target) => {
                 let library = matches!(self.boxes.last(), Some(Surface::Library(_)));
@@ -788,11 +809,11 @@ impl App {
                         .find(|preset| preset.name == *name)
                         .map(|preset| preset.provider),
                     _ => match self.subject()? {
-                        Some(id) => runtime.with_chat(&id, |chat| chat.provider(&config)).map_err(error)?,
+                        Some(id) => runtime.with_chat(&id, |chat| chat.provider(&config))?,
                         None => config.defaults.provider(&config),
                     },
                 }
-                .ok_or_else(|| error(ashyo::chat::Error::NoProvider))?;
+                .ok_or_else(|| runtime::Error::from(ashyo::chat::Error::NoProvider))?;
                 let list = Arc::clone(&self.list_model_providers);
                 let request = runtime.start_request("model-provider listing", move |runtime| {
                     list(runtime, provider).map(Answer::ModelProviders)
@@ -808,7 +829,7 @@ impl App {
                 }
             }
             Action::PickAccount(provider, field) => {
-                let accounts = runtime.accounts(provider).map_err(error)?;
+                let accounts = runtime.accounts(provider)?;
                 match self.boxes.last_mut() {
                     Some(Surface::Settings(settings)) => settings.list_accounts(field, accounts),
                     Some(Surface::Library(library)) => library.list_accounts(field, accounts),
@@ -816,19 +837,19 @@ impl App {
                 }
             }
             Action::AddAccount(provider, name, target) => {
-                let name = runtime.add_account(provider, &name).map_err(error)?;
+                let name = runtime.add_account(provider, &name)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 self.set(target, Value::String(name))?;
             }
             Action::RenameAccount(provider, name, new_name) => {
-                runtime.rename_account(provider, &name, &new_name).map_err(error)?;
+                runtime.rename_account(provider, &name, &new_name)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
             }
             Action::DeleteAccount(provider, name) => {
-                runtime.remove_account(provider, &name).map_err(error)?;
+                runtime.remove_account(provider, &name)?;
             }
             Action::SetCredential(provider, account, key) => {
-                runtime.save_api_key(provider, &account, &key).map_err(error)?;
+                runtime.save_api_key(provider, &account, &key)?;
                 self.answered(|mode| matches!(mode, Mode::Edit(_)));
             }
             Action::Login { provider, account, method } => {
@@ -836,7 +857,7 @@ impl App {
                     return Ok(());
                 };
                 if let Some(login) = &self.login {
-                    return Err(login_under_way(&login.account));
+                    return Err(Failure::refusal(login_under_way(&login.account)));
                 }
                 let request = runtime.start_login(provider, &account, method);
                 let login = PendingLogin { request, provider, account };
@@ -877,17 +898,15 @@ impl App {
                 self.boxes.push(Surface::Library(Box::new(library)));
             }
             Action::NewItem(kind, name) => {
-                let name = runtime.save_library_object(kind, None, &name, &Map::new()).map_err(error)?;
+                let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(kind, name);
                 }
             }
             Action::ImportCard(path) => {
-                let body = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
-                let Some(name) = self.unless_refused(runtime.import_character_card(&body))? else {
-                    return Ok(());
-                };
+                let body = std::fs::read(&path).map_err(|source| runtime::Error::Io { path: path.into(), source })?;
+                let name = runtime.import_character_card(&body)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
                     library.show(Kind::Character, name);
@@ -895,27 +914,6 @@ impl App {
             }
         }
         Ok(())
-    }
-
-    /// A refusal is shown, not logged.
-    fn fail_unless_refused(&mut self, e: runtime::Error) {
-        if e.is_refusal() {
-            self.show(Report::Failure(e.to_string()));
-        } else {
-            self.fail(e.to_string());
-        }
-    }
-
-    /// None once a refusal is shown, which is not logged; any other failure is the action's.
-    fn unless_refused<T>(&mut self, result: runtime::Result<T>) -> Result<Option<T>, String> {
-        match result {
-            Ok(value) => Ok(Some(value)),
-            Err(refusal) if refusal.is_refusal() => {
-                self.show(Report::Failure(refusal.to_string()));
-                Ok(None)
-            }
-            Err(e) => Err(error(e)),
-        }
     }
 
     fn show_chat(&mut self, chat: Chat, transcript: Transcript) {
@@ -934,7 +932,7 @@ impl App {
         };
         if chat.view.temporary {
             if let Err(e) = self.runtime.discard_temporary_chat(&chat.id) {
-                self.fail(e.to_string());
+                self.fail(e.into());
             }
         } else {
             let transcript = std::mem::take(&mut self.transcript);
@@ -971,7 +969,7 @@ impl App {
     }
 
     /// The settings box's chat, or none for the chat defaults, while it is up; else the shown chat.
-    fn subject(&self) -> Result<Option<String>, String> {
+    fn subject(&self) -> Result<Option<String>, Failure> {
         match self.boxes.last() {
             Some(Surface::Settings(settings)) => Ok(settings.content.chat_id.clone()),
             _ => self.chat_id().map(Some),
@@ -992,9 +990,9 @@ impl App {
     /// Moves a chat's greetings in or out of the transcript; refreshes its connection off-thread.
     fn patch(&mut self, patch: SettingsPatch) -> Outcome {
         let Some(id) = self.subject()? else {
-            return self.runtime.update_defaults(&patch).map_err(error);
+            return Ok(self.runtime.update_defaults(&patch)?);
         };
-        let change = self.runtime.update_chat_settings(&id, &patch).map_err(error)?;
+        let change = self.runtime.update_chat_settings(&id, &patch)?;
         self.runtime.start_connection_metadata_refresh(&id);
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) else {
             return Ok(());
@@ -1046,7 +1044,7 @@ impl App {
                 return Ok(());
             }
             Target::Item(kind, name, key) => {
-                self.runtime.save_library_object(kind, Some(&name), &name, &one(&key, value)).map_err(error)?;
+                self.runtime.save_library_object(kind, Some(&name), &name, &one(&key, value))?;
                 return Ok(());
             }
             Target::Credential(provider, account) => {
@@ -1055,7 +1053,7 @@ impl App {
             }
             Target::Login(..) => return Ok(()),
             Target::Ui(key) => {
-                self.runtime.update_ui(&one(key, value)).map_err(error)?;
+                self.runtime.update_ui(&one(key, value))?;
                 let display = self.ui.reasoning_display;
                 self.ui = self.runtime.config().ui;
                 if self.ui.reasoning_display != display {
@@ -1081,7 +1079,7 @@ impl App {
             Target::SystemPrompt => settings_patch!(system_prompt: Some(None)),
             Target::Participant(Kind::Persona, key) => settings_patch!(persona_resets: keys(key)),
             Target::Participant(_, key) => settings_patch!(character_resets: keys(key)),
-            _ => return Err("Nothing to reset.".to_owned()),
+            _ => return Err(Failure::refusal("Nothing to reset.")),
         };
         self.patch(patch)
     }
@@ -1098,8 +1096,7 @@ impl App {
             Generate::Send(content) => runtime.prepare_chat_send(&id, content),
             Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, turn),
             Generate::Continue(turn) => runtime.prepare_chat_continue(&id, turn),
-        }
-        .map_err(error)?;
+        }?;
         if let Generate::Send(_) = &generate {
             self.composer.take();
             self.dock = None;
@@ -1187,7 +1184,8 @@ impl App {
             }
             StreamEvent::Failed { chat_id, error } => {
                 self.finish(&chat_id);
-                self.report_on(&chat_id, error.to_string());
+                // The runtime logged it, at `error` or, a refusal, at `info`.
+                self.report_on(&chat_id, Report::Failure(error.to_string()));
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
             StreamEvent::Notice { request, text } => {
@@ -1210,23 +1208,21 @@ impl App {
                 if shown {
                     self.refresh();
                 } else if let Some(chat) = self.open_chat_mut(&chat_id)
-                    && let Err(message) = chat.refresh(&runtime)
+                    && let Err(e) = chat.refresh(&runtime)
                 {
-                    self.fail(message);
+                    self.fail(e.into());
                 }
             }
             StreamEvent::RefreshFailed { chat_id, error } => {
                 if self.open_chat_mut(&chat_id).is_some() {
-                    error!("{error}");
-                    self.report_on(&chat_id, error.to_string());
+                    self.report_on(&chat_id, Failure::from(error).shown());
                 }
             }
         }
     }
 
     /// A transcript row when parked, else as [`App::show`] shows it.
-    fn report_on(&mut self, chat_id: &str, message: String) {
-        let report = Report::Failure(message);
+    fn report_on(&mut self, chat_id: &str, report: Report) {
         let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
         match self.open_chat_mut(chat_id) {
             Some(chat) if !shown => {
@@ -1249,7 +1245,7 @@ impl App {
                     self.dock = Some(Dock::models(models, current, self.composer.text()));
                 }
                 Ok(_) => {}
-                Err(e) => self.fail_unless_refused(e),
+                Err(e) => self.fail(e.into()),
             }
             return;
         }
@@ -1271,7 +1267,7 @@ impl App {
                 Ok(inspector) => self.boxes[at] = Surface::Inspector(inspector),
                 Err(e) => {
                     self.boxes.remove(at);
-                    self.fail_unless_refused(e);
+                    self.fail(e.into());
                 }
             }
             return;
@@ -1296,7 +1292,7 @@ impl App {
             }
             self.refresh();
             if let Err(e) = answer {
-                self.fail_unless_refused(e);
+                self.fail(e.into());
             }
             return;
         }
@@ -1316,7 +1312,7 @@ impl App {
                 }
             }
             if let Err(e) = answer {
-                self.fail_unless_refused(e);
+                self.fail(e.into());
             }
             return;
         }
@@ -1331,7 +1327,7 @@ impl App {
             break;
         }
         if let Some(Err(e)) = answered {
-            self.fail_unless_refused(e);
+            self.fail(e.into());
         }
     }
 
@@ -1342,8 +1338,8 @@ impl App {
             return;
         };
         if chat.live.as_ref().is_some_and(|live| live.switched) {
-            if let Err(message) = chat.reproject(&runtime) {
-                self.fail(message);
+            if let Err(e) = chat.reproject(&runtime) {
+                self.fail(e.into());
             }
         } else if let Some(turn) = turn {
             chat.put(turn);
@@ -1367,7 +1363,7 @@ fn pending(settings: &Settings, request: u64) -> bool {
     (settings.logging_in.as_ref()).is_some_and(|login| login.request == request)
 }
 
-fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, String> {
+fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, Failure> {
     Ok(match kind {
         Kind::Connection => settings_patch!(connection_preset: Some(name)),
         Kind::ChatCompletions | Kind::TextCompletions => settings_patch!(
@@ -1381,10 +1377,10 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
         Kind::ContextTemplate => settings_patch!(context_template: Some(name)),
         Kind::InstructTemplate => settings_patch!(instruct_template: Some(name)),
         Kind::Persona => {
-            settings_patch!(persona: Some(name.ok_or("A persona is always selected.")?))
+            settings_patch!(persona: Some(name.ok_or(Failure::refusal("A persona is always selected."))?))
         }
         Kind::Character => {
-            settings_patch!(character: Some(name.ok_or("A character is always selected.")?))
+            settings_patch!(character: Some(name.ok_or(Failure::refusal("A character is always selected."))?))
         }
     })
 }

@@ -2,7 +2,7 @@
 
 use ashyo::chat::Setting;
 use ashyo::config::{Kind, ProviderKey};
-use ashyo::runtime::Runtime;
+use ashyo::runtime::{self, Runtime};
 use ashyo::transport::Status;
 use ashyo::view::{
     ChatSettings, Control, CredentialRow, Direction, LibraryField, SamplerChatValue, SamplerField, TransportView,
@@ -110,21 +110,17 @@ pub struct Settings {
 type Read = (ChatSettings, [Setting; 2], Map<String, Value>);
 
 /// The chat defaults with no `chat_id`.
-fn read(runtime: &Runtime, chat_id: Option<&str>) -> Result<Read, String> {
+fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
     let settings = match chat_id {
         Some(id) => runtime.chat_settings(id),
         None => runtime.default_settings(),
-    }
-    .map_err(|e| e.to_string())?;
-    let description = |kind: Kind| -> Result<Setting, String> {
-        match chat_id {
-            Some(id) => runtime
-                .with_chat(id, |chat| chat.setting(&config, kind, "description"))
-                .map_err(|e| e.to_string())?
-                .map_err(|e| e.to_string()),
-            None => (config.defaults).setting(&config, kind, "description").map_err(|e| e.to_string()),
-        }
+    }?;
+    let description = |kind: Kind| -> runtime::Result<Setting> {
+        Ok(match chat_id {
+            Some(id) => runtime.with_chat(id, |chat| chat.setting(&config, kind, "description"))??,
+            None => (config.defaults).setting(&config, kind, "description")?,
+        })
     };
     let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
     Ok((settings, descriptions, config.ui.values()))
@@ -141,7 +137,7 @@ fn status_line(changes: usize) -> Line<'static> {
 
 impl Board<Settings> {
     /// Opens on Appearance and its first row, the categories focused; no `chat_id` edits defaults.
-    pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> Result<Self, String> {
+    pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
         let (settings, descriptions, ui) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
             chat_id,
@@ -157,7 +153,7 @@ impl Board<Settings> {
         }))
     }
 
-    pub fn refresh(&mut self, runtime: &Runtime) -> Result<(), String> {
+    pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let (settings, descriptions, ui) = read(runtime, self.content.chat_id.as_deref())?;
         let content = &mut self.content;
         if settings != content.settings {

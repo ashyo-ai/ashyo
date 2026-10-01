@@ -12,7 +12,7 @@ use ratatui::text::{Line, Span};
 use serde_json::Value;
 use strum::IntoStaticStr;
 
-use super::app::{Action, Command, Report};
+use super::app::{Action, Command, Failure};
 use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::{Editor, inserted};
 use super::field::{self, Field, Row, Target};
@@ -778,7 +778,7 @@ impl<C: Content> Board<C> {
                     return Command::None;
                 }
                 let action = if given.is_empty() {
-                    Some(Action::Report(Report::Failure(NAME_REQUIRED.to_owned())))
+                    Some(Action::Fail(Failure::refusal(NAME_REQUIRED)))
                 } else {
                     self.content.named(row, ask, given)
                 };
@@ -903,7 +903,7 @@ impl<C: Content> Board<C> {
                 return Command::Do(match (field.parse(&text), field.target) {
                     (_, Target::Credential(provider, account)) => Action::SetCredential(provider, account, text),
                     (Ok(value), target) => Action::Set(target, value),
-                    (Err(reason), _) => Action::Report(Report::Failure(reason)),
+                    (Err(reason), _) => Action::Fail(Failure::refusal(reason)),
                 });
             }
             KeyCode::Esc => return Command::None,

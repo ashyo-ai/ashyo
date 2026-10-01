@@ -1,7 +1,7 @@
 //! The library in the [`super::board`] box: kinds as categories, items saved as edited.
 
 use ashyo::config::{Kind, ProviderKey};
-use ashyo::runtime::Runtime;
+use ashyo::runtime::{self, Runtime};
 use ashyo::view::{Control, LibraryItem, LibraryKind, library_kinds};
 use ratatui::text::Line;
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ impl Board<Library> {
         Board::new(library)
     }
 
-    pub fn refresh(&mut self, runtime: &Runtime) -> Result<(), String> {
+    pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let loaded = self.content.load(runtime);
         self.rebuild();
         loaded
@@ -65,7 +65,7 @@ impl Board<Library> {
 
 impl Library {
     /// Returns the first failure to read one.
-    fn load(&mut self, runtime: &Runtime) -> Result<(), String> {
+    fn load(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let config = runtime.config();
         let mut failure = None;
         self.provider = None;
@@ -83,7 +83,7 @@ impl Library {
                         item_rows(kind.key, name, &item)
                     }
                     Err(error) => {
-                        failure.get_or_insert(error.to_string());
+                        failure.get_or_insert(error);
                         Vec::new()
                     }
                 },

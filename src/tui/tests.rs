@@ -3825,9 +3825,37 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
     assert_eq!(notice(&mut app).as_deref(), Some("usage: /model <id>"));
 }
 
+/// Every `error` entry this process logs, which [`errors_naming`] reads.
+struct Errors(Mutex<Vec<String>>);
+
+static ERRORS: Errors = Errors(Mutex::new(Vec::new()));
+
+impl log::Log for Errors {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() == log::Level::Error
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            self.0.lock().unwrap().push(record.args().to_string());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// The `error` entries logged since the first call that name `text`.
+fn errors_naming(text: &str) -> usize {
+    if log::set_logger(&ERRORS).is_ok() {
+        log::set_max_level(log::LevelFilter::Error);
+    }
+    ERRORS.0.lock().unwrap().iter().filter(|entry| entry.contains(text)).count()
+}
+
 #[test]
-fn the_model_picker_is_refused() {
-    let (mut app, _events) = start("model-picker-refusals");
+fn a_refusal_is_shown_and_not_logged_and_a_failure_logged_once_through_a_send_an_inspection_and_model() {
+    let (mut app, _events) = start("failure-classification");
+    errors_naming("");
     ctrl(&mut app, 'p');
     assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
     for text in ["/model", "/model test/model-1"] {
@@ -3835,16 +3863,53 @@ fn the_model_picker_is_refused() {
         assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
     }
     let id = new_chat(&mut app);
-    ctrl(&mut app, 'p');
-    assert_refused(&mut app, "no provider");
+    let send = |app: &mut App| {
+        command(app, "Hi");
+        wait_until(app, |app| app.live().is_none());
+    };
+    let inspect = |app: &mut App| {
+        command(app, "/inspector");
+        command(app, "Hi");
+        settle(app);
+        command(app, "/inspector");
+    };
+    let refused = |app: &mut App, path: &str, refusal: &str| {
+        assert_eq!(failure(app).as_deref(), Some(refusal), "{path}");
+        assert_eq!(errors_naming(refusal), 0, "{path}: a refusal is not logged");
+    };
+    let no_provider = "Choose a connection provider first.";
+    send(&mut app);
+    refused(&mut app, "a send", no_provider);
+    inspect(&mut app);
+    refused(&mut app, "an inspection", no_provider);
+    command(&mut app, "/model");
+    refused(&mut app, "/model", no_provider);
     let local = settings_patch!(connection_preset: Some(Some("Local".to_owned())));
     app.runtime.update_chat_settings(&id, &local).unwrap();
     command(&mut app, "/model");
-    assert_refused(&mut app, "a provider without a picker");
+    refused(&mut app, "/model", "Model picker is not available for provider \"KoboldCPP\".");
+
+    let failed = |app: &mut App, path: &str, failure_text: &str| {
+        assert_eq!(failure(app).as_deref(), Some(failure_text), "{path}");
+        assert_eq!(errors_naming(failure_text), 1, "{path}: a failure is logged once");
+    };
+    on_koboldcpp(&mut app, serve(500, String::new()));
+    let size = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(4096))]));
+    app.runtime.update_chat_settings(&id, &size).unwrap();
+    send(&mut app);
+    failed(&mut app, "a send", "Model detection failed.");
+    command(&mut app, "/inspector");
+    command(&mut app, "Hi");
+    let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens") };
+    let request = inspector.loading.unwrap();
+    let source = std::io::Error::other("the disk is gone");
+    app.handle_event(StreamEvent::Refused { request, error: Error::Io { path: "inspection".into(), source } });
+    failed(&mut app, "an inspection", "inspection: the disk is gone");
+    command(&mut app, "/inspector");
     on_openrouter(&mut app, "test/model-1");
     app.list_models = loopback_models(serve(500, String::new()));
-    ctrl(&mut app, 'p');
-    assert_refused(&mut app, "a failed listing");
+    command(&mut app, "/model");
+    failed(&mut app, "/model", "Model listing failed.");
     assert!(app.dock.is_none());
 }
 

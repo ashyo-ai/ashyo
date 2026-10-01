@@ -65,20 +65,29 @@ impl Error {
         }
     }
 
-    /// Whether the user asked for what the config refuses, not what failed; shown, not logged.
+    /// Whether the request itself made it impossible rather than something going wrong doing it;
+    /// shown, not logged. A value is refused when a write names its field, and fails a file's load.
     pub fn is_refusal(&self) -> bool {
-        matches!(
-            self,
-            Error::NameRequired
-                | Error::NameTaken { .. }
-                | Error::DeleteDefault { .. }
-                | Error::RenameBuiltin { .. }
-                | Error::PngWithoutCard
-                | Error::PngCardUndecodable
-                | Error::NotCardData
-                | Error::CardNotObject
-                | Error::CardWithoutName
-        )
+        match self {
+            Error::InvalidValue { field, .. } => field.is_some(),
+            Error::UnknownItem { .. }
+            | Error::NameRequired
+            | Error::NameTaken { .. }
+            | Error::NotOverridable { .. }
+            | Error::DeleteDefault { .. }
+            | Error::RenameBuiltin { .. }
+            | Error::PngWithoutCard
+            | Error::PngCardUndecodable
+            | Error::NotCardData
+            | Error::CardNotObject
+            | Error::CardWithoutName => true,
+            Error::Io { .. }
+            | Error::Parse(_)
+            | Error::NoConfigDir
+            | Error::MissingKey { .. }
+            | Error::DuplicateName { .. }
+            | Error::UnknownKey { .. } => false,
+        }
     }
 
     pub fn path(&self) -> Option<&str> {

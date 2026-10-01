@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use ashyo::chat::{Role, Timestamp};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
-use ashyo::runtime::{Direction, Runtime};
+use ashyo::runtime::{self, Direction, Runtime};
 use ashyo::view::{ChatSettings, ChatView, ContextUsage, MessageView, ModelView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
@@ -324,8 +324,8 @@ fn connection(settings: &ChatSettings) -> (Option<String>, Option<String>) {
 
 impl Chat {
     /// The open chat with `id`: the one read of its view.
-    pub fn open(runtime: &Runtime, id: String) -> Result<Chat, String> {
-        let view = runtime.chat_view(&id).map_err(|e| e.to_string())?;
+    pub fn open(runtime: &Runtime, id: String) -> runtime::Result<Chat> {
+        let view = runtime.chat_view(&id)?;
         let mut chat = Chat {
             id,
             view,
@@ -345,8 +345,8 @@ impl Chat {
     }
 
     /// Re-reads the reply character, continuability, and status line; not the transcript.
-    pub fn refresh(&mut self, runtime: &Runtime) -> Result<(), String> {
-        let settings = runtime.chat_settings(&self.id).map_err(|e| e.to_string())?;
+    pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
+        let settings = runtime.chat_settings(&self.id)?;
         let (provider, model) = connection(&settings);
         self.status = Status {
             participants: format!("{} / {}", settings.persona, settings.character),
@@ -365,8 +365,8 @@ impl Chat {
     }
 
     /// Read the path afresh, each report kept, at most after its last turn.
-    pub fn reproject(&mut self, runtime: &Runtime) -> Result<(), String> {
-        self.view = runtime.chat_view(&self.id).map_err(|e| e.to_string())?;
+    pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
+        self.view = runtime.chat_view(&self.id)?;
         let turns = self.view.turns.len();
         for note in &mut self.notes {
             note.after = note.after.min(turns);

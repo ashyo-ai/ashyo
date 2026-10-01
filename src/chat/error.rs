@@ -86,6 +86,42 @@ pub enum Error {
 }
 
 impl Error {
+    /// Whether the request itself made it impossible rather than something going wrong doing it;
+    /// shown, not logged.
+    pub fn is_refusal(&self) -> bool {
+        match self {
+            Error::Config(error) => error.is_refusal(),
+            Error::NameRequired
+            | Error::LabelRequired
+            | Error::LabelTooLong { .. }
+            | Error::LabelNotOneLine { .. }
+            | Error::NoProvider
+            | Error::NoOverrides { .. }
+            | Error::NoSelection { .. }
+            | Error::UnknownContextSize
+            | Error::PromptOverBudget { .. }
+            | Error::StreamingInProgress
+            | Error::ContinueNeedsTextCompletions
+            | Error::ContinueNotNewest
+            | Error::ContinueNotModel
+            | Error::NothingToContinue
+            | Error::ReasoningNotModel => true,
+            Error::Io { .. }
+            | Error::NotAChat { .. }
+            | Error::MissingFile { .. }
+            | Error::NoDataDir
+            | Error::Parse { .. }
+            | Error::InvalidValue { .. }
+            | Error::MissingKey { .. }
+            | Error::UnknownKey { .. }
+            | Error::TurnNotFound
+            | Error::MessageNotFound
+            | Error::InvalidTurnIndex
+            | Error::EmptyContextRecord { .. }
+            | Error::EmptyContextItemLogLine { .. } => false,
+        }
+    }
+
     pub fn path(&self) -> Option<&str> {
         match self {
             Error::InvalidValue { path, .. } | Error::MissingKey { path } | Error::UnknownKey { path } => Some(path),
