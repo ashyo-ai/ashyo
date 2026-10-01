@@ -48,8 +48,8 @@ pub const CARD_PATH: &str = "Path to a .json or .png file.";
 /// The question a checkbox list's entry's Delete asks, its text under it.
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
-/// Where a checkbox list's sub-row draws its checkbox: under its row's name.
-const ENTRY_INDENT: &str = "    ";
+/// Past [`Content::INDENT`], where a checkbox list's sub-row draws its checkbox: under its row's name.
+const ENTRY_INDENT: &str = "  ";
 
 /// The last choice of the Account row's list, asking the new account's name.
 pub const ADD_ACCOUNT: &str = "Add account…";
@@ -76,6 +76,8 @@ const COLOR_SCHEME: &str = "color_scheme";
 
 pub trait Content {
     const NAME: &'static str;
+
+    const INDENT: &'static str;
 
     fn categories(&self) -> Vec<&'static str>;
 
@@ -485,26 +487,26 @@ fn body(height: usize) -> usize {
     height.saturating_sub(usize::from(CHROME)).max(1)
 }
 
-fn row_name(row: &Row) -> String {
+fn row_name(row: &Row, indent: &str) -> String {
     if let Some(entry) = &row.entry {
-        return format!("{ENTRY_INDENT}{}", entry.checkbox);
+        return format!("{indent}{ENTRY_INDENT}{}", entry.checkbox);
     }
-    let marker = if row.overridden { "* " } else { "  " };
+    let marker = if row.overridden { "* " } else { indent };
     format!("{marker}{}", row.label)
 }
 
 /// Name left, value right in its role, cut to fit; a sub-row's
 /// checkbox and its entry's text, cut to fit.
-fn row_line(row: &Row, columns: usize) -> Line<'static> {
+fn row_line(row: &Row, indent: &str, columns: usize) -> Line<'static> {
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
-        return Line::raw(format::truncate(&format!("{} {text}", row_name(row)), columns));
+        return Line::raw(format::truncate(&format!("{} {text}", row_name(row, indent)), columns));
     }
     let Some(value) = &row.value else {
         let style = row.color.map_or_else(|| bold(P.text), fg);
         return Line::styled(format::truncate(&row.label, columns), style);
     };
-    let name = row_name(row);
+    let name = row_name(row, indent);
     let name_width = width(&name);
     let value = value.lines().collect::<Vec<_>>().join(" ");
     if name_width + 2 >= columns || value.is_empty() {
@@ -1163,16 +1165,16 @@ impl<C: Content> Board<C> {
         let (mut marked, mut followed) = (0, 0);
         for (i, row) in self.rows.iter().enumerate() {
             if i != self.cursor {
-                lines.push(row_line(row, columns));
+                lines.push(row_line(row, C::INDENT, columns));
                 continue;
             }
             marked = lines.len();
             followed = marked;
             let Mode::Edit(editor) = &mut self.mode else {
-                lines.push(row_line(row, columns));
+                lines.push(row_line(row, C::INDENT, columns));
                 continue;
             };
-            let name = row_name(row);
+            let name = row_name(row, C::INDENT);
             let gap = if row.entry.is_some() { 1 } else { 2 };
             let inline = width(&name) + gap;
             let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };

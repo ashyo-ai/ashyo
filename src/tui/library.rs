@@ -110,6 +110,8 @@ fn naming(row: &Row) -> Option<(Kind, String)> {
 
 impl Content for Library {
     const NAME: &'static str = "library";
+    /// One blank, so the highlighted row's name stands one blank past the chevron.
+    const INDENT: &'static str = " ";
 
     fn categories(&self) -> Vec<&'static str> {
         self.kinds.iter().map(|kind| kind.label).collect()

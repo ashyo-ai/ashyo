@@ -2983,17 +2983,20 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
         ],
         "the kinds in order"
     );
-    let item = rows[0].split('│').nth(1).unwrap().trim_end();
+    let right: Vec<&str> = (rows.iter()).filter_map(|row| row.split('│').nth(1)).collect();
     assert!(
-        item.starts_with("    Connection preset ") && item.ends_with(" Local"),
-        "the row naming the item shown: {item:?}"
+        right[0].starts_with("   Connection preset ") && right[0].ends_with(" Local"),
+        "the row naming the item shown, one blank past the chevron's columns: {:?}",
+        right[0]
     );
+    assert_eq!(right[1], "  Route", "a group heading where the chevron's columns end");
     assert!(
-        (rows.iter()).any(|row| row.contains("  Provider ") && row.ends_with(" KoboldCPP")),
-        "the item's fields, each its display text:\n{}",
-        rows.join("\n")
+        right[2].starts_with("   Provider ") && right[2].ends_with(" KoboldCPP"),
+        "the item's fields, each its display text, aligned with the item row:\n{}",
+        right.join("\n")
     );
     press(&mut app, &[KeyCode::Right]);
+    assert!(drawn_rows(&mut app)[0].starts_with("❯  Connection preset "), "the chevron's blank, then the row's one");
     assert_eq!(box_title(&mut app), "library — enter: change, tab: actions, esc: close");
     let labels: Vec<String> = (library(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
     assert!(
@@ -3153,7 +3156,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     highlight_kind(&mut app, Kind::ChatCompletions);
     let (_, rows) = picker_box(&mut app);
     let right: Vec<&str> = (rows.iter().take(3)).map(|row| row.split('│').nth(1).unwrap().trim()).collect();
-    assert_eq!(right, ["No sampler presets (chat)", EMPTY, &format!("❯   {NEW_ITEM}")]);
+    assert_eq!(right, ["No sampler presets (chat)", EMPTY, &format!("❯  {NEW_ITEM}")]);
     assert_eq!(acts(&mut app), ["New"]);
     press(&mut app, &[KeyCode::Enter]);
     assert!(box_title(&mut app).starts_with("library — new sampler preset: "));
@@ -5501,7 +5504,7 @@ fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_delete
     assert_eq!(value_of(&mut app, "Greetings", 0).0, "2 of 2 enabled");
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Greetings ")).unwrap();
-    assert_eq!(drawn[at + 1..at + 4], ["      [x] Hi.", "      [x] Hello.", "      [ ]"], "{}", drawn.join("\n"));
+    assert_eq!(drawn[at + 1..at + 4], ["     [x] Hi.", "     [x] Hello.", "     [ ]"], "{}", drawn.join("\n"));
     let greetings = |app: &mut App| {
         let config = app.runtime.config();
         let aria = config.characters.iter().find(|character| character.name == "Aria").unwrap();
