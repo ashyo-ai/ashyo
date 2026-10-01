@@ -666,6 +666,7 @@ fn field_values_parse_as_their_control_edits_them() {
     let number = |integer| Field::new(Target::Sampler("top_k"), Control::Number, json!(40)).integer(integer, None);
     assert_eq!(number(true).text(), "40");
     assert_eq!(number(true).parse(" 12 "), Ok(json!(12)));
+    assert!(number(true).admits('-', 0, ""), "an integer no bound keeps from zero is signed");
     assert_eq!(number(true).parse(""), Ok(json!(null)));
     assert_eq!(number(true).parse("1.5"), Err("\"1.5\" is not a number.".to_owned()));
     assert_eq!(number(false).parse("1.5"), Ok(json!(1.5)));
@@ -2192,12 +2193,12 @@ fn the_rows_list_edit_reset_save_rename_and_delete_in_place() {
     assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false));
     open_category(&mut app, Category::Samplers);
     assert_shows(&mut app, "Preset (Text Completions)");
-    set_field(&mut app, "Temperature", 0, "9");
+    set_field(&mut app, "Top P", 0, "9");
     assert_refused(&mut app, "out of range, as the runtime says");
     let BoardMode::Edit(editor) = &settings(&mut app).mode else { panic!("the refused value stays in the field") };
     assert_eq!(editor.text(), "9");
-    replace(&mut app, "0.7");
-    press(&mut app, &[KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Esc]);
+    set_field(&mut app, "Temperature", 0, "0.7");
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Temperature", 0), ("0.7".to_owned(), true));
     assert_shows(&mut app, "Default: 1.0");

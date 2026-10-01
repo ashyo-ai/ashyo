@@ -369,7 +369,8 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
     assert_eq!((temperature.control, temperature.integer, temperature.nullable), (Control::Number, false, false));
     assert_eq!(
         (temperature.min, temperature.max, temperature.step),
-        (Some(Number::Real(0.0)), Some(Number::Real(2.0)), Some(Number::Real(0.01)))
+        (None, None, Some(Number::Real(0.01))),
+        "KoboldCPP bounds no temperature"
     );
     let value = &temperature.value;
     assert_eq!(

@@ -273,27 +273,17 @@ pub struct TextCompletionsSamplers {
     pub ban_eos_token: bool,
     pub banned_tokens: Vec<String>,
     pub do_sample: bool,
-    #[serde(deserialize_with = "v::dry_allowed_length")]
     pub dry_allowed_length: i64,
-    #[serde(deserialize_with = "v::zero_to_four")]
     pub dry_base: f64,
-    #[serde(deserialize_with = "v::zero_to_five")]
     pub dry_multiplier: f64,
-    #[serde(deserialize_with = "v::dry_penalty_last_n")]
     pub dry_penalty_last_n: i64,
     pub dry_sequence_breakers: Vec<String>,
     pub dynamic_temperature: bool,
-    #[serde(deserialize_with = "v::dynamic_temperature_exponent")]
     pub dynamic_temperature_exponent: f64,
-    #[serde(deserialize_with = "v::zero_to_five")]
     pub dynamic_temperature_max: f64,
-    #[serde(deserialize_with = "v::zero_to_five")]
     pub dynamic_temperature_min: f64,
-    #[serde(deserialize_with = "v::zero_to_nine")]
     pub epsilon_cutoff: f64,
-    #[serde(deserialize_with = "v::zero_to_twenty")]
     pub eta_cutoff: f64,
-    #[serde(deserialize_with = "v::openai_penalty")]
     pub frequency_penalty: f64,
     pub grammar_retain_state: bool,
     pub grammar_string: String,
@@ -301,52 +291,36 @@ pub struct TextCompletionsSamplers {
     pub logit_bias: Vec<Value>,
     #[serde(deserialize_with = "v::positive_integer")]
     pub max_tokens: i64,
-    #[serde(deserialize_with = "v::min_keep")]
     pub min_keep: i64,
     #[serde(deserialize_with = "v::unit_interval")]
     pub min_p: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
     pub mirostat_eta: f64,
     #[serde(deserialize_with = "v::mirostat_mode")]
     pub mirostat_mode: i64,
-    #[serde(deserialize_with = "v::zero_to_twenty")]
     pub mirostat_tau: f64,
-    #[serde(deserialize_with = "v::num_beams")]
     pub num_beams: i64,
-    #[serde(deserialize_with = "v::openai_penalty")]
     pub presence_penalty: f64,
     pub render_special: bool,
-    #[serde(deserialize_with = "v::one_to_three")]
     pub repetition_penalty: f64,
-    #[serde(deserialize_with = "v::unit_interval")]
     pub repetition_penalty_decay: f64,
-    #[serde(deserialize_with = "v::token_window")]
     pub repetition_penalty_range: i64,
-    #[serde(deserialize_with = "v::token_window")]
     pub repetition_penalty_size: i64,
-    #[serde(deserialize_with = "v::zero_to_ten")]
     pub repetition_penalty_slope: f64,
     pub sampler_order: Vec<i64>,
     #[serde(deserialize_with = "v::at_least_minus_one")]
     pub seed: i64,
-    #[serde(deserialize_with = "v::skew")]
     pub skew: f64,
     pub skip_special_tokens: bool,
-    #[serde(deserialize_with = "v::zero_to_ten")]
     pub smoothing_curve: f64,
-    #[serde(deserialize_with = "v::zero_to_ten")]
     pub smoothing_factor: f64,
     pub spaces_between_special_tokens: bool,
     pub stop: Vec<String>,
-    #[serde(deserialize_with = "v::zero_to_two")]
     pub temperature: f64,
     #[serde(deserialize_with = "v::unit_interval")]
     pub tfs: f64,
     #[serde(deserialize_with = "v::unit_interval")]
     pub top_a: f64,
-    #[serde(deserialize_with = "v::top_k")]
     pub top_k: i64,
-    #[serde(deserialize_with = "v::zero_to_five")]
     pub top_n_sigma: f64,
     #[serde(deserialize_with = "v::unit_interval")]
     pub top_p: f64,
@@ -442,7 +416,7 @@ pub struct ChatCompletionsSamplers {
     pub temperature: f64,
     #[serde(deserialize_with = "v::unit_interval")]
     pub top_a: f64,
-    #[serde(deserialize_with = "v::top_k")]
+    #[serde(deserialize_with = "v::non_negative_integer")]
     pub top_k: i64,
     #[serde(deserialize_with = "v::unit_interval")]
     pub top_p: f64,

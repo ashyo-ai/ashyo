@@ -75,6 +75,8 @@ struct Draft {
     min: Option<Number>,
     max: Option<Number>,
     nullable: bool,
+    /// A number with no limit is integral; one with a limit takes its kind from the limit.
+    integer: bool,
     options: &'static [&'static str],
     order: &'static [&'static str],
     related: Option<Related>,
@@ -87,15 +89,16 @@ fn key_label(key: &str) -> String {
     chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
-/// Integer when a limit is (step 1), else step 0.01; number with a limit, else enum with options.
+/// Integer when a limit is or the draft says so (step 1), else step 0.01; a number with a limit or
+/// a number control, else an enum with options.
 fn sampler(key: &'static str, draft: Draft) -> SamplerField<()> {
     let label = draft.label.map_or_else(|| key_label(key), str::to_owned);
     let short_label = draft.short_label.map_or_else(|| label.clone(), str::to_owned);
     let limits = [draft.min, draft.max];
-    let integer = limits.iter().flatten().any(|limit| limit.is_integer());
+    let integer = draft.integer || limits.iter().flatten().any(|limit| limit.is_integer());
     let step = if integer {
         Some(Number::Integer(1))
-    } else if limits.iter().flatten().next().is_some() {
+    } else if limits.iter().flatten().next().is_some() || draft.control == Some(Control::Number) {
         Some(Number::Real(0.01))
     } else {
         None
@@ -130,6 +133,16 @@ fn range(min: Option<Number>, max: Option<Number>) -> Draft {
     Draft { min, max, ..Draft::default() }
 }
 
+/// A number with no limit: no backend bounds it.
+fn real_number() -> Draft {
+    control(Control::Number)
+}
+
+/// An integer with no limit: no backend bounds it.
+fn whole() -> Draft {
+    Draft { integer: true, ..control(Control::Number) }
+}
+
 fn control(control: Control) -> Draft {
     Draft { control: Some(control), ..Draft::default() }
 }
@@ -159,7 +172,7 @@ fn chat_completions() -> Spec<SamplerField<()>> {
                 sampler("min_p", labeled("Min P", range(real(0.0), real(1.0)))),
                 sampler("temperature", range(real(0.0), real(2.0))),
                 sampler("top_a", labeled("Top A", range(real(0.0), real(1.0)))),
-                sampler("top_k", labeled("Top K", range(int(-1), int(500)))),
+                sampler("top_k", labeled("Top K", range(int(0), None))),
                 sampler("top_p", labeled("Top P", range(real(0.0), real(1.0)))),
             ],
         ),
@@ -208,17 +221,17 @@ fn text_completions() -> Spec<SamplerField<()>> {
             vec![
                 sampler("max_tokens", labeled("Max length", range(int(1), None))),
                 sampler("seed", range(int(-1), None)),
-                sampler("num_beams", labeled("Beams", range(int(1), int(20)))),
+                sampler("num_beams", labeled("Beams", whole())),
             ],
         ),
         (
             "Sampling",
             Some(8),
             vec![
-                sampler("temperature", range(real(0.0), real(2.0))),
+                sampler("temperature", real_number()),
                 sampler("min_p", labeled("Min P", unit())),
                 sampler("top_p", labeled("Top P", unit())),
-                sampler("top_k", labeled("Top K", range(int(-1), int(500)))),
+                sampler("top_k", labeled("Top K", whole())),
                 sampler("top_a", labeled("Top A", unit())),
                 sampler("typical_p", labeled("Typical P", unit())),
                 sampler("tfs", labeled("TFS", unit())),
@@ -236,16 +249,10 @@ fn text_completions() -> Spec<SamplerField<()>> {
             "DRY",
             Some(8),
             vec![
-                sampler("dry_multiplier", labeled("DRY multiplier", short("Multiplier", range(real(0.0), real(5.0))))),
-                sampler("dry_base", labeled("DRY base", short("Base", range(real(0.0), real(4.0))))),
-                sampler(
-                    "dry_allowed_length",
-                    labeled("DRY allowed length", short("Allowed length", range(int(0), int(20)))),
-                ),
-                sampler(
-                    "dry_penalty_last_n",
-                    labeled("DRY penalty last N", short("Last N", range(int(-1), int(8192)))),
-                ),
+                sampler("dry_multiplier", labeled("DRY multiplier", short("Multiplier", real_number()))),
+                sampler("dry_base", labeled("DRY base", short("Base", real_number()))),
+                sampler("dry_allowed_length", labeled("DRY allowed length", short("Allowed length", whole()))),
+                sampler("dry_penalty_last_n", labeled("DRY penalty last N", short("Last N", whole()))),
                 sampler(
                     "dry_sequence_breakers",
                     labeled("DRY sequence breakers", short("Sequence breakers", control(Control::Json))),
@@ -272,53 +279,53 @@ fn text_completions() -> Spec<SamplerField<()>> {
             Some(9),
             vec![
                 sampler("mirostat_mode", short("Mode", range(int(0), int(2)))),
-                sampler("mirostat_tau", short("Tau", range(real(0.0), real(20.0)))),
-                sampler("mirostat_eta", short("Eta", unit())),
+                sampler("mirostat_tau", short("Tau", real_number())),
+                sampler("mirostat_eta", short("Eta", real_number())),
             ],
         ),
         (
             "Repetition",
             Some(9),
             vec![
-                sampler("repetition_penalty", short("Penalty", range(real(1.0), real(3.0)))),
-                sampler("repetition_penalty_range", short("Range", range(int(0), int(8192)))),
-                sampler("repetition_penalty_slope", short("Slope", range(real(0.0), real(10.0)))),
-                sampler("repetition_penalty_decay", short("Decay", unit())),
-                sampler("repetition_penalty_size", short("Size", range(int(0), int(8192)))),
+                sampler("repetition_penalty", short("Penalty", real_number())),
+                sampler("repetition_penalty_range", short("Range", whole())),
+                sampler("repetition_penalty_slope", short("Slope", real_number())),
+                sampler("repetition_penalty_decay", short("Decay", real_number())),
+                sampler("repetition_penalty_size", short("Size", whole())),
             ],
         ),
         (
             "Penalties",
             Some(9),
             vec![
-                sampler("frequency_penalty", short("Frequency", range(real(-2.0), real(2.0)))),
-                sampler("presence_penalty", short("Presence", range(real(-2.0), real(2.0)))),
+                sampler("frequency_penalty", short("Frequency", real_number())),
+                sampler("presence_penalty", short("Presence", real_number())),
             ],
         ),
         (
             "Smoothing",
             Some(9),
             vec![
-                sampler("smoothing_factor", short("Factor", range(real(0.0), real(10.0)))),
-                sampler("smoothing_curve", short("Curve", range(real(0.0), real(10.0)))),
+                sampler("smoothing_factor", short("Factor", real_number())),
+                sampler("smoothing_curve", short("Curve", real_number())),
             ],
         ),
         (
             "Tail filtering",
             Some(8),
             vec![
-                sampler("epsilon_cutoff", short("Epsilon", range(real(0.0), real(9.0)))),
-                sampler("eta_cutoff", short("Eta", range(real(0.0), real(20.0)))),
-                sampler("min_keep", range(int(0), int(50))),
-                sampler("skew", range(real(-5.0), real(5.0))),
-                sampler("top_n_sigma", labeled("Top N sigma", range(real(0.0), real(5.0)))),
+                sampler("epsilon_cutoff", short("Epsilon", real_number())),
+                sampler("eta_cutoff", short("Eta", real_number())),
+                sampler("min_keep", whole()),
+                sampler("skew", real_number()),
+                sampler("top_n_sigma", labeled("Top N sigma", real_number())),
             ],
         ),
         (
             "Adaptive",
             Some(8),
             vec![
-                sampler("adaptive_target", short("Target", range(real(-0.01), real(1.0)))),
+                sampler("adaptive_target", short("Target", range(None, real(1.0)))),
                 sampler("adaptive_decay", short("Decay", unit())),
             ],
         ),
@@ -327,9 +334,9 @@ fn text_completions() -> Spec<SamplerField<()>> {
             Some(8),
             vec![
                 sampler("dynamic_temperature", short("DynaTemp", control(Control::Boolean))),
-                sampler("dynamic_temperature_min", short("Min", range(real(0.0), real(5.0)))),
-                sampler("dynamic_temperature_max", short("Max", range(real(0.0), real(5.0)))),
-                sampler("dynamic_temperature_exponent", short("Exponent", range(real(0.001), real(10.0)))),
+                sampler("dynamic_temperature_min", short("Min", real_number())),
+                sampler("dynamic_temperature_max", short("Max", real_number())),
+                sampler("dynamic_temperature_exponent", short("Exponent", real_number())),
             ],
         ),
         (

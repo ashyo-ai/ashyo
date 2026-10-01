@@ -57,9 +57,9 @@ impl Field {
         Field { options, ..self }
     }
 
-    /// Signed when `min` is below zero; every integer field declares one.
+    /// Signed unless `min` is zero or above.
     pub fn integer(self, integer: bool, min: Option<Number>) -> Field {
-        let signed = integer && min.is_some_and(Number::is_negative);
+        let signed = integer && min.is_none_or(Number::is_negative);
         Field { integer, signed, ..self }
     }
 

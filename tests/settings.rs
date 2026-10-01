@@ -183,8 +183,8 @@ fn setting_rejects_invalid_values_unknown_fields_names_and_templates() {
     let config = config();
     let mut chat = Chat::new(None);
     let kind = Kind::TextCompletions;
-    let error = chat.set_setting(&config, kind, "temperature", &json!(3)).unwrap_err();
-    assert_eq!(error_path(error), "state.samplers.text_completions.overrides.temperature");
+    let error = chat.set_setting(&config, kind, "mirostat_mode", &json!(3)).unwrap_err();
+    assert_eq!(error_path(error), "state.samplers.text_completions.overrides.mirostat_mode");
     let error = chat.set_setting(&config, kind, "nope", &json!(1)).unwrap_err();
     assert_eq!(error_path(error), "state.samplers.text_completions.overrides.nope");
     let error = chat.set_setting(&config, Kind::Persona, "name", &json!("Me")).unwrap_err();
@@ -951,6 +951,11 @@ fn every_refused_value_reads_in_its_fields_label_through_every_path() {
         ("max_tokens", json!(2.5), "Max length must be an integer."),
         ("dynamic_temperature", json!("yes"), "Dynamic temperature must be true or false."),
         ("stop", json!("END"), "Invalid value for Stop."),
+        ("top_k", json!(-1), ""),
+        ("dry_penalty_last_n", json!(-1), ""),
+        ("adaptive_target", json!(-1.0), ""),
+        ("dynamic_temperature_exponent", json!(0), ""),
+        ("temperature", json!(5), ""),
         (
             "trim_stop",
             json!("x"),
@@ -970,7 +975,7 @@ fn every_refused_value_reads_in_its_fields_label_through_every_path() {
             }
         }
     }
-    assert!(checked > 300, "every bounded field of every kind is written: {checked}");
+    assert!(checked > 250, "every bounded field of every kind is written: {checked}");
 }
 
 #[test]

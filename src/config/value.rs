@@ -103,8 +103,9 @@ const fn real(value: f64) -> Option<Number> {
     Some(Number::Real(value))
 }
 
-/// Each validator is the `deserialize_with` of the fields it guards; the view specs note the same
-/// bounds, which `tests/settings.rs` holds them to.
+/// Each validator is the `deserialize_with` of the fields it guards, refusing only what the consuming
+/// backend refuses or cannot mean (`dev/doc/research/2026-09-30_sampler-parameter-bounds.md`); the
+/// view specs note the same bounds, which `tests/settings.rs` holds them to.
 macro_rules! validators {
     ($($name:ident: $type:ty => $min:expr, $max:expr;)*) => {
         $(
@@ -119,25 +120,12 @@ validators! {
     positive_integer: i64 => int(1), None;
     positive_integer_or_null: Option<i64> => int(1), None;
     port_or_null: Option<i64> => int(1), int(65535);
+    non_negative_integer: i64 => int(0), None;
     at_least_minus_one: i64 => int(-1), None;
-    top_k: i64 => int(-1), int(500);
-    num_beams: i64 => int(1), int(20);
-    dry_allowed_length: i64 => int(0), int(20);
-    dry_penalty_last_n: i64 => int(-1), int(8192);
     mirostat_mode: i64 => int(0), int(2);
-    token_window: i64 => int(0), int(8192);
-    min_keep: i64 => int(0), int(50);
     unit_interval: f64 => real(0.0), real(1.0);
     zero_to_two: f64 => real(0.0), real(2.0);
-    zero_to_four: f64 => real(0.0), real(4.0);
-    zero_to_five: f64 => real(0.0), real(5.0);
-    zero_to_nine: f64 => real(0.0), real(9.0);
-    zero_to_ten: f64 => real(0.0), real(10.0);
-    zero_to_twenty: f64 => real(0.0), real(20.0);
-    one_to_three: f64 => real(1.0), real(3.0);
     openai_penalty: f64 => real(-2.0), real(2.0);
-    skew: f64 => real(-5.0), real(5.0);
-    adaptive_target: f64 => real(-0.01), real(1.0);
-    dynamic_temperature_exponent: f64 => real(0.001), real(10.0);
+    adaptive_target: f64 => None, real(1.0);
     logit_bias: Option<BTreeMap<String, f64>> => real(-100.0), real(100.0);
 }
