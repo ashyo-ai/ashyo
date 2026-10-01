@@ -5607,3 +5607,20 @@ fn every_box_keeps_one_column_before_its_right_border_its_bar_drawn_there() {
         app.boxes.clear();
     }
 }
+
+#[test]
+fn the_boards_divider_sits_at_its_category_width_capped_at_half_the_content_at_every_width() {
+    let (mut app, _events) = start("divider");
+    command(&mut app, "/settings");
+    let longest = CATEGORIES.iter().map(|category| category.name().chars().count()).max().unwrap() as u16;
+    let mut capped = false;
+    for width in 24..=160 {
+        let buffer = draw(&mut app, width, 30);
+        let (border, _, window) = box_areas(buffer.area);
+        let content = border.width - 4;
+        capped |= content % 2 == 1 && longest + 4 > content / 2;
+        let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
+        assert_eq!(divider - window.x, (longest + 4).min(content / 2), "at {width} columns");
+    }
+    assert!(capped, "an odd content width where half of it binds");
+}

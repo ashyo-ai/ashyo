@@ -1063,6 +1063,7 @@ impl<C: Content> Board<C> {
     }
 
     fn category_width(&self, columns: u16) -> u16 {
+        let columns = columns.saturating_sub(1);
         let chrome = LIST_CHROME + 1;
         let longest = self.content.categories().into_iter().map(width).max();
         let wanted = longest.unwrap_or(0) as u16 + chrome;
