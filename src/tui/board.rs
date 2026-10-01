@@ -1179,9 +1179,11 @@ impl<C: Content> Board<C> {
         }
     }
 
-    /// Also the highlighted row's first line and the line the window follows, the edit cursor's.
+    /// The status line, a blank line under it as between two sections, then the rows; also the highlighted row's
+    /// first line and the line the window follows, the edit cursor's.
     fn row_lines(&mut self, columns: usize) -> (Vec<Line<'static>>, usize, usize) {
-        let mut lines: Vec<Line<'static>> = self.content.status(self.category).into_iter().collect();
+        let status = self.content.status(self.category);
+        let mut lines: Vec<Line<'static>> = status.into_iter().flat_map(|line| [line, Line::default()]).collect();
         let (mut marked, mut followed) = (0, 0);
         for (i, (row, &nested)) in self.rows.iter().zip(&self.nested).enumerate() {
             if i != self.cursor {

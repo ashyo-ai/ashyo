@@ -2117,15 +2117,15 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     assert_eq!(settings_category(&mut app), Category::Connection);
     let (_, rows) = picker_box(&mut app);
     assert!(
-        rows[0].contains("│  No unsaved changes.") && rows[1].contains("│  Preset"),
-        "the status and the heading: {rows:?}"
+        rows[0].contains("│  No unsaved changes.") && rows[1].ends_with('│') && rows[2].contains("│  Preset"),
+        "the status, a blank line, and the heading: {rows:?}"
     );
-    assert!(rows[2].contains("  Preset") && rows[2].ends_with("None"));
+    assert!(rows[3].contains("  Preset") && rows[3].ends_with("None"));
     press(&mut app, &[KeyCode::Right]);
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "settings — enter: change, tab: actions, esc: close");
     assert!(
-        rows[1].starts_with("  Connection    │") && rows[2].contains("│❯   Preset"),
+        rows[1].starts_with("  Connection    │") && rows[3].contains("│❯   Preset"),
         "the chevron moved to the rows: {rows:?}"
     );
     assert_eq!(description_row(&mut app), "", "a row with no note describes nothing");
@@ -2136,7 +2136,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     let buffer = draw(&mut app, 80, 24);
     let (_, _, window) = box_areas(buffer.area);
-    assert!(settings(&mut app).rows.len() + 1 > usize::from(window.height - 3), "the rows overflow");
+    assert!(settings(&mut app).rows.len() + 2 > usize::from(window.height - 3), "the rows overflow");
     let cursor = settings(&mut app).cursor;
     press(&mut app, &[KeyCode::PageDown]);
     draw(&mut app, 80, 24);
@@ -3018,6 +3018,11 @@ fn the_settings_box_and_the_library_lay_out_their_sections_alike() {
         (settings.1, settings.2),
         "the override marker in an overridden child's two columns: {provider:?}"
     );
+    for category in CATEGORIES.into_iter().filter(|&category| category != Category::Appearance) {
+        open_category(&mut app, category);
+        let rows = right_rows(&mut app);
+        assert!(rows[0].contains("unsaved change") && rows[1].is_empty(), "a blank line under the status: {rows:?}");
+    }
 }
 
 #[test]
