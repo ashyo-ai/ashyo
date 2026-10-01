@@ -17,7 +17,7 @@ use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::{Editor, inserted};
 use super::field::{self, Field, Row, Target};
 use super::format::{self, fitting, width, wrap_words};
-use super::scroll::{LIST_CHROME, draw_list, follow_row, nearest_row};
+use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
 
@@ -1062,12 +1062,11 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
+    /// The longest name and its list's chrome.
     fn category_width(&self, columns: u16) -> u16 {
-        let columns = columns.saturating_sub(1);
-        let chrome = LIST_CHROME + 1;
         let longest = self.content.categories().into_iter().map(width).max();
-        let wanted = longest.unwrap_or(0) as u16 + chrome;
-        wanted.clamp(chrome + 1, (columns / 2).max(chrome + 1))
+        let wanted = longest.unwrap_or(0) as u16 + LIST_CHROME;
+        wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
     /// Only the box's name is dropped when it does not fit; the frame cuts what still overruns.
@@ -1213,19 +1212,25 @@ impl<C: Content> Board<C> {
         }
         self.category_offset = (self.category_offset).min(names.len().saturating_sub(visible));
         let chosen = (!self.on_rows).then_some(self.category);
-        draw_list(buffer, categories, &names, self.category_offset, chosen, Some(band()));
+        draw_list(buffer, categories, &names, self.category_offset, chosen, Some(band()), false);
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
-        let columns = usize::from(right.width.saturating_sub(LIST_CHROME));
-        let (lines, marked, followed, banded) = if let Mode::List(list) = &self.mode {
-            let (lines, cursor) = list.lines(columns);
-            (lines, cursor, cursor, true)
-        } else {
-            let banded = !matches!(self.mode, Mode::Edit(_));
-            let (lines, marked, followed) = self.row_lines(columns);
-            (lines, Some(marked), Some(followed), banded)
-        };
+        let (lines, marked, followed, banded) = fitted(
+            right,
+            |columns| {
+                let columns = columns.saturating_sub(usize::from(MARKER_WIDTH));
+                if let Mode::List(list) = &self.mode {
+                    let (lines, cursor) = list.lines(columns);
+                    (lines, cursor, cursor, true)
+                } else {
+                    let banded = !matches!(self.mode, Mode::Edit(_));
+                    let (lines, marked, followed) = self.row_lines(columns);
+                    (lines, Some(marked), Some(followed), banded)
+                }
+            },
+            |built| built.0.len(),
+        );
         let on_rows = self.on_rows;
         let total = lines.len();
         let offset = match &mut self.mode {
@@ -1237,11 +1242,10 @@ impl<C: Content> Board<C> {
         }
         *offset = (*offset).min(total.saturating_sub(visible));
         let marked = marked.filter(|_| on_rows);
-        draw_list(buffer, right, &lines, *offset, marked, banded.then(band));
-        // The rule and the description keep the box's padding past them, which the bar's column is.
-        let rule = Line::styled("─".repeat(usize::from(window.width - 1)), fg(P.border));
+        draw_list(buffer, right, &lines, *offset, marked, banded.then(band), true);
+        let rule = Line::styled("─".repeat(usize::from(window.width)), fg(P.border));
         buffer.set_line(window.x, window.y + lists, &rule, window.width);
-        let text = usize::from(window.width.saturating_sub(3)).max(1);
+        let text = usize::from(window.width.saturating_sub(2)).max(1);
         let mut wrapped = wrap_words(&self.description(), text);
         let rows = usize::from(DESCRIPTION_ROWS);
         if wrapped.len() > rows {

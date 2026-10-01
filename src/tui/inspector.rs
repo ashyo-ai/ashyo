@@ -11,7 +11,7 @@ use strum::IntoStaticStr;
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
 use super::format::{self, fitting, wrap};
-use super::scroll::{draw_lines, follow_row};
+use super::scroll::{draw_lines, fitted, follow_row};
 use super::status::bar;
 use super::theme::{P, band, bold, fg};
 
@@ -19,11 +19,6 @@ const BAR_CELLS: usize = 24;
 
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
-}
-
-/// The window less the bar.
-fn text_width(window: Rect) -> usize {
-    usize::from(window.width.saturating_sub(1)).max(1)
 }
 
 /// Up and down a row, pages a window, Home and End the whole way; none for any other key.
@@ -117,7 +112,7 @@ impl Inspector {
             buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
             return;
         }
-        let lines = wrapped(&self.artifact, text_width(window), Style::new());
+        let lines = fitted(window, |width| wrapped(&self.artifact, width.max(1), Style::new()), Vec::len);
         self.offset = draw_lines(buffer, window, &lines, self.offset);
     }
 }
@@ -249,7 +244,7 @@ impl Itemization {
 
     /// The breakdown's highlight is brought into view after it moved.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let (lines, cursor) = self.lines(text_width(window));
+        let (lines, cursor) = fitted(window, |width| self.lines(width.max(1)), |built| built.0.len());
         if let Some(cursor) = cursor.filter(|_| self.follow) {
             let visible = usize::from(window.height);
             self.offset = follow_row(self.offset, cursor, visible, lines.len());

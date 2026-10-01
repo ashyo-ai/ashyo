@@ -9,7 +9,9 @@ use ratatui::text::{Line, Span};
 use super::app::{Action, Command};
 use super::board::{DELETE_KEYS, delete_answer};
 use super::format::{self, fitting, truncate, wrap_words};
-use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_lines, draw_list, follow_row, moved, nearest_row};
+use super::scroll::{
+    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, fitted, follow_row, moved, nearest_row,
+};
 use super::theme::{P, band, bold, fg};
 
 /// The catalog entry is none for a chat never saved.
@@ -288,14 +290,13 @@ impl Picker {
     /// The last column is the scrollbar's; with no row, says why not.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let visible = usize::from(window.height);
-        let columns = usize::from(window.width.saturating_sub(1));
         if let Mode::Details(offset) = self.mode {
-            let lines = self.details(columns);
+            let lines = fitted(window, |columns| self.details(columns), Vec::len);
             self.mode = Mode::Details(draw_lines(buffer, window, &lines, offset));
             return;
         }
         let rows = listed(&self.open, &self.disk, &self.text);
-        let text = columns.saturating_sub(usize::from(MARKER_WIDTH));
+        let text = usize::from(box_columns(window, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
             let why = if self.text.is_empty() {
                 "(no known chats)".to_owned()
@@ -313,6 +314,6 @@ impl Picker {
             })
             .collect();
         let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some(self.cursor);
-        draw_list(buffer, window, &lines, self.offset, chosen, Some(band()));
+        draw_list(buffer, window, &lines, self.offset, chosen, Some(band()), true);
     }
 }

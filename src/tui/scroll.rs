@@ -11,8 +11,25 @@ use super::theme::{P, bold, fg};
 pub const MARKER: &str = "❯ ";
 pub const MARKER_WIDTH: u16 = 2;
 
-/// The marker's columns and the bar's: a row's text runs up to the bar.
-pub const LIST_CHROME: u16 = MARKER_WIDTH + 1;
+/// The marker's columns, the blank before the bar, and the bar's.
+pub const LIST_CHROME: u16 = MARKER_WIDTH + 2;
+
+/// The blank before the bar and the bar's, which a box's rows give up only while its window scrolls.
+const BAR_GUTTER: u16 = 2;
+
+/// The columns of `window` a box's `total` rows get: all of them while they fit, less the bar's gutter once they don't.
+pub fn box_columns(window: Rect, total: usize) -> u16 {
+    if total > usize::from(window.height) { window.width.saturating_sub(BAR_GUTTER) } else { window.width }
+}
+
+/// Built at the window's whole width, and again narrower for the bar when that overflows it.
+pub fn fitted<R>(window: Rect, mut build: impl FnMut(usize) -> R, len: impl Fn(&R) -> usize) -> R {
+    let whole = build(usize::from(window.width));
+    if len(&whole) <= usize::from(window.height) {
+        return whole;
+    }
+    build(usize::from(window.width.saturating_sub(BAR_GUTTER)))
+}
 
 pub const WHEEL_STEP: isize = 3;
 
@@ -37,6 +54,8 @@ pub fn scrollbar(buffer: &mut Buffer, area: Rect, offset: usize, total: usize) {
     }
 }
 
+/// The chevron on `cursor`, the `band` style under it, the bar last; a `boxed` list's
+/// rows and band run to its last column while they fit, else every list keeps the bar's gutter.
 pub fn draw_list(
     buffer: &mut Buffer,
     area: Rect,
@@ -44,14 +63,16 @@ pub fn draw_list(
     offset: usize,
     cursor: Option<usize>,
     band: Option<Style>,
+    boxed: bool,
 ) {
     let visible = usize::from(area.height);
-    let text = area.width.saturating_sub(LIST_CHROME);
+    let spare = if boxed { area.width - box_columns(area, lines.len()) } else { BAR_GUTTER };
+    let text = area.width.saturating_sub(MARKER_WIDTH + spare);
     for (i, line) in lines.iter().enumerate().skip(offset).take(visible) {
         let y = area.y + (i - offset) as u16;
         if cursor == Some(i) {
             if let Some(band) = band {
-                let row = Rect::new(area.x, y, area.width.saturating_sub(1), 1);
+                let row = Rect::new(area.x, y, area.width.saturating_sub(spare.min(1)), 1);
                 buffer.set_style(row, band);
             }
             let marker = Line::styled(MARKER, bold(P.accent));
@@ -62,9 +83,9 @@ pub fn draw_list(
     scrollbar(buffer, area, offset, lines.len());
 }
 
-/// Muted and wrapped where the rows' text goes.
+/// Muted and wrapped where a box's rows' text goes, no bar beside it.
 pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
-    let text = area.width.saturating_sub(LIST_CHROME);
+    let text = area.width.saturating_sub(MARKER_WIDTH);
     let lines = wrap_words(why, usize::from(text));
     for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
         let line = Line::styled(line.clone(), fg(P.muted));
@@ -72,11 +93,11 @@ pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
     }
 }
 
-/// Clamped so the window stays on them, the bar last; returns the offset drawn at.
+/// Clamped so the window stays on them, the bar last past its gutter; returns the offset drawn at.
 pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
     let visible = usize::from(window.height);
     let offset = offset.min(lines.len().saturating_sub(visible));
-    let text = window.width.saturating_sub(1);
+    let text = box_columns(window, lines.len());
     for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
         buffer.set_line(window.x, window.y + i as u16, line, text);
     }

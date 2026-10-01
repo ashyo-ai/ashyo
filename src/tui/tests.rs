@@ -156,13 +156,15 @@ fn picker_box(app: &mut App) -> (String, Vec<String>) {
     box_at(app, 120, 30)
 }
 
-/// Title row, then the window's rows less the bar column, trailing blanks trimmed.
+/// Title row, then the window's rows less the bar's column when it holds the bar, trailing blanks trimmed.
 fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
     let buffer = draw(app, width, height);
     let (_, title, window) = box_areas(buffer.area);
     let title = cells(&buffer, title.y, title.x, title.right()).trim_end().to_owned();
+    let bar = window.right() - 1;
+    let scrolls = (window.y..window.bottom()).any(|y| buffer[(bar, y)].symbol() == "█");
     let rows = (window.y..window.bottom())
-        .map(|y| cells(&buffer, y, window.x, window.right() - 1).trim_end().to_owned())
+        .map(|y| cells(&buffer, y, window.x, if scrolls { bar } else { window.right() }).trim_end().to_owned())
         .collect();
     (title, rows)
 }
@@ -5560,7 +5562,7 @@ fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_delete
 }
 
 #[test]
-fn every_box_keeps_one_column_before_its_right_border_its_bar_drawn_there() {
+fn every_box_keeps_one_blank_before_its_right_border_and_one_each_side_of_its_bar() {
     let (mut app, _events) = start("right-padding");
     let id = app.runtime.create_chat(None);
     for n in 0..30 {
@@ -5568,16 +5570,20 @@ fn every_box_keeps_one_column_before_its_right_border_its_bar_drawn_there() {
         saved_chat(&app, &format!("Chat {n}"));
     }
     app.perform(Action::OpenChat(id));
-    // The blank columns between the window's last text and its bar, and the bar's column top to bottom.
+    // The blank column before the border, the bar's column on the rows it is drawn on, and how many columns before
+    // the border those rows' text ends; every row's while nothing scrolls.
     let edge = |app: &mut App, (width, height): (u16, u16)| {
         let buffer = draw(app, width, height);
         let (border, _, window) = box_areas(buffer.area);
+        let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
+        let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
         let bar = window.right() - 1;
-        assert_eq!(bar, border.right() - 2, "the bar's column is the one before the border");
-        let column: String = (window.y..window.bottom()).map(|y| buffer[(bar, y)].symbol()).collect();
-        let ends =
-            (window.y..window.bottom()).filter_map(|y| (window.x..bar).rev().find(|&x| buffer[(x, y)].symbol() != " "));
-        (bar - 1 - ends.max().unwrap(), column)
+        let barred: Vec<u16> = (window.y..window.bottom()).filter(|&y| "█│".contains(&at(bar, y))).collect();
+        let rows = if barred.is_empty() { (window.y..window.bottom()).collect() } else { barred.clone() };
+        let end = if barred.is_empty() { window.right() } else { bar };
+        let last = rows.iter().filter_map(|&y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
+        let bar: String = barred.iter().map(|&y| at(bar, y)).collect();
+        (padding, bar, border.right() - 1 - last)
     };
     let itemization = || {
         let prompt = Some(synthetic_prompt());
@@ -5598,12 +5604,13 @@ fn every_box_keeps_one_column_before_its_right_border_its_bar_drawn_there() {
         } else {
             command(&mut app, open);
         }
-        let (gap, column) = edge(&mut app, fits);
-        assert!(column.trim().is_empty(), "{open}: the column is blank when it all fits");
-        assert!(gap == 0 || !reaches, "{open}: a full row ends before the column, {gap} blanks short");
-        let (gap, column) = edge(&mut app, (80, 14));
-        assert!(column.contains('█') && column.chars().all(|c| "█│ ".contains(c)), "{open}: {column:?}");
-        assert!(gap == 0 || !reaches, "{open}: scrolled, a full row ends {gap} blanks short");
+        let (padding, bar, gap) = edge(&mut app, fits);
+        assert!(padding.trim().is_empty() && bar.is_empty(), "{open}: one blank before the border, no bar");
+        assert!(gap == 2 || (!reaches && gap > 2), "{open}: fitting, a full row ends {gap} columns from the border");
+        let (padding, bar, gap) = edge(&mut app, (80, 14));
+        assert!(padding.trim().is_empty(), "{open}: one blank between the bar and the border");
+        assert!(bar.contains('█'), "{open}: the bar is drawn");
+        assert!(gap == 4 || (!reaches && gap > 4), "{open}: scrolling, a full row ends {gap} columns from the border");
         app.boxes.clear();
     }
 }

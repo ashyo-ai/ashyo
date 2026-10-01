@@ -13,7 +13,7 @@ use super::app::{App, Docked, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
-use super::scroll::{MARKER, draw_lines, draw_list, follow_row, scrollbar};
+use super::scroll::{MARKER, draw_lines, draw_list, fitted, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
 use super::{keyshelp, status};
@@ -101,7 +101,6 @@ impl Layout {
 }
 
 /// Three quarters of the screen, centered; returns the border, the title row, and the window.
-/// The window runs to the column before the right border, the one its bar is drawn in.
 pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let (w, h) = (screen.width, screen.height);
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
@@ -112,8 +111,7 @@ pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let content =
         Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
     let title = Rect { height: 1, ..content };
-    let window =
-        Rect { y: content.y + 2, width: content.width + 1, height: content.height.saturating_sub(2), ..content };
+    let window = Rect { y: content.y + 2, height: content.height.saturating_sub(2), ..content };
     (border, title, window)
 }
 
@@ -482,7 +480,7 @@ impl App {
             })
             .collect();
         let area = Rect::new(0, top, w, self.layout.dock);
-        draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()));
+        draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
     }
 
     fn render_box(&mut self, frame: &mut Frame) {
@@ -499,8 +497,7 @@ impl App {
         frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
         let heading = match surface {
             Surface::Keys(offset) => {
-                let width = usize::from(window.width.saturating_sub(1));
-                let keys = keyshelp::lines(width, enhanced, inspector);
+                let keys = fitted(window, |width| keyshelp::lines(width, enhanced, inspector), Vec::len);
                 let lines: Vec<Line> = keys.iter().map(|line| Line::raw(line.as_str())).collect();
                 *offset = draw_lines(frame.buffer_mut(), window, &lines, *offset);
                 if lines.len() > usize::from(window.height) {
