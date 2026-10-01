@@ -2,6 +2,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::Kind;
+use super::refusal::Refusal;
 
 /// Validation variants carry dotted field paths, e.g. `config.connection_presets[0].port`.
 #[derive(Debug, thiserror::Error)]
@@ -12,9 +13,10 @@ pub enum Error {
     Parse(#[source] serde_json::Error),
     #[error("neither XDG_CONFIG_HOME nor HOME is set")]
     NoConfigDir,
-    /// A present value has the wrong type or fails its field's validator.
+    /// A present value has the wrong type or fails its field's validator; `field` is the kind and
+    /// key a write named, which a load leaves out.
     #[error("invalid value for config field at {path}")]
-    InvalidValue { path: String },
+    InvalidValue { path: String, reason: Refusal, field: Option<(Kind, String)> },
     #[error("missing required config key at {path}")]
     MissingKey { path: String },
     #[error("duplicate config name {name:?} at {path}")]
@@ -53,6 +55,16 @@ impl Error {
         Error::UnknownItem { kind, name: name.to_owned() }
     }
 
+    /// A refused value names the field `kind` and `key` it was written to.
+    pub(crate) fn at_field(self, kind: Kind, key: &str) -> Error {
+        match self {
+            Error::InvalidValue { path, reason, field: None } => {
+                Error::InvalidValue { path, reason, field: Some((kind, key.to_owned())) }
+            }
+            other => other,
+        }
+    }
+
     /// Whether the user asked for what the config refuses, not what failed; shown, not logged.
     pub fn is_refusal(&self) -> bool {
         matches!(
@@ -71,7 +83,7 @@ impl Error {
 
     pub fn path(&self) -> Option<&str> {
         match self {
-            Error::InvalidValue { path }
+            Error::InvalidValue { path, .. }
             | Error::MissingKey { path }
             | Error::DuplicateName { path, .. }
             | Error::UnknownKey { path } => Some(path),

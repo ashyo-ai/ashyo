@@ -168,20 +168,31 @@ fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Re
     Ok(name.to_owned())
 }
 
-/// Rejects `name`.
-fn decode_values<T: Node>(items: &[T], values: &Map<String, Value>, path: &str) -> Result<Map<String, Value>> {
-    values.iter().map(|(key, value)| Ok((key.clone(), decode_field(items, key, value, path)?))).collect()
+/// Rejects `name`; a refused value names its field.
+fn decode_values<T: Node>(
+    items: &[T],
+    kind: Kind,
+    values: &Map<String, Value>,
+    path: &str,
+) -> Result<Map<String, Value>> {
+    (values.iter())
+        .map(|(key, value)| {
+            let value = decode_field(items, key, value, path).map_err(|error| error.at_field(kind, key))?;
+            Ok((key.clone(), value))
+        })
+        .collect()
 }
 
 fn create<T: Item>(
     items: &mut Vec<T>,
+    kind: Kind,
     mut fields: Map<String, Value>,
     name: &str,
     values: &Map<String, Value>,
     path: &str,
 ) -> Result<String> {
     let path = format!("{path}[{}]", items.len());
-    let values = decode_values(items, values, &path)?;
+    let values = decode_values(items, kind, values, &path)?;
     let name = validate_name(items, name, None)?;
     fields.insert("name".to_owned(), Value::String(name.clone()));
     fields.extend(values);
@@ -205,7 +216,7 @@ fn rename<T: Item>(items: &mut [T], kind: Kind, name: &str, new_name: &str) -> R
 fn update<T: Item>(items: &mut [T], kind: Kind, name: &str, values: &Map<String, Value>, path: &str) -> Result<()> {
     let index = index_of(items, kind, name)?;
     let path = format!("{path}[{index}]");
-    let values = decode_values(items, values, &path)?;
+    let values = decode_values(items, kind, values, &path)?;
     let mut fields = fields(&items[index]);
     fields.extend(values);
     items[index] = node::load_fields::<T>(&fields, None, &path)?;
@@ -265,7 +276,7 @@ impl Config {
     ) -> Result<String> {
         let fields = self.current_fields(kind, source)?;
         let provider = self.preset_provider(kind, source);
-        let name = with_items!(self, kind, &mut items => create(items, fields, name, values, kind.path()))?;
+        let name = with_items!(self, kind, &mut items => create(items, kind, fields, name, values, kind.path()))?;
         self.drop_foreign_account(kind, &name, provider, values);
         Ok(name)
     }

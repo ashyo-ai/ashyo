@@ -8,6 +8,7 @@ use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection, Participants, Prompt,
     Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
 };
+use crate::config::Refusal;
 use crate::files::read_optional;
 
 const META_KEYS: &[&str] = &[
@@ -60,7 +61,7 @@ const MODEL_KEYS: &[&str] = &[
 ];
 
 fn invalid(path: String) -> Error {
-    Error::InvalidValue { path }
+    Error::InvalidValue { path, reason: Refusal::WrongType }
 }
 
 struct Object<'a> {

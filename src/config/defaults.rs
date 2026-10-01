@@ -4,7 +4,7 @@ use log::debug;
 use serde_json::{Map, Value};
 
 use super::load::{API_KEY, HeldKey};
-use super::{Config, Error, Kind, Result};
+use super::{Config, Error, Kind, Refusal, Result};
 use crate::chat::{self, SettingsPatch, State, parse_settings};
 use crate::text::is_blank;
 
@@ -54,7 +54,7 @@ fn read_error(error: chat::Error) -> Error {
     match error {
         chat::Error::UnknownKey { path } => Error::UnknownKey { path },
         chat::Error::MissingKey { path } => Error::MissingKey { path },
-        chat::Error::InvalidValue { path } => Error::InvalidValue { path },
+        chat::Error::InvalidValue { path, reason } => Error::InvalidValue { path, reason, field: None },
         other => unreachable!("the settings reader raises only validation errors: {other}"),
     }
 }
@@ -85,7 +85,8 @@ pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<(State,
         }
         (Some(Value::String(_) | Value::Null), Some(_)) => None,
         (Some(_), Some(_)) => {
-            return Err(Error::InvalidValue { path: format!("{PATH}.connection.overrides.{API_KEY}") });
+            let path = format!("{PATH}.connection.overrides.{API_KEY}");
+            return Err(Error::InvalidValue { path, reason: Refusal::WrongType, field: None });
         }
     };
     Ok((defaults, held))

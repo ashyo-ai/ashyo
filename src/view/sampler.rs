@@ -2,9 +2,9 @@
 
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, Number, Spec, display, grouped, valued};
+use super::field::{Control, Group, Spec, display, grouped, valued};
 use crate::chat::{Result, State};
-use crate::config::{Config, Kind, Protocol, request_sampler_value};
+use crate::config::{Config, Kind, Number, Protocol, request_sampler_value};
 
 /// A field of another spec a sampler field is shown with, and the patch key that sets it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,7 +370,7 @@ fn spec(protocol: Protocol) -> Spec<SamplerField<()>> {
     }
 }
 
-pub(crate) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerField<()>> {
+pub(super) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerField<()>> {
     spec(protocol).into_iter().flat_map(|(_, _, fields)| fields).find(|field| field.key == key)
 }
 
@@ -435,33 +435,4 @@ pub(super) fn library_value(
     let value = fields.get(field.key).unwrap_or(&Value::Null);
     let value = resolve_order(field, request_sampler_value(protocol, field.key, value));
     SamplerLibraryValue { display: display(&value, Some(field.control), &[]), value }
-}
-
-/// In its label's terms.
-pub(crate) fn check_sampler_value(field: &SamplerField<()>, value: &Value) -> String {
-    let label = &field.label;
-    if value.is_null() {
-        return format!("{label} is required.");
-    }
-    if !field.options.is_empty() {
-        return format!("{label} must be one of: {}.", field.options.join(", "));
-    }
-    if field.control == Control::Boolean {
-        return format!("{label} must be true or false.");
-    }
-    if field.control != Control::Number && field.min.is_none() && field.max.is_none() {
-        return format!("Invalid value for {label}.");
-    }
-    if field.integer && !value.is_i64() {
-        return format!("{label} must be an integer.");
-    }
-    if !value.is_number() {
-        return format!("{label} must be a number.");
-    }
-    match (field.min, field.max) {
-        (Some(min), Some(max)) => format!("{label} must be between {min} and {max}."),
-        (Some(min), None) => format!("{label} must be {min} or higher."),
-        (None, Some(max)) => format!("{label} must be {max} or lower."),
-        (None, None) => format!("Invalid value for {label}."),
-    }
 }

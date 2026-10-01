@@ -1,8 +1,8 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::config::ProviderKey;
-use crate::{auth, chat, config, transport};
+use crate::config::{ProviderKey, Refusal};
+use crate::{auth, chat, config, transport, view};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -11,10 +11,13 @@ pub enum Error {
     Io { path: PathBuf, source: io::Error },
     /// The config file failed to load, or its path could not be derived.
     #[error("{0}")]
-    Config(#[from] config::Error),
+    Config(config::Error),
     /// A bundle read or write, the chats directory's derivation, or a chat operation failed.
     #[error("{0}")]
-    Chat(#[from] chat::Error),
+    Chat(chat::Error),
+    /// A value written to a field a view spec shows, refused in its label's terms.
+    #[error("{message}")]
+    InvalidValue { message: String, source: config::Error },
     /// No chat bundle has the id.
     #[error("Chat not found.")]
     ChatNotFound,
@@ -65,6 +68,47 @@ impl From<auth::Error> for Error {
             auth::Error::UnknownAccount { provider, account } => Error::UnknownAccount { provider, account },
             auth::Error::Superseded => Error::CredentialSuperseded,
             error => Error::Auth(error),
+        }
+    }
+}
+
+/// The settings' words for a refused value, for every field a write names that a view spec shows; any
+/// other refusal keeps the config's text.
+fn worded(error: &config::Error) -> Option<String> {
+    let config::Error::InvalidValue { reason, field: Some((kind, key)), .. } = error else {
+        return None;
+    };
+    let label = view::field_label(*kind, key)?;
+    Some(match reason {
+        Refusal::Required => format!("{label} is required."),
+        Refusal::NotOneOf(options) => format!("{label} must be one of: {}.", options.join(", ")),
+        Refusal::NotBoolean => format!("{label} must be true or false."),
+        Refusal::NotInteger => format!("{label} must be an integer."),
+        Refusal::NotNumber => format!("{label} must be a number."),
+        Refusal::OutOfRange { min: Some(min), max: Some(max) } => format!("{label} must be between {min} and {max}."),
+        Refusal::OutOfRange { min: Some(min), max: None } => format!("{label} must be {min} or higher."),
+        Refusal::OutOfRange { min: None, max: Some(max) } => format!("{label} must be {max} or lower."),
+        Refusal::OutOfRange { min: None, max: None } | Refusal::WrongType => format!("Invalid value for {label}."),
+    })
+}
+
+impl From<config::Error> for Error {
+    fn from(error: config::Error) -> Self {
+        match worded(&error) {
+            Some(message) => Error::InvalidValue { message, source: error },
+            None => Error::Config(error),
+        }
+    }
+}
+
+impl From<chat::Error> for Error {
+    fn from(error: chat::Error) -> Self {
+        match error {
+            chat::Error::Config(error) => match worded(&error) {
+                Some(message) => Error::InvalidValue { message, source: error },
+                None => Error::Chat(chat::Error::Config(error)),
+            },
+            error => Error::Chat(error),
         }
     }
 }

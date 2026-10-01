@@ -9,6 +9,7 @@ use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{self, Paths, Runtime};
 use ashyo::settings_patch;
+use ashyo::view::{LibraryItem, Number};
 use serde_json::{Map, Value, json};
 
 #[path = "support/json.rs"]
@@ -366,50 +367,6 @@ fn sampler_resets_defaults_overrides_and_hidden_groups() {
     )
     .unwrap_err();
     assert_eq!(error_path(error), "state.samplers.text_completions.hidden_groups[1]");
-}
-
-/// The message and path the override fails with.
-fn refused_sampler(chat: &mut Chat, config: &mut Config, values: Value) -> (String, String) {
-    let patch = settings_patch!(sampler_overrides: map(values));
-    let error = update(chat, config, patch).unwrap_err();
-    assert!(matches!(error, chat::Error::InvalidSetting { .. }), "{error:?}");
-    let message = error.to_string();
-    (message, error_path(error))
-}
-
-#[test]
-fn a_refused_sampler_override_names_why_by_its_label() {
-    let mut config = config();
-    let mut chat = local_chat(&mut config);
-    for (values, message) in [
-        (json!({"temperature": 5}), "Temperature must be between 0.0 and 2.0."),
-        (json!({"temperature": "hot"}), "Temperature must be a number."),
-        (json!({"temperature": null}), "Temperature is required."),
-        (json!({"max_tokens": 0}), "Max length must be 1 or higher."),
-        (json!({"max_tokens": 2.5}), "Max length must be an integer."),
-        (json!({"mirostat_mode": 3}), "Mirostat mode must be between 0 and 2."),
-        (json!({"repetition_penalty": 0}), "Repetition penalty must be between 1.0 and 3.0."),
-        (json!({"dynamic_temperature": "yes"}), "Dynamic temperature must be true or false."),
-        (json!({"stop": "END"}), "Invalid value for Stop."),
-    ] {
-        let key = values.as_object().unwrap().keys().next().unwrap().clone();
-        assert_eq!(
-            refused_sampler(&mut chat, &mut config, values),
-            (message.to_owned(), format!("state.samplers.text_completions.overrides.{key}"))
-        );
-    }
-    let patch = settings_patch!(sampler_overrides: map(json!({"trim_stop": "x"})));
-    let error = update(&mut chat, &mut config, patch).unwrap_err();
-    assert!(matches!(
-        config_error(error),
-        config::Error::InvalidValue { path } if path == "state.samplers.text_completions.overrides.trim_stop"
-    ));
-    let mut chat = Chat::new(None);
-    chat.state.connection.preset = name("Router");
-    assert_eq!(
-        refused_sampler(&mut chat, &mut config, json!({"reasoning_effort": "max"})).0,
-        "Reasoning effort must be one of: none, minimal, low, medium, high, xhigh."
-    );
 }
 
 #[test]
@@ -917,6 +874,103 @@ fn chat_error(error: runtime::Error) -> chat::Error {
         runtime::Error::Chat(error) => error,
         other => panic!("not a chat error: {other:?}"),
     }
+}
+
+/// The value written to `key` of `kind` through `via`, a chat's, the defaults', or the library's
+/// `item`; what refuses it.
+fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), key: &str, value: &Value) -> String {
+    let values = Map::from_iter([(key.to_owned(), value.clone())]);
+    let patch = match kind {
+        Kind::Connection => settings_patch!(connection_overrides: values.clone()),
+        _ => settings_patch!(sampler_overrides: values.clone()),
+    };
+    let result = match via {
+        "chat" => runtime.update_chat_settings(chat, &patch).map(drop),
+        "defaults" => runtime.update_defaults(&patch),
+        _ => runtime.save_library_object(kind, Some(item), item, &values).map(drop),
+    };
+    result.err().map(|error| error.to_string()).unwrap_or_default()
+}
+
+/// Just outside each bound, refused, then the bound itself, taken; then outside the options.
+fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]) -> Vec<(Value, String)> {
+    let refusal = match (min, max) {
+        (Some(min), Some(max)) => format!("{label} must be between {min} and {max}."),
+        (Some(min), None) => format!("{label} must be {min} or higher."),
+        (None, Some(max)) => format!("{label} must be {max} or lower."),
+        (None, None) => String::new(),
+    };
+    let step = |bound: Number, by: i64| match bound {
+        Number::Integer(bound) => [json!(bound + by), json!(bound)],
+        Number::Real(bound) => [json!(bound + by as f64 / 100.0), json!(bound)],
+    };
+    let bounds = [min.map(|min| step(min, -1)), max.map(|max| step(max, 1))].into_iter().flatten();
+    let options = (options.first()).map(|first| {
+        ([json!("not-an-option"), json!(first)], format!("{label} must be one of: {}.", options.join(", ")))
+    });
+    (bounds.map(|values| (values, refusal.clone())).chain(options))
+        .flat_map(|([outside, bound], refusal)| [(outside, refusal), (bound, String::new())])
+        .collect()
+}
+
+#[test]
+fn every_refused_value_reads_in_its_fields_label_through_every_path() {
+    let (_paths, runtime) = runtime("refusal-wording");
+    let item = |kind, name| runtime.library_item(kind, Some(name), None, None).unwrap();
+    let mut checked = 0;
+    for (preset, samplers, presets) in
+        [("Local", Kind::TextCompletions, "Precise"), ("Router", Kind::ChatCompletions, "Creative")]
+    {
+        let chat = runtime.create_chat(None);
+        let select = settings_patch!(connection_preset: Some(name(preset)));
+        runtime.update_chat_settings(&chat, &select).unwrap();
+        runtime.update_defaults(&select).unwrap();
+        let (LibraryItem::Connection(connection), LibraryItem::Samplers(sampler)) =
+            (item(Kind::Connection, preset), item(samplers, presets))
+        else {
+            panic!("a connection and a sampler preset")
+        };
+        let connection = (connection.fields.connection_fields.iter())
+            .map(|field| ((Kind::Connection, preset), field.key, cases(field.label, field.min, field.max, &[])));
+        let samplers = (sampler.fields.sampler_fields.iter())
+            .map(|field| ((samplers, presets), field.key, cases(&field.label, field.min, field.max, field.options)));
+        for (item, key, cases) in connection.chain(samplers) {
+            for via in ["chat", "defaults", "library"] {
+                for (value, refusal) in &cases {
+                    assert_eq!(&write(&runtime, &chat, via, item, key, value), refusal, "{key} = {value} via {via}");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    let chat = runtime.create_chat(None);
+    runtime.update_chat_settings(&chat, &settings_patch!(connection_preset: Some(name("Local")))).unwrap();
+    for (key, value, refusal) in [
+        ("temperature", json!("hot"), "Temperature must be a number."),
+        ("temperature", json!(null), "Temperature is required."),
+        ("max_tokens", json!(2.5), "Max length must be an integer."),
+        ("dynamic_temperature", json!("yes"), "Dynamic temperature must be true or false."),
+        ("stop", json!("END"), "Invalid value for Stop."),
+        (
+            "trim_stop",
+            json!("x"),
+            "invalid value for config field at state.samplers.text_completions.overrides.trim_stop",
+        ),
+    ] {
+        assert_eq!(write(&runtime, &chat, "chat", (Kind::TextCompletions, ""), key, &value), refusal, "{key}");
+    }
+    for kind in [Kind::ContextTemplate, Kind::InstructTemplate] {
+        let name = kind.default_name().unwrap();
+        let LibraryItem::Fields(fields) = item(kind, name) else { panic!("a library item") };
+        for field in &fields.fields {
+            let options: Vec<&str> = field.options.iter().map(|option| option.value).collect();
+            for (value, refusal) in cases(field.label, None, None, &options) {
+                assert_eq!(write(&runtime, "", "library", (kind, name), field.key, &value), refusal, "{}", field.key);
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 300, "every bounded field of every kind is written: {checked}");
 }
 
 #[test]

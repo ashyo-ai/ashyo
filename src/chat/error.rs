@@ -1,7 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::config::{self, Kind};
+use crate::config::{self, Kind, Refusal};
 
 /// Validation variants carry the field path from its file; in `messages[N]`, N is the line.
 #[derive(Debug, thiserror::Error)]
@@ -22,10 +22,7 @@ pub enum Error {
     Parse { path: String, source: serde_json::Error },
     /// A present value has the wrong type or is out of range.
     #[error("invalid value for chat field at {path}")]
-    InvalidValue { path: String },
-    /// `message` says why in the field's label's terms.
-    #[error("{message}")]
-    InvalidSetting { path: String, message: String },
+    InvalidValue { path: String, reason: Refusal },
     #[error("missing required chat key at {path}")]
     MissingKey { path: String },
     #[error("unknown chat key at {path}")]
@@ -91,10 +88,7 @@ pub enum Error {
 impl Error {
     pub fn path(&self) -> Option<&str> {
         match self {
-            Error::InvalidValue { path }
-            | Error::InvalidSetting { path, .. }
-            | Error::MissingKey { path }
-            | Error::UnknownKey { path } => Some(path),
+            Error::InvalidValue { path, .. } | Error::MissingKey { path } | Error::UnknownKey { path } => Some(path),
             Error::Config(error) => error.path(),
             Error::Io { .. }
             | Error::NotAChat { .. }

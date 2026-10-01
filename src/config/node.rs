@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::error::{Error, Result};
+use super::refusal::{Refusal, refusal};
 use super::value::normalize;
 
 pub(crate) type Allow<'a> = &'a dyn Fn(&str) -> bool;
@@ -41,8 +42,8 @@ pub(crate) fn field_path(path: &str, key: &str) -> String {
     format!("{path}.{key}")
 }
 
-pub(crate) fn invalid(path: impl Into<String>) -> Error {
-    Error::InvalidValue { path: path.into() }
+pub(crate) fn invalid(path: impl Into<String>, reason: Refusal) -> Error {
+    Error::InvalidValue { path: path.into(), reason, field: None }
 }
 
 pub(crate) fn allow_all(_: &str) -> bool {
@@ -51,15 +52,15 @@ pub(crate) fn allow_all(_: &str) -> bool {
 
 /// A single value of type `T`, else an invalid value at `path.key`.
 pub(crate) fn decode<T: DeserializeOwned>(value: &Value, path: &str, key: &str) -> Result<T> {
-    serde_json::from_value(value.clone()).map_err(|_| invalid(field_path(path, key)))
+    serde_json::from_value(value.clone()).map_err(|_| invalid(field_path(path, key), refusal::<T>(value.clone())))
 }
 
 pub(crate) fn as_object<'a>(value: &'a Value, path: &str) -> Result<&'a Map<String, Value>> {
-    value.as_object().ok_or_else(|| invalid(path))
+    value.as_object().ok_or_else(|| invalid(path, Refusal::WrongType))
 }
 
 pub(crate) fn as_array<'a>(value: &'a Value, path: &str) -> Result<&'a Vec<Value>> {
-    value.as_array().ok_or_else(|| invalid(path))
+    value.as_array().ok_or_else(|| invalid(path, Refusal::WrongType))
 }
 
 pub(crate) fn check_keys(object: &Map<String, Value>, path: &str, known: impl Fn(&str) -> bool) -> Result<()> {
@@ -126,11 +127,11 @@ pub(crate) fn load_fields<T: Node>(object: &Map<String, Value>, base: Option<&T>
             for key in known.iter().filter(|key| object.contains_key(*key)) {
                 let mut probe = reference.clone();
                 probe.insert(key.clone(), merged[key].clone());
-                if serde_json::from_value::<T>(Value::Object(probe)).is_err() {
-                    return Err(invalid(field_path(path, key)));
+                if serde_json::from_value::<T>(Value::Object(probe.clone())).is_err() {
+                    return Err(invalid(field_path(path, key), refusal::<T>(Value::Object(probe))));
                 }
             }
-            Err(invalid(path))
+            Err(invalid(path, Refusal::WrongType))
         }
     }
 }
@@ -192,9 +193,9 @@ pub(crate) fn decode_field<T: Node>(key: &str, value: &Value, path: &str) -> Opt
     Some(T::load_field(key, value, path).and_then(|value| {
         let mut probe = exact(&T::default());
         probe.insert(key.to_owned(), value);
-        match serde_json::from_value::<T>(Value::Object(probe)) {
+        match serde_json::from_value::<T>(Value::Object(probe.clone())) {
             Ok(node) => Ok(fields(&node).remove(key).unwrap_or(Value::Null)),
-            Err(_) => Err(invalid(field_path(path, key))),
+            Err(_) => Err(invalid(field_path(path, key), refusal::<T>(Value::Object(probe)))),
         }
     }))
 }

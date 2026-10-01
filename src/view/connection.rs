@@ -2,9 +2,9 @@
 
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, NamedOption, Number, Spec, display, grouped, secret_present, valued};
+use super::field::{Control, Group, NamedOption, Spec, display, grouped, secret_present, valued};
 use crate::chat::{Result, State};
-use crate::config::{Config, ConnectionPreset, Kind, Provider};
+use crate::config::{Config, ConnectionPreset, Kind, Number, Provider};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionField<V> {
@@ -101,6 +101,10 @@ fn spec() -> Spec<ConnectionField<()>> {
             ],
         ),
     ]
+}
+
+pub(super) fn field_label(key: &str) -> Option<&'static str> {
+    spec().into_iter().flat_map(|(_, _, fields)| fields).find(|field| field.key == key).map(|field| field.label)
 }
 
 /// None without a provider; a group left without fields is left out; options are the provider's.

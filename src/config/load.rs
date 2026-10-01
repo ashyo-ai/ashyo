@@ -6,6 +6,7 @@ use super::ProviderKey;
 use super::node::{
     Item, Node, Shipped, as_array, as_object, check_keys, decode, field_path, invalid, load_node, sort_by_name,
 };
+use super::refusal::Refusal;
 use super::schema::*;
 use super::value::normalize_optional_string;
 use super::{Config, Error, Result, VERSION, builtin, defaults};
@@ -186,7 +187,7 @@ impl Config {
         let version = match root.get("version") {
             Some(value) => match decode(value, "config", "version")? {
                 VERSION => VERSION,
-                _ => return Err(invalid(field_path("config", "version"))),
+                _ => return Err(invalid(field_path("config", "version"), Refusal::WrongType)),
             },
             None => VERSION,
         };

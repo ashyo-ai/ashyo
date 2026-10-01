@@ -8,6 +8,7 @@ mod helpers;
 mod item;
 mod load;
 pub(crate) mod node;
+mod refusal;
 mod save;
 mod schema;
 pub(crate) mod value;
@@ -21,6 +22,7 @@ pub use error::{Error, Result};
 pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
 pub(crate) use load::{API_KEY, HeldKey, HeldKeys};
+pub use refusal::{Number, Refusal};
 pub use schema::*;
 
 pub use crate::provider::ProviderKey;

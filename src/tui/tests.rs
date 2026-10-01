@@ -3040,6 +3040,25 @@ fn the_item_row_lists_the_kind_s_items_in_place_and_shows_the_one_chosen() {
 }
 
 #[test]
+fn a_library_row_refuses_a_value_in_the_words_the_settings_box_does() {
+    let (mut app, _events) = start("library-refusal");
+    app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Connection);
+    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
+    open_category(&mut app, Category::Samplers);
+    set_field(&mut app, "Top A", 0, "5");
+    let settings = failure(&mut app).expect("the settings box refuses it");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::TextCompletions);
+    press(&mut app, &[KeyCode::Right]);
+    assert_eq!(shown(&mut app), "Cold");
+    set_field(&mut app, "Top A", 0, "5");
+    assert_eq!(failure(&mut app), Some(settings), "the library row's refusal");
+}
+
+#[test]
 fn the_title_row_runs_the_toolbar() {
     let (mut app, _events) = start("library-toolbar");
     command(&mut app, "/library");

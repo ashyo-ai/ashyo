@@ -1,7 +1,5 @@
 //! Field specs, fields, and library values' display form.
 
-use std::fmt;
-
 use serde_json::Value;
 
 use crate::chat::Result;
@@ -28,36 +26,6 @@ pub enum Control {
     Text,
     TextArea,
     TextList,
-}
-
-/// A real is written with its fractional part.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Number {
-    Integer(i64),
-    Real(f64),
-}
-
-impl Number {
-    pub fn is_integer(self) -> bool {
-        matches!(self, Number::Integer(_))
-    }
-
-    pub fn is_negative(self) -> bool {
-        match self {
-            Number::Integer(value) => value < 0,
-            Number::Real(value) => value < 0.0,
-        }
-    }
-}
-
-impl fmt::Display for Number {
-    /// As JSON writes it: `1`, `0.0`, `0.01`.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match *self {
-            Number::Integer(value) => write!(f, "{value}"),
-            Number::Real(value) => write!(f, "{}", Value::from(value)),
-        }
-    }
 }
 
 /// A provider, a protocol, or a vocabulary entry.

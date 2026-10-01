@@ -8,11 +8,10 @@ use crate::config::node::Item;
 use crate::config::value as v;
 use crate::config::{
     self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol, Provider,
-    ProviderEndpoint, ProviderKey, StopSequence,
+    ProviderEndpoint, ProviderKey, Refusal, StopSequence,
 };
 use crate::prompt::{apply_context_formatting, expand_participant_names};
 use crate::text::is_blank;
-use crate::view;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setting {
@@ -207,7 +206,8 @@ impl State {
             if let Some(name) = self.selection(kind)
                 && !config.item_exists(kind, name)
             {
-                return Err(config::Error::InvalidValue { path: format!("{path}.preset") });
+                let path = format!("{path}.preset");
+                return Err(config::Error::InvalidValue { path, reason: Refusal::WrongType, field: None });
             }
             let Ok(overrides) = self.overrides_mut(kind) else {
                 continue;
@@ -338,7 +338,8 @@ impl State {
     /// A value equal to the base value removes the override instead; returns the decoded value.
     fn set_value(&mut self, config: &Config, kind: Kind, key: &str, value: &Value) -> Result<Value> {
         self.overrides_mut(kind)?;
-        let decoded = config.decode_field(kind, key, value, &overrides_path(kind))?;
+        let decoded =
+            config.decode_field(kind, key, value, &overrides_path(kind)).map_err(|error| error.at_field(kind, key))?;
         let base = self.base_value(config, kind, key)?;
         let overrides = self.overrides_mut(kind)?;
         if decoded == base {
@@ -378,8 +379,11 @@ impl State {
 
     /// Override the protocol with one the provider speaks; a provider naming no provider errs.
     pub(super) fn refresh_connection(&mut self, config: &Config) -> Result<()> {
-        let provider = v::decode::<Option<ProviderKey>>(&self.provider_value(config))
-            .ok_or_else(|| Error::InvalidValue { path: format!("{}.provider", overrides_path(Kind::Connection)) })?;
+        let provider =
+            v::decode::<Option<ProviderKey>>(&self.provider_value(config)).ok_or_else(|| Error::InvalidValue {
+                path: format!("{}.provider", overrides_path(Kind::Connection)),
+                reason: Refusal::WrongType,
+            })?;
         if provider.is_some()
             && let Some(protocol) = self.protocol(config)
         {
@@ -451,17 +455,6 @@ impl State {
         }
     }
 
-    /// As [`State::set_value`]; a refused value errors in the field's label's terms.
-    fn set_sampler_value(&mut self, config: &Config, protocol: Protocol, key: &str, value: &Value) -> Result<()> {
-        match self.set_value(config, Kind::samplers(protocol), key, value) {
-            Err(Error::Config(config::Error::InvalidValue { path })) => Err(match view::sampler_field(protocol, key) {
-                Some(field) => Error::InvalidSetting { path, message: view::check_sampler_value(&field, value) },
-                None => config::Error::InvalidValue { path }.into(),
-            }),
-            result => result.map(drop),
-        }
-    }
-
     fn update_samplers(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {
         let changes = patch.sampler_preset.is_some()
             || patch.discard_sampler_overrides
@@ -493,11 +486,12 @@ impl State {
         }
         Self::check_sampler_keys(config, protocol, patch.sampler_overrides.keys())?;
         for (key, value) in &patch.sampler_overrides {
-            self.set_sampler_value(config, protocol, key, value)?;
+            self.set_value(config, kind, key, value)?;
         }
         if let Some(groups) = &patch.sampler_hidden_groups {
             if let Some(index) = groups.iter().position(String::is_empty) {
-                return Err(Error::InvalidValue { path: format!("{}.hidden_groups[{index}]", state_path(kind)) });
+                let path = format!("{}.hidden_groups[{index}]", state_path(kind));
+                return Err(Error::InvalidValue { path, reason: Refusal::WrongType });
             }
             let selection = match protocol {
                 Protocol::ChatCompletions => &mut self.samplers.chat_completions,
