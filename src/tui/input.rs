@@ -7,7 +7,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::layout::Rect;
 use serde_json::Value;
 
-use super::app::{Action, App, Capture, Command, Drag, Focus, Listing, Report, Selection, Surface};
+use super::app::{Action, App, Capture, Command, Drag, Failure, Focus, Listing, Selection, Surface};
 use super::clipboard;
 use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
 use super::completion::{Dock, Source};
@@ -442,7 +442,7 @@ impl App {
     /// Opens on the loading row; the listing runs off-thread and [`App::answer`] fills it.
     fn open_model_picker(&mut self) {
         let Some(chat) = &self.chat else {
-            return self.show(Report::Notice(NO_CHAT.to_owned()));
+            return self.fail(Failure::refusal(NO_CHAT));
         };
         if self.dock_room() == 0 {
             return;
@@ -735,47 +735,47 @@ impl App {
             self.composer.take();
             let name = text.split_whitespace().next().unwrap_or_default();
             let argument = text[name.len()..].trim();
-            let usage = |usage: &str| Report::Notice(format!("usage: {usage}"));
+            let usage = |usage: &str| Failure::refusal(format!("usage: {usage}"));
             let (open, temporary) = match &self.chat {
                 Some(chat) => (true, chat.view.temporary),
                 None => (false, false),
             };
             return match name {
                 RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE if !open => {
-                    self.show(Report::Notice(NO_CHAT.to_owned()));
+                    self.fail(Failure::refusal(NO_CHAT));
                 }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
                 TREE if argument.is_empty() => self.open_tree(),
-                TREE => self.show(usage(TREE)),
+                TREE => self.fail(usage(TREE)),
                 QUIT if text == QUIT => self.request_quit(),
                 SETTINGS if text == SETTINGS => self.perform(Action::OpenSettings),
                 LIBRARY if text == LIBRARY => self.perform(Action::OpenLibrary),
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.perform(Action::CreateTemporaryChat),
-                CHAT => self.show(usage("/chat [temp]")),
+                CHAT => self.fail(usage("/chat [temp]")),
                 NEW if argument.is_empty() => self.perform(Action::CreateChat(None)),
-                NEW => self.show(usage(NEW)),
+                NEW => self.fail(usage(NEW)),
                 CLOSE if argument.is_empty() => self.perform(Action::CloseChat),
-                CLOSE => self.show(usage(CLOSE)),
+                CLOSE => self.fail(usage(CLOSE)),
                 MODEL if argument.is_empty() => self.open_model_picker(),
                 MODEL if argument.split_whitespace().nth(1).is_some() => {
-                    self.show(usage("/model <id>"));
+                    self.fail(usage("/model <id>"));
                 }
                 MODEL => {
                     let model = Value::String(argument.to_owned());
                     self.perform(Action::Set(Target::Connection("model"), model));
                 }
                 DELETE if argument.is_empty() => self.start_selecting(),
-                DELETE => self.show(usage(DELETE)),
+                DELETE => self.fail(usage(DELETE)),
                 INSPECTOR if argument.is_empty() => {
                     if let Some(chat) = &mut self.chat {
                         chat.inspector = !chat.inspector;
                     }
                 }
-                INSPECTOR => self.show(usage(INSPECTOR)),
+                INSPECTOR => self.fail(usage(INSPECTOR)),
                 RENAME if temporary => {}
                 RENAME => self.perform(Action::RenameChat(argument.to_owned())),
-                _ => self.show(Report::Notice(format!("unknown command {name}"))),
+                _ => self.fail(Failure::refusal(format!("unknown command {name}"))),
             };
         }
         let enter = KeyEvent::from(KeyCode::Enter);
@@ -783,7 +783,7 @@ impl App {
             Some(command) => self.run(command),
             None if !text.is_empty() => {
                 self.composer.take();
-                self.show(Report::Notice(NO_CHAT.to_owned()));
+                self.fail(Failure::refusal(NO_CHAT));
             }
             None => {}
         }

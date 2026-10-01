@@ -1051,7 +1051,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     type_text(&mut app, "/nope");
     assert!(app.dock.is_none());
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(notice(&mut app).as_deref(), Some("unknown command /nope"));
+    assert_eq!(failure(&mut app).as_deref(), Some("unknown command /nope"));
     type_text(&mut app, "hello /k");
     assert!(app.dock.is_none(), "a command starts the message");
     replace(&mut app, "/chat ");
@@ -1272,7 +1272,11 @@ fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise(
     command(&mut app, "hello");
     assert_eq!(composer(&app), "", "the refused text goes");
     let buffer = draw(&mut app, 80, 24);
-    assert_eq!((row(&buffer, 23), fg_at(&buffer, 1, 23)), (format!(" {NO_CHAT}"), P.muted));
+    assert_eq!(
+        (row(&buffer, 23), fg_at(&buffer, 1, 23)),
+        (format!(" {NO_CHAT}"), P.error),
+        "a refusal, as every refusal is shown"
+    );
     press(&mut app, &[KeyCode::End]);
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "", "until the next action");
     command(&mut app, "/close");
@@ -1859,10 +1863,10 @@ fn left_and_right_swipe_the_tail_turn_from_an_empty_composer_and_the_transcript(
 fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     let (mut app, _events) = start("selecting");
     command(&mut app, "/delete");
-    assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
+    assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     chat_with_turns(&mut app, 5);
     command(&mut app, "/delete now");
-    assert_eq!(notice(&mut app).as_deref(), Some("usage: /delete"));
+    assert_eq!(failure(&mut app).as_deref(), Some("usage: /delete"));
     command(&mut app, "/delete");
     assert_eq!(app.focus, Focus::Transcript);
     let buffer = draw(&mut app, 80, 24);
@@ -3388,7 +3392,7 @@ fn the_chat_commands_open_close_rename_switch_and_discard_the_temporary() {
     let (mut app, _events) = start("chat-commands");
     for text in ["/close", "/rename Tea"] {
         command(&mut app, text);
-        assert!(app.notice == Some(Report::Notice(NO_CHAT.to_owned())) && composer(&app).is_empty(), "{text}");
+        assert!(app.notice == Some(Report::Failure(NO_CHAT.to_owned())) && composer(&app).is_empty(), "{text}");
     }
     let first = new_chat(&mut app);
     assert!(app.boxes.is_empty() && shown_chat(&app).view.name.is_none(), "unnamed");
@@ -3396,7 +3400,7 @@ fn the_chat_commands_open_close_rename_switch_and_discard_the_temporary() {
         [("/new now", "usage: /new"), ("/close now", "usage: /close"), ("/chat nope", "usage: /chat [temp]")]
     {
         command(&mut app, text);
-        assert_eq!(notice(&mut app).as_deref(), Some(usage));
+        assert_eq!(failure(&mut app).as_deref(), Some(usage));
     }
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(failure(&mut app), None);
@@ -3837,7 +3841,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
         "a model named is set outright"
     );
     command(&mut app, "/model two words");
-    assert_eq!(notice(&mut app).as_deref(), Some("usage: /model <id>"));
+    assert_eq!(failure(&mut app).as_deref(), Some("usage: /model <id>"));
 }
 
 /// Every `error` entry this process logs, which [`errors_naming`] reads.
@@ -3872,10 +3876,10 @@ fn a_refusal_is_shown_and_not_logged_and_a_failure_logged_once_through_a_send_an
     let (mut app, _events) = start("failure-classification");
     errors_naming("");
     ctrl(&mut app, 'p');
-    assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
+    assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     for text in ["/model", "/model test/model-1"] {
         command(&mut app, text);
-        assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
+        assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     }
     let id = new_chat(&mut app);
     let send = |app: &mut App| {
@@ -4259,12 +4263,12 @@ fn a_fork_from_the_tree_opens_the_copy_and_is_refused_on_the_root() {
 fn the_tree_opens_by_command_and_esc_and_closes_by_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     command(&mut app, "/tree");
-    assert_eq!(notice(&mut app).as_deref(), Some(NO_CHAT));
+    assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     forked_chat(&mut app);
     command(&mut app, "/tree now");
-    assert_eq!(notice(&mut app).as_deref(), Some("usage: /tree"));
+    assert_eq!(failure(&mut app).as_deref(), Some("usage: /tree"));
     type_text(&mut app, "draft");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "not with text in the composer");
