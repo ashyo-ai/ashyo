@@ -892,7 +892,8 @@ fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), k
     result.err().map(|error| error.to_string()).unwrap_or_default()
 }
 
-/// Just outside each bound, refused, then the bound itself, taken; then outside the options.
+/// Just outside each bound, refused, then the bound itself, taken; then outside the options, a
+/// string none of them is and a number, each refused.
 fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]) -> Vec<(Value, String)> {
     let refusal = match (min, max) {
         (Some(min), Some(max)) => format!("{label} must be between {min} and {max}."),
@@ -905,9 +906,9 @@ fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]
         Number::Real(bound) => [json!(bound + by as f64 / 100.0), json!(bound)],
     };
     let bounds = [min.map(|min| step(min, -1)), max.map(|max| step(max, 1))].into_iter().flatten();
-    let options = (options.first()).map(|first| {
-        ([json!("not-an-option"), json!(first)], format!("{label} must be one of: {}.", options.join(", ")))
-    });
+    let one_of = format!("{label} must be one of: {}.", options.join(", "));
+    let options = (options.first().into_iter())
+        .flat_map(|first| [json!("not-an-option"), json!(5)].map(|outside| ([outside, json!(first)], one_of.clone())));
     (bounds.map(|values| (values, refusal.clone())).chain(options))
         .flat_map(|([outside, bound], refusal)| [(outside, refusal), (bound, String::new())])
         .collect()

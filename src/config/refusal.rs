@@ -6,7 +6,7 @@ use std::fmt;
 
 use serde::de::value::{MapDeserializer, SeqDeserializer};
 use serde::de::{self, DeserializeOwned, Deserializer, Expected, IntoDeserializer, Unexpected, Visitor};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// A real is written with its fractional part.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -69,6 +69,22 @@ pub(crate) fn refusal<T: DeserializeOwned>(value: Value) -> Refusal {
     REFUSED.set(None);
     let wanted = T::deserialize(Probe(value)).err().map(|Refused(refusal)| refusal);
     REFUSED.take().or(wanted).unwrap_or(Refusal::WrongType)
+}
+
+/// Why `fields` does not decode as `T` for its field `key`. A field with options refuses any value
+/// not among them by naming them, whatever its type: under
+/// `#[serde(flatten)]` serde loses the variants of a value that is not a string, so a string none of
+/// them is asks again.
+pub(crate) fn field_refusal<T: DeserializeOwned>(mut fields: Map<String, Value>, key: &str) -> Refusal {
+    let refused = refusal::<T>(Value::Object(fields.clone()));
+    if refused != Refusal::WrongType || fields.get(key).is_none_or(Value::is_string) {
+        return refused;
+    }
+    fields.insert(key.to_owned(), Value::String(String::new()));
+    match refusal::<T>(Value::Object(fields)) {
+        options @ Refusal::NotOneOf(_) => options,
+        _ => refused,
+    }
 }
 
 #[derive(Debug)]

@@ -5,7 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::error::{Error, Result};
-use super::refusal::{Refusal, refusal};
+use super::refusal::{Refusal, field_refusal, refusal};
 use super::value::normalize;
 
 pub(crate) type Allow<'a> = &'a dyn Fn(&str) -> bool;
@@ -128,7 +128,7 @@ pub(crate) fn load_fields<T: Node>(object: &Map<String, Value>, base: Option<&T>
                 let mut probe = reference.clone();
                 probe.insert(key.clone(), merged[key].clone());
                 if serde_json::from_value::<T>(Value::Object(probe.clone())).is_err() {
-                    return Err(invalid(field_path(path, key), refusal::<T>(Value::Object(probe))));
+                    return Err(invalid(field_path(path, key), field_refusal::<T>(probe, key)));
                 }
             }
             Err(invalid(path, Refusal::WrongType))
@@ -195,7 +195,7 @@ pub(crate) fn decode_field<T: Node>(key: &str, value: &Value, path: &str) -> Opt
         probe.insert(key.to_owned(), value);
         match serde_json::from_value::<T>(Value::Object(probe.clone())) {
             Ok(node) => Ok(fields(&node).remove(key).unwrap_or(Value::Null)),
-            Err(_) => Err(invalid(field_path(path, key), refusal::<T>(Value::Object(probe)))),
+            Err(_) => Err(invalid(field_path(path, key), field_refusal::<T>(probe, key))),
         }
     }))
 }
