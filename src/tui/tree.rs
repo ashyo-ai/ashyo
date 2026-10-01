@@ -13,7 +13,7 @@ use strum::IntoStaticStr;
 
 use super::app::{Action, Command};
 use super::format::{char_width, fitting, spans_width};
-use super::scroll::{MARKER_WIDTH, drag_row, draw_empty, draw_list, follow_row, moved};
+use super::scroll::{LIST_CHROME, drag_row, draw_empty, draw_list, follow_row, moved};
 use super::theme::{P, fg};
 
 /// The chat itself, parent of the turns hanging from no turn; turn `i` of the view is node `i + 1`.
@@ -461,8 +461,7 @@ impl Tree {
     /// The last column is the bar's; rows are cut with `…`; with no row, why not.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let visible = usize::from(window.height);
-        let columns = usize::from(window.width.saturating_sub(2));
-        let text = columns.saturating_sub(usize::from(MARKER_WIDTH));
+        let text = usize::from(window.width.saturating_sub(LIST_CHROME));
         let rows = self.rows();
         if rows.is_empty() {
             let why = if self.search.is_empty() {

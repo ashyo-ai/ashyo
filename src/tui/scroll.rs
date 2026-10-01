@@ -11,8 +11,8 @@ use super::theme::{P, bold, fg};
 pub const MARKER: &str = "❯ ";
 pub const MARKER_WIDTH: u16 = 2;
 
-/// The marker's columns, the blank before the bar, and the bar's.
-pub const LIST_CHROME: u16 = MARKER_WIDTH + 2;
+/// The marker's columns and the bar's: a row's text runs up to the bar.
+pub const LIST_CHROME: u16 = MARKER_WIDTH + 1;
 
 pub const WHEEL_STEP: isize = 3;
 
@@ -76,7 +76,7 @@ pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
 pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
     let visible = usize::from(window.height);
     let offset = offset.min(lines.len().saturating_sub(visible));
-    let text = window.width.saturating_sub(2);
+    let text = window.width.saturating_sub(1);
     for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
         buffer.set_line(window.x, window.y + i as u16, line, text);
     }

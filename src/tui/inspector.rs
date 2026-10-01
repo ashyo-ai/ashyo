@@ -21,9 +21,9 @@ fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
 }
 
-/// The window less the blank and the bar.
+/// The window less the bar.
 fn text_width(window: Rect) -> usize {
-    usize::from(window.width.saturating_sub(2)).max(1)
+    usize::from(window.width.saturating_sub(1)).max(1)
 }
 
 /// Up and down a row, pages a window, Home and End the whole way; none for any other key.

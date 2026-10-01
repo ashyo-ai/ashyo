@@ -2078,7 +2078,7 @@ fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
     assert_eq!(title(&mut app), "Prompt itemization — Breakdown — enter: open, esc: close");
     assert_shows(&mut app, "▸ Chat Message Hello there · 4 tokens");
     assert_shows(&mut app, "▸ System prompt Be kind. · 3 tokens");
-    assert_shows(&mut app, "A long reply. A long… · 40 tokens");
+    assert_shows(&mut app, "A long reply. A long r… · 40 tokens");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_shows(&mut app, "▾ System prompt  · 3 tokens");
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
@@ -3322,7 +3322,7 @@ fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
         "the open chats pinned, the one shown last first, a temporary chat never listed"
     );
     assert!(picker(&mut app).rows().iter().all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary)));
-    assert_eq!(picker_box(&mut app).1[2], format!("  {}", "─".repeat(80)));
+    assert_eq!(picker_box(&mut app).1[2], format!("  {}", "─".repeat(82)));
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).cursor, 3, "the rule is stepped over");
     press(&mut app, &[KeyCode::Up]);
@@ -5557,4 +5557,53 @@ fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_delete
     type_text(&mut app, "Welcome.");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("Welcome.", true)]);
+}
+
+#[test]
+fn every_box_keeps_one_column_before_its_right_border_its_bar_drawn_there() {
+    let (mut app, _events) = start("right-padding");
+    let id = app.runtime.create_chat(None);
+    for n in 0..30 {
+        add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
+        saved_chat(&app, &format!("Chat {n}"));
+    }
+    app.perform(Action::OpenChat(id));
+    // The blank columns between the window's last text and its bar, and the bar's column top to bottom.
+    let edge = |app: &mut App, (width, height): (u16, u16)| {
+        let buffer = draw(app, width, height);
+        let (border, _, window) = box_areas(buffer.area);
+        let bar = window.right() - 1;
+        assert_eq!(bar, border.right() - 2, "the bar's column is the one before the border");
+        let column: String = (window.y..window.bottom()).map(|y| buffer[(bar, y)].symbol()).collect();
+        let ends =
+            (window.y..window.bottom()).filter_map(|y| (window.x..bar).rev().find(|&x| buffer[(x, y)].symbol() != " "));
+        (bar - 1 - ends.max().unwrap(), column)
+    };
+    let itemization = || {
+        let prompt = Some(synthetic_prompt());
+        let status = ItemizationStatus::Recorded;
+        let itemization = context::Itemization { status, message_id: String::new(), turn_id: None, prompt };
+        Surface::Itemization(Box::new(Itemization::new(itemization)))
+    };
+    for (open, fits, reaches) in [
+        ("/settings", (200, 80), true),
+        ("/library", (200, 80), true),
+        ("/chat", (200, 80), true),
+        ("/keys", (200, 200), false),
+        ("/tree", (200, 80), true),
+        ("itemization", (200, 80), false),
+    ] {
+        if open == "itemization" {
+            app.boxes.push(itemization());
+        } else {
+            command(&mut app, open);
+        }
+        let (gap, column) = edge(&mut app, fits);
+        assert!(column.trim().is_empty(), "{open}: the column is blank when it all fits");
+        assert!(gap == 0 || !reaches, "{open}: a full row ends before the column, {gap} blanks short");
+        let (gap, column) = edge(&mut app, (80, 14));
+        assert!(column.contains('█') && column.chars().all(|c| "█│ ".contains(c)), "{open}: {column:?}");
+        assert!(gap == 0 || !reaches, "{open}: scrolled, a full row ends {gap} blanks short");
+        app.boxes.clear();
+    }
 }

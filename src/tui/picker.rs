@@ -288,7 +288,7 @@ impl Picker {
     /// The last column is the scrollbar's; with no row, says why not.
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let visible = usize::from(window.height);
-        let columns = usize::from(window.width.saturating_sub(2));
+        let columns = usize::from(window.width.saturating_sub(1));
         if let Mode::Details(offset) = self.mode {
             let lines = self.details(columns);
             self.mode = Mode::Details(draw_lines(buffer, window, &lines, offset));

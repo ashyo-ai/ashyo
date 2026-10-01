@@ -101,6 +101,7 @@ impl Layout {
 }
 
 /// Three quarters of the screen, centered; returns the border, the title row, and the window.
+/// The window runs to the column before the right border, the one its bar is drawn in.
 pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let (w, h) = (screen.width, screen.height);
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
@@ -111,7 +112,8 @@ pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     let content =
         Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
     let title = Rect { height: 1, ..content };
-    let window = Rect { y: content.y + 2, height: content.height.saturating_sub(2), ..content };
+    let window =
+        Rect { y: content.y + 2, width: content.width + 1, height: content.height.saturating_sub(2), ..content };
     (border, title, window)
 }
 
@@ -497,7 +499,7 @@ impl App {
         frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
         let heading = match surface {
             Surface::Keys(offset) => {
-                let width = usize::from(window.width.saturating_sub(2));
+                let width = usize::from(window.width.saturating_sub(1));
                 let keys = keyshelp::lines(width, enhanced, inspector);
                 let lines: Vec<Line> = keys.iter().map(|line| Line::raw(line.as_str())).collect();
                 *offset = draw_lines(frame.buffer_mut(), window, &lines, *offset);

@@ -1062,11 +1062,11 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
-    /// The longest name and its list's chrome.
     fn category_width(&self, columns: u16) -> u16 {
+        let chrome = LIST_CHROME + 1;
         let longest = self.content.categories().into_iter().map(width).max();
-        let wanted = longest.unwrap_or(0) as u16 + LIST_CHROME;
-        wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
+        let wanted = longest.unwrap_or(0) as u16 + chrome;
+        wanted.clamp(chrome + 1, (columns / 2).max(chrome + 1))
     }
 
     /// Only the box's name is dropped when it does not fit; the frame cuts what still overruns.
@@ -1237,9 +1237,10 @@ impl<C: Content> Board<C> {
         *offset = (*offset).min(total.saturating_sub(visible));
         let marked = marked.filter(|_| on_rows);
         draw_list(buffer, right, &lines, *offset, marked, banded.then(band));
-        let rule = Line::styled("─".repeat(usize::from(window.width)), fg(P.border));
+        // The rule and the description keep the box's padding past them, which the bar's column is.
+        let rule = Line::styled("─".repeat(usize::from(window.width - 1)), fg(P.border));
         buffer.set_line(window.x, window.y + lists, &rule, window.width);
-        let text = usize::from(window.width.saturating_sub(2)).max(1);
+        let text = usize::from(window.width.saturating_sub(3)).max(1);
         let mut wrapped = wrap_words(&self.description(), text);
         let rows = usize::from(DESCRIPTION_ROWS);
         if wrapped.len() > rows {
