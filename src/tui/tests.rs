@@ -100,6 +100,7 @@ fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
 }
 
 fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
+    super::format::set_locale(Some("en-US"));
     let (sender, receiver) = mpsc::channel();
     let from_runtime = runtime.stream_events();
     let forward = sender.clone();
@@ -2019,7 +2020,9 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     assert!(shown_chat(&app).edit.is_none());
     assert_hides(&mut app, "editing (enter");
     assert_eq!(transcript(&app), ["first edited\nline", "Answer."], "saved, the transcript patched from the return");
-    assert_shows(&mut app, "*");
+    assert!(header(&app).ends_with(" · edited"), "the header's last piece once edited");
+    app.ui.show_message_timestamps = false;
+    assert!(header(&app).ends_with(" · edited"), "timestamps hidden or not");
     act(&mut app, "Edit");
     replace(&mut app, "gone");
     assert_shows(&mut app, "  gone");
@@ -5195,7 +5198,7 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
     add_model_turn(&app, &id, "A [link](https://example.com).", "");
     app.perform(Action::OpenChat(id));
     let (name, time) = participant_and_time(&app);
-    assert_shows(&mut app, &format!("#1 {name} · {time} · koboldcpp - m"));
+    assert_shows(&mut app, &format!("#1 {name} · {time} · koboldcpp · m"));
     assert_shows(&mut app, "  A link (https://example.com).");
     open_settings(&mut app, Category::Appearance);
     for label in ["Show message indices", "Show message token count", "Show message duration", "Render markdown"] {
@@ -5205,7 +5208,7 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
     pick(&mut app, "Message timing", 0, "Under header");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
-    assert_shows(&mut app, &format!("{name} · {time} · koboldcpp - m · 20t · 2.00s"));
+    assert_shows(&mut app, &format!("{name} · {time} · koboldcpp · m · 20t · 2.00s"));
     assert_hides(&mut app, "#1 ");
     assert_shows(&mut app, "  Token rate: 10.0 t/s");
     assert_shows(&mut app, "  A [link](https://example.com).");
@@ -5343,9 +5346,35 @@ fn participant_and_time(app: &App) -> (String, String) {
 
 fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
     let zoned = timestamp.0.to_zoned(jiff::tz::TimeZone::system());
-    let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    let month = months[zoned.month() as usize - 1];
-    format!("{month} {}, {}, {}:{:02}:{:02}", zoned.day(), zoned.year(), zoned.hour(), zoned.minute(), zoned.second())
+    let (month, day, year) = (zoned.month(), zoned.day(), zoned.year());
+    format!("{month:02}/{day:02}/{year} {}", zoned.strftime("%I:%M:%S%P"))
+}
+
+fn local(year: i16, month: i8, day: i8, hour: i8) -> ashyo::chat::Timestamp {
+    let civil = jiff::civil::date(year, month, day).at(hour, 24, 0, 0);
+    ashyo::chat::Timestamp(civil.to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp())
+}
+
+#[test]
+fn the_card_header_reads_the_date_in_the_locale_s_order_at_a_fixed_width() {
+    let (mut app, _events) = start("card-date");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Hi.");
+    add_turn(&app, &id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = "Answer.".to_owned();
+        message.provider = Some("KoboldCPP".to_owned());
+        message.model = Some("Slush-FallMix-12B.i1-Q6_K".to_owned());
+        message.time_created = local(2026, 10, 2, 3);
+        Message::Model(message)
+    });
+    app.perform(Action::OpenChat(id));
+    let second = |app: &App| card_rows(app).into_iter().find(|row| row.starts_with("#2 ")).unwrap();
+    let header = second(&app);
+    assert_eq!(header, "#2 Assistant · 10/02/2026 03:24am · KoboldCPP · Slush-FallMix-12B.i1-Q6_K");
+    shown_chat_mut(&mut app).view.turns[1].message.as_mut().unwrap().time_created = local(2026, 12, 25, 23);
+    let later = second(&app);
+    assert_eq!(super::format::width(&later), super::format::width(&header), "{later}: single digits padded");
 }
 
 #[test]
@@ -5364,13 +5393,13 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
     for (flip, expected, why) in [
         (
             None,
-            format!("#1 {name} · {time} · koboldcpp - m"),
+            format!("#1 {name} · {time} · koboldcpp · m"),
             "the defaults: indices and timestamps on, the count and the duration off",
         ),
-        (Some("count"), format!("#1 {name} · {time} · koboldcpp - m · 15t"), "the token count"),
-        (Some("duration"), format!("#1 {name} · {time} · koboldcpp - m · 15t · 1.75s"), "the duration"),
-        (Some("indices"), format!("{name} · {time} · koboldcpp - m · 15t · 1.75s"), "no index"),
-        (Some("timestamps"), format!("{name} · koboldcpp - m · 15t · 1.75s"), "no time"),
+        (Some("count"), format!("#1 {name} · {time} · koboldcpp · m · 15t"), "the token count"),
+        (Some("duration"), format!("#1 {name} · {time} · koboldcpp · m · 15t · 1.75s"), "the duration"),
+        (Some("indices"), format!("{name} · {time} · koboldcpp · m · 15t · 1.75s"), "no index"),
+        (Some("timestamps"), format!("{name} · koboldcpp · m · 15t · 1.75s"), "no time"),
     ] {
         match flip {
             Some("count") => app.ui.show_message_token_count = true,
@@ -5383,7 +5412,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
     }
     let model = shown_chat_mut(&mut app).view.turns[0].message.as_mut().unwrap().model.as_mut().unwrap();
     (model.content_duration, model.reasoning_duration) = (0.0, -1.0);
-    assert_eq!(header(&app), format!("{name} · koboldcpp - m · 15t"), "no duration above zero, none shown");
+    assert_eq!(header(&app), format!("{name} · koboldcpp · m · 15t"), "no duration above zero, none shown");
     app.ui.show_message_duration = false;
     for (figures, count, why) in [
         (Figures { content_tokens: Some(0), ..figures }, " · 23t", "completion plus reasoning"),
@@ -5393,7 +5422,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
     ] {
         figured_chat(&mut app, figures);
         let name = participant_and_time(&app).0;
-        assert_eq!(header(&app).strip_prefix(&format!("{name} · koboldcpp - m")), Some(count), "{why}");
+        assert_eq!(header(&app).strip_prefix(&format!("{name} · koboldcpp · m")), Some(count), "{why}");
     }
 }
 

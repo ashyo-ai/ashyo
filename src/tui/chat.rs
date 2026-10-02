@@ -1179,15 +1179,13 @@ impl Chat {
             header.push(Span::styled(message.participant.clone(), role_style));
         }
         if ui.show_message_timestamps {
-            let edited = if message.time_modified.is_some() { "*" } else { "" };
             let time = format::time(message.time_modified.unwrap_or(message.time_created));
-            let piece = format!("{}{time}{edited}", apart(&header));
-            header.push(Span::styled(piece, fg(P.muted)));
+            header.push(Span::styled(format!("{}{time}", apart(&header)), fg(P.muted)));
         }
         if let Some(model) = &message.model
             && let (Some(provider), Some(name)) = (&model.provider, &model.model)
         {
-            let piece = format!("{}{provider} - {name}", apart(&header));
+            let piece = format!("{}{provider} · {name}", apart(&header));
             header.push(Span::styled(piece, fg(P.muted)));
         }
         let (content, reasoning, durations, received) = match swiping {
@@ -1225,6 +1223,9 @@ impl Chat {
         }
         if !turn.enabled {
             header.push(Span::styled(format!("{}Disabled", apart(&header)), fg(P.warning)));
+        }
+        if message.time_modified.is_some() {
+            header.push(Span::styled(format!("{}edited", apart(&header)), fg(P.muted)));
         }
         rows.push(Line::from(header));
         if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {

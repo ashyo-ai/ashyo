@@ -1,17 +1,58 @@
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use ashyo::chat::Timestamp;
+use icu_calendar::{Date, Gregorian};
+use icu_datetime::FixedCalendarDateTimeFormatter;
+use icu_datetime::fieldsets::YMD;
+use icu_datetime::options::{Alignment, YearStyle};
+use icu_locale_core::Locale;
 use jiff::tz::TimeZone;
 use ratatui::text::Span;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+type DateFormatter = FixedCalendarDateTimeFormatter<Gregorian, YMD>;
+
+static LOCALE: OnceLock<Option<Locale>> = OnceLock::new();
+
+thread_local! {
+    static DATE: Option<DateFormatter> = formatter(LOCALE.get_or_init(|| None).as_ref());
+}
+
+pub fn set_locale(name: Option<&str>) {
+    let _ = LOCALE.set(name.and_then(|name| Locale::try_from_str(name).ok()));
+}
+
+fn formatter(locale: Option<&Locale>) -> Option<DateFormatter> {
+    let fields = YMD::short().with_alignment(Alignment::Column).with_year_style(YearStyle::Full);
+    DateFormatter::try_new(locale?.into(), fields).ok()
+}
+
+const CLOCK: &str = "%I:%M%P";
+const CLOCK_SECONDS: &str = "%I:%M:%S%P";
+
+fn date_time_with(timestamp: Timestamp, formatter: Option<&DateFormatter>, zone: &TimeZone, clock: &str) -> String {
+    let zoned = timestamp.0.to_zoned(zone.clone());
+    let civil = zoned.date();
+    let shown = Date::try_new_gregorian(i32::from(civil.year()), civil.month() as u8, civil.day() as u8);
+    let date = match (formatter, shown) {
+        (Some(formatter), Ok(shown)) => formatter.format(&shown).to_string(),
+        _ => civil.strftime("%Y-%m-%d").to_string(),
+    };
+    format!("{date} {}", zoned.strftime(clock))
+}
+
+fn date_time(timestamp: Timestamp, clock: &str) -> String {
+    DATE.with(|formatter| date_time_with(timestamp, formatter.as_ref(), &TimeZone::system(), clock))
+}
+
 pub fn time(timestamp: Timestamp) -> String {
-    timestamp.0.to_zoned(TimeZone::system()).strftime("%B %-d, %Y, %-H:%M").to_string()
+    date_time(timestamp, CLOCK)
 }
 
 pub fn timestamp(timestamp: Option<Timestamp>) -> String {
     match timestamp {
-        Some(timestamp) => timestamp.0.to_zoned(TimeZone::system()).strftime("%b %-d, %Y, %-H:%M:%S").to_string(),
+        Some(timestamp) => date_time(timestamp, CLOCK_SECONDS),
         None => "unknown".to_owned(),
     }
 }
@@ -221,4 +262,45 @@ pub fn truncate(text: &str, width: usize) -> String {
         out.push('…');
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(text: &str) -> Timestamp {
+        Timestamp(text.parse().unwrap())
+    }
+
+    fn shown(text: &str, locale: Option<&str>, clock: &str) -> String {
+        let locale = locale.map(|name| Locale::try_from_str(name).unwrap());
+        date_time_with(at(text), formatter(locale.as_ref()).as_ref(), &TimeZone::UTC, clock)
+    }
+
+    #[test]
+    fn a_date_reads_in_the_locale_s_numeric_order_zero_padded() {
+        for (locale, date) in [
+            (Some("en-US"), "10/02/2026"),
+            (Some("en-GB"), "02/10/2026"),
+            (Some("de-DE"), "02.10.2026"),
+            (Some("ja-JP"), "2026/10/02"),
+            (None, "2026-10-02"),
+        ] {
+            assert_eq!(shown("2026-10-02T03:24:07Z", locale, CLOCK), format!("{date} 03:24am"), "{locale:?}");
+        }
+    }
+
+    #[test]
+    fn a_time_reads_on_a_zero_padded_12_hour_clock() {
+        for (time, clock, shown_as) in [
+            ("03:24:07", CLOCK, "03:24am"),
+            ("15:24:07", CLOCK, "03:24pm"),
+            ("00:00:00", CLOCK, "12:00am"),
+            ("12:00:00", CLOCK, "12:00pm"),
+            ("15:24:07", CLOCK_SECONDS, "03:24:07pm"),
+        ] {
+            let text = format!("2026-10-02T{time}Z");
+            assert_eq!(shown(&text, Some("de-DE"), clock), format!("02.10.2026 {shown_as}"), "{time} {clock}");
+        }
+    }
 }
