@@ -4982,10 +4982,12 @@ fn each_markdown_element_renders_as_recorded() {
             "   ",
             "   A link (https://example.com), alt (https://img.png), and <b>html</b>.",
             "   ",
-            "   a         │ bb",
-            "   ──────────┼───",
-            "   1         │  2",
-            "   long cell │  x",
+            "   ┌───────────┬────┐",
+            "   │ a         │ bb │",
+            "   ├───────────┼────┤",
+            "   │ 1         │  2 │",
+            "   │ long cell │  x │",
+            "   └───────────┴────┘",
         ]
     );
     let muted = Style::new().fg(P.muted);
@@ -5087,18 +5089,23 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
     assert_eq!(row(&buffer, code), "      let said = \"a code line far too…");
     assert_eq!((buffer[(37, code)].symbol(), buffer[(37, code)].bg), ("…", P.code_fill), "in the fill");
     assert_eq!(row(&buffer, code + 1).trim_end(), "      next();", "the next code line on the next row");
-    let table = at("a │ b");
+    let table = at("┌───┬");
     assert_eq!(
-        (table..table + 3).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        (table..table + 5).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
         [
-            "     a │ b                           …",
-            "     ──┼─────────────────────────────…",
-            "     1 │ a cell far too wide to fit i…",
-        ]
+            "     ┌───┬───────────────────────────…",
+            "     │ a │ b                         …",
+            "     ├───┼───────────────────────────…",
+            "     │ 1 │ a cell far too wide to fit…",
+            "     └───┴───────────────────────────…",
+        ],
+        "the border counts in the width, so the right edge is cut"
     );
-    let separator = column_of(&row(&buffer, table), "│");
-    assert_eq!(fg_at(&buffer, separator, table), palette(ColorScheme::AshyoDark).muted, "a separator in muted");
-    assert!((table..table + 3).all(|y| fg_at(&buffer, 37, y) == P.border), "the cut in the border's style");
+    let muted = palette(ColorScheme::AshyoDark).muted;
+    let border = (table..table + 5).flat_map(|y| (5..37).map(move |x| (x, y)));
+    let border: Vec<(u16, u16)> = border.filter(|&(x, y)| "┌┬├┼└┴│─".contains(buffer[(x, y)].symbol())).collect();
+    assert!(border.len() > 5 * 2 && border.iter().all(|&(x, y)| fg_at(&buffer, x, y) == muted), "every glyph muted");
+    assert!((table..table + 5).all(|y| fg_at(&buffer, 37, y) == P.border), "the cut in the border's style");
 }
 
 #[test]
@@ -5316,7 +5323,7 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
 fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
     let (mut app, _events) = start("markdown-selection");
     let said = "**Bold** start of a line that wraps across rows at forty columns.\n\n\
-                - An item.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\nThe end.";
+                - An item.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\n---\n\nThe end.";
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);
     let at = |text: &str| row_of(&buffer, text);
@@ -5340,9 +5347,22 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
         &said[from("across")..from("- An") + 3],
         "across rows, from the first character's byte to the last's"
     );
-    assert_eq!(drag_select(&mut app, (5, at("─┼─")), (9, at("─┼─"))), "", "a table's border has no text of its own");
+    let table = at("┌───┬");
     assert_eq!(
-        drag_select(&mut app, (5, at("a │ b")), (5, at("1 │ 2"))),
+        (table..table + 6).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        ["     ┌───┬───┐", "     │ a │ b │", "     ├───┼───┤", "     │ 1 │ 2 │", "     │ 3 │ 4 │", "     └───┴───┘"],
+        "a square grid with an outer border"
+    );
+    assert_eq!(
+        drag_select(&mut app, (2, table), (39, table + 5)),
+        &said[from("| a")..from("| 3 | 4 |") + 9],
+        "the whole grid copies as its markdown"
+    );
+    for y in [table, table + 2, table + 5] {
+        assert_eq!(drag_select(&mut app, (5, y), (13, y)), "", "a table's border has no text of its own");
+    }
+    assert_eq!(
+        drag_select(&mut app, (7, at("a │ b")), (7, at("1 │ 2"))),
         &said[from("a |")..from("1 |") + 1],
         "the border keeps the selection whole"
     );
@@ -5801,23 +5821,25 @@ fn a_figure_wider_than_the_measure_is_centered_across_the_screen() {
     let buffer = draw(&mut app, 100, 40);
     let margin = |width: usize| " ".repeat(width);
     assert_eq!(row(&buffer, row_of(&buffer, "Some prose.")), format!("{}┃    Some prose.", margin(22)));
-    let table = row_of(&buffer, "a │ b");
+    let table = row_of(&buffer, "┌───┬");
     assert_eq!(
-        (table..table + 3).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        (table..table + 5).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
         [
-            format!("{}a │ b", margin(18)),
-            format!("{}──┼{}", margin(18), "─".repeat(61)),
-            format!("{}1 │ {cell}", margin(18))
+            format!("{}┌───┬{}┐", margin(16), "─".repeat(62)),
+            format!("{}│ a │ b{}│", margin(16), margin(60)),
+            format!("{}├───┼{}┤", margin(16), "─".repeat(62)),
+            format!("{}│ 1 │ {cell} │", margin(16)),
+            format!("{}└───┴{}┘", margin(16), "─".repeat(62)),
         ],
-        "one block at max(2, ⌊(W − 64) / 2⌋), its columns intact"
+        "one block at max(2, ⌊(W − 68) / 2⌋), border and columns intact"
     );
-    assert_ne!(fg_at(&buffer, 22, table + 2), P.accent, "no bar on a row whose figure covers its column");
+    assert_ne!(fg_at(&buffer, 22, table + 3), P.accent, "no bar on a row whose figure covers its column");
     let short = row(&buffer, row_of(&buffer, "short();"));
     assert_eq!((column_of(&short, "short();"), &short[..22]), (28, margin(22).as_str()), "a fitting block stays at x");
     assert_eq!(buffer[(22, row_of(&buffer, "short();"))].symbol(), "┃");
     let code = row_of(&buffer, "let wide");
     assert_eq!(cells(&buffer, code, 0, 99), format!("   {}… ", &wide[..94]), "at the gutter, cut at R");
-    assert_eq!(drag_select(&mut app, (22, table + 2), (27, table + 2)), "a cell", "a figure's rows start at its edge");
+    assert_eq!(drag_select(&mut app, (22, table + 3), (27, table + 3)), "a cell", "a figure's rows start at its edge");
     find(&mut app, "needle");
     let buffer = draw(&mut app, 100, 40);
     let y = row_of(&buffer, "1 │ a cell");

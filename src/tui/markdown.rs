@@ -1214,9 +1214,7 @@ impl Renderer<'_> {
                 spans.push(span);
             };
             for (column, &column_width) in widths.iter().enumerate() {
-                if column > 0 {
-                    drawn(Span::styled(" │ ", border), None);
-                }
+                drawn(Span::styled(if column > 0 { " │ " } else { "│ " }, border), None);
                 let cell = row.get(column).unwrap_or(&empty);
                 let room = column_width - width(cell);
                 let before = match table.alignments.get(column) {
@@ -1233,18 +1231,24 @@ impl Renderer<'_> {
                 }
                 drawn(Span::raw(" ".repeat(room - before)), None);
             }
+            drawn(Span::styled(" │", border), None);
             (spans, map)
         };
+        let rule = |[left, middle, right]: [&str; 3]| -> Spans {
+            let runs = (widths.iter()).map(|&width| "─".repeat(width + 2)).collect::<Vec<_>>().join(middle);
+            let rule = format!("{left}{runs}{right}");
+            let count = rule.chars().count();
+            (vec![Span::styled(rule, border)], nowhere(count))
+        };
+        self.line(rule(["┌", "┬", "┐"]), Vec::new(), (None, true), None);
         let head = row_line(&table.head, look::header());
         self.line(head, Vec::new(), (None, true), table.head_source.clone());
-        let rule = (widths.iter()).map(|&width| "─".repeat(width)).collect::<Vec<_>>().join("─┼─");
-        let count = rule.chars().count();
-        let rule = (vec![Span::styled(rule, border)], nowhere(count));
-        self.line(rule, Vec::new(), (None, true), None);
+        self.line(rule(["├", "┼", "┤"]), Vec::new(), (None, true), None);
         for (row, source) in table.rows.iter().zip(&table.sources) {
             let spans = row_line(row, Style::new());
             self.line(spans, Vec::new(), (None, true), source.clone());
         }
+        self.line(rule(["└", "┴", "┘"]), Vec::new(), (None, true), None);
     }
 }
 
