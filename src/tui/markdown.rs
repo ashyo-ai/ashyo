@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 use ashyo::config::{ColorScheme, Ui};
 use mdstream::adapters::pulldown::{PulldownAdapter, PulldownAdapterOptions};
 use mdstream::{BlockId, FootnotesMode, MdStream, Options, ReferenceDefinitionsMode, Update};
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options as PulldownOptions, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options as PulldownOptions, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use syntect::easy::HighlightLines;
@@ -61,6 +61,13 @@ pub struct Line {
 
 pub type At = Option<usize>;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fenced {
+    pub open: Range<usize>,
+    pub code: Range<usize>,
+    pub close: Range<usize>,
+}
+
 fn nowhere(count: usize) -> Vec<At> {
     vec![None; count]
 }
@@ -99,12 +106,14 @@ enum Body {
     Markdown(Box<Markdown>),
 }
 
+type Drawn = (Vec<Line>, Vec<Fenced>);
+
 struct Markdown {
     stream: MdStream,
     adapter: PulldownAdapter,
     normal: Normal,
-    blocks: Vec<(BlockId, Range<usize>, Vec<Line>)>,
-    pending: Vec<Line>,
+    blocks: Vec<(BlockId, Range<usize>, Drawn)>,
+    pending: Drawn,
     end: usize,
 }
 
@@ -159,6 +168,15 @@ impl Normal {
         lines
     }
 
+    fn place_fences(&self, mut fences: Vec<Fenced>, end: usize) -> Vec<Fenced> {
+        for fence in &mut fences {
+            for range in [&mut fence.open, &mut fence.code, &mut fence.close] {
+                *range = self.place(range.start, end)..self.place(range.end, end);
+            }
+        }
+        fences
+    }
+
     fn find(&self, from: usize, raw: &str) -> Range<usize> {
         let text = &self.text;
         let start = from + text[from..].find(raw).unwrap_or(0);
@@ -173,14 +191,15 @@ impl Markdown {
             reference_definitions: ReferenceDefinitionsMode::Invalidate,
             ..Options::default()
         };
-        let pulldown =
-            PulldownOptions::ENABLE_TABLES | PulldownOptions::ENABLE_STRIKETHROUGH | PulldownOptions::ENABLE_TASKLISTS;
         Markdown {
             stream: MdStream::new(options),
-            adapter: PulldownAdapter::new(PulldownAdapterOptions { pulldown, prefer_display_for_pending: true }),
+            adapter: PulldownAdapter::new(PulldownAdapterOptions {
+                pulldown: pulldown(),
+                prefer_display_for_pending: true,
+            }),
             normal: Normal::default(),
             blocks: Vec::new(),
-            pending: Vec::new(),
+            pending: Default::default(),
             end: 0,
         }
     }
@@ -193,28 +212,29 @@ impl Markdown {
         self.adapter.apply_update(update);
         let normal = &self.normal;
         let rendered = |events: &[Event<'static>], range: Range<usize>| {
-            normal.place_lines(render(events, (&normal.text, range), look), end)
+            let fences = normal.place_fences(fenced(events, (&normal.text, range.clone())), end);
+            (normal.place_lines(render(events, (&normal.text, range), look), end), fences)
         };
         for block in &update.committed {
             let events = self.adapter.committed_events(block.id).unwrap_or(&[]);
             let range = normal.find(self.end, &block.raw);
             self.end = range.end;
-            let lines = rendered(events, range.clone());
-            self.blocks.push((block.id, range, lines));
+            let drawn = rendered(events, range.clone());
+            self.blocks.push((block.id, range, drawn));
         }
         for id in &update.invalidated {
             let events = self.adapter.committed_events(*id).unwrap_or(&[]);
-            if let Some((_, range, lines)) = self.blocks.iter_mut().find(|(each, ..)| each == id) {
-                *lines = rendered(events, range.clone());
+            if let Some((_, range, drawn)) = self.blocks.iter_mut().find(|(each, ..)| each == id) {
+                *drawn = rendered(events, range.clone());
             }
         }
         self.pending = match &update.pending {
-            Some(_) if settling => Vec::new(),
+            Some(_) if settling => Default::default(),
             Some(pending) => {
                 let events = self.adapter.parse_pending(pending);
                 rendered(&events, normal.find(self.end, &pending.raw))
             }
-            None => Vec::new(),
+            None => Default::default(),
         };
     }
 }
@@ -269,8 +289,8 @@ impl Rendering {
         let blocks: Vec<&[Line]> = match &self.body {
             Body::Plain(lines) => vec![lines],
             Body::Markdown(markdown) => (markdown.blocks.iter())
-                .map(|(.., lines)| lines.as_slice())
-                .chain([markdown.pending.as_slice()])
+                .map(|(.., (lines, _))| lines.as_slice())
+                .chain([markdown.pending.0.as_slice()])
                 .collect(),
         };
         let mut lines = Vec::new();
@@ -282,6 +302,60 @@ impl Rendering {
         }
         lines
     }
+
+    pub fn fences(&self) -> Vec<Fenced> {
+        match &self.body {
+            Body::Plain(_) => Vec::new(),
+            Body::Markdown(markdown) => (markdown.blocks.iter())
+                .flat_map(|(.., (_, fences))| fences)
+                .chain(&markdown.pending.1)
+                .cloned()
+                .collect(),
+        }
+    }
+}
+
+fn pulldown() -> PulldownOptions {
+    PulldownOptions::ENABLE_TABLES | PulldownOptions::ENABLE_STRIKETHROUGH | PulldownOptions::ENABLE_TASKLISTS
+}
+
+fn fenced(events: &[Event<'static>], (text, range): (&str, Range<usize>)) -> Vec<Fenced> {
+    if !events.iter().any(|event| matches!(event, Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))))) {
+        return Vec::new();
+    }
+    let line_start = |at: usize| text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line_end = |at: usize| text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let trimmed = |range: Range<usize>| range.start..range.end - usize::from(text[range].ends_with('\n'));
+    let mut fences = Vec::new();
+    let mut block: Option<(usize, Option<Range<usize>>)> = None;
+    for (event, at) in Parser::new_ext(&text[range.clone()], pulldown()).into_offset_iter() {
+        let at = range.start + at.start..range.start + at.end;
+        match (event, &mut block) {
+            (Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))), _) => block = Some((at.start, None)),
+            (Event::Text(_), Some((_, code))) => {
+                *code = Some(code.take().map_or(at.clone(), |code| code.start..at.end));
+            }
+            (Event::End(TagEnd::CodeBlock), _) => {
+                let Some((start, Some(code))) = block.take() else {
+                    continue;
+                };
+                let code = trimmed(code);
+                let open = line_start(start)..line_end(start);
+                let closing = line_start(trimmed(at).end);
+                let close = if closing > code.end {
+                    closing..line_end(closing)
+                } else {
+                    let fence = text[start..open.end].trim_start_matches(' ');
+                    let mark = fence.chars().next().unwrap_or('`');
+                    let run = fence.len() - fence.trim_start_matches(mark).len();
+                    open.start..open.end - fence.len() + run
+                };
+                fences.push(Fenced { open, code, close });
+            }
+            _ => {}
+        }
+    }
+    fences
 }
 
 mod look {

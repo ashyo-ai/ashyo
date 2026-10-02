@@ -5364,6 +5364,50 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     assert_eq!(rows, ["   Ünï cödé one", "   two é", "   ", "   three"]);
 }
 
+fn reach(buffer: &Buffer, text: &str, last: bool) -> (u16, u16) {
+    let y = row_of(buffer, text);
+    let x = column_of(&row(buffer, y), text);
+    (if last { x + text.chars().count() as u16 - 1 } else { x }, y)
+}
+
+#[test]
+fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
+    let (mut app, _events) = start("markdown-fences");
+    let said = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
+    reply_chat(&mut app, said);
+    let buffer = draw(&mut app, 40, 30);
+    let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
+    let code = "let a = 1;\nlet b = 2;\nlet c = 3;";
+    assert_eq!(drag_select(&mut app, start("let a"), end("let c = 3;")), format!("```rust\n{code}\n```"), "whole");
+    assert_eq!(drag_select(&mut app, start("let b"), end("let b = 2;")), "let b = 2;", "one line");
+    assert_eq!(drag_select(&mut app, start("b = 2"), end("b = 2")), "b = 2", "part of a line");
+    assert_eq!(drag_select(&mut app, start("let a"), end("let b = 2;")), code[..21], "short of the whole");
+    assert_eq!(drag_select(&mut app, start("Before"), end("After the code.")), said, "through it");
+    assert_eq!(
+        drag_select(&mut app, start("Before"), end("let b = 2;")),
+        "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\n```",
+        "into it"
+    );
+    assert_eq!(
+        drag_select(&mut app, start("let b"), end("After the code.")),
+        "```rust\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.",
+        "out of it"
+    );
+    reply_chat(&mut app, "~~~python\nx = 1\ny = 2\n~~~\n\n> ```rust\n> let q = 1;\n> let r = 2;\n> ```");
+    let buffer = draw(&mut app, 40, 30);
+    let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
+    assert_eq!(drag_select(&mut app, start("x = 1"), end("y = 2")), "~~~python\nx = 1\ny = 2\n~~~");
+    let bar = (column_of(&row(&buffer, start("let q").1), "│"), start("let q").1);
+    assert_eq!(drag_select(&mut app, bar, end("let r = 2;")), "> ```rust\n> let q = 1;\n> let r = 2;\n> ```");
+    reply_chat(&mut app, "Cut off.\n\n````rust extra\nlet a = 1;\nlet b = 2;");
+    let buffer = draw(&mut app, 40, 30);
+    let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
+    assert_eq!(
+        drag_select(&mut app, start("let a"), end("let b = 2;")),
+        "````rust extra\nlet a = 1;\nlet b = 2;\n````"
+    );
+}
+
 #[derive(Clone, Copy, Default)]
 struct Figures {
     content_tokens: Option<u64>,

@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use super::app::{Action, Command, Generate, Live, Report};
 use super::editor::Editor;
 use super::format::{self, wrap_ranges};
-use super::markdown::{self, Flags, Rendering};
+use super::markdown::{self, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::matches;
 
@@ -76,6 +76,7 @@ impl Rendered {
 pub struct Rows {
     pub rows: Vec<Row>,
     pub texts: Vec<String>,
+    pub fences: Vec<Vec<Fenced>>,
     pub cursor: Option<usize>,
 }
 
@@ -97,6 +98,7 @@ impl Rows {
             });
         }
         self.texts.push(text);
+        self.fences.push(Vec::new());
     }
 
     fn lines(
@@ -1232,6 +1234,7 @@ impl Chat {
                     *wrapped = Some(rows.rows[start..].to_vec());
                 }
             }
+            rows.fences.push(rendering.fences());
         });
     }
 

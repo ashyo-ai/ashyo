@@ -14,6 +14,7 @@ use super::editor::EditKind;
 use super::field::Target;
 use super::format::char_width;
 use super::frame::box_areas;
+use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
 
 const PAIR_WINDOW: Duration = Duration::from_millis(500);
@@ -50,6 +51,29 @@ fn byte_after(text: &str, column: usize) -> usize {
         taken += char_width(c);
     }
     text.len()
+}
+
+fn fenced(text: &str, fences: &[Fenced], from: usize, to: usize) -> Option<String> {
+    let mut said = text.get(from..to)?.to_owned();
+    for fence in fences {
+        let (open, code) = (fence.open.end, &fence.code);
+        let starts = (open..=code.end).contains(&from);
+        let ends = (open + 1..=code.end).contains(&to);
+        let whole = starts && from <= code.start && to == code.end;
+        if let Some(line) = text.get(fence.open.clone())
+            && starts
+            && (whole || to > code.end)
+        {
+            said = format!("{line}\n{said}");
+        }
+        if let Some(line) = text.get(fence.close.clone())
+            && ends
+            && (whole || from < open)
+        {
+            said = format!("{said}\n{line}");
+        }
+    }
+    Some(said)
 }
 
 fn slash_segment(before: &str) -> Option<usize> {
@@ -252,7 +276,9 @@ impl App {
             }
         }
         (slices.iter())
-            .filter_map(|&(block, text, from, to)| built[block].texts[text].get(from..to))
+            .filter_map(|&(block, text, from, to)| {
+                fenced(&built[block].texts[text], &built[block].fences[text], from, to)
+            })
             .collect::<Vec<_>>()
             .join("\n\n")
     }
