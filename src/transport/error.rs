@@ -24,6 +24,8 @@ pub enum Error {
     Read(#[source] io::Error),
     #[error("Error: {0}")]
     Stream(String),
+    #[error("The request was cancelled.")]
+    Cancelled,
     #[error("Failed to decode JSON: {0}")]
     Decode(#[source] serde_json::Error),
 }

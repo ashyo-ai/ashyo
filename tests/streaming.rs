@@ -903,12 +903,13 @@ fn stopping_before_any_text_discards_the_reply() {
     let (port, _requests) = koboldcpp_holding(&[]);
     let id = koboldcpp_chat(&runtime, port);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
-    while !chat(&runtime, &id).streaming {
-        thread::sleep(Duration::from_millis(10));
+    let mut received = Vec::new();
+    while !matches!(received.last(), Some(StreamEvent::Start { .. })) {
+        received.push(events.recv_timeout(WAIT).unwrap());
     }
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
-    let events: Vec<StreamEvent> = events.try_iter().collect();
+    let events: Vec<StreamEvent> = received.into_iter().chain(events.try_iter()).collect();
     let sent = tail_turn(&runtime, &id).id;
     let reply = match &events[2] {
         StreamEvent::Start { turn, .. } => turn.id.clone(),
@@ -937,6 +938,28 @@ fn stopping_a_swipe_still_preparing_sends_nothing_and_discards_it() {
     assert_eq!(tail_turn(&runtime, &id).item_count(), 1);
     assert!(requests.try_iter().all(|(path, _)| path != "/api/extra/generate/stream"));
     assert_idle(&runtime, &id);
+}
+
+#[test]
+fn stopping_a_send_gathering_from_an_unanswering_backend_discards_it_at_once() {
+    let runtime = Arc::new(runtime("stop-gathering"));
+    stage(&runtime, json!({}));
+    let (listener, _filling) = unanswering_listener();
+    let id = koboldcpp_chat(&runtime, listener.local_addr().unwrap().port());
+    let mark = logs::mark();
+    let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
+    thread::sleep(Duration::from_millis(200));
+    let stopped = std::time::Instant::now();
+    runtime.stop_streaming(&id).unwrap();
+    worker.join().unwrap();
+    assert!(stopped.elapsed() < Duration::from_secs(1), "{:?}", stopped.elapsed());
+    let received: Vec<StreamEvent> = events.try_iter().collect();
+    assert!(
+        matches!(&received[..], [StreamEvent::Append { .. }, StreamEvent::Discarded { turn: None, .. }]),
+        "{received:?}"
+    );
+    assert_idle(&runtime, &id);
+    assert_eq!(logs::reports_since(mark, &id), Vec::<String>::new());
 }
 
 #[test]

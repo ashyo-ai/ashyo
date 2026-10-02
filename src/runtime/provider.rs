@@ -37,17 +37,21 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
     }
 }
 
-fn endpoint_down(error: &(dyn std::error::Error + 'static)) -> bool {
+fn endpoint_down_or_stopped(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |error| error.source()).any(|error| {
         matches!(
             error.downcast_ref(),
-            Some(transport::Error::EndpointRefused { .. } | transport::Error::EndpointUnavailable { .. })
+            Some(
+                transport::Error::EndpointRefused { .. }
+                    | transport::Error::EndpointUnavailable { .. }
+                    | transport::Error::Cancelled
+            )
         )
     })
 }
 
 fn degraded(error: &(dyn std::error::Error + 'static), what: &str, outcome: &str) {
-    let level = if endpoint_down(error) { Level::Debug } else { Level::Warn };
+    let level = if endpoint_down_or_stopped(error) { Level::Debug } else { Level::Warn };
     log!(level, "{what} {outcome}: {}", Chain(error));
 }
 

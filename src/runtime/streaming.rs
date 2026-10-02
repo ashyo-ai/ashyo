@@ -16,6 +16,7 @@ use crate::view::TurnView;
 
 use super::generation::GenerationState;
 use super::provider::{counted, stored_count};
+use super::transport::stop_calls_on_this_thread;
 use super::{Answer, Connection, Error, Result, Runtime, Shared, view_turn};
 
 #[derive(Debug)]
@@ -368,7 +369,10 @@ impl<'a> Connection<'a> {
     pub fn stream(&self, generation: Generation) {
         let Generation { chat_id, intent } = generation;
         info!("Generation started in chat {chat_id} through {}: {intent:?}", self.key.label());
-        if let Err(error) = self.start(&chat_id, intent) {
+        stop_calls_on_this_thread(self.runtime.lock().generation_stops.get(&chat_id).cloned());
+        let started = self.start(&chat_id, intent);
+        stop_calls_on_this_thread(None);
+        if let Err(error) = started {
             self.runtime.publish_failure(chat_id, error);
         }
     }
@@ -606,6 +610,7 @@ impl<'a> Connection<'a> {
         if let Some(model) = self.adapter().provider_model(self)? {
             message.model = Some(model);
         }
+        stop_calls_on_this_thread(None);
         {
             let mut shared = self.runtime.lock();
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt;
 use std::io::{self, BufReader};
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use log::{trace, warn};
 use serde_json::Value;
-use ureq::BodyReader;
+use ureq::{Agent, BodyReader};
 
 use crate::auth;
 use crate::transport::{
@@ -21,6 +22,14 @@ use crate::transport::{
 use crate::report::Chain;
 
 use super::{Runtime, State};
+
+thread_local! {
+    static CALL_STOP: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+pub(super) fn stop_calls_on_this_thread(stop: Option<Arc<AtomicBool>>) {
+    CALL_STOP.set(stop);
+}
 
 struct Entry {
     id: u64,
@@ -122,9 +131,9 @@ struct Worker<T> {
 }
 
 impl<T: Send + 'static> Worker<T> {
-    fn start(name: &str, request: &Request, work: impl FnOnce(Sender<T>) + Send + 'static) -> Worker<T> {
+    fn start(name: &str, cancel: &Arc<AtomicBool>, work: impl FnOnce(Sender<T>) + Send + 'static) -> Worker<T> {
         let (sender, results) = mpsc::channel();
-        let cancel = Arc::clone(&request.stop);
+        let cancel = Arc::clone(cancel);
         let thread = thread::Builder::new()
             .name(name.to_owned())
             .spawn(move || {
@@ -153,11 +162,20 @@ fn error_message(request: &Request, status: u16, body: &str) -> String {
 
 impl Runtime {
     pub fn claim_endpoint(&self, url: &str, gate: Gate) -> Result<Option<Claim>> {
+        match gate {
+            Gate::Immediate => self.claim(url, IMMEDIATE_GATE, None, true),
+            Gate::Wait(wait, cancel) => self.claim(url, wait, Some(cancel), false),
+        }
+    }
+
+    fn claim(
+        &self,
+        url: &str,
+        wait: Duration,
+        cancel: Option<&AtomicBool>,
+        hard_fail_only: bool,
+    ) -> Result<Option<Claim>> {
         let (host, port) = transport::address(url)?;
-        let (wait, cancel, hard_fail_only) = match gate {
-            Gate::Immediate => (IMMEDIATE_GATE, None, true),
-            Gate::Wait(wait, cancel) => (wait, Some(cancel), false),
-        };
         let seconds = wait.as_secs();
         let mut shared = self.lock();
         if shared.endpoints.closed {
@@ -209,9 +227,8 @@ impl Runtime {
 
     pub fn http_get(&self, url: &str, headers: &[(String, String)], error_message: &str) -> Result<String> {
         let read_timeout = self.read_timeout();
-        let claim = self.claim_immediate(url)?;
-        let reply = transport::get(&self.agent, url, headers, read_timeout);
-        self.settle(&claim, reply, |_, _| error_message.to_owned())
+        let (called, headers) = (url.to_owned(), headers.to_vec());
+        self.call(url, error_message, move |agent| transport::get(agent, &called, &headers, read_timeout))
     }
 
     pub fn http_post(
@@ -222,9 +239,33 @@ impl Runtime {
         error_message: &str,
     ) -> Result<String> {
         let read_timeout = self.read_timeout();
-        let claim = self.claim_immediate(url)?;
-        let body = (content_type, content);
-        let reply = transport::post(&self.agent, url, headers, body, read_timeout);
+        let (called, headers, content) = (url.to_owned(), headers.to_vec(), content.to_owned());
+        self.call(url, error_message, move |agent| {
+            transport::post(agent, &called, &headers, (content_type, &content), read_timeout)
+        })
+    }
+
+    fn call(
+        &self,
+        url: &str,
+        error_message: &str,
+        work: impl FnOnce(&Agent) -> Reply<String> + Send + 'static,
+    ) -> Result<String> {
+        let stop = CALL_STOP.with_borrow(Clone::clone);
+        let Some(claim) = self.claim(url, IMMEDIATE_GATE, stop.as_deref(), true)? else {
+            return Err(Error::Cancelled);
+        };
+        let reply = match stop {
+            None => work(&self.agent),
+            Some(stop) => {
+                let agent = self.agent.clone();
+                let mut worker = Worker::start("ashyo-call", &stop, move |results| {
+                    let _ = results.send(work(&agent));
+                });
+                let waited = self.wait_for_worker(&mut worker, &stop, self.read_timeout(), &claim)?;
+                waited.ok_or(Error::Cancelled)?
+            }
+        };
         self.settle(&claim, reply, |_, _| error_message.to_owned())
     }
 
@@ -238,11 +279,11 @@ impl Runtime {
         let headers = request.headers.clone();
         let prompt = request.prompt.clone();
         let read_timeout = request.read_timeout;
-        let mut worker = Worker::start("ashyo-request", request, move |results| {
+        let mut worker = Worker::start("ashyo-request", &request.stop, move |results| {
             let reply = transport::post_stream(&agent, &url, &headers, &prompt, read_timeout);
             let _ = results.send(reply);
         });
-        let Some(reply) = self.wait_for_worker(&mut worker, request, &claim)? else {
+        let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)? else {
             return Ok(None);
         };
         let body = self.settle(&claim, reply, |status, body| error_message(request, status, body))?;
@@ -257,7 +298,7 @@ impl Runtime {
             return Ok(());
         }
         let Response { body, claim } = response;
-        let mut worker = Worker::start("ashyo-request-read", request, move |events| {
+        let mut worker = Worker::start("ashyo-request-read", &request.stop, move |events| {
             let mut body = BufReader::new(body);
             loop {
                 let event = transport::read_event(&mut body);
@@ -268,7 +309,7 @@ impl Runtime {
             }
         });
         loop {
-            let event = self.wait_for_worker(&mut worker, request, &claim)?;
+            let event = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)?;
             self.with_endpoint(&claim, |endpoint| endpoint.record_activity(now_ms()));
             let event = match event {
                 None => return Ok(()),
@@ -309,16 +350,17 @@ impl Runtime {
     fn wait_for_worker<T: Send + 'static>(
         &self,
         worker: &mut Worker<T>,
-        request: &Request,
+        stop: &AtomicBool,
+        read_timeout: Duration,
         claim: &Claim,
     ) -> Result<Option<T>> {
-        let deadline = Instant::now() + request.read_timeout;
+        let deadline = Instant::now() + read_timeout;
         loop {
-            if request.stop_requested() {
+            if stop.load(Ordering::SeqCst) {
                 return Ok(None);
             }
             match worker.results.recv_timeout(WAIT_INTERVAL) {
-                Ok(_) if request.stop_requested() => return Ok(None),
+                Ok(_) if stop.load(Ordering::SeqCst) => return Ok(None),
                 Ok(result) => return Ok(Some(result)),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
@@ -329,7 +371,7 @@ impl Runtime {
                 }
             }
             if Instant::now() >= deadline {
-                let seconds = request.read_timeout.as_secs();
+                let seconds = read_timeout.as_secs();
                 warn!(
                     "{} stalled: nothing came back within {seconds} s, so the request was \
                      abandoned",
@@ -365,7 +407,7 @@ impl Runtime {
     }
 
     fn claim_immediate(&self, url: &str) -> Result<Claim> {
-        let claim = self.claim_endpoint(url, Gate::Immediate)?;
+        let claim = self.claim(url, IMMEDIATE_GATE, None, true)?;
         Ok(claim.expect("an immediate gate is never cancelled"))
     }
 
@@ -421,10 +463,10 @@ mod tests {
     fn a_failing_worker_hands_back_its_failure_and_exits() {
         let runtime = runtime("worker-fails");
         let request = request();
-        let mut worker = Worker::start("ashyo-test-worker", &request, |results| {
+        let mut worker = Worker::start("ashyo-test-worker", &request.stop, |results| {
             let _ = results.send(Err::<(), _>("worker exploded".to_owned()));
         });
-        let result = runtime.wait_for_worker(&mut worker, &request, &claim());
+        let result = runtime.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim());
         assert_eq!(result.unwrap(), Some(Err("worker exploded".to_owned())));
         let thread = worker.thread.take().unwrap();
         assert!(thread.join().is_ok());
@@ -434,10 +476,12 @@ mod tests {
     fn a_panicking_worker_resumes_its_panic_in_the_waiter() {
         let runtime = runtime("worker-panics");
         let request = request();
-        let mut worker = Worker::start("ashyo-test-worker", &request, |_: Sender<()>| {
+        let mut worker = Worker::start("ashyo-test-worker", &request.stop, |_: Sender<()>| {
             panic!("worker exploded");
         });
-        let waited = panic::catch_unwind(AssertUnwindSafe(|| runtime.wait_for_worker(&mut worker, &request, &claim())));
+        let waited = panic::catch_unwind(AssertUnwindSafe(|| {
+            runtime.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim())
+        }));
         let payload = waited.unwrap_err();
         assert_eq!(payload.downcast_ref::<&str>(), Some(&"worker exploded"));
         assert!(worker.thread.is_none());
