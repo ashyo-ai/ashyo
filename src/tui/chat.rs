@@ -296,6 +296,7 @@ pub struct Look<'a> {
 struct Shape {
     revision: u64,
     width: usize,
+    column: usize,
     open: bool,
     markdown: bool,
     dialogue: bool,
@@ -334,8 +335,8 @@ fn same(old: &TurnView, new: &TurnView) -> bool {
         && old.message == new.message
 }
 
-fn field_height(edit: &Edit, width: usize) -> usize {
-    edit.editor.layout(width.saturating_sub(edit.indent()).max(1)).len() + 1
+fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
+    edit.editor.layout(width.saturating_sub(edit.indent(column)).max(1)).len() + 1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -395,8 +396,8 @@ pub struct Edit {
 }
 
 impl Edit {
-    pub fn indent(&self) -> usize {
-        if self.reasoning { 4 } else { 2 }
+    pub fn indent(&self, column: usize) -> usize {
+        column + if self.reasoning { 2 } else { 0 }
     }
 }
 
@@ -872,6 +873,7 @@ impl Chat {
     pub fn found(&self, query: &str, look: &Look) -> Vec<(String, usize)> {
         let flags = Flags::new(look.ui);
         let last = self.last_reasoning();
+        let column = self.column(look);
         let mut found = Vec::new();
         for turn in self.turns() {
             let Some(message) = &turn.message else {
@@ -885,8 +887,8 @@ impl Chat {
             let streaming = self.live.as_ref().is_some_and(|live| live.generate == continued);
             let said =
                 Said { which: (Some(&message.id), false), text: &message.content, streaming, base: Style::new() };
-            let shape = self.card_shape(&turn.id, last == Some(turn.index), look);
-            self.body_height(said.which, shape, said.text, 2);
+            let shape = self.card_shape(&turn.id, last == Some(turn.index), look, column);
+            self.body_height(said.which, shape, said.text, column);
             self.with_body(said.which, |slot| {
                 let Some(Body { rendering, rows, .. }) = slot else {
                     return;
@@ -914,8 +916,9 @@ impl Chat {
         notes.sort_unstable();
         let mut notes = notes.into_iter().peekable();
         let mut blocks = Blocks::default();
+        let column = self.column(look);
         let mut add = |block: Block| {
-            let height = self.height(&block, look);
+            let height = self.height(&block, look, column);
             blocks.push(block, height);
         };
         let mut number = 0;
@@ -942,10 +945,27 @@ impl Chat {
         blocks
     }
 
-    fn height(&self, block: &Block, look: &Look) -> usize {
+    fn slot(&self) -> usize {
+        if self.selecting.is_some() { TICK_BLANK.len() } else { 0 }
+    }
+
+    pub fn column(&self, look: &Look) -> usize {
+        if !look.ui.show_message_indices {
+            return self.slot();
+        }
+        let highest = self.turns().iter().filter(|turn| turn.message.is_some()).count() + usize::from(self.sending());
+        self.slot() + format!("#{highest} ").len()
+    }
+
+    fn index(&self, ui: &Ui, number: usize, column: usize) -> Option<Span<'static>> {
+        let width = column.saturating_sub(self.slot() + 1);
+        ui.show_message_indices.then(|| Span::styled(format!("{:>width$} ", format!("#{number}")), fg(P.muted)))
+    }
+
+    fn height(&self, block: &Block, look: &Look, column: usize) -> usize {
         match &block.key {
             Key::Turn(id) if !self.streams(id) => {
-                (self.block_turn(block)).map_or(1, |turn| self.card_height(turn, block.last, look) + 1)
+                (self.block_turn(block)).map_or(1, |turn| self.card_height(turn, block.last, look, column) + 1)
             }
             Key::Empty => 1,
             _ => self.block_rows(block, look).rows.len(),
@@ -968,6 +988,7 @@ impl Chat {
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
         let mut rows = Rows::default();
+        let column = self.column(look);
         match &block.key {
             Key::Note(i) => {
                 if let Some(note) = self.notes.get(*i) {
@@ -978,7 +999,7 @@ impl Chat {
             Key::Empty => rows.push(Line::styled("No messages yet.", fg(P.muted))),
             Key::Live => {
                 if let Some(live) = &self.live {
-                    self.live_card(&mut rows, live, block, look);
+                    self.live_card(&mut rows, live, block, look, column);
                     if self.notes.iter().any(|note| note.after >= self.bound()) {
                         rows.push(Line::default());
                     }
@@ -990,7 +1011,8 @@ impl Chat {
                 };
                 let swiping = self.swiping(&turn.id);
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
-                self.card(&mut rows, &Card { turn: shown, number: block.number, swiping, look, last: block.last });
+                let card = Card { turn: shown, number: block.number, swiping, look, last: block.last, column };
+                self.card(&mut rows, &card);
                 if self.marked() == Some(turn.index) {
                     for row in &mut rows.rows {
                         row.marked = true;
@@ -1002,26 +1024,25 @@ impl Chat {
         rows
     }
 
-    fn live_card(&self, rows: &mut Rows, live: &Live, block: &Block, look: &Look) {
+    fn live_card(&self, rows: &mut Rows, live: &Live, block: &Block, look: &Look, column: usize) {
         if let Some(turn) = &live.turn {
-            let card = Card { turn, number: block.number, swiping: Some(live), look, last: block.last };
+            let card = Card { turn, number: block.number, swiping: Some(live), look, last: block.last, column };
             return self.card(rows, &card);
         }
         let mut header = Vec::new();
-        if look.ui.show_message_indices {
-            header.push(Span::styled(format!("#{} ", block.number), fg(P.muted)));
-        }
+        header.extend(self.index(look.ui, block.number, column));
         header.push(Span::styled(self.character.clone(), bold(P.assistant)));
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };
-        self.body(rows, said, self.shape("", false, look), Flags::new(look.ui));
+        self.body(rows, said, self.shape("", false, look, column), Flags::new(look.ui));
     }
 
-    fn shape(&self, turn: &str, open: bool, look: &Look) -> Shape {
+    fn shape(&self, turn: &str, open: bool, look: &Look, column: usize) -> Shape {
         Shape {
             revision: self.revisions.get(turn).copied().unwrap_or(0),
             width: look.width,
+            column,
             open,
             markdown: look.ui.render_markdown,
             dialogue: look.ui.highlight_dialogue,
@@ -1029,9 +1050,9 @@ impl Chat {
         }
     }
 
-    fn card_shape(&self, turn: &str, last: bool, look: &Look) -> Shape {
+    fn card_shape(&self, turn: &str, last: bool, look: &Look, column: usize) -> Shape {
         let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn && edit.reasoning);
-        self.shape(turn, self.opened(last, look.ui) || editing_reasoning, look)
+        self.shape(turn, self.opened(last, look.ui) || editing_reasoning, look, column)
     }
 
     fn opened(&self, last: bool, ui: &Ui) -> bool {
@@ -1068,7 +1089,7 @@ impl Chat {
         })
     }
 
-    fn card_height(&self, turn: &TurnView, last: bool, look: &Look) -> usize {
+    fn card_height(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> usize {
         let Some(message) = &turn.message else {
             return 1;
         };
@@ -1081,22 +1102,24 @@ impl Chat {
         }
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let shape = self.card_shape(&turn.id, last, look);
+        let shape = self.card_shape(&turn.id, last, look, column);
         let open = shape.open;
         let id = Some(message.id.as_str());
         let reasoning = model.map_or("", |model| model.reasoning.as_str());
         if !reasoning.is_empty() {
             height += 1;
             if open && editing_reasoning.is_none() {
-                height += self.body_height((id, true), shape, reasoning, 4);
+                height += self.body_height((id, true), shape, reasoning, column + 2);
             }
         }
         if let Some(edit) = editing_reasoning {
-            height += field_height(edit, width);
+            height += field_height(edit, width, column);
         }
         match edit.filter(|edit| !edit.reasoning) {
-            Some(edit) => height += field_height(edit, width),
-            None if !blank(&message.content) => height += self.body_height((id, false), shape, &message.content, 2),
+            Some(edit) => height += field_height(edit, width, column),
+            None if !blank(&message.content) => {
+                height += self.body_height((id, false), shape, &message.content, column);
+            }
             None => {}
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
@@ -1143,14 +1166,14 @@ impl Chat {
             return;
         }
         if said.which.0.is_none() && !said.streaming {
-            rows.text(said.text.to_owned(), 2, shape.width, said.base);
+            rows.text(said.text.to_owned(), shape.column, shape.width, said.base);
             return;
         }
-        self.render(rows, said, shape, 2, flags);
+        self.render(rows, said, shape, shape.column, flags);
     }
 
     fn card(&self, rows: &mut Rows, card: &Card) {
-        let Card { turn, number, swiping, look, last } = *card;
+        let Card { turn, number, swiping, look, last, column } = *card;
         let Look { width, focused, now, ui } = *look;
         let flags = Flags::new(ui);
         let Some(message) = &turn.message else {
@@ -1172,9 +1195,7 @@ impl Chat {
         }
         let lead = header.len();
         let apart = |header: &Vec<Span<'static>>| if header.len() > lead { " · " } else { "" };
-        if ui.show_message_indices {
-            header.push(Span::styled(format!("#{number} "), fg(P.muted)));
-        }
+        header.extend(self.index(ui, number, column));
         if !message.participant.is_empty() {
             header.push(Span::styled(message.participant.clone(), role_style));
         }
@@ -1236,7 +1257,7 @@ impl Chat {
                 tokens: generation_tokens(message.model.as_ref()),
             };
             for line in timing.lines() {
-                rows.push(Line::styled(format!("  {line}"), fg(P.dim)));
+                rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
         let continued = Generate::Continue(turn.id.clone());
@@ -1246,7 +1267,7 @@ impl Chat {
         };
         let id = swiping.is_none().then_some(message.id.as_str());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let shape = self.card_shape(&turn.id, last, look);
+        let shape = self.card_shape(&turn.id, last, look, column);
         let open = shape.open;
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
@@ -1261,7 +1282,8 @@ impl Chat {
                 "Thinking...".to_owned()
             };
             let toggle = if open { "▾" } else { "▸" };
-            rows.push(Line::styled(format!("  {toggle} {summary}"), fg(P.muted).add_modifier(Modifier::ITALIC)));
+            let toggle = format!("{}{toggle} {summary}", " ".repeat(column));
+            rows.push(Line::styled(toggle, fg(P.muted).add_modifier(Modifier::ITALIC)));
             if open && editing_reasoning.is_none() {
                 let said = Said {
                     which: (id, true),
@@ -1269,14 +1291,14 @@ impl Chat {
                     streaming: swiping.is_some() || streaming,
                     base: fg(P.muted),
                 };
-                self.render(rows, said, shape, 4, flags);
+                self.render(rows, said, shape, column + 2, flags);
             }
         }
         if let Some(edit) = editing_reasoning {
-            rows.field(edit, edit.indent(), width, focused);
+            rows.field(edit, edit.indent(column), width, focused);
         }
         match edit.filter(|edit| !edit.reasoning) {
-            Some(edit) => rows.field(edit, edit.indent(), width, focused),
+            Some(edit) => rows.field(edit, edit.indent(column), width, focused),
             None => {
                 let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
                 self.body(rows, said, shape, flags);
@@ -1287,7 +1309,7 @@ impl Chat {
                 Some(live) if live.turn.is_none() => (turn.message_count + 1, turn.message_count + 1),
                 _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),
             };
-            rows.push(Line::styled(format!("  ‹ {active}/{count} ›"), fg(P.muted)));
+            rows.push(Line::styled(format!("{}‹ {active}/{count} ›", " ".repeat(column)), fg(P.muted)));
         }
     }
 }
@@ -1299,6 +1321,7 @@ struct Card<'a> {
     swiping: Option<&'a Live>,
     look: &'a Look<'a>,
     last: bool,
+    column: usize,
 }
 
 fn positive(seconds: f64) -> Option<f64> {

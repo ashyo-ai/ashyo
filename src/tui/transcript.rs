@@ -473,13 +473,14 @@ impl App {
 
     pub fn edit_key(&mut self, key: &KeyEvent) -> bool {
         let width = self.text_width();
-        let Some(chat) = &mut self.chat else {
+        let column = self.chat.as_ref().map(|chat| chat.column(&self.look()));
+        let (Some(chat), Some(column)) = (&mut self.chat, column) else {
             return false;
         };
         let Some(edit) = &mut chat.edit else {
             return false;
         };
-        let indent = edit.indent();
+        let indent = edit.indent(column);
         edit.editor.set_width(width.saturating_sub(indent).max(1));
         match chat.edit_key(*key) {
             Some(command) => {

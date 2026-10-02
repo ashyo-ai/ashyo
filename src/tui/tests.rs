@@ -34,6 +34,7 @@ use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
     LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
+use super::chat::EDIT_HINT;
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
 use super::completion::Source;
@@ -944,25 +945,25 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     app.perform(Action::OpenChat(id));
     let buffer = draw(&mut app, 40, 20);
     let first = row_of(&buffer, "The quick");
-    assert_eq!(row(&buffer, first), "    The quick brown fox jumps over the");
-    assert_eq!(row(&buffer, first + 2), "    away");
-    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 8, first);
-    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 30, first + 2);
+    assert_eq!(row(&buffer, first), "     The quick brown fox jumps over");
+    assert_eq!(row(&buffer, first + 2), "     far away");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, first);
+    mouse(&mut app, MouseEventKind::Drag(MouseButton::Left), 31, first + 2);
     let buffer = draw(&mut app, 40, 20);
-    assert_eq!(buffer[(8, first)].bg, P.selection, "the band shows under the drag before the release");
-    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 30, first + 2);
+    assert_eq!(buffer[(9, first)].bg, P.selection, "the band shows under the drag before the release");
+    mouse(&mut app, MouseEventKind::Up(MouseButton::Left), 31, first + 2);
     assert!(app.selection.on);
     let copied = app.selected_text().unwrap();
     assert_eq!(copied, &said["The ".len()..], "unwrapped");
     let buffer = draw(&mut app, 40, 20);
     assert!(
-        buffer[(8, first)].bg == P.selection && buffer[(7, first)].bg != P.selection,
+        buffer[(9, first)].bg == P.selection && buffer[(8, first)].bg != P.selection,
         "the band starts at the drag"
     );
     ctrl(&mut app, 'c');
     assert_eq!(app.output, [clipboard::copy(&copied)]);
     assert!(!app.selection.on && !app.quit);
-    drag(&mut app, (8, first), (13, first));
+    drag(&mut app, (9, first), (14, first));
     assert_eq!(app.selected_text().as_deref(), Some("quick "));
     click(&mut app, 3, first);
     assert!(!app.selection.on, "a click takes it down and selects nothing");
@@ -1715,13 +1716,13 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert_eq!(app.transcript.top, found[0]);
     let buffer = draw(&mut app, 80, 24);
     let y = (found[0] - app.transcript.top) as u16;
-    assert_eq!(text_row(&buffer, y), "    message 1");
-    assert_eq!((buffer[(4, y)].bg, buffer[(4, y)].fg), (P.selected_bg, P.accent), "the match the search is on");
-    assert!(buffer[(4, y)].modifier.contains(Modifier::BOLD));
-    assert_eq!(buffer[(13, y)].bg, P.base, "only the run that matches");
+    assert_eq!(text_row(&buffer, y), "      message 1", "at the card column of #30");
+    assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.selected_bg, P.accent), "the match the search is on");
+    assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
+    assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
     if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.top < 20) {
         let y = (next - app.transcript.top) as u16;
-        assert_eq!((buffer[(4, y)].bg, buffer[(4, y)].fg), (P.selected_bg, P.text), "every other match on the band");
+        assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.selected_bg, P.text), "every other match on the band");
     }
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!((app.transcript.current, app.transcript.top), (1, found[1]));
@@ -1933,7 +1934,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
         (text_row(&buffer, 0), cells(&buffer, 1, 2, 3)),
-        ("┃   message 1".to_owned(), "╭".to_owned()),
+        ("┃     message 1".to_owned(), "╭".to_owned()),
         "on the first visible row with the header scrolled off"
     );
     let top = app.transcript.top;
@@ -2024,17 +2025,23 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     app.ui.show_message_timestamps = false;
     assert!(header(&app).ends_with(" · edited"), "timestamps hidden or not");
     act(&mut app, "Edit");
-    replace(&mut app, "gone");
-    assert_shows(&mut app, "  gone");
+    replace(&mut app, "The quick brown fox jumps over the lazy dog");
+    let buffer = draw(&mut app, 40, 24);
+    let y = row_of(&buffer, "The quick");
+    assert_eq!(
+        (y..y + 3).map(|y| text_row(&buffer, y)).collect::<Vec<_>>(),
+        ["┃    The quick brown fox jumps over", "┃    the lazy dog", "┃    editing (enter: save, esc: cancel"],
+        "the field at the card column, wrapped at the width right of it"
+    );
     press(&mut app, &[KeyCode::Esc]);
     assert!(shown_chat(&app).edit.is_none());
-    assert_hides(&mut app, "gone");
+    assert_hides(&mut app, "lazy dog");
     assert_eq!(transcript(&app)[0], "first edited\nline", "esc puts the text back");
     mark(&mut app, 1);
     act(&mut app, "Edit reasoning");
-    assert_shows(&mut app, "  ▾ Thinking...");
-    assert_shows(&mut app, "    Hmm.");
-    assert_shows(&mut app, "    editing (enter: save, esc: cancel)");
+    let rows = card_rows(&app);
+    let field = rows.iter().position(|row| row == "   ▾ Thinking...").map(|at| &rows[at + 1..at + 3]);
+    assert_eq!(field, Some(&["     Hmm. ".to_owned(), format!("     {EDIT_HINT}")][..]), "2 in from the card column");
     replace(&mut app, "Thought it through.");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None);
@@ -4912,41 +4919,41 @@ fn each_markdown_element_renders_as_recorded() {
                    A [link](https://example.com), ![alt](https://img.png), and <b>html</b>.\n\n\
                    | a | bb |\n|:--|--:|\n| 1 | 2 |\n| long cell | x |";
     reply_chat(&mut app, content);
-    let rule = format!("  {}", "─".repeat(app.text_width() - 2));
-    let fence = format!("   plain  code{}", " ".repeat(app.text_width() - 14));
+    let rule = format!("   {}", "─".repeat(app.text_width() - 3));
+    let fence = format!("    plain  code{}", " ".repeat(app.text_width() - 15));
     assert_eq!(
         rendered(&app),
         [
-            "  # Title",
-            "  ",
-            "  ## Sub",
-            "  ",
-            "  Some em, strong, gone, and code.",
-            "  Next line.",
-            "  ",
+            "   # Title",
+            "   ",
+            "   ## Sub",
+            "   ",
+            "   Some em, strong, gone, and code.",
+            "   Next line.",
+            "   ",
             &fence,
-            "  ",
-            "  │ quoted",
-            "  │ more",
-            "  ",
-            "  • one",
-            "  • two",
-            "    ◦ nested",
-            "  ",
-            "  1. first",
-            "  2. second",
-            "  ",
-            "  [ ] todo",
-            "  [✓] done",
-            "  ",
+            "   ",
+            "   │ quoted",
+            "   │ more",
+            "   ",
+            "   • one",
+            "   • two",
+            "     ◦ nested",
+            "   ",
+            "   1. first",
+            "   2. second",
+            "   ",
+            "   [ ] todo",
+            "   [✓] done",
+            "   ",
             &rule,
-            "  ",
-            "  A link (https://example.com), alt (https://img.png), and <b>html</b>.",
-            "  ",
-            "  a         │ bb",
-            "  ──────────┼───",
-            "  1         │  2",
-            "  long cell │  x",
+            "   ",
+            "   A link (https://example.com), alt (https://img.png), and <b>html</b>.",
+            "   ",
+            "   a         │ bb",
+            "   ──────────┼───",
+            "   1         │  2",
+            "   long cell │  x",
         ]
     );
     let muted = Style::new().fg(P.muted);
@@ -4967,7 +4974,7 @@ fn each_markdown_element_renders_as_recorded() {
         ("1. ", muted, "a number"),
         ("[ ] ", muted, "a box"),
         ("✓", Style::new().fg(P.accent), "a tick"),
-        (&rule[2..], Style::new().fg(P.border), "a rule"),
+        (&rule[3..], Style::new().fg(P.border), "a rule"),
         ("link", link, "a link"),
         (" (https://example.com)", muted, "its target"),
         ("alt", link, "an image is its link"),
@@ -4996,7 +5003,7 @@ fn a_fence_is_highlighted_on_its_theme_or_drawn_plain() {
         spans_of(&app, "\"hi\"").iter().all(|(_, style)| style.fg != Some(P.accent)),
         "dialogue is left alone in code"
     );
-    assert_eq!(rendered(&app)[1], "       \"hi\";".to_owned() + &" ".repeat(app.text_width() - 12));
+    assert_eq!(rendered(&app)[1], "        \"hi\";".to_owned() + &" ".repeat(app.text_width() - 13));
     app.ui.highlight_code_syntax = false;
     let plain = Style::new().bg(P.selected_bg);
     assert_eq!(spans_of(&app, "fn main")[1], ("fn main() {".to_owned(), plain));
@@ -5036,7 +5043,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
         "the heading, the paragraph, and the pending fence"
     );
     let before = streamed(&app);
-    assert_eq!(&before[..4], ["  # Head", "  ", "  First paragraph.", "  "]);
+    assert_eq!(&before[..4], ["   # Head", "   ", "   First paragraph.", "   "]);
     assert_eq!(spans_of(&app, "fn main")[1].0, "fn", "the open fence is terminated and highlighted");
     assert_eq!(
         blocks_rendered(|| {
@@ -5065,7 +5072,7 @@ fn with_markdown_off_paragraphs_split_on_blank_lines() {
     app.ui.render_markdown = false;
     app.ui.highlight_dialogue = false;
     reply_chat(&mut app, "# Not *a* heading\nsecond line\n\n\n\n[x](y)\r\n\r\n  indented");
-    assert_eq!(rendered(&app), ["  # Not *a* heading", "  second line", "  ", "  [x](y)", "  ", "    indented"]);
+    assert_eq!(rendered(&app), ["   # Not *a* heading", "   second line", "   ", "   [x](y)", "   ", "     indented"]);
 }
 
 #[test]
@@ -5222,8 +5229,8 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);
     let at = |text: &str| row_of(&buffer, text);
-    assert_eq!(row(&buffer, at("Bold")), "    Bold start of a line that wraps");
-    assert_eq!(row(&buffer, at("An item")), "    • An item.");
+    assert_eq!(row(&buffer, at("Bold")), "     Bold start of a line that wraps");
+    assert_eq!(row(&buffer, at("An item")), "     • An item.");
     let from = |text: &str| said.find(text).unwrap();
     assert_eq!(
         drag_select(&mut app, (2, at("Bold")), (39, at("The end"))),
@@ -5231,20 +5238,20 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
         "from before the first row's text to past the last's, marks, bullet, table, and rule and all"
     );
     assert_eq!(
-        drag_select(&mut app, (5, at("Bold")), (9, at("Bold"))),
+        drag_select(&mut app, (6, at("Bold")), (10, at("Bold"))),
         "old** s",
         "a drag inside a line copies the markdown between the two characters"
     );
-    assert_eq!(drag_select(&mut app, (4, at("Bold")), (7, at("Bold"))), "Bold");
+    assert_eq!(drag_select(&mut app, (5, at("Bold")), (8, at("Bold"))), "Bold");
     let across = row(&buffer, at("across")).find("across").unwrap() as u16;
     assert_eq!(
-        drag_select(&mut app, (across, at("across")), (6, at("An item"))),
+        drag_select(&mut app, (across, at("across")), (7, at("An item"))),
         &said[from("across")..from("- An") + 3],
         "across rows, from the first character's byte to the last's"
     );
-    assert_eq!(drag_select(&mut app, (4, at("─┼─")), (8, at("─┼─"))), "", "a table's border has no text of its own");
+    assert_eq!(drag_select(&mut app, (5, at("─┼─")), (9, at("─┼─"))), "", "a table's border has no text of its own");
     assert_eq!(
-        drag_select(&mut app, (4, at("a │ b")), (4, at("1 │ 2"))),
+        drag_select(&mut app, (5, at("a │ b")), (5, at("1 │ 2"))),
         &said[from("a |")..from("1 |") + 1],
         "the border keeps the selection whole"
     );
@@ -5260,25 +5267,36 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     let said =
         "# Café ☕\r\n\r\nNaïve **bôld** téxt\r\nsécond line\r\n\r\n- ítem\r\n\r\n```\r\ncödé\r\n```\r\n\r\nÉnd.";
     reply_chat(&mut app, said);
-    let fence = format!("   cödé{}", " ".repeat(app.text_width() - 7));
+    let fence = format!("    cödé{}", " ".repeat(app.text_width() - 8));
     assert_eq!(
         rendered(&app),
-        ["  # Café ☕", "  ", "  Naïve bôld téxt", "  sécond line", "  ", "  • ítem", "  ", &fence, "  ", "  Énd."]
+        [
+            "   # Café ☕",
+            "   ",
+            "   Naïve bôld téxt",
+            "   sécond line",
+            "   ",
+            "   • ítem",
+            "   ",
+            &fence,
+            "   ",
+            "   Énd."
+        ]
     );
     let buffer = draw(&mut app, 40, 30);
     let at = |text: &str| row_of(&buffer, text);
     let from = |text: &str| said.find(text).unwrap();
     assert_eq!(drag_select(&mut app, (2, at("Café")), (39, at("Énd"))), said);
     assert_eq!(
-        drag_select(&mut app, (6, at("Naïve")), (11, at("Naïve"))),
+        drag_select(&mut app, (7, at("Naïve")), (12, at("Naïve"))),
         &said[from("ïve")..from("bôld") + "bô".len()]
     );
     assert_eq!(
-        drag_select(&mut app, (8, at("Naïve")), (6, at("sécond"))),
+        drag_select(&mut app, (9, at("Naïve")), (7, at("sécond"))),
         &said[from("e **")..from("sécond") + "séc".len()],
         "across a line ending said as \\r\\n"
     );
-    assert_eq!(drag_select(&mut app, (6, at("cödé")), (7, at("cödé"))), "öd");
+    assert_eq!(drag_select(&mut app, (7, at("cödé")), (8, at("cödé"))), "öd");
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     for text in ["Ünï **cödé** one\r", "\ntwo é\r", "\r", "\nthree"] {
@@ -5288,7 +5306,7 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     }
     let rows: Vec<String> =
         (all_rows(&app).iter().skip(1)).map(|row| super::format::spans_text(&row.line.spans)).collect();
-    assert_eq!(rows, ["  Ünï cödé one", "  two é", "  ", "  three"]);
+    assert_eq!(rows, ["   Ünï cödé one", "   two é", "   ", "   three"]);
 }
 
 #[derive(Clone, Copy, Default)]
@@ -5439,20 +5457,20 @@ fn the_timing_lines_are_drawn_under_the_header() {
     };
     let id = figured_chat(&mut app, figures);
     let queued_at = timing_stamp(queued());
-    assert_eq!(card_rows(&app)[1], "  Answer.", "hidden by default");
+    assert_eq!(card_rows(&app)[1], "   Answer.", "hidden by default");
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     let received = shown_chat(&app).view.turns[0].message.as_ref().unwrap().model.as_ref().unwrap().reply_received_time;
     let received_at = timing_stamp(received.unwrap());
     assert_eq!(
         card_rows(&app)[1..8],
         [
-            format!("  Generation queued: {queued_at}"),
-            format!("  Reply received: {received_at}"),
-            "  Time to first token: 0.75s".to_owned(),
-            "  Generation time: 1.50s".to_owned(),
-            "  Thinking time: 0.25s".to_owned(),
-            "  Token rate: 13.1 t/s".to_owned(),
-            "  Answer.".to_owned(),
+            format!("   Generation queued: {queued_at}"),
+            format!("   Reply received: {received_at}"),
+            "   Time to first token: 0.75s".to_owned(),
+            "   Generation time: 1.50s".to_owned(),
+            "   Thinking time: 0.25s".to_owned(),
+            "   Token rate: 13.1 t/s".to_owned(),
+            "   Answer.".to_owned(),
         ],
         "the rate the completion and reasoning tokens over the summed seconds"
     );
@@ -5461,18 +5479,18 @@ fn the_timing_lines_are_drawn_under_the_header() {
     assert_eq!(
         card_rows(&app)[1..7],
         [
-            format!("  Generation queued: {queued_at}"),
-            "  Reply received: unknown".to_owned(),
-            "  Time to first token: 0s".to_owned(),
-            "  Generation time: 0.13s".to_owned(),
-            "  Thinking time: 0s".to_owned(),
-            "  Answer.".to_owned(),
+            format!("   Generation queued: {queued_at}"),
+            "   Reply received: unknown".to_owned(),
+            "   Time to first token: 0s".to_owned(),
+            "   Generation time: 0.13s".to_owned(),
+            "   Thinking time: 0s".to_owned(),
+            "   Answer.".to_owned(),
         ]
     );
     figured_chat(&mut app, Figures { received: Some(-2.0), ..sparse });
-    assert_eq!(card_rows(&app)[3], "  Time to first token: 0s", "a reply before its queueing");
+    assert_eq!(card_rows(&app)[3], "   Time to first token: 0s", "a reply before its queueing");
     figured_chat(&mut app, Figures::default());
-    assert_eq!(card_rows(&app)[1], "  Answer.", "no duration, no timing lines");
+    assert_eq!(card_rows(&app)[1], "   Answer.", "no duration, no timing lines");
     app.perform(Action::OpenChat(id.clone()));
     let turn = shown_chat(&app).view.turns[0].id.clone();
     set_live(&mut app, Generate::Continue(turn.clone()));
@@ -5487,8 +5505,84 @@ fn the_timing_lines_are_drawn_under_the_header() {
         reply_received_time: Some(later),
     });
     let rows = card_rows(&app);
-    assert_eq!(rows[2], format!("  Reply received: {}", timing_stamp(later)));
-    assert_eq!(rows[3..5], ["  Time to first token: 4.00s", "  Generation time: 2.00s"]);
+    assert_eq!(rows[2], format!("   Reply received: {}", timing_stamp(later)));
+    assert_eq!(rows[3..5], ["   Time to first token: 4.00s", "   Generation time: 2.00s"]);
+}
+
+#[test]
+fn a_cards_text_starts_at_its_roles_column() {
+    let (mut app, events) = start("card-column");
+    app.ui.show_message_timestamps = false;
+    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::AlwaysExpanded;
+    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    let id = app.runtime.create_chat(None);
+    for n in 1..=8 {
+        add_user_turn(&app, &id, &format!("message {n}"));
+    }
+    add_user_turn(&app, &id, "Tell me a story.");
+    app.perform(Action::OpenChat(id.clone()));
+    to_transcript(&mut app);
+    let card = |app: &mut App, said: &str| {
+        let buffer = draw(app, 80, 40);
+        let y = row_of(&buffer, said);
+        (text_row(&buffer, y - 1), text_row(&buffer, y))
+    };
+    assert_eq!(
+        card(&mut app, "Tell me"),
+        ("┃ #9 User".to_owned(), "┃    Tell me a story.".to_owned()),
+        "#9 the highest"
+    );
+    let reply = add_turn(&app, &id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = "Here's a story.".to_owned();
+        message.reasoning = "Hmm.".to_owned();
+        message.content_duration = 1.5;
+        Message::Model(message)
+    });
+    events.send(turn_event!(Append, &id, reply)).unwrap();
+    app.drain_events();
+    mark(&mut app, 8);
+    assert_eq!(
+        card(&mut app, "Tell me"),
+        ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()),
+        "#10 the highest"
+    );
+    let buffer = draw(&mut app, 80, 40);
+    let header = row_of(&buffer, "#10 Assistant");
+    assert!(text_row(&buffer, header).starts_with("  #10 Assistant"), "{}", text_row(&buffer, header));
+    let lines: Vec<(usize, String)> = (header + 1..)
+        .map(|y| text_row(&buffer, y))
+        .take_while(|line| !line.is_empty())
+        .map(|line| {
+            let text = line.trim_start();
+            (line.len() - text.len(), text.split(' ').next().unwrap().to_owned())
+        })
+        .collect();
+    let at = |column: usize, word: &str| (column, word.to_owned());
+    assert_eq!(
+        lines,
+        [
+            at(6, "Generation"),
+            at(6, "Reply"),
+            at(6, "Time"),
+            at(6, "Generation"),
+            at(6, "Thinking"),
+            at(6, "▾"),
+            at(8, "Hmm."),
+            at(6, "Here's"),
+            at(6, "‹")
+        ],
+        "the timing lines, the reasoning toggle, its text 2 further in, the body, and the swipe counter"
+    );
+    command(&mut app, "/delete");
+    press(&mut app, &[KeyCode::Char(' ')]);
+    let selecting = ("┃ ✔  #9 User".to_owned(), "┃       Tell me a story.".to_owned());
+    assert_eq!(card(&mut app, "Tell me"), selecting, "the tick slot moves header and body by 2");
+    assert_eq!(card(&mut app, "Here's").1, "        Here's a story.");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(card(&mut app, "Tell me"), ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()), "and back");
+    app.ui.show_message_indices = false;
+    assert_eq!(card(&mut app, "Tell me"), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()), "indices hidden");
 }
 
 #[test]
@@ -5502,7 +5596,7 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
     app.perform(Action::OpenChat(id));
     let open = |app: &App| -> Vec<usize> {
         let rows = card_rows(app);
-        (1..=3).filter(|n| rows.contains(&format!("    Thought {n}."))).collect()
+        (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
     };
     assert_eq!(open(&app), [0usize; 0], "always collapsed by default");
     assert_shows(&mut app, "  ▸ Thinking...");
@@ -6190,11 +6284,13 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     assert!(moved < passed && row(&buffer, moved - 2).contains("#198 ") && row(&buffer, passed - 2).contains("#199 "));
     assert!(buffer[(0, moved)].symbol() == "┃" && buffer[(0, passed)].symbol() != "┃", "the mark goes with it");
     command(&mut app, "/delete");
+    assert_eq!(costs(&mut app, 80, 24), (0, 3), "selecting moves the card column, rewrapping without reparsing");
     press(&mut app, &[KeyCode::Char(' ')]);
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "a tick");
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, row_of(&buffer, "Turn 199 opens") - 2).contains("✔ #198 "));
     press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(costs(&mut app, 80, 24), (0, 3), "and leaving moves it back");
     let added = add_model_turn(&app, &id, "Turn 200 opens.\n\nIt goes on.\n\nIt closes.", "");
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
@@ -6389,7 +6485,7 @@ fn the_current_match_stays_on_its_row_as_heights_change() {
     let current = |app: &mut App| {
         let buffer = draw(app, 80, 24);
         let y = row_of(&buffer, "Turn 150 opens");
-        (buffer[(4, y)].fg, buffer[(4, y)].modifier.contains(Modifier::BOLD))
+        (buffer[(7, y)].fg, buffer[(7, y)].modifier.contains(Modifier::BOLD))
     };
     assert_eq!(current(&mut app), (P.accent, true));
     let first = shown_chat(&app).turns()[1].message.clone().unwrap();
@@ -6405,12 +6501,12 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
     fenced_chat(&mut app, 100);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Turn 99 opens");
-    assert_eq!(drag_select(&mut app, (4, y), (16, y)), "Turn 99 opens");
+    assert_eq!(drag_select(&mut app, (7, y), (19, y)), "Turn 99 opens");
     for _ in 0..3 {
         press(&mut app, &[KeyCode::Up]);
         let buffer = draw(&mut app, 80, 24);
         let y = row_of(&buffer, "Turn 99 opens");
-        assert!(buffer[(4, y)].bg == P.selection && buffer[(17, y)].bg != P.selection, "the band on its text");
+        assert!(buffer[(7, y)].bg == P.selection && buffer[(20, y)].bg != P.selection, "the band on its text");
         assert_eq!(app.selected_text().as_deref(), Some("Turn 99 opens"));
     }
     app.perform(Action::DeleteTurn(turn_id(&app, "Turn 99 ")));
@@ -6591,7 +6687,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     app.perform(Action::EditMessage(message.id.clone(), "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(app.transcript.matches, [(message.id, 0)], "the edit's match is found");
-    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "    A needle.", "and stepped to");
+    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
 }
 
 #[test]
