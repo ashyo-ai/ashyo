@@ -1122,7 +1122,7 @@ fn the_key_help_lists_every_binding_and_every_command() {
     assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
     assert_eq!(
         row("tab (transcript focused)"),
-        "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe, previous or next swipe, and continue"
+        "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe and continue"
     );
     assert_eq!(row("up / down (menu open)"), "move the highlight between the menu's items");
     assert_eq!(
@@ -1767,16 +1767,13 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
         (menu.title.as_deref(), menu.detail.as_deref(), highlighted(&app).as_deref()),
         (None, None, Some("Disable"))
     );
-    assert_eq!(
-        offered(&mut app),
-        ["Disable", "Delete", "Move up", "Edit", "Edit reasoning", "Itemization", "Previous swipe", "Next swipe"]
-    );
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Edit", "Edit reasoning", "Itemization"]);
     press(&mut app, &[KeyCode::Tab]);
     for (keys, label, why) in [
         (&[KeyCode::Tab][..], "Delete", "tab moves the highlight"),
         (&[KeyCode::Down], "Move up", "down moves it too"),
         (&[KeyCode::Up, KeyCode::Up], "Disable", "and up"),
-        (&[KeyCode::Up], "Next swipe", "wrapping"),
+        (&[KeyCode::Up], "Itemization", "wrapping"),
         (&[KeyCode::Tab], "Disable", "both ways"),
         (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Disable", "every other key does nothing"),
     ] {
@@ -1859,16 +1856,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 
     let (mut app, _events) = start("actions-swipes");
     chat_with_greetings(&mut app);
-    assert_eq!(
-        offered(&mut app),
-        ["Disable", "Delete", "Edit", "Itemization", "Delete swipe", "Previous swipe", "Next swipe"]
-    );
-    act(&mut app, "Next swipe");
-    assert_eq!(transcript(&app), ["Hello."]);
-    assert_shows(&mut app, "‹ 2/2 ›");
-    act(&mut app, "Next swipe");
-    assert_refused(&mut app, "past the last it generates, which the runtime refuses without a provider");
-    act(&mut app, "Previous swipe");
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Edit", "Itemization", "Delete swipe"]);
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
     asks_delete(&mut app, "Delete?", None);
@@ -2152,7 +2140,10 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
                 }
                 press(app, &[KeyCode::Enter]);
             }
-            "swipe" => act(app, "Next swipe"),
+            "swipe" => {
+                app.focus = Focus::Transcript;
+                press(app, &[KeyCode::Right]);
+            }
             _ => act(app, "Continue"),
         };
         open(&mut app);

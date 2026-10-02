@@ -438,8 +438,6 @@ pub enum MessageAction {
     EditReasoning,
     Itemization,
     DeleteSwipe,
-    PreviousSwipe,
-    NextSwipe,
     Continue,
 }
 
@@ -455,8 +453,6 @@ impl MessageAction {
             MessageAction::EditReasoning => "Edit reasoning",
             MessageAction::Itemization => "Itemization",
             MessageAction::DeleteSwipe => "Delete swipe",
-            MessageAction::PreviousSwipe => "Previous swipe",
-            MessageAction::NextSwipe => "Next swipe",
             MessageAction::Continue => "Continue",
         }
     }
@@ -760,7 +756,6 @@ impl Chat {
             if turn.message_count > 1 {
                 actions.push(MessageAction::DeleteSwipe);
             }
-            actions.extend([MessageAction::PreviousSwipe, MessageAction::NextSwipe]);
             if self.continuable(turn) {
                 actions.push(MessageAction::Continue);
             }
@@ -790,8 +785,6 @@ impl Chat {
                 Some(message) => Command::Do(Action::Itemization(message)),
                 None => Command::None,
             },
-            MessageAction::PreviousSwipe => self.swipe(Direction::Left),
-            MessageAction::NextSwipe => self.swipe(Direction::Right),
             MessageAction::Continue => self.generate(Generate::Continue(id)),
             MessageAction::Delete | MessageAction::DeleteSwipe => Command::None,
         }
