@@ -22,7 +22,7 @@ use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
-use http::{Answer, closed_port, events, serve, serve_whole};
+use http::{Answer, closed_port, events, serve, serve_whole, unanswering_listener};
 use json::map;
 use scratch::runtime;
 use staging::{
@@ -991,6 +991,33 @@ fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
         [StreamEvent::Stopped { .. } | StreamEvent::Discarded { turn: None, .. }] => {}
         events => panic!("{events:?}"),
     }
+}
+
+#[test]
+fn shutting_down_ends_a_stream_or_a_gathering_send_quietly() {
+    let (streaming, requests) = koboldcpp_holding(&["Partial."]);
+    let (listener, _filling) = unanswering_listener();
+    let gathering = listener.local_addr().unwrap().port();
+    for (name, port) in [("streaming-shutdown", streaming), ("gathering-shutdown", gathering)] {
+        let runtime = Arc::new(runtime(name));
+        stage(&runtime, json!({}));
+        let id = koboldcpp_chat(&runtime, port);
+        let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
+        if port == streaming {
+            until_delta(&events);
+        }
+        let mark = logs::mark();
+        runtime.cancel_streaming(&id).unwrap();
+        runtime.stop();
+        worker.join().unwrap();
+        let received: Vec<StreamEvent> = events.try_iter().collect();
+        let ended = outcome(&received);
+        assert!(matches!(ended, StreamEvent::Stopped { .. } | StreamEvent::Discarded { turn: None, .. }), "{ended:?}");
+        let label = format!("127.0.0.1:{port}");
+        let reports: Vec<String> = [logs::reports_since(mark, &id), logs::reports_since(mark, &label)].concat();
+        assert_eq!(reports, Vec::<String>::new(), "{name}");
+    }
+    assert!(!paths(&requests).iter().any(|path| path == "/api/extra/abort"));
 }
 
 #[test]

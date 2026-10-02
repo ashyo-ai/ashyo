@@ -15,7 +15,7 @@ use crate::http;
 use crate::logs;
 use crate::scratch;
 
-use http::{closed_port, read_request};
+use http::{closed_port, fill_accept_queue, read_request, unanswering_listener};
 
 fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
     match read_timeout {
@@ -496,22 +496,6 @@ fn a_cancelled_stream_releases_its_connection_at_once() {
 #[test]
 fn a_cancelled_send_releases_its_connection_at_once() {
     assert_cancel_releases_connection("cancel-releases-send", "");
-}
-
-fn unanswering_listener() -> (TcpListener, Vec<TcpStream>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let filling = fill_accept_queue(&listener);
-    (listener, filling)
-}
-
-fn fill_accept_queue(listener: &TcpListener) -> Vec<TcpStream> {
-    let address = listener.local_addr().unwrap();
-    let mut filling = Vec::new();
-    while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
-        filling.push(stream);
-        assert!(filling.len() < 10_000, "the accept queue never filled");
-    }
-    filling
 }
 
 #[test]

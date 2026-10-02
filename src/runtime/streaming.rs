@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
-use log::{Level, error, info, log, trace, warn};
+use log::{Level, debug, error, info, log, trace, warn};
 use serde_json::json;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
@@ -15,7 +15,7 @@ use crate::transport::{self, Request};
 use crate::view::TurnView;
 
 use super::generation::GenerationState;
-use super::provider::stored_count;
+use super::provider::{counted, stored_count};
 use super::{Answer, Connection, Error, Result, Runtime, Shared, view_turn};
 
 #[derive(Debug)]
@@ -255,26 +255,34 @@ impl Runtime {
     }
 
     fn publish_failure(&self, chat_id: String, error: Error) {
-        log_failure(&chat_id, &error);
         let mut shared = self.lock();
+        let stopped = (shared.generation_stops.get(&chat_id)).is_some_and(|stop| stop.load(Ordering::SeqCst));
+        let event = if stopped {
+            info!("Generation in chat {chat_id} discarded: stopped before it streamed; {}", Chain(&error));
+            StreamEvent::Discarded { chat_id: chat_id.clone(), turn: None }
+        } else {
+            log_failure(&chat_id, &error);
+            StreamEvent::Failed { chat_id: chat_id.clone(), error }
+        };
         Runtime::end_generation(&mut shared, &chat_id);
-        shared.publish(StreamEvent::Failed { chat_id, error });
+        shared.publish(event);
+    }
+
+    pub fn cancel_streaming(&self, chat_id: &str) -> Result<bool> {
+        let mut shared = self.lock();
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        if !chat.streaming {
+            return Err(Error::NotStreaming);
+        }
+        let requested = chat.active_request.is_some();
+        if let Some(stop) = shared.generation_stops.get(chat_id) {
+            stop.store(true, Ordering::SeqCst);
+        }
+        Ok(requested)
     }
 
     pub fn stop_streaming(&self, chat_id: &str) -> Result<()> {
-        let requested = {
-            let mut shared = self.lock();
-            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-            if !chat.streaming {
-                return Err(Error::NotStreaming);
-            }
-            let requested = chat.active_request.is_some();
-            if let Some(stop) = shared.generation_stops.get(chat_id) {
-                stop.store(true, Ordering::SeqCst);
-            }
-            requested
-        };
-        if requested {
+        if self.cancel_streaming(chat_id)? {
             self.start_abort(&self.connection(chat_id)?);
         }
         Ok(())
@@ -536,6 +544,13 @@ impl<'a> Connection<'a> {
             message.content_duration,
             message.reasoning_duration,
         );
+        let generated = generated.or_else(|error| {
+            if !request.stop_requested() {
+                return Err(error);
+            }
+            debug!("Generation in chat {chat_id} was stopped before its call answered: {}", Chain(&error));
+            Ok(())
+        });
         let runtime = self.runtime;
         let total = generated.is_ok().then(|| runtime.prompt_total(&snapshot));
         let mut shared = runtime.lock();
@@ -601,7 +616,8 @@ impl<'a> Connection<'a> {
         let mut streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
         while let Err(error) = streamed {
             if request.stop_requested() {
-                return Err(error.into());
+                debug!("The stopped stream of chat {chat_id} ended in an error: {}", Chain(&error));
+                break;
             }
             let connection = self.refreshed(chat_id)?;
             let Some((retry, retry_snapshot)) = connection.recover(&error, snapshot, source_turn)? else {
@@ -632,7 +648,12 @@ impl<'a> Connection<'a> {
             streamed = self.stream_phase(chat_id, target, request, snapshot, state, message);
         }
         state.finish(message);
-        (self.adapter()).finalize(self, message, state.reasoning_tokens_base, snapshot)?;
+        let finalized = (self.adapter()).finalize(self, message, state.reasoning_tokens_base, snapshot);
+        if request.stop_requested() {
+            counted(finalized, "Counting the stopped reply");
+        } else {
+            finalized?;
+        }
         let template = self.chat.context_template(&self.config)?;
         message.content = apply_context_formatting(template, &message.content, true);
         message.content_tokens = (self.adapter()).count_content_tokens(self, &message.content).map(stored_count);

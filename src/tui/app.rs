@@ -1322,7 +1322,7 @@ impl App {
             (self.chat.take().into_iter()).chain(self.parked.drain(..).map(|(chat, _)| chat)).collect();
         for chat in &chats {
             if chat.live.is_some() {
-                let _ = self.runtime.stop_streaming(&chat.id);
+                let _ = self.runtime.cancel_streaming(&chat.id);
             }
         }
         self.runtime.stop();

@@ -8,6 +8,22 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
+pub fn unanswering_listener() -> (TcpListener, Vec<TcpStream>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let filling = fill_accept_queue(&listener);
+    (listener, filling)
+}
+
+pub fn fill_accept_queue(listener: &TcpListener) -> Vec<TcpStream> {
+    let address = listener.local_addr().unwrap();
+    let mut filling = Vec::new();
+    while let Ok(stream) = TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
+        filling.push(stream);
+        assert!(filling.len() < 10_000, "the accept queue never filled");
+    }
+    filling
+}
+
 pub fn closed_port() -> u16 {
     let mut address = libc::sockaddr_in {
         sin_family: libc::AF_INET as libc::sa_family_t,
