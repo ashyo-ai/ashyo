@@ -3,12 +3,10 @@ use std::ops::Range;
 
 use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use ratatui::text::Line;
 
 use super::app::{App, Docked, Focus, Selection};
 use super::chat::{Blocks, Chat, Key, Look, MessageAction, Row, Rows};
 use super::editor::Editor;
-use super::format::spans_text;
 use super::scroll::follow_row;
 
 pub const DELETE_QUESTION: &str = "Delete? [y/N]";
@@ -44,10 +42,6 @@ pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
     found
 }
 
-pub fn line_text(line: &Line) -> String {
-    spans_text(&line.spans)
-}
-
 fn plain(key: &KeyEvent) -> bool {
     !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
@@ -70,12 +64,6 @@ fn anchored(old: &Blocks, new: &Blocks, anchor: Option<&(Key, usize)>) -> (usize
 }
 
 pub type Spot = (usize, usize);
-
-fn matching<'a>(rows: &'a Rows, query: &'a str) -> impl Iterator<Item = usize> + 'a {
-    (rows.rows.iter().enumerate())
-        .filter(move |(_, row)| !matches(&line_text(&row.line), query).is_empty())
-        .map(|(at, _)| at)
-}
 
 pub type Point = (usize, usize, usize);
 
@@ -192,32 +180,31 @@ impl App {
         shown.into()
     }
 
-    fn find(&mut self, query: &str) -> Vec<(Key, usize)> {
+    fn find(&mut self, query: &str) -> Vec<(String, usize)> {
         self.lay_out_transcript();
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let mut found = Vec::new();
-        if let Some(chat) = &self.chat {
-            let look = self.look();
-            for at in 0..blocks.len() {
-                let count = matching(&built(chat, &mut blocks, at, &look), query).count();
-                found.extend((0..count).map(|nth| (blocks.list()[at].key.clone(), nth)));
-            }
-        }
-        blocks.settle();
-        self.transcript.blocks = blocks;
-        found
+        (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.look()))
+    }
+
+    fn match_block(&self, message: &str) -> Option<usize> {
+        let turns = self.chat.as_ref()?.turns();
+        let turn = turns.iter().find(|turn| turn.message.as_ref().is_some_and(|said| said.id == message))?;
+        self.transcript.blocks.position(&Key::Turn(turn.id.clone()))
     }
 
     fn place_match(&mut self) {
+        let Some((message, line)) = self.transcript.matches.get(self.transcript.current).cloned() else {
+            return;
+        };
+        let Some(at) = self.match_block(&message) else {
+            return;
+        };
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let found = self.transcript.matches.get(self.transcript.current);
         let mut row = None;
-        if let (Some(chat), Some((key, nth))) = (&self.chat, found)
-            && let Some(at) = blocks.position(key)
-        {
+        if let Some(chat) = &self.chat {
             let rows = built(chat, &mut blocks, at, &self.look());
             blocks.settle();
-            row = matching(&rows, &self.transcript.query).nth(*nth).map(|row| blocks.start(at) + row);
+            let first = rows.rows.iter().position(|row| row.content.as_ref().is_some_and(|said| said.line == line));
+            row = first.map(|row| blocks.start(at) + row);
         }
         self.transcript.blocks = blocks;
         if let Some(row) = row {
@@ -225,12 +212,9 @@ impl App {
         }
     }
 
-    pub fn current_match(&self, shown: &[(Spot, Row)]) -> Option<Spot> {
-        let (key, nth) = self.transcript.matches.get(self.transcript.current)?;
-        let blocks = &self.transcript.blocks;
-        let at = blocks.position(key).filter(|&at| shown.iter().any(|((each, _), _)| *each == at))?;
-        let rows = self.chat.as_ref()?.block_rows(&blocks.list()[at], &self.look());
-        matching(&rows, &self.transcript.query).nth(*nth).map(|row| (at, row))
+    pub fn current_match(&self) -> Option<(usize, usize)> {
+        let (message, line) = self.transcript.matches.get(self.transcript.current)?;
+        Some((self.match_block(message)?, *line))
     }
 
     pub fn scroll_transcript(&mut self, rows: isize) {
@@ -384,14 +368,17 @@ impl App {
     }
 
     fn jump_match(&mut self, delta: isize) {
+        if self.transcript.query.is_empty() {
+            return;
+        }
+        let query = self.transcript.query.clone();
+        self.transcript.matches = self.find(&query);
         let count = self.transcript.matches.len();
         if count == 0 {
             return;
         }
         let current = self.transcript.current as isize + delta;
         self.transcript.current = current.rem_euclid(count as isize) as usize;
-        let query = self.transcript.query.clone();
-        self.transcript.matches = self.find(&query);
         self.place_match();
     }
 

@@ -1,3 +1,5 @@
+use std::ops::Range;
+
 use ashyo::config::ColorScheme;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
@@ -13,7 +15,7 @@ use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
 use super::scroll::{MARKER, draw_lines, draw_list, fitted, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
-use super::transcript::{DELETE_KEYS, DELETE_QUESTION, Point, line_text, matches};
+use super::transcript::{DELETE_KEYS, DELETE_QUESTION, Point, Spot, matches};
 use super::{keyshelp, status};
 
 pub const MIN_WIDTH: u16 = 24;
@@ -257,7 +259,8 @@ impl App {
         if self.transcript.current >= self.transcript.matches.len() {
             self.transcript.current = 0;
         }
-        let current = self.current_match(&shown);
+        let current = self.current_match();
+        let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
         let view = &self.transcript;
         let buffer = frame.buffer_mut();
         for (i, (spot, row)) in shown.iter().enumerate() {
@@ -266,17 +269,34 @@ impl App {
                 buffer[(0, y)].set_symbol("┃").set_style(fg(P.accent));
             }
             put(buffer, TRANSCRIPT_GUTTER, y, &row.line, text);
-            let shown = line_text(&row.line);
-            for (n, found) in matches(&shown, &view.query).into_iter().enumerate() {
-                let from = width(&shown[..found.start]).min(usize::from(text)) as u16;
-                let to = width(&shown[..found.end]).min(usize::from(text)) as u16;
-                let style = if n == 0 && current == Some(*spot) {
-                    Style::new().bg(P.selected_bg).fg(P.accent).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::new().bg(P.selected_bg).fg(P.text)
+            if let (Some(chat), Some(content)) = (&self.chat, row.content.as_ref().filter(|_| !view.query.is_empty())) {
+                let at = (spot.0, content.line);
+                let (_, said, found) = match line.take() {
+                    Some(kept) if kept.0 == at => line.insert(kept),
+                    _ => {
+                        let said = chat.rendered_line(&view.blocks.list()[at.0], at.1).unwrap_or_default();
+                        let found = matches(&said, &view.query);
+                        line.insert((at, said, found))
+                    }
                 };
-                let cells = Rect::new(TRANSCRIPT_GUTTER + from, y, to - from, 1);
-                buffer.set_style(cells, style);
+                let range = &content.range;
+                let column = |at: usize| {
+                    let shown = said.get(range.start..at).map_or(0, width);
+                    (content.lead + shown).min(usize::from(text)) as u16
+                };
+                for (n, found) in found.iter().enumerate() {
+                    let (start, end) = (found.start.max(range.start), found.end.min(range.end));
+                    if start >= end {
+                        continue;
+                    }
+                    let style = if n == 0 && current == Some(at) {
+                        Style::new().bg(P.selected_bg).fg(P.accent).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::new().bg(P.selected_bg).fg(P.text)
+                    };
+                    let (from, to) = (column(start), column(end));
+                    buffer.set_style(Rect::new(TRANSCRIPT_GUTTER + from, y, to - from, 1), style);
+                }
             }
             if let Some((start, end)) = bounds
                 && row.source.is_some()

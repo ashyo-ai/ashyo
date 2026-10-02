@@ -1591,10 +1591,12 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("find / MESSAGE 1".to_owned(), P.accent));
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
-    let blocks = &app.transcript.blocks;
-    let found: Vec<usize> = (app.transcript.matches.iter())
-        .map(|(key, nth)| blocks.start(blocks.position(key).unwrap()) + 1 + nth)
-        .collect();
+    let (blocks, turns) = (&app.transcript.blocks, shown_chat(&app).turns());
+    let block = |message: &str| {
+        let turn = turns.iter().find(|turn| turn.message.as_ref().unwrap().id == message).unwrap();
+        blocks.start(blocks.position(&super::chat::Key::Turn(turn.id.clone())).unwrap())
+    };
+    let found: Vec<usize> = app.transcript.matches.iter().map(|(message, line)| block(message) + 1 + line).collect();
     assert_eq!(found.len(), 11, "message 1 and message 10 to 19, whatever the case");
     assert_eq!(app.transcript.top, found[0]);
     let buffer = draw(&mut app, 80, 24);
@@ -4347,14 +4349,14 @@ fn all_rows(app: &App) -> Vec<super::chat::Row> {
 
 fn rendered(app: &App) -> Vec<String> {
     let rows = all_rows(app);
-    let texts: Vec<String> = (rows.iter()).map(|row| super::transcript::line_text(&row.line)).collect();
+    let texts: Vec<String> = (rows.iter()).map(|row| super::format::spans_text(&row.line.spans)).collect();
     texts[1..texts.len() - 2].to_vec()
 }
 
 fn spans_of(app: &App, text: &str) -> Vec<(String, Style)> {
     let rows = all_rows(app);
     let row = (rows.iter())
-        .find(|row| super::transcript::line_text(&row.line).contains(text))
+        .find(|row| super::format::spans_text(&row.line.spans).contains(text))
         .unwrap_or_else(|| panic!("no row says {text:?}"));
     (row.line.spans[1..].iter()).map(|span| (span.content.to_string(), span.style)).collect()
 }
@@ -4504,7 +4506,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     let streamed = |app: &App| -> Vec<String> {
-        (all_rows(app).iter().skip(1)).map(|row| super::transcript::line_text(&row.line)).collect()
+        (all_rows(app).iter().skip(1)).map(|row| super::format::spans_text(&row.line.spans)).collect()
     };
     let send = |app: &mut App, text: &str| {
         events.send(delta(&chat_id, "t", text)).unwrap();
@@ -4770,7 +4772,7 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
         all_rows(&app);
     }
     let rows: Vec<String> =
-        (all_rows(&app).iter().skip(1)).map(|row| super::transcript::line_text(&row.line)).collect();
+        (all_rows(&app).iter().skip(1)).map(|row| super::format::spans_text(&row.line.spans)).collect();
     assert_eq!(rows, ["  Ünï cödé one", "  two é", "  ", "  three"]);
 }
 
@@ -4815,7 +4817,7 @@ fn figured_chat(app: &mut App, figures: Figures) -> String {
 }
 
 fn card_rows(app: &App) -> Vec<String> {
-    (all_rows(app).iter()).map(|row| super::transcript::line_text(&row.line)).collect()
+    (all_rows(app).iter()).map(|row| super::format::spans_text(&row.line.spans)).collect()
 }
 
 fn header(app: &App) -> String {
@@ -5870,4 +5872,208 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
     app.perform(Action::DeleteTurn(turn_id(&app, "Turn 99 ")));
     draw(&mut app, 80, 24);
     assert!(!app.selection.on && app.selected_text().is_none(), "its card deleted, the selection goes");
+}
+
+fn find(app: &mut App, query: &str) {
+    press(app, &[KeyCode::Char('/')]);
+    type_text(app, query);
+    press(app, &[KeyCode::Enter]);
+}
+
+fn window_blocks(app: &mut App) -> usize {
+    let mut shown: Vec<usize> = app.window(usize::from(app.layout.transcript)).iter().map(|((at, _), _)| *at).collect();
+    shown.dedup();
+    shown.len()
+}
+
+#[test]
+fn a_search_matches_message_content_never_its_card_or_reasoning() {
+    let (mut app, _events) = start("search-content");
+    let id = app.runtime.create_chat(None);
+    add_long_turns(&app, &id, 0..198);
+    let figured = add_turn(&app, &id, |chat| {
+        let mut message = ModelMessage::new(chat);
+        message.content = "Answer.".to_owned();
+        message.reasoning = "Pondering deeply.".to_owned();
+        message.provider = Some("koboldcpp".to_owned());
+        message.model = Some("modelname".to_owned());
+        message.time_created = queued();
+        message.completion_tokens = 20;
+        message.content_duration = 2.0;
+        message.reasoning_duration = 3.0;
+        Message::Model(message)
+    });
+    add_user_turn(&app, &id, "The last word.");
+    app.perform(Action::OpenChat(id));
+    app.perform(Action::ToggleTurn(figured.id));
+    shown_chat_mut(&mut app).notes.push(super::chat::Note { after: 50, report: Report::Failure("boom".to_owned()) });
+    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    let time = super::format::time(queued());
+    let card = ["Assistant", &time, "koboldcpp", "modelname", "Disabled", "#12 ", "Generation queued", "Thought for"];
+    let drawn = |app: &App| {
+        let rows = all_rows(app);
+        rows.iter().map(|row| super::format::spans_text(&row.line.spans)).collect::<Vec<_>>().join("\n")
+    };
+    let found = |app: &mut App, query: &str| {
+        find(app, query);
+        app.transcript.matches.len()
+    };
+    for query in card.into_iter().chain(["Thinking", "error:"]) {
+        assert!(drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is drawn, not content");
+    }
+    for open in [true, false] {
+        ctrl(&mut app, 'o');
+        for query in ["Pondering", "Thinks 5"] {
+            assert!(drawn(&app).contains(query) == open && found(&mut app, query) == 0, "{query:?} is reasoning");
+        }
+    }
+    for (query, count) in [("Turn 5 opens", 1), ("Answer", 1), ("goes on", 198)] {
+        assert_eq!(found(&mut app, query), count, "{query:?}");
+    }
+}
+
+#[test]
+fn a_search_renders_each_message_once_and_wraps_only_the_window() {
+    let (mut app, _events) = start("search-cost");
+    let id = app.runtime.create_chat(None);
+    let straddler = format!("Turn 50 {}hides a needle.", "word ".repeat(12));
+    assert!(wrap_ranges(&straddler, 74).iter().all(|range| !straddler[range.clone()].contains("hides a needle")));
+    for n in 0..200 {
+        let said = match n {
+            50 => straddler.clone(),
+            _ if n % 50 == 0 => format!("Turn {n} hides a needle."),
+            _ => format!("Turn {n} is hay."),
+        };
+        add_user_turn(&app, &id, &said);
+    }
+    app.perform(Action::OpenChat(id));
+    let shown = costs(&mut app, 80, 24).0;
+    to_transcript(&mut app);
+    let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
+    let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
+    assert_eq!((rendered, app.transcript.matches.len()), (200 - shown, 4), "each unrendered message once");
+    let top = |app: &mut App, wraps: usize| {
+        let buffer = draw(app, 80, 24);
+        let wrapped = super::chat::WRAPPED_BODIES.with(Cell::get) - wraps;
+        (text_row(&buffer, 0).trim_start_matches(['┃', ' ']).split(' ').take(2).collect::<Vec<_>>().join(" "), wrapped)
+    };
+    let (said, wrapped) = top(&mut app, wraps);
+    assert_eq!((said.as_str(), wrapped), ("Turn 0", window_blocks(&mut app)), "the match's line at the top");
+    assert_eq!(costs(&mut app, 80, 24), (0, 0), "no frame searches the transcript");
+    let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
+    assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "the same search again");
+    for (code, turn, fresh) in [('n', "Turn 50", true), ('n', "Turn 100", true), ('N', "Turn 50", false)] {
+        let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
+        let rendered = blocks_rendered(|| press(&mut app, &[KeyCode::Char(code)]));
+        let (said, wrapped) = top(&mut app, wraps);
+        let expected = if fresh { window_blocks(&mut app) } else { 0 };
+        assert_eq!((rendered, said.as_str(), wrapped), (0, turn, expected), "{code} to {turn}");
+    }
+    press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
+    assert_eq!(top(&mut app, 0).0, "Turn 150", "wrapping");
+}
+
+#[test]
+fn n_steps_through_current_matches_after_an_edit_or_delete() {
+    let (mut app, _events) = start("search-current");
+    let id = app.runtime.create_chat(None);
+    for n in 0..5 {
+        add_user_turn(&app, &id, &format!("needle {n}"));
+    }
+    app.perform(Action::OpenChat(id));
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    let message = |app: &App, said: &str| {
+        let turn = shown_chat(app).turns().iter().find(|turn| turn.id == turn_id(app, said)).cloned();
+        turn.unwrap().message.unwrap().id
+    };
+    let (deleted, edited) = (message(&app, "needle 2"), message(&app, "needle 3"));
+    app.perform(Action::DeleteTurn(turn_id(&app, "needle 2")));
+    press(&mut app, &[KeyCode::Char('n')]);
+    let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(message, _)| message == id).count();
+    assert_eq!((app.transcript.matches.len(), found(&app, &deleted)), (4, 0), "the deleted message's are gone");
+    app.perform(Action::EditMessage(edited.clone(), "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
+    press(&mut app, &[KeyCode::Char('N')]);
+    assert_eq!(app.transcript.matches.len(), 5);
+    assert_eq!(app.transcript.matches.iter().filter(|(message, _)| *message == edited).count(), 2, "re-found");
+    for _ in 0..5 {
+        press(&mut app, &[KeyCode::Char('n')]);
+        let (message, line) = app.transcript.matches[app.transcript.current].clone();
+        let buffer = draw(&mut app, 80, 24);
+        let said = &shown_chat(&app).turns().iter().find_map(|turn| turn.message.clone().filter(|m| m.id == message));
+        let first = said.as_ref().unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
+        assert!(rows(&buffer).iter().any(|row| row.ends_with(&first)), "{first:?} shown");
+    }
+}
+
+#[test]
+fn the_marks_jumps_wrap_only_the_window_of_a_long_transcript() {
+    let (mut app, _events) = start("jump-cost");
+    long_chat(&mut app, 200);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    let (shift, control, none) = (KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::NONE);
+    let jumps = [
+        (KeyCode::Home, control),
+        (KeyCode::Down, shift),
+        (KeyCode::Down, shift),
+        (KeyCode::Char('G'), none),
+        (KeyCode::Up, shift),
+        (KeyCode::Char('g'), none),
+        (KeyCode::End, control),
+        (KeyCode::Up, shift),
+    ];
+    for (code, modifiers) in jumps {
+        let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
+        chord(&mut app, code, modifiers);
+        draw(&mut app, 80, 24);
+        let wrapped = super::chat::WRAPPED_BODIES.with(Cell::get) - wraps;
+        assert!(wrapped <= window_blocks(&mut app), "{modifiers:?} {code:?} wrapped {wrapped}");
+    }
+}
+
+#[test]
+fn n_finds_matches_an_edit_added_after_an_empty_search() {
+    let (mut app, _events) = start("search-empty");
+    chat_with_turns(&mut app, 30);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    assert!(app.transcript.matches.is_empty());
+    let message = shown_chat(&app).turns()[3].message.clone().unwrap();
+    app.perform(Action::EditMessage(message.id.clone(), "A needle.".to_owned()));
+    press(&mut app, &[KeyCode::Char('n')]);
+    assert_eq!(app.transcript.matches, [(message.id, 0)], "the edit's match is found");
+    assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "    A needle.", "and stepped to");
+}
+
+#[test]
+fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
+    let (mut app, _events) = start("search-straddle");
+    let id = app.runtime.create_chat(None);
+    for n in 0..2 {
+        add_user_turn(&app, &id, &format!("Turn {n} goes, {}hides a needle.", "word ".repeat(11)));
+    }
+    app.perform(Action::OpenChat(id));
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "hides a needle");
+    let buffer = draw(&mut app, 80, 24);
+    for (n, fg) in [(0, P.accent), (1, P.text)] {
+        let y = row_of(&buffer, &format!("Turn {n} goes,"));
+        let line = row(&buffer, y);
+        assert!(
+            line.ends_with("hides") && row(&buffer, y + 1).trim_start_matches(['┃', ' ']).starts_with("a needle."),
+            "{line:?}"
+        );
+        let hides = column_of(&line, "hides");
+        let a = column_of(&row(&buffer, y + 1), "a needle");
+        for (x, y) in [(hides, y), (hides + 4, y), (a, y + 1), (a + 7, y + 1)] {
+            assert_eq!((buffer[(x, y)].bg, buffer[(x, y)].fg), (P.selected_bg, fg), "turn {n} at ({x}, {y})");
+        }
+        assert_eq!(buffer[(a + 8, y + 1)].bg, P.base, "the period is not the match");
+    }
 }

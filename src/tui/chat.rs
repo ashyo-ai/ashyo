@@ -16,6 +16,7 @@ use super::editor::Editor;
 use super::format::{self, wrap_ranges};
 use super::markdown::{self, Flags, Rendering};
 use super::theme::{P, bold, fg};
+use super::transcript::matches;
 
 pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
@@ -32,6 +33,14 @@ pub struct Row {
     pub line: Line<'static>,
     pub source: Option<Source>,
     pub marked: bool,
+    pub content: Option<Content>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Content {
+    pub line: usize,
+    pub range: Range<usize>,
+    pub lead: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +79,7 @@ pub struct Rows {
 
 impl Rows {
     fn push(&mut self, line: Line<'static>) {
-        self.rows.push(Row { line, source: None, marked: false });
+        self.rows.push(Row { line, source: None, marked: false, content: None });
     }
 
     fn text(&mut self, text: String, indent: usize, width: usize, style: Style) {
@@ -81,14 +90,15 @@ impl Rows {
                 line: Line::styled(shown, style),
                 source: Some(Source { text: index, range, indent, rendered: None }),
                 marked: false,
+                content: None,
             });
         }
         self.texts.push(text);
     }
 
-    fn lines(&mut self, text: &str, lines: &[&markdown::Line], indent: usize, width: usize) {
+    fn lines(&mut self, text: &str, lines: &[&markdown::Line], indent: usize, width: usize, searched: bool) {
         let index = self.texts.len();
-        for line in lines {
+        for (at, line) in lines.iter().enumerate() {
             let said = line.text();
             let lead = line.lead_width();
             let columns = width.saturating_sub(indent + lead);
@@ -113,6 +123,8 @@ impl Rows {
                 let mut spans = vec![margin.clone()];
                 spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
                 let shown = slice(&line.spans, range.clone());
+                let start = format::spans_width(&spans);
+                let content = searched.then(|| Content { line: at, range: range.clone(), lead: start });
                 let taken = format::spans_width(&shown);
                 spans.extend(shown);
                 if let Some(fill) = line.fill {
@@ -144,7 +156,7 @@ impl Rows {
                         rendered: Some(Rendered { cells, line: line_source.clone() }),
                     }
                 });
-                self.rows.push(Row { line: Line::from(spans), source, marked: false });
+                self.rows.push(Row { line: Line::from(spans), source, marked: false, content });
             }
         }
         self.texts.push(text.to_owned());
@@ -298,6 +310,19 @@ struct Body {
 }
 
 type Which<'a> = (Option<&'a str>, bool);
+
+fn rendered<'a>(
+    rendering: &'a mut Option<Rendering>,
+    wrapped: &mut Option<Vec<Row>>,
+    said: &Said,
+    flags: Flags,
+) -> &'a Rendering {
+    let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, said.base));
+    if rendering.update(said.text, said.base, flags, said.streaming) {
+        *wrapped = None;
+    }
+    rendering
+}
 
 fn estimate(text: &str, columns: usize) -> usize {
     let columns = columns.max(1);
@@ -820,6 +845,38 @@ impl Chat {
         }
     }
 
+    pub fn found(&self, query: &str, look: &Look) -> Vec<(String, usize)> {
+        let flags = Flags::new(look.ui);
+        let last = self.last_reasoning();
+        let mut found = Vec::new();
+        for turn in self.turns() {
+            let Some(message) = &turn.message else {
+                continue;
+            };
+            let edited = self.edit.as_ref().is_some_and(|edit| edit.turn == turn.id && !edit.reasoning);
+            if edited || self.swiping(&turn.id).is_some() || blank(&message.content) {
+                continue;
+            }
+            let continued = Generate::Continue(turn.id.clone());
+            let streaming = self.live.as_ref().is_some_and(|live| live.generate == continued);
+            let said =
+                Said { which: (Some(&message.id), false), text: &message.content, streaming, base: Style::new() };
+            let shape = self.card_shape(&turn.id, last == Some(turn.index), look);
+            self.body_height(said.which, shape, said.text, 2);
+            self.with_body(said.which, |slot| {
+                let Some(Body { rendering, rows, .. }) = slot else {
+                    return;
+                };
+                for (at, line) in rendered(rendering, rows, &said, flags).lines().into_iter().enumerate() {
+                    if !matches(&line.text(), query).is_empty() {
+                        found.push((message.id.clone(), at));
+                    }
+                }
+            });
+        }
+        found
+    }
+
     pub fn blocks(&self, look: &Look) -> Blocks {
         let live = self.live.as_ref();
         if live.is_none() {
@@ -865,6 +922,13 @@ impl Chat {
             Key::Empty => 1,
             _ => self.block_rows(block, look).rows.len(),
         }
+    }
+
+    pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
+        let message = self.block_turn(block)?.message.as_ref()?;
+        let bodies = self.bodies.borrow();
+        let rendering = bodies.get(&message.id)?[0].as_ref()?.rendering.as_ref()?;
+        rendering.lines().get(line).map(|line| line.text())
     }
 
     fn block_turn(&self, block: &Block) -> Option<&TurnView> {
@@ -934,6 +998,11 @@ impl Chat {
         }
     }
 
+    fn card_shape(&self, turn: &str, last: bool, look: &Look) -> Shape {
+        let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn && edit.reasoning);
+        self.shape(turn, self.opened(last, look.ui) || editing_reasoning, look)
+    }
+
     fn opened(&self, last: bool, ui: &Ui) -> bool {
         let by_display = match ui.reasoning_display {
             ReasoningDisplay::AlwaysExpanded => true,
@@ -981,8 +1050,8 @@ impl Chat {
         }
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let open = self.opened(last, look.ui) || editing_reasoning.is_some();
-        let shape = self.shape(&turn.id, open, look);
+        let shape = self.card_shape(&turn.id, last, look);
+        let open = shape.open;
         let id = Some(message.id.as_str());
         let reasoning = model.map_or("", |model| model.reasoning.as_str());
         if !reasoning.is_empty() {
@@ -1013,10 +1082,7 @@ impl Chat {
                 *kept = shape;
                 *wrapped = None;
             }
-            let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, said.base));
-            if rendering.update(said.text, said.base, flags, said.streaming) {
-                *wrapped = None;
-            }
+            let rendering = rendered(rendering, wrapped, &said, flags);
             let index = rows.texts.len();
             match wrapped {
                 Some(wrapped) => {
@@ -1032,7 +1098,8 @@ impl Chat {
                     #[cfg(test)]
                     WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
                     let start = rows.rows.len();
-                    rows.lines(said.text, &rendering.lines(), indent, shape.width);
+                    let searched = said.which.0.is_some() && !said.which.1;
+                    rows.lines(said.text, &rendering.lines(), indent, shape.width, searched);
                     *height = rows.rows.len() - start;
                     *wrapped = Some(rows.rows[start..].to_vec());
                 }
@@ -1147,8 +1214,8 @@ impl Chat {
         };
         let id = swiping.is_none().then_some(message.id.as_str());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let open = self.opened(last, ui) || editing_reasoning.is_some();
-        let shape = self.shape(&turn.id, open, look);
+        let shape = self.card_shape(&turn.id, last, look);
+        let open = shape.open;
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
             let summary = if swiping.is_some() && blank(&content) {

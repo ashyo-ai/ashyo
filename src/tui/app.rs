@@ -178,7 +178,7 @@ pub struct Transcript {
     pub follow: bool,
     pub blocks: Blocks,
     pub query: String,
-    pub matches: Vec<(Key, usize)>,
+    pub matches: Vec<(String, usize)>,
     pub current: usize,
 }
 
