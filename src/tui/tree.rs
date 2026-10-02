@@ -52,28 +52,28 @@ enum Fold {
 impl Fold {
     fn glyph(self) -> &'static str {
         match self {
-            Fold::None => "•",
+            Fold::None => " ",
             Fold::Closed => "▶",
             Fold::Open => "▼",
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct TreeRow {
     node: usize,
     depth: usize,
     branch: bool,
+    on_path: bool,
     fold: Fold,
-    turn: Option<usize>,
+    forks: Vec<usize>,
 }
 
 pub struct Tree {
     tree: TreeView,
     pub view: View,
     pub search: String,
-    collapsed: HashSet<String>,
-    opened: HashSet<String>,
+    expanded: HashSet<String>,
     pub cursor: usize,
     pub offset: usize,
     pub label: Option<String>,
@@ -85,8 +85,7 @@ impl Tree {
             tree,
             view: View::All,
             search: String::new(),
-            collapsed: HashSet::new(),
-            opened: HashSet::new(),
+            expanded: HashSet::new(),
             cursor: 0,
             offset: 0,
             label: None,
@@ -128,14 +127,12 @@ impl Tree {
         node == ROOT || self.user(node)
     }
 
-    fn prompt(&self, node: usize) -> bool {
-        self.user(node) && !self.content(node).trim().is_empty()
-    }
-
     fn shows(&self, node: usize) -> bool {
         match self.view {
             View::All => true,
-            View::Assistant => self.role(node) == Some(Role::Assistant) || self.prompt(node),
+            View::Assistant => {
+                self.role(node) == Some(Role::Assistant) || (self.user(node) && !self.content(node).trim().is_empty())
+            }
             View::Labels => self.label_of(node).is_some(),
         }
     }
@@ -202,62 +199,47 @@ impl Tree {
             on_path[node] = true;
             step = parents[node];
         }
-        let mut bodies: Vec<Vec<usize>> = vec![Vec::new(); count];
-        for node in (0..count).filter(|&node| shown[node] && self.prompt(node)) {
-            let mut at = node;
-            while let [next] = kids[at][..]
-                && !self.prompt(next)
-            {
-                bodies[node].push(next);
-                at = next;
-            }
-        }
-        let open = |node: usize| {
-            self.opened.contains(&self.key(node))
-                || (searching && says[node])
-                || (bodies[node].iter()).any(|&member| {
-                    (searching && says[member]) || (self.view == View::Labels && self.label_of(member).is_some())
-                })
+        let main = |node: usize| {
+            let below = &kids[node];
+            let keeper = below.iter().position(|&child| on_path[child]).or(below.len().checked_sub(1));
+            keeper.map(|at| below[at])
         };
+        let glyph_row = |fork: usize| {
+            if self.selectable(fork) {
+                return Some(fork);
+            }
+            std::iter::successors(main(fork), |&node| main(node)).find(|&node| self.user(node))
+        };
+        let open = |fork: usize| searching || self.expanded.contains(&self.key(fork));
+        let mut pending: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut rows = Vec::new();
         let mut work: Vec<(usize, usize, bool)> = if shown[ROOT] { vec![(ROOT, 0, true)] } else { Vec::new() };
         while let Some((node, depth, branch)) = work.pop() {
-            let mut row = TreeRow { node, depth, branch, fold: Fold::None, turn: None };
-            let collapsed = self.collapsed.contains(&self.key(node));
-            let body = &bodies[node];
-            let last = body.last().copied().unwrap_or(node);
-            if !body.is_empty() {
-                if open(node) && !collapsed {
-                    row.fold = Fold::Open;
-                    row.turn = Some(node);
-                } else {
-                    row.fold = Fold::Closed;
-                }
+            let below = &kids[node];
+            let mut branches = true;
+            if below.len() > 1
+                && let Some(at) = glyph_row(node)
+            {
+                branches = open(node);
+                pending.entry(at).or_default().push(node);
             }
-            rows.push(row);
-            if collapsed {
-                continue;
-            }
-            if row.fold == Fold::Open {
-                rows.extend(body.iter().map(|&member| TreeRow {
-                    node: member,
-                    depth,
-                    branch: false,
-                    fold: Fold::None,
-                    turn: Some(node),
-                }));
-            }
-            let below = &kids[last];
-            let Some(newest) = below.len().checked_sub(1) else {
+            let forks = pending.remove(&node).unwrap_or_default();
+            let fold = if forks.is_empty() {
+                Fold::None
+            } else if forks.iter().all(|&fork| open(fork)) {
+                Fold::Open
+            } else {
+                Fold::Closed
+            };
+            rows.push(TreeRow { node, depth, branch, on_path: on_path[node], fold, forks });
+            let Some(keeper) = main(node) else {
                 continue;
             };
-            let keeper = below.iter().position(|&child| on_path[child]);
-            let keeper = keeper.unwrap_or(newest);
-            work.push((below[keeper], depth, false));
-            for (i, &child) in below.iter().enumerate().rev() {
-                if i != keeper {
-                    work.push((child, depth + 1, true));
-                }
+            work.push((keeper, depth, false));
+            if branches {
+                work.extend(
+                    below.iter().rev().filter(|&&child| child != keeper).map(|&child| (child, depth + 1, true)),
+                );
             }
         }
         rows
@@ -312,7 +294,7 @@ impl Tree {
         };
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         let rows = self.rows();
-        let chosen = rows.get(self.cursor).copied();
+        let chosen = rows.get(self.cursor).cloned();
         if self.label.is_some() {
             return self.label_key(key, chosen, typed);
         }
@@ -338,27 +320,21 @@ impl Tree {
             }),
             KeyCode::Up => self.step(&rows, -1),
             KeyCode::Down => self.step(&rows, 1),
-            KeyCode::Left => {
-                let Some(row) = chosen else {
+            KeyCode::Left | KeyCode::Right => {
+                let shows = key.code == KeyCode::Right;
+                let Some(row) = chosen.filter(|row| row.fold == if shows { Fold::Closed } else { Fold::Open }) else {
                     return Command::None;
                 };
-                if let Some(turn) = row.turn {
-                    self.opened.remove(&self.key(turn));
-                    let rows = self.rows();
-                    if let Some(at) = rows.iter().position(|row| row.node == turn) {
-                        self.cursor = at;
+                let keys: Vec<String> = row.forks.iter().map(|&fork| self.key(fork)).collect();
+                self.narrow(|this| {
+                    for key in keys {
+                        if shows {
+                            this.expanded.insert(key);
+                        } else {
+                            this.expanded.remove(&key);
+                        }
                     }
-                } else if has_children(&rows, self.cursor) {
-                    self.collapsed.insert(self.key(row.node));
-                }
-            }
-            KeyCode::Right => {
-                let Some(row) = chosen else {
-                    return Command::None;
-                };
-                if !self.collapsed.remove(&self.key(row.node)) && row.fold == Fold::Closed {
-                    self.opened.insert(self.key(row.node));
-                }
+                });
             }
             KeyCode::Home => {
                 self.cursor = self.nearest(&rows, 0, 1);
@@ -409,6 +385,11 @@ impl Tree {
 
     pub fn title(&self, columns: usize) -> String {
         let view = self.view.name();
+        let arrow = match self.rows().get(self.cursor).map(|row| row.fold) {
+            Some(Fold::Closed) => "→ open, ",
+            Some(Fold::Open) => "← close, ",
+            _ => "",
+        };
         let candidates = match &self.label {
             Some(label) => vec![
                 format!("turn tree — label: {label} — enter: save, esc: cancel"),
@@ -422,8 +403,8 @@ impl Tree {
                 ]
             }
             None => vec![
-                format!("turn tree — {view} — enter: switch, → open, esc: close"),
-                format!("{view} — enter: switch, → open, esc: close"),
+                format!("turn tree — {view} — enter: switch, {arrow}esc: close"),
+                format!("{view} — enter: switch, {arrow}esc: close"),
                 format!("{view} — enter: switch, esc: close"),
             ],
         };
@@ -432,9 +413,9 @@ impl Tree {
 
     fn row_line(&self, row: &TreeRow) -> Vec<Span<'static>> {
         let color = match self.role(row.node) {
-            Some(Role::User) => P.user,
-            Some(Role::Assistant) => P.assistant,
-            None => P.muted,
+            Some(Role::User) if row.on_path => P.user,
+            Some(Role::Assistant) if row.on_path => P.assistant,
+            _ => P.muted,
         };
         let name = match (row.node, self.role(row.node)) {
             (ROOT, _) => ROOT_LABEL,
@@ -452,7 +433,8 @@ impl Tree {
             return vec![Span::styled(head, fg(color))];
         }
         head.push(':');
-        vec![Span::styled(head, fg(color)), Span::raw(format!(" {content}"))]
+        let text = if row.on_path { Style::new() } else { fg(P.muted) };
+        vec![Span::styled(head, fg(color)), Span::styled(format!(" {content}"), text)]
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
@@ -489,13 +471,6 @@ fn prefix(row: &TreeRow) -> String {
     let mut prefix = "│  ".repeat(row.depth - 1);
     prefix.push_str(if row.branch { "├─ " } else { "│  " });
     prefix
-}
-
-fn has_children(rows: &[TreeRow], at: usize) -> bool {
-    let (Some(row), Some(below)) = (rows.get(at), rows.get(at + 1)) else {
-        return false;
-    };
-    below.depth > row.depth || (below.depth == row.depth && !below.branch)
 }
 
 fn cut(spans: Vec<Span<'static>>, columns: usize) -> Line<'static> {

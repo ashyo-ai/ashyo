@@ -1145,6 +1145,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
             "fork the path a switch on the highlighted user turn would leave into a chat of its own and carry on in it; the original is left where it was",
         ),
         ("home / end (tree open)", "move the turn tree's highlight to its first / last user turn"),
+        (
+            "left / right (tree open)",
+            "on a ▶ / ▼ row, show / hide the branches that split there; nothing on other rows",
+        ),
     ] {
         assert_eq!(row(keys), description, "{keys}");
     }
@@ -4379,49 +4383,128 @@ fn forked_chat(app: &mut App) -> (String, Vec<String>) {
     (id, turns)
 }
 
-const TREE_ROWS: [&str; 6] = [
-    "  • chat",
-    "  ▶ user: first question",
-    "  ├─ • user: second question",
-    "  │  ├─ • assistant: second answer",
-    "  │  • assistant: second answer again",
+const TREE_ROWS: [&str; 5] = [
+    "    chat",
+    "    user: first question",
+    "    assistant: first answer",
     "❯ ▶ user: other question",
+    "    assistant: other answer",
 ];
 
+fn tree_colors(app: &mut App) -> Vec<(Color, bool)> {
+    let rows = tree_box(app).1;
+    let buffer = draw(app, 120, 30);
+    let (_, _, window) = box_areas(buffer.area);
+    (rows.iter().zip(window.y..))
+        .map(|(row, y)| {
+            let name = row.chars().position(|c| c.is_alphabetic() || c == '[').unwrap() as u16;
+            let last = row.chars().count() as u16 - 1;
+            (fg_at(&buffer, window.x + name, y), fg_at(&buffer, window.x + last, y) == P.muted)
+        })
+        .collect()
+}
+
 #[test]
-fn the_tree_draws_each_branch_folded_and_stepped_in() {
+fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     let (mut app, _events) = start("tree-rows");
+    let flat = app.runtime.create_chat(None);
+    for n in 0..2 {
+        add_user_turn(&app, &flat, &format!("question {n}"));
+        add_model_turn(&app, &flat, &format!("answer {n}"), "");
+    }
+    app.perform(Action::OpenChat(flat));
+    command(&mut app, "/tree");
+    assert_eq!(
+        tree_box(&mut app),
+        (
+            "turn tree — all — enter: switch, esc: close".to_owned(),
+            [
+                "    chat",
+                "    user: question 0",
+                "    assistant: answer 0",
+                "❯   user: question 1",
+                "    assistant: answer 1"
+            ]
+            .map(str::to_owned)
+            .to_vec()
+        ),
+        "a chat that never went back: one flat list, without glyphs or connectors, no arrow in the title"
+    );
+    press(&mut app, &[KeyCode::Esc]);
     forked_chat(&mut app);
     command(&mut app, "/tree");
     let (title, rows) = tree_box(&mut app);
     assert_eq!(title, "turn tree — all — enter: switch, → open, esc: close");
-    assert_eq!(rows, TREE_ROWS, "the keeper on the leaf's path, the older branches stepped in first");
-    let buffer = draw(&mut app, 120, 30);
-    let (_, _, window) = box_areas(buffer.area);
-    let (x, y) = (window.x, window.y);
-    assert_eq!(
-        (fg_at(&buffer, x + 4, y + 1), fg_at(&buffer, x + 8, y + 3)),
-        (P.user, P.assistant),
-        "each role in its color"
-    );
+    assert_eq!(rows, TREE_ROWS, "the fork at the first answer folded, its glyph on the user row below it");
     press(&mut app, &[KeyCode::Right]);
+    let (title, rows) = tree_box(&mut app);
+    assert_eq!(title, "turn tree — all — enter: switch, ← close, esc: close");
     assert_eq!(
-        tree_box(&mut app).1[5..],
-        ["❯ ▼ user: other question", "  • assistant: other answer"],
-        "an opened turn in its own column"
+        rows,
+        [
+            "    chat",
+            "    user: first question",
+            "    assistant: first answer",
+            "  ├─ ▶ user: second question",
+            "  │    assistant: second answer again",
+            "❯ ▼ user: other question",
+            "    assistant: other answer",
+        ],
+        "the branch stepped in before the main line, the fork inside it folded"
+    );
+    let (user, assistant, muted) = ((P.user, false), (P.assistant, false), (P.muted, true));
+    assert_eq!(
+        tree_colors(&mut app),
+        [muted, user, assistant, muted, muted, user, assistant],
+        "the active path in its role colors, the branch muted"
+    );
+    press(&mut app, &[KeyCode::Up, KeyCode::Right]);
+    assert_eq!(
+        tree_box(&mut app).1[3..6],
+        ["❯ ├─ ▼ user: second question", "  │  ├─   assistant: second answer", "  │    assistant: second answer again"],
+        "a fork on a user turn carries its own glyph"
+    );
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    command(&mut app, "/tree");
+    assert_eq!(
+        tree_colors(&mut app)[3..],
+        [muted, muted],
+        "after a switch on the other question, it and its reply below the leaf muted"
     );
     press(&mut app, &[KeyCode::Esc]);
-    let long = app.runtime.create_chat(None);
-    for n in 0..3 {
-        add_user_turn(&app, &long, &format!("question {n}"));
-        add_model_turn(&app, &long, &format!("answer {n}"), "");
-    }
-    app.perform(Action::OpenChat(long));
+    let replies = app.runtime.create_chat(None);
+    add_user_turn(&app, &replies, "question");
+    let answer = add_model_turn(&app, &replies, "answer", "").id;
+    add_model_turn(&app, &replies, "older reply", "");
+    app.runtime.switch_leaf(&replies, Some(&answer)).unwrap();
+    add_model_turn(&app, &replies, "newer reply", "");
+    app.perform(Action::OpenChat(replies.clone()));
     command(&mut app, "/tree");
     assert_eq!(
         tree_box(&mut app).1,
-        ["  • chat", "  ▶ user: question 0", "  ▶ user: question 1", "❯ ▶ user: question 2"],
-        "a chat that never branched: one column, a row a question"
+        [
+            "    chat",
+            "❯   user: question",
+            "    assistant: answer",
+            "  ├─   assistant: older reply",
+            "    assistant: newer reply"
+        ],
+        "a fork at a reply with no user row down its main line drawn open, without a glyph"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    add_user_turn(&app, &replies, "next question");
+    app.perform(Action::OpenChat(replies));
+    command(&mut app, "/tree");
+    assert_eq!(
+        tree_box(&mut app).1,
+        [
+            "    chat",
+            "    user: question",
+            "    assistant: answer",
+            "    assistant: newer reply",
+            "❯ ▶ user: next question"
+        ],
+        "its glyph on the first user row down its main line"
     );
     press(&mut app, &[KeyCode::Esc]);
     let roots = app.runtime.create_chat(None);
@@ -4436,8 +4519,8 @@ fn the_tree_draws_each_branch_folded_and_stepped_in() {
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(
         tree_box(&mut app).1,
-        ["  • chat", "  ├─ ▶ user: newer question", "❯ ▶ user: older question"],
-        "the chat row on every view, its other branch stepped in"
+        ["  ▶ chat", "❯   user: older question", "    assistant: older answer"],
+        "the chat row on every view, a fork there carrying its glyph"
     );
 }
 
@@ -4455,47 +4538,27 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     command(&mut app, "/tree");
     use After::*;
     for (keys, after, why) in [
-        (&[][..], Cursor(5), "the highlight opens on the path's last user turn"),
-        (&[KeyCode::Up], Cursor(2), "up skips the replies"),
-        (&[KeyCode::Up], Cursor(1), "up"),
-        (&[KeyCode::Down, KeyCode::Down], Cursor(5), "down skips them too"),
+        (&[][..], Cursor(3), "the highlight opens on the path's last user turn"),
+        (&[KeyCode::Up], Cursor(1), "up skips the reply"),
+        (&[KeyCode::Up], Cursor(0), "up"),
+        (&[KeyCode::Down, KeyCode::Down], Cursor(3), "down skips it too"),
         (&[KeyCode::Home], Cursor(0), "home: the chat row"),
-        (&[KeyCode::End], Cursor(5), "end"),
-        (
-            &[KeyCode::Right, KeyCode::Down],
-            Rows(&[
-                "  • chat",
-                "  ▶ user: first question",
-                "  ├─ • user: second question",
-                "  │  ├─ • assistant: second answer",
-                "  │  • assistant: second answer again",
-                "❯ ▼ user: other question",
-                "  • assistant: other answer",
-            ]),
-            "right opens a folded turn; down stops above its reply",
-        ),
-        (&[KeyCode::Up, KeyCode::End], Cursor(5), "end: the last user turn, not the reply below it"),
-        (&[KeyCode::Left], Rows(&TREE_ROWS), "left folds the turn"),
-        (
-            &[KeyCode::Up, KeyCode::Left],
-            Rows(&["  • chat", "  ▶ user: first question", "❯ ├─ • user: second question", "  ▶ user: other question"]),
-            "left folds a branch away",
-        ),
-        (&[KeyCode::Right], Len(6), "right unfolds it"),
-        (
-            &[KeyCode::Up, KeyCode::Left],
-            Rows(&["  • chat", "❯ ▶ user: first question"]),
-            "left on a folded turn folds away what hangs below it",
-        ),
-        (&[KeyCode::Right], Len(6), "right gives the branch back first"),
-        (&[KeyCode::Right, KeyCode::Left], Len(6), "then opens the turn; left closes it"),
+        (&[KeyCode::End], Cursor(3), "end: the last user turn, not the reply below it"),
+        (&[KeyCode::Right], Len(7), "right on ▶ shows the fork's branches"),
+        (&[KeyCode::Right], Len(7), "right on ▼ does nothing"),
+        (&[KeyCode::Up, KeyCode::Right], Len(8), "right on the fork inside them"),
+        (&[KeyCode::Left], Len(7), "left on ▼ hides them"),
+        (&[KeyCode::Left], Len(7), "left on ▶ does nothing"),
+        (&[KeyCode::Home, KeyCode::Right], Len(7), "nor right on a row without a glyph"),
+        (&[KeyCode::Left], Len(7), "nor left"),
+        (&[KeyCode::End, KeyCode::Left], Rows(&TREE_ROWS), "left folds the fork back"),
         (
             &[KeyCode::Tab],
             Title("turn tree — assistant-only — enter: switch, → open, esc: close"),
             "tab cycles the views",
         ),
         (&[KeyCode::Tab], Rows(&["  (no rows in this view — tab shows the next one)"]), "labels-only, none yet"),
-        (&[KeyCode::Tab], Title("turn tree — all — enter: switch, → open, esc: close"), "and around"),
+        (&[KeyCode::Tab], Title("turn tree — all — enter: switch, esc: close"), "and around, on the first user turn"),
     ] {
         press(&mut app, keys);
         match after {
@@ -4512,17 +4575,32 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert_eq!(
         rows,
         [
-            "  • chat",
-            "❯ ▶ user: first question",
-            "  • user: second question",
-            "  ├─ • assistant: second answer",
-            "  • assistant: second answer again",
+            "    chat",
+            "❯   user: first question",
+            "    assistant: first answer",
+            "  ▼ user: second question",
+            "  ├─   assistant: second answer",
+            "    assistant: second answer again",
         ],
         "the match with the rows above it and its replies beneath; the highlight's row gone, the first user turn"
     );
     press(&mut app, &[KeyCode::Backspace; 6]);
     let (_, rows) = tree_box(&mut app);
-    assert!(rows[1] == "❯ ▶ user: first question" && rows.len() == 6, "the highlight kept");
+    assert!(rows[1] == "❯   user: first question" && rows.len() == 5, "the highlight kept");
+    type_text(&mut app, "question");
+    assert_eq!(
+        tree_box(&mut app).1[3..],
+        [
+            "  ├─ ▼ user: second question",
+            "  │  ├─   assistant: second answer",
+            "  │    assistant: second answer again",
+            "  ▼ user: other question",
+            "    assistant: other answer",
+        ],
+        "a match in a folded branch shows its fork open"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(tree_box(&mut app).1[3], "  ▶ user: other question", "clearing the search folds it back");
     type_text(&mut app, "again");
     assert_eq!(
         tree_box(&mut app).1,
@@ -4530,7 +4608,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         "a reply's words match nothing"
     );
     press(&mut app, &[KeyCode::Esc]);
-    assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 6, "esc clears the search");
+    assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 5, "esc clears the search");
     press(&mut app, &[KeyCode::End]);
     ctrl(&mut app, 'l');
     type_text(&mut app, "x");
@@ -4540,20 +4618,25 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     ctrl(&mut app, 'l');
     type_text(&mut app, "  keep ");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(tree_box(&mut app).1[5], "❯ ▶ [keep] user: other question");
+    assert_eq!(tree_box(&mut app).1[3], "❯ ▶ [keep] user: other question");
     type_text(&mut app, "kee");
     assert_eq!(
         tree_box(&mut app).1,
-        ["  • chat", "  ▶ user: first question", "❯ ▼ [keep] user: other question", "  • assistant: other answer"],
+        [
+            "    chat",
+            "    user: first question",
+            "    assistant: first answer",
+            "❯   [keep] user: other question",
+            "    assistant: other answer"
+        ],
         "the label is searched, the match's reply beneath it"
     );
     press(&mut app, &[KeyCode::Esc]);
     let long = app.runtime.create_chat(None);
     for n in 0..20 {
-        let question = add_user_turn(&app, &long, &format!("question {n}")).id;
+        add_user_turn(&app, &long, &format!("question {n}"));
         add_model_turn(&app, &long, &format!("answer {n}"), "");
-        app.runtime.switch_leaf(&long, Some(&question)).unwrap();
-        add_model_turn(&app, &long, &format!("answer {n} again"), "");
+        add_model_turn(&app, &long, &format!("answer {n} continued"), "");
     }
     press(&mut app, &[KeyCode::Esc]);
     app.perform(Action::OpenChat(long));
@@ -4563,7 +4646,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         (rows.iter().enumerate()).filter(|(_, row)| row.contains("user:")).map(|(at, _)| at).collect()
     };
     let rows = window(&mut app);
-    assert_eq!(rows[users(&rows)[users(&rows).len() - 1]], "❯ • user: question 19", "not the reply the path ends on");
+    assert_eq!(rows[users(&rows)[users(&rows).len() - 1]], "❯   user: question 19", "not the reply the path ends on");
     press(&mut app, &[KeyCode::PageUp, KeyCode::PageUp]);
     let rows = window(&mut app);
     let last = *users(&rows).last().unwrap();
@@ -4584,7 +4667,7 @@ fn a_switch_from_the_tree_goes_back_to_just_before_the_user_turn() {
     let (id, turns) = forked_chat(&mut app);
     mark(&mut app, 0);
     command(&mut app, "/tree");
-    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Right, KeyCode::Up, KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes the box");
     assert_eq!(transcript(&app), ["first question", "first answer"], "the path ends at the turn's parent");
     assert!(shown_chat(&app).mark.is_none() && app.transcript.pinned, "the mark back on the newest");
@@ -4593,16 +4676,18 @@ fn a_switch_from_the_tree_goes_back_to_just_before_the_user_turn() {
     wait_until(&mut app, |app| app.live().is_none());
     take_report(&mut app);
     command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::Right]);
     assert_eq!(
         tree_box(&mut app).1,
         [
-            "  • chat",
-            "  ▶ user: first question",
-            "  ├─ • user: second question",
-            "  │  ├─ • assistant: second answer",
-            "  │  • assistant: second answer again",
-            "  ├─ ▶ user: other question",
-            "❯ • user: third question",
+            "    chat",
+            "    user: first question",
+            "    assistant: first answer",
+            "  ├─ ▶ user: second question",
+            "  │    assistant: second answer again",
+            "  ├─   user: other question",
+            "  │    assistant: other answer",
+            "❯ ▼ user: third question",
         ],
         "the next message a sibling of the turn switched on"
     );
@@ -4631,9 +4716,17 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
     assert!(app.boxes.is_empty(), "a restart closes the box");
     assert_eq!(transcript(&app), ["Hi."], "the greetings, as a new chat gets them");
     command(&mut app, "/tree");
+    assert_eq!(tree_box(&mut app).1, ["❯ ▶ chat", "    assistant: Hi."], "the root a fork, its glyph on the chat row");
+    press(&mut app, &[KeyCode::Right]);
     assert_eq!(
         tree_box(&mut app).1,
-        ["❯ • chat", "  ├─ • assistant: Hi.", "  │  ▶ user: question", "  • assistant: Hi."],
+        [
+            "❯ ▼ chat",
+            "  ├─   assistant: Hi.",
+            "  │    user: question",
+            "  │    assistant: answer",
+            "    assistant: Hi."
+        ],
         "the old tree kept, the new greeting the root's other child, the highlight on the root"
     );
     press(&mut app, &[KeyCode::Down]);
@@ -4685,18 +4778,14 @@ fn a_label_is_saved_in_the_title_row_and_shown() {
     press(&mut app, &[KeyCode::Backspace]);
     chord(&mut app, KeyCode::Char('Q'), KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(
-        tree_box(&mut app).1[1],
-        "❯ ▶ [startQ] user: first question",
-        "a folded turn is labeled on its first row"
-    );
+    assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question", "the label before the role");
     ctrl(&mut app, 'l');
     type_text(&mut app, &"x".repeat(81));
     press(&mut app, &[KeyCode::Enter]);
     assert_refused(&mut app, "too long, on the status row under the box");
-    assert_eq!(tree_box(&mut app).1[1], "❯ ▶ [startQ] user: first question");
+    assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert_eq!(tree_box(&mut app).1, ["  • chat", "❯ • [startQ] user: first question"], "labels-only");
+    assert_eq!(tree_box(&mut app).1, ["    chat", "❯   [startQ] user: first question"], "labels-only");
 }
 
 #[test]
@@ -4714,7 +4803,7 @@ fn a_tree_fork_opens_the_path_a_switch_would_leave() {
     ctrl(&mut app, 'f');
     assert!(app.boxes.is_empty(), "a fork closes the box");
     assert_ne!(shown_chat(&app).id, id);
-    assert_eq!(transcript(&app), ["first question", "first answer"], "the copy, down to the second question's parent");
+    assert_eq!(transcript(&app), ["first question", "first answer"], "the copy, down to the other question's parent");
     assert_eq!(app.parked.len(), 1, "the original left open");
     assert_eq!(app.parked[0].0.id, id);
 }

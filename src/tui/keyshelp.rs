@@ -62,7 +62,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "left / right (tree open)",
-            "fold the open turn back to its first row, or the highlighted branch away / open the branch again, then the turn",
+            "on a ▶ / ▼ row, show / hide the branches that split there; nothing on other rows",
         ),
         entry(
             "home / end (tree open)",
