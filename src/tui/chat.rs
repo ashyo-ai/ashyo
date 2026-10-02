@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::time::Instant;
 
@@ -21,6 +21,11 @@ pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
 const TICK: &str = "✔ ";
 const TICK_BLANK: &str = "  ";
+
+#[cfg(test)]
+thread_local! {
+    pub static WRAPPED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
@@ -60,7 +65,6 @@ impl Rendered {
 pub struct Rows {
     pub rows: Vec<Row>,
     pub texts: Vec<String>,
-    pub spans: Vec<Range<usize>>,
     pub cursor: Option<usize>,
 }
 
@@ -177,12 +181,136 @@ fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
     out
 }
 
-type Which = (Option<String>, bool);
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Key {
+    Note(usize),
+    Turn(String),
+    Live,
+    Empty,
+}
 
-struct Wrapped {
-    indent: usize,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub key: Key,
+    pub at: usize,
+    number: usize,
+    last: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Blocks {
+    list: Vec<Block>,
+    heights: Vec<usize>,
+    starts: Vec<usize>,
+    stale: bool,
+}
+
+impl Blocks {
+    fn push(&mut self, block: Block, height: usize) {
+        self.list.push(block);
+        self.heights.push(height);
+        self.stale = true;
+    }
+
+    pub fn list(&self) -> &[Block] {
+        &self.list
+    }
+
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn height(&self, at: usize) -> usize {
+        self.heights[at]
+    }
+
+    pub fn start(&self, at: usize) -> usize {
+        self.starts[at]
+    }
+
+    pub fn total(&self) -> usize {
+        self.starts.last().copied().unwrap_or(0)
+    }
+
+    pub fn position(&self, key: &Key) -> Option<usize> {
+        self.list.iter().position(|block| block.key == *key)
+    }
+
+    pub fn locate(&self, row: usize) -> Option<(usize, usize)> {
+        let last = self.list.len().checked_sub(1)?;
+        let at = self.starts.partition_point(|&start| start <= row).saturating_sub(1).min(last);
+        Some((at, row.saturating_sub(self.starts[at]).min(self.heights[at].saturating_sub(1))))
+    }
+
+    pub fn measure(&mut self, at: usize, height: usize) {
+        if self.heights[at] != height {
+            self.heights[at] = height;
+            self.stale = true;
+        }
+    }
+
+    pub fn settle(&mut self) {
+        if !self.stale {
+            return;
+        }
+        self.starts.clear();
+        self.starts.push(0);
+        let mut total = 0;
+        for height in &self.heights {
+            total += height;
+            self.starts.push(total);
+        }
+        self.stale = false;
+    }
+
+    pub fn adopt(&mut self, mut next: Blocks) {
+        if !self.stale && next.heights == self.heights {
+            next.starts = std::mem::take(&mut self.starts);
+            next.stale = false;
+        }
+        *self = next;
+        self.settle();
+    }
+}
+
+pub struct Look<'a> {
+    pub width: usize,
+    pub focused: bool,
+    pub now: Instant,
+    pub ui: &'a Ui,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Shape {
+    revision: u64,
     width: usize,
-    rows: Vec<Row>,
+    open: bool,
+    markdown: bool,
+    dialogue: bool,
+    code: bool,
+}
+
+struct Body {
+    shape: Shape,
+    height: usize,
+    rendering: Option<Rendering>,
+    rows: Option<Vec<Row>>,
+}
+
+type Which<'a> = (Option<&'a str>, bool);
+
+fn estimate(text: &str, columns: usize) -> usize {
+    let columns = columns.max(1);
+    text.split('\n').map(|line| line.chars().count().div_ceil(columns).max(1)).sum()
+}
+
+fn same(old: &TurnView, new: &TurnView) -> bool {
+    (old.enabled, old.active_message, old.message_count) == (new.enabled, new.active_message, new.message_count)
+        && old.message == new.message
+}
+
+fn field_height(edit: &Edit, width: usize) -> usize {
+    edit.editor.layout(width.saturating_sub(edit.indent()).max(1)).len() + 1
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,7 +393,10 @@ pub struct Chat {
     pub notes: Vec<Note>,
     pub status: Status,
     pub live: Option<Live>,
-    renders: RefCell<HashMap<Which, (Rendering, Option<Wrapped>)>>,
+    bodies: RefCell<HashMap<String, [Option<Body>; 2]>>,
+    preview: RefCell<[Option<Body>; 2]>,
+    revisions: HashMap<String, u64>,
+    revised: u64,
 }
 
 fn blank(text: &str) -> bool {
@@ -300,7 +431,10 @@ impl Chat {
             notes: Vec::new(),
             status: Status::default(),
             live: None,
-            renders: RefCell::default(),
+            bodies: RefCell::default(),
+            preview: RefCell::default(),
+            revisions: HashMap::new(),
+            revised: 0,
         };
         chat.refresh(runtime)?;
         Ok(chat)
@@ -325,12 +459,37 @@ impl Chat {
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        self.view = runtime.chat_view(&self.id)?;
+        let view = runtime.chat_view(&self.id)?;
+        let old: HashMap<&str, &TurnView> = self.view.turns.iter().map(|turn| (turn.id.as_str(), turn)).collect();
+        let changed: Vec<String> = (view.turns.iter())
+            .filter(|turn| old.get(turn.id.as_str()).is_none_or(|old| !same(old, turn)))
+            .map(|turn| turn.id.clone())
+            .collect();
+        self.view = view;
+        for id in &changed {
+            self.revise(id);
+        }
         let turns = self.view.turns.len();
         for note in &mut self.notes {
             note.after = note.after.min(turns);
         }
+        self.prune();
         Ok(())
+    }
+
+    fn revise(&mut self, turn: &str) {
+        self.revised += 1;
+        self.revisions.insert(turn.to_owned(), self.revised);
+    }
+
+    fn prune(&mut self) {
+        let shown: HashSet<&str> = (self.view.turns.iter())
+            .filter_map(|turn| turn.message.as_ref())
+            .map(|message| message.id.as_str())
+            .collect();
+        self.bodies.borrow_mut().retain(|id, _| shown.contains(id.as_str()));
+        let turns: HashSet<&str> = self.view.turns.iter().map(|turn| turn.id.as_str()).collect();
+        self.revisions.retain(|id, _| turns.contains(id.as_str()));
     }
 
     pub fn turns(&self) -> &[TurnView] {
@@ -339,12 +498,15 @@ impl Chat {
 
     pub fn put(&mut self, turn: TurnView) {
         let turns = &mut self.view.turns;
-        if let Some(at) = turns.iter().position(|t| t.id == turn.id) {
-            turns.remove(at);
+        let old = turns.iter().position(|t| t.id == turn.id).map(|at| turns.remove(at));
+        if old.is_none_or(|old| !same(&old, &turn)) {
+            self.revise(&turn.id);
         }
+        let turns = &mut self.view.turns;
         let index = turn.index.min(turns.len());
         turns.insert(index, turn);
         self.reindex();
+        self.prune();
     }
 
     pub fn replace(&mut self, turn: TurnView) {
@@ -365,6 +527,7 @@ impl Chat {
             }
         }
         self.reindex();
+        self.prune();
     }
 
     fn reindex(&mut self) {
@@ -632,132 +795,265 @@ impl Chat {
         ])
     }
 
-    pub fn rows(&self, width: usize, focused: bool, now: Instant, ui: &Ui) -> Rows {
+    fn swiping(&self, turn: &str) -> Option<&Live> {
+        self.live.as_ref().filter(|live| matches!(&live.generate, Generate::Swipe(id) if id == turn))
+    }
+
+    fn streams(&self, turn: &str) -> bool {
+        self.live.as_ref().is_some_and(|live| match &live.generate {
+            Generate::Swipe(id) | Generate::Continue(id) => id == turn,
+            Generate::Send(_) => false,
+        })
+    }
+
+    fn last_reasoning(&self) -> Option<usize> {
         let live = self.live.as_ref();
-        let flags = Flags::new(ui);
-        let marked = self.marked();
-        let swiping = |turn: &TurnView| live.filter(|live| live.generate == Generate::Swipe(turn.id.clone()));
         let sending = live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
-        let last = match sending {
+        match sending {
             Some(live) if !live.reasoning.is_empty() => Some(self.turns().len()),
-            _ => (self.turns().iter()).rposition(|turn| match swiping(turn) {
+            _ => (self.turns().iter()).rposition(|turn| match self.swiping(&turn.id) {
                 Some(live) => !live.reasoning.is_empty(),
                 None => (turn.message.as_ref())
                     .and_then(|message| message.model.as_ref())
                     .is_some_and(|model| !model.reasoning.is_empty()),
             }),
+        }
+    }
+
+    pub fn blocks(&self, look: &Look) -> Blocks {
+        let live = self.live.as_ref();
+        if live.is_none() {
+            *self.preview.borrow_mut() = Default::default();
+        }
+        let turns = self.turns();
+        let last = self.last_reasoning();
+        let mut notes: Vec<(usize, usize)> =
+            self.notes.iter().enumerate().map(|(i, note)| (note.after.min(turns.len()), i)).collect();
+        notes.sort_unstable();
+        let mut notes = notes.into_iter().peekable();
+        let mut blocks = Blocks::default();
+        let mut add = |block: Block| {
+            let height = self.height(&block, look);
+            blocks.push(block, height);
         };
-        let mut rows = Rows::default();
         let mut number = 0;
-        let notes = |rows: &mut Rows, after: usize| {
-            for note in self.notes.iter().filter(|note| note.after.min(self.turns().len()) == after) {
-                note_rows(rows, &note.report, width);
+        for at in 0..=turns.len() {
+            while let Some((_, i)) = notes.next_if(|&(after, _)| after == at) {
+                add(Block { key: Key::Note(i), at: i, number: 0, last: false });
+            }
+            let Some(turn) = turns.get(at) else {
+                break;
+            };
+            number += usize::from(turn.message.is_some());
+            add(Block { key: Key::Turn(turn.id.clone()), at, number, last: last == Some(at) });
+        }
+        if live.is_some_and(|live| matches!(live.generate, Generate::Send(_))) {
+            let at = turns.len();
+            add(Block { key: Key::Live, at, number: number + 1, last: last == Some(at) });
+        }
+        if turns.is_empty() && live.is_none() {
+            add(Block { key: Key::Empty, at: 0, number: 0, last: false });
+        }
+        blocks
+    }
+
+    fn height(&self, block: &Block, look: &Look) -> usize {
+        match &block.key {
+            Key::Turn(id) if !self.streams(id) => {
+                (self.block_turn(block)).map_or(1, |turn| self.card_height(turn, block.last, look) + 1)
+            }
+            Key::Empty => 1,
+            _ => self.block_rows(block, look).rows.len(),
+        }
+    }
+
+    fn block_turn(&self, block: &Block) -> Option<&TurnView> {
+        let Key::Turn(id) = &block.key else {
+            return None;
+        };
+        (self.turns().get(block.at).filter(|turn| turn.id == *id)).or_else(|| self.turns().iter().find(|t| t.id == *id))
+    }
+
+    pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
+        let mut rows = Rows::default();
+        match &block.key {
+            Key::Note(i) => {
+                if let Some(note) = self.notes.get(*i) {
+                    note_rows(&mut rows, &note.report, look.width);
+                    rows.push(Line::default());
+                }
+            }
+            Key::Empty => rows.push(Line::styled("No messages yet.", fg(P.muted))),
+            Key::Live => {
+                if let Some(live) = &self.live {
+                    self.live_card(&mut rows, live, block, look);
+                }
+            }
+            Key::Turn(_) => {
+                let Some(turn) = self.block_turn(block) else {
+                    return rows;
+                };
+                let swiping = self.swiping(&turn.id);
+                let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
+                self.card(&mut rows, &Card { turn: shown, number: block.number, swiping, look, last: block.last });
+                if self.marked() == Some(turn.index) {
+                    for row in &mut rows.rows {
+                        row.marked = true;
+                    }
+                }
                 rows.push(Line::default());
             }
-        };
-        notes(&mut rows, 0);
-        for (index, turn) in self.turns().iter().enumerate() {
-            if turn.message.is_some() {
-                number += 1;
-            }
-            let start = rows.rows.len();
-            let swiping = swiping(turn);
-            let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
-            let card = Card { turn: shown, number, swiping, width, focused, now, ui, last: last == Some(index) };
-            self.card(&mut rows, &card);
-            if marked == Some(index) {
-                for row in &mut rows.rows[start..] {
-                    row.marked = true;
-                }
-            }
-            rows.spans.push(start..rows.rows.len());
-            rows.push(Line::default());
-            notes(&mut rows, index + 1);
         }
-        if let Some(live) = live.filter(|live| matches!(live.generate, Generate::Send(_))) {
-            number += 1;
-            match &live.turn {
-                Some(turn) => {
-                    let card = Card {
-                        turn,
-                        number,
-                        swiping: Some(live),
-                        width,
-                        focused,
-                        now,
-                        ui,
-                        last: last == Some(self.turns().len()),
-                    };
-                    self.card(&mut rows, &card);
-                }
-                None => {
-                    let mut header = Vec::new();
-                    if ui.show_message_indices {
-                        header.push(Span::styled(format!("#{number} "), fg(P.muted)));
-                    }
-                    header.push(Span::styled(self.character.clone(), bold(P.assistant)));
-                    rows.push(Line::from(header));
-                    let said = Said {
-                        which: (None, false),
-                        text: &live_text(live, now),
-                        streaming: live.received,
-                        base: Style::new(),
-                    };
-                    self.body(&mut rows, said, width, flags);
-                }
-            }
-        }
-        if self.turns().is_empty() && live.is_none() {
-            rows.push(Line::styled("No messages yet.", fg(P.muted)));
-        }
-        let shown: Vec<&str> =
-            (self.turns().iter()).filter_map(|turn| turn.message.as_ref()).map(|message| message.id.as_str()).collect();
-        self.renders.borrow_mut().retain(|(id, _), _| match id {
-            Some(id) => shown.contains(&id.as_str()),
-            None => live.is_some(),
-        });
         rows
     }
 
-    fn render(&self, rows: &mut Rows, said: Said, indent: usize, width: usize, flags: Flags) {
-        let mut renders = self.renders.borrow_mut();
-        let (rendering, wrapped) =
-            (renders.entry(said.which)).or_insert_with(|| (Rendering::new(flags, said.base), None));
-        if rendering.update(said.text, said.base, flags, said.streaming) {
-            *wrapped = None;
+    fn live_card(&self, rows: &mut Rows, live: &Live, block: &Block, look: &Look) {
+        if let Some(turn) = &live.turn {
+            let card = Card { turn, number: block.number, swiping: Some(live), look, last: block.last };
+            return self.card(rows, &card);
         }
-        let index = rows.texts.len();
-        match wrapped.as_ref().filter(|wrapped| (wrapped.indent, wrapped.width) == (indent, width)) {
-            Some(wrapped) => {
-                rows.rows.extend(wrapped.rows.iter().cloned().map(|mut row| {
-                    if let Some(source) = &mut row.source {
-                        source.text = index;
-                    }
-                    row
-                }));
-                rows.texts.push(said.text.to_owned());
-            }
-            None => {
-                let start = rows.rows.len();
-                rows.lines(said.text, &rendering.lines(), indent, width);
-                *wrapped = Some(Wrapped { indent, width, rows: rows.rows[start..].to_vec() });
-            }
+        let mut header = Vec::new();
+        if look.ui.show_message_indices {
+            header.push(Span::styled(format!("#{} ", block.number), fg(P.muted)));
+        }
+        header.push(Span::styled(self.character.clone(), bold(P.assistant)));
+        rows.push(Line::from(header));
+        let text = live_text(live, look.now);
+        let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };
+        self.body(rows, said, self.shape("", false, look), Flags::new(look.ui));
+    }
+
+    fn shape(&self, turn: &str, open: bool, look: &Look) -> Shape {
+        Shape {
+            revision: self.revisions.get(turn).copied().unwrap_or(0),
+            width: look.width,
+            open,
+            markdown: look.ui.render_markdown,
+            dialogue: look.ui.highlight_dialogue,
+            code: look.ui.highlight_code_syntax,
         }
     }
 
-    fn body(&self, rows: &mut Rows, said: Said, width: usize, flags: Flags) {
+    fn opened(&self, last: bool, ui: &Ui) -> bool {
+        let by_display = match ui.reasoning_display {
+            ReasoningDisplay::AlwaysExpanded => true,
+            ReasoningDisplay::AlwaysCollapsed => false,
+            ReasoningDisplay::LastExpanded => last,
+        };
+        self.open.unwrap_or(by_display)
+    }
+
+    fn with_body<R>(&self, (id, reasoning): Which, f: impl FnOnce(&mut Option<Body>) -> R) -> R {
+        let slot = usize::from(reasoning);
+        let Some(id) = id else {
+            return f(&mut self.preview.borrow_mut()[slot]);
+        };
+        let mut bodies = self.bodies.borrow_mut();
+        if !bodies.contains_key(id) {
+            bodies.insert(id.to_owned(), Default::default());
+        }
+        let entry = bodies.get_mut(id).expect("the entry was just made");
+        f(&mut entry[slot])
+    }
+
+    fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> usize {
+        self.with_body(which, |slot| match slot {
+            Some(body) if body.shape == shape => body.height,
+            _ => {
+                let height = estimate(text, shape.width.saturating_sub(indent));
+                *slot =
+                    Some(Body { shape, height, rendering: slot.take().and_then(|body| body.rendering), rows: None });
+                height
+            }
+        })
+    }
+
+    fn card_height(&self, turn: &TurnView, last: bool, look: &Look) -> usize {
+        let Some(message) = &turn.message else {
+            return 1;
+        };
+        let width = look.width;
+        let model = message.model.as_ref();
+        let durations = model.map_or((0.0, 0.0), |m| (m.content_duration, m.reasoning_duration));
+        let mut height = 1;
+        if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(durations).is_some() {
+            height += 5 + usize::from(generation_tokens(model).is_some());
+        }
+        let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
+        let editing_reasoning = edit.filter(|edit| edit.reasoning);
+        let open = self.opened(last, look.ui) || editing_reasoning.is_some();
+        let shape = self.shape(&turn.id, open, look);
+        let id = Some(message.id.as_str());
+        let reasoning = model.map_or("", |model| model.reasoning.as_str());
+        if !reasoning.is_empty() {
+            height += 1;
+            if open && editing_reasoning.is_none() {
+                height += self.body_height((id, true), shape, reasoning, 4);
+            }
+        }
+        if let Some(edit) = editing_reasoning {
+            height += field_height(edit, width);
+        }
+        match edit.filter(|edit| !edit.reasoning) {
+            Some(edit) => height += field_height(edit, width),
+            None if !blank(&message.content) => height += self.body_height((id, false), shape, &message.content, 2),
+            None => {}
+        }
+        if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
+            height += 1;
+        }
+        height
+    }
+
+    fn render(&self, rows: &mut Rows, said: Said, shape: Shape, indent: usize, flags: Flags) {
+        self.with_body(said.which, |slot| {
+            let body = slot.get_or_insert_with(|| Body { shape, height: 0, rendering: None, rows: None });
+            let Body { shape: kept, height, rendering, rows: wrapped } = body;
+            if *kept != shape {
+                *kept = shape;
+                *wrapped = None;
+            }
+            let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, said.base));
+            if rendering.update(said.text, said.base, flags, said.streaming) {
+                *wrapped = None;
+            }
+            let index = rows.texts.len();
+            match wrapped {
+                Some(wrapped) => {
+                    rows.rows.extend(wrapped.iter().cloned().map(|mut row| {
+                        if let Some(source) = &mut row.source {
+                            source.text = index;
+                        }
+                        row
+                    }));
+                    rows.texts.push(said.text.to_owned());
+                }
+                None => {
+                    #[cfg(test)]
+                    WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
+                    let start = rows.rows.len();
+                    rows.lines(said.text, &rendering.lines(), indent, shape.width);
+                    *height = rows.rows.len() - start;
+                    *wrapped = Some(rows.rows[start..].to_vec());
+                }
+            }
+        });
+    }
+
+    fn body(&self, rows: &mut Rows, said: Said, shape: Shape, flags: Flags) {
         if blank(said.text) {
             return;
         }
         if said.which.0.is_none() && !said.streaming {
-            rows.text(said.text.to_owned(), 2, width, said.base);
+            rows.text(said.text.to_owned(), 2, shape.width, said.base);
             return;
         }
-        self.render(rows, said, 2, width, flags);
+        self.render(rows, said, shape, 2, flags);
     }
 
     fn card(&self, rows: &mut Rows, card: &Card) {
-        let Card { turn, number, swiping, width, focused, now, ui, last } = *card;
+        let Card { turn, number, swiping, look, last } = *card;
+        let Look { width, focused, now, ui } = *look;
         let flags = Flags::new(ui);
         let Some(message) = &turn.message else {
             rows.push(Line::styled("(no message)", fg(P.muted)));
@@ -849,8 +1145,10 @@ impl Chat {
             Some(live) => live.received,
             None => self.live.as_ref().is_some_and(|live| live.generate == continued),
         };
-        let id = swiping.is_none().then(|| message.id.clone());
+        let id = swiping.is_none().then_some(message.id.as_str());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
+        let open = self.opened(last, ui) || editing_reasoning.is_some();
+        let shape = self.shape(&turn.id, open, look);
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
             let summary = if swiping.is_some() && blank(&content) {
@@ -863,22 +1161,16 @@ impl Chat {
             } else {
                 "Thinking...".to_owned()
             };
-            let by_display = match ui.reasoning_display {
-                ReasoningDisplay::AlwaysExpanded => true,
-                ReasoningDisplay::AlwaysCollapsed => false,
-                ReasoningDisplay::LastExpanded => last,
-            };
-            let open = self.open.unwrap_or(by_display) || editing_reasoning.is_some();
             let toggle = if open { "▾" } else { "▸" };
             rows.push(Line::styled(format!("  {toggle} {summary}"), fg(P.muted).add_modifier(Modifier::ITALIC)));
             if open && editing_reasoning.is_none() {
                 let said = Said {
-                    which: (id.clone(), true),
+                    which: (id, true),
                     text: &reasoning,
                     streaming: swiping.is_some() || streaming,
                     base: fg(P.muted),
                 };
-                self.render(rows, said, 4, width, flags);
+                self.render(rows, said, shape, 4, flags);
             }
         }
         if let Some(edit) = editing_reasoning {
@@ -888,7 +1180,7 @@ impl Chat {
             Some(edit) => rows.field(edit, edit.indent(), width, focused),
             None => {
                 let said = Said { which: (id, false), text: &content, streaming, base: Style::new() };
-                self.body(rows, said, width, flags);
+                self.body(rows, said, shape, flags);
             }
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
@@ -906,10 +1198,7 @@ struct Card<'a> {
     turn: &'a TurnView,
     number: usize,
     swiping: Option<&'a Live>,
-    width: usize,
-    focused: bool,
-    now: Instant,
-    ui: &'a Ui,
+    look: &'a Look<'a>,
     last: bool,
 }
 
@@ -965,7 +1254,7 @@ impl Timing {
 }
 
 struct Said<'a> {
-    which: Which,
+    which: Which<'a>,
     text: &'a str,
     streaming: bool,
     base: Style,

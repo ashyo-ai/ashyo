@@ -5,7 +5,8 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::layout::Rect;
 use serde_json::Value;
 
-use super::app::{Action, App, Capture, Command, Drag, Failure, Focus, Listing, Selection, Surface};
+use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Listing, Selection, Surface};
+use super::chat::Rows;
 use super::clipboard;
 use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
 use super::completion::{Dock, Source};
@@ -207,44 +208,54 @@ impl App {
     }
 
     fn transcript_text(&self) -> String {
-        let (start, end) = self.selection_bounds();
-        let rows = &self.transcript.rows;
-        let mut slices: Vec<(usize, usize, usize)> = Vec::new();
-        for (index, row) in rows.rows.iter().enumerate().take(end.0 + 1).skip(start.0) {
-            let Some(source) = &row.source else {
-                continue;
-            };
-            let (from, to) = match &source.rendered {
-                None => {
-                    let text = &rows.texts[source.text][source.range.clone()];
-                    let from = if index == start.0 { byte_at(text, start.1.saturating_sub(source.indent)) } else { 0 };
-                    let to = if index == end.0 {
-                        byte_after(text, (end.1 + 1).saturating_sub(source.indent))
-                    } else {
-                        text.len()
-                    };
-                    (source.range.start + from, source.range.start + to.max(from))
+        let (Some(chat), Some((start, end))) = (&self.chat, self.selection_bounds()) else {
+            return String::new();
+        };
+        let blocks = &self.transcript.blocks;
+        let look = self.look();
+        let built: Vec<Rows> = (start.0..=end.0).map(|at| chat.block_rows(&blocks.list()[at], &look)).collect();
+        let mut slices: Vec<(usize, usize, usize, usize)> = Vec::new();
+        for (block, rows) in built.iter().enumerate() {
+            for (row, each) in rows.rows.iter().enumerate() {
+                let spot = (start.0 + block, row);
+                let (first, last) = (spot == (start.0, start.1), spot == (end.0, end.1));
+                let Some(source) =
+                    each.source.as_ref().filter(|_| ((start.0, start.1)..=(end.0, end.1)).contains(&spot))
+                else {
+                    continue;
+                };
+                let (from, to) = match &source.rendered {
+                    None => {
+                        let text = &rows.texts[source.text][source.range.clone()];
+                        let from = if first { byte_at(text, start.2.saturating_sub(source.indent)) } else { 0 };
+                        let to =
+                            if last { byte_after(text, (end.2 + 1).saturating_sub(source.indent)) } else { text.len() };
+                        (source.range.start + from, source.range.start + to.max(from))
+                    }
+                    Some(rendered) => {
+                        let range = &source.range;
+                        let from = match start.2.checked_sub(source.indent) {
+                            Some(column) if first => rendered.at(column).map_or(range.end, |said| said.start),
+                            _ => range.start,
+                        };
+                        let to = match end.2.checked_sub(source.indent) {
+                            _ if !last => range.end,
+                            Some(column) => rendered.at(column).map_or(range.end, |said| said.end),
+                            None => range.start,
+                        };
+                        (from, to.max(from))
+                    }
+                };
+                match slices.last_mut() {
+                    Some((at, text, _, kept)) if (*at, *text) == (block, source.text) => *kept = (*kept).max(to),
+                    _ => slices.push((block, source.text, from, to)),
                 }
-                Some(rendered) => {
-                    let range = &source.range;
-                    let from = match start.1.checked_sub(source.indent) {
-                        Some(column) if index == start.0 => rendered.at(column).map_or(range.end, |said| said.start),
-                        _ => range.start,
-                    };
-                    let to = match end.1.checked_sub(source.indent) {
-                        _ if index != end.0 => range.end,
-                        Some(column) => rendered.at(column).map_or(range.end, |said| said.end),
-                        None => range.start,
-                    };
-                    (from, to.max(from))
-                }
-            };
-            match slices.last_mut() {
-                Some((text, _, last)) if *text == source.text => *last = (*last).max(to),
-                _ => slices.push((source.text, from, to)),
             }
         }
-        slices.iter().filter_map(|&(text, from, to)| rows.texts[text].get(from..to)).collect::<Vec<_>>().join("\n\n")
+        (slices.iter())
+            .filter_map(|&(block, text, from, to)| built[block].texts[text].get(from..to))
+            .collect::<Vec<_>>()
+            .join("\n\n")
     }
 
     fn clear_selection(&mut self) {
@@ -616,14 +627,6 @@ impl App {
         }
     }
 
-    pub fn scroll_transcript(&mut self, rows: isize) {
-        let visible = usize::from(self.layout.transcript);
-        let total = self.transcript.rows.rows.len();
-        let view = &mut self.transcript;
-        view.offset = moved(view.offset, rows, visible, total);
-        view.pinned = view.offset >= total.saturating_sub(visible);
-    }
-
     pub fn scroll_prompt(&mut self, rows: isize) {
         let visible = usize::from(self.layout.prompt_content);
         let total = self.prompt_lines().len();
@@ -811,10 +814,10 @@ impl App {
         self.scroll_transcript(rows);
     }
 
-    fn transcript_cell(&self, x: u16, y: u16) -> (usize, usize) {
-        let total = self.transcript.rows.rows.len();
-        let row = (self.transcript.offset + usize::from(y)).min(total.saturating_sub(1));
-        (row, usize::from(x.saturating_sub(2)))
+    fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
+        let blocks = &self.transcript.blocks;
+        let (at, row) = blocks.locate((self.transcript.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
+        Some(End { key: blocks.list()[at].key.clone(), row, column: usize::from(x.saturating_sub(2)) })
     }
 
     fn composer_byte(&self, x: u16, y: u16) -> usize {
@@ -835,7 +838,7 @@ impl App {
             self.set_focus(Focus::Transcript);
             if self.chat.is_some() && y < layout.transcript {
                 let cell = self.transcript_cell(x, y);
-                self.selection = Selection { anchor: cell, head: cell, on: false };
+                self.selection = Selection { anchor: cell.clone(), head: cell, on: false };
                 self.drag = Some(Drag::Transcript);
             }
         } else if y < layout.composer_top() {

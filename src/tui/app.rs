@@ -15,7 +15,7 @@ use log::error;
 use serde_json::{Map, Value};
 
 use super::board::{Ask, Board, Choosing, Mode};
-use super::chat::{Chat, Note, Rows};
+use super::chat::{Blocks, Chat, Key, Note};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
@@ -172,12 +172,13 @@ pub enum Command {
 
 #[derive(Debug, Clone, Default)]
 pub struct Transcript {
-    pub offset: usize,
+    pub anchor: Option<(Key, usize)>,
+    pub top: usize,
     pub pinned: bool,
     pub follow: bool,
-    pub rows: Rows,
+    pub blocks: Blocks,
     pub query: String,
-    pub matches: Vec<usize>,
+    pub matches: Vec<(Key, usize)>,
     pub current: usize,
 }
 
@@ -193,10 +194,17 @@ pub enum Docked {
     Delete(Action),
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct End {
+    pub key: Key,
+    pub row: usize,
+    pub column: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Selection {
-    pub anchor: (usize, usize),
-    pub head: (usize, usize),
+    pub anchor: Option<End>,
+    pub head: Option<End>,
     pub on: bool,
 }
 
@@ -419,7 +427,8 @@ impl App {
         }
         self.close_docked();
         self.selection = Selection::default();
-        self.transcript.offset = 0;
+        self.transcript.anchor = None;
+        self.transcript.top = 0;
         self.transcript.pinned = true;
         Ok(())
     }

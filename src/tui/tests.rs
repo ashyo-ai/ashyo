@@ -747,25 +747,25 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     press(&mut app, &[KeyCode::Esc]);
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
-    let bottom = app.transcript.offset;
+    let bottom = app.transcript.top;
     assert!(app.transcript.pinned && bottom > 0);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
-    assert_eq!((app.transcript.offset, app.transcript.pinned), (bottom - 3, false));
+    assert_eq!((app.transcript.top, app.transcript.pinned), (bottom - 3, false));
     draw(&mut app, 80, 24);
-    assert_eq!(app.transcript.offset, bottom - 3, "the window holds its place");
+    assert_eq!(app.transcript.top, bottom - 3, "the window holds its place");
     mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
-    assert_eq!(app.transcript.offset, bottom, "the status row scrolls the transcript");
+    assert_eq!(app.transcript.top, bottom, "the status row scrolls the transcript");
     for n in 0..9 {
         type_text(&mut app, &format!("line {n}"));
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }
     draw(&mut app, 80, 24);
-    let (top, bottom) = (app.layout.composer_top(), app.transcript.offset);
+    let (top, bottom) = (app.layout.composer_top(), app.transcript.top);
     assert_eq!(app.composer_offset, 5);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 2);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
-        (app.composer_offset, app.transcript.offset),
+        (app.composer_offset, app.transcript.top),
         (2, bottom),
         "the composer's window moves, the transcript stays"
     );
@@ -1523,8 +1523,7 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     assert!((0..app.layout.transcript).all(|y| buffer[(0, y)].symbol() != "┃"), "no mark without focus");
     to_transcript(&mut app);
     let buffer = draw(&mut app, 80, 24);
-    let newest = (app.transcript.rows.rows.iter()).position(|row| row.line.to_string().contains("message 29")).unwrap()
-        - app.transcript.offset;
+    let newest = usize::from(row_of(&buffer, "message 29"));
     for y in [newest - 1, newest] {
         assert_eq!(
             (buffer[(0, y as u16)].symbol(), fg_at(&buffer, 0, y as u16)),
@@ -1534,27 +1533,24 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     }
     assert_eq!(text_row(&buffer, newest as u16 - 2), "", "a blank between cards");
     assert_eq!(shown_chat(&app).marked(), Some(29));
-    let spans = app.transcript.rows.spans.clone();
-    let last = app.transcript.rows.rows.len() - usize::from(app.layout.transcript);
+    let blocks = &app.transcript.blocks;
+    let starts: Vec<usize> = (0..blocks.len()).map(|at| blocks.start(at)).collect();
+    let last = blocks.total() - usize::from(app.layout.transcript);
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    assert_eq!((shown_chat(&app).marked(), app.transcript.offset), (Some(28), spans[28].start.min(last)));
+    assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(28), starts[28].min(last)));
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     assert_eq!(shown_chat(&app).mark, None, "the newest is followed");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     assert_eq!(
-        (app.focus, shown_chat(&app).marked(), app.transcript.offset),
+        (app.focus, shown_chat(&app).marked(), app.transcript.top),
         (Focus::Composer, Some(0), 0),
         "from any focus"
     );
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    assert_eq!(
-        (shown_chat(&app).marked(), app.transcript.offset),
-        (Some(2), spans[2].start),
-        "its first row at the top"
-    );
+    assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(2), starts[2]), "its first row at the top");
     assert!(row(&draw(&mut app, 80, 24), 0).contains("#3 User"));
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     type_text(&mut app, "ab");
@@ -1566,19 +1562,19 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
         press(&mut app, &[code]);
         draw(&mut app, 80, 24);
         assert_eq!(
-            (app.transcript.pinned, app.transcript.offset == 0, shown_chat(&app).marked()),
+            (app.transcript.pinned, app.transcript.top == 0, shown_chat(&app).marked()),
             (pinned, !pinned, Some(2)),
             "{code:?} scrolls only"
         );
     }
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Up]);
-    assert_eq!(app.transcript.offset, 1, "down and up scroll a row");
+    assert_eq!(app.transcript.top, 1, "down and up scroll a row");
     press(&mut app, &[KeyCode::End]);
     draw(&mut app, 80, 24);
-    let top = app.transcript.offset;
+    let top = app.transcript.top;
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     let marked = shown_chat(&app).marked().unwrap();
-    assert!(marked > 20 && app.transcript.offset <= top, "off screen, the jump counts from the window's top: {marked}");
+    assert!(marked > 20 && app.transcript.top <= top, "off screen, the jump counts from the window's top: {marked}");
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     assert!(shown_chat(&app).mark.is_none() && app.transcript.pinned);
 }
@@ -1595,24 +1591,27 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("find / MESSAGE 1".to_owned(), P.accent));
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
-    let found = app.transcript.matches.clone();
+    let blocks = &app.transcript.blocks;
+    let found: Vec<usize> = (app.transcript.matches.iter())
+        .map(|(key, nth)| blocks.start(blocks.position(key).unwrap()) + 1 + nth)
+        .collect();
     assert_eq!(found.len(), 11, "message 1 and message 10 to 19, whatever the case");
-    assert_eq!(app.transcript.offset, found[0]);
+    assert_eq!(app.transcript.top, found[0]);
     let buffer = draw(&mut app, 80, 24);
-    let y = (found[0] - app.transcript.offset) as u16;
+    let y = (found[0] - app.transcript.top) as u16;
     assert_eq!(text_row(&buffer, y), "    message 1");
     assert_eq!((buffer[(4, y)].bg, buffer[(4, y)].fg), (P.selected_bg, P.accent), "the match the search is on");
     assert!(buffer[(4, y)].modifier.contains(Modifier::BOLD));
     assert_eq!(buffer[(13, y)].bg, P.base, "only the run that matches");
-    if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.offset < 20) {
-        let y = (next - app.transcript.offset) as u16;
+    if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.top < 20) {
+        let y = (next - app.transcript.top) as u16;
         assert_eq!((buffer[(4, y)].bg, buffer[(4, y)].fg), (P.selected_bg, P.text), "every other match on the band");
     }
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!((app.transcript.current, app.transcript.offset), (1, found[1]));
+    assert_eq!((app.transcript.current, app.transcript.top), (1, found[1]));
     press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
     assert_eq!(app.transcript.current, 10, "wrapping");
-    assert_eq!(app.transcript.offset, found[10].min(app.transcript.rows.rows.len() - 20));
+    assert_eq!(app.transcript.top, found[10].min(app.transcript.blocks.total() - 20));
     press(&mut app, &[KeyCode::Char('/')]);
     type_text(&mut app, "zebra");
     press(&mut app, &[KeyCode::Esc]);
@@ -3276,9 +3275,9 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
         assert!(app.focus == Focus::Transcript && !app.selection.on && app.selected_text().is_none());
     }
     drag(&mut app, (4, 0), (10, layout.transcript + 1));
-    let (_, head) = app.selection_bounds();
+    let (_, head) = app.selection_bounds().unwrap();
     assert!(
-        head.0 < app.transcript.offset + usize::from(layout.transcript),
+        app.transcript.blocks.start(head.0) + head.1 < app.transcript.top + usize::from(layout.transcript),
         "the drag stays on the transcript's drawn rows"
     );
 }
@@ -3497,7 +3496,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let long = chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
-    let offset = app.transcript.offset;
+    let offset = app.transcript.top;
     command(&mut app, "/inspector");
     set_live(&mut app, Generate::Send(String::new()));
     app.perform(Action::OpenChat(id.clone()));
@@ -3517,7 +3516,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     app.perform(Action::OpenChat(long.clone()));
     let chat = shown_chat(&app);
     assert!(chat.id == long && chat.inspector, "its state kept");
-    assert!(app.transcript.offset == offset && !app.transcript.pinned, "its window kept");
+    assert!(app.transcript.top == offset && !app.transcript.pinned, "its window kept");
     assert_shows(&mut app, "  Once upon");
     let parked = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
     assert_eq!(
@@ -4341,14 +4340,19 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert!(app.boxes.is_empty(), "a switch closes");
 }
 
+fn all_rows(app: &App) -> Vec<super::chat::Row> {
+    let (chat, look) = (shown_chat(app), app.look());
+    (chat.blocks(&look).list().iter()).flat_map(|block| chat.block_rows(block, &look).rows).collect()
+}
+
 fn rendered(app: &App) -> Vec<String> {
-    let rows = app.transcript_rows().rows;
+    let rows = all_rows(app);
     let texts: Vec<String> = (rows.iter()).map(|row| super::transcript::line_text(&row.line)).collect();
     texts[1..texts.len() - 2].to_vec()
 }
 
 fn spans_of(app: &App, text: &str) -> Vec<(String, Style)> {
-    let rows = app.transcript_rows().rows;
+    let rows = all_rows(app);
     let row = (rows.iter())
         .find(|row| super::transcript::line_text(&row.line).contains(text))
         .unwrap_or_else(|| panic!("no row says {text:?}"));
@@ -4356,7 +4360,7 @@ fn spans_of(app: &App, text: &str) -> Vec<(String, Style)> {
 }
 
 fn style_of(app: &App, text: &str) -> Style {
-    let rows = app.transcript_rows().rows;
+    let rows = all_rows(app);
     (rows.iter().flat_map(|row| row.line.spans.iter()))
         .find(|span| span.content == text)
         .unwrap_or_else(|| panic!("no span says {text:?}"))
@@ -4500,7 +4504,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
     let streamed = |app: &App| -> Vec<String> {
-        (app.transcript_rows().rows.iter().skip(1)).map(|row| super::transcript::line_text(&row.line)).collect()
+        (all_rows(app).iter().skip(1)).map(|row| super::transcript::line_text(&row.line)).collect()
     };
     let send = |app: &mut App, text: &str| {
         events.send(delta(&chat_id, "t", text)).unwrap();
@@ -4509,7 +4513,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
     send(&mut app, "# Head\n\nFirst paragraph.\n\n```rust\nfn main");
     assert_eq!(
         blocks_rendered(|| {
-            app.transcript_rows();
+            all_rows(&app);
         }),
         3,
         "the heading, the paragraph, and the pending fence"
@@ -4519,7 +4523,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
     assert_eq!(spans_of(&app, "fn main")[1].0, "fn", "the open fence is terminated and highlighted");
     assert_eq!(
         blocks_rendered(|| {
-            app.transcript_rows();
+            all_rows(&app);
         }),
         0,
         "nothing new, nothing parsed"
@@ -4528,7 +4532,7 @@ fn a_streamed_reply_parses_only_its_pending_block() {
         send(&mut app, text);
         assert_eq!(
             blocks_rendered(|| {
-                app.transcript_rows();
+                all_rows(&app);
             }),
             1,
             "only the pending fence after {text:?}"
@@ -4763,10 +4767,10 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     for text in ["Ünï **cödé** one\r", "\ntwo é\r", "\r", "\nthree"] {
         events.send(delta(&chat_id, "t", text)).unwrap();
         app.drain_events();
-        app.transcript_rows();
+        all_rows(&app);
     }
     let rows: Vec<String> =
-        (app.transcript_rows().rows.iter().skip(1)).map(|row| super::transcript::line_text(&row.line)).collect();
+        (all_rows(&app).iter().skip(1)).map(|row| super::transcript::line_text(&row.line)).collect();
     assert_eq!(rows, ["  Ünï cödé one", "  two é", "  ", "  three"]);
 }
 
@@ -4811,7 +4815,7 @@ fn figured_chat(app: &mut App, figures: Figures) -> String {
 }
 
 fn card_rows(app: &App) -> Vec<String> {
-    (app.transcript_rows().rows.iter()).map(|row| super::transcript::line_text(&row.line)).collect()
+    (all_rows(app).iter()).map(|row| super::transcript::line_text(&row.line)).collect()
 }
 
 fn header(app: &App) -> String {
@@ -5580,4 +5584,290 @@ fn the_divider_sits_at_the_category_width_capped_at_half() {
         assert_eq!(divider - window.x, (longest + 4).min(content / 2), "at {width} columns");
     }
     assert!(capped, "an odd content width where half of it binds");
+}
+
+fn add_long_turns(app: &App, id: &str, turns: std::ops::Range<usize>) {
+    for n in turns {
+        add_model_turn(app, id, &format!("Turn {n} opens.\n\nIt goes on.\n\nIt closes."), &format!("Thinks {n}."));
+    }
+}
+
+fn long_chat(app: &mut App, count: usize) -> String {
+    let id = app.runtime.create_chat(None);
+    add_long_turns(app, &id, 0..count);
+    app.perform(Action::OpenChat(id.clone()));
+    id
+}
+
+fn costs(app: &mut App, width: u16, height: u16) -> (usize, usize) {
+    let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
+    let rendered = blocks_rendered(|| {
+        draw(app, width, height);
+    });
+    (rendered, super::chat::WRAPPED_BODIES.with(Cell::get) - wraps)
+}
+
+fn turn_id(app: &App, said: &str) -> String {
+    let turns = shown_chat(app).turns();
+    let turn = turns.iter().find(|turn| turn.message.as_ref().is_some_and(|message| message.content.contains(said)));
+    turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id.clone()
+}
+
+#[test]
+fn a_frame_renders_and_wraps_only_the_blocks_it_shows() {
+    let (mut app, _events) = start("virtual-frame");
+    long_chat(&mut app, 200);
+    assert_eq!(costs(&mut app, 80, 24), (9, 3), "three paragraphs of each of the three blocks under the window");
+    assert_eq!(costs(&mut app, 80, 24), (0, 0), "the same window again");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('g')]);
+    assert_eq!(costs(&mut app, 80, 24), (9, 3), "the top's three");
+    assert_eq!(costs(&mut app, 80, 24), (0, 0));
+}
+
+#[test]
+fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
+    let (mut app, events) = start("virtual-reorder");
+    let id = long_chat(&mut app, 200);
+    to_transcript(&mut app);
+    costs(&mut app, 80, 24);
+    app.perform(Action::DeleteTurn(turn_id(&app, "Turn 0 ")));
+    assert_eq!(costs(&mut app, 80, 24), (0, 0), "a delete above the window");
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "Turn 199 opens");
+    assert!(row(&buffer, y - 2).contains("#199 Assistant"), "renumbered: {}", row(&buffer, y - 2));
+    assert_eq!(buffer[(0, y)].symbol(), "┃", "the mark on the newest");
+    app.perform(Action::MoveTurn(turn_id(&app, "Turn 199 "), 197));
+    assert_eq!(costs(&mut app, 80, 24), (0, 0), "a move within the window");
+    let buffer = draw(&mut app, 80, 24);
+    let (moved, passed) = (row_of(&buffer, "Turn 199 opens"), row_of(&buffer, "Turn 198 opens"));
+    assert!(moved < passed && row(&buffer, moved - 2).contains("#198 ") && row(&buffer, passed - 2).contains("#199 "));
+    assert!(buffer[(0, moved)].symbol() == "┃" && buffer[(0, passed)].symbol() != "┃", "the mark goes with it");
+    command(&mut app, "/delete");
+    press(&mut app, &[KeyCode::Char(' ')]);
+    assert_eq!(costs(&mut app, 80, 24), (0, 0), "a tick");
+    let buffer = draw(&mut app, 80, 24);
+    assert!(row(&buffer, row_of(&buffer, "Turn 199 opens") - 2).contains("✔ #198 "));
+    press(&mut app, &[KeyCode::Esc]);
+    let added = add_model_turn(&app, &id, "Turn 200 opens.\n\nIt goes on.\n\nIt closes.", "");
+    events.send(turn_event!(Append, &id, added)).unwrap();
+    app.drain_events();
+    assert_eq!(costs(&mut app, 80, 24), (3, 1), "the inserted block's body alone");
+    assert_shows(&mut app, "#200 Assistant");
+}
+
+#[test]
+fn a_scheme_change_restyles_the_window_and_keeps_every_height() {
+    let (mut app, _events) = start("virtual-scheme");
+    long_chat(&mut app, 200);
+    costs(&mut app, 80, 24);
+    let shown = |app: &mut App| (rows(&draw(app, 80, 24)), app.transcript.blocks.total());
+    let before = shown(&mut app);
+    app.ui.color_scheme = ColorScheme::RoseGraphite;
+    assert_eq!(costs(&mut app, 80, 24), (9, 3), "the window's bodies alone");
+    assert_eq!(shown(&mut app), before, "no height moves");
+    open_settings(&mut app, Category::Appearance);
+    select_row(&mut app, "Theme colors", 0);
+    press(&mut app, &[KeyCode::Enter, KeyCode::Down]);
+    assert!(settings(&mut app).previewed_scheme().is_some_and(|scheme| scheme != ColorScheme::RoseGraphite));
+    let total = before.1;
+    assert_eq!(costs(&mut app, 80, 24), (9, 3), "the preview renders the window's bodies alone");
+    assert_eq!(app.transcript.blocks.total(), total);
+}
+
+#[test]
+fn a_delta_rewraps_only_the_live_block_at_any_length() {
+    let (mut app, _events) = start("virtual-stream");
+    let id = long_chat(&mut app, 200);
+    costs(&mut app, 80, 24);
+    set_live(&mut app, Generate::Send(String::new()));
+    let mut reply = add_model_turn(&app, &id, "", "");
+    app.handle_event(turn_event!(Start, &id, reply.clone()));
+    for content in ["Once", " upon", " a time."] {
+        app.handle_event(delta(&id, &reply.id, content));
+        assert_eq!(costs(&mut app, 80, 24).1, 1, "the live card's body alone after {content:?}");
+    }
+    reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
+    app.handle_event(turn_event!(Finished, &id, reply.clone()));
+    costs(&mut app, 80, 24);
+    set_live(&mut app, Generate::Continue(reply.id.clone()));
+    app.handle_event(turn_event!(Start, &id, reply.clone()));
+    for content in [" The end", " came."] {
+        app.handle_event(delta(&id, &reply.id, content));
+        assert_eq!(costs(&mut app, 80, 24).1, 1, "the continued turn's body alone after {content:?}");
+    }
+    assert_shows(&mut app, "  Once upon a time. The end came.");
+}
+
+#[test]
+fn the_window_holds_its_rows_through_height_changes_above_it() {
+    let (mut app, _events) = start("virtual-anchor");
+    let id = app.runtime.create_chat(None);
+    add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
+    add_long_turns(&app, &id, 0..200);
+    app.perform(Action::OpenChat(id));
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    for _ in 0..101 {
+        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    }
+    let top = |app: &mut App, width: u16| {
+        let buffer = draw(app, width, 24);
+        (row_of(&buffer, "Assistant"), row(&buffer, row_of(&buffer, "opens")).contains("Turn 100 opens"))
+    };
+    assert_eq!(top(&mut app, 80), (0, true), "the jump puts the card's first row at the top");
+    ctrl(&mut app, 'o');
+    assert_eq!(top(&mut app, 80), (0, true), "every block above opened");
+    ctrl(&mut app, 'o');
+    app.ui.render_markdown = false;
+    assert_eq!(top(&mut app, 80), (0, true), "a flag changed");
+    app.ui.render_markdown = true;
+    app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
+    assert_eq!(top(&mut app, 80), (0, true), "the timing lines under the first header");
+    let first = shown_chat(&app).turns()[1].message.clone().unwrap();
+    app.perform(Action::EditMessage(first.id, "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned()));
+    assert_eq!(top(&mut app, 80), (0, true), "an edit above");
+    assert_eq!(top(&mut app, 100), (0, true), "a resize");
+    assert_eq!(top(&mut app, 80), (0, true));
+}
+
+#[test]
+fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
+    let (mut app, events) = start("virtual-anchor-turn");
+    let id = app.runtime.create_chat(None);
+    add_long_turns(&app, &id, 0..60);
+    let tall = |name: &str| (0..15).map(|n| format!("{name} {n}.")).collect::<Vec<_>>().join("\n\n");
+    for name in ["Tall", "Taller"] {
+        add_model_turn(&app, &id, &tall(name), "");
+    }
+    app.perform(Action::OpenChat(id.clone()));
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    for _ in 0..30 {
+        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    }
+    let top = |app: &mut App| {
+        let buffer = draw(app, 80, 24);
+        assert_eq!(row_of(&buffer, "Assistant"), 0, "a card's first row at the top");
+        text_row(&buffer, row_of(&buffer, "opens")).trim_start_matches(['┃', ' ']).to_owned()
+    };
+    assert_eq!(top(&mut app), "Turn 30 opens.");
+    app.perform(Action::MoveTurn(turn_id(&app, "Turn 30 "), 31));
+    assert_eq!(top(&mut app), "Turn 30 opens.", "the moved turn carries the window");
+    app.perform(Action::DeleteTurn(turn_id(&app, "Turn 30 ")));
+    assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
+    for _ in 0..40 {
+        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    }
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
+    app.perform(Action::DeleteTurn(turn_id(&app, "Taller 0.")));
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Tall 0.")), (0, 1), "the last deleted, the previous");
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    draw(&mut app, 80, 24);
+    let added = add_model_turn(&app, &id, &tall("Newest"), "");
+    events.send(turn_event!(Append, &id, added)).unwrap();
+    app.drain_events();
+    let buffer = draw(&mut app, 80, 24);
+    assert!(app.transcript.pinned && row(&buffer, 17).contains("Newest 14."), "pinned as the tail grows");
+}
+
+fn fenced_chat(app: &mut App, count: usize) {
+    let id = app.runtime.create_chat(None);
+    for n in 0..count {
+        add_user_turn(app, &id, &format!("Turn {n} opens.\n\n```\ncode\n```\n\nIt closes."));
+    }
+    app.perform(Action::OpenChat(id));
+}
+
+#[test]
+fn the_scrollbar_settles_as_estimates_become_rows_shown() {
+    let (mut app, _events) = start("virtual-scrollbar");
+    fenced_chat(&mut app, 100);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('g')]);
+    let mut buffer = draw(&mut app, 80, 24);
+    assert_eq!(app.transcript.blocks.total(), 3 * 7 + 97 * 9, "three cards drawn, the rest estimated");
+    for _ in 0..20 {
+        let total = app.transcript.blocks.total();
+        press(&mut app, &[KeyCode::Down; 5]);
+        let next = draw(&mut app, 80, 24);
+        assert_eq!(
+            (0..15).map(|y| text_row(&next, y)).collect::<Vec<_>>(),
+            (5..20).map(|y| text_row(&buffer, y)).collect::<Vec<_>>()
+        );
+        assert!(app.transcript.blocks.total() <= total);
+        buffer = next;
+    }
+    assert_eq!(app.transcript.blocks.total(), 18 * 7 + 82 * 9, "settled where the window went");
+}
+
+#[test]
+fn a_resize_flag_or_fold_wraps_only_the_window() {
+    let (mut app, _events) = start("virtual-rewrap");
+    long_chat(&mut app, 200);
+    costs(&mut app, 80, 24);
+    assert_eq!(costs(&mut app, 100, 24), (0, 3), "a resize rewraps the window's bodies");
+    app.ui.highlight_dialogue = false;
+    assert_eq!(costs(&mut app, 100, 24), (9, 3), "a flag renders them again");
+    ctrl(&mut app, 'o');
+    assert_eq!(costs(&mut app, 100, 24), (3, 6), "Ctrl-O renders the reasoning shown and rewraps the window");
+}
+
+#[test]
+fn scrolling_up_steps_the_real_rows_of_estimated_cards() {
+    let (mut app, _events) = start("virtual-scroll-up");
+    fenced_chat(&mut app, 100);
+    let mut buffer = draw(&mut app, 80, 24);
+    for _ in 0..20 {
+        mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
+        let next = draw(&mut app, 80, 24);
+        let shifted: Vec<String> = (3..20).map(|y| text_row(&next, y)).collect();
+        assert_eq!(shifted, (0..17).map(|y| text_row(&buffer, y)).collect::<Vec<_>>(), "three rows up");
+        buffer = next;
+    }
+}
+
+#[test]
+fn the_current_match_stays_on_its_row_as_heights_change() {
+    let (mut app, _events) = start("virtual-search");
+    long_chat(&mut app, 200);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    type_text(&mut app, "Turn 150 opens");
+    press(&mut app, &[KeyCode::Enter]);
+    let current = |app: &mut App| {
+        let buffer = draw(app, 80, 24);
+        let y = row_of(&buffer, "Turn 150 opens");
+        (buffer[(4, y)].fg, buffer[(4, y)].modifier.contains(Modifier::BOLD))
+    };
+    assert_eq!(current(&mut app), (P.accent, true));
+    let first = shown_chat(&app).turns()[1].message.clone().unwrap();
+    app.perform(Action::EditMessage(first.id, "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned()));
+    assert_eq!(current(&mut app), (P.accent, true), "an edit above");
+    ctrl(&mut app, 'o');
+    assert_eq!(current(&mut app), (P.accent, true), "every block above opened");
+}
+
+#[test]
+fn a_selection_holds_its_text_as_heights_above_settle() {
+    let (mut app, _events) = start("virtual-selection");
+    fenced_chat(&mut app, 100);
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "Turn 99 opens");
+    assert_eq!(drag_select(&mut app, (4, y), (16, y)), "Turn 99 opens");
+    for _ in 0..3 {
+        press(&mut app, &[KeyCode::Up]);
+        let buffer = draw(&mut app, 80, 24);
+        let y = row_of(&buffer, "Turn 99 opens");
+        assert!(buffer[(4, y)].bg == P.selection && buffer[(17, y)].bg != P.selection, "the band on its text");
+        assert_eq!(app.selected_text().as_deref(), Some("Turn 99 opens"));
+    }
+    app.perform(Action::DeleteTurn(turn_id(&app, "Turn 99 ")));
+    draw(&mut app, 80, 24);
+    assert!(!app.selection.on && app.selected_text().is_none(), "its card deleted, the selection goes");
 }

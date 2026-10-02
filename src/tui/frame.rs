@@ -7,13 +7,13 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, Docked, Focus, Surface};
+use super::app::{App, Docked, End, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
 use super::scroll::{MARKER, draw_lines, draw_list, fitted, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
-use super::transcript::{DELETE_KEYS, DELETE_QUESTION, line_text, matches};
+use super::transcript::{DELETE_KEYS, DELETE_QUESTION, Point, line_text, matches};
 use super::{keyshelp, status};
 
 pub const MIN_WIDTH: u16 = 24;
@@ -242,52 +242,35 @@ impl App {
         let (w, _) = self.size;
         let visible = usize::from(self.layout.transcript);
         let region = Rect::new(0, 0, w, self.layout.transcript);
-        let Some(chat) = &self.chat else {
-            self.transcript.rows = Default::default();
+        if self.chat.is_none() {
+            self.transcript.blocks = Default::default();
             return;
-        };
+        }
+        self.lay_out_transcript();
+        if self.transcript.follow {
+            self.follow(visible);
+        }
+        let shown = self.window(visible);
         let focused = self.focus == Focus::Transcript;
-        let rows = chat.rows(self.text_width(), focused, self.now(), &self.ui);
-        let total = rows.rows.len();
-        let last = total.saturating_sub(visible);
         let text = self.text_width() as u16;
-        let (start, end) = self.selection_bounds();
-        let view = &mut self.transcript;
-        if view.follow {
-            view.follow = false;
-            let marked = rows.rows.iter().position(|row| row.marked);
-            if let Some(cursor) = rows.cursor {
-                view.offset = follow_row(view.offset, cursor, visible, total);
-                view.pinned = view.offset >= last;
-            } else if let Some(start) = marked {
-                let end = start + rows.rows[start..].iter().take_while(|row| row.marked).count();
-                view.offset =
-                    if end - start > visible { start } else { view.offset.min(start).max(end.saturating_sub(visible)) };
-                view.pinned = view.offset >= last;
-            }
+        let bounds = self.selection_bounds().filter(|_| self.selection.on);
+        if self.transcript.current >= self.transcript.matches.len() {
+            self.transcript.current = 0;
         }
-        if view.pinned {
-            view.offset = last;
-        }
-        view.offset = view.offset.min(last);
-        view.matches = super::transcript::find(&rows, &view.query);
-        if view.current >= view.matches.len() {
-            view.current = 0;
-        }
-        let current = view.matches.get(view.current).copied();
+        let current = self.current_match(&shown);
+        let view = &self.transcript;
         let buffer = frame.buffer_mut();
-        for (i, row) in rows.rows.iter().skip(view.offset).take(visible).enumerate() {
+        for (i, (spot, row)) in shown.iter().enumerate() {
             let y = i as u16;
             if focused && row.marked {
                 buffer[(0, y)].set_symbol("┃").set_style(fg(P.accent));
             }
             put(buffer, TRANSCRIPT_GUTTER, y, &row.line, text);
-            let index = view.offset + i;
             let shown = line_text(&row.line);
             for (n, found) in matches(&shown, &view.query).into_iter().enumerate() {
                 let from = width(&shown[..found.start]).min(usize::from(text)) as u16;
                 let to = width(&shown[..found.end]).min(usize::from(text)) as u16;
-                let style = if n == 0 && current == Some(index) {
+                let style = if n == 0 && current == Some(*spot) {
                     Style::new().bg(P.selected_bg).fg(P.accent).add_modifier(Modifier::BOLD)
                 } else {
                     Style::new().bg(P.selected_bg).fg(P.text)
@@ -295,10 +278,13 @@ impl App {
                 let cells = Rect::new(TRANSCRIPT_GUTTER + from, y, to - from, 1);
                 buffer.set_style(cells, style);
             }
-            if self.selection.on && row.source.is_some() && (start.0..=end.0).contains(&index) {
+            if let Some((start, end)) = bounds
+                && row.source.is_some()
+                && ((start.0, start.1)..=(end.0, end.1)).contains(spot)
+            {
                 let row_width = width(&row.line.to_string());
-                let from = if index == start.0 { start.1 } else { 0 };
-                let to = if index == end.0 { end.1 + 1 } else { row_width };
+                let from = if *spot == (start.0, start.1) { start.2 } else { 0 };
+                let to = if *spot == (end.0, end.1) { end.2 + 1 } else { row_width };
                 let to = to.min(row_width).min(usize::from(text));
                 if from < to {
                     let cells = Rect::new(TRANSCRIPT_GUTTER + from as u16, y, (to - from) as u16, 1);
@@ -306,13 +292,17 @@ impl App {
                 }
             }
         }
-        scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.offset, total);
-        view.rows = rows;
+        scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.top, view.blocks.total());
     }
 
-    pub fn selection_bounds(&self) -> ((usize, usize), (usize, usize)) {
-        let (a, b) = (self.selection.anchor, self.selection.head);
-        if b < a { (b, a) } else { (a, b) }
+    pub fn selection_bounds(&self) -> Option<(Point, Point)> {
+        let blocks = &self.transcript.blocks;
+        let spot = |end: &Option<End>| {
+            let end = end.as_ref()?;
+            Some((blocks.position(&end.key)?, end.row, end.column))
+        };
+        let (a, b) = (spot(&self.selection.anchor)?, spot(&self.selection.head)?);
+        Some(if b < a { (b, a) } else { (a, b) })
     }
 
     fn render_activity(&self, frame: &mut Frame) {
