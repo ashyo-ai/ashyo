@@ -1066,6 +1066,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
             "{keys}"
         );
     }
+    assert_eq!(
+        row("pageup / pagedown"),
+        "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the focused pane"
+    );
     assert!(
         row("tab / enter / esc (actions docked)")
             .ends_with("a delete asks first, where y deletes and n or esc keeps it")

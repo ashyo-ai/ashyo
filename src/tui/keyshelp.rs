@@ -67,7 +67,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         entry("ctrl+s", "open chat picker"),
         entry(
             "pageup / pagedown",
-            "scroll by a page: the completion dock, the focused settings or library list, the composer once it holds more rows than it shows, or the focused pane",
+            "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the focused pane",
         ),
         entry(
             "mouse wheel",
