@@ -19,7 +19,7 @@ use super::endpoint::{GATED_CONNECT_TIMEOUT, WAIT_INTERVAL};
 pub(crate) enum Reply<T> {
     Ok(T),
     Rejected { status: u16, body: String },
-    TimedOut,
+    TimedOut(ureq::Error),
     Failed(String),
     Broken(ureq::Error),
 }
@@ -145,8 +145,8 @@ fn headers<B>(builder: RequestBuilder<B>, headers: &[(String, String)]) -> Reque
 
 fn classify<T>(error: ureq::Error) -> Reply<T> {
     match error {
-        ureq::Error::Timeout(_) => Reply::TimedOut,
-        ureq::Error::Io(error) if error.kind() == io::ErrorKind::TimedOut => Reply::TimedOut,
+        ureq::Error::Timeout(_) => Reply::TimedOut(error),
+        ureq::Error::Io(ref inner) if inner.kind() == io::ErrorKind::TimedOut => Reply::TimedOut(error),
         ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
             Reply::Failed(error.to_string())
         }

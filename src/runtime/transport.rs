@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::error;
 use std::fmt;
 use std::io::{self, BufReader};
 use std::panic;
@@ -286,6 +287,9 @@ impl Runtime {
         let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)? else {
             return Ok(None);
         };
+        if let Reply::TimedOut(source) = &reply {
+            return Err(self.stalled(&claim, request.read_timeout, source));
+        }
         let body = self.settle(&claim, reply, |status, body| error_message(request, status, body))?;
         Ok(Some(Response { body, claim }))
     }
@@ -315,15 +319,7 @@ impl Runtime {
                 None => return Ok(()),
                 Some(Ok(event)) => event,
                 Some(Err(source)) if timed_out(&source) => {
-                    let seconds = request.read_timeout.as_secs();
-                    warn!(
-                        "{} stalled: a read got nothing for {seconds} s, so the request was \
-                         abandoned: {}",
-                        claim.label,
-                        Chain(&source)
-                    );
-                    self.with_endpoint(&claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
-                    return Err(Error::Stalled);
+                    return Err(self.stalled(&claim, request.read_timeout, &source));
                 }
                 Some(Err(source)) => {
                     self.note_failure(&claim);
@@ -383,6 +379,17 @@ impl Runtime {
         }
     }
 
+    fn stalled(&self, claim: &Claim, read_timeout: Duration, source: &(dyn error::Error + 'static)) -> Error {
+        let seconds = read_timeout.as_secs();
+        warn!(
+            "{} stalled: a read got nothing for {seconds} s, so the request was abandoned: {}",
+            claim.label,
+            Chain(source)
+        );
+        self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
+        Error::Stalled
+    }
+
     fn settle<T>(&self, claim: &Claim, reply: Reply<T>, error_message: impl FnOnce(u16, &str) -> String) -> Result<T> {
         let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms());
         match reply {
@@ -394,7 +401,7 @@ impl Runtime {
                 self.with_endpoint(claim, record_success);
                 Err(Error::RequestFailed { message: error_message(status, &body), status, body })
             }
-            Reply::TimedOut => {
+            Reply::TimedOut(_) => {
                 self.note_failure(claim);
                 Err(Error::Timeout { label: claim.label.clone() })
             }

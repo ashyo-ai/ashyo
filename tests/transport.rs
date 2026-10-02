@@ -396,6 +396,23 @@ fn a_stall_logs_the_read_error_behind_it_once() {
 }
 
 #[test]
+fn a_send_whose_read_times_out_stalls_and_logs_the_read_error_once() {
+    let runtime = runtime("send-stall-log", None);
+    let (port, _requests) = serve(silence(Duration::from_secs(3)));
+    let mark = logs::mark();
+    let request = request(port, 1).with_read_timeout(Duration::from_millis(1050));
+    let result = runtime.send_request(&request);
+    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
+    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port} "));
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    let [report] = &reports[..] else { unreachable!() };
+    assert!(report.starts_with("WARN ashyo::runtime::transport "), "{report}");
+    assert!(report.contains("stalled: a read got nothing for 1 s"), "{report}");
+    assert!(report.contains("abandoned: timeout"), "{report}");
+    assert_eq!(status_of(&runtime, port).cause, Some(Cause::Stalled));
+}
+
+#[test]
 fn a_rejected_request_is_not_logged_where_it_is_raised() {
     let runtime = runtime("rejected-log", None);
     let body = r#"{"error":{"message":"rejected by the stub"}}"#;
