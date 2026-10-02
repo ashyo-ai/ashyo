@@ -5023,6 +5023,37 @@ fn a_fence_is_highlighted_on_its_theme_or_drawn_plain() {
 }
 
 #[test]
+fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
+    let (mut app, _events) = start("markdown-cut");
+    reply_chat(
+        &mut app,
+        "Prose beside them wraps across rows at forty columns.\n\n\
+         ```\nlet said = \"a code line far too wide for its room\";\nnext();\n```\n\n\
+         | a | b |\n|---|---|\n| 1 | a cell far too wide to fit in forty |",
+    );
+    let buffer = draw(&mut app, 40, 30);
+    let at = |text: &str| row_of(&buffer, text);
+    assert_eq!(
+        (row(&buffer, at("Prose")), row(&buffer, at("Prose") + 1)),
+        ("     Prose beside them wraps across".to_owned(), "     rows at forty columns.".to_owned())
+    );
+    let code = at("let said");
+    assert_eq!(row(&buffer, code), "      let said = \"a code line far too…");
+    assert_eq!((buffer[(37, code)].symbol(), buffer[(37, code)].bg), ("…", P.selected_bg), "in the fill");
+    assert_eq!(row(&buffer, code + 1).trim_end(), "      next();", "the next code line on the next row");
+    let table = at("a │ b");
+    assert_eq!(
+        (table..table + 3).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        [
+            "     a │ b                           …",
+            "     ──┼─────────────────────────────…",
+            "     1 │ a cell far too wide to fit i…",
+        ]
+    );
+    assert!((table..table + 3).all(|y| fg_at(&buffer, 37, y) == P.border), "in the border's style");
+}
+
+#[test]
 fn a_streamed_reply_parses_only_its_pending_block() {
     let (mut app, events) = start("markdown-streaming");
     let chat_id = new_chat(&mut app);
@@ -5255,10 +5286,12 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
         &said[from("a |")..from("1 |") + 1],
         "the border keeps the selection whole"
     );
-    reply_chat(&mut app, "```rust\nlet a = 1;\nlet b = 2;\n```");
+    let cut = "let a = \"a code line far too wide for its room\";";
+    reply_chat(&mut app, &format!("```rust\n{cut}\nlet b = 2;\n```"));
     let buffer = draw(&mut app, 40, 30);
     let at = row_of(&buffer, "let a");
-    assert_eq!(drag_select(&mut app, (2, at), (39, at)), "let a = 1;", "a fence's row copies its own line");
+    assert_eq!(drag_select(&mut app, (2, at), (39, at)), cut, "a cut row copies its whole line as said");
+    assert_eq!(drag_select(&mut app, (6, at), (36, at)), &cut[..31], "short of the … only the cells covered");
 }
 
 #[test]
@@ -6716,4 +6749,17 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
         }
         assert_eq!(buffer[(a + 8, y + 1)].bg, P.base, "the period is not the match");
     }
+}
+
+#[test]
+fn a_match_in_a_cut_line_highlights_its_ellipsis() {
+    let (mut app, _events) = start("search-cut");
+    reply_chat(&mut app, "```\nlet said = \"a code line far too wide, its needle cut\";\n```");
+    draw(&mut app, 40, 30);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    let buffer = draw(&mut app, 40, 30);
+    let y = row_of(&buffer, "let said");
+    assert!(!row(&buffer, y).contains("needle") && buffer[(37, y)].symbol() == "…", "{:?}", row(&buffer, y));
+    assert_eq!((buffer[(37, y)].fg, buffer[(36, y)].fg == P.accent), (P.accent, false), "the … stands for the match");
 }

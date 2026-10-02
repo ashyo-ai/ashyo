@@ -269,9 +269,13 @@ impl App {
                     }
                 };
                 let range = &content.range;
-                let column = |at: usize| {
-                    let shown = said.get(range.start..at).map_or(0, width);
-                    (content.lead + shown).min(usize::from(text)) as u16
+                let column = |at: usize, end: bool| {
+                    let shown = content.lead + said.get(range.start..at).map_or(0, width);
+                    let shown = match content.cut {
+                        Some(cut) if shown > cut => cut + usize::from(end),
+                        _ => shown,
+                    };
+                    shown.min(usize::from(text)) as u16
                 };
                 for (n, found) in found.iter().enumerate() {
                     let (start, end) = (found.start.max(range.start), found.end.min(range.end));
@@ -283,7 +287,7 @@ impl App {
                     } else {
                         Style::new().bg(P.selected_bg).fg(P.text)
                     };
-                    let (from, to) = (column(start), column(end));
+                    let (from, to) = (column(start, false), column(end, true));
                     buffer.set_style(Rect::new(TRANSCRIPT_GUTTER + from, y, to - from, 1), style);
                 }
             }

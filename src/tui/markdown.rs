@@ -54,6 +54,7 @@ pub struct Line {
     pub spans: Vec<Span<'static>>,
     pub fill: Option<Color>,
     pub rule: bool,
+    pub cut: bool,
     pub source: Option<Range<usize>>,
     pub map: Vec<At>,
 }
@@ -80,6 +81,7 @@ static BLANK: Line = Line {
     spans: Vec::new(),
     fill: None,
     rule: false,
+    cut: false,
     source: None,
     map: Vec::new(),
 };
@@ -710,14 +712,14 @@ impl Renderer<'_> {
         &mut self,
         (spans, map): Spans,
         before: Vec<Span<'static>>,
-        fill: Option<Color>,
+        (fill, cut): (Option<Color>, bool),
         source: Option<Range<usize>>,
     ) {
         let (mut lead, mut hang) = self.leads(true);
         let width = format::spans_width(&before);
         lead.extend(before.iter().cloned());
         hang.push(Span::styled(" ".repeat(width), before.last().map_or(Style::new(), |span| span.style)));
-        self.lines.push(Line { lead, hang, spans, fill, rule: false, source, map });
+        self.lines.push(Line { lead, hang, spans, fill, rule: false, cut, source, map });
     }
 
     fn begin_block(&mut self) {
@@ -772,7 +774,7 @@ impl Renderer<'_> {
         };
         let sources = self.source_lines(span, rendered.len());
         for (spans, source) in rendered.into_iter().zip(sources) {
-            self.line(spans, before.clone(), None, source);
+            self.line(spans, before.clone(), (None, false), source);
         }
     }
 
@@ -1061,7 +1063,7 @@ impl Renderer<'_> {
             }
             let count = spans.iter().map(|span| span.content.chars().count()).sum();
             let map = at.by_ref().take(count).collect();
-            self.line((spans, map), vec![pad.clone()], Some(background), source);
+            self.line((spans, map), vec![pad.clone()], (Some(background), true), source);
         }
     }
 
@@ -1109,14 +1111,14 @@ impl Renderer<'_> {
             (spans, map)
         };
         let head = row_line(&table.head, look::header());
-        self.line(head, Vec::new(), None, table.head_source.clone());
+        self.line(head, Vec::new(), (None, true), table.head_source.clone());
         let rule = (widths.iter()).map(|&width| "─".repeat(width)).collect::<Vec<_>>().join("─┼─");
         let count = rule.chars().count();
         let rule = (vec![Span::styled(rule, border)], nowhere(count));
-        self.line(rule, Vec::new(), None, None);
+        self.line(rule, Vec::new(), (None, true), None);
         for (row, source) in table.rows.iter().zip(&table.sources) {
             let spans = row_line(row, Style::new());
-            self.line(spans, Vec::new(), None, source.clone());
+            self.line(spans, Vec::new(), (None, true), source.clone());
         }
     }
 }

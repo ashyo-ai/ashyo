@@ -41,6 +41,7 @@ pub struct Content {
     pub line: usize,
     pub range: Range<usize>,
     pub lead: usize,
+    pub cut: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +97,14 @@ impl Rows {
         self.texts.push(text);
     }
 
-    fn lines(&mut self, text: &str, lines: &[&markdown::Line], indent: usize, width: usize, searched: bool) {
+    fn lines(
+        &mut self,
+        text: &str,
+        lines: &[&markdown::Line],
+        indent: usize,
+        (width, room): (usize, usize),
+        searched: bool,
+    ) {
         let index = self.texts.len();
         for (at, line) in lines.iter().enumerate() {
             let said = line.text();
@@ -112,7 +120,9 @@ impl Rows {
                 continue;
             }
             let chars: Vec<(usize, char)> = said.char_indices().collect();
-            let ranges = wrap_ranges(&said, columns);
+            let room = room.saturating_sub(indent + lead);
+            let cut = (line.cut && format::width(&said) > room).then_some(room);
+            let ranges = if line.cut { std::iter::once(0..said.len()).collect() } else { wrap_ranges(&said, columns) };
             let last = ranges.len().saturating_sub(1);
             let mut next = 0;
             for (row, range) in ranges.into_iter().enumerate() {
@@ -122,9 +132,23 @@ impl Rows {
                 let (row_chars, row_map) = (&chars[from..next], &line.map[mapped(from)..mapped(next)]);
                 let mut spans = vec![margin.clone()];
                 spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
-                let shown = slice(&line.spans, range.clone());
                 let start = format::spans_width(&spans);
-                let content = searched.then(|| Content { line: at, range: range.clone(), lead: start });
+                let kept = cut.map_or(row_chars.len(), |room| fitting(row_chars, room.saturating_sub(1)));
+                let end = row_chars.get(kept).map_or(range.end, |&(at, _)| at);
+                let mut shown = slice(&line.spans, range.start..end);
+                let ellipsis = cut.filter(|&room| room > 0).map(|room| {
+                    let style = line.fill.map_or(fg(P.border), |fill| Style::new().bg(fill));
+                    let taken = format::spans_width(&shown);
+                    shown.push(Span::styled(" ".repeat(room - 1 - taken), style));
+                    shown.push(Span::styled("…", style));
+                    (start + room - 1, room - taken)
+                });
+                let content = searched.then(|| Content {
+                    line: at,
+                    range: range.clone(),
+                    lead: start,
+                    cut: ellipsis.map(|(column, _)| column),
+                });
                 let taken = format::spans_width(&shown);
                 spans.extend(shown);
                 if let Some(fill) = line.fill {
@@ -132,13 +156,17 @@ impl Rows {
                     spans.push(Span::styled(" ".repeat(pad), Style::new().bg(fill)));
                 }
                 let source = source.as_ref().map(|line_source| {
-                    let cells: Vec<(usize, Option<Range<usize>>)> = (row_chars.iter())
+                    let mut cells: Vec<(usize, Option<Range<usize>>)> = (row_chars[..kept].iter())
                         .zip(row_map)
                         .map(|(&(_, c), said)| {
                             let said = said.map(|at| at..at + c.len_utf8());
                             (format::char_width(c), said)
                         })
                         .collect();
+                    if let Some((_, width)) = ellipsis {
+                        let rest = row_map.get(kept..).unwrap_or_default().iter().find_map(|said| *said);
+                        cells.push((width, Some(rest.unwrap_or(line_source.end)..line_source.end)));
+                    }
                     let first = cells.iter().find_map(|(_, said)| said.clone());
                     let final_ = cells.iter().rev().find_map(|(_, said)| said.clone());
                     let start = match first {
@@ -177,6 +205,16 @@ impl Rows {
         let hint = format!("{}{EDIT_HINT}", " ".repeat(indent));
         self.push(Line::styled(hint, fg(P.muted)));
     }
+}
+
+fn fitting(chars: &[(usize, char)], room: usize) -> usize {
+    let mut taken = 0;
+    (chars.iter())
+        .position(|&(_, c)| {
+            taken += format::char_width(c);
+            taken > room
+        })
+        .unwrap_or(chars.len())
 }
 
 fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {
@@ -1153,7 +1191,7 @@ impl Chat {
                     WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
                     let start = rows.rows.len();
                     let searched = said.which.0.is_some() && !said.which.1;
-                    rows.lines(said.text, &rendering.lines(), indent, shape.width, searched);
+                    rows.lines(said.text, &rendering.lines(), indent, (shape.width, shape.width), searched);
                     *height = rows.rows.len() - start;
                     *wrapped = Some(rows.rows[start..].to_vec());
                 }
