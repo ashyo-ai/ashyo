@@ -148,15 +148,15 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (transcript focused)",
-            "dock the marked message's actions under the transcript: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe, previous or next swipe, and continue",
+            "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe, previous or next swipe, and continue",
         ),
         entry(
-            "up / down (actions docked)",
-            "move the highlight between the docked actions",
+            "up / down (menu open)",
+            "move the highlight between the menu's items",
         ),
         entry(
-            "tab / enter / esc (actions docked)",
-            "highlight the next action / run the highlighted one / close them; a delete asks first, where y deletes and n or esc keeps it",
+            "tab / enter / esc (menu open)",
+            "highlight the next item / choose the highlighted one / go back: from a question to its menu, from a menu to what opened it; a delete asks first, keep or delete",
         ),
         entry(
             "enter / esc (editing a message)",

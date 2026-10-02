@@ -9,13 +9,13 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, Docked, End, Focus, Surface};
+use super::app::{App, End, Focus, Surface};
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
-use super::scroll::{MARKER, draw_lines, draw_list, fitted, follow_row, scrollbar};
+use super::scroll::{draw_lines, draw_list, fitted, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
-use super::transcript::{DELETE_KEYS, DELETE_QUESTION, Point, Spot, matches};
+use super::transcript::{Point, Spot, matches};
 use super::{keyshelp, status};
 
 pub const MIN_WIDTH: u16 = 24;
@@ -127,32 +127,17 @@ impl App {
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {
-        let question = match &self.docked {
-            _ if self.quit_prompt.is_some() => QUIT_QUESTION,
-            Some(Docked::Delete(_)) => DELETE_QUESTION,
-            _ => return Vec::new(),
-        };
-        wrap_words(question, usize::from(self.size.0.saturating_sub(2)))
+        if self.quit_prompt.is_none() {
+            return Vec::new();
+        }
+        wrap_words(QUIT_QUESTION, usize::from(self.size.0.saturating_sub(2)))
     }
 
     fn prompt_footer(&self) -> Vec<Line<'static>> {
-        let keys = match &self.docked {
-            _ if self.quit_prompt.is_some() => QUIT_KEYS,
-            Some(Docked::Delete(_)) => DELETE_KEYS,
-            Some(Docked::Actions { turn, cursor }) => {
-                return (self.docked_actions(turn).iter().enumerate())
-                    .map(|(i, action)| {
-                        if i == *cursor {
-                            Line::from(vec![Span::styled(MARKER, bold(P.accent)), Span::raw(action.label())])
-                        } else {
-                            Line::raw(format!("  {}", action.label()))
-                        }
-                    })
-                    .collect();
-            }
-            None => return Vec::new(),
-        };
-        vec![Line::raw(keys)]
+        if self.quit_prompt.is_none() {
+            return Vec::new();
+        }
+        vec![Line::raw(QUIT_KEYS)]
     }
 
     fn composer_text_rows(&self) -> usize {
@@ -252,7 +237,11 @@ impl App {
         if self.transcript.follow {
             self.follow(visible);
         }
-        let shown = self.window(visible);
+        let mut shown = self.window(visible);
+        if self.menu.is_some() && !shown.iter().any(|(_, row)| row.marked) {
+            self.show_marked();
+            shown = self.window(visible);
+        }
         let focused = self.focus == Focus::Transcript;
         let text = self.text_width() as u16;
         let bounds = self.selection_bounds().filter(|_| self.selection.on);
@@ -313,6 +302,10 @@ impl App {
             }
         }
         scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.top, view.blocks.total());
+        let anchor = shown.iter().position(|(_, row)| row.marked);
+        if let (Some(menu), Some(y)) = (&mut self.menu, anchor) {
+            menu.popup.draw(buffer, region, (TRANSCRIPT_GUTTER, y as u16));
+        }
     }
 
     pub fn selection_bounds(&self) -> Option<(Point, Point)> {
@@ -364,16 +357,8 @@ impl App {
         let window = Rect::new(0, top + 1, w, self.layout.prompt_content);
         self.prompt_offset = draw_lines(buffer, window, &lines, self.prompt_offset);
         let footer = top + 1 + self.layout.prompt_content;
-        let chosen = match &self.docked {
-            Some(Docked::Actions { cursor, .. }) if self.quit_prompt.is_none() => Some(*cursor),
-            _ => None,
-        };
         for (i, line) in self.prompt_footer().iter().enumerate() {
-            let y = footer + i as u16;
-            if chosen == Some(i) {
-                buffer.set_style(Rect::new(0, y, w, 1), band());
-            }
-            put(buffer, 0, y, line, w);
+            put(buffer, 0, footer + i as u16, line, w);
         }
     }
 

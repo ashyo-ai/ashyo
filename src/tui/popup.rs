@@ -1,0 +1,126 @@
+use crossterm::event::{KeyCode, KeyEvent};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::symbols::border;
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Clear, Widget};
+
+use super::format::{truncate, width, wrap_words};
+use super::scroll::{MARKER_WIDTH, box_columns, draw_list, follow_row};
+use super::theme::{self, P, band, bold, fg};
+
+pub const KEEP: usize = 0;
+pub const DELETE: usize = 1;
+
+const BORDER: u16 = 2;
+const PADDING: u16 = 1;
+const BAR: usize = 2;
+const DETAIL_ROWS: usize = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    None,
+    Chose(usize),
+    Back,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Popup {
+    pub title: Option<String>,
+    pub detail: Option<String>,
+    pub items: Vec<String>,
+    pub cursor: usize,
+    pub offset: usize,
+}
+
+impl Popup {
+    pub fn menu(items: Vec<String>) -> Popup {
+        Popup { title: None, detail: None, items, cursor: 0, offset: 0 }
+    }
+
+    pub fn choice(title: impl Into<String>, detail: Option<String>, items: Vec<String>) -> Popup {
+        Popup { title: Some(title.into()), detail, ..Popup::menu(items) }
+    }
+
+    pub fn confirm(title: impl Into<String>, detail: Option<String>) -> Popup {
+        let items = vec!["Keep".to_owned(), "Delete".to_owned()];
+        Popup { cursor: KEEP, ..Popup::choice(title, detail, items) }
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> Outcome {
+        let count = self.items.len();
+        if !key.modifiers.is_empty() {
+            return Outcome::None;
+        }
+        match key.code {
+            KeyCode::Tab | KeyCode::Down if count > 0 => self.cursor = (self.cursor + 1) % count,
+            KeyCode::Up if count > 0 => self.cursor = (self.cursor + count - 1) % count,
+            KeyCode::Enter if self.cursor < count => return Outcome::Chose(self.cursor),
+            KeyCode::Esc => return Outcome::Back,
+            _ => {}
+        }
+        Outcome::None
+    }
+
+    pub fn draw(&mut self, buffer: &mut Buffer, container: Rect, (column, row): (u16, u16)) {
+        let count = self.items.len();
+        let chrome = BORDER + 2 * PADDING;
+        let cap = usize::from((container.width / 2).saturating_sub(chrome)).max(1);
+        let widest = [
+            self.title.as_deref().map(|title| width(title) + 2),
+            self.items.iter().map(|item| width(item) + usize::from(MARKER_WIDTH)).max(),
+            self.detail.as_deref().map(width),
+        ];
+        let mut inner = widest.into_iter().flatten().max().unwrap_or(0).clamp(1, cap);
+        let mut wrapped = self.detail.as_deref().map(|detail| wrap_words(detail, inner)).unwrap_or_default();
+        let full = usize::from(BORDER) + wrapped.len().min(DETAIL_ROWS) + count.max(1);
+        let below = usize::from(container.bottom().saturating_sub(row + 1));
+        let above = usize::from(row.saturating_sub(container.y));
+        let least = usize::from(BORDER) + 1;
+        let (top, height) = if full <= below {
+            (usize::from(row) + 1, full)
+        } else if full <= above {
+            (usize::from(row) - full, full)
+        } else if below.max(above) >= least {
+            if below >= above { (usize::from(row) + 1, below) } else { (usize::from(container.y), above) }
+        } else if below >= above {
+            (usize::from(row), full.min(below + 1))
+        } else {
+            let height = full.min(above + 1);
+            (usize::from(row) + 1 - height, height)
+        };
+        let body = height.saturating_sub(usize::from(BORDER));
+        if body == 0 {
+            return;
+        }
+        let shown = count.min(body);
+        let detail = wrapped.len().min(DETAIL_ROWS).min(body - shown);
+        if shown < count {
+            inner = (inner + BAR).min(cap);
+        }
+        let outer = inner as u16 + chrome;
+        let x = column.min(container.right().saturating_sub(outer)).max(container.x);
+        let area = Rect::new(x, top as u16, outer, height as u16).intersection(container);
+        Clear.render(area, buffer);
+        buffer.set_style(area, theme::screen());
+        Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)).render(area, buffer);
+        let left = area.x + BORDER / 2 + PADDING;
+        if let Some(title) = &self.title {
+            let title = Line::styled(format!(" {} ", truncate(title, inner.saturating_sub(2))), bold(P.text));
+            buffer.set_line(area.x + 2, area.y, &title, inner as u16);
+        }
+        if wrapped.len() > detail && detail > 0 {
+            let rest = wrapped.split_off(detail - 1).join(" ");
+            wrapped.push(truncate(&rest, inner));
+        }
+        for (i, line) in wrapped.iter().take(detail).enumerate() {
+            let line = Line::styled(line.clone(), fg(P.muted));
+            buffer.set_line(left, area.y + 1 + i as u16, &line, inner as u16);
+        }
+        let list = Rect::new(left, area.y + 1 + detail as u16, inner as u16, shown as u16);
+        let text = usize::from(box_columns(list, count).saturating_sub(MARKER_WIDTH));
+        let lines: Vec<Line> = self.items.iter().map(|item| Line::raw(truncate(item, text))).collect();
+        self.offset = follow_row(self.offset, self.cursor, shown, count);
+        draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band()), true);
+    }
+}

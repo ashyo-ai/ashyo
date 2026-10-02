@@ -25,10 +25,11 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, Mous
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 
-use super::app::{Action, App, Docked, Focus, Generate, ListModels, Listing, Live, Report, Surface};
+use super::app::{Action, App, Focus, Generate, ListModels, Listing, Live, Report, Surface};
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, LOG_IN_BROWSER, LOG_IN_DEVICE, LOG_OUT, List,
     Mode as BoardMode, NOTHING_TO_ADD,
@@ -45,6 +46,7 @@ use super::inspector::Itemization;
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
+use super::popup::Popup;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::theme::{P, palette};
@@ -820,9 +822,10 @@ fn focus_moves_by_chord_and_by_click() {
     assert_eq!(fg_at(&buffer, 0, top + 1), P.muted, "the prompt off focus");
     assert_eq!((0..top).filter(|&y| buffer[(0, y)].symbol() == "┃").count(), 2, "the selected message's rows marked");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!((app.focus, app.docked.is_some()), (Focus::Prompt, true), "tab docks the marked message's actions");
+    assert_eq!((app.focus, app.menu.is_some()), (Focus::Transcript, true), "tab opens the menu, taking no focus");
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(app.focus, Focus::Transcript, "and gives focus back");
+    assert_eq!((app.focus, app.menu.is_some()), (Focus::Transcript, false), "ctrl+down never lands on it");
     for (x, y, focus, why) in [
         (10, top + 1, Focus::Composer, "the composer"),
         (10, 2, Focus::Transcript, "the transcript"),
@@ -1090,9 +1093,14 @@ fn the_key_help_lists_every_binding_and_every_command() {
     );
     assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
     assert!(!row("tab (settings open)").contains("test"));
-    assert!(
-        row("tab / enter / esc (actions docked)")
-            .ends_with("a delete asks first, where y deletes and n or esc keeps it")
+    assert_eq!(
+        row("tab (transcript focused)"),
+        "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe, previous or next swipe, and continue"
+    );
+    assert_eq!(row("up / down (menu open)"), "move the highlight between the menu's items");
+    assert_eq!(
+        row("tab / enter / esc (menu open)"),
+        "highlight the next item / choose the highlighted one / go back: from a question to its menu, from a menu to what opened it; a delete asks first, keep or delete"
     );
     assert!(!text.contains("Inspector: on"));
     new_chat(&mut app);
@@ -1524,27 +1532,20 @@ fn mark(app: &mut App, index: usize) {
     shown_chat_mut(app).set_mark(index);
 }
 
-fn highlighted(app: &App) -> Option<String> {
-    match &app.docked {
-        Some(Docked::Actions { turn, cursor }) => {
-            (app.docked_actions(turn).get(*cursor)).map(|action| action.label().to_owned())
-        }
-        _ => None,
-    }
+fn popup(app: &App) -> Option<&Popup> {
+    app.menu.as_ref().map(|menu| &menu.popup)
 }
 
-fn docked(app: &mut App) -> Vec<String> {
-    let buffer = draw(app, 80, 30);
-    let layout = app.layout;
-    (layout.prompt_top() + 1..layout.composer_top()).map(|y| row(&buffer, y)).collect()
+fn highlighted(app: &App) -> Option<String> {
+    popup(app).and_then(|popup| popup.items.get(popup.cursor).cloned())
 }
 
 fn offered(app: &mut App) -> Vec<String> {
     app.focus = Focus::Transcript;
     press(app, &[KeyCode::Tab]);
-    let rows = docked(app);
+    let items = popup(app).map(|popup| popup.items.clone()).unwrap_or_default();
     press(app, &[KeyCode::Esc]);
-    (rows.iter()).map(|row| row.chars().skip(2).collect()).collect()
+    items
 }
 
 fn act(app: &mut App, label: &str) {
@@ -1682,8 +1683,18 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert!((0..20).all(|y| (0..80).all(|x| buffer[(x, y)].bg != P.selected_bg)), "clears the highlights");
 }
 
+fn asks_delete(app: &mut App) {
+    let question = popup(app).expect("the question is open");
+    assert_eq!(
+        (question.title.as_deref(), question.detail.as_deref(), &question.items[..], highlighted(app).as_deref()),
+        (Some("Delete?"), None, &["Keep".to_owned(), "Delete".to_owned()][..], Some("Keep"))
+    );
+    press(app, &[KeyCode::Char('y'), KeyCode::Char('n')]);
+    assert_eq!(highlighted(app).as_deref(), Some("Keep"), "y and n do nothing");
+}
+
 #[test]
-fn the_marked_messages_actions_dock_and_run() {
+fn the_marked_messages_actions_open_in_a_menu_and_run() {
     let (mut app, _events) = start("actions");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
@@ -1692,33 +1703,39 @@ fn the_marked_messages_actions_dock_and_run() {
     app.perform(Action::OpenChat(id.clone()));
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(app.focus, Focus::Prompt, "the dock takes focus");
-    let buffer = draw(&mut app, 80, 30);
-    assert_eq!(row(&buffer, app.layout.prompt_top()), "─".repeat(80));
+    let menu = popup(&app).expect("tab opens the menu");
     assert_eq!(
-        docked(&mut app),
-        [
-            "❯ Disable",
-            "  Delete",
-            "  Move up",
-            "  Edit",
-            "  Edit reasoning",
-            "  Itemization",
-            "  Previous swipe",
-            "  Next swipe"
-        ]
+        (menu.title.as_deref(), menu.detail.as_deref(), highlighted(&app).as_deref()),
+        (None, None, Some("Disable"))
     );
+    assert_eq!(
+        offered(&mut app),
+        ["Disable", "Delete", "Move up", "Edit", "Edit reasoning", "Itemization", "Previous swipe", "Next swipe"]
+    );
+    press(&mut app, &[KeyCode::Tab]);
     for (keys, label, why) in [
         (&[KeyCode::Tab][..], "Delete", "tab moves the highlight"),
         (&[KeyCode::Down], "Move up", "down moves it too"),
         (&[KeyCode::Up, KeyCode::Up], "Disable", "and up"),
         (&[KeyCode::Up], "Next swipe", "wrapping"),
+        (&[KeyCode::Tab], "Disable", "both ways"),
+        (&[KeyCode::Char('j'), KeyCode::Right, KeyCode::BackTab], "Disable", "every other key does nothing"),
     ] {
         press(&mut app, keys);
         assert_eq!(highlighted(&app).as_deref(), Some(label), "{why}");
     }
+    draw(&mut app, 80, 30);
+    let (top, composer_y) = (app.transcript.top, app.layout.composer_top() + 1);
+    app.handle_input(Event::Paste("pasted".to_owned()));
+    click(&mut app, 10, composer_y);
+    assert_eq!(
+        (composer(&app), app.transcript.top, app.focus),
+        ("", top, Focus::Transcript),
+        "paste and click do nothing"
+    );
+    assert_eq!((draw(&mut app, 80, 30), app.layout.prompt).1, 0, "nothing docks");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.docked.is_none() && app.focus == Focus::Transcript, "esc closes it and gives focus back");
+    assert!(app.menu.is_none() && app.focus == Focus::Transcript, "esc closes it");
     mark(&mut app, 0);
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Move down", "Edit"]);
     mark(&mut app, 1);
@@ -1728,7 +1745,7 @@ fn the_marked_messages_actions_dock_and_run() {
     assert_eq!(offered(&mut app).last().map(String::as_str), Some("Continue"), "a connection that continues a message");
     mark(&mut app, 0);
     act(&mut app, "Disable");
-    assert!(app.docked.is_none() && app.focus == Focus::Transcript);
+    assert!(app.menu.is_none() && app.focus == Focus::Transcript, "enter runs it and closes the menu");
     assert_shows(&mut app, "· Disabled");
     assert!(!shown_chat(&app).view.turns[0].enabled, "the transcript patched from the action's return");
     act(&mut app, "Enable");
@@ -1741,25 +1758,45 @@ fn the_marked_messages_actions_dock_and_run() {
     );
     mark(&mut app, 0);
     act(&mut app, "Delete");
-    assert_eq!(app.focus, Focus::Prompt);
-    assert_eq!(docked(&mut app), ["Delete? [y/N]", "  y: delete   n / esc: keep"]);
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert!(app.docked.is_none() && app.focus == Focus::Transcript && transcript(&app).len() == 3, "n keeps it");
+    asks_delete(&mut app);
+    assert_eq!((draw(&mut app, 80, 30), app.layout.prompt).1, 0, "the question docks nothing");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(
+        (popup(&app).unwrap().title.as_deref(), highlighted(&app).as_deref()),
+        (None, Some("Delete")),
+        "esc goes back"
+    );
+    press(&mut app, &[KeyCode::Enter, KeyCode::Enter]);
+    assert!(app.menu.is_none() && transcript(&app).len() == 3, "keep closes it");
     act(&mut app, "Delete");
-    press(&mut app, &[KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!((transcript(&app), app.focus), (vec!["first".to_owned(), "Answer.".to_owned()], Focus::Transcript));
+    assert!(app.menu.is_none());
     mark(&mut app, 1);
     act(&mut app, "Itemization");
     assert!(matches!(app.boxes.last(), Some(Surface::Itemization(_))));
     press(&mut app, &[KeyCode::Esc]);
+    press(&mut app, &[KeyCode::Tab]);
     set_live(&mut app, Generate::Send(String::new()));
+    app.refresh();
+    assert!(app.menu.is_none(), "it closes once the message has no actions");
     press(&mut app, &[KeyCode::Tab]);
-    assert!(app.docked.is_none(), "none while a generation streams");
+    assert!(app.menu.is_none(), "none while a generation streams");
     shown_chat_mut(&mut app).live = None;
-    command(&mut app, "/delete");
     press(&mut app, &[KeyCode::Tab]);
-    assert!(app.docked.is_none(), "none while selecting");
-    press(&mut app, &[KeyCode::Esc]);
+    app.start_selecting();
+    assert!(app.menu.is_none(), "selecting closes it");
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(app.menu.is_none(), "none while selecting");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
+    app.perform(Action::CreateChat(None));
+    assert!(app.menu.is_none(), "another chat closes it");
+    app.perform(Action::OpenChat(id));
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Tab]);
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(app.quit, "the quit pair still quits");
 
     let (mut app, _events) = start("actions-swipes");
     chat_with_greetings(&mut app);
@@ -1775,14 +1812,131 @@ fn the_marked_messages_actions_dock_and_run() {
     act(&mut app, "Previous swipe");
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
-    assert_eq!(docked(&mut app), ["Delete? [y/N]", "  y: delete   n / esc: keep"]);
+    asks_delete(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.docked.is_none() && transcript(&app) == ["Hi."], "esc keeps the swipe");
+    assert_eq!(highlighted(&app).as_deref(), Some("Delete swipe"), "esc goes back to the menu on it");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.menu.is_none() && transcript(&app) == ["Hi."], "esc keeps the swipe");
     act(&mut app, "Delete swipe");
-    press(&mut app, &[KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(transcript(&app), ["Hello."]);
     assert_hides(&mut app, "‹ 1/2 ›");
     assert!(!offered(&mut app).contains(&"Delete swipe".to_owned()));
+}
+
+#[test]
+fn the_message_menu_opens_at_the_header_inside_the_transcript() {
+    let (mut app, _events) = start("menu-place");
+    chat_with_turns(&mut app, 2);
+    to_transcript(&mut app);
+    mark(&mut app, 0);
+    press(&mut app, &[KeyCode::Tab]);
+    let buffer = draw(&mut app, 80, 24);
+    let header = row_of(&buffer, "#1 User");
+    let lines: Vec<String> = (header + 1..header + 7).map(|y| cells(&buffer, y, 2, 17)).collect();
+    assert_eq!(
+        lines,
+        [
+            "╭─────────────╮",
+            "│ ❯ Disable   │",
+            "│   Delete    │",
+            "│   Move down │",
+            "│   Edit      │",
+            "╰─────────────╯"
+        ],
+        "below the header, at the text column"
+    );
+    assert_eq!((fg_at(&buffer, 2, header + 1), buffer[(4, header + 2)].bg), (P.border_accent, P.selected_bg));
+    let narrow = draw(&mut app, 24, 12);
+    assert_eq!(
+        cells(&narrow, header + 2, 2, 14),
+        "│ ❯ Disab… │",
+        "capped at half the screen's width, longer labels cut"
+    );
+
+    let (mut app, _events) = start("menu-flip");
+    chat_with_turns(&mut app, 30);
+    to_transcript(&mut app);
+    let closed = draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Tab]);
+    let buffer = draw(&mut app, 80, 24);
+    let header = row_of(&buffer, "#30 User");
+    assert_eq!(
+        (cells(&buffer, header - 6, 2, 3), cells(&buffer, header - 1, 2, 3), row(&buffer, header)),
+        ("╭".to_owned(), "╰".to_owned(), row(&closed, header)),
+        "flipped above near the bottom"
+    );
+    let below = app.layout.transcript;
+    assert_eq!(rows(&buffer)[usize::from(below)..], rows(&closed)[usize::from(below)..], "nothing past the transcript");
+    press(&mut app, &[KeyCode::Esc]);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Down, KeyCode::Tab]);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(
+        (text_row(&buffer, 0), cells(&buffer, 1, 2, 3)),
+        ("┃   message 1".to_owned(), "╭".to_owned()),
+        "on the first visible row with the header scrolled off"
+    );
+    let top = app.transcript.top;
+    mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
+    assert_eq!(app.transcript.top, top, "the wheel does nothing");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Tab]);
+    let buffer = draw(&mut app, 80, 24);
+    assert!(row(&buffer, 0).contains("#2 User") && cells(&buffer, 1, 2, 3) == "╭", "scrolled to the mark");
+}
+
+#[test]
+fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
+    let (mut app, _events) = start("menu-tight");
+    chat_with_turns(&mut app, 30);
+    to_transcript(&mut app);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Tab]);
+    let menu = |app: &mut App| -> Vec<String> {
+        let buffer = draw(app, 80, 12);
+        (4..8).map(|y| cells(&buffer, y, 2, 19)).collect()
+    };
+    assert_eq!(
+        menu(&mut app),
+        ["╭───────────────╮", "│ ❯ Disable   █ │", "│   Delete    │ │", "╰───────────────╯"],
+        "capped in height to the room below, the bar widening it"
+    );
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(
+        menu(&mut app)[1..3],
+        ["│   Move down │ │", "│ ❯ Edit      █ │"],
+        "the list scrolls to keep the highlight in view"
+    );
+    let area = Rect::new(0, 0, 40, 10);
+    let detail = Some("Gone for good, every one of them.".to_owned());
+    let mut question = Popup::confirm("Delete everything?", detail);
+    let mut buffer = Buffer::empty(area);
+    question.draw(&mut buffer, area, (36, 0));
+    assert_eq!(
+        rows(&buffer)[1..6],
+        [
+            "                    ╭─ Delete everyt… ─╮",
+            "                    │ Gone for good,   │",
+            "                    │ every one of th… │",
+            "                    │ ❯ Keep           │",
+            "                    │   Delete         │",
+        ],
+        "shifted left inside the container, its title and detail cut"
+    );
+    assert_eq!((fg_at(&buffer, 22, 2), buffer[(23, 1)].modifier), (P.muted, Modifier::BOLD));
+    let mut buffer = Buffer::empty(Rect { height: 4, ..area });
+    question.draw(&mut buffer, Rect { height: 4, ..area }, (36, 1));
+    assert_eq!(
+        rows(&buffer)[1..],
+        [
+            "                    ╭─ Delete everyt… ─╮",
+            "                    │ ❯ Keep         █ │",
+            "                    ╰──────────────────╯"
+        ],
+        "with no room on either side it covers the anchor row, the detail giving way first"
+    );
 }
 
 #[test]
@@ -1794,11 +1948,11 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     app.perform(Action::OpenChat(id.clone()));
     mark(&mut app, 0);
     act(&mut app, "Edit");
-    assert!(app.focus == Focus::Transcript && app.docked.is_none());
+    assert!(app.focus == Focus::Transcript && app.menu.is_none());
     assert_shows(&mut app, "  editing (enter: save, esc: cancel)");
     type_text(&mut app, " edited");
     press(&mut app, &[KeyCode::Tab]);
-    assert!(app.docked.is_none(), "tab is swallowed");
+    assert!(app.menu.is_none(), "tab is swallowed");
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     type_text(&mut app, "line");
     assert_shows(&mut app, "  first edited");

@@ -23,6 +23,7 @@ use super::field::{Field, Target};
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
+use super::popup::Popup;
 use super::settings::{PendingLogin, Settings, login_under_way};
 use super::tree::Tree;
 
@@ -189,9 +190,10 @@ impl Transcript {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum Docked {
-    Actions { turn: String, cursor: usize },
-    Delete(Action),
+pub struct MessageMenu {
+    pub turn: String,
+    pub popup: Popup,
+    pub pending: Option<(Action, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,8 +241,7 @@ pub struct App {
     pub selection: Selection,
     pub drag: Option<Drag>,
     pub quit_prompt: Option<Focus>,
-    pub docked: Option<Docked>,
-    pub docked_return: Focus,
+    pub menu: Option<MessageMenu>,
     pub search: Option<Editor>,
     pub prompt_offset: usize,
     pub quit_armed: Option<Instant>,
@@ -301,8 +302,7 @@ impl App {
             selection: Selection::default(),
             drag: None,
             quit_prompt: None,
-            docked: None,
-            docked_return: Focus::Composer,
+            menu: None,
             search: None,
             prompt_offset: 0,
             quit_armed: None,
@@ -425,7 +425,7 @@ impl App {
         if let Some(live) = &mut chat.live {
             live.switched = true;
         }
-        self.close_docked();
+        self.menu = None;
         self.selection = Selection::default();
         self.transcript.anchor = None;
         self.transcript.top = 0;
@@ -472,11 +472,7 @@ impl App {
                 failure.get_or_insert(e);
             }
         }
-        if let Some(Docked::Actions { turn, .. }) = &self.docked
-            && self.docked_actions(turn).is_empty()
-        {
-            self.close_docked();
-        }
+        self.relist_menu();
         if let Some(e) = failure {
             self.fail(e.into());
         }
@@ -877,7 +873,7 @@ impl App {
         self.chat = Some(chat);
         self.transcript = transcript;
         self.selection = Selection::default();
-        self.docked = None;
+        self.menu = None;
         self.close_picker();
         self.set_focus(Focus::Composer);
     }
@@ -898,7 +894,7 @@ impl App {
 
     fn show_next(&mut self) {
         self.selection = Selection::default();
-        self.docked = None;
+        self.menu = None;
         self.transcript = Transcript::default();
         self.set_focus(Focus::Composer);
         if !self.parked.is_empty() {
@@ -1042,7 +1038,6 @@ impl App {
             self.composer.take();
             self.dock = None;
         }
-        self.close_docked();
         let started = self.now();
         if let Some(chat) = &mut self.chat {
             chat.edit = None;

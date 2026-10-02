@@ -99,8 +99,8 @@ impl App {
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
             return;
         }
-        if self.focus == Focus::Prompt && self.docked.is_some() && self.docked_key(&key) {
-            return;
+        if self.menu.is_some() && !control(&key, 'c') {
+            return self.menu_key(key);
         }
         if self.focus == Focus::Transcript && self.edit_key(&key) {
             return;
@@ -188,7 +188,6 @@ impl App {
             KeyCode::Char('y') if key.modifiers.is_empty() => self.quit = true,
             KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if let Some(back) = self.quit_prompt.take() {
-                    let back = if back == Focus::Prompt && self.docked.is_none() { self.docked_return } else { back };
                     self.set_focus(back);
                 }
             }
@@ -556,7 +555,7 @@ impl App {
             editor.insert_str(&text.replace(['\r', '\n'], " "));
             return;
         }
-        if self.quit_prompt.is_some() {
+        if self.quit_prompt.is_some() || self.menu.is_some() {
             return;
         }
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -581,7 +580,7 @@ impl App {
     }
 
     pub fn docked_prompt(&self) -> bool {
-        self.quit_prompt.is_some() || self.docked.is_some()
+        self.quit_prompt.is_some()
     }
 
     fn escape(&mut self) {
@@ -763,7 +762,7 @@ impl App {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
-        if self.too_small() {
+        if self.too_small() || self.menu.is_some() {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);

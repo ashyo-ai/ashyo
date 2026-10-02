@@ -15,6 +15,7 @@ mod keyshelp;
 mod library;
 mod markdown;
 mod picker;
+mod popup;
 mod scroll;
 mod settings;
 mod status;

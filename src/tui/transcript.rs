@@ -4,13 +4,11 @@ use std::ops::Range;
 use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use super::app::{App, Docked, Focus, Selection};
+use super::app::{App, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Key, Look, MessageAction, Row, Rows};
 use super::editor::Editor;
+use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
-
-pub const DELETE_QUESTION: &str = "Delete? [y/N]";
-pub const DELETE_KEYS: &str = "  y: delete   n / esc: keep";
 
 fn fold(text: &str) -> (String, Vec<usize>) {
     let mut folded = String::with_capacity(text.len());
@@ -386,82 +384,86 @@ impl App {
         (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.actions(turn))
     }
 
-    fn dock_up(&mut self, docked: Docked) {
-        if self.docked.is_none() && self.focus != Focus::Prompt {
-            self.docked_return = self.focus;
-        }
-        self.docked = Some(docked);
-        self.prompt_offset = 0;
-        self.set_focus(Focus::Prompt);
+    fn action_labels(&self, turn: &str) -> Vec<String> {
+        self.docked_actions(turn).iter().map(|action| action.label().to_owned()).collect()
     }
 
-    pub fn close_docked(&mut self) {
-        if self.docked.take().is_some() && self.focus == Focus::Prompt && self.quit_prompt.is_none() {
-            self.set_focus(self.docked_return);
+    pub fn relist_menu(&mut self) {
+        let Some(turn) = self.menu.as_ref().map(|menu| menu.turn.clone()) else {
+            return;
+        };
+        let labels = self.action_labels(&turn);
+        match &mut self.menu {
+            _ if labels.is_empty() => self.menu = None,
+            Some(menu) if menu.pending.is_none() => {
+                menu.popup.cursor = menu.popup.cursor.min(labels.len() - 1);
+                menu.popup.items = labels;
+            }
+            _ => {}
+        }
+    }
+
+    pub fn show_marked(&mut self) {
+        let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked_turn()) else {
+            return;
+        };
+        let blocks = &self.transcript.blocks;
+        if let Some(at) = blocks.position(&Key::Turn(turn.id.clone())) {
+            self.place_window(blocks.start(at));
         }
     }
 
     fn open_actions(&mut self) {
-        let Some(chat) = &self.chat else {
+        let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked_turn()).map(|turn| turn.id.clone()) else {
             return;
         };
-        let Some(turn) = chat.marked_turn().map(|turn| turn.id.clone()) else {
-            return;
-        };
-        if self.docked_actions(&turn).is_empty() {
-            return;
-        }
-        self.dock_up(Docked::Actions { turn, cursor: 0 });
-    }
-
-    pub fn docked_key(&mut self, key: &KeyEvent) -> bool {
-        let plain = key.modifiers.is_empty();
-        match self.docked.clone() {
-            Some(Docked::Actions { turn, cursor }) => {
-                let actions = self.docked_actions(&turn);
-                match key.code {
-                    KeyCode::Tab | KeyCode::Down | KeyCode::Up if plain && !actions.is_empty() => {
-                        let count = actions.len();
-                        let step = if key.code == KeyCode::Up { count - 1 } else { 1 };
-                        self.docked = Some(Docked::Actions { turn, cursor: (cursor + step) % count });
-                    }
-                    KeyCode::Enter if plain => match actions.get(cursor) {
-                        Some(&action) => self.run_action(&turn, action),
-                        None => self.close_docked(),
-                    },
-                    KeyCode::Esc if plain => self.close_docked(),
-                    _ => return false,
-                }
-                true
-            }
-            Some(Docked::Delete(action)) => {
-                match key.code {
-                    KeyCode::Char('y') if plain => {
-                        self.close_docked();
-                        self.perform(action);
-                    }
-                    KeyCode::Char('n') | KeyCode::Esc if plain => self.close_docked(),
-                    _ => return false,
-                }
-                true
-            }
-            None => false,
+        let labels = self.action_labels(&turn);
+        if !labels.is_empty() {
+            self.menu = Some(MessageMenu { turn, popup: Popup::menu(labels), pending: None });
         }
     }
 
-    fn run_action(&mut self, turn: &str, action: MessageAction) {
+    pub fn menu_key(&mut self, key: KeyEvent) {
+        let Some(menu) = &mut self.menu else {
+            return;
+        };
+        match (menu.popup.handle_key(key), menu.pending.take()) {
+            (Outcome::None, pending) => menu.pending = pending,
+            (Outcome::Back, Some((_, back))) => {
+                let turn = menu.turn.clone();
+                let labels = self.action_labels(&turn);
+                let cursor = back.min(labels.len().saturating_sub(1));
+                let popup = Popup { cursor, ..Popup::menu(labels) };
+                self.menu = (!popup.items.is_empty()).then_some(MessageMenu { turn, popup, pending: None });
+            }
+            (Outcome::Chose(popup::DELETE), Some((action, _))) => {
+                self.menu = None;
+                self.perform(action);
+            }
+            (Outcome::Back, None) | (Outcome::Chose(_), Some(_)) => self.menu = None,
+            (Outcome::Chose(index), None) => {
+                let turn = menu.turn.clone();
+                match self.docked_actions(&turn).get(index) {
+                    Some(&action) => self.run_action(&turn, action, index),
+                    None => self.menu = None,
+                }
+            }
+        }
+    }
+
+    fn run_action(&mut self, turn: &str, action: MessageAction, index: usize) {
         let Some(chat) = &mut self.chat else {
             return;
         };
         if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
-            if let Some(deletion) = chat.deletion(turn, action) {
-                self.docked = Some(Docked::Delete(deletion));
-                self.prompt_offset = 0;
+            if let (Some(deletion), Some(menu)) = (chat.deletion(turn, action), &mut self.menu) {
+                menu.popup = Popup::confirm("Delete?", None);
+                menu.pending = Some((deletion, index));
             }
             return;
         }
         let command = chat.act(turn, action);
-        self.close_docked();
+        self.menu = None;
         if matches!(action, MessageAction::Edit | MessageAction::EditReasoning) {
             self.set_focus(Focus::Transcript);
             self.transcript.follow = true;
@@ -497,7 +499,7 @@ impl App {
             return;
         }
         chat.start_selecting();
-        self.close_docked();
+        self.menu = None;
         self.set_focus(Focus::Transcript);
     }
 }
