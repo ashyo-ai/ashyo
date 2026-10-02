@@ -44,7 +44,7 @@ fn chatml(config: &mut Config) -> &mut InstructTemplate {
 }
 
 #[test]
-fn loading_yields_the_defaults_for_a_missing_file_and_never_rewrites_one_and_the_defaults_save_as_the_version() {
+fn loading_fills_in_the_defaults_and_never_writes_the_file() {
     let dir = scratch::dir("load");
     let path = dir.join("ashyo.json");
     let config = Config::load(&path).unwrap();
@@ -271,7 +271,7 @@ fn rows_are_written_whole_when_they_differ() {
 }
 
 #[test]
-fn plain_string_greetings_load_enabled_and_save_as_text_and_enabled() {
+fn plain_string_greetings_load_and_save_as_enabled_greetings() {
     let greetings = json!(["Hi.", {"text": "Back?", "enabled": false}]);
     let config = load(json!({"characters": [{"name": "Nyx", "description": "Cat.", "greetings": greetings}]})).unwrap();
     let nyx = config.characters.iter().find(|character| character.name == "Nyx").unwrap();
@@ -297,7 +297,7 @@ fn absent_scalars_take_defaults_and_built_ins_are_seeded() {
 }
 
 #[test]
-fn built_in_in_file_fills_absent_keys_from_its_shipped_values() {
+fn a_partial_built_in_fills_in_from_its_shipped_values() {
     let mut config = load(json!({"instruct_templates": [{"name": "ChatML"}]})).unwrap();
     let shipped = builtin::instruct_templates().into_iter().find(|t| t.name == "ChatML").unwrap();
     assert_eq!(chatml(&mut config), &shipped);

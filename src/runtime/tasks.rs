@@ -107,7 +107,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panicking_task_is_logged_and_the_next_task_still_runs() {
+    fn a_panicking_task_is_logged_and_the_next_still_runs() {
         capture_logs();
         let runtime = runtime("panicking-task");
         run_task(&runtime, &("panic-holding-lock", panic_holding_lock));
@@ -127,7 +127,7 @@ mod tests {
     }
 
     #[test]
-    fn a_non_text_payload_is_named_as_the_standard_hook_names_it() {
+    fn an_opaque_payload_is_named_as_the_standard_hook_does() {
         assert_eq!(panic_message(&42), "Box<dyn Any>");
     }
 }

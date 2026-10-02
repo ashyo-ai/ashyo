@@ -74,7 +74,7 @@ fn update(chat: &mut Chat, config: &mut Config, patch: SettingsPatch) -> chat::R
 }
 
 #[test]
-fn every_kind_resolves_its_selection_by_name_and_reads_through_overrides() {
+fn every_kind_reads_its_selection_through_its_overrides() {
     let config = config();
     let mut chat = Chat::new(None);
     let state = &mut chat.state;
@@ -152,7 +152,7 @@ fn reading_an_unknown_field_names_its_path() {
 }
 
 #[test]
-fn an_override_is_stored_only_while_it_differs_from_the_base() {
+fn an_override_is_stored_while_it_differs_from_the_base() {
     let config = config();
     let mut chat = Chat::new(None);
     chat.state.samplers.text_completions.preset = name("Precise");
@@ -295,7 +295,7 @@ fn sampler_changes_need_a_provider() {
 }
 
 #[test]
-fn selecting_a_sampler_preset_keeps_overrides_unless_discarded_on_a_change() {
+fn a_sampler_preset_change_discards_overrides_only_when_asked() {
     let mut config = config();
     let mut chat = local_chat(&mut config);
     let overrides = map(json!({"top_p": 0.5}));
@@ -599,7 +599,7 @@ fn a_character_without_greetings_leaves_a_greeting_only_chat_empty() {
 }
 
 #[test]
-fn a_chat_with_a_turn_after_the_greeting_keeps_it_on_a_character_switch() {
+fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
     let mut config = config();
     add_nyx(&mut config);
     add_hoot(&mut config);
@@ -922,7 +922,7 @@ fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]
 }
 
 #[test]
-fn every_refused_value_reads_in_its_fields_label_through_every_path() {
+fn every_refusal_uses_its_field_label_through_every_path() {
     let (_paths, runtime) = runtime("refusal-wording");
     let item = |kind, name| runtime.library_item(kind, Some(name), None, None).unwrap();
     let mut checked = 0;
@@ -1005,7 +1005,7 @@ fn every_refused_value_reads_in_its_fields_label_through_every_path() {
 }
 
 #[test]
-fn a_settings_patch_saves_the_chat_and_the_config_it_changed() {
+fn a_settings_patch_saves_the_chat_and_config_it_changed() {
     let (paths, runtime) = runtime("patch");
     let id = runtime.create_chat(None);
     let patch = settings_patch!(
@@ -1181,7 +1181,7 @@ fn library_objects_are_created_or_renamed_and_updated() {
 }
 
 #[test]
-fn a_built_in_item_keeps_its_name_but_not_its_other_fields() {
+fn a_built_in_item_can_be_edited_but_not_renamed() {
     let mut config = config();
     let before = config.clone();
     for (kind, name) in [
@@ -1208,7 +1208,7 @@ fn a_built_in_item_keeps_its_name_but_not_its_other_fields() {
 }
 
 #[test]
-fn a_new_chat_and_a_new_temporary_chat_start_with_the_defaults() {
+fn every_new_chat_starts_with_the_default_settings() {
     let (paths, runtime) = runtime("defaults-new");
     let before = runtime.create_chat(None);
     let patch = settings_patch!(
@@ -1236,7 +1236,7 @@ fn a_new_chat_and_a_new_temporary_chat_start_with_the_defaults() {
 }
 
 #[test]
-fn a_new_chat_and_a_new_temporary_chat_start_with_the_defaults_character_s_greeting() {
+fn every_new_chat_opens_with_the_default_character_s_greeting() {
     let (paths, runtime) = runtime("defaults-greeting");
     runtime
         .save_library_object(
@@ -1350,7 +1350,7 @@ fn a_patch_on_the_defaults_that_fails_keeps_nothing() {
 }
 
 #[test]
-fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
+fn a_preset_saved_from_the_defaults_takes_their_overrides() {
     let (paths, runtime) = runtime("defaults-save-preset");
     let patch = settings_patch!(
         system_prompt_preset: Some(name("Neutral")),
@@ -1393,7 +1393,7 @@ fn saving_a_preset_from_the_defaults_writes_their_overrides_into_it() {
 }
 
 #[test]
-fn the_settings_view_over_the_defaults_is_the_one_a_new_chat_shows() {
+fn a_new_chat_shows_the_default_settings_view() {
     let (_paths, runtime) = runtime("defaults-view");
     let id = runtime.create_chat(None);
     assert_eq!(runtime.default_settings().unwrap(), runtime.chat_settings(&id).unwrap());
@@ -1611,7 +1611,7 @@ fn a_connection_delete_keeps_and_refreshes_the_connection_overrides() {
 }
 
 #[test]
-fn a_bundle_left_naming_the_old_preset_is_reported_after_every_other_site_changed() {
+fn a_bundle_left_naming_the_old_preset_is_reported_last() {
     let sites = sites("propagate-incomplete");
     let runtime = &sites.runtime;
     let other = runtime.create_chat(None);

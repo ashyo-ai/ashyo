@@ -64,7 +64,7 @@ fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16
 }
 
 #[test]
-fn a_chat_reopened_while_its_metadata_is_fetched_records_no_provider_names() {
+fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     let runtime: Arc<OnceLock<Runtime>> = Arc::default();
     let chat_id: Arc<OnceLock<String>> = Arc::default();
     let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));

@@ -76,7 +76,7 @@ fn classify(kind: CandidateKind) -> (Category, Origin, Eviction) {
 }
 
 #[test]
-fn each_kind_has_its_category_origin_and_eviction_and_an_undeclared_one_the_fallback() {
+fn each_kind_has_its_category_origin_and_eviction() {
     use Category::*;
     use Eviction::*;
     let template = Origin::ContextTemplate;
@@ -118,7 +118,7 @@ fn an_example_message_header_shows_its_participant() {
 }
 
 #[test]
-fn groups_partition_items_by_category_and_their_children_by_declaration_order() {
+fn groups_partition_items_by_category_and_declaration_order() {
     let items = [
         item(CandidateKind::ChatMessage),
         item(CandidateKind::SystemPrompt),
@@ -975,7 +975,7 @@ fn the_margin_is_zero_on_the_exact_path() {
 }
 
 #[test]
-fn the_margin_is_the_cold_start_value_on_the_estimate_path() {
+fn the_margin_starts_cold_on_the_estimate_path() {
     let mut config = baseline_config();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some("Be brief."));
     add_user_turn(&mut chat, "What is the tallest mountain?");
@@ -1022,7 +1022,7 @@ fn an_over_count_clamps_the_margin_to_zero() {
 }
 
 #[test]
-fn renaming_an_instruct_template_rekeys_only_the_deltas_learned_under_it() {
+fn renaming_an_instruct_template_rekeys_only_its_deltas() {
     let mut config = baseline_config();
     let chat = greeting_chat(&mut config);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
@@ -1113,7 +1113,7 @@ fn a_missing_context_size_is_fetched_from_the_provider() {
 }
 
 #[test]
-fn a_set_context_size_is_refetched_only_when_it_auto_updates() {
+fn a_set_context_size_refetches_only_on_auto_update() {
     let mut config = baseline_config();
     let mut chat = greeting_chat(&mut config);
     set_context_size(&mut chat, &config, 2048);

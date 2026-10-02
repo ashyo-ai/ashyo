@@ -104,7 +104,7 @@ fn continuing_leaves_the_last_message_open_without_a_generation_prefix() {
 }
 
 #[test]
-fn an_empty_chat_renders_the_story_string_filler_and_generation_prefix() {
+fn an_empty_chat_renders_the_story_string_and_prefix() {
     check_goldens(TEMPLATES, "empty-chat", Some(SYSTEM_PROMPT), |_, _| {}, false);
 }
 
@@ -336,7 +336,7 @@ fn sampler_pairs(inputs: &Inputs) -> Value {
 }
 
 #[test]
-fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequences() {
+fn koboldcpp_samplers_are_the_active_ones_under_its_names() {
     let mut config = config();
     let chat = chat(&mut config, koboldcpp::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
@@ -533,7 +533,7 @@ fn single_user_collapses_everything_into_one_user_message() {
 }
 
 #[test]
-fn editing_a_message_formats_its_content_as_the_context_template_sets() {
+fn editing_a_message_applies_the_context_formatting() {
     let mut config = config();
     stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
@@ -563,7 +563,7 @@ fn formatting_output_trims_an_incomplete_last_sentence() {
 }
 
 #[test]
-fn normalizing_keeps_at_most_two_line_feeds_in_a_row_and_trims() {
+fn normalizing_caps_line_feed_runs_at_two_and_trims() {
     let mut config = config();
     stage_context(&mut config, json!({"normalize_whitespace": true}));
     let template = &config.context_templates[0];

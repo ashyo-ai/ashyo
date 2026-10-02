@@ -136,7 +136,7 @@ fn non_string_fields_are_empty() {
 }
 
 #[test]
-fn example_messages_split_into_trimmed_blocks_at_each_marker_in_any_case() {
+fn example_messages_split_into_trimmed_blocks_at_each_marker() {
     let body = br#"{"name":"Ada","mes_example":"  Lead.\n<START>\nOne.\n<start> \n <START>Two.\n<StArT>"}"#;
     let (config, _) = import(body);
     assert_eq!(character(&config, "Ada").example_messages, strings(&["Lead.", "One.", "Two."]));
@@ -198,7 +198,7 @@ fn a_body_neither_png_nor_text_is_an_error() {
 }
 
 #[test]
-fn a_card_that_is_not_a_json_object_is_an_error() {
+fn a_non_object_card_is_an_error() {
     for body in [&b"[1,2,3]"[..], b"{\"name\":", b"", b"\"Nyx\""] {
         let error = import_error(body);
         assert!(matches!(error, Error::CardNotObject), "{body:?}");

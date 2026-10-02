@@ -340,7 +340,7 @@ fn an_older_chats_sampler_group_visibility_is_read_and_dropped() {
 }
 
 #[test]
-fn a_parent_a_label_and_the_leaf_are_written_only_when_set() {
+fn parent_label_and_leaf_are_written_only_when_set() {
     let bundle = tree_bundle();
     round_trip("tree", &bundle);
     let messages = messages_to_string(&bundle.turns);
@@ -370,7 +370,7 @@ fn a_parent_a_label_and_the_leaf_are_written_only_when_set() {
 }
 
 #[test]
-fn a_parent_must_name_a_turn_of_the_file_and_never_lead_back_to_its_turn() {
+fn a_parent_must_name_another_turn_without_a_cycle() {
     for (parent, line) in
         [(json!("zz"), 1), (json!(null), 1), (json!(5), 1), (json!("a38c453f-749b-4fdd-9b10-1fc566c03e11"), 1)]
     {
@@ -520,7 +520,7 @@ fn remove(value: &mut Value, key: &str) {
 }
 
 #[test]
-fn unknown_or_missing_keys_and_wrong_values_are_rejected_with_their_path() {
+fn a_bad_key_or_value_is_rejected_with_its_path() {
     use Document::*;
     use Rejected::*;
     type Case<'a> = (Document, &'a dyn Fn(&mut Value), Rejected, &'a str);

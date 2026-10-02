@@ -46,7 +46,7 @@ fn turn_ids(chat: &Chat) -> Vec<&str> {
 }
 
 #[test]
-fn inserting_an_alternate_shifts_the_active_index_past_it_and_appending_activates_the_new_one() {
+fn inserting_keeps_the_active_alternate_and_appending_activates_the_new() {
     let cases = [(0, ["x", "a", "b", "c"], 2), (1, ["a", "x", "b", "c"], 2), (2, ["a", "b", "x", "c"], 1)];
     for (index, ids, active) in cases {
         let mut turn = alternates(&["a", "b", "c"], 1);
@@ -63,7 +63,7 @@ fn inserting_an_alternate_shifts_the_active_index_past_it_and_appending_activate
 }
 
 #[test]
-fn deleting_an_alternate_keeps_the_active_one_or_activates_the_next_or_the_new_last() {
+fn deleting_an_alternate_keeps_the_active_one_or_its_neighbor() {
     type Case<'a> = (&'a [&'a str], usize, usize, &'a [&'a str], Option<usize>);
     let cases: [Case; 5] = [
         (&["a", "b", "c"], 1, 0, &["b", "c"], Some(0)),
@@ -82,7 +82,7 @@ fn deleting_an_alternate_keeps_the_active_one_or_activates_the_next_or_the_new_l
 }
 
 #[test]
-fn moving_an_alternate_keeps_the_active_one_active_and_onto_its_own_index_changes_nothing() {
+fn moving_an_alternate_keeps_the_active_one_active() {
     let cases = [
         (1, (0, 2), ["b", "c", "a", "d"], 0),
         (1, (3, 0), ["d", "a", "b", "c"], 2),
@@ -206,7 +206,7 @@ fn constructors_stamp_the_selected_persona_and_character() {
 }
 
 #[test]
-fn a_human_message_can_speak_as_a_given_participant_and_role() {
+fn a_human_message_can_speak_as_another_participant() {
     let mut chat = Chat::new(None);
     chat.state.participants.persona.preset = "Ada".to_owned();
     let greeting = HumanMessage::with_participant(Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
@@ -398,7 +398,7 @@ fn excerpt_is_the_tail_turns_active_content_collapsed() {
 }
 
 #[test]
-fn message_duration_is_zero_for_a_human_message_and_summed_for_a_model_message() {
+fn only_a_model_message_has_a_duration() {
     assert_eq!(user("a").duration(), 0.0);
     assert_eq!(model("g", 1.5, 0.25).duration(), 1.75);
     assert_eq!(generated("g", 1.5, 0.25).duration(), 1.75);
@@ -467,7 +467,7 @@ fn the_path_is_the_leaf_and_its_ancestors_root_first() {
 }
 
 #[test]
-fn registering_hangs_the_turn_from_the_leaf_and_makes_it_the_leaf() {
+fn registering_appends_the_turn_to_the_path_as_its_leaf() {
     let mut chat = Chat::new(None);
     assert_eq!(chat.leaf(), None);
     chat.register_turn(child("a", Some("stale")));
@@ -480,7 +480,7 @@ fn registering_hangs_the_turn_from_the_leaf_and_makes_it_the_leaf() {
 }
 
 #[test]
-fn switching_moves_only_the_leaf_and_a_turn_registered_after_starts_a_branch() {
+fn switching_moves_only_the_leaf_so_new_turns_branch_off() {
     let mut chat = chat_of(&["a", "b", "c"]);
     chat.switch_leaf(Some("a")).unwrap();
     assert_eq!(path_ids(&chat), ["a"]);
@@ -533,7 +533,7 @@ fn branch<'a>(chat: &'a Chat, id: &'a str) -> Vec<&'a str> {
 }
 
 #[test]
-fn deleting_takes_the_turn_out_of_the_path_and_keeps_it_for_another_branch() {
+fn deleting_takes_a_turn_off_the_path_but_spares_branches() {
     let mut chat = forked("y");
     assert_eq!(chat.unregister_turn("b").unwrap().id, "b");
     assert_eq!(path_ids(&chat), ["a", "x", "y"]);
@@ -564,7 +564,7 @@ fn deleting_takes_the_turn_out_of_the_path_and_keeps_it_for_another_branch() {
 }
 
 #[test]
-fn moving_exchanges_parents_with_the_neighbor_on_the_path_when_nothing_else_hangs_from_them() {
+fn moving_an_unshared_turn_exchanges_parents_with_its_neighbor() {
     let mut chat = forked("y");
     chat.move_turn("x", 3).unwrap();
     assert_eq!(path_ids(&chat), ["a", "b", "y", "x"]);
@@ -576,7 +576,7 @@ fn moving_exchanges_parents_with_the_neighbor_on_the_path_when_nothing_else_hang
 }
 
 #[test]
-fn moving_a_turn_another_branch_hangs_from_swaps_copies_on_the_path() {
+fn moving_a_shared_turn_swaps_copies_on_the_path() {
     let mut chat = tree(
         &[("a", None), ("b", Some("a")), ("c", Some("b")), ("d", Some("c")), ("bx", Some("b")), ("cx", Some("c"))],
         "d",
@@ -612,7 +612,7 @@ fn moving_a_turn_another_branch_hangs_from_swaps_copies_on_the_path() {
 }
 
 #[test]
-fn a_move_in_a_chat_that_never_branched_keeps_the_file_in_the_paths_order() {
+fn moving_without_branches_keeps_the_file_in_path_order() {
     let mut chat = chat_of(&["a", "b", "c", "d"]);
     chat.move_turn("a", 2).unwrap();
     assert_eq!(path_ids(&chat), ["b", "c", "a", "d"]);
@@ -624,7 +624,7 @@ fn a_move_in_a_chat_that_never_branched_keeps_the_file_in_the_paths_order() {
 }
 
 #[test]
-fn the_operations_on_a_turn_act_on_it_where_it_stands() {
+fn operations_act_on_a_turn_where_it_stands() {
     let mut chat = forked("c");
     chat.toggle_turn("y").unwrap();
     assert!(!chat.find_turn("y").unwrap().enabled);
@@ -653,7 +653,7 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
 }
 
 #[test]
-fn a_label_must_be_one_line_of_at_most_80_characters() {
+fn a_label_must_be_one_line_within_80_characters() {
     let mut chat = forked("c");
     for blank in ["", " \t\n "] {
         let error = chat.label_turn("a", blank).unwrap_err();
@@ -676,7 +676,7 @@ fn a_label_must_be_one_line_of_at_most_80_characters() {
 }
 
 #[test]
-fn a_fork_copies_the_path_down_to_the_turn_with_its_labels_and_settings() {
+fn a_fork_copies_the_path_down_to_the_turn() {
     let mut chat = forked("c");
     chat.name = Some("Tea".to_owned());
     chat.state.participants.persona.preset = "Ada".to_owned();
@@ -780,7 +780,7 @@ fn from_bundle_then_to_bundle_round_trips() {
 }
 
 #[test]
-fn from_bundle_reads_only_the_identity_and_times_of_the_metadata() {
+fn from_bundle_ignores_the_derived_metadata() {
     let mut bundle = bundle();
     bundle.meta.duration = 99;
     bundle.meta.personas.clear();

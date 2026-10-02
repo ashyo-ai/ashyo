@@ -173,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_off_the_main_thread_is_logged_and_leaves_the_terminal() {
+    fn a_worker_panic_is_logged_and_leaves_the_terminal() {
         capture_logs();
         assert!(!probe("probe-worker", "a worker panicked on purpose", false));
         let entries = entries_naming("a worker panicked on purpose");
@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn a_panic_on_the_main_thread_runs_the_previous_hook_unlogged() {
+    fn a_main_thread_panic_runs_the_previous_hook_unlogged() {
         capture_logs();
         assert!(probe("probe-main", "the main thread panicked on purpose", true));
         assert!(entries_naming("the main thread panicked on purpose").is_empty());
@@ -215,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn a_line_is_the_utc_time_the_level_the_target_and_the_message() {
+    fn a_line_is_the_utc_time_level_target_and_message() {
         let time: jiff::Timestamp = "2026-09-27T12:34:56.789Z".parse().unwrap();
         let (sender, lines) = std::sync::mpsc::channel();
         let dispatch = fern::Dispatch::new()

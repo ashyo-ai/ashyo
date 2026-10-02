@@ -28,7 +28,7 @@ fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
 }
 
 #[test]
-fn a_closed_port_stays_closed_for_the_rest_of_the_run() {
+fn a_closed_port_stays_closed_for_the_run() {
     let port = closed_port();
     assert!(TcpListener::bind(("127.0.0.1", port)).is_err());
     let error = TcpStream::connect(("127.0.0.1", port)).unwrap_err();
@@ -98,7 +98,7 @@ fn status_of(runtime: &Runtime, port: u16) -> ashyo::transport::EndpointReport {
 }
 
 #[test]
-fn a_refused_endpoint_fails_every_gate_fast_and_an_accepting_one_passes_and_stays_fresh() {
+fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
     let runtime = runtime("gates", None);
     let refused = url(closed_port());
     let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
@@ -137,7 +137,7 @@ fn a_gate_stops_on_cancellation_and_rejects_an_invalid_url() {
 }
 
 #[test]
-fn a_probe_result_backs_off_a_refusal_ignores_a_stale_token_and_keeps_no_answer_from_refused() {
+fn a_fresh_probe_result_sets_the_status_and_backoff() {
     let backoffs: Vec<u64> = (1..=7).map(probe_backoff).collect();
     assert_eq!(backoffs, [1, 2, 4, 8, 16, 30, 30]);
     let mut endpoint = Endpoint::new("127.0.0.1", 65000);
@@ -265,7 +265,7 @@ fn a_rejected_send_reads_the_providers_message() {
 }
 
 #[test]
-fn a_rejected_send_with_a_body_that_is_not_json_names_the_provider_and_status() {
+fn a_rejected_send_without_json_names_the_provider_and_status() {
     let runtime = runtime("rejected-send-text", None);
     for body in ["<html>\n<body>busy</body>\n</html>", ""] {
         let (port, _requests) = serve(reply("503 Service Unavailable", body));
@@ -515,7 +515,7 @@ fn fill_accept_queue(listener: &TcpListener) -> Vec<TcpStream> {
 }
 
 #[test]
-fn stop_ends_a_waiting_gate_and_every_later_one_without_re_creating_its_endpoint() {
+fn stop_ends_every_gate_without_re_creating_the_endpoint() {
     let runtime = runtime("stop-waiting-gate", None);
     let (listener, _filling) = unanswering_listener();
     let url = url(listener.local_addr().unwrap().port());

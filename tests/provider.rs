@@ -323,7 +323,7 @@ fn koboldcpp_injection_rows_send_as_their_golden() {
 }
 
 #[test]
-fn a_saved_context_template_reorders_and_enables_its_rows_as_its_golden() {
+fn a_saved_context_template_applies_its_rows_as_its_golden() {
     let runtime = runtime("golden-template-save");
     stage(&runtime, json!({}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some("Stay in character."));
@@ -635,7 +635,7 @@ fn rejection(status: u16) -> TransportError {
 }
 
 #[test]
-fn only_an_openrouter_400_for_a_routed_model_is_a_recoverable_overflow() {
+fn only_a_routed_openrouter_400_is_a_recoverable_overflow() {
     let runtime = runtime("overflow-recognition");
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, None, json!({}));
@@ -788,7 +788,7 @@ fn priced_overhead(runtime: &Runtime, id: &str) -> Vec<(Overhead, Option<i64>, M
 }
 
 #[test]
-fn a_pinned_provider_slug_selects_the_fit_of_its_learned_name() {
+fn a_pinned_slug_selects_the_fit_of_its_learned_name() {
     let runtime = runtime("calibration-pinned-slug");
     stage(&runtime, json!({}));
     let providers = r#"{"data":[{"slug":"alpha","name":"Alpha"}]}"#;
@@ -807,7 +807,7 @@ fn a_pinned_provider_slug_selects_the_fit_of_its_learned_name() {
 }
 
 #[test]
-fn a_pinned_provider_slug_without_a_learned_name_prices_the_fixed_overhead() {
+fn a_pinned_slug_with_no_learned_name_prices_fixed_overhead() {
     let runtime = runtime("calibration-pinned-slug-unnamed");
     stage(&runtime, json!({}));
     sample_alpha_envelope(&runtime);
@@ -906,7 +906,7 @@ fn openrouter_reads_the_selected_models_window() {
 }
 
 #[test]
-fn koboldcpp_counts_each_item_less_its_empty_text_count_and_stamps_messages() {
+fn koboldcpp_counts_each_item_and_stamps_the_messages() {
     let runtime = runtime("counts-koboldcpp");
     stage(&runtime, json!({}));
     let (port, requests) = serve(character_counter);
@@ -932,7 +932,7 @@ fn koboldcpp_counts_each_item_less_its_empty_text_count_and_stamps_messages() {
 }
 
 #[test]
-fn koboldcpp_items_fall_back_to_estimates_when_the_backend_cannot_count() {
+fn koboldcpp_items_fall_back_to_estimates_without_a_backend() {
     let runtime = runtime("counts-koboldcpp-unreachable");
     stage(&runtime, json!({}));
     let id = koboldcpp_chat(&runtime, closed_port(), Some("Be brief."));
@@ -993,7 +993,7 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
 }
 
 #[test]
-fn koboldcpp_content_counts_skip_empty_text_and_fail_to_none_after_the_offset() {
+fn koboldcpp_content_counts_subtract_the_empty_text_count() {
     let runtime = runtime("counts-koboldcpp-offset");
     let answered = AtomicUsize::new(0);
     let (port, requests) = serve(move |_, _| match answered.fetch_add(1, Ordering::SeqCst) {
@@ -1098,7 +1098,7 @@ fn openrouter_lists_its_models() {
 }
 
 #[test]
-fn a_routed_send_learns_the_model_provider_names_once_and_the_listing_decodes_them() {
+fn a_routed_send_learns_provider_names_once_for_the_listing() {
     let runtime = runtime("listing-model-providers");
     stage(&runtime, json!({}));
     let providers = static_fixture("providers.json");
@@ -1284,7 +1284,7 @@ fn an_inspection_budgets_by_the_backends_count_over_the_estimate() {
 }
 
 #[test]
-fn openrouter_models_canonicalize_by_exception_or_their_longest_lowercased_fragment_or_to_nothing() {
+fn openrouter_models_canonicalize_by_their_longest_known_fragment() {
     let cases: &[(&str, Option<&str>)] = &[
         ("thedrummer/rocinante-12b", Some("mistral-nemo")),
         ("microsoft/wizardlm-2-8x22b", Some("mixtral")),
@@ -1480,7 +1480,7 @@ fn a_provider_needing_no_key_sends_its_accounts_or_none() {
 }
 
 #[test]
-fn a_key_provider_holds_a_key_and_a_login_provider_a_login() {
+fn each_provider_holds_its_own_kind_of_credential() {
     let runtime = runtime("account-credential-state");
     for adapter in ADAPTERS {
         let key = adapter.key();
@@ -1515,7 +1515,7 @@ fn codex_connection<'a>(runtime: &'a Runtime, id: &str, backend: u16, issuer: u1
 }
 
 #[test]
-fn codex_ships_its_backend_and_issuer_and_takes_a_login_and_a_model() {
+fn codex_ships_its_endpoints_and_takes_a_login_and_model() {
     let adapter = codex::KEY.adapter();
     assert_eq!((codex::KEY.name(), adapter.label()), ("openai-codex", "OpenAI Codex"));
     let config = Config::default();
@@ -1548,7 +1548,7 @@ fn codex_ships_its_backend_and_issuer_and_takes_a_login_and_a_model() {
 }
 
 #[test]
-fn codex_sends_its_golden_body_and_its_login_in_the_headers() {
+fn codex_sends_its_golden_with_its_login_in_the_headers() {
     let runtime = runtime("golden-codex-baseline");
     stage(&runtime, json!({}));
     stage_login(&runtime, CODEX_ACCOUNT, 3600);
@@ -1699,7 +1699,7 @@ const CODEX_MODELS: &str = r#"{"models":[
 ]}"#;
 
 #[test]
-fn codex_lists_its_models_but_the_hidden_and_reads_the_window() {
+fn codex_lists_its_visible_models_and_reads_the_window() {
     let runtime = runtime("codex-models");
     stage_login(&runtime, CODEX_ACCOUNT, 3600);
     let (backend, requests) = serve_whole(|path, _| match path {
@@ -1719,7 +1719,7 @@ fn codex_lists_its_models_but_the_hidden_and_reads_the_window() {
 }
 
 #[test]
-fn codex_refuses_a_connection_test_and_a_listing_without_a_login() {
+fn codex_refuses_to_reach_the_backend_without_a_login() {
     let runtime = runtime("codex-no-login");
     stage(&runtime, json!({}));
     runtime.add_account(codex::KEY, "Empty").unwrap();
@@ -1761,7 +1761,7 @@ fn codex_counts_its_slugs_by_the_shared_fragments_vocabulary() {
 }
 
 #[test]
-fn codex_usage_calibrates_the_envelope_served_by_openai_and_drops_reasoning() {
+fn codex_usage_calibrates_the_envelope_and_drops_reasoning() {
     let runtime = runtime("codex-calibration");
     stage(&runtime, json!({}));
     let id = codex_chat(&runtime, Some("Be brief."), json!({"context_size": 8192}));

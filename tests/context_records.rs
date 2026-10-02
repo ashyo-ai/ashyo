@@ -195,7 +195,7 @@ fn the_content_hash_is_sha256() {
 }
 
 #[test]
-fn blobs_are_written_once_by_content_hash_listed_without_temp_files_and_deleted() {
+fn blobs_are_stored_once_by_content_hash() {
     let (_, store) = scratch("blobs");
     let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     assert_eq!(hash.len(), 64);
@@ -217,7 +217,7 @@ fn blobs_are_written_once_by_content_hash_listed_without_temp_files_and_deleted(
 }
 
 #[test]
-fn records_round_trip_read_a_torn_one_as_none_delete_and_refuse_empty_data() {
+fn records_round_trip_and_torn_ones_read_as_none() {
     let (_, store) = scratch("records");
     let record_id = "00000000-0000-4000-8000-0000000000aa";
     let error = store.write_record(record_id, "").unwrap_err();
@@ -242,7 +242,7 @@ fn records_round_trip_read_a_torn_one_as_none_delete_and_refuse_empty_data() {
 }
 
 #[test]
-fn the_item_log_appends_in_order_past_a_torn_tail_and_refuses_empty_lines() {
+fn the_item_log_appends_past_a_torn_tail() {
     let (_, store) = scratch("item-log");
     assert!(store.append_item_log(&[format_log_entry_line(1, "h"), String::new()]).is_err());
     assert!(!store.item_log_file().exists());
@@ -259,7 +259,7 @@ fn the_item_log_appends_in_order_past_a_torn_tail_and_refuses_empty_lines() {
 }
 
 #[test]
-fn compacting_the_item_log_keeps_the_selected_seqs_and_later_appends() {
+fn compacting_the_item_log_keeps_the_selected_seqs() {
     let (_, store) = scratch("log-compaction");
     let hash = store.write_blob(UNICODE_CONTENT).unwrap();
     store
@@ -300,7 +300,7 @@ fn sweeping_collects_stale_temp_files_alone() {
 }
 
 #[test]
-fn an_absent_store_reads_empty_and_is_not_created_by_reading() {
+fn an_absent_store_reads_empty_without_being_created() {
     let (dir, store) = scratch("absent");
     assert!(store.read_item_log().unwrap().is_empty());
     assert!(store.list_blob_hashes().unwrap().is_empty());
@@ -454,7 +454,7 @@ fn a_recorded_eviction_reads_back_its_policy_and_strategy() {
 }
 
 #[test]
-fn a_recorded_eviction_missing_its_kind_policy_or_strategy_reads_back_the_default() {
+fn an_eviction_missing_a_field_reads_back_the_default() {
     for key in ["kind", "policy", "strategy"] {
         let (_, store) = scratch(&format!("record-eviction-missing-{key}"));
         let (chat, id, snapshot) = generate_with_evictions(&store);
@@ -1044,7 +1044,7 @@ fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
 }
 
 #[test]
-fn itemization_falls_back_to_memory_when_the_record_does_not_read_back() {
+fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     let (_, store) = scratch("itemization-unreadable");
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
@@ -1261,7 +1261,7 @@ fn an_item_log_entrys_provenance_reads_back() {
 }
 
 #[test]
-fn an_item_log_entry_missing_a_provenance_field_does_not_read_back() {
+fn an_entry_missing_a_provenance_field_does_not_read_back() {
     for key in ["collector", "tier", "trigger", "dependencies"] {
         let (_, store) = scratch(&format!("record-provenance-missing-{key}"));
         let mut config = config();
@@ -1282,7 +1282,7 @@ fn an_item_log_entry_missing_a_provenance_field_does_not_read_back() {
 }
 
 #[test]
-fn an_item_log_entry_with_an_unknown_trigger_does_not_read_back() {
+fn an_entry_with_an_unknown_trigger_does_not_read_back() {
     let (_, store) = scratch("record-provenance-unknown-trigger");
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));

@@ -227,7 +227,7 @@ fn assert_idle(runtime: &Runtime, id: &str) {
 }
 
 #[test]
-fn a_send_streams_a_reply_into_a_new_turn_and_finalizes_it() {
+fn a_send_streams_a_new_turn_and_finalizes_it() {
     let name = "send";
     let runtime = runtime(name);
     stage(&runtime, json!({}));
@@ -402,7 +402,7 @@ fn a_temporary_chat_records_nothing() {
 }
 
 #[test]
-fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
+fn a_generated_prompt_is_held_until_the_chat_closes() {
     let name = "held-snapshot";
     let runtime = runtime(name);
     stage(&runtime, json!({}));
@@ -425,7 +425,7 @@ fn a_generated_prompt_is_held_for_the_session_behind_its_record() {
 }
 
 #[test]
-fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
+fn the_context_usage_measures_the_last_prompt_against_the_window() {
     let runtime = runtime("context-usage");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
@@ -466,7 +466,7 @@ fn the_context_usage_is_the_last_prompts_total_over_the_context_size() {
 }
 
 #[test]
-fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
+fn reasoning_is_split_from_the_content_and_both_are_timed() {
     let runtime = runtime("reasoning");
     stage(&runtime, json!({}));
     stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
@@ -496,7 +496,7 @@ fn reasoning_is_split_from_the_content_across_chunks_and_both_are_timed() {
 }
 
 #[test]
-fn a_held_back_delimiter_start_is_flushed_when_the_stream_ends() {
+fn a_partial_delimiter_is_flushed_when_the_stream_ends() {
     let runtime = runtime("reasoning-flush");
     stage(&runtime, json!({}));
     stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
@@ -520,7 +520,7 @@ fn reasoning_is_not_split_without_both_delimiters() {
 }
 
 #[test]
-fn a_record_that_cannot_be_written_is_logged_once_and_the_reply_kept() {
+fn an_unwritable_record_is_logged_once_and_the_reply_kept() {
     let name = "record-failure";
     let runtime = runtime(name);
     stage(&runtime, json!({}));
@@ -559,7 +559,7 @@ fn a_refused_generation_is_logged_once_without_the_api_key() {
 }
 
 #[test]
-fn a_down_endpoint_is_warned_of_once_not_once_per_count() {
+fn a_down_endpoint_is_warned_of_once_across_sends() {
     let runtime = runtime("refused-endpoint-log");
     stage(&runtime, json!({}));
     let port = closed_port();
@@ -602,7 +602,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
 }
 
 #[test]
-fn a_swipe_starts_with_its_preview_and_finishes_with_the_swiped_turn() {
+fn a_swipe_streams_from_its_preview_to_the_swiped_turn() {
     let runtime = runtime("swipe-events");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Another", " take."]);
@@ -669,7 +669,7 @@ fn a_swipe_keeps_the_role_of_the_message_it_replaces() {
 }
 
 #[test]
-fn a_swipe_no_longer_of_the_tail_turn_finishes_at_once() {
+fn a_swipe_no_longer_at_the_tail_finishes_unsent() {
     let runtime = runtime("swipe-not-tail");
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_tokens(&["Unused."]);
@@ -720,7 +720,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
 }
 
 #[test]
-fn a_continue_trims_the_message_and_grows_its_usage_and_durations() {
+fn a_continue_trims_the_message_and_grows_its_usage() {
     let runtime = runtime("continue-bases");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&[" More."]);
@@ -749,7 +749,7 @@ fn a_continue_trims_the_message_and_grows_its_usage_and_durations() {
 }
 
 #[test]
-fn a_continue_starts_with_the_trimmed_turn_and_its_deltas_extend_it() {
+fn a_continue_streams_on_from_the_trimmed_turn() {
     let runtime = runtime("continue-events");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
@@ -786,7 +786,7 @@ fn continue_failure(runtime: &Runtime, id: &str) -> String {
 }
 
 #[test]
-fn a_continue_refuses_chat_completions_an_older_turn_a_user_message_and_an_empty_one() {
+fn a_continue_refuses_an_unsupported_connection_or_message() {
     let runtime = runtime("continue-refusals");
     stage(&runtime, json!({}));
     let id = openrouter_chat(&runtime, LLAMA, json!({}));
@@ -840,7 +840,7 @@ fn until_delta(events: &Receiver<StreamEvent>) -> Vec<StreamEvent> {
 }
 
 #[test]
-fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
+fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
     let name = "stop";
     let runtime = Arc::new(runtime(name));
     stage(&runtime, json!({}));
@@ -874,7 +874,7 @@ fn stopping_keeps_what_was_generated_and_asks_the_backend_to_abort() {
 }
 
 #[test]
-fn switching_the_leaf_stops_the_generation_and_keeps_its_reply_on_its_branch() {
+fn switching_the_leaf_ends_the_reply_on_its_own_branch() {
     let runtime = Arc::new(runtime("switch-streaming"));
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_holding(&["Partial reply."]);
@@ -1039,7 +1039,7 @@ fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
 const HTML: &str = "<html>\n<body><h1>501 Not Implemented</h1></body>\n</html>";
 
 #[test]
-fn a_rejection_that_is_not_json_fails_as_one_line_naming_the_provider_and_status() {
+fn an_unreadable_rejection_fails_naming_the_provider_and_status() {
     let runtime = runtime("failure-not-json");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp(|| Answer::Body(501, HTML.to_owned()));
@@ -1101,7 +1101,7 @@ fn rejection(message: &str, status: u16) -> Answer {
 }
 
 #[test]
-fn an_overflow_is_retried_once_and_recorded_and_a_second_surfaces() {
+fn an_overflow_is_retried_once_and_recorded() {
     let name = "overflow-retry";
     let runtime = runtime(name);
     stage(&runtime, json!({}));
@@ -1219,7 +1219,7 @@ fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<Str
 }
 
 #[test]
-fn a_codex_generation_streams_its_responses_events_and_learns_from_the_usage() {
+fn a_codex_generation_streams_and_learns_from_the_usage() {
     let name = "codex-stream";
     let runtime = runtime(name);
     stage(&runtime, json!({}));
@@ -1252,7 +1252,7 @@ fn a_codex_generation_streams_its_responses_events_and_learns_from_the_usage() {
 }
 
 #[test]
-fn a_codex_generation_ends_at_its_completed_event_though_the_connection_stays_open() {
+fn a_codex_generation_ends_at_its_completed_event() {
     let runtime = runtime("codex-completed-held");
     stage(&runtime, json!({}));
     let (backend, _requests) = codex_backend(|_| {
@@ -1269,7 +1269,7 @@ fn a_codex_generation_ends_at_its_completed_event_though_the_connection_stays_op
 }
 
 #[test]
-fn a_codex_401_refreshes_the_login_and_resends_once_before_an_overflow_replans() {
+fn a_codex_401_refreshes_the_login_and_resends_once() {
     let runtime = runtime("codex-resend");
     stage(&runtime, json!({}));
     let (issuer, refreshes) = codex_issuer();

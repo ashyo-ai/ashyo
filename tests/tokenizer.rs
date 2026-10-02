@@ -137,7 +137,7 @@ fn a_vocabulary_reads_its_added_tokens_by_id() {
 }
 
 #[test]
-fn template_overhead_is_read_from_the_template_and_left_out_of_content() {
+fn template_overhead_is_left_out_of_content() {
     let vocabularies = vocabularies();
     let expected: &[(&str, &[u32])] = &[
         ("command-a", &[5]),
@@ -286,7 +286,7 @@ fn check_shipped(vocabularies: &Vocabularies, name: &str) -> Result<(), String> 
 }
 
 #[test]
-fn every_shipped_vocabulary_loads_with_its_declared_added_tokens_and_encodes_its_golden() {
+fn every_shipped_vocabulary_loads_and_encodes_its_golden() {
     let vocabularies = vocabularies();
     let mut names: Vec<String> = fs::read_dir(shipped_tokenizers_dir())
         .unwrap()

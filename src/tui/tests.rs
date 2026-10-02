@@ -676,7 +676,7 @@ fn the_row_budget_is_gos_at_every_size() {
 }
 
 #[test]
-fn below_24_by_12_the_resize_notice_is_drawn_and_input_held() {
+fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
     let (mut app, _events) = start("resize");
     let buffer = draw(&mut app, 23, 12);
     let shown = rows(&buffer).join(" ");
@@ -896,7 +896,7 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
 }
 
 #[test]
-fn a_drag_selects_text_that_copies_unwrapped_and_a_click_takes_it_down() {
+fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     let (mut app, _events) = start("selection");
     let id = app.runtime.create_chat(None);
     let said = "The quick brown fox jumps over the lazy dog and keeps running far away";
@@ -1071,7 +1071,7 @@ fn the_key_help_lists_every_binding_and_every_command() {
 }
 
 #[test]
-fn ctrl_c_twice_quits_asks_while_streaming_and_copies_a_selection() {
+fn ctrl_c_twice_quits_asks_while_streaming_or_copies_text() {
     let (mut app, _events) = start("quit-pair");
     ctrl(&mut app, 'c');
     assert!(!app.quit, "a single press does nothing");
@@ -1162,7 +1162,7 @@ fn esc_closes_one_thing_a_press_in_order() {
 }
 
 #[test]
-fn the_status_line_reads_the_chat_its_model_and_its_context() {
+fn the_status_line_reads_the_chat_model_and_context() {
     let (mut app, _events) = start("status");
     let id = new_chat(&mut app);
     let buffer = draw(&mut app, 80, 24);
@@ -1209,7 +1209,7 @@ fn the_status_line_reads_the_chat_its_model_and_its_context() {
 }
 
 #[test]
-fn failures_are_transcript_rows_on_an_open_chat_and_on_the_status_row_otherwise() {
+fn failures_show_in_the_transcript_or_else_the_status_row() {
     let (mut app, _events) = start("reports");
     draw(&mut app, 80, 24);
     command(&mut app, "hello");
@@ -1299,7 +1299,7 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
 }
 
 #[test]
-fn the_mouse_is_taken_and_released_on_the_normal_and_the_panic_path() {
+fn the_mouse_is_taken_and_released_even_on_a_panic() {
     let mut out = Vec::new();
     terminal::enter(&mut out, false).unwrap();
     let entered = String::from_utf8(out).unwrap();
@@ -1334,7 +1334,7 @@ fn the_mouse_is_taken_and_released_on_the_normal_and_the_panic_path() {
 }
 
 #[test]
-fn a_running_generation_shows_its_activity_row_and_its_deltas_until_it_ends() {
+fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     let (mut app, events) = start("streaming");
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
@@ -1385,7 +1385,7 @@ fn a_running_generation_shows_its_activity_row_and_its_deltas_until_it_ends() {
 }
 
 #[test]
-fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
+fn a_sent_reply_is_patched_in_from_its_events_alone() {
     let (mut app, events) = start("send-events");
     let id = new_chat(&mut app);
     set_live(&mut app, Generate::Send("Hi.".to_owned()));
@@ -1415,7 +1415,7 @@ fn a_sent_reply_is_patched_in_from_its_events_without_reading_the_chat() {
 }
 
 #[test]
-fn a_swipe_shows_its_preview_and_puts_the_outcomes_turn_in_place() {
+fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let (mut app, _events) = start("swipe-events");
     let id = chat_with_greetings(&mut app);
     let greetings = shown_chat(&app).view.turns[0].clone();
@@ -1516,7 +1516,7 @@ fn connect(app: &mut App, id: &str) {
 }
 
 #[test]
-fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
+fn the_mark_jumps_between_messages_and_the_window_follows() {
     let (mut app, _events) = start("mark");
     chat_with_turns(&mut app, 30);
     let buffer = draw(&mut app, 80, 24);
@@ -1584,7 +1584,7 @@ fn the_mark_is_on_one_message_and_jumps_move_it_and_the_window() {
 }
 
 #[test]
-fn slash_searches_the_transcript_and_n_and_shift_n_step_through_its_matches() {
+fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     let (mut app, _events) = start("search");
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
@@ -1730,7 +1730,7 @@ fn the_marked_messages_actions_dock_and_run() {
 }
 
 #[test]
-fn a_message_and_its_reasoning_are_edited_in_the_card_saved_and_put_back() {
+fn a_message_and_its_reasoning_are_edited_in_the_card() {
     let (mut app, _events) = start("edit-in-place");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
@@ -1773,7 +1773,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card_saved_and_put_back() {
 }
 
 #[test]
-fn left_and_right_swipe_the_tail_turn_from_an_empty_composer_and_the_transcript() {
+fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
     let (mut app, _events) = start("swipe-arrows");
     chat_with_greetings(&mut app);
     assert_shows(&mut app, "  Hi.");
@@ -1841,7 +1841,7 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
 }
 
 #[test]
-fn the_inspector_shows_a_send_a_generating_swipe_and_a_continue_before_it_sends_them() {
+fn the_inspector_shows_each_generation_before_it_sends_it() {
     let (mut app, _events) = start("inspector-toggle");
     new_chat(&mut app);
     type_text(&mut app, "/insp");
@@ -1985,7 +1985,7 @@ fn synthetic_prompt() -> ItemizedPrompt {
 }
 
 #[test]
-fn the_itemization_shows_three_views_tab_cycling_them_in_the_title() {
+fn the_itemization_cycles_its_three_views_by_tab() {
     let (mut app, _events) = start("itemization");
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "Answer.", "");
@@ -2103,7 +2103,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
 }
 
 #[test]
-fn the_rows_list_edit_reset_save_rename_and_delete_in_place() {
+fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let (mut app, _events) = start("settings");
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
@@ -2299,7 +2299,7 @@ fn each_sampler_group_is_its_heading_over_its_fields() {
 }
 
 #[test]
-fn an_integer_field_registers_digits_alone_and_a_number_field_takes_no_paste() {
+fn a_number_field_filters_its_keys_and_takes_no_paste() {
     let (mut app, _events) = start("settings-numbers");
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
@@ -2433,7 +2433,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
 }
 
 #[test]
-fn each_request_returns_at_once_and_its_answer_lands_in_its_surface() {
+fn each_request_returns_at_once_and_answers_in_its_surface() {
     let (mut app, _events) = start("never-blocks-picker");
     let held = serve_held(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
@@ -2553,7 +2553,7 @@ fn each_request_returns_at_once_and_its_answer_lands_in_its_surface() {
 }
 
 #[test]
-fn an_answer_for_a_closed_surface_is_dropped_and_a_failed_request_is_reported() {
+fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let (mut app, events) = start("never-blocks-dropped");
     let held = serve_held(|_| (200, MODELS.to_owned()));
     app.list_models = loopback_models(held.port);
@@ -2652,7 +2652,7 @@ fn stopping_a_generation_returns_before_the_backend_answers_its_abort() {
 }
 
 #[test]
-fn a_passing_test_that_learns_the_context_size_keeps_its_verdict() {
+fn a_test_learning_the_context_size_keeps_its_verdict() {
     let (mut app, _events) = start("test-learns-size");
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
     let answering = Arc::new(AtomicBool::new(false));
@@ -2752,7 +2752,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
 }
 
 #[test]
-fn a_switch_with_unsaved_changes_is_answered_in_the_title_row() {
+fn a_switch_over_unsaved_changes_asks_in_the_title_row() {
     let (mut app, _events) = start("settings-switch");
     app.runtime.save_library_object(Kind::SystemPrompt, None, "Terse", &Map::new()).unwrap();
     new_chat(&mut app);
@@ -2921,7 +2921,7 @@ fn section_columns(rows: &[String], top: &str, heading: &str) -> (u16, u16, u16,
 }
 
 #[test]
-fn the_settings_box_and_the_library_lay_out_their_sections_alike() {
+fn the_settings_and_library_boxes_lay_out_sections_alike() {
     let (mut app, _events) = start("tabbed-box-sections");
     let id = new_chat(&mut app);
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
@@ -2951,7 +2951,7 @@ fn the_settings_box_and_the_library_lay_out_their_sections_alike() {
 }
 
 #[test]
-fn a_tabbed_box_s_chosen_tab_keeps_its_band_and_the_chevron_follows_focus() {
+fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
     let (mut app, _events) = start("tab-stays-marked");
     for open in ["/settings", "/library"] {
         command(&mut app, open);
@@ -2982,7 +2982,7 @@ fn a_tabbed_box_s_chosen_tab_keeps_its_band_and_the_chevron_follows_focus() {
 }
 
 #[test]
-fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
+fn the_library_lists_the_kinds_over_the_item_s_rows() {
     let (mut app, _events) = start("library-box");
     command(&mut app, "/library");
     let (title, rows) = picker_box(&mut app);
@@ -3054,7 +3054,7 @@ fn the_library_box_lists_the_kinds_over_the_item_s_rows() {
 }
 
 #[test]
-fn the_item_row_lists_the_kind_s_items_in_place_and_shows_the_one_chosen() {
+fn the_item_row_chooses_the_item_shown_in_place() {
     let (mut app, _events) = start("library-items");
     let values = json!({"provider": "openrouter", "protocol": "chat_completions"});
     (app.runtime).save_library_object(Kind::Connection, None, "Router", values.as_object().unwrap()).unwrap();
@@ -3076,7 +3076,7 @@ fn the_item_row_lists_the_kind_s_items_in_place_and_shows_the_one_chosen() {
 }
 
 #[test]
-fn a_library_row_refuses_a_value_in_the_words_the_settings_box_does() {
+fn the_library_refuses_a_value_as_the_settings_box_does() {
     let (mut app, _events) = start("library-refusal");
     app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();
     new_chat(&mut app);
@@ -3095,7 +3095,7 @@ fn a_library_row_refuses_a_value_in_the_words_the_settings_box_does() {
 }
 
 #[test]
-fn a_list_reads_the_same_in_the_settings_row_its_inherits_note_and_the_library_row() {
+fn a_list_reads_the_same_in_every_row_and_note() {
     let router = json!({"name": "Router", "provider": "openrouter", "protocol": "chat_completions",
         "model_providers": ["cerebras", "stepfun"]});
     let (mut app, _events) = launch_on(runtime_with("list-display", json!({"connection_presets": [router]})));
@@ -3221,7 +3221,7 @@ fn listed_providers() -> Vec<ModelProvider> {
 }
 
 #[test]
-fn quitting_closes_the_open_chat_and_shutdown_reports_a_failure_to() {
+fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     let (mut app, _events) = start("quit");
     let id = new_chat(&mut app);
     let runtime = Arc::clone(&app.runtime);
@@ -3263,7 +3263,7 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
 }
 
 #[test]
-fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
+fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
     let (mut app, _events) = start("activity-click");
     chat_with_turns(&mut app, 30);
     set_live(&mut app, Generate::Send(String::new()));
@@ -3284,7 +3284,7 @@ fn a_click_on_the_activity_row_focuses_the_transcript_and_selects_nothing() {
 }
 
 #[test]
-fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
+fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     let (mut app, _events) = launch("picker");
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
     let buffer = draw(&mut app, 80, 24);
@@ -3443,7 +3443,7 @@ fn the_picker_lists_narrows_opens_creates_and_runs_its_title_row_actions() {
 }
 
 #[test]
-fn the_chat_commands_open_close_rename_switch_and_discard_the_temporary() {
+fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start("chat-commands");
     for text in ["/close", "/rename Tea"] {
         command(&mut app, text);
@@ -3560,7 +3560,7 @@ fn dock_values(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn the_composer_holds_each_text_sent_once_newest_first_and_ages_the_entries() {
+fn the_history_lists_each_text_once_newest_first_with_ages() {
     let (mut app, _events) = start("history");
     send_all(&mut app, &["hello", "/keys"]);
     press(&mut app, &[KeyCode::Esc]);
@@ -3575,7 +3575,7 @@ fn the_composer_holds_each_text_sent_once_newest_first_and_ages_the_entries() {
 }
 
 #[test]
-fn an_input_history_failure_is_shown_and_logged_once_until_a_write_succeeds() {
+fn a_history_failure_is_reported_once_until_a_write_succeeds() {
     let (mut app, _events) = start("history-failure");
     errors_naming("");
     new_chat(&mut app);
@@ -3933,7 +3933,7 @@ fn errors_naming(text: &str) -> usize {
 }
 
 #[test]
-fn a_refusal_is_shown_and_not_logged_and_a_failure_logged_once_through_a_send_an_inspection_and_model() {
+fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     let (mut app, _events) = start("failure-classification");
     errors_naming("");
     ctrl(&mut app, 'p');
@@ -4036,7 +4036,7 @@ const TREE_ROWS: [&str; 6] = [
 ];
 
 #[test]
-fn the_tree_draws_its_rows_folds_and_depth_over_a_forked_chat() {
+fn the_tree_draws_each_branch_folded_and_stepped_in() {
     let (mut app, _events) = start("tree-rows");
     forked_chat(&mut app);
     command(&mut app, "/tree");
@@ -4236,7 +4236,7 @@ fn a_switch_from_the_tree_shows_the_path_it_leaves() {
 }
 
 #[test]
-fn a_move_past_a_turn_another_branch_hangs_from_shows_the_path_its_copies_make() {
+fn a_move_past_a_shared_turn_reads_back_its_copies() {
     let (mut app, _events) = start("tree-move-shared");
     let (_, turns) = forked_chat(&mut app);
     mark(&mut app, 2);
@@ -4259,7 +4259,7 @@ fn a_move_past_a_turn_another_branch_hangs_from_shows_the_path_its_copies_make()
 }
 
 #[test]
-fn a_label_saved_in_the_title_row_is_shown_and_kept() {
+fn a_label_is_saved_in_the_title_row_and_shown() {
     let (mut app, _events) = start("tree-label");
     forked_chat(&mut app);
     command(&mut app, "/tree");
@@ -4291,7 +4291,7 @@ fn a_label_saved_in_the_title_row_is_shown_and_kept() {
 }
 
 #[test]
-fn a_fork_from_the_tree_opens_the_copy_and_is_refused_on_the_root() {
+fn a_tree_fork_opens_the_copy_except_from_the_root() {
     let (mut app, _events) = start("tree-fork");
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
@@ -4312,7 +4312,7 @@ fn a_fork_from_the_tree_opens_the_copy_and_is_refused_on_the_root() {
 }
 
 #[test]
-fn the_tree_opens_by_command_and_esc_and_closes_by_esc_and_switch() {
+fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     command(&mut app, "/tree");
     assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
@@ -4458,7 +4458,7 @@ fn each_markdown_element_renders_as_recorded() {
 }
 
 #[test]
-fn a_fence_is_highlighted_on_its_theme_s_background_or_else_plain() {
+fn a_fence_is_highlighted_on_its_theme_or_drawn_plain() {
     let (mut app, _events) = start("markdown-fences");
     let theme = Color::Rgb(0x2b, 0x30, 0x3b);
     reply_chat(&mut app, "```rust\nfn main() {\n    \"hi\";\n}\n```");
@@ -4495,7 +4495,7 @@ fn a_fence_is_highlighted_on_its_theme_s_background_or_else_plain() {
 }
 
 #[test]
-fn a_streamed_reply_parses_only_its_pending_block_as_deltas_arrive() {
+fn a_streamed_reply_parses_only_its_pending_block() {
     let (mut app, events) = start("markdown-streaming");
     let chat_id = new_chat(&mut app);
     set_live(&mut app, Generate::Send(String::new()));
@@ -4645,7 +4645,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
 }
 
 #[test]
-fn a_rendering_is_cached_until_its_text_or_a_flag_changes() {
+fn a_rendering_is_cached_until_its_inputs_change() {
     let (mut app, _events) = start("markdown-cache");
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
@@ -4694,7 +4694,7 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
 }
 
 #[test]
-fn a_drag_over_rendered_rows_copies_the_markdown_as_it_was_said() {
+fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
     let (mut app, _events) = start("markdown-selection");
     let said = "**Bold** start of a line that wraps across rows at forty columns.\n\n\
                 - An item.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n---\n\nThe end.";
@@ -4734,7 +4734,7 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_it_was_said() {
 }
 
 #[test]
-fn crlf_text_with_non_ascii_renders_and_copies_the_span_it_was_said_in() {
+fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     let (mut app, events) = start("markdown-crlf");
     let said =
         "# Café ☕\r\n\r\nNaïve **bôld** téxt\r\nsécond line\r\n\r\n- ítem\r\n\r\n```\r\ncödé\r\n```\r\n\r\nÉnd.";
@@ -4831,7 +4831,7 @@ fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
 }
 
 #[test]
-fn each_card_switch_hides_and_shows_its_element_and_the_count_picks_its_tokens() {
+fn the_card_header_follows_its_switches_and_its_token_figures() {
     let (mut app, _events) = start("card-switches");
     let figures = Figures {
         content_tokens: Some(12),
@@ -4945,7 +4945,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
 }
 
 #[test]
-fn the_reasoning_blocks_open_by_the_display_ctrl_o_toggles_them_and_a_new_display_resyncs() {
+fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
     let (mut app, _events) = start("card-reasoning");
     let id = app.runtime.create_chat(None);
     for n in 1..=3 {
@@ -5007,7 +5007,7 @@ fn base_of(buffer: &Buffer) -> Color {
 }
 
 #[test]
-fn each_scheme_paints_its_base_its_text_and_its_selection_band() {
+fn each_scheme_paints_its_base_text_and_selection_band() {
     let (mut app, _events) = start("scheme-each");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "The quick brown fox");
@@ -5062,7 +5062,7 @@ fn each_role_under_blue_graphite_follows_its_rule() {
 }
 
 #[test]
-fn the_scheme_list_previews_as_its_highlight_moves_and_the_choice_repaints_the_next_frame() {
+fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     let (mut app, _events) = start("scheme-preview");
     reply_chat(&mut app, "A [link](https://example.com).");
     let link = |app: &App| style_of(app, "link").fg;
@@ -5122,7 +5122,7 @@ fn the_scheme_at_start_follows_the_config() {
 }
 
 #[test]
-fn the_account_row_lists_adds_renames_and_deletes_the_providers_accounts() {
+fn the_account_row_manages_the_provider_s_accounts() {
     let (mut app, _events) = start("settings-accounts");
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
@@ -5250,7 +5250,7 @@ fn wait_for_login_end(app: &mut App) {
 }
 
 #[test]
-fn the_login_row_reads_the_accounts_login_and_lists_what_it_can_do_in_place() {
+fn the_login_row_shows_the_login_state_and_its_choices() {
     let (mut app, _events) = start("settings-login-row");
     new_chat(&mut app);
     on_codex(&mut app, 1);
@@ -5284,7 +5284,7 @@ fn the_login_row_reads_the_accounts_login_and_lists_what_it_can_do_in_place() {
 }
 
 #[test]
-fn a_device_login_holds_its_notice_in_the_login_row_until_it_is_cancelled() {
+fn a_device_login_holds_its_notice_until_it_is_cancelled() {
     let (mut app, _events) = start("settings-login-device");
     new_chat(&mut app);
     let issuer = device_issuer();
@@ -5313,7 +5313,7 @@ fn a_device_login_holds_its_notice_in_the_login_row_until_it_is_cancelled() {
 }
 
 #[test]
-fn a_login_outlives_its_box_and_a_box_reopened_meanwhile_shows_it() {
+fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
     let (mut app, _events) = start("settings-login-box-closed");
     new_chat(&mut app);
     let issuer = device_issuer();
@@ -5340,7 +5340,7 @@ fn a_login_outlives_its_box_and_a_box_reopened_meanwhile_shows_it() {
 }
 
 #[test]
-fn logging_out_revokes_the_login_and_reads_the_account_logged_out() {
+fn logging_out_reads_logged_out_once_the_revoke_answers() {
     let (mut app, _events) = start("settings-logout");
     new_chat(&mut app);
     let issuer = serve_held(|_| (200, "{}".to_owned()));
@@ -5362,7 +5362,7 @@ fn logging_out_revokes_the_login_and_reads_the_account_logged_out() {
 }
 
 #[test]
-fn while_one_login_is_pending_no_other_account_offers_to_start_one() {
+fn only_one_login_is_pending_at_a_time() {
     let (mut app, _events) = start("settings-login-one-at-a-time");
     new_chat(&mut app);
     let issuer = device_issuer();
@@ -5424,7 +5424,7 @@ fn drawn_rows(app: &mut App) -> Vec<String> {
 }
 
 #[test]
-fn the_settings_box_lists_the_context_rows_as_checkboxes_toggled_moved_and_prefixed_in_place() {
+fn the_context_rows_are_checkboxes_edited_in_place() {
     let (mut app, _events) = start("context-row-checkboxes");
     new_chat(&mut app);
     open_settings(&mut app, Category::Prompt);
@@ -5470,7 +5470,7 @@ fn the_settings_box_lists_the_context_rows_as_checkboxes_toggled_moved_and_prefi
 }
 
 #[test]
-fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_deleted_and_added() {
+fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     let (mut app, _events) = start("greeting-checkboxes");
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
@@ -5514,7 +5514,7 @@ fn the_library_lists_a_character_s_greetings_as_checkboxes_toggled_edited_delete
 }
 
 #[test]
-fn every_box_keeps_one_blank_before_its_right_border_and_one_each_side_of_its_bar() {
+fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     let (mut app, _events) = start("right-padding");
     let id = app.runtime.create_chat(None);
     for n in 0..30 {
@@ -5566,7 +5566,7 @@ fn every_box_keeps_one_blank_before_its_right_border_and_one_each_side_of_its_ba
 }
 
 #[test]
-fn the_boards_divider_sits_at_its_category_width_capped_at_half_the_content_at_every_width() {
+fn the_divider_sits_at_the_category_width_capped_at_half() {
     let (mut app, _events) = start("divider");
     command(&mut app, "/settings");
     let longest = CATEGORIES.iter().map(|category| category.name().chars().count()).max().unwrap() as u16;

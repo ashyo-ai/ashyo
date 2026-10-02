@@ -97,7 +97,7 @@ fn prepare_fails_on_an_invalid_config() {
 }
 
 #[test]
-fn the_catalog_holds_every_chat_with_its_display_name_and_file_size_and_skips_the_rest() {
+fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let paths = scratch::paths("catalog");
     write(&paths, &bundle("a", Some("Tea")));
     write(&paths, &bundle("b", None));
@@ -179,7 +179,7 @@ fn the_snapshot_task_saves_only_modified_chats() {
 }
 
 #[test]
-fn stopping_ends_the_loop_promptly_or_keeps_it_from_running_at_all() {
+fn stopping_ends_the_loop_promptly_or_before_it_runs() {
     let runtime = Arc::new(scratch::runtime("stop"));
     let looping = run_loop(&runtime);
     thread::sleep(Duration::from_millis(250));
@@ -244,7 +244,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 }
 
 #[test]
-fn opening_normalizes_the_chat_against_the_config_and_writes_its_state_unless_temporary() {
+fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     let paths = scratch::paths("open-normalizes");
     write(&paths, &bundle("a", None));
     let runtime = scratch::prepare(paths.clone());
@@ -382,7 +382,7 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
 }
 
 #[test]
-fn a_turn_registered_after_a_switch_starts_a_branch_the_transcript_shows() {
+fn a_turn_after_a_switch_shows_on_a_new_branch() {
     let runtime = scratch::runtime("switch-branch");
     let id = chat_of_three(&runtime);
     runtime.switch_leaf(&id, Some("b")).unwrap();
@@ -410,7 +410,7 @@ fn labeling_a_turn_saves_it() {
 }
 
 #[test]
-fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
+fn forking_saves_the_turns_path_as_a_new_chat() {
     let (paths, runtime) = scratch::prepared("fork");
     let id = chat_of_three(&runtime);
     runtime.rename_chat(&id, "Tea").unwrap();
@@ -440,7 +440,7 @@ fn forking_saves_a_new_open_chat_holding_the_path_down_to_the_turn() {
 }
 
 #[test]
-fn editing_a_message_formats_it_with_the_configs_context_template_without_saving() {
+fn editing_a_message_formats_it_without_saving() {
     let (paths, runtime) = scratch::prepared("edit-message");
     let id = runtime.create_chat(None);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
@@ -455,7 +455,7 @@ fn editing_a_message_formats_it_with_the_configs_context_template_without_saving
 }
 
 #[test]
-fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving_or_refuse_changing_nothing() {
+fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let (paths, runtime) = scratch::prepared("turn-operations");
     let id = runtime.create_chat(None);
     runtime
@@ -512,7 +512,7 @@ fn swiping_toggling_and_editing_reasoning_return_the_turn_without_saving_or_refu
 }
 
 #[test]
-fn a_settings_patch_returns_the_greetings_turn_it_seeded_and_took_out() {
+fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     let runtime = scratch::runtime("settings-seeding");
     let values = serde_json::json!({"description": "Cat.", "greetings": ["Hi.", "Back?"]});
     let values = values.as_object().unwrap();
@@ -590,7 +590,7 @@ fn sorted(mut ids: Vec<String>) -> Vec<String> {
 }
 
 #[test]
-fn closing_and_opening_sweep_the_context_store_and_cache_its_item_index() {
+fn closing_and_opening_sweep_the_store_and_cache_its_index() {
     let (paths, runtime) = scratch::prepared("context-lifecycle");
     let id = runtime.create_chat(None);
     assert_eq!(runtime.open_chat(&id).unwrap().context_item_index, Some(ItemIndex::default()));
@@ -704,7 +704,7 @@ fn discarding_the_temporary_chat_needs_one_open() {
 }
 
 #[test]
-fn a_ui_update_is_saved_and_kept_but_a_refused_or_unsaved_one_keeps_nothing() {
+fn a_ui_update_is_kept_only_once_saved() {
     let (paths, runtime) = scratch::prepared("ui-update");
     let cases = [
         (json!({"render_markdown": false, "color_scheme": "red"}), "config.ui.color_scheme"),
@@ -925,7 +925,7 @@ fn lines(path: &Path) -> Vec<String> {
 }
 
 #[test]
-fn a_history_line_holds_the_text_as_sent_and_its_time_and_a_repeat_reads_at_its_newest_send() {
+fn sends_are_logged_and_a_repeat_reads_at_its_newest() {
     let (path, history) = history("history-line");
     assert!(history.read().unwrap().is_empty());
     assert!(history.append("  ", at(0), HISTORY_LIMIT).unwrap().is_empty());
@@ -955,7 +955,7 @@ fn a_history_line_holds_the_text_as_sent_and_its_time_and_a_repeat_reads_at_its_
 }
 
 #[test]
-fn a_torn_last_line_is_skipped_and_the_next_send_starts_its_own_line() {
+fn a_torn_last_line_is_skipped_and_never_appended_to() {
     let (path, history) = history("history-torn");
     history.append("one", at(0), HISTORY_LIMIT).unwrap();
     let whole = fs::read_to_string(&path).unwrap();
@@ -967,7 +967,7 @@ fn a_torn_last_line_is_skipped_and_the_next_send_starts_its_own_line() {
 }
 
 #[test]
-fn past_its_limit_the_history_is_rewritten_oldest_first_keeping_the_newest_entries() {
+fn past_its_limit_the_history_keeps_the_newest_entries() {
     type Case<'a> = (&'a [&'a str], usize, &'a [&'a str], &'a [&'a str]);
     let cases: &[Case] = &[
         (&["one", "two", "three", "one"], 4, &["one", "three", "two"], &["one", "two", "three", "one"]),

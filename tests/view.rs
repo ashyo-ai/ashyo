@@ -185,7 +185,7 @@ fn library_sampler_fields_display_their_values() {
 }
 
 #[test]
-fn display_is_the_one_text_of_a_value_for_every_control() {
+fn every_control_displays_a_value_as_its_one_text() {
     use Control::*;
     let names = [LabeledOption { value: "always", label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
@@ -227,7 +227,7 @@ fn display_is_the_one_text_of_a_value_for_every_control() {
 }
 
 #[test]
-fn a_checkbox_list_hands_each_entry_s_text_flag_and_actions() {
+fn each_checkbox_entry_hands_its_text_flag_and_actions() {
     use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp};
     let entry = |index, enabled: bool, text: &str, locked, actions: &[EntryAction]| ListEntry {
         index,
@@ -319,7 +319,7 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
 }
 
 #[test]
-fn every_appearance_field_is_a_ui_preference_with_its_values_as_options() {
+fn every_appearance_option_saves_as_a_ui_preference() {
     let mut config = ashyo::config::Config::default();
     for field in appearance_fields() {
         let values: Vec<Value> = match field.options {
@@ -640,7 +640,7 @@ fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
 }
 
 #[test]
-fn a_chat_view_lists_its_path_with_each_turns_active_message() {
+fn a_chat_view_lists_its_path_s_active_messages() {
     let (paths, runtime) = runtime("chat-view");
     let turns = vec![
         turn("t1", vec![human("m1", "Hello.")]),
@@ -693,7 +693,7 @@ fn a_chat_view_lists_its_path_with_each_turns_active_message() {
 }
 
 #[test]
-fn the_tree_lists_every_turn_on_every_branch_and_the_leaf() {
+fn the_tree_lists_every_branch_and_the_leaf() {
     let (paths, runtime) = runtime("tree-view");
     let mut empty = turn("t0", vec![human("m0", "unused")]);
     empty.alternates.clear();

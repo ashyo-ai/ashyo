@@ -103,7 +103,7 @@ fn the_file_is_owner_only_in_an_owner_only_directory() {
 }
 
 #[test]
-fn a_symlink_at_the_old_temporary_name_is_neither_followed_nor_in_the_way() {
+fn a_planted_symlink_neither_diverts_nor_blocks_a_save() {
     let (paths, runtime) = scratch::prepared("temporary-symlink");
     let file = &paths.credentials_file;
     fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -220,7 +220,7 @@ fn a_write_from_a_stale_generation_is_refused() {
 }
 
 #[test]
-fn accounts_are_added_renamed_and_removed_under_the_preset_name_rules() {
+fn accounts_are_named_under_the_preset_name_rules() {
     let (paths, runtime) = scratch::prepared("names");
     let provider = openrouter::KEY;
     assert_eq!(runtime.add_account(provider, "  My \t Work  ").unwrap(), "My Work");
@@ -268,7 +268,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
-fn no_source_file_but_the_path_log_and_clipboard_readers_reads_the_environment() {
+fn only_the_allowed_source_files_read_the_environment() {
     const ALLOWED: [&str; 4] = ["config/mod.rs", "chat/mod.rs", "logging.rs", "tui/clipboard.rs"];
     const READS: [&str; 4] = ["env::var", "var_os", "std::env::", "use std::env"];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -342,7 +342,7 @@ fn callback(url: &str, query: &str) -> String {
 }
 
 #[test]
-fn a_browser_login_exchanges_its_callbacks_code_and_saves_the_login() {
+fn a_browser_login_saves_the_tokens_for_its_callback_code() {
     let runtime = scratch::runtime("oauth-browser");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, requests) = token_issuer();
@@ -400,7 +400,7 @@ fn a_browser_login_exchanges_its_callbacks_code_and_saves_the_login() {
 }
 
 #[test]
-fn a_callback_bearing_another_state_is_refused_and_a_cancel_ends_the_login() {
+fn forged_callbacks_are_refused_and_a_cancel_ends_the_login() {
     let runtime = scratch::runtime("oauth-browser-cancel");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, requests) = token_issuer();
@@ -501,7 +501,7 @@ fn a_device_login_polls_until_the_user_finishes() {
 }
 
 #[test]
-fn a_login_is_refreshed_before_it_expires_and_not_before_it_is_due() {
+fn a_login_is_refreshed_only_once_it_is_due() {
     let runtime = scratch::runtime("oauth-refresh");
     let (issuer, requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
@@ -561,7 +561,7 @@ fn a_refresh_superseded_by_a_newer_login_answers_the_newer() {
 }
 
 #[test]
-fn a_login_is_kept_as_its_tokens_and_expiry_in_an_owner_only_file() {
+fn the_login_file_is_owner_only_with_tokens_and_expiry() {
     let (paths, runtime) = scratch::prepared("oauth-entry");
     let (issuer, _requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
@@ -582,7 +582,7 @@ fn a_login_is_kept_as_its_tokens_and_expiry_in_an_owner_only_file() {
 }
 
 #[test]
-fn a_logout_revokes_and_leaves_the_account_logged_out_even_when_the_revoke_fails() {
+fn a_logout_logs_out_even_when_the_revoke_fails() {
     let runtime = scratch::runtime("oauth-logout");
     let (issuer, requests) = token_issuer();
     let provider = loopback_provider(&runtime, 1, issuer);
@@ -605,7 +605,7 @@ fn a_logout_revokes_and_leaves_the_account_logged_out_even_when_the_revoke_fails
 }
 
 #[test]
-fn removing_a_logged_in_account_revokes_it_on_a_worker_and_ignores_a_failure() {
+fn removing_a_logged_in_account_revokes_it_ignoring_a_failure() {
     let runtime = scratch::runtime("oauth-remove");
     let (issuer, requests) = serve(|_, _| (500, "down".to_owned()));
     point_codex(&runtime, 1, issuer);
@@ -648,7 +648,7 @@ fn an_arrival_during_the_exchange_is_refused_at_once() {
 }
 
 #[test]
-fn a_silent_connection_holds_up_neither_the_callback_nor_a_stop() {
+fn a_silent_connection_delays_neither_the_callback_nor_a_stop() {
     let runtime = scratch::runtime("oauth-browser-silent");
     runtime.add_account(codex::KEY, ACCOUNT).unwrap();
     let (issuer, _requests) = token_issuer();
