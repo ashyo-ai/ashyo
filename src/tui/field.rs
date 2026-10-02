@@ -4,6 +4,8 @@ use ratatui::style::Color;
 use serde::Serialize;
 use serde_json::{Value, json};
 
+use super::app::Action;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Target {
     Select(Kind),
@@ -123,6 +125,7 @@ pub struct Row {
     pub field: Option<Field>,
     pub color: Option<Color>,
     pub entry: Option<ListEntry>,
+    pub runs: Option<Action>,
 }
 
 impl Row {
@@ -136,6 +139,7 @@ impl Row {
             field: None,
             color: None,
             entry: None,
+            runs: None,
         }
     }
 
@@ -168,6 +172,10 @@ impl Row {
 
     pub fn color(self, color: Color) -> Row {
         Row { color: Some(color), ..self }
+    }
+
+    pub fn runs(self, action: Option<Action>) -> Row {
+        Row { runs: action, ..self }
     }
 
     pub fn is_heading(&self) -> bool {

@@ -10,6 +10,6 @@ pub use http::ContentType;
 pub use request::Request;
 pub use stream::{Delta, Event};
 
-pub(crate) use endpoint::{GateStep, IMMEDIATE_GATE, WAIT_INTERVAL, address, now_ms, run_probe};
+pub(crate) use endpoint::{GateStep, IMMEDIATE_GATE, WAIT_INTERVAL, address, label, now_ms, run_probe};
 pub(crate) use http::{Reply, agent, cancel_calls_on_this_thread, get, post, post_secret, post_stream};
 pub(crate) use stream::{decode, read_event};

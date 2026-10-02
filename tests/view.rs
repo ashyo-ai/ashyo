@@ -6,10 +6,10 @@ use ashyo::runtime::{Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ChatQuery, ChatSort, ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, Direction,
-    EntryAction, Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem,
-    LibrarySamplers, ListEntry, ModelView, NamedOption, Number, ParticipantOption, Related, SamplerField,
-    SystemPromptOption, TransportView, TurnView, appearance_fields, display, library_kinds,
+    ChatQuery, ChatSort, ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, EntryAction,
+    Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers,
+    ListEntry, ModelView, NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption,
+    TransportView, TurnView, appearance_fields, display, library_kinds,
 };
 use serde_json::{Value, json};
 
@@ -887,44 +887,19 @@ fn report(label: &str, status: Status) -> EndpointReport {
 }
 
 #[test]
-fn the_transport_view_labels_each_status_with_its_detail() {
-    let status = TransportStatus {
-        now: 1000,
-        endpoints: vec![
-            EndpointReport { last_connected_at: Some(990), ..report("a:1", Status::Connected) },
-            EndpointReport { probe_started_at: Some(995), ..report("b:2", Status::Probing) },
-            EndpointReport {
-                cause_message: Some("refused".to_owned()),
-                attempt: 2,
-                next_probe_at: Some(3000),
-                ..report("c:3", Status::Refused)
-            },
-            EndpointReport { next_probe_at: Some(2000), ..report("d:4", Status::NoAnswer) },
-            report("e:5", Status::Unverified),
-            report("f:6", Status::Connected),
-        ],
+fn the_transport_view_keeps_each_endpoint_s_label_status_and_cause() {
+    let refused = EndpointReport {
+        cause_message: Some("refused".to_owned()),
+        attempt: 2,
+        next_probe_at: Some(3000),
+        ..report("c:3", Status::Refused)
     };
+    let status = TransportStatus { now: 1000, endpoints: vec![report("a:1", Status::Connected), refused] };
     let view = TransportView::from(&status);
-    assert_eq!(view.now, 1000);
-    let details: Vec<_> = (view.endpoints.iter())
-        .map(|endpoint| {
-            (endpoint.status_label, endpoint.detail_template, endpoint.detail_anchor, endpoint.detail_direction)
-        })
+    let read: Vec<_> = (view.endpoints.iter())
+        .map(|endpoint| (endpoint.label.as_str(), endpoint.status, endpoint.cause.as_deref()))
         .collect();
-    assert_eq!(
-        details,
-        [
-            ("Connected", Some("verified {seconds}s ago"), Some(990), Some(Direction::Since)),
-            ("Checking", Some("waiting {seconds}s for an answer"), Some(995), Some(Direction::Since)),
-            ("Refused", Some("next check in {seconds}s"), Some(3000), Some(Direction::Until)),
-            ("No answer", Some("next check in {seconds}s"), Some(2000), Some(Direction::Until)),
-            ("Not connected", None, None, None),
-            ("Connected", None, None, None),
-        ]
-    );
-    let refused = &view.endpoints[2];
-    assert_eq!((refused.label.as_str(), refused.cause.as_deref(), refused.attempt), ("c:3", Some("refused"), 2));
-    assert!(view.endpoints.iter().all(|endpoint| endpoint.last_activity_at == Some(900)));
+    assert_eq!(read, [("a:1", Status::Connected, None), ("c:3", Status::Refused, Some("refused"))]);
     let (_, runtime) = runtime("transport-view");
     assert_eq!(runtime.transport_view().endpoints, Vec::new());
 }

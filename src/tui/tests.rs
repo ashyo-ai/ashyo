@@ -19,8 +19,8 @@ use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::transport::Request;
-use ashyo::view::{ContextUsage, Control, TurnView};
+use ashyo::transport::{Request, Status};
+use ashyo::view::{ContextUsage, Control, EndpointView, TurnView};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
@@ -1088,6 +1088,8 @@ fn the_key_help_lists_every_binding_and_every_command() {
         row("pageup / pagedown"),
         "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the focused pane"
     );
+    assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
+    assert!(!row("tab (settings open)").contains("test"));
     assert!(
         row("tab / enter / esc (actions docked)")
             .ends_with("a delete asks first, where y deletes and n or esc keeps it")
@@ -1274,8 +1276,9 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
     assert_eq!(composer(&app), "Hello there", "a refused send keeps its text");
     open_settings(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
-    settle(&mut app);
+    run_act(&mut app, "Save as");
+    erase(&mut app);
+    press(&mut app, &[KeyCode::Enter]);
     let status = row(&draw(&mut app, 80, 24), 23);
     assert!(
         status.starts_with("User / Assistant ") && status.len() > "User / Assistant ".len(),
@@ -2477,18 +2480,33 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert_eq!(value_of(&mut app, "Temperature", 0), ("1.0".to_owned(), false), "saved into the preset");
     open_category(&mut app, Category::Connection);
     select_row(&mut app, "Preset", 0);
-    assert_eq!(acts(&mut app), ["Save as", "Test connection"]);
-    assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected");
-    run_act(&mut app, "Test connection");
-    assert_refused(&mut app, "no key");
-    assert_eq!(color_of(&mut app, "Connection"), Some(P.error), "in the error role");
-    settings(&mut app).content.connected = true;
+    assert_eq!(acts(&mut app), ["Save as"], "no test among the preset's actions");
+    let live = |app: &mut App| {
+        let (value, color) = (value_of(app, "Connection", 0).0, color_of(app, "Connection"));
+        let refused = value == "Disconnected — connection refused" || value == "Disconnected — not yet checked";
+        (refused && color == Some(P.error)) || (value == "Connecting" && color == Some(P.warning))
+    };
+    assert!(live(&mut app), "the closed endpoint's live status before a test");
+    select_row(&mut app, "Connection", 0);
+    assert!(acts(&mut app).is_empty());
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(on_rows(&mut app), "tab offers nothing");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(failure(&mut app), None, "nothing on the status row or in the transcript");
+    assert_eq!(
+        (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
+        (format!("Disconnected — {}", Error::ApiKeyRequired), Some(P.error)),
+        "in the error role"
+    );
+    settings(&mut app).content.verdict = Some(Ok(()));
     app.refresh();
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
         ("Connected".to_owned(), Some(P.success)),
         "in the success role"
     );
+    app.perform(Action::Set(Target::Connection("model"), json!("test/other")));
+    assert!(live(&mut app), "live again on a change");
 }
 
 #[test]
@@ -2550,26 +2568,19 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Preset", 0);
-    run_act(&mut app, "Test connection");
-    assert!(held.holding(), "the action returned with the test unanswered");
+    select_row(&mut app, "Connection", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(held.holding(), "the key returned with the test unanswered");
     assert_eq!(held.arrived(), "/api/extra/generate/stream");
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
-        ("Testing…".to_owned(), Some(P.muted))
+        ("Connecting".to_owned(), Some(P.warning))
     );
-    assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"], "no test offered while one runs");
-    press(&mut app, &[KeyCode::Down]);
-    assert_eq!(settings(&mut app).current().unwrap().label, "Provider", "keys are taken meanwhile");
+    press(&mut app, &[KeyCode::Up]);
+    assert_ne!(settings(&mut app).current().unwrap().label, "Connection", "keys are taken meanwhile");
     held.release();
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
-    assert!(
-        value_of(&mut app, &format!("127.0.0.1:{}", held.port), 0).0.starts_with("Connected"),
-        "the endpoint under it"
-    );
-    select_row(&mut app, "Preset", 0);
-    assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete", "Test connection"]);
 
     let (mut app, _events) = start("never-blocks-inspector");
     let held = serve_held(koboldcpp_backend);
@@ -2735,8 +2746,8 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     answering.store(true, SeqCst);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Context size", 0).0, "None");
-    select_row(&mut app, "Preset", 0);
-    run_act(&mut app, "Test connection");
+    select_row(&mut app, "Connection", 0);
+    press(&mut app, &[KeyCode::Enter]);
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Context size", 0).0, "13312", "the test learned it");
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));
@@ -2923,25 +2934,39 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
 }
 
 #[test]
-fn the_endpoints_under_the_test_row_refresh_each_tick() {
-    let (mut app, _events) = start("settings-endpoints");
+fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
+    let (mut app, _events) = start("settings-test-row-live");
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
-    let listed = |app: &mut App| (settings(app).rows.iter()).filter(|row| row.label.starts_with("127.0.0.1:")).count();
-    assert_eq!(listed(&mut app), 0);
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
-    let _ = app.runtime.claim_endpoint(&format!("http://127.0.0.1:{port}/"), ashyo::runtime::Gate::Immediate);
-    assert_eq!(listed(&mut app), 0, "not until the tick");
-    app.tick();
-    assert!(listed(&mut app) >= 1, "the endpoint under the Test row");
+    on_koboldcpp(&mut app, port);
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "never contacted");
+    let label = format!("127.0.0.1:{port}");
+    let _ = app.runtime.claim_endpoint(&format!("http://{label}/"), ashyo::runtime::Gate::Immediate);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while value_of(&mut app, "Connection", 0).0 != "Disconnected — connection refused" {
+        assert!(Instant::now() < deadline, "the refusal never arrived");
+        std::thread::sleep(Duration::from_millis(2));
+        app.tick();
+    }
+    assert_eq!(color_of(&mut app, "Connection"), Some(P.error));
     let rows = &settings(&mut app).rows;
-    let test = rows.iter().position(|row| row.label == "Connection").unwrap();
-    assert_eq!(rows[test + 1].label, "", "a blank line before the heading");
-    assert_eq!(rows[test + 2].label, "Endpoints");
-    assert_eq!(rows[test + 3].label, format!("127.0.0.1:{port}"));
-    assert!(rows[test + 3].color.is_some(), "in a status color");
+    assert_eq!(rows.last().unwrap().label, "Connection", "the category ends at the Test row");
+    assert!(rows.iter().all(|row| row.label != "Endpoints" && row.label != label), "no Endpoints rows");
+    for (status, read, color) in
+        [(Status::Probing, "Connecting", P.warning), (Status::Connected, "Connected", P.success)]
+    {
+        settings(&mut app).content.transport.endpoints =
+            vec![EndpointView { label: label.clone(), status, cause: None }];
+        settings(&mut app).rebuild();
+        assert_eq!(
+            (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
+            (read.to_owned(), Some(color))
+        );
+    }
 }
 
 fn highlight_kind(app: &mut App, kind: Kind) {

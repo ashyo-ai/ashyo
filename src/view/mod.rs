@@ -25,7 +25,7 @@ pub use settings::{
     ChatSettings, ConnectionPresetOption, ContextTemplateOption, CredentialRow, ParticipantOption, SystemPromptOption,
     setting_value,
 };
-pub use transport::{Direction, EndpointView, TransportView};
+pub use transport::{EndpointView, TransportView};
 
 pub(crate) use library::library_item;
 pub(crate) use listing::list_chats;

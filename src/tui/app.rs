@@ -1241,12 +1241,9 @@ impl App {
                     && settings.content.testing == Some(request)
                 {
                     settings.content.testing = None;
-                    settings.content.connected = answer.is_ok();
+                    settings.content.verdict = Some(answer.as_ref().map(|_| ()).map_err(ToString::to_string));
                     settings.rebuild();
                 }
-            }
-            if let Err(e) = answer {
-                self.fail(e.into());
             }
             return;
         }

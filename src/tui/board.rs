@@ -92,7 +92,6 @@ pub enum Act {
     Delete,
     ResetAll,
     Neutralize,
-    Test,
     Reset,
     New,
     ImportCard,
@@ -111,7 +110,6 @@ impl Act {
             Act::Delete => "Delete".to_owned(),
             Act::ResetAll => "Reset all".to_owned(),
             Act::Neutralize => "Neutralize".to_owned(),
-            Act::Test => "Test connection".to_owned(),
             Act::Reset => "Reset".to_owned(),
             Act::New => "New".to_owned(),
             Act::ImportCard => "Import card".to_owned(),
@@ -743,6 +741,9 @@ impl<C: Content> Board<C> {
         if self.entry().is_some() {
             return self.change_entry();
         }
+        if let Some(action) = self.current().and_then(|row| row.runs.clone()) {
+            return Command::Do(action);
+        }
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return match self.actions().into_iter().next() {
                 Some(act) => self.run(act),
@@ -997,6 +998,7 @@ impl<C: Content> Board<C> {
                     "enter: change, tab: actions, esc: close"
                 } else if (self.current().and_then(|row| row.field.as_ref()))
                     .is_some_and(|field| field.control != Control::CheckboxList || self.entry().is_some())
+                    || self.current().is_some_and(|row| row.runs.is_some())
                 {
                     "enter: change, esc: close"
                 } else {

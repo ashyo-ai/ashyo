@@ -188,11 +188,11 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "enter (settings open)",
-            "change the highlighted row: a switch flips; a choice lists its options in place, up / down moving, enter choosing, esc going back, the theme colors previewed as the highlight moves; the model lists the connection's models, typing narrowing; the model providers list those not yet listed; any other value is edited in its row with the composer's keys, enter saving it and esc putting it back",
+            "change the highlighted row: a switch flips; a choice lists its options in place, up / down moving, enter choosing, esc going back, the theme colors previewed as the highlight moves; the model lists the connection's models, typing narrowing; the model providers list those not yet listed; the connection's Test row runs the test; any other value is edited in its row with the composer's keys, enter saving it and esc putting it back",
         ),
         entry(
             "tab (settings open)",
-            "cycle the highlighted row's actions in the title row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, the connection's test, a changed value's reset, a model provider's removal; enter runs the one shown, esc backs out; save as and rename ask for the name, delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
+            "cycle the highlighted row's actions in the title row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, a changed value's reset, a model provider's removal; enter runs the one shown, esc backs out; save as and rename ask for the name, delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
         ),
         entry(
             "tab / enter / esc (unsaved changes)",

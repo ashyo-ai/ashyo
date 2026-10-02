@@ -86,6 +86,10 @@ pub fn probe_backoff(attempt: u32) -> u64 {
     PROBE_BACKOFF_BASE.saturating_mul(factor).min(PROBE_BACKOFF_CAP)
 }
 
+pub(crate) fn label(host: &str, port: u16) -> String {
+    format!("{host}:{port}")
+}
+
 pub(crate) fn address(url: &str) -> Result<(String, u16)> {
     let invalid = || Error::InvalidUrl(url.to_owned());
     let uri: Uri = url.parse().map_err(|_| invalid())?;
@@ -145,7 +149,7 @@ pub struct Endpoint {
 impl Endpoint {
     pub fn new(host: &str, port: u16) -> Endpoint {
         Endpoint {
-            label: format!("{host}:{port}"),
+            label: label(host, port),
             status: Status::Unverified,
             cause: None,
             cause_message: None,

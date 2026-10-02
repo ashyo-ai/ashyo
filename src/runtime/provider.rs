@@ -103,6 +103,13 @@ impl<'a> Connection<'a> {
         Ok(self.chat.endpoint_url(&self.config, intent)?)
     }
 
+    pub fn endpoint(&self) -> Option<String> {
+        let protocol = self.chat.protocol(&self.config)?;
+        let url = self.url(protocol_intent(protocol)).ok()??;
+        let (host, port) = transport::address(&url).ok()?;
+        Some(transport::label(&host, port))
+    }
+
     pub(crate) fn setting(&self, key: &str) -> String {
         self.chat
             .setting(&self.config, Kind::Connection, key)

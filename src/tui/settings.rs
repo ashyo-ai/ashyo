@@ -3,9 +3,10 @@ use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::Status;
 use ashyo::view::{
-    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, Direction, ItemValue, LibraryField,
+    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, EndpointView, ItemValue, LibraryField,
     SamplerChatValue, SamplerField, TransportView, appearance_values, setting_value,
 };
+use ratatui::style::Color;
 use ratatui::text::Line;
 use serde_json::{Value, json};
 use strum::IntoStaticStr;
@@ -17,8 +18,6 @@ use super::board::{
 };
 use super::field::{self, Field, Row, Section, Target, limits, notes, truncate};
 use super::theme::{P, fg};
-
-pub const TESTING: &str = "Testing…";
 
 pub const LOGIN: &str = "Login";
 
@@ -80,14 +79,15 @@ pub struct Settings {
     pub descriptions: [ChatValue; 2],
     pub transport: TransportView,
     pub ui: Vec<(&'static AppearanceField, ItemValue)>,
-    pub connected: bool,
+    pub endpoint: Option<String>,
+    pub verdict: Option<Result<(), String>>,
     pub testing: Option<u64>,
     pub logging_in: Option<PendingLogin>,
     pub login_note: Option<String>,
     pub logging_out: Option<u64>,
 }
 
-type Read = (ChatSettings, [ChatValue; 2], Vec<(&'static AppearanceField, ItemValue)>);
+type Read = (ChatSettings, [ChatValue; 2], Vec<(&'static AppearanceField, ItemValue)>, Option<String>);
 
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
@@ -103,7 +103,12 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Ok(setting_value(setting, Control::TextArea))
     };
     let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
-    Ok((settings, descriptions, appearance_values(&config.ui.values())))
+    let connection = match chat_id {
+        Some(id) => runtime.connection(id),
+        None => runtime.default_connection(),
+    };
+    let endpoint = connection.ok().and_then(|connection| connection.endpoint());
+    Ok((settings, descriptions, appearance_values(&config.ui.values()), endpoint))
 }
 
 fn status_line(changes: usize) -> Line<'static> {
@@ -116,14 +121,15 @@ fn status_line(changes: usize) -> Line<'static> {
 
 impl Board<Settings> {
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
-        let (settings, descriptions, ui) = read(runtime, chat_id.as_deref())?;
+        let (settings, descriptions, ui, endpoint) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
             chat_id,
             settings,
             descriptions,
             transport: runtime.transport_view(),
             ui,
-            connected: false,
+            endpoint,
+            verdict: None,
             testing: None,
             logging_in: None,
             login_note: None,
@@ -132,14 +138,15 @@ impl Board<Settings> {
     }
 
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let (settings, descriptions, ui) = read(runtime, self.content.chat_id.as_deref())?;
+        let (settings, descriptions, ui, endpoint) = read(runtime, self.content.chat_id.as_deref())?;
         let content = &mut self.content;
         if settings != content.settings {
-            content.connected = false;
+            content.verdict = None;
         }
         content.settings = settings;
         content.descriptions = descriptions;
         content.ui = ui;
+        content.endpoint = endpoint;
         content.transport = runtime.transport_view();
         if !content.offered(self.category) {
             self.highlight(1);
@@ -222,7 +229,6 @@ impl Content for Settings {
             (Act::Delete, Some(_)) => return Some(Run::Ask(Mode::Delete(false))),
             (Act::ResetAll, _) => Action::ResetSamplers,
             (Act::Neutralize, _) => Action::Neutralize,
-            (Act::Test, _) => Action::TestConnection,
             (Act::Reset, _) => Action::Reset(field.target.clone()),
             (Act::Remove(id), _) => removal(field, &id),
             _ => return None,
@@ -318,7 +324,6 @@ impl Settings {
                     acts.push(Act::Neutralize);
                 }
             }
-            Kind::Connection if self.testing.is_none() => acts.push(Act::Test),
             _ => {}
         }
         acts
@@ -455,46 +460,16 @@ impl Settings {
             }
             sections.push(Section::new(group.title, rows));
         }
-        let (connected, color) = if self.testing.is_some() {
-            (TESTING, P.muted)
-        } else if self.connected {
-            ("Connected", P.success)
-        } else {
-            ("Disconnected", P.error)
+        let endpoint =
+            (self.transport.endpoints.iter()).find(|endpoint| Some(&endpoint.label) == self.endpoint.as_ref());
+        let (connected, color) = match (&self.verdict, self.testing) {
+            (_, Some(_)) => ("Connecting".to_owned(), P.warning),
+            (Some(Ok(())), None) => ("Connected".to_owned(), P.success),
+            (Some(Err(reason)), None) => (format!("Disconnected — {reason}"), P.error),
+            (None, None) => reading(endpoint),
         };
-        sections.push(Section::new("Test", vec![Row::info("Connection", connected).color(color)]));
-        let mut rows = Vec::new();
-        for endpoint in &self.transport.endpoints {
-            let detail = match (endpoint.detail_template, endpoint.detail_anchor, endpoint.detail_direction) {
-                (Some(template), Some(anchor), Some(direction)) => {
-                    let now = self.transport.now as i64;
-                    let anchor = anchor as i64;
-                    let millis = match direction {
-                        Direction::Since => now - anchor,
-                        Direction::Until => anchor - now,
-                    };
-                    let seconds = (millis as f64 / 1000.0).round().max(0.0);
-                    format!(" — {}", template.replace("{seconds}", &seconds.to_string()))
-                }
-                _ => String::new(),
-            };
-            let color = match endpoint.status {
-                Status::Connected => P.success,
-                Status::Probing | Status::Unverified => P.warning,
-                Status::Refused | Status::NoAnswer => P.error,
-            };
-            let status = format!("{}{detail}", endpoint.status_label);
-            rows.push(Row::info(endpoint.label.clone(), status).color(color));
-        }
-        for endpoint in &self.transport.endpoints {
-            if let Some(cause) = &endpoint.cause {
-                let row = Row::info(endpoint.label.clone(), cause.clone());
-                rows.push(row.color(P.warning));
-            }
-        }
-        if !rows.is_empty() {
-            sections.push(Section::new("Endpoints", rows));
-        }
+        let runs = self.testing.is_none().then_some(Action::TestConnection);
+        sections.push(Section::new("Test", vec![Row::info("Connection", connected).color(color).runs(runs)]));
         sections
     }
 
@@ -629,6 +604,17 @@ impl Settings {
             sections.push(Section::new(title, vec![selector, row]));
         }
         sections
+    }
+}
+
+fn reading(endpoint: Option<&EndpointView>) -> (String, Color) {
+    let Some(endpoint) = endpoint else {
+        return ("Disconnected — not yet checked".to_owned(), P.error);
+    };
+    match endpoint.status {
+        Status::Connected => ("Connected".to_owned(), P.success),
+        Status::Probing => ("Connecting".to_owned(), P.warning),
+        _ => (format!("Disconnected — {}", endpoint.cause.as_deref().unwrap_or("not yet checked")), P.error),
     }
 }
 
