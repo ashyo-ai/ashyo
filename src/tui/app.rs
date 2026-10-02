@@ -443,9 +443,15 @@ impl App {
 
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
+        let parked = self.parked.iter_mut().map(|(chat, _)| chat);
+        let mut failure = None;
+        for chat in self.chat.iter_mut().chain(parked) {
+            if let Err(e) = chat.refresh(&runtime) {
+                failure.get_or_insert(e);
+            }
+        }
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
-        let mut failure = self.chat.as_mut().and_then(|chat| chat.refresh(&runtime).err());
         for surface in &mut self.boxes {
             let result = match surface {
                 Surface::Settings(settings) => settings.refresh(&runtime),

@@ -3303,6 +3303,23 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
 }
 
 #[test]
+fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
+    let (mut app, _events) = start("persona-rename-parked");
+    let persona = settings_patch!(persona: Some("Ada".to_owned()));
+    for name in [None, Some("Own")] {
+        let id = new_chat(&mut app);
+        app.runtime.update_chat_settings(&id, &persona).unwrap();
+        if let Some(name) = name {
+            app.perform(Action::RenameChat(name.to_owned()));
+        }
+    }
+    new_chat(&mut app);
+    app.perform(Action::RenamePreset(Kind::Persona, "Ada".to_owned(), "Ida".to_owned()));
+    ctrl(&mut app, 's');
+    assert_eq!(picker_rows(&mut app), ["User / Assistant", "Own", "Ida / Assistant"]);
+}
+
+#[test]
 fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     let (mut app, _events) = launch("picker");
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
