@@ -67,6 +67,22 @@ pub struct State {
     pub participants: Participants,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leaf: Option<String>,
+    #[serde(skip_serializing_if = "TreeViewKind::is_all")]
+    pub tree_view: TreeViewKind,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TreeViewKind {
+    #[default]
+    All,
+    ActiveBranch,
+}
+
+impl TreeViewKind {
+    fn is_all(&self) -> bool {
+        *self == TreeViewKind::All
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

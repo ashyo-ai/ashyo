@@ -5,7 +5,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use ashyo::auth::Method;
-use ashyo::chat::{SettingsPatch, Timestamp};
+use ashyo::chat::{SettingsPatch, Timestamp, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent};
@@ -137,6 +137,7 @@ pub enum Action {
     SwitchLeaf(Option<String>),
     RestartChat,
     LabelTurn(String, String),
+    SetTreeView(TreeViewKind),
     ForkChat(String),
     OpenSettings,
     Set(Target, Value),
@@ -668,6 +669,7 @@ impl App {
             Action::LabelTurn(turn, label) => {
                 runtime.label_turn(&self.chat_id()?, &turn, &label)?;
             }
+            Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
             Action::ForkChat(turn) => {
                 self.close_tree();
                 let fork = runtime.fork_chat(&self.chat_id()?, &turn)?;

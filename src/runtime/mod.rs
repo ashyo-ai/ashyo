@@ -27,7 +27,7 @@ use log::info;
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, SettingsPatch, Turn};
+use crate::chat::{self, Chat, SettingsPatch, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::files::io_error;
@@ -479,6 +479,17 @@ impl Runtime {
         }
         let config = self.config();
         self.change_chat(chat_id, |chat| chat.restart(&config), |_| true)
+    }
+
+    pub fn set_tree_view(&self, chat_id: &str, kind: TreeViewKind) -> Result<()> {
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.set_tree_view(kind);
+                Ok(())
+            },
+            |_| true,
+        )
     }
 
     pub fn label_turn(&self, chat_id: &str, turn_id: &str, label: &str) -> Result<String> {

@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
-    TemplateSelection, Timestamp, Turn,
+    TemplateSelection, Timestamp, TreeViewKind, Turn,
 };
 use crate::config::{Config, Protocol, builtin};
 use crate::context::{ItemIndex, Snapshot};
@@ -85,6 +85,7 @@ impl Default for State {
                 character: participant_selection(builtin::DEFAULT_CHARACTER),
             },
             leaf: None,
+            tree_view: TreeViewKind::All,
         }
     }
 }
@@ -366,6 +367,10 @@ impl Chat {
         }
         self.state.leaf = id.map(str::to_owned);
         Ok(())
+    }
+
+    pub fn set_tree_view(&mut self, kind: TreeViewKind) {
+        self.state.tree_view = kind;
     }
 
     pub fn label_turn(&mut self, id: &str, label: &str) -> Result<()> {

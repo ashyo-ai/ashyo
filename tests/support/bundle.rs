@@ -2,7 +2,7 @@
 
 use ashyo::chat::{
     Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
-    Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
 };
 use ashyo::runtime::Paths;
 use serde_json::Map;
@@ -99,6 +99,7 @@ pub fn participants_state(persona: &str, character: &str) -> State {
         },
         participants: Participants { persona: participant(persona), character: participant(character) },
         leaf: None,
+        tree_view: TreeViewKind::All,
     }
 }
 

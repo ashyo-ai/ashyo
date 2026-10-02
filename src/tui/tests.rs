@@ -1145,6 +1145,7 @@ fn the_key_help_lists_every_binding_and_every_command() {
             "fork the path a switch on the highlighted user turn would leave into a chat of its own and carry on in it; the original is left where it was",
         ),
         ("home / end (tree open)", "move the turn tree's highlight to its first / last user turn"),
+        ("tab (tree open)", "switch the turn tree between all and the active branch; the chat remembers which"),
         (
             "left / right (tree open)",
             "on a ▶ / ▼ row, show / hide the branches that split there; nothing on other rows",
@@ -4516,11 +4517,10 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     app.runtime.switch_leaf(&roots, Some(&older)).unwrap();
     app.perform(Action::OpenChat(roots));
     command(&mut app, "/tree");
-    press(&mut app, &[KeyCode::Tab]);
     assert_eq!(
         tree_box(&mut app).1,
         ["  ▶ chat", "❯   user: older question", "    assistant: older answer"],
-        "the chat row on every view, a fork there carrying its glyph"
+        "a fork at the chat row carrying its glyph"
     );
 }
 
@@ -4552,13 +4552,19 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         (&[KeyCode::Home, KeyCode::Right], Len(7), "nor right on a row without a glyph"),
         (&[KeyCode::Left], Len(7), "nor left"),
         (&[KeyCode::End, KeyCode::Left], Rows(&TREE_ROWS), "left folds the fork back"),
+        (&[KeyCode::Tab], Title("turn tree — active branch — enter: switch, esc: close"), "tab: the active branch"),
         (
-            &[KeyCode::Tab],
-            Title("turn tree — assistant-only — enter: switch, → open, esc: close"),
-            "tab cycles the views",
+            &[],
+            Rows(&[
+                "    chat",
+                "    user: first question",
+                "    assistant: first answer",
+                "❯   user: other question",
+                "    assistant: other answer",
+            ]),
+            "only the path, without forks or glyphs, its text where it stood",
         ),
-        (&[KeyCode::Tab], Rows(&["  (no rows in this view — tab shows the next one)"]), "labels-only, none yet"),
-        (&[KeyCode::Tab], Title("turn tree — all — enter: switch, esc: close"), "and around, on the first user turn"),
+        (&[KeyCode::Tab], Title("turn tree — all — enter: switch, → open, esc: close"), "tab: back to all"),
     ] {
         press(&mut app, keys);
         match after {
@@ -4568,8 +4574,14 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             Title(title) => assert_eq!(tree_box(&mut app).0, title, "{why}"),
         }
     }
-    press(&mut app, &[KeyCode::End]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::End]);
     type_text(&mut app, "SECOND");
+    assert_eq!(
+        tree_box(&mut app).1,
+        ["  (nothing here says \"SECOND\" — esc clears it)"],
+        "a turn off the path is not searched on the active branch"
+    );
+    press(&mut app, &[KeyCode::Tab]);
     let (title, rows) = tree_box(&mut app);
     assert_eq!(title, "turn tree — all — search: SECOND — enter: switch, esc: clear");
     assert_eq!(
@@ -4784,8 +4796,6 @@ fn a_label_is_saved_in_the_title_row_and_shown() {
     press(&mut app, &[KeyCode::Enter]);
     assert_refused(&mut app, "too long, on the status row under the box");
     assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert_eq!(tree_box(&mut app).1, ["    chat", "❯   [startQ] user: first question"], "labels-only");
 }
 
 #[test]
@@ -4815,7 +4825,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
-    forked_chat(&mut app);
+    let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree now");
     assert_eq!(failure(&mut app).as_deref(), Some("usage: /tree"));
     type_text(&mut app, "draft");
@@ -4831,8 +4841,14 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "the second closes");
     command(&mut app, "/tree");
-    let tree = tree(&mut app);
-    assert_eq!((tree.view.name(), tree.search.as_str()), ("all", ""));
+    let opened = tree(&mut app);
+    assert_eq!((opened.view.name(), opened.search.as_str()), ("active branch", ""), "the view it closed on");
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/close");
+    app.perform(Action::OpenChat(id));
+    command(&mut app, "/tree");
+    assert_eq!(tree(&mut app).view.name(), "active branch", "the chat remembers it");
+    press(&mut app, &[KeyCode::Tab]);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS);
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes");

@@ -1,4 +1,4 @@
-use crate::chat::{Chat, Message, Role, Timestamp, Turn, authored, collapse_extra_whitespace};
+use crate::chat::{Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored, collapse_extra_whitespace};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -17,6 +17,7 @@ pub struct ChatView {
 pub struct TreeView {
     pub turns: Vec<TreeTurnView>,
     pub leaf: Option<String>,
+    pub kind: TreeViewKind,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -180,6 +181,6 @@ impl TreeView {
                 }
             })
             .collect();
-        TreeView { turns, leaf: chat.leaf().map(str::to_owned) }
+        TreeView { turns, leaf: chat.leaf().map(str::to_owned), kind: chat.state.tree_view }
     }
 }

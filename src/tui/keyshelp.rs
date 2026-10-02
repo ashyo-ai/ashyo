@@ -46,7 +46,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (tree open)",
-            "cycle the turn tree's views: all, assistant-only, labels-only",
+            "switch the turn tree between all and the active branch; the chat remembers which",
         ),
         entry(
             "typing (tree open)",

@@ -2,8 +2,8 @@ use std::fs;
 use std::path::Path;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string,
-    state_to_string,
+    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, TreeViewKind, Turn,
+    messages_to_string, state_to_string,
 };
 use ashyo::config::Config;
 use serde_json::{Value, json};
@@ -704,6 +704,16 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     chat.streaming = true;
     let error = chat.fork("x").unwrap_err();
     assert!(matches!(error, Error::StreamingInProgress));
+}
+
+#[test]
+fn the_tree_view_changes_without_modifying_the_chat_and_a_fork_keeps_it() {
+    let mut chat = forked("c");
+    assert_eq!(chat.state.tree_view, TreeViewKind::All, "a new chat's");
+    chat.set_tree_view(TreeViewKind::ActiveBranch);
+    assert_eq!(chat.state.tree_view, TreeViewKind::ActiveBranch);
+    assert_eq!(chat.time_modified, None, "the view is not content");
+    assert_eq!(chat.fork("x").unwrap().state.tree_view, TreeViewKind::ActiveBranch);
 }
 
 fn transcript() -> Vec<Turn> {

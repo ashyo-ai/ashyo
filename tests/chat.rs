@@ -3,8 +3,8 @@ use std::path::PathBuf;
 
 use ashyo::chat::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SamplerSelection, Samplers, Selection, State, TemplateSelection, Turn, messages_to_string, meta_to_string,
-    parse_messages, parse_meta, parse_state, state_to_string,
+    SamplerSelection, Samplers, Selection, State, TemplateSelection, TreeViewKind, Turn, messages_to_string,
+    meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 
@@ -58,6 +58,7 @@ fn state() -> State {
             },
         },
         leaf: None,
+        tree_view: TreeViewKind::All,
     }
 }
 
@@ -326,7 +327,8 @@ fn tree_bundle() -> Bundle {
     turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
     turns[1].parent = Some(turns[0].id.clone());
     turns[1].label = Some("Kept — ✓".to_owned());
-    Bundle { meta: meta(), state: State { leaf: Some(turns[1].id.clone()), ..state() }, turns }
+    let state = State { leaf: Some(turns[1].id.clone()), tree_view: TreeViewKind::ActiveBranch, ..state() };
+    Bundle { meta: meta(), state, turns }
 }
 
 #[test]
@@ -340,7 +342,7 @@ fn an_older_chats_sampler_group_visibility_is_read_and_dropped() {
 }
 
 #[test]
-fn parent_label_and_leaf_are_written_only_when_set() {
+fn parent_label_leaf_and_tree_view_are_written_only_when_set() {
     let bundle = tree_bundle();
     round_trip("tree", &bundle);
     let messages = messages_to_string(&bundle.turns);
@@ -360,10 +362,19 @@ fn parent_label_and_leaf_are_written_only_when_set() {
     );
     let state = state_to_string(&bundle.state);
     assert!(
-        state.ends_with(concat!("  },\n", r#"  "leaf": "a38c453f-749b-4fdd-9b10-1fc566c03e11""#, "\n}")),
+        state.ends_with(concat!(
+            "  },\n",
+            r#"  "leaf": "a38c453f-749b-4fdd-9b10-1fc566c03e11","#,
+            "\n",
+            r#"  "tree_view": "active_branch""#,
+            "\n}"
+        )),
         "{state}"
     );
-    assert!(!STATE_TEXT.contains("leaf") && !MESSAGES_TEXT.contains("parent"));
+    assert!(!STATE_TEXT.contains("leaf") && !STATE_TEXT.contains("tree_view") && !MESSAGES_TEXT.contains("parent"));
+    let mut all = state_value();
+    all["tree_view"] = json!("all");
+    assert_eq!(parse_state(&all.to_string()).unwrap(), self::state(), "all, written out, reads as when left out");
     assert!(!MESSAGES_TEXT.contains("label"));
     assert_eq!(parse_state(&state).unwrap(), bundle.state);
     assert_eq!(parse_messages(&messages).unwrap(), bundle.turns);
@@ -600,6 +611,8 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
             "state.participants.persona.preset",
         ),
         (State, &|v| v["connection"]["overrides"] = json!([]), InvalidValue, "state.connection.overrides"),
+        (State, &|v| v["tree_view"] = json!("labels-only"), InvalidValue, "state.tree_view"),
+        (State, &|v| v["tree_view"] = json!(null), InvalidValue, "state.tree_view"),
         (
             Messages,
             &|v| v[0]["alternates"][0]["content"] = json!(null),

@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use super::domain::valid_label;
 use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection, Participants, Prompt,
-    Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Turn,
+    Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
 };
 use crate::config::Refusal;
 use crate::files::read_optional;
@@ -193,14 +193,23 @@ fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSe
     })
 }
 
-fn state(value: &Value) -> Result<State> {
-    let object = Object::new(value, "state".to_owned(), &[&["kind"], SETTINGS_KEYS, &["leaf"]])?;
-    object.kind("state")?;
-    let leaf = object.optional("leaf", string)?;
-    settings(&object, leaf)
+fn tree_view(value: &Value) -> Option<TreeViewKind> {
+    match value.as_str()? {
+        "all" => Some(TreeViewKind::All),
+        "active_branch" => Some(TreeViewKind::ActiveBranch),
+        _ => None,
+    }
 }
 
-fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
+fn state(value: &Value) -> Result<State> {
+    let object = Object::new(value, "state".to_owned(), &[&["kind"], SETTINGS_KEYS, &["leaf", "tree_view"]])?;
+    object.kind("state")?;
+    let leaf = object.optional("leaf", string)?;
+    let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
+    Ok(State { leaf, tree_view, ..settings(&object)? })
+}
+
+fn settings(object: &Object<'_>) -> Result<State> {
     let connection = selection(object, "connection")?;
     let samplers = object.object("samplers", SAMPLERS_KEYS)?;
     let samplers = Samplers {
@@ -218,11 +227,11 @@ fn settings(object: &Object<'_>, leaf: Option<String>) -> Result<State> {
         persona: participant_selection(&participants, "persona")?,
         character: participant_selection(&participants, "character")?,
     };
-    Ok(State { connection, samplers, prompt, participants, leaf })
+    Ok(State { connection, samplers, prompt, participants, leaf: None, tree_view: TreeViewKind::All })
 }
 
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
-    settings(&Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?, None)
+    settings(&Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?)
 }
 
 fn role(value: &Value) -> Option<Role> {

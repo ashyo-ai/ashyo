@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ashyo::chat::Role;
+use ashyo::chat::{Role, TreeViewKind};
 use ashyo::view::TreeView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -22,18 +22,31 @@ const ROOT_LABEL: &str = "chat";
 pub enum View {
     #[strum(serialize = "all")]
     All,
-    #[strum(serialize = "assistant-only")]
-    Assistant,
-    #[strum(serialize = "labels-only")]
-    Labels,
+    #[strum(serialize = "active branch")]
+    ActiveBranch,
+}
+
+impl From<TreeViewKind> for View {
+    fn from(kind: TreeViewKind) -> View {
+        match kind {
+            TreeViewKind::All => View::All,
+            TreeViewKind::ActiveBranch => View::ActiveBranch,
+        }
+    }
 }
 
 impl View {
-    fn next(self) -> View {
+    fn toggled(self) -> View {
         match self {
-            View::All => View::Assistant,
-            View::Assistant => View::Labels,
-            View::Labels => View::All,
+            View::All => View::ActiveBranch,
+            View::ActiveBranch => View::All,
+        }
+    }
+
+    fn kind(self) -> TreeViewKind {
+        match self {
+            View::All => TreeViewKind::All,
+            View::ActiveBranch => TreeViewKind::ActiveBranch,
         }
     }
 
@@ -82,8 +95,8 @@ pub struct Tree {
 impl Tree {
     pub fn new(tree: TreeView) -> Tree {
         let mut this = Tree {
+            view: tree.kind.into(),
             tree,
-            view: View::All,
             search: String::new(),
             expanded: HashSet::new(),
             cursor: 0,
@@ -127,16 +140,6 @@ impl Tree {
         node == ROOT || self.user(node)
     }
 
-    fn shows(&self, node: usize) -> bool {
-        match self.view {
-            View::All => true,
-            View::Assistant => {
-                self.role(node) == Some(Role::Assistant) || (self.user(node) && !self.content(node).trim().is_empty())
-            }
-            View::Labels => self.label_of(node).is_some(),
-        }
-    }
-
     fn says(&self, node: usize, needle: &str) -> bool {
         self.user(node)
             && (self.content(node).to_lowercase().contains(needle)
@@ -178,26 +181,22 @@ impl Tree {
             order.push(node);
             stack.extend(children[node].iter().rev());
         }
-        let needle = self.search.to_lowercase();
-        let searching = !needle.is_empty();
-        let says: Vec<bool> = (0..count).map(|node| self.says(node, &needle)).collect();
-        let reply = |node: usize| !self.selectable(node) && parents[node].is_some_and(|parent| says[parent]);
-        let mut hit = vec![false; count];
-        let mut shown = vec![false; count];
-        let mut kids: Vec<Vec<usize>> = vec![Vec::new(); count];
-        for &node in order.iter().rev() {
-            let mine = &children[node];
-            let below = mine.iter().any(|&child| hit[child]);
-            hit[node] = (self.shows(node) && (!searching || says[node] || reply(node))) || below;
-            shown[node] = hit[node] && (self.shows(node) || (below && self.view == View::Labels) || node == ROOT);
-            kids[node] =
-                (mine.iter()).flat_map(|&child| if shown[child] { vec![child] } else { kids[child].clone() }).collect();
-        }
         let mut on_path = vec![false; count];
         let mut step = Some(self.leaf());
         while let Some(node) = step.filter(|&node| !on_path[node]) {
             on_path[node] = true;
             step = parents[node];
+        }
+        let shows = |node: usize| self.view == View::All || on_path[node];
+        let needle = self.search.to_lowercase();
+        let searching = !needle.is_empty();
+        let says: Vec<bool> = (0..count).map(|node| self.says(node, &needle)).collect();
+        let reply = |node: usize| !self.selectable(node) && parents[node].is_some_and(|parent| says[parent]);
+        let mut hit = vec![false; count];
+        let mut kids: Vec<Vec<usize>> = vec![Vec::new(); count];
+        for &node in order.iter().rev() {
+            kids[node] = (children[node].iter()).copied().filter(|&child| hit[child]).collect();
+            hit[node] = (shows(node) && (!searching || says[node] || reply(node))) || !kids[node].is_empty();
         }
         let main = |node: usize| {
             let below = &kids[node];
@@ -213,7 +212,7 @@ impl Tree {
         let open = |fork: usize| searching || self.expanded.contains(&self.key(fork));
         let mut pending: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut rows = Vec::new();
-        let mut work: Vec<(usize, usize, bool)> = if shown[ROOT] { vec![(ROOT, 0, true)] } else { Vec::new() };
+        let mut work: Vec<(usize, usize, bool)> = if hit[ROOT] { vec![(ROOT, 0, true)] } else { Vec::new() };
         while let Some((node, depth, branch)) = work.pop() {
             let below = &kids[node];
             let mut branches = true;
@@ -302,7 +301,8 @@ impl Tree {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|this| this.search.clear()),
             KeyCode::Tab if key.modifiers.is_empty() => {
-                self.narrow(|this| this.view = this.view.next());
+                self.narrow(|this| this.view = this.view.toggled());
+                return Command::Do(Action::SetTreeView(self.view.kind()));
             }
             _ if control('l') => {
                 if chosen.is_some_and(|row| self.user(row.node)) {
@@ -442,12 +442,7 @@ impl Tree {
         let rows = self.rows();
         let text = usize::from(box_columns(window, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
-            let why = if self.search.is_empty() {
-                "(no rows in this view — tab shows the next one)".to_owned()
-            } else {
-                format!("(nothing here says \"{}\" — esc clears it)", self.search)
-            };
-            draw_empty(buffer, window, &why);
+            draw_empty(buffer, window, &format!("(nothing here says \"{}\" — esc clears it)", self.search));
             return;
         }
         self.cursor = self.cursor.min(rows.len() - 1);
