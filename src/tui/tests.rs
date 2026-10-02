@@ -71,7 +71,25 @@ fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
     };
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
     fs::write(&paths.config_file, config.to_string()).unwrap();
-    Arc::new(Runtime::prepare(paths).unwrap())
+    let runtime = Runtime::prepare(paths).unwrap();
+    offline(&runtime);
+    Arc::new(runtime)
+}
+
+fn offline(runtime: &Runtime) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
+    for mut provider in remote {
+        provider.address = "127.0.0.1".to_owned();
+        provider.port = Some(port.into());
+        provider.ssl = false;
+        for endpoint in provider.endpoints.iter_mut().filter(|endpoint| endpoint.host.is_some()) {
+            endpoint.host = Some(format!("127.0.0.1:{port}"));
+        }
+        runtime.set_provider(provider);
+    }
 }
 
 fn launch(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
@@ -2256,16 +2274,16 @@ fn each_control_edits_its_value_in_its_row() {
     select_row(&mut app, "Address", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(box_title(&mut app), "settings — Address: editing — enter: save, esc: cancel");
-    replace(&mut app, "10.0.0.2");
+    replace(&mut app, "127.0.0.2");
     assert!(
-        picker_box(&mut app).1.iter().any(|row| row.contains("│❯   Address  10.0.0.2")),
+        picker_box(&mut app).1.iter().any(|row| row.contains("│❯   Address  127.0.0.2")),
         "the value edits in its row"
     );
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Address", 0).0, "127.0.0.1", "esc puts the value back");
-    set_field(&mut app, "Address", 0, "10.0.0.2");
-    assert_eq!(value_of(&mut app, "Address", 0), ("10.0.0.2".to_owned(), true), "a text saved");
+    set_field(&mut app, "Address", 0, "127.0.0.2");
+    assert_eq!(value_of(&mut app, "Address", 0), ("127.0.0.2".to_owned(), true), "a text saved");
     select_row(&mut app, "Protocol", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Text Completions"], "an enum's options, read on enter");
@@ -2430,6 +2448,12 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Warm");
     assert_eq!(value_of(&mut app, "Temperature", 0), ("0.5".to_owned(), false));
+    let reached = |app: &App| -> Vec<String> {
+        app.runtime.transport_view().endpoints.into_iter().map(|endpoint| endpoint.label).collect()
+    };
+    wait_until(&mut app, |app| !reached(app).is_empty());
+    let reached = reached(&app);
+    assert!(reached.iter().all(|label| label.starts_with("127.0.0.1:")), "past the loopback: {reached:?}");
     set_field(&mut app, "Temperature", 0, "0.9");
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Reset all");

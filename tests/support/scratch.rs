@@ -50,6 +50,23 @@ pub fn prepare(paths: Paths) -> Runtime {
     Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap()
 }
 
+pub fn offline(runtime: Runtime) -> Runtime {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
+    for mut provider in remote {
+        provider.address = "127.0.0.1".to_owned();
+        provider.port = Some(port.into());
+        provider.ssl = false;
+        for endpoint in provider.endpoints.iter_mut().filter(|endpoint| endpoint.host.is_some()) {
+            endpoint.host = Some(format!("127.0.0.1:{port}"));
+        }
+        runtime.set_provider(provider);
+    }
+    runtime
+}
+
 #[track_caller]
 pub fn prepared(name: &str) -> (Paths, Runtime) {
     let paths = paths(name);
