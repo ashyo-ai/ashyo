@@ -38,7 +38,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (picker open)",
-            "cycle the highlighted chat's actions in the title row, details and delete; enter runs the one shown, esc backs out; delete asks first, where y deletes and n or esc keeps it",
+            "cycle the highlighted chat's actions in the title row, details and delete; enter runs the one shown, esc backs out; delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
         ),
         entry(
             "tab (tree open)",
@@ -192,7 +192,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (settings open)",
-            "cycle the highlighted row's actions in the title row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, the connection's test, a changed value's reset, a model provider's removal; enter runs the one shown, esc backs out; save as and rename ask for the name, delete asks first, where y deletes and n or esc keeps it",
+            "cycle the highlighted row's actions in the title row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, the connection's test, a changed value's reset, a model provider's removal; enter runs the one shown, esc backs out; save as and rename ask for the name, delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
         ),
         entry(
             "tab / enter / esc (unsaved changes)",
@@ -204,7 +204,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (library open)",
-            "cycle the item row's actions in the title row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; enter runs the one shown, esc backs out; new and rename ask for the name and import card for the card's path, enter giving it and esc cancelling; delete asks first, where y deletes and n or esc keeps it",
+            "cycle the item row's actions in the title row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; enter runs the one shown, esc backs out; new and rename ask for the name and import card for the card's path, enter giving it and esc cancelling; delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
         ),
         entry("esc (settings or library open)", "close the box"),
         entry(

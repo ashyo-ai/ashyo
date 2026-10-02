@@ -1056,6 +1056,20 @@ fn the_key_help_lists_every_binding_and_every_command() {
     for (keys, _) in keyshelp::entries(true, false) {
         assert!(text.contains(&keys), "{keys:?} not listed:\n{text}");
     }
+    let entries = keyshelp::entries(true, false);
+    let row = |keys: &str| entries.iter().find(|(k, _)| k == keys).map(|(_, d)| d.clone()).unwrap_or_default();
+    for keys in ["tab (picker open)", "tab (settings open)", "tab (library open)"] {
+        assert!(
+            row(keys).ends_with(
+                "delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it"
+            ),
+            "{keys}"
+        );
+    }
+    assert!(
+        row("tab / enter / esc (actions docked)")
+            .ends_with("a delete asks first, where y deletes and n or esc keeps it")
+    );
     assert!(!text.contains("Inspector: on"));
     new_chat(&mut app);
     command(&mut app, "/inspector");
