@@ -1201,7 +1201,7 @@ impl Renderer<'_> {
             })
             .collect();
         let style = self.style();
-        let border = fg(P.border);
+        let border = fg(P.muted);
         let empty = (Vec::new(), Vec::new());
         let row_line = |row: &[Spans], patch: Style| -> Spans {
             let mut spans = Vec::new();

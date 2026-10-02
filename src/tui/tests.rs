@@ -5011,7 +5011,7 @@ fn each_markdown_element_renders_as_recorded() {
         (" (https://example.com)", muted, "its target"),
         ("alt", link, "an image is its link"),
         ("a", bold, "a header cell"),
-        (" │ ", Style::new().fg(P.border), "a table's border"),
+        (" │ ", muted, "a table's border"),
     ] {
         assert_eq!(style_of(&app, text), style, "{what}");
     }
@@ -5069,6 +5069,8 @@ fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
 #[test]
 fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
     let (mut app, _events) = start("markdown-cut");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    draw(&mut app, 40, 30);
     reply_chat(
         &mut app,
         "Prose beside them wraps across rows at forty columns.\n\n\
@@ -5094,7 +5096,9 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
             "     1 │ a cell far too wide to fit i…",
         ]
     );
-    assert!((table..table + 3).all(|y| fg_at(&buffer, 37, y) == P.border), "in the border's style");
+    let separator = column_of(&row(&buffer, table), "│");
+    assert_eq!(fg_at(&buffer, separator, table), palette(ColorScheme::AshyoDark).muted, "a separator in muted");
+    assert!((table..table + 3).all(|y| fg_at(&buffer, 37, y) == P.border), "the cut in the border's style");
 }
 
 #[test]
