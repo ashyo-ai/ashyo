@@ -34,6 +34,7 @@ pub struct Row {
     pub source: Option<Source>,
     pub marked: bool,
     pub content: Option<Content>,
+    pub x: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,7 +81,7 @@ pub struct Rows {
 
 impl Rows {
     fn push(&mut self, line: Line<'static>) {
-        self.rows.push(Row { line, source: None, marked: false, content: None });
+        self.rows.push(Row { line, source: None, marked: false, content: None, x: None });
     }
 
     fn text(&mut self, text: String, indent: usize, width: usize, style: Style) {
@@ -92,6 +93,7 @@ impl Rows {
                 source: Some(Source { text: index, range, indent, rendered: None }),
                 marked: false,
                 content: None,
+                x: None,
             });
         }
         self.texts.push(text);
@@ -102,14 +104,22 @@ impl Rows {
         text: &str,
         lines: &[&markdown::Line],
         indent: usize,
-        (width, room): (usize, usize),
+        (width, page): (usize, Option<Page>),
         searched: bool,
     ) {
         let index = self.texts.len();
+        let placed = figures(lines, indent, width, page);
         for (at, line) in lines.iter().enumerate() {
             let said = line.text();
             let lead = line.lead_width();
-            let columns = width.saturating_sub(indent + lead);
+            let (indent, filled, room, x) = match (placed[at], page) {
+                (Some((left, wide)), Some(page)) => {
+                    let edge = page.screen.saturating_sub(2 + left);
+                    (0, wide.min(edge), edge, Some(left))
+                }
+                _ => (indent, width, width, None),
+            };
+            let columns = filled.saturating_sub(indent + lead);
             let margin = Span::raw(" ".repeat(indent));
             let source = line.source.clone().filter(|source| text.get(source.clone()).is_some());
             if line.rule {
@@ -184,7 +194,7 @@ impl Rows {
                         rendered: Some(Rendered { cells, line: line_source.clone() }),
                     }
                 });
-                self.rows.push(Row { line: Line::from(spans), source, marked: false, content });
+                self.rows.push(Row { line: Line::from(spans), source, marked: false, content, x });
             }
         }
         self.texts.push(text.to_owned());
@@ -205,6 +215,24 @@ impl Rows {
         let hint = format!("{}{EDIT_HINT}", " ".repeat(indent));
         self.push(Line::styled(hint, fg(P.muted)));
     }
+}
+
+fn figures(lines: &[&markdown::Line], indent: usize, width: usize, page: Option<Page>) -> Vec<Option<(usize, usize)>> {
+    let mut placed = vec![None; lines.len()];
+    let Some(page) = page else {
+        return placed;
+    };
+    let mut at = 0;
+    while at < lines.len() {
+        let end = at + lines[at..].iter().take_while(|line| line.cut).count();
+        let wide = (lines[at..end].iter()).map(|line| line.lead_width() + format::width(&line.text())).max();
+        if let Some(wide) = wide.filter(|&wide| indent + wide > width) {
+            let left = (page.screen.saturating_sub(wide) / 2).max(2);
+            placed[at..end].fill(Some((left, wide)));
+        }
+        at = end + 1;
+    }
+    placed
 }
 
 fn fitting(chars: &[(usize, char)], room: usize) -> usize {
@@ -323,8 +351,16 @@ impl Blocks {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Page {
+    pub x: usize,
+    pub measure: usize,
+    pub screen: usize,
+}
+
 pub struct Look<'a> {
     pub width: usize,
+    pub page: Option<Page>,
     pub focused: bool,
     pub now: Instant,
     pub ui: &'a Ui,
@@ -334,6 +370,7 @@ pub struct Look<'a> {
 struct Shape {
     revision: u64,
     width: usize,
+    page: Option<Page>,
     column: usize,
     open: bool,
     markdown: bool,
@@ -911,7 +948,7 @@ impl Chat {
     pub fn found(&self, query: &str, look: &Look) -> Vec<(String, usize)> {
         let flags = Flags::new(look.ui);
         let last = self.last_reasoning();
-        let column = self.column(look);
+        let column = self.column(look.ui);
         let mut found = Vec::new();
         for turn in self.turns() {
             let Some(message) = &turn.message else {
@@ -954,7 +991,7 @@ impl Chat {
         notes.sort_unstable();
         let mut notes = notes.into_iter().peekable();
         let mut blocks = Blocks::default();
-        let column = self.column(look);
+        let column = self.column(look.ui);
         let mut add = |block: Block| {
             let height = self.height(&block, look, column);
             blocks.push(block, height);
@@ -987,8 +1024,8 @@ impl Chat {
         if self.selecting.is_some() { TICK_BLANK.len() } else { 0 }
     }
 
-    pub fn column(&self, look: &Look) -> usize {
-        if !look.ui.show_message_indices {
+    pub fn column(&self, ui: &Ui) -> usize {
+        if !ui.show_message_indices {
             return self.slot();
         }
         let highest = self.turns().iter().filter(|turn| turn.message.is_some()).count() + usize::from(self.sending());
@@ -1026,11 +1063,11 @@ impl Chat {
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
         let mut rows = Rows::default();
-        let column = self.column(look);
+        let column = self.column(look.ui);
         match &block.key {
             Key::Note(i) => {
                 if let Some(note) = self.notes.get(*i) {
-                    note_rows(&mut rows, &note.report, look.width);
+                    note_rows(&mut rows, &note.report, look.page.map_or(look.width, |page| page.measure));
                     rows.push(Line::default());
                 }
             }
@@ -1059,6 +1096,11 @@ impl Chat {
                 rows.push(Line::default());
             }
         }
+        if matches!(block.key, Key::Note(_) | Key::Empty) {
+            for row in &mut rows.rows {
+                row.x = look.page.map(|page| page.x);
+            }
+        }
         rows
     }
 
@@ -1080,6 +1122,7 @@ impl Chat {
         Shape {
             revision: self.revisions.get(turn).copied().unwrap_or(0),
             width: look.width,
+            page: look.page,
             column,
             open,
             markdown: look.ui.render_markdown,
@@ -1191,7 +1234,7 @@ impl Chat {
                     WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
                     let start = rows.rows.len();
                     let searched = said.which.0.is_some() && !said.which.1;
-                    rows.lines(said.text, &rendering.lines(), indent, (shape.width, shape.width), searched);
+                    rows.lines(said.text, &rendering.lines(), indent, (shape.width, shape.page), searched);
                     *height = rows.rows.len() - start;
                     *wrapped = Some(rows.rows[start..].to_vec());
                 }
@@ -1212,7 +1255,7 @@ impl Chat {
 
     fn card(&self, rows: &mut Rows, card: &Card) {
         let Card { turn, number, swiping, look, last, column } = *card;
-        let Look { width, focused, now, ui } = *look;
+        let Look { width, focused, now, ui, .. } = *look;
         let flags = Flags::new(ui);
         let Some(message) = &turn.message else {
             rows.push(Line::styled("(no message)", fg(P.muted)));

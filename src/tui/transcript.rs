@@ -73,7 +73,13 @@ fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
 
 impl App {
     pub fn look(&self) -> Look<'_> {
-        Look { width: self.text_width(), focused: self.focus == Focus::Transcript, now: self.now(), ui: &self.ui }
+        Look {
+            width: self.transcript_width(),
+            page: self.reading(),
+            focused: self.focus == Focus::Transcript,
+            now: self.now(),
+            ui: &self.ui,
+        }
     }
 
     pub fn lay_out_transcript(&mut self) {
@@ -472,8 +478,8 @@ impl App {
     }
 
     pub fn edit_key(&mut self, key: &KeyEvent) -> bool {
-        let width = self.text_width();
-        let column = self.chat.as_ref().map(|chat| chat.column(&self.look()));
+        let width = self.transcript_width();
+        let column = self.chat.as_ref().map(|chat| chat.column(&self.ui));
         let (Some(chat), Some(column)) = (&mut self.chat, column) else {
             return false;
         };

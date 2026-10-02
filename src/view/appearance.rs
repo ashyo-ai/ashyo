@@ -45,6 +45,18 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
             option("mist", "Mist"),
         ],
     ),
+    choice(
+        "reading_format",
+        "Reading format",
+        "Center the transcript at a line length from typography and accessibility standards.",
+        &[
+            option("full_width", "Full width"),
+            option("narrow", "Narrow (45)"),
+            option("classic", "Classic (66)"),
+            option("accessible", "Accessible (80)"),
+            option("fast", "Fast (100)"),
+        ],
+    ),
     boolean("show_message_timestamps", "Show message timestamps", "Show the timestamp in each message header."),
     boolean("show_message_indices", "Show message indices", "Show the numeric message index in each message header."),
     boolean("show_message_token_count", "Show message token count", "Show generated token counts when available."),

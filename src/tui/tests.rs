@@ -3167,6 +3167,7 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 #[test]
 fn the_appearance_rows_edit_the_preferences_in_place() {
     let (mut app, _events) = start("settings-appearance");
+    reply_chat(&mut app, "Hello.");
     command(&mut app, "/settings");
     press(&mut app, &[KeyCode::Right]);
     let labels: Vec<String> = (settings(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
@@ -3174,6 +3175,7 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
         labels,
         [
             "Theme colors",
+            "Reading format",
             "Show message timestamps",
             "Show message indices",
             "Show message token count",
@@ -3196,6 +3198,13 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
     assert_eq!(box_list(&mut app).cursor, 1);
     choose(&mut app, "Only last expanded");
     assert_eq!(value_of(&mut app, "Reasoning display", 0).0, "Only last expanded");
+    select_row(&mut app, "Reading format", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["Full width", "Narrow (45)", "Classic (66)", "Accessible (80)", "Fast (100)"]);
+    choose(&mut app, "Classic (66)");
+    press(&mut app, &[KeyCode::Esc]);
+    let buffer = draw(&mut app, 160, 40);
+    assert_eq!(column_of(&row(&buffer, row_of(&buffer, "Hello.")), "Hello."), 47, "the transcript re-laid out");
 }
 
 #[test]
@@ -5616,6 +5625,128 @@ fn a_cards_text_starts_at_its_roles_column() {
     assert_eq!(card(&mut app, "Tell me"), ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()), "and back");
     app.ui.show_message_indices = false;
     assert_eq!(card(&mut app, "Tell me"), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()), "indices hidden");
+}
+
+const MEASURED: &str = "Reading formats center the prose at measures, so a long line of said text wraps where the \
+                        standard puts it, never at the far edge of a wide terminal screen.";
+
+fn measured_chat(app: &mut App) {
+    app.ui.show_message_timestamps = false;
+    let id = app.runtime.create_chat(None);
+    add_user_turn(app, &id, "Hello.");
+    add_user_turn(app, &id, MEASURED);
+    app.perform(Action::OpenChat(id));
+    to_transcript(app);
+}
+
+fn measured_rows(x: usize, measure: usize) -> Vec<String> {
+    (wrap(MEASURED, measure).iter())
+        .map(|line| format!("{}┃    {line}", " ".repeat(x - 5)).trim_end().to_owned())
+        .collect()
+}
+
+#[test]
+fn each_reading_format_centers_the_prose_at_its_measure() {
+    use ashyo::config::ReadingFormat::{Accessible, Classic, Fast, Narrow};
+    let (mut app, _events) = start("reading-format");
+    measured_chat(&mut app);
+    for (format, measure) in [(Narrow, 45), (Classic, 66), (Accessible, 80), (Fast, 100)] {
+        app.ui.reading_format = format;
+        let buffer = draw(&mut app, 160, 40);
+        let x = (160 - measure) / 2;
+        let header = row_of(&buffer, "#2 User");
+        let mut expected = vec![format!("{}┃ #2 User", " ".repeat(x - 5))];
+        expected.extend(measured_rows(x, measure));
+        let shown: Vec<String> = (header..header + expected.len() as u16).map(|y| row(&buffer, y)).collect();
+        assert_eq!(shown, expected, "{format:?}: the index right-aligned left of x, the bar two cells left of it");
+    }
+    app.ui.reading_format = Classic;
+    let buffer = draw(&mut app, 160, 40);
+    let first = row_of(&buffer, "Reading");
+    assert_eq!(drag_select(&mut app, (47 + 8, first), (47 + 14, first)), "formats", "a drag selects centered text");
+    mark(&mut app, 0);
+    press(&mut app, &[KeyCode::Tab]);
+    let buffer = draw(&mut app, 160, 40);
+    let header = row_of(&buffer, "#1 User");
+    assert_eq!(cells(&buffer, header + 1, 44, 46), "╭─", "the menu at the header's first cell");
+}
+
+#[test]
+fn a_reading_format_yields_to_the_outdent_and_lays_out_full_width_on_a_narrow_screen() {
+    use ashyo::config::ReadingFormat::{FullWidth, Narrow};
+    let (mut app, _events) = start("reading-narrow");
+    measured_chat(&mut app);
+    app.ui.reading_format = Narrow;
+    let body = |app: &mut App, width: u16| -> Vec<String> {
+        let buffer = draw(app, width, 40);
+        let y = row_of(&buffer, "Reading");
+        (y..buffer.area.height).map(|y| row(&buffer, y)).take_while(|line| line.contains(char::is_alphabetic)).collect()
+    };
+    assert_eq!(body(&mut app, 52), measured_rows(5, 45), "x pushed right of the outdent");
+    assert_eq!(body(&mut app, 51), measured_rows(5, 44), "full width once x + M passes the edge");
+    let narrow = rows(&draw(&mut app, 51, 40));
+    app.ui.reading_format = FullWidth;
+    assert_eq!(rows(&draw(&mut app, 51, 40)), narrow, "cell for cell");
+    app.ui.reading_format = Narrow;
+    assert_eq!(body(&mut app, 160), measured_rows(57, 45), "centered again on a resize back");
+}
+
+#[test]
+fn a_figure_wider_than_the_measure_is_centered_across_the_screen() {
+    let (mut app, _events) = start("reading-figure");
+    app.ui.show_message_timestamps = false;
+    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
+    let cell = "a cell sixty cells wide, whose needle sits well past measure";
+    let wide = format!("let wide = \"{}\";", "w".repeat(110));
+    reply_chat(
+        &mut app,
+        &format!("Some prose.\n\n| a | b |\n|---|---|\n| 1 | {cell} |\n\n```\nshort();\n```\n\n```\n{wide}\n```"),
+    );
+    to_transcript(&mut app);
+    let buffer = draw(&mut app, 100, 40);
+    let margin = |width: usize| " ".repeat(width);
+    assert_eq!(row(&buffer, row_of(&buffer, "Some prose.")), format!("{}┃    Some prose.", margin(22)));
+    let table = row_of(&buffer, "a │ b");
+    assert_eq!(
+        (table..table + 3).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        [
+            format!("{}a │ b", margin(18)),
+            format!("{}──┼{}", margin(18), "─".repeat(61)),
+            format!("{}1 │ {cell}", margin(18))
+        ],
+        "one block at max(2, ⌊(W − 64) / 2⌋), its columns intact"
+    );
+    assert_ne!(fg_at(&buffer, 22, table + 2), P.accent, "no bar on a row whose figure covers its column");
+    let short = row(&buffer, row_of(&buffer, "short();"));
+    assert_eq!((column_of(&short, "short();"), &short[..22]), (28, margin(22).as_str()), "a fitting block stays at x");
+    assert_eq!(buffer[(22, row_of(&buffer, "short();"))].symbol(), "┃");
+    let code = row_of(&buffer, "let wide");
+    assert_eq!(cells(&buffer, code, 0, 99), format!("   {}… ", &wide[..94]), "at the gutter, cut at R");
+    assert_eq!(drag_select(&mut app, (22, table + 2), (27, table + 2)), "a cell", "a figure's rows start at its edge");
+    find(&mut app, "needle");
+    let buffer = draw(&mut app, 100, 40);
+    let y = row_of(&buffer, "1 │ a cell");
+    let at = 22 + column_of(cell, "needle");
+    assert_eq!((buffer[(at - 1, y)].bg == P.selected_bg, buffer[(at, y)].bg), (false, P.selected_bg), "the match");
+}
+
+#[test]
+fn notes_the_empty_line_and_the_spinner_start_at_the_measure() {
+    let (mut app, _events) = start("reading-notes");
+    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
+    new_chat(&mut app);
+    let buffer = draw(&mut app, 100, 30);
+    assert_eq!(row(&buffer, row_of(&buffer, "No messages")), format!("{}No messages yet.", " ".repeat(27)));
+    let failure = "the provider refused the request, so nothing was sent and no reply was received";
+    shown_chat_mut(&mut app).note(Report::Failure(failure.to_owned()));
+    set_live(&mut app, Generate::Send(String::new()));
+    let buffer = draw(&mut app, 100, 30);
+    let note = row_of(&buffer, "error:");
+    let expected: Vec<String> = (wrap(&format!("error: {failure}"), 45).iter())
+        .map(|line| format!("{}{line}", " ".repeat(27)).trim_end().to_owned())
+        .collect();
+    assert_eq!((note..note + expected.len() as u16).map(|y| row(&buffer, y)).collect::<Vec<_>>(), expected);
+    assert_eq!(row(&buffer, app.layout.transcript + 1), format!("{}⠋ Generating… 0s", " ".repeat(27)));
 }
 
 #[test]

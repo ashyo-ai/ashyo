@@ -304,6 +304,7 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
         fields,
         [
             ("color_scheme", Enum, schemes),
+            ("reading_format", Enum, vec!["full_width", "narrow", "classic", "accessible", "fast"]),
             ("show_message_timestamps", Boolean, vec![]),
             ("show_message_indices", Boolean, vec![]),
             ("show_message_token_count", Boolean, vec![]),

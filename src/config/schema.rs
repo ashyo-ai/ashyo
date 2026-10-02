@@ -123,6 +123,28 @@ pub enum MessageTimingDisplay {
     UnderHeader,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadingFormat {
+    FullWidth,
+    Narrow,
+    Classic,
+    Accessible,
+    Fast,
+}
+
+impl ReadingFormat {
+    pub fn measure(self) -> Option<u16> {
+        match self {
+            ReadingFormat::FullWidth => None,
+            ReadingFormat::Narrow => Some(45),
+            ReadingFormat::Classic => Some(66),
+            ReadingFormat::Accessible => Some(80),
+            ReadingFormat::Fast => Some(100),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StopSequence {
@@ -140,6 +162,7 @@ pub struct Ui {
     pub highlight_code_syntax: bool,
     pub highlight_dialogue: bool,
     pub message_timing_display: MessageTimingDisplay,
+    pub reading_format: ReadingFormat,
     pub reasoning_display: ReasoningDisplay,
     pub render_markdown: bool,
     pub show_message_duration: bool,
@@ -155,6 +178,7 @@ impl Default for Ui {
             highlight_code_syntax: true,
             highlight_dialogue: true,
             message_timing_display: MessageTimingDisplay::Hidden,
+            reading_format: ReadingFormat::FullWidth,
             reasoning_display: ReasoningDisplay::AlwaysCollapsed,
             render_markdown: true,
             show_message_duration: false,

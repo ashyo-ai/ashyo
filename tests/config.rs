@@ -4,7 +4,7 @@ use std::os::unix::fs::PermissionsExt;
 use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate,
-    MessageTimingDisplay, Persona, Protocol, ReasoningDisplay, StopSequence, Ui, builtin,
+    MessageTimingDisplay, Persona, Protocol, ReadingFormat, ReasoningDisplay, StopSequence, Ui, builtin,
 };
 use ashyo::provider::koboldcpp;
 use serde_json::{Value, json};
@@ -71,6 +71,7 @@ fn the_ui_preferences_defaults() {
             highlight_code_syntax: true,
             highlight_dialogue: true,
             message_timing_display: MessageTimingDisplay::Hidden,
+            reading_format: ReadingFormat::FullWidth,
             reasoning_display: ReasoningDisplay::AlwaysCollapsed,
             render_markdown: true,
             show_message_duration: false,
@@ -149,6 +150,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
             "highlight_code_syntax": false,
             "highlight_dialogue": false,
             "message_timing_display": "under_header",
+            "reading_format": "classic",
             "reasoning_display": "last_expanded",
             "render_markdown": false,
             "show_message_duration": true,
@@ -161,6 +163,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
     assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
     assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
+    assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
     assert_eq!(config.to_value(), every);
     let mut config = Config::default();
     config.ui.show_message_token_count = true;

@@ -816,7 +816,11 @@ impl App {
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
         let blocks = &self.transcript.blocks;
         let (at, row) = blocks.locate((self.transcript.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
-        Some(End { key: blocks.list()[at].key.clone(), row, column: usize::from(x.saturating_sub(2)) })
+        let block = &blocks.list()[at];
+        let start = (self.chat.as_ref())
+            .and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x)
+            .map_or(self.transcript_left(), |x| x as u16);
+        Some(End { key: block.key.clone(), row, column: usize::from(x.saturating_sub(start)) })
     }
 
     fn composer_byte(&self, x: u16, y: u16) -> usize {

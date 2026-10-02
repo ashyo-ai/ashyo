@@ -10,6 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, End, Focus, Surface};
+use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
@@ -124,6 +125,29 @@ impl App {
 
     pub fn text_width(&self) -> usize {
         usize::from(self.size.0.saturating_sub(2 + COMPOSER_GUTTER))
+    }
+
+    fn column(&self) -> u16 {
+        self.chat.as_ref().map_or(0, |chat| chat.column(&self.ui)) as u16
+    }
+
+    pub fn reading(&self) -> Option<Page> {
+        let measure = usize::from(self.ui.reading_format.measure()?);
+        let screen = usize::from(self.size.0);
+        let x = usize::from(TRANSCRIPT_GUTTER + self.column()).max(screen.saturating_sub(measure) / 2);
+        (x + measure <= screen.saturating_sub(2)).then_some(Page { x, measure, screen })
+    }
+
+    pub fn transcript_x(&self) -> u16 {
+        self.reading().map_or(TRANSCRIPT_GUTTER + self.column(), |page| page.x as u16)
+    }
+
+    pub fn transcript_left(&self) -> u16 {
+        self.transcript_x() - self.column()
+    }
+
+    pub fn transcript_width(&self) -> usize {
+        self.reading().map_or(self.text_width(), |page| usize::from(self.column()) + page.measure)
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {
@@ -243,7 +267,9 @@ impl App {
             shown = self.window(visible);
         }
         let focused = self.focus == Focus::Transcript;
-        let text = self.text_width() as u16;
+        let left = self.transcript_left();
+        let bar = left - TRANSCRIPT_GUTTER;
+        let text = self.transcript_width() as u16;
         let bounds = self.selection_bounds().filter(|_| self.selection.on);
         if self.transcript.current >= self.transcript.matches.len() {
             self.transcript.current = 0;
@@ -254,10 +280,12 @@ impl App {
         let buffer = frame.buffer_mut();
         for (i, (spot, row)) in shown.iter().enumerate() {
             let y = i as u16;
-            if focused && row.marked {
-                buffer[(0, y)].set_symbol("┃").set_style(fg(P.accent));
+            if focused && row.marked && row.x.is_none_or(|x| x as u16 > bar) {
+                buffer[(bar, y)].set_symbol("┃").set_style(fg(P.accent));
             }
-            put(buffer, TRANSCRIPT_GUTTER, y, &row.line, text);
+            let origin = row.x.map_or(left, |x| x as u16);
+            let text = if row.x.is_some() { w.saturating_sub(2 + origin) } else { text };
+            put(buffer, origin, y, &row.line, text);
             if let (Some(chat), Some(content)) = (&self.chat, row.content.as_ref().filter(|_| !view.query.is_empty())) {
                 let at = (spot.0, content.line);
                 let (_, said, found) = match line.take() {
@@ -288,7 +316,7 @@ impl App {
                         Style::new().bg(P.selected_bg).fg(P.text)
                     };
                     let (from, to) = (column(start, false), column(end, true));
-                    buffer.set_style(Rect::new(TRANSCRIPT_GUTTER + from, y, to - from, 1), style);
+                    buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);
                 }
             }
             if let Some((start, end)) = bounds
@@ -300,7 +328,7 @@ impl App {
                 let to = if *spot == (end.0, end.1) { end.2 + 1 } else { row_width };
                 let to = to.min(row_width).min(usize::from(text));
                 if from < to {
-                    let cells = Rect::new(TRANSCRIPT_GUTTER + from as u16, y, (to - from) as u16, 1);
+                    let cells = Rect::new(origin + from as u16, y, (to - from) as u16, 1);
                     buffer.set_style(cells, Style::new().bg(P.selection));
                 }
             }
@@ -308,7 +336,7 @@ impl App {
         scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.top, view.blocks.total());
         let anchor = shown.iter().position(|(_, row)| row.marked);
         if let (Some(menu), Some(y)) = (&mut self.menu, anchor) {
-            menu.popup.draw(buffer, region, (TRANSCRIPT_GUTTER, y as u16));
+            menu.popup.draw(buffer, region, (left, y as u16));
         }
     }
 
@@ -340,7 +368,8 @@ impl App {
             Span::styled(format!("Generating… {time}"), fg(P.muted)),
         ]);
         let y = self.layout.transcript + 1;
-        put(frame.buffer_mut(), 0, y, &line, self.size.0);
+        let x = self.reading().map_or(0, |page| page.x as u16);
+        put(frame.buffer_mut(), x, y, &line, self.size.0 - x);
     }
 
     fn rule(&self, buffer: &mut Buffer, y: u16) {
