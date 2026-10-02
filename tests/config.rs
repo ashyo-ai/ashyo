@@ -67,7 +67,7 @@ fn the_ui_preferences_defaults() {
     assert_eq!(
         ui,
         Ui {
-            color_scheme: ColorScheme::BlueGraphite,
+            color_scheme: ColorScheme::AshyoDark,
             highlight_code_syntax: true,
             highlight_dialogue: true,
             message_timing_display: MessageTimingDisplay::Hidden,
@@ -170,7 +170,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;
     assert_eq!(config.to_value(), json!({"version": 0, "ui": {"show_message_token_count": true}}));
     assert_eq!(
-        round_trip(json!({"ui": {"color_scheme": "blue_graphite", "render_markdown": true}})),
+        round_trip(json!({"ui": {"color_scheme": "ashyo_dark", "render_markdown": true}})),
         json!({"version": 0})
     );
 }

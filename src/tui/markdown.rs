@@ -1,4 +1,7 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use ashyo::config::{ColorScheme, Ui};
@@ -8,12 +11,12 @@ use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options as PulldownOptions
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 use syntect::easy::HighlightLines;
-use syntect::highlighting::{FontStyle, Theme, ThemeSet};
+use syntect::highlighting::{Color as Rgba, FontStyle, StyleModifier, Theme, ThemeItem, ThemeSet, ThemeSettings};
 use syntect::parsing::SyntaxSet;
 use syntect::util::LinesWithEndings;
 
 use super::format;
-use super::theme::{self, P, fg};
+use super::theme::{self, P, Syntax, fg};
 
 pub const CODE_THEME: &str = "base16-ocean.dark";
 
@@ -22,6 +25,49 @@ static CODE: LazyLock<(SyntaxSet, Theme)> = LazyLock::new(|| {
     let theme = (themes.themes.remove(CODE_THEME)).expect("the theme is bundled");
     (SyntaxSet::load_defaults_newlines(), theme)
 });
+
+thread_local! {
+    static THEMES: RefCell<HashMap<ColorScheme, Rc<Theme>>> = RefCell::default();
+}
+
+fn rgba(color: Color) -> Rgba {
+    match color {
+        Color::Rgb(r, g, b) => Rgba { r, g, b, a: 0xff },
+        _ => unreachable!("a palette color is RGB"),
+    }
+}
+
+fn syntax_theme(syntax: &Syntax, text: Color) -> Theme {
+    let class = |scopes: &str, color: Color| ThemeItem {
+        scope: scopes.parse().expect("the selectors are valid"),
+        style: StyleModifier { foreground: Some(rgba(color)), ..StyleModifier::default() },
+    };
+    Theme {
+        settings: ThemeSettings { foreground: Some(rgba(text)), ..ThemeSettings::default() },
+        scopes: vec![
+            class("keyword, storage, keyword.control", syntax.keyword),
+            class("keyword.operator", syntax.operator),
+            class("entity.name.function, support.function", syntax.function),
+            class("meta.method-call, entity.name.function.method", syntax.method),
+            class("support, variable.language", syntax.builtin),
+            class("entity.name.type, support.type, support.class, entity.name.class", syntax.kind),
+            class("string", syntax.string),
+            class("constant.numeric", syntax.number),
+            class("constant, constant.language", syntax.constant),
+            class("variable", syntax.variable),
+            class("comment", syntax.comment),
+            class("comment.block.documentation, comment.line.documentation", syntax.doc),
+        ],
+        ..Theme::default()
+    }
+}
+
+fn code_theme(scheme: ColorScheme) -> Option<Rc<Theme>> {
+    let palette = theme::palette(scheme);
+    let syntax = palette.syntax.as_ref()?;
+    let built = || Rc::new(syntax_theme(syntax, palette.text));
+    Some(THEMES.with(|themes| Rc::clone(themes.borrow_mut().entry(scheme).or_insert_with(built))))
+}
 
 #[cfg(test)]
 thread_local! {
@@ -371,16 +417,17 @@ mod look {
         Style::new().add_modifier(Modifier::CROSSED_OUT)
     }
     pub fn code() -> Style {
-        fg(P.success)
+        fg(P.markdown.code.unwrap_or(P.success))
     }
     pub fn link() -> Style {
-        fg(P.user).add_modifier(Modifier::UNDERLINED)
+        fg(P.markdown.link.unwrap_or(P.user)).add_modifier(Modifier::UNDERLINED)
     }
     pub fn heading() -> Style {
-        Style::new().add_modifier(Modifier::BOLD)
+        let heading = Style::new().add_modifier(Modifier::BOLD);
+        P.markdown.heading.map_or(heading, |color| heading.fg(color))
     }
     pub fn quote() -> Style {
-        fg(P.dim)
+        P.markdown.quote.map_or(fg(P.dim), |color| fg(color).add_modifier(Modifier::ITALIC))
     }
     pub fn header() -> Style {
         Style::new().add_modifier(Modifier::BOLD)
@@ -389,16 +436,22 @@ mod look {
         fg(P.accent).remove_modifier(Modifier::DIM)
     }
     pub fn action() -> Style {
-        Style::new().add_modifier(Modifier::ITALIC | Modifier::DIM)
+        match P.action {
+            Some(color) => fg(color).add_modifier(Modifier::ITALIC),
+            None => Style::new().add_modifier(Modifier::ITALIC | Modifier::DIM),
+        }
     }
     pub fn dialogue_emphasis() -> Style {
         dialogue().add_modifier(Modifier::ITALIC)
     }
     pub fn mark() -> Style {
-        fg(P.muted)
+        fg(P.markdown.markup.unwrap_or(P.muted))
+    }
+    pub fn list() -> Style {
+        P.markdown.list.map_or(mark(), fg)
     }
     pub fn fence() -> Color {
-        P.selected_bg
+        P.code_fill
     }
 }
 
@@ -919,12 +972,12 @@ impl Renderer<'_> {
                 if let Some(Container::Item { marker, width, .. }) = self.containers.last_mut() {
                     *marker = if *checked {
                         vec![
-                            Span::styled("[", look::mark()),
+                            Span::styled("[", look::list()),
                             Span::styled("✓", fg(P.accent)),
-                            Span::styled("] ", look::mark()),
+                            Span::styled("] ", look::list()),
                         ]
                     } else {
-                        vec![Span::styled("[ ] ", look::mark())]
+                        vec![Span::styled("[ ] ", look::list())]
                     };
                     *width = 4;
                 }
@@ -1055,7 +1108,7 @@ impl Renderer<'_> {
                 };
                 self.containers.push(Container::Item {
                     width: format::width(&text),
-                    marker: vec![Span::styled(text, look::mark())],
+                    marker: vec![Span::styled(text, look::list())],
                     started: false,
                 });
             }
@@ -1116,16 +1169,14 @@ impl Renderer<'_> {
 
     fn fence_lines(&mut self, fence: &Fence) {
         let text = fence.text.strip_suffix('\n').unwrap_or(&fence.text);
-        let highlighted =
-            (self.flags.code && !fence.language.is_empty()).then(|| highlight(text, &fence.language)).flatten();
-        let (lines, background) = match highlighted {
-            Some(highlighted) => highlighted,
-            None => {
-                let style = self.base.bg(look::fence());
-                let lines = (text.split('\n')).map(|line| vec![Span::styled(line.to_owned(), style)]).collect();
-                (lines, look::fence())
-            }
-        };
+        let background = look::fence();
+        let highlighted = (self.flags.code && !fence.language.is_empty())
+            .then(|| highlight(text, &fence.language, self.flags.scheme))
+            .flatten();
+        let lines = highlighted.unwrap_or_else(|| {
+            let style = self.base.bg(background);
+            (text.split('\n')).map(|line| vec![Span::styled(line.to_owned(), style)]).collect()
+        });
         let pad = Span::styled(" ", Style::new().bg(background));
         let span = (self.span.take())
             .map(|span| if self.raw[span.clone()].ends_with('\n') { span.start..span.end - 1 } else { span });
@@ -1197,10 +1248,12 @@ impl Renderer<'_> {
     }
 }
 
-fn highlight(text: &str, language: &str) -> Option<(Vec<Vec<Span<'static>>>, Color)> {
-    let (syntaxes, theme) = &*CODE;
+fn highlight(text: &str, language: &str, scheme: ColorScheme) -> Option<Vec<Vec<Span<'static>>>> {
+    let (syntaxes, ocean) = &*CODE;
     let syntax = syntaxes.find_syntax_by_token(language)?;
-    let background = theme.settings.background.map_or(look::fence(), |c| Color::Rgb(c.r, c.g, c.b));
+    let background = look::fence();
+    let built = code_theme(scheme);
+    let theme = built.as_deref().unwrap_or(ocean);
     let mut highlighter = HighlightLines::new(syntax, theme);
     let mut lines = Vec::new();
     for line in LinesWithEndings::from(text) {
@@ -1228,5 +1281,5 @@ fn highlight(text: &str, language: &str) -> Option<(Vec<Vec<Span<'static>>>, Col
     if text.is_empty() || text.ends_with('\n') {
         lines.push(Vec::new());
     }
-    Some((lines, background))
+    Some(lines)
 }

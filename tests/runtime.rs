@@ -733,7 +733,7 @@ fn a_ui_update_is_kept_only_once_saved() {
     expected.ui.show_message_indices = false;
     assert_eq!(runtime.config(), expected);
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
-    runtime.update_ui(&map(json!({"color_scheme": "blue_graphite"}))).unwrap();
+    runtime.update_ui(&map(json!({"color_scheme": "ashyo_dark"}))).unwrap();
     let saved: Value = serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
     assert_eq!(saved, json!({"version": 0, "ui": {"show_message_indices": false}}));
 }

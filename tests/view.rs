@@ -299,6 +299,8 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
         "violet_mist",
         "graphite",
         "mist",
+        "ashyo_dark",
+        "ashyo_light",
     ];
     assert_eq!(
         fields,

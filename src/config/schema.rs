@@ -106,6 +106,8 @@ pub enum ColorScheme {
     VioletMist,
     Graphite,
     Mist,
+    AshyoDark,
+    AshyoLight,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -174,7 +176,7 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Ui {
-            color_scheme: ColorScheme::BlueGraphite,
+            color_scheme: ColorScheme::AshyoDark,
             highlight_code_syntax: true,
             highlight_dialogue: true,
             message_timing_display: MessageTimingDisplay::Hidden,

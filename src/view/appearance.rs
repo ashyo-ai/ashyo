@@ -43,6 +43,8 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
             option("violet_mist", "Violet Mist"),
             option("graphite", "Graphite"),
             option("mist", "Mist"),
+            option("ashyo_dark", "Ashyo Dark"),
+            option("ashyo_light", "Ashyo Light"),
         ],
     ),
     choice(

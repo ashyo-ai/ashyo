@@ -311,9 +311,9 @@ impl App {
                         continue;
                     }
                     let style = if n == 0 && current == Some(at) {
-                        Style::new().bg(P.selected_bg).fg(P.accent).add_modifier(Modifier::BOLD)
+                        Style::new().bg(P.accent).fg(P.base).add_modifier(Modifier::BOLD)
                     } else {
-                        Style::new().bg(P.selected_bg).fg(P.text)
+                        Style::new().bg(P.search).fg(P.search_text)
                     };
                     let (from, to) = (column(start, false), column(end, true));
                     buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);

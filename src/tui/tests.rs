@@ -56,6 +56,7 @@ use super::tree::Tree;
 
 fn config() -> Value {
     json!({
+        "ui": {"color_scheme": "blue_graphite"},
         "connection_presets": [
             {"name": "Local", "provider": "koboldcpp", "protocol": "text_completions", "port": 5002}
         ],
@@ -113,6 +114,7 @@ fn launch_on(runtime: Arc<Runtime>) -> (App, mpsc::Sender<StreamEvent>) {
         }
     });
     let mut app = App::new(runtime, receiver);
+    super::theme::show(app.scheme());
     let now = Rc::new(Cell::new(Instant::now()));
     let clock = Rc::clone(&now);
     app.clock = Box::new(move || clock.get());
@@ -1717,12 +1719,17 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     let buffer = draw(&mut app, 80, 24);
     let y = (found[0] - app.transcript.top) as u16;
     assert_eq!(text_row(&buffer, y), "      message 1", "at the card column of #30");
-    assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.selected_bg, P.accent), "the match the search is on");
+    assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.accent, P.base), "the match the search is on, inverted");
     assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
     assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
     if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.top < 20) {
         let y = (next - app.transcript.top) as u16;
-        assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.selected_bg, P.text), "every other match on the band");
+        let search = Color::Rgb(0x44, 0x7b, 0xa7);
+        assert_eq!(
+            (buffer[(6, y)].bg, buffer[(6, y)].fg),
+            (search, P.text),
+            "every other match on the accent 70% to black"
+        );
     }
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!((app.transcript.current, app.transcript.top), (1, found[1]));
@@ -1739,7 +1746,10 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     press(&mut app, &[KeyCode::Char('/'), KeyCode::Enter]);
     let buffer = draw(&mut app, 80, 24);
     assert!(app.transcript.matches.is_empty(), "a search for nothing");
-    assert!((0..20).all(|y| (0..80).all(|x| buffer[(x, y)].bg != P.selected_bg)), "clears the highlights");
+    assert!(
+        (0..20).all(|y| (0..80).all(|x| ![P.accent, P.search].contains(&buffer[(x, y)].bg))),
+        "clears the highlights"
+    );
 }
 
 fn asks_delete(app: &mut App, title: &str, detail: Option<&str>) {
@@ -4988,7 +4998,7 @@ fn each_markdown_element_renders_as_recorded() {
         ("strong", bold, "strong"),
         ("gone", Style::new().add_modifier(Modifier::CROSSED_OUT), "strikethrough"),
         ("code", Style::new().fg(P.success), "inline code"),
-        ("plain  code", Style::new().bg(P.selected_bg), "a fence with no language is plain on the selectedBg"),
+        ("plain  code", Style::new().bg(P.code_fill), "a fence with no language is plain on the code fill"),
         ("│ ", muted, "a quote's bar"),
         ("quoted", Style::new().fg(P.dim), "a quote"),
         ("• ", muted, "a bullet"),
@@ -5008,40 +5018,52 @@ fn each_markdown_element_renders_as_recorded() {
 }
 
 #[test]
-fn a_fence_is_highlighted_on_its_theme_or_drawn_plain() {
+fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
     let (mut app, _events) = start("markdown-fences");
-    let theme = Color::Rgb(0x2b, 0x30, 0x3b);
+    let fill = Color::Rgb(0x22, 0x25, 0x2a);
     reply_chat(&mut app, "```rust\nfn main() {\n    \"hi\";\n}\n```");
     let spans = spans_of(&app, "fn main");
-    assert_eq!(spans[0], (" ".to_owned(), Style::new().bg(theme)));
+    assert_eq!(spans[0], (" ".to_owned(), Style::new().bg(fill)));
     assert!(
-        (spans[1..spans.len() - 1].iter()).all(|(_, style)| style.bg == Some(theme) && style.fg.is_some()),
+        (spans[1..spans.len() - 1].iter()).all(|(_, style)| style.bg == Some(fill) && style.fg.is_some()),
         "{spans:?}"
     );
     assert!(spans[1].0 == "fn" && spans[1].1.fg != spans[3].1.fg, "fn and main are told apart");
     let pad = spans.last().unwrap();
-    assert!(pad.0.trim().is_empty() && pad.1.bg == Some(theme), "painted to the width");
+    assert!(pad.0.trim().is_empty() && pad.1.bg == Some(fill), "painted to the width");
     assert!(
         spans_of(&app, "\"hi\"").iter().all(|(_, style)| style.fg != Some(P.accent)),
         "dialogue is left alone in code"
     );
     assert_eq!(rendered(&app)[1], "        \"hi\";".to_owned() + &" ".repeat(app.text_width() - 13));
     app.ui.highlight_code_syntax = false;
-    let plain = Style::new().bg(P.selected_bg);
+    let plain = Style::new().bg(fill);
     assert_eq!(spans_of(&app, "fn main")[1], ("fn main() {".to_owned(), plain));
     app.ui.highlight_code_syntax = true;
     reply_chat(&mut app, "```nosuchlanguage\nfn main() {}\n```");
     assert_eq!(spans_of(&app, "fn main")[1], ("fn main() {}".to_owned(), plain));
-    app.ui.color_scheme = ColorScheme::Mist;
-    reply_chat(&mut app, "```rust\nfn main() {}\n```");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    draw(&mut app, 80, 24);
+    reply_chat(&mut app, "```rust\nfn main() {\n    \"hi\";\n}\n```\n\n```\nplain();\n```");
+    let fill = Some(Color::Rgb(0x21, 0x24, 0x2b));
+    let (code, string) = (spans_of(&app, "fn main"), spans_of(&app, "\"hi\""));
+    assert!(code.iter().chain(&string).all(|(_, style)| style.bg == fill), "Ashyo Dark's fill: {code:?}");
+    assert!(spans_of(&app, "plain()").iter().all(|(_, style)| style.bg == fill), "and a plain block on it");
+    assert_eq!((&code[1].0[..], code[1].1.fg), ("fn", Some(Color::Rgb(0x51, 0xaf, 0xef))), "a keyword in blue");
+    let hi = string.iter().find(|(text, _)| text.contains("hi")).unwrap();
+    assert_eq!(hi.1.fg, Some(Color::Rgb(0x98, 0xbe, 0x65)), "a string in green");
+    app.ui.color_scheme = ColorScheme::BlueMist;
+    reply_chat(&mut app, "```rust\nfn main() {\n    let said = 1;\n}\n```");
     let buffer = draw(&mut app, 80, 24);
+    let mist = palette(ColorScheme::BlueMist);
+    let fill = Color::Rgb(0xc4, 0xc9, 0xd4);
     let y = row_of(&buffer, "fn main");
-    let x = (0..80).find(|&x| buffer[(x, y)].symbol() == "f").unwrap();
-    assert!(
-        buffer[(x, y)].bg == theme && buffer[(x, y)].fg != palette(ColorScheme::Mist).text,
-        "a highlighted block keeps its theme's colors under a light scheme"
-    );
-    assert_eq!(buffer[(0, y)].bg, palette(ColorScheme::Mist).base, "the gutter");
+    let x = column_of(&row(&buffer, y), "fn");
+    assert_eq!((buffer[(x, y)].fg, buffer[(x, y)].bg), (Color::Rgb(0xe4, 0x56, 0x49), fill), "Ashyo Light's keyword");
+    let y = row_of(&buffer, "let said");
+    let x = column_of(&row(&buffer, y), "said");
+    assert_eq!((buffer[(x, y)].fg, buffer[(x, y)].bg), (mist.text, fill), "a plain identifier in Mist's text");
+    assert_eq!(buffer[(0, y)].bg, mist.base, "the gutter");
 }
 
 #[test]
@@ -5061,7 +5083,7 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
     );
     let code = at("let said");
     assert_eq!(row(&buffer, code), "      let said = \"a code line far too…");
-    assert_eq!((buffer[(37, code)].symbol(), buffer[(37, code)].bg), ("…", P.selected_bg), "in the fill");
+    assert_eq!((buffer[(37, code)].symbol(), buffer[(37, code)].bg), ("…", P.code_fill), "in the fill");
     assert_eq!(row(&buffer, code + 1).trim_end(), "      next();", "the next code line on the next row");
     let table = at("a │ b");
     assert_eq!(
@@ -5126,6 +5148,22 @@ fn with_markdown_off_paragraphs_split_on_blank_lines() {
     app.ui.highlight_dialogue = false;
     reply_chat(&mut app, "# Not *a* heading\nsecond line\n\n\n\n[x](y)\r\n\r\n  indented");
     assert_eq!(rendered(&app), ["   # Not *a* heading", "   second line", "   ", "   [x](y)", "   ", "     indented"]);
+}
+
+#[test]
+fn ashyo_dark_draws_headings_and_roleplay_in_doom_one_s_hues() {
+    let (mut app, _events) = start("markdown-ashyo");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    draw(&mut app, 80, 24);
+    reply_chat(&mut app, "# Title\n\n\"Hi,\" she said, *waving*.");
+    let red = Color::Rgb(0xff, 0x6c, 0x6b);
+    assert_eq!(style_of(&app, "Title"), Style::new().fg(red).add_modifier(Modifier::BOLD), "a heading in red, bold");
+    assert_eq!(style_of(&app, "Hi,").fg, Some(Color::Rgb(0x51, 0xaf, 0xef)), "dialogue in the accent");
+    assert_eq!(
+        style_of(&app, "waving"),
+        Style::new().fg(palette(ColorScheme::AshyoDark).dim).add_modifier(Modifier::ITALIC),
+        "an action italic in dim, without the dim attribute"
+    );
 }
 
 #[test]
@@ -5201,11 +5239,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
         assert_eq!(&spans[from..], &expected[..], "{why}");
     }
     reply_chat(&mut app, "```\n\"code\" *stars*\n```");
-    assert_eq!(
-        spans_of(&app, "code")[1],
-        s("\"code\" *stars*", Style::new().bg(P.selected_bg)),
-        "a fence is left alone"
-    );
+    assert_eq!(spans_of(&app, "code")[1], s("\"code\" *stars*", Style::new().bg(P.code_fill)), "a fence is left alone");
     app.ui.render_markdown = false;
     reply_chat(&mut app, "*waves* \"Hi *you*,\" 2 * 3\nnext\n\nOne \"two");
     assert_eq!(
@@ -5784,7 +5818,7 @@ fn a_figure_wider_than_the_measure_is_centered_across_the_screen() {
     let buffer = draw(&mut app, 100, 40);
     let y = row_of(&buffer, "1 │ a cell");
     let at = 22 + column_of(cell, "needle");
-    assert_eq!((buffer[(at - 1, y)].bg == P.selected_bg, buffer[(at, y)].bg), (false, P.selected_bg), "the match");
+    assert_eq!((buffer[(at - 1, y)].bg == P.accent, buffer[(at, y)].bg), (false, P.accent), "the match");
 }
 
 #[test]
@@ -5918,8 +5952,72 @@ fn each_role_under_blue_graphite_follows_its_rule() {
         (p.user, 0x61afef, "the highlight"),
         (p.assistant, 0x98c379, "the success"),
         (p.warning, 0xe5c07b, "the warning"),
+        (p.code_fill, 0x22252a, "the undertone 43% into the base"),
+        (p.search, 0x447ba7, "the highlight 70% into black"),
+        (p.search_text, 0xd6dbe3, "the text"),
     ] {
         assert_eq!(color, rgb(expected), "{rule}");
+    }
+}
+
+#[test]
+fn the_ashyo_palettes_carry_doom_one_s_colors() {
+    let rgb = |c: u32| Color::Rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+    let roles = |p: &super::theme::Palette| {
+        [
+            p.base,
+            p.text,
+            p.muted,
+            p.dim,
+            p.accent,
+            p.user,
+            p.assistant,
+            p.success,
+            p.error,
+            p.warning,
+            p.border,
+            p.border_accent,
+            p.selected_bg,
+            p.code_fill,
+            p.selection,
+            p.search,
+            p.search_text,
+        ]
+    };
+    let classes = |p: &super::theme::Palette| {
+        let s = p.syntax.as_ref().expect("an Ashyo scheme has its classes");
+        [
+            s.keyword, s.operator, s.function, s.method, s.builtin, s.kind, s.string, s.number, s.constant, s.variable,
+            s.comment, s.doc,
+        ]
+    };
+    for (scheme, palette_colors, class_colors) in [
+        (
+            ColorScheme::AshyoDark,
+            [
+                0x0b0e12, 0xbbc2cf, 0x5b6268, 0x838893, 0x51afef, 0x51afef, 0x98be65, 0x98be65, 0xff6c6b, 0xecbe7b,
+                0x3f444a, 0x36729b, 0x21242b, 0x21242b, 0x2257a0, 0x397aa7, 0xdfdfdf,
+            ],
+            [
+                0x51afef, 0x51afef, 0xc678dd, 0x46d9ff, 0xc678dd, 0xecbe7b, 0x98be65, 0xda8548, 0xa9a1e1, 0xddaeeb,
+                0x5b6268, 0x84898e,
+            ],
+        ),
+        (
+            ColorScheme::AshyoLight,
+            [
+                0xfafafa, 0x383a42, 0x9ca0a4, 0x76777d, 0x4078f2, 0x4078f2, 0x50a14f, 0x50a14f, 0xe45649, 0x986801,
+                0xc6c7c7, 0x87a9f5, 0xf0f0f0, 0xf0f0f0, 0xa0bcf8, 0xc2d3f8, 0x383a42,
+            ],
+            [
+                0xe45649, 0x4078f2, 0xa626a4, 0x0184bc, 0xa626a4, 0x986801, 0x50a14f, 0xda8548, 0xb751b6, 0x6a1869,
+                0x9ca0a4, 0x85888b,
+            ],
+        ),
+    ] {
+        let p = palette(scheme);
+        assert_eq!(roles(p), palette_colors.map(rgb), "{scheme:?}'s roles");
+        assert_eq!(classes(p), class_colors.map(rgb), "{scheme:?}'s syntax classes");
     }
 }
 
@@ -5932,7 +6030,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     open_settings(&mut app, Category::Appearance);
     select_row(&mut app, "Theme colors", 0);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(list_labels(&mut app).len(), 8);
+    assert_eq!(list_labels(&mut app)[8..], ["Ashyo Dark", "Ashyo Light"], "after the eight");
     assert_eq!(
         settings(&mut app).previewed_scheme(),
         Some(ColorScheme::BlueGraphite),
@@ -5969,6 +6067,21 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Esc]);
     let buffer = draw(&mut app, 120, 30);
     assert_eq!(base_of(&buffer), palette(ColorScheme::VioletGraphite).base, "esc puts back the scheme chosen");
+    for (label, scheme) in [("Ashyo Dark", ColorScheme::AshyoDark), ("Ashyo Light", ColorScheme::AshyoLight)] {
+        press(&mut app, &[KeyCode::Enter]);
+        let at = list_labels(&mut app).iter().position(|shown| shown == label).unwrap();
+        while box_list(&mut app).cursor < at {
+            press(&mut app, &[KeyCode::Down]);
+        }
+        assert_eq!(settings(&mut app).previewed_scheme(), Some(scheme), "{label} previews");
+        assert_eq!(base_of(&draw(&mut app, 120, 30)), palette(scheme).base, "{label} paints the next frame");
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(
+            (app.ui.color_scheme, app.runtime.config().ui.color_scheme, value_of(&mut app, "Theme colors", 0).0),
+            (scheme, scheme, label.to_owned()),
+            "enter keeps {label} and saves it"
+        );
+    }
 }
 
 #[test]
@@ -5981,6 +6094,16 @@ fn the_scheme_at_start_follows_the_config() {
     assert_eq!(base_of(&buffer), palette(ColorScheme::RoseMist).base);
     let top = app.layout.composer_top();
     assert_eq!(buffer[(0, top + 1)].fg, Color::Rgb(0xda, 0x6b, 0xa6), "the focused ❯ in its highlight");
+    let mut unnamed = self::config();
+    unnamed["ui"] = json!({});
+    let (mut app, _events) = launch_on(runtime_with("scheme-default", unnamed));
+    press(&mut app, &[KeyCode::Esc]);
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(
+        (app.ui.color_scheme, base_of(&buffer)),
+        (ColorScheme::AshyoDark, Color::Rgb(0x0b, 0x0e, 0x12)),
+        "a config without one opens in Ashyo Dark"
+    );
 }
 
 #[test]
@@ -6707,7 +6830,7 @@ fn the_current_match_stays_on_its_row_as_heights_change() {
     let current = |app: &mut App| {
         let buffer = draw(app, 80, 24);
         let y = row_of(&buffer, "Turn 150 opens");
-        (buffer[(7, y)].fg, buffer[(7, y)].modifier.contains(Modifier::BOLD))
+        (buffer[(7, y)].bg, buffer[(7, y)].modifier.contains(Modifier::BOLD))
     };
     assert_eq!(current(&mut app), (P.accent, true));
     let first = shown_chat(&app).turns()[1].message.clone().unwrap();
@@ -6913,6 +7036,27 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
 }
 
 #[test]
+fn ashyo_dark_paints_matches_in_prose_and_code_alike() {
+    let (mut app, _events) = start("search-ashyo");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    reply_chat(&mut app, "A needle first.\n\n```rust\nlet needle = 1;\n```\n\nA needle last.");
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    let buffer = draw(&mut app, 80, 24);
+    let look = |text: &str| {
+        let y = row_of(&buffer, text);
+        let cell = &buffer[(column_of(&row(&buffer, y), "needle"), y)];
+        (cell.bg, cell.fg, cell.modifier.contains(Modifier::BOLD))
+    };
+    let (blue, base) = (Color::Rgb(0x51, 0xaf, 0xef), Color::Rgb(0x0b, 0x0e, 0x12));
+    let other = (Color::Rgb(0x39, 0x7a, 0xa7), Color::Rgb(0xdf, 0xdf, 0xdf), false);
+    assert_eq!(look("A needle first"), (blue, base, true), "the current match, inverted");
+    assert_eq!(look("let needle"), other, "another in code");
+    assert_eq!(look("A needle last"), other, "another in prose");
+}
+
+#[test]
 fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     let (mut app, _events) = start("search-straddle");
     let id = app.runtime.create_chat(None);
@@ -6924,7 +7068,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     to_transcript(&mut app);
     find(&mut app, "hides a needle");
     let buffer = draw(&mut app, 80, 24);
-    for (n, fg) in [(0, P.accent), (1, P.text)] {
+    for (n, look) in [(0, (P.accent, P.base)), (1, (P.search, P.search_text))] {
         let y = row_of(&buffer, &format!("Turn {n} goes,"));
         let line = row(&buffer, y);
         assert!(
@@ -6934,7 +7078,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
         let hides = column_of(&line, "hides");
         let a = column_of(&row(&buffer, y + 1), "a needle");
         for (x, y) in [(hides, y), (hides + 4, y), (a, y + 1), (a + 7, y + 1)] {
-            assert_eq!((buffer[(x, y)].bg, buffer[(x, y)].fg), (P.selected_bg, fg), "turn {n} at ({x}, {y})");
+            assert_eq!((buffer[(x, y)].bg, buffer[(x, y)].fg), look, "turn {n} at ({x}, {y})");
         }
         assert_eq!(buffer[(a + 8, y + 1)].bg, P.base, "the period is not the match");
     }
@@ -6950,5 +7094,5 @@ fn a_match_in_a_cut_line_highlights_its_ellipsis() {
     let buffer = draw(&mut app, 40, 30);
     let y = row_of(&buffer, "let said");
     assert!(!row(&buffer, y).contains("needle") && buffer[(37, y)].symbol() == "…", "{:?}", row(&buffer, y));
-    assert_eq!((buffer[(37, y)].fg, buffer[(36, y)].fg == P.accent), (P.accent, false), "the … stands for the match");
+    assert_eq!((buffer[(37, y)].bg, buffer[(36, y)].bg == P.accent), (P.accent, false), "the … stands for the match");
 }
