@@ -319,12 +319,11 @@ impl App {
                     buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);
                 }
             }
-            if let Some((start, end)) = bounds
-                && row.source.is_some()
+            if let (Some((start, end)), Some(source)) = (bounds, &row.source)
                 && ((start.0, start.1)..=(end.0, end.1)).contains(spot)
             {
                 let row_width = width(&row.line.to_string());
-                let from = if *spot == (start.0, start.1) { start.2 } else { 0 };
+                let from = if *spot == (start.0, start.1) { start.2 } else { 0 }.max(source.indent);
                 let to = if *spot == (end.0, end.1) { end.2 + 1 } else { row_width };
                 let to = to.min(row_width).min(usize::from(text));
                 if from < to {

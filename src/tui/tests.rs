@@ -5375,6 +5375,41 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
 }
 
 #[test]
+fn the_selection_band_covers_only_the_text_a_copy_takes() {
+    let (mut app, _events) = start("selection-band");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let selection = palette(ColorScheme::AshyoDark).selection;
+    reply_chat(&mut app, "A paragraph that wraps across rows at forty columns.\n\n- An item.\n\nThe end.");
+    let buffer = draw(&mut app, 40, 30);
+    let (first, last) = (row_of(&buffer, "A paragraph"), row_of(&buffer, "The end"));
+    let shown: Vec<String> = (first..=last).map(|y| row(&buffer, y)).collect();
+    assert_eq!(
+        shown,
+        [
+            "     A paragraph that wraps across",
+            "     rows at forty columns.",
+            "",
+            "     • An item.",
+            "",
+            "     The end."
+        ],
+        "a wrapped paragraph, a list item, and the blank rows between"
+    );
+    drag(&mut app, (2, first), (39, last));
+    let buffer = draw(&mut app, 40, 30);
+    let band = |y: u16| {
+        let x: Vec<u16> = (0..40).filter(|&x| buffer[(x, y)].bg == selection).collect();
+        x.first().map(|&from| (from, x.len() as u16))
+    };
+    let bands: Vec<_> = (first..=last).map(band).collect();
+    assert_eq!(
+        bands,
+        [Some((5, 29)), Some((5, 22)), None, Some((7, 8)), None, Some((5, 8))],
+        "from the text column after the card indent and the bullet lead to the text end, the blank rows bare"
+    );
+}
+
+#[test]
 fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
     let (mut app, events) = start("markdown-crlf");
     let said =
