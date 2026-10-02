@@ -1390,6 +1390,7 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     assert!(activity.ends_with(" Generating… 1m 05s"), "{activity}");
     press(&mut app, &[KeyCode::Esc]);
     assert_refused(&mut app, "esc asks the runtime to stop, which refuses since nothing streams there");
+    app.show(Report::Failure("Busy.".to_owned()));
     events.send(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired }).unwrap();
     app.drain_events();
     assert!(app.live().is_none());
@@ -1400,6 +1401,10 @@ fn a_generation_shows_its_activity_and_deltas_until_it_ends() {
     app.handle_event(turn_event!(Discarded, &id, None));
     assert!(app.live().is_none());
     assert_shows(&mut app, "No messages yet.");
+    set_live(&mut app, Generate::Send("Again.".to_owned()));
+    app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Again.")));
+    let buffer = draw(&mut app, 80, 24);
+    assert!(row_of(&buffer, "  error: Busy.") < row_of(&buffer, "  Again."), "a failed reply's note stays put");
 }
 
 #[test]
@@ -1424,10 +1429,21 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     assert_shows(&mut app, "#2 Assistant");
     assert_shows(&mut app, "  Once upon a time.");
     assert_eq!(transcript(&app), ["Hi."]);
+    app.show(Report::Failure("Busy.".to_owned()));
+    let under = |app: &mut App| {
+        let buffer = draw(app, 80, 24);
+        let reply = row_of(&buffer, "  Once upon a time.");
+        let error = row_of(&buffer, "  error: Busy.");
+        assert!(row_of(&buffer, "  Hi.") < reply && reply < error);
+        rows(&buffer)[error as usize - 1..][..2].to_vec()
+    };
+    let streaming = under(&mut app);
+    assert_eq!(streaming, ["", "  error: Busy."], "a failure while a reply streams is drawn after it");
     reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
     app.handle_event(turn_event!(Finished, &id, reply));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
+    assert_eq!(under(&mut app), streaming, "and stays after the reply kept");
     assert_eq!(shown_chat(&app).view.turns[1].index, 1);
     assert_hides(&mut app, "Unseen.");
 }

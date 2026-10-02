@@ -15,7 +15,7 @@ use log::error;
 use serde_json::{Map, Value};
 
 use super::board::{Ask, Board, Choosing, Mode};
-use super::chat::{Blocks, Chat, Key, Note};
+use super::chat::{Blocks, Chat, Key};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
@@ -488,10 +488,7 @@ impl App {
 
     pub fn show(&mut self, report: Report) {
         match &mut self.chat {
-            Some(chat) if self.boxes.is_empty() => {
-                let after = chat.view.turns.len();
-                chat.notes.push(Note { after, report });
-            }
+            Some(chat) if self.boxes.is_empty() => chat.note(report),
             _ => self.notice = Some(report),
         }
     }
@@ -1166,10 +1163,7 @@ impl App {
     fn report_on(&mut self, chat_id: &str, report: Report) {
         let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
         match self.open_chat_mut(chat_id) {
-            Some(chat) if !shown => {
-                let after = chat.view.turns.len();
-                chat.notes.push(Note { after, report });
-            }
+            Some(chat) if !shown => chat.note(report),
             _ => self.show(report),
         }
     }
@@ -1288,6 +1282,7 @@ impl App {
     fn finish(&mut self, chat_id: &str) {
         if let Some(chat) = self.open_chat_mut(chat_id) {
             chat.live = None;
+            chat.bound_notes();
         }
         if let Some(stream) = self.streams.remove(chat_id) {
             let _ = stream.join();

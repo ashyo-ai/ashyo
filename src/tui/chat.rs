@@ -494,10 +494,7 @@ impl Chat {
         for id in &changed {
             self.revise(id);
         }
-        let turns = self.view.turns.len();
-        for note in &mut self.notes {
-            note.after = note.after.min(turns);
-        }
+        self.bound_notes();
         self.prune();
         Ok(())
     }
@@ -519,6 +516,33 @@ impl Chat {
 
     pub fn turns(&self) -> &[TurnView] {
         &self.view.turns
+    }
+
+    pub fn note(&mut self, report: Report) {
+        let turns = self.turns();
+        let after = match self.live.as_ref().map(|live| &live.generate) {
+            Some(Generate::Send(_)) => turns.len() + 1,
+            Some(Generate::Swipe(id) | Generate::Continue(id)) => {
+                turns.iter().position(|turn| turn.id == *id).map_or(turns.len(), |at| at + 1)
+            }
+            None => turns.len(),
+        };
+        self.notes.push(Note { after, report });
+    }
+
+    pub fn bound_notes(&mut self) {
+        let bound = self.bound();
+        for note in &mut self.notes {
+            note.after = note.after.min(bound);
+        }
+    }
+
+    fn bound(&self) -> usize {
+        self.turns().len() + usize::from(self.sending())
+    }
+
+    fn sending(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_)))
     }
 
     pub fn put(&mut self, turn: TurnView) {
@@ -884,8 +908,9 @@ impl Chat {
         }
         let turns = self.turns();
         let last = self.last_reasoning();
+        let bound = self.bound();
         let mut notes: Vec<(usize, usize)> =
-            self.notes.iter().enumerate().map(|(i, note)| (note.after.min(turns.len()), i)).collect();
+            self.notes.iter().enumerate().map(|(i, note)| (note.after.min(bound), i)).collect();
         notes.sort_unstable();
         let mut notes = notes.into_iter().peekable();
         let mut blocks = Blocks::default();
@@ -904,9 +929,12 @@ impl Chat {
             number += usize::from(turn.message.is_some());
             add(Block { key: Key::Turn(turn.id.clone()), at, number, last: last == Some(at) });
         }
-        if live.is_some_and(|live| matches!(live.generate, Generate::Send(_))) {
+        if self.sending() {
             let at = turns.len();
             add(Block { key: Key::Live, at, number: number + 1, last: last == Some(at) });
+            for (_, i) in notes {
+                add(Block { key: Key::Note(i), at: i, number: 0, last: false });
+            }
         }
         if turns.is_empty() && live.is_none() {
             add(Block { key: Key::Empty, at: 0, number: 0, last: false });
@@ -951,6 +979,9 @@ impl Chat {
             Key::Live => {
                 if let Some(live) = &self.live {
                     self.live_card(&mut rows, live, block, look);
+                    if self.notes.iter().any(|note| note.after >= self.bound()) {
+                        rows.push(Line::default());
+                    }
                 }
             }
             Key::Turn(_) => {
