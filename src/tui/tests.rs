@@ -2272,6 +2272,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         message_id: String::new(),
         turn_id: None,
         prompt: Some(synthetic_prompt()),
+        moved: false,
     };
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     assert_eq!(title(&mut app), "Prompt itemization — Overview — esc: close");
@@ -2302,6 +2303,27 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(title(&mut app), "Prompt itemization — Overview — esc: close", "tab cycles");
+}
+
+#[test]
+fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
+    const NOTE: &str = "Moved after it was generated. This is the context it was generated from, not its context now.";
+    let (mut app, _events) = start("itemization-moved");
+    let open = |app: &mut App, moved| {
+        let status = ItemizationStatus::Recorded;
+        let prompt = Some(synthetic_prompt());
+        let itemization = context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved };
+        app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    };
+    open(&mut app, false);
+    assert_hides(&mut app, "Moved after it was generated.");
+    open(&mut app, true);
+    let buffer = draw(&mut app, 160, 50);
+    let (_, _, window) = box_areas(buffer.area);
+    let note = row_of(&buffer, NOTE);
+    assert!(row(&buffer, note - 1).contains(ItemizationStatus::Recorded.description()), "under the status description");
+    assert_eq!(cells(&buffer, note + 1, window.x, window.right()).trim(), "", "before the blank row");
+    assert_eq!(fg_at(&buffer, window.x, note), P.muted);
 }
 
 #[test]
@@ -6337,7 +6359,8 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     let itemization = || {
         let prompt = Some(synthetic_prompt());
         let status = ItemizationStatus::Recorded;
-        let itemization = context::Itemization { status, message_id: String::new(), turn_id: None, prompt };
+        let itemization =
+            context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved: false };
         Surface::Itemization(Box::new(Itemization::new(itemization)))
     };
     for (open, fits, reaches) in [

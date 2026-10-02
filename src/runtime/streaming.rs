@@ -347,6 +347,7 @@ impl Runtime {
             Target::Swipe(turn_id) => chat.append_message(&turn_id, Message::Model(message))?,
             Target::Continue(_) => chat.change_message(&message_id, |live| {
                 message.mark_modified();
+                message.moved = false;
                 *live = Message::Model(message);
             })?,
         }

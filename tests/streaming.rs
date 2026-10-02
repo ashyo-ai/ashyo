@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{Chat, Message, ModelMessage, Role, Turn};
+use ashyo::chat::{Bundle, Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::Kind;
 use ashyo::context::{Itemization, ItemizationStatus, RequestType, Store};
 use ashyo::provider::{codex, koboldcpp, openrouter};
-use ashyo::runtime::{Connection, Error, Generation, Runtime, StreamEvent};
+use ashyo::runtime::{Connection, Direction, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
 use serde_json::{Value, json};
@@ -30,7 +30,7 @@ use staging::{
     loopback_openrouter_config, open_chat, populate, set_connection, stage, stage_context, stage_instruct,
     stage_stub_account, wait_refreshed,
 };
-use transcript::populate_standard_transcript;
+use transcript::{model_message, populate_standard_transcript};
 
 fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
     let store = Store::new(&scratch::chats_dir(name).join(chat_id));
@@ -778,6 +778,98 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, continued).unwrap());
     assert_eq!(finished.message.as_ref().unwrap().content, shown);
+}
+
+fn moved_chat(name: &str) -> (Runtime, String) {
+    let runtime = runtime(name);
+    stage(&runtime, json!({}));
+    let (port, _requests) = koboldcpp_tokens(&["Hi."]);
+    let id = koboldcpp_chat(&runtime, port);
+    send(&runtime, &id, "Hello.");
+    send(&runtime, &id, "Again.");
+    (runtime, id)
+}
+
+fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
+    chat(runtime, id).path().into_iter().cloned().collect()
+}
+
+fn marks(turns: &[Turn]) -> Vec<bool> {
+    turns.iter().map(|turn| turn.alternates.iter().all(Message::moved)).collect()
+}
+
+fn saved_marks(name: &str, id: &str) -> Vec<(String, bool)> {
+    let bundle = Bundle::read(&scratch::chats_dir(name).join(id)).unwrap();
+    let messages = bundle.turns.iter().flat_map(|turn| &turn.alternates);
+    messages.map(|message| (message.id().to_owned(), message.moved())).collect()
+}
+
+#[test]
+fn a_branched_move_keeps_each_replys_record_under_its_marked_copy() {
+    let name = "move-branched";
+    let (runtime, id) = moved_chat(name);
+    let [first, reply, second, last] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
+    let reply_id = reply.alternates[0].id().to_owned();
+    let branch = |chat: &mut Chat| {
+        let message = Message::Model(model_message(chat, "Elsewhere."));
+        chat.turns.push(Turn { parent: Some(reply.id.clone()), ..Turn::new(message) });
+    };
+    runtime.with_chat(&id, branch).unwrap();
+    let before = itemize(&runtime, &id, &reply_id);
+    assert!(!before.moved);
+    runtime.move_turn(&id, &second.id, 1).unwrap();
+    let moved = path(&runtime, &id);
+    assert_eq!([&moved[0].id, &moved[3].id], [&first.id, &last.id]);
+    assert!(moved[1].id != second.id && moved[2].id != reply.id, "both turns are copied");
+    assert_eq!(marks(&moved), [false, true, true, false]);
+    let chat = chat(&runtime, &id);
+    assert!(chat.find_turn(&second.id).is_err(), "nothing else hung from it");
+    assert!(!chat.find_message(&reply_id).unwrap().moved(), "the original stays for the branch, unmarked");
+    let copy_id = moved[2].alternates[0].id();
+    assert_eq!(chat.prompt_snapshots.get(copy_id), chat.prompt_snapshots.get(&reply_id));
+    assert!(chat.prompt_snapshots.contains_key(copy_id));
+    let copied = itemize(&runtime, &id, copy_id);
+    assert_eq!(copied.status, ItemizationStatus::Recorded);
+    assert!(copied.moved);
+    let (copied, before) = (copied.prompt.unwrap(), before.prompt.unwrap());
+    assert_eq!((copied.snapshot, copied.artifact), (before.snapshot, before.artifact));
+    let mut record = read_record(name, &id, copy_id).unwrap();
+    assert_eq!((&record["message_id"], &record["turn_id"]), (&json!(copy_id), &json!(moved[2].id)));
+    record["message_id"] = json!(reply_id);
+    record["turn_id"] = json!(reply.id);
+    assert_eq!(record, read_record(name, &id, &reply_id).unwrap(), "only the ids are rewritten");
+    assert!(saved_marks(name, &id).contains(&(copy_id.to_owned(), true)));
+}
+
+#[test]
+fn an_unbranched_move_keeps_ids_and_records_until_a_new_generation() {
+    let name = "move-unbranched";
+    let (runtime, id) = moved_chat(name);
+    let [first, reply, second, last] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
+    let reply_id = reply.alternates[0].id().to_owned();
+    let record = read_record(name, &id, &reply_id).unwrap();
+    runtime.move_turn(&id, &reply.id, 3).unwrap();
+    let moved = path(&runtime, &id);
+    let ids = |turns: &[Turn]| -> Vec<(String, String)> {
+        turns.iter().map(|turn| (turn.id.clone(), turn.alternates[0].id().to_owned())).collect()
+    };
+    assert_eq!(ids(&moved), ids(&[first, second, last, reply.clone()]));
+    assert_eq!(marks(&moved), [false, true, true, true]);
+    assert_eq!(read_record(name, &id, &reply_id).unwrap(), record);
+    assert!(saved_marks(name, &id).contains(&(reply_id.clone(), true)));
+
+    run(&runtime, runtime.prepare_chat_swipe(&id, &reply.id).unwrap());
+    let swipe = tail_model_message(&runtime, &id);
+    assert!(!swipe.moved, "a swipe is a new message");
+    let swiped = read_record(name, &id, &swipe.id).unwrap();
+    assert_eq!((&swiped["request_type"], &swiped["message_id"]), (&json!("completion_swipe"), &json!(swipe.id)));
+    assert!(chat(&runtime, &id).find_message(&reply_id).unwrap().moved());
+
+    runtime.swipe_turn(&id, &reply.id, Direction::Left).unwrap();
+    run(&runtime, runtime.prepare_chat_continue(&id, &reply.id).unwrap());
+    let continued = tail_model_message(&runtime, &id);
+    assert_eq!((continued.id.as_str(), continued.moved), (reply_id.as_str(), false));
+    assert_eq!(read_record(name, &id, &reply_id).unwrap()["request_type"], "completion_continue");
 }
 
 fn continue_failure(runtime: &Runtime, id: &str) -> String {

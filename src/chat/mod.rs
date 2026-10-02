@@ -24,8 +24,8 @@ use std::path::PathBuf;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use domain::Chat;
 pub(crate) use domain::collapse_extra_whitespace;
+pub use domain::{Chat, MessageIds};
 pub use error::{Error, Result};
 pub(crate) use load::{rewrite_state, summarize_state, write_state};
 pub(crate) use read::parse_settings;
@@ -164,6 +164,7 @@ pub struct HumanMessage {
     pub content: String,
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
+    pub moved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -186,6 +187,7 @@ pub struct ModelMessage {
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,
     pub finish_reason: Option<String>,
+    pub moved: bool,
 }
 
 pub fn default_chats_dir() -> Result<PathBuf> {

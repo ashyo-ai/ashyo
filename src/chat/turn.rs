@@ -26,6 +26,7 @@ impl HumanMessage {
             content,
             content_tokens: None,
             content_hash: None,
+            moved: false,
         }
     }
 
@@ -59,6 +60,7 @@ impl ModelMessage {
             reasoning_duration: 0.0,
             reply_received_time: None,
             finish_reason: None,
+            moved: false,
         }
     }
 
@@ -104,6 +106,10 @@ impl Message {
         })
     }
 
+    pub fn moved(&self) -> bool {
+        authored!(self, message => message.moved)
+    }
+
     pub fn duration(&self) -> f64 {
         match self {
             Message::Human(_) => 0.0,
@@ -142,6 +148,12 @@ impl Turn {
             authored!(message, message => message.id = Uuid::new_v4().to_string());
         }
         turn
+    }
+
+    pub(super) fn mark_moved(&mut self) {
+        for message in &mut self.alternates {
+            authored!(message, message => message.moved = true);
+        }
     }
 
     pub fn item_count(&self) -> usize {

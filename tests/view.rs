@@ -576,6 +576,7 @@ fn human(id: &str, content: &str) -> Message {
         content: content.to_owned(),
         content_tokens: Some(2),
         content_hash: Some(hash_context_content(content)),
+        moved: false,
     })
 }
 
@@ -599,6 +600,7 @@ fn model(id: &str, content: &str) -> ModelMessage {
         reasoning_duration: 0.0,
         reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
         finish_reason: Some("stop".to_owned()),
+        moved: false,
     }
 }
 

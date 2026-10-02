@@ -15,6 +15,9 @@ use super::theme::{P, band, bold, fg};
 
 const BAR_CELLS: usize = 24;
 
+const MOVED_NOTE: &str =
+    "Moved after it was generated. This is the context it was generated from, not its context now.";
+
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
 }
@@ -209,6 +212,9 @@ impl Itemization {
         let status = self.itemization.status;
         let mut lines = wrapped(status.label(), width, bold(P.text));
         lines.extend(wrapped(status.description(), width, fg(P.muted)));
+        if self.itemization.moved && self.itemization.prompt.is_some() {
+            lines.extend(wrapped(MOVED_NOTE, width, fg(P.muted)));
+        }
         lines.push(Line::default());
         let Some(prompt) = self.prompt() else {
             lines.push(Line::raw("Nothing to show for this message."));

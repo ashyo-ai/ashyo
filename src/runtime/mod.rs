@@ -23,7 +23,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use log::info;
+use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
@@ -31,6 +31,7 @@ use crate::chat::{self, Chat, SettingsPatch, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::files::io_error;
+use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{GreetingChange, MessageDeletion, TurnView};
 
@@ -424,8 +425,16 @@ impl Runtime {
         change: impl FnOnce(&mut Chat) -> chat::Result<R>,
         save: impl FnOnce(&R) -> bool,
     ) -> Result<R> {
-        let mut shared = self.lock();
-        let shared = &mut *shared;
+        self.change_chat_locked(&mut self.lock(), id, change, save)
+    }
+
+    fn change_chat_locked<R>(
+        &self,
+        shared: &mut Shared,
+        id: &str,
+        change: impl FnOnce(&mut Chat) -> chat::Result<R>,
+        save: impl FnOnce(&R) -> bool,
+    ) -> Result<R> {
         let temporary = shared.is_temporary(id);
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         let result = change(chat)?;
@@ -445,14 +454,30 @@ impl Runtime {
     }
 
     pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
-        self.change_chat(
+        let mut shared = self.lock();
+        let (view, copies) = self.change_chat_locked(
+            &mut shared,
             chat_id,
             |chat| {
-                let moved = chat.move_turn(turn_id, index)?;
-                view_turn(chat, &moved)
+                let (moved, copies) = chat.move_turn(turn_id, index)?;
+                Ok((view_turn(chat, &moved)?, copies))
             },
             |_| true,
-        )
+        )?;
+        if !shared.is_temporary(chat_id) {
+            let store = self.store(chat_id);
+            for (original, copy) in &copies {
+                if let Err(failure) = context::copy_context_record(&store, original, copy) {
+                    error!(
+                        "Could not copy the context record of message {} to its moved copy {} in chat {chat_id}: {}",
+                        original.message_id,
+                        copy.message_id,
+                        Chain(&failure)
+                    );
+                }
+            }
+        }
+        Ok(view)
     }
 
     pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {

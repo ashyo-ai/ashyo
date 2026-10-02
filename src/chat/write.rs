@@ -25,6 +25,12 @@ struct AuthoredWire<'a> {
     content_tokens: Option<u64>,
     content_hash: &'a Option<String>,
     generated: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    moved: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !value
 }
 
 impl<'a> AuthoredWire<'a> {
@@ -39,6 +45,7 @@ impl<'a> AuthoredWire<'a> {
             content_tokens: m.content_tokens,
             content_hash: &m.content_hash,
             generated: matches!(message, Message::Model(_)),
+            moved: m.moved,
         })
     }
 }

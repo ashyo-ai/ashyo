@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::chat::{Chat, Result, Timestamp};
+use crate::chat::{Chat, MessageIds, Result, Timestamp};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 
@@ -316,6 +316,18 @@ pub fn persist_context_record(store: &Store, chat: &mut Chat, message_id: &str, 
     let inputs_hash = store.write_blob(&inputs)?;
     let record = ContextRecord::of(message_id, &turn_id, snapshot, inputs_hash, collapse_context_item_ranges(&seqs));
     store.write_record(message_id, &serde_json::to_string(&record).expect("a record encodes as JSON"))
+}
+
+pub fn copy_context_record(store: &Store, original: &MessageIds, copy: &MessageIds) -> Result<()> {
+    let Some(record) = store.read_record(&original.message_id)? else {
+        return Ok(());
+    };
+    let Ok(mut record) = ContextRecord::deserialize(&record) else {
+        return Ok(());
+    };
+    record.message_id.clone_from(&copy.message_id);
+    record.turn_id.clone_from(&copy.turn_id);
+    store.write_record(&copy.message_id, &serde_json::to_string(&record).expect("a record encodes as JSON"))
 }
 
 const UNAVAILABLE_CONTENT: &str = "[content unavailable]";

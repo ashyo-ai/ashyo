@@ -30,6 +30,18 @@ pub struct Chat {
     pub opening: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageIds {
+    pub turn_id: String,
+    pub message_id: String,
+}
+
+impl MessageIds {
+    fn of(turn: &Turn, message: &Message) -> MessageIds {
+        MessageIds { turn_id: turn.id.clone(), message_id: message.id().to_owned() }
+    }
+}
+
 const LABEL_LIMIT: usize = 80;
 
 fn check_label(label: &str) -> Result<()> {
@@ -267,7 +279,20 @@ impl Chat {
         self.mark_modified();
     }
 
-    fn swap_down(&mut self, index: usize) {
+    fn copy_turn(&mut self, index: usize, copies: &mut Vec<(MessageIds, MessageIds)>) -> Turn {
+        let original = &self.turns[index];
+        let mut copy = original.copied();
+        copy.mark_moved();
+        for (from, to) in original.alternates.iter().zip(&copy.alternates) {
+            if let Some(snapshot) = self.prompt_snapshots.get(from.id()) {
+                self.prompt_snapshots.insert(to.id().to_owned(), snapshot.clone());
+            }
+            copies.push((MessageIds::of(original, from), MessageIds::of(&copy, to)));
+        }
+        copy
+    }
+
+    fn swap_down(&mut self, index: usize) -> Vec<(MessageIds, MessageIds)> {
         let path = self.path_indices();
         let (upper, lower) = (path[index], path[index + 1]);
         let below = path.get(index + 2).copied();
@@ -286,11 +311,14 @@ impl Chat {
                 Some(below) => self.turns[below].parent = Some(upper_id),
                 None => self.state.leaf = Some(upper_id),
             }
+            self.turns[upper].mark_moved();
+            self.turns[lower].mark_moved();
             self.turns.swap(upper, lower);
-            return;
+            return Vec::new();
         }
-        let mut lower_copy = self.turns[lower].copied();
-        let mut upper_copy = self.turns[upper].copied();
+        let mut copies = Vec::new();
+        let mut lower_copy = self.copy_turn(lower, &mut copies);
+        let mut upper_copy = self.copy_turn(upper, &mut copies);
         lower_copy.parent = self.turns[upper].parent.clone();
         upper_copy.parent = Some(lower_copy.id.clone());
         match below {
@@ -304,24 +332,27 @@ impl Chat {
                 self.remove_turn(index);
             }
         }
+        copies
     }
 
-    pub fn move_item(&mut self, from: usize, to: usize) {
+    pub fn move_item(&mut self, from: usize, to: usize) -> Vec<(MessageIds, MessageIds)> {
         let length = self.item_count();
         assert!(from < length && to < length, "move index out of range");
         if from == to {
-            return;
+            return Vec::new();
         }
-        if from < to {
-            for index in from..to {
-                self.swap_down(index);
-            }
-        } else {
-            for index in (to..from).rev() {
-                self.swap_down(index);
+        let swaps: Vec<usize> = if from < to { (from..to).collect() } else { (to..from).rev().collect() };
+        let mut copies: Vec<(MessageIds, MessageIds)> = Vec::new();
+        for index in swaps {
+            for (source, copy) in self.swap_down(index) {
+                let original =
+                    (copies.iter().find(|(_, made)| *made == source)).map_or(source, |(original, _)| original.clone());
+                copies.push((original, copy));
             }
         }
+        copies.retain(|(_, copy)| self.find_message(&copy.message_id).is_ok());
         self.mark_modified();
+        copies
     }
 
     pub fn register_turn(&mut self, turn: Turn) {
@@ -352,13 +383,13 @@ impl Chat {
         deleted
     }
 
-    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<String> {
+    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<(String, Vec<(MessageIds, MessageIds)>)> {
         let from = (self.path().iter()).position(|turn| turn.id == id).ok_or(Error::TurnNotFound)?;
         if index >= self.item_count() {
             return Err(Error::InvalidTurnIndex);
         }
-        self.move_item(from, index);
-        Ok(self.path()[index].id.clone())
+        let copies = self.move_item(from, index);
+        Ok((self.path()[index].id.clone(), copies))
     }
 
     pub fn switch_leaf(&mut self, id: Option<&str>) -> Result<()> {

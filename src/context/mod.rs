@@ -35,6 +35,6 @@ pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
 pub use planner::MAX_PREFLIGHT_PASSES;
 pub(crate) use record::decode_context_record;
-pub use record::{ItemIndex, index_context_item_log, persist_context_record};
+pub use record::{ItemIndex, copy_context_record, index_context_item_log, persist_context_record};
 pub use snapshot::{Plan, RequestType, Snapshot};
 pub use store::{CONTEXT_SWEEP_GRACE, Store, hash_context_content};

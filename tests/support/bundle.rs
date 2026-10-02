@@ -21,6 +21,7 @@ pub fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
         content: format!("{id} says hi"),
         content_tokens: None,
         content_hash: None,
+        moved: false,
     }
 }
 
@@ -52,6 +53,7 @@ pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelM
         reasoning_duration,
         reply_received_time: None,
         finish_reason: None,
+        moved: false,
     }
 }
 

@@ -87,6 +87,7 @@ pub struct Itemization {
     pub message_id: String,
     pub turn_id: Option<String>,
     pub prompt: Option<ItemizedPrompt>,
+    pub moved: bool,
 }
 
 pub fn read_message_itemization(
@@ -100,6 +101,7 @@ pub fn read_message_itemization(
         message_id: message_id.to_owned(),
         turn_id: turn_id.map(str::to_owned),
         prompt: snapshot.map(|snapshot| ItemizedPrompt::new(snapshot, chat, estimator)),
+        moved: chat.find_message(message_id).is_ok_and(Message::moved),
     };
     if let Some(record) = store.read_record(message_id)?
         && let Some(snapshot) = decode_context_record(store, chat, &record)?

@@ -72,6 +72,7 @@ fn human(role: Role, participant: &str, content: &str) -> Message {
         content: content.to_owned(),
         content_tokens: Some(4),
         content_hash: Some("ab12".to_owned()),
+        moved: false,
     })
 }
 
@@ -95,6 +96,7 @@ fn generated(content: &str) -> Message {
         reasoning_duration: 0.5,
         reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
         finish_reason: Some("stop".to_owned()),
+        moved: false,
     })
 }
 
@@ -134,6 +136,7 @@ fn null_bundle() -> Bundle {
         content: String::new(),
         content_tokens: None,
         content_hash: None,
+        moved: false,
     };
     let null_model = ModelMessage {
         id: "b1d2c3e4-0000-4000-8000-000000000002".to_owned(),
@@ -154,6 +157,7 @@ fn null_bundle() -> Bundle {
         reasoning_duration: 0.0,
         reply_received_time: None,
         finish_reason: None,
+        moved: false,
     };
     let null_selection = || Selection { preset: None, overrides: Map::new() };
     let null_sampler = || SamplerSelection { preset: None, overrides: Map::new() };
@@ -327,6 +331,9 @@ fn tree_bundle() -> Bundle {
     turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
     turns[1].parent = Some(turns[0].id.clone());
     turns[1].label = Some("Kept — ✓".to_owned());
+    if let Message::Model(message) = &mut turns[1].alternates[0] {
+        message.moved = true;
+    }
     let state = State { leaf: Some(turns[1].id.clone()), tree_view: TreeViewKind::ActiveBranch, ..state() };
     Bundle { meta: meta(), state, turns }
 }
@@ -342,7 +349,7 @@ fn an_older_chats_sampler_group_visibility_is_read_and_dropped() {
 }
 
 #[test]
-fn parent_label_leaf_and_tree_view_are_written_only_when_set() {
+fn parent_label_moved_leaf_and_tree_view_are_written_only_when_set() {
     let bundle = tree_bundle();
     round_trip("tree", &bundle);
     let messages = messages_to_string(&bundle.turns);
@@ -360,6 +367,7 @@ fn parent_label_leaf_and_tree_view_are_written_only_when_set() {
         "{}",
         lines[1]
     );
+    assert!(lines[1].contains(r#""generated":true,"moved":true,"provider":"#), "{}", lines[1]);
     let state = state_to_string(&bundle.state);
     assert!(
         state.ends_with(concat!(
@@ -375,7 +383,7 @@ fn parent_label_leaf_and_tree_view_are_written_only_when_set() {
     let mut all = state_value();
     all["tree_view"] = json!("all");
     assert_eq!(parse_state(&all.to_string()).unwrap(), self::state(), "all, written out, reads as when left out");
-    assert!(!MESSAGES_TEXT.contains("label"));
+    assert!(!MESSAGES_TEXT.contains("label") && !MESSAGES_TEXT.contains("moved"));
     assert_eq!(parse_state(&state).unwrap(), bundle.state);
     assert_eq!(parse_messages(&messages).unwrap(), bundle.turns);
 }

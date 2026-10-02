@@ -45,6 +45,7 @@ const MESSAGE_KEYS: &[&str] = &[
     "content_tokens",
     "content_hash",
     "generated",
+    "moved",
 ];
 const MODEL_KEYS: &[&str] = &[
     "provider",
@@ -254,6 +255,7 @@ fn message(value: &Value, path: String) -> Result<Message> {
     let content = object.decode("content", string)?;
     let content_tokens = object.nullable("content_tokens", Value::as_u64)?;
     let content_hash = object.nullable("content_hash", string)?;
+    let moved = object.optional("moved", Value::as_bool)?.unwrap_or_default();
     if !generated {
         return Ok(Message::Human(HumanMessage {
             id,
@@ -264,6 +266,7 @@ fn message(value: &Value, path: String) -> Result<Message> {
             content,
             content_tokens,
             content_hash,
+            moved,
         }));
     }
     Ok(Message::Model(ModelMessage {
@@ -285,6 +288,7 @@ fn message(value: &Value, path: String) -> Result<Message> {
         reasoning_duration: object.decode("reasoning_duration", Value::as_f64)?,
         reply_received_time: object.nullable("reply_received_time", timestamp)?,
         finish_reason: object.nullable("finish_reason", string)?,
+        moved,
     }))
 }
 
