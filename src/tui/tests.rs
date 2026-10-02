@@ -771,6 +771,34 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
 }
 
 #[test]
+fn a_box_border_keeps_the_ground_beneath_it_and_cuts_no_wide_glyph() {
+    let (mut app, _events) = start("transparent-border");
+    let wide = "漢".repeat(40);
+    let code: Vec<String> = (0..30).map(|n| if n % 2 == 0 { wide.clone() } else { format!("x{wide}") }).collect();
+    reply_chat(&mut app, &format!("```\n{}\n```", code.join("\n")));
+    let beneath = draw(&mut app, 80, 24);
+    command(&mut app, "/keys");
+    let buffer = draw(&mut app, 80, 24);
+    let (border, _, _) = box_areas(buffer.area);
+    let (left, right, top) = (border.x, border.right() - 1, border.y);
+    let look = |x: u16, y: u16| (buffer[(x, y)].symbol(), buffer[(x, y)].fg, buffer[(x, y)].bg);
+    assert_eq!(look(left, top), ("╭", P.border_accent, P.selected_bg), "the corner on the code block");
+    assert!(buffer[(left, top)].modifier.is_empty());
+    assert_eq!(buffer[(left + 1, top + 1)].bg, P.base, "inside, the screen");
+    let straddled = |y: u16| beneath[(left - 1, y)].symbol() == "漢";
+    let (cut, kept) = (top + 1..top + 3).partition::<Vec<u16>, _>(|&y| straddled(y));
+    let (cut, kept) = (cut[0], kept[0]);
+    assert_eq!(look(left, kept), ("│", P.border_accent, beneath[(left, kept)].bg), "an edge on its own ground");
+    for x in [left - 2, left - 1, right + 1, right + 2] {
+        assert_eq!(buffer[(x, kept)], beneath[(x, kept)], "beside the border, untouched");
+    }
+    assert_eq!(beneath[(left, cut)].bg, Color::Reset, "a wide glyph's second half has no style of its own");
+    assert_eq!(look(left, cut), ("│", P.border_accent, P.selected_bg), "the border takes the glyph's ground");
+    assert_eq!((buffer[(left - 1, cut)].symbol(), buffer[(left - 1, cut)].bg), (" ", P.selected_bg), "no half glyph");
+    assert_eq!((buffer[(right + 1, cut)].symbol(), buffer[(right + 1, cut)].bg), (" ", P.selected_bg), "nor spill");
+}
+
+#[test]
 fn the_wheel_scrolls_what_is_under_the_pointer() {
     let (mut app, _events) = start("wheel");
     for n in 0..20 {
