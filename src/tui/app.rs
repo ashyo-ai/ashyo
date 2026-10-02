@@ -135,6 +135,7 @@ pub enum Action {
     CycleTurn(String, Direction),
     Itemization(String),
     SwitchLeaf(Option<String>),
+    RestartChat,
     LabelTurn(String, String),
     ForkChat(String),
     OpenSettings,
@@ -657,6 +658,11 @@ impl App {
                 self.close_tree();
                 let id = self.chat_id()?;
                 runtime.switch_leaf(&id, turn.as_deref())?;
+                self.reproject()?;
+            }
+            Action::RestartChat => {
+                self.close_tree();
+                runtime.restart_chat(&self.chat_id()?)?;
                 self.reproject()?;
             }
             Action::LabelTurn(turn, label) => {

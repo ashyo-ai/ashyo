@@ -102,8 +102,10 @@ impl Shared {
     fn new_chat(&self, chat: Chat) -> Chat {
         let config = &self.config;
         let mut chat = Chat { state: config.defaults.clone(), ..chat };
-        chat.insert_selected_character_greetings(config)
-            .expect("the chat defaults select a character, or its shipped default, that exists");
+        if chat.turns.is_empty() {
+            chat.insert_selected_character_greetings(config)
+                .expect("the chat defaults select a character, or its shipped default, that exists");
+        }
         chat
     }
 
@@ -459,12 +461,24 @@ impl Runtime {
             Ok::<_, chat::Error>(chat.streaming)
         })??;
         if streaming {
-            match self.stop_streaming(chat_id) {
-                Err(Error::NotStreaming) => {}
-                result => result?,
-            }
+            self.stop_running(chat_id)?;
         }
         self.change_chat(chat_id, |chat| chat.switch_leaf(turn_id), |_| true)
+    }
+
+    fn stop_running(&self, chat_id: &str) -> Result<()> {
+        match self.stop_streaming(chat_id) {
+            Err(Error::NotStreaming) => Ok(()),
+            result => result,
+        }
+    }
+
+    pub fn restart_chat(&self, chat_id: &str) -> Result<()> {
+        if self.with_chat(chat_id, |chat| chat.streaming)? {
+            self.stop_running(chat_id)?;
+        }
+        let config = self.config();
+        self.change_chat(chat_id, |chat| chat.restart(&config), |_| true)
     }
 
     pub fn label_turn(&self, chat_id: &str, turn_id: &str, label: &str) -> Result<String> {

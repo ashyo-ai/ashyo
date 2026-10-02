@@ -653,16 +653,20 @@ impl Chat {
                 self.turns.clear();
                 self.state.leaf = None;
             }
-            self.insert_selected_character_greetings(config)?;
+            if self.turns.is_empty() {
+                self.insert_selected_character_greetings(config)?;
+            }
         }
         self.mark_modified();
         Ok(())
     }
 
+    pub fn restart(&mut self, config: &Config) -> Result<()> {
+        self.switch_leaf(None)?;
+        self.insert_selected_character_greetings(config)
+    }
+
     pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
-        if !self.turns.is_empty() {
-            return Ok(());
-        }
         let character = self.character(config)?;
         let persona = &self.persona(config)?.name;
         let template = self.context_template(config)?;

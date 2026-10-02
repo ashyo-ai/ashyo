@@ -616,6 +616,29 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
 }
 
 #[test]
+fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
+    let mut config = config();
+    add_nyx(&mut config);
+    let mut chat = Chat::new(None);
+    update(&mut chat, &mut config, select_nyx()).unwrap();
+    let hello = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    let before = chat.turns.clone();
+    config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Welcome back."]}))).unwrap();
+    chat.restart(&config).unwrap();
+    assert_eq!(chat.turns[..2], before[..], "the old tree kept");
+    let turn = chat.tail_turn().unwrap();
+    assert_eq!((turn.parent.as_deref(), chat.item_count()), (None, 1), "a new child of the root, the whole path");
+    assert_eq!(contents(turn), ["Welcome back."], "the character's greetings as they are now");
+
+    let values = map(json!({"greetings": [{"text": "Gone for good.", "enabled": false}]}));
+    config.update_item(Kind::Character, "Nyx", &values).unwrap();
+    chat.restart(&config).unwrap();
+    assert!(chat.path().is_empty(), "no enabled greetings, an empty path");
+    assert_eq!(chat.turns.len(), 3);
+}
+
+#[test]
 fn providers_expose_their_endpoints_protocols_and_connection_fields() {
     let config = Config::default();
     let kobold = config.provider(koboldcpp::KEY);

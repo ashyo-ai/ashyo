@@ -11,7 +11,7 @@ use strum::IntoStaticStr;
 
 use super::app::{Action, Command};
 use super::format::{char_width, fitting, spans_width};
-use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, follow_row, moved};
+use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, follow_row, moved, nearest_row};
 use super::theme::{P, fg};
 
 const ROOT: usize = 0;
@@ -66,7 +66,6 @@ struct TreeRow {
     branch: bool,
     fold: Fold,
     turn: Option<usize>,
-    target: usize,
 }
 
 pub struct Tree {
@@ -121,8 +120,16 @@ impl Tree {
         node.checked_sub(1).and_then(|i| self.tree.turns[i].role)
     }
 
+    fn user(&self, node: usize) -> bool {
+        self.role(node) == Some(Role::User)
+    }
+
+    fn selectable(&self, node: usize) -> bool {
+        node == ROOT || self.user(node)
+    }
+
     fn prompt(&self, node: usize) -> bool {
-        self.role(node) == Some(Role::User) && !self.content(node).trim().is_empty()
+        self.user(node) && !self.content(node).trim().is_empty()
     }
 
     fn shows(&self, node: usize) -> bool {
@@ -134,8 +141,9 @@ impl Tree {
     }
 
     fn says(&self, node: usize, needle: &str) -> bool {
-        self.content(node).to_lowercase().contains(needle)
-            || (self.label_of(node)).is_some_and(|label| label.to_lowercase().contains(needle))
+        self.user(node)
+            && (self.content(node).to_lowercase().contains(needle)
+                || (self.label_of(node)).is_some_and(|label| label.to_lowercase().contains(needle)))
     }
 
     fn parents(&self) -> Vec<Option<usize>> {
@@ -146,6 +154,10 @@ impl Tree {
             Some(parent.unwrap_or(ROOT))
         });
         std::iter::once(None).chain(turns).collect()
+    }
+
+    fn parent_id(&self, node: usize) -> Option<&str> {
+        self.parents()[node].and_then(|parent| self.id(parent))
     }
 
     fn leaf(&self) -> usize {
@@ -172,13 +184,14 @@ impl Tree {
         let needle = self.search.to_lowercase();
         let searching = !needle.is_empty();
         let says: Vec<bool> = (0..count).map(|node| self.says(node, &needle)).collect();
+        let reply = |node: usize| !self.selectable(node) && parents[node].is_some_and(|parent| says[parent]);
         let mut hit = vec![false; count];
         let mut shown = vec![false; count];
         let mut kids: Vec<Vec<usize>> = vec![Vec::new(); count];
         for &node in order.iter().rev() {
             let mine = &children[node];
             let below = mine.iter().any(|&child| hit[child]);
-            hit[node] = (self.shows(node) && (!searching || says[node])) || below;
+            hit[node] = (self.shows(node) && (!searching || says[node] || reply(node))) || below;
             shown[node] = hit[node] && (self.shows(node) || (below && self.view == View::Labels) || node == ROOT);
             kids[node] =
                 (mine.iter()).flat_map(|&child| if shown[child] { vec![child] } else { kids[child].clone() }).collect();
@@ -201,6 +214,7 @@ impl Tree {
         }
         let open = |node: usize| {
             self.opened.contains(&self.key(node))
+                || (searching && says[node])
                 || (bodies[node].iter()).any(|&member| {
                     (searching && says[member]) || (self.view == View::Labels && self.label_of(member).is_some())
                 })
@@ -208,7 +222,7 @@ impl Tree {
         let mut rows = Vec::new();
         let mut work: Vec<(usize, usize, bool)> = if shown[ROOT] { vec![(ROOT, 0, true)] } else { Vec::new() };
         while let Some((node, depth, branch)) = work.pop() {
-            let mut row = TreeRow { node, depth, branch, fold: Fold::None, turn: None, target: node };
+            let mut row = TreeRow { node, depth, branch, fold: Fold::None, turn: None };
             let collapsed = self.collapsed.contains(&self.key(node));
             let body = &bodies[node];
             let last = body.last().copied().unwrap_or(node);
@@ -218,7 +232,6 @@ impl Tree {
                     row.turn = Some(node);
                 } else {
                     row.fold = Fold::Closed;
-                    row.target = last;
                 }
             }
             rows.push(row);
@@ -232,7 +245,6 @@ impl Tree {
                     branch: false,
                     fold: Fold::None,
                     turn: Some(node),
-                    target: member,
                 }));
             }
             let below = &kids[last];
@@ -255,7 +267,9 @@ impl Tree {
         let parents = self.parents();
         let mut step = Some(self.leaf());
         while let Some(node) = step {
-            if let Some(at) = rows.iter().position(|row| row.node == node) {
+            if self.selectable(node)
+                && let Some(at) = rows.iter().position(|row| row.node == node)
+            {
                 return Some(at);
             }
             step = parents[node];
@@ -269,14 +283,26 @@ impl Tree {
         let rows = self.rows();
         let key = |row: &TreeRow| Some(self.key(row.node));
         self.cursor = (rows.iter().position(|row| key(row) == was))
-            .or_else(|| rows.iter().position(|row| row.node != ROOT))
+            .or_else(|| rows.iter().position(|row| self.user(row.node)))
+            .or_else(|| rows.iter().position(|row| row.node == ROOT))
             .unwrap_or(0);
     }
 
+    fn nearest(&self, rows: &[TreeRow], index: usize, direction: isize) -> usize {
+        nearest_row(index, direction, rows.len(), |i| self.selectable(rows[i].node))
+    }
+
+    fn step(&mut self, rows: &[TreeRow], delta: isize) {
+        let target = self.cursor.saturating_add_signed(delta);
+        self.cursor = if delta < 0 && self.cursor == 0 { 0 } else { self.nearest(rows, target, delta) };
+    }
+
     pub fn scroll(&mut self, rows: isize, visible: usize) {
-        let total = self.rows().len();
+        let listed = self.rows();
+        let total = listed.len();
         self.offset = moved(self.offset, rows, visible, total);
-        self.cursor = drag_row(self.cursor, self.offset, visible, total);
+        let dragged = drag_row(self.cursor, self.offset, visible, total);
+        self.cursor = self.nearest(&listed, dragged, rows);
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
@@ -297,20 +323,21 @@ impl Tree {
                 self.narrow(|this| this.view = this.view.next());
             }
             _ if control('l') => {
-                if chosen.is_some_and(|row| row.node != ROOT) {
+                if chosen.is_some_and(|row| self.user(row.node)) {
                     self.label = Some(String::new());
                 }
             }
             _ if control('f') => {
-                if let Some(turn) = chosen.and_then(|row| self.id(row.target)) {
+                let user = chosen.filter(|row| self.user(row.node));
+                if let Some(turn) = user.and_then(|row| self.parent_id(row.node)) {
                     return Command::Do(Action::ForkChat(turn.to_owned()));
                 }
             }
             KeyCode::Backspace => self.narrow(|this| {
                 this.search.pop();
             }),
-            KeyCode::Up => self.cursor = self.cursor.saturating_sub(1),
-            KeyCode::Down => self.cursor = (self.cursor + 1).min(rows.len().saturating_sub(1)),
+            KeyCode::Up => self.step(&rows, -1),
+            KeyCode::Down => self.step(&rows, 1),
             KeyCode::Left => {
                 let Some(row) = chosen else {
                     return Command::None;
@@ -334,21 +361,23 @@ impl Tree {
                 }
             }
             KeyCode::Home => {
-                self.cursor = 0;
+                self.cursor = self.nearest(&rows, 0, 1);
                 self.offset = 0;
             }
             KeyCode::End => {
-                self.cursor = rows.len().saturating_sub(1);
+                self.cursor = self.nearest(&rows, rows.len().saturating_sub(1), -1);
                 self.offset = rows.len().saturating_sub(visible);
             }
             KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
             KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
-            KeyCode::Enter => {
-                if let Some(row) = chosen {
-                    let turn = self.id(row.target).map(str::to_owned);
-                    return Command::Do(Action::SwitchLeaf(turn));
+            KeyCode::Enter => match chosen {
+                Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
+                Some(row) if self.user(row.node) => {
+                    let parent = self.parent_id(row.node).map(str::to_owned);
+                    return Command::Do(Action::SwitchLeaf(parent));
                 }
-            }
+                _ => {}
+            },
             _ => {
                 if let Some(c) = typed {
                     self.narrow(|this| this.search.push(c));

@@ -41,20 +41,24 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "open the highlighted chat's actions in a menu at its row: details and delete; delete asks first",
         ),
         entry(
+            "enter (tree open)",
+            "go back to just before the highlighted user turn, which stays in the tree, so the next message branches there; on the chat row, start the chat over with the character's greetings",
+        ),
+        entry(
             "tab (tree open)",
             "cycle the turn tree's views: all, assistant-only, labels-only",
         ),
         entry(
             "typing (tree open)",
-            "narrow the turn tree to the rows that say it, label included; a turn holding a match opens on it; backspace widens, esc clears",
+            "narrow the turn tree to the user turns whose text or label says it; backspace widens, esc clears",
         ),
         entry(
             "ctrl+l (tree open)",
-            "label the highlighted row, so the branch is found again by name; enter saves it, esc cancels",
+            "label the highlighted user turn, so the point is found again by name; enter saves it, esc cancels",
         ),
         entry(
             "ctrl+f (tree open)",
-            "fork the branch down to the highlighted row into a chat of its own and carry on in it; on a folded turn, down to the end of that turn; the original is left where it was",
+            "fork the path a switch on the highlighted user turn would leave into a chat of its own and carry on in it; the original is left where it was",
         ),
         entry(
             "left / right (tree open)",
@@ -62,7 +66,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "home / end (tree open)",
-            "move the turn tree's highlight to its first / last row",
+            "move the turn tree's highlight to its first / last user turn",
         ),
         entry("ctrl+s", "open chat picker"),
         entry(
