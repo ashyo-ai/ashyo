@@ -5,8 +5,8 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::board::{DELETE_KEYS, delete_answer};
 use super::format::{self, fitting, truncate, wrap_words};
+use super::popup::{self, Outcome, Popup};
 use super::scroll::{
     MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, fitted, follow_row, moved, nearest_row,
 };
@@ -25,17 +25,15 @@ pub enum Row<'a> {
     Rule,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Act {
-    Details,
-    Delete,
-}
+const DETAILS: usize = 0;
+const DELETE: usize = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+const ACTIONS: [&str; 2] = ["Details", "Delete"];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Rows,
-    Act(Act),
-    Delete(bool),
+    Popup(Popup),
     Details(usize),
 }
 
@@ -46,6 +44,10 @@ pub struct Picker {
     pub cursor: usize,
     pub offset: usize,
     pub mode: Mode,
+}
+
+fn actions() -> Popup {
+    Popup::menu(ACTIONS.map(str::to_owned).to_vec())
 }
 
 fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> {
@@ -103,7 +105,17 @@ impl Picker {
         self.cursor = if delta < 0 && self.cursor == 0 { 0 } else { nearest_row(target, delta, rows.len(), chat) };
     }
 
+    pub fn popup(&self) -> Option<&Popup> {
+        match &self.mode {
+            Mode::Popup(popup) => Some(popup),
+            _ => None,
+        }
+    }
+
     pub fn scroll(&mut self, rows: isize, visible: usize) {
+        if self.popup().is_some() {
+            return;
+        }
         if let Mode::Details(offset) = &mut self.mode {
             *offset = offset.saturating_add_signed(rows);
             return;
@@ -117,35 +129,24 @@ impl Picker {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let plain = key.modifiers.is_empty();
         let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
-        match self.mode {
+        match &mut self.mode {
             Mode::Rows | Mode::Details(_) if toggle => return Command::Back,
             Mode::Rows => return self.rows_key(key, visible),
-            Mode::Act(act) => match key.code {
-                KeyCode::Tab if plain => {
-                    self.mode = Mode::Act(match act {
-                        Act::Details => Act::Delete,
-                        Act::Delete => Act::Details,
-                    });
+            Mode::Popup(popup) => {
+                let menu = popup.title.is_none();
+                match (popup.handle_key(key), menu) {
+                    (Outcome::Chose(DETAILS), true) => self.mode = Mode::Details(0),
+                    (Outcome::Chose(_), true) => {
+                        let label = self.chosen().map_or("", |entry| entry.label.as_str());
+                        self.mode = Mode::Popup(Popup::confirm(format!("Delete {label}?"), None));
+                    }
+                    (Outcome::Chose(popup::DELETE), false) => return self.delete(),
+                    (Outcome::Back, false) => self.mode = Mode::Popup(Popup { cursor: DELETE, ..actions() }),
+                    (Outcome::Chose(_) | Outcome::Back, _) => self.mode = Mode::Rows,
+                    (Outcome::None | Outcome::Gave(_), _) => {}
                 }
-                KeyCode::Enter if plain => {
-                    self.mode = match act {
-                        Act::Details => Mode::Details(0),
-                        Act::Delete => Mode::Delete(false),
-                    };
-                }
-                KeyCode::Esc => self.mode = Mode::Rows,
-                _ => {}
-            },
-            Mode::Delete(yes) => match key.code {
-                KeyCode::Tab if plain => self.mode = Mode::Delete(!yes),
-                KeyCode::Char('y') if plain => return self.delete(),
-                KeyCode::Enter if plain && yes => return self.delete(),
-                KeyCode::Char('n') | KeyCode::Enter if plain => self.mode = Mode::Rows,
-                KeyCode::Esc => self.mode = Mode::Rows,
-                _ => {}
-            },
+            }
             Mode::Details(_) => match key.code {
                 KeyCode::Esc => self.mode = Mode::Rows,
                 KeyCode::Up => self.scroll(-1, visible),
@@ -185,7 +186,7 @@ impl Picker {
             }
             KeyCode::Tab if key.modifiers.is_empty() => {
                 if self.chosen().is_some_and(|entry| entry.entry.is_some()) {
-                    self.mode = Mode::Act(Act::Details);
+                    self.mode = Mode::Popup(actions());
                 }
             }
             KeyCode::Backspace => self.narrow(|picker| {
@@ -201,7 +202,7 @@ impl Picker {
 
     pub fn title(&self, columns: usize) -> String {
         let label = self.chosen().map_or("", |entry| entry.label.as_str());
-        let candidates = match self.mode {
+        let candidates = match &self.mode {
             Mode::Rows if self.text.is_empty() => vec![
                 "chats — enter: open, tab: actions, esc: close".to_owned(),
                 "enter: open, tab: actions, esc: close".to_owned(),
@@ -214,24 +215,7 @@ impl Picker {
                     format!("search: {text} — enter: {enter}, esc: clear"),
                 ]
             }
-            Mode::Act(Act::Details) => vec![
-                format!("chats — {label}: details — enter: show, tab: delete, esc: back"),
-                format!("{label}: details — enter: show, tab: delete, esc: back"),
-                "details — enter: show, tab: delete, esc: back".to_owned(),
-            ],
-            Mode::Act(Act::Delete) => vec![
-                format!("chats — {label}: delete — enter: delete, tab: details, esc: back"),
-                format!("{label}: delete — enter: delete, tab: details, esc: back"),
-                "delete — enter: delete, tab: details, esc: back".to_owned(),
-            ],
-            Mode::Delete(yes) => {
-                let answer = delete_answer(yes);
-                vec![
-                    format!("chats — {label} — Delete? [y/N]: {answer} — {DELETE_KEYS}"),
-                    format!("{label} — Delete? [y/N]: {answer} — {DELETE_KEYS}"),
-                    format!("Delete? [y/N]: {answer} — {DELETE_KEYS}"),
-                ]
-            }
+            Mode::Popup(_) => return "chats".to_owned(),
             Mode::Details(_) => vec![
                 format!("chats — {label}: details — esc: back"),
                 format!("{label}: details — esc: back"),
@@ -299,5 +283,9 @@ impl Picker {
             .collect();
         let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some(self.cursor);
         draw_list(buffer, window, &lines, self.offset, chosen, Some(band()), true);
+        let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
+        if let (Mode::Popup(popup), Some(row)) = (&mut self.mode, row) {
+            popup.draw(buffer, window, (window.x + MARKER_WIDTH, window.y + row as u16));
+        }
     }
 }

@@ -15,17 +15,12 @@ use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::{Editor, inserted};
 use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, fitting, width, wrap_words};
+use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
 
 const DESCRIPTION_ROWS: u16 = 2;
-
-pub const DELETE_KEYS: &str = "enter: answer, tab: next, esc: keep";
-
-pub fn delete_answer(yes: bool) -> &'static str {
-    if yes { "delete" } else { "keep" }
-}
 
 const CHROME: u16 = 1 + DESCRIPTION_ROWS;
 
@@ -80,7 +75,8 @@ pub trait Content {
 }
 
 pub enum Run {
-    Ask(Mode),
+    Name(Ask, String),
+    Delete,
     Do(Action),
 }
 
@@ -145,8 +141,8 @@ pub fn account_actions(row: &Row) -> Vec<Act> {
 pub fn account_run(row: &Row, act: &Act) -> Option<Run> {
     let (_, name) = account(row)?;
     match act {
-        Act::RenameAccount => Some(Run::Ask(Mode::Name { ask: Ask::Rename, text: name.to_owned() })),
-        Act::DeleteAccount => Some(Run::Ask(Mode::Delete(false))),
+        Act::RenameAccount => Some(Run::Name(Ask::Rename, name.to_owned())),
+        Act::DeleteAccount => Some(Run::Delete),
         _ => None,
     }
 }
@@ -187,14 +183,14 @@ pub enum Ask {
 }
 
 impl Ask {
-    fn words(self) -> (String, &'static str) {
+    fn title(self) -> String {
         match self {
-            Ask::SaveAs => ("save as".to_owned(), "save"),
-            Ask::Rename => ("rename".to_owned(), "rename"),
-            Ask::New(singular) => (format!("new {}", singular.to_lowercase()), "create"),
-            Ask::Import => ("import card".to_owned(), "import"),
-            Ask::Account => ("account".to_owned(), "add"),
-            Ask::Prefix => ("prefix".to_owned(), "set"),
+            Ask::SaveAs => "Save as".to_owned(),
+            Ask::Rename => "Rename".to_owned(),
+            Ask::New(singular) => format!("New {}", singular.to_lowercase()),
+            Ask::Import => "Import card".to_owned(),
+            Ask::Account => "Account".to_owned(),
+            Ask::Prefix => "Prefix".to_owned(),
         }
     }
 }
@@ -209,7 +205,7 @@ pub enum Answer {
 }
 
 impl Answer {
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         self.into()
     }
 }
@@ -393,10 +389,10 @@ impl List {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Mode {
     Rows,
-    Act(usize),
-    Name { ask: Ask, text: String },
-    Delete(bool),
-    Switch { kind: Kind, name: Option<String>, answers: Vec<Answer>, answer: usize },
+    Act(Popup),
+    Name { ask: Ask, popup: Popup, back: Option<usize> },
+    Delete { popup: Popup, back: Option<usize> },
+    Switch { kind: Kind, name: Option<String>, answers: Vec<Answer>, popup: Popup },
     List(List),
     Edit(Editor),
 }
@@ -584,10 +580,28 @@ impl<C: Content> Board<C> {
         serde_json::from_value(choice.value.clone()).ok()
     }
 
+    pub fn popup(&self) -> Option<&Popup> {
+        match &self.mode {
+            Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
+                Some(popup)
+            }
+            _ => None,
+        }
+    }
+
+    fn popup_mut(&mut self) -> Option<&mut Popup> {
+        match &mut self.mode {
+            Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
+                Some(popup)
+            }
+            _ => None,
+        }
+    }
+
     pub fn takes_text(&self) -> bool {
         match &self.mode {
             Mode::Edit(_) => self.current().and_then(|row| row.field.as_ref()).is_some_and(Field::pastes),
-            Mode::Name { .. } => true,
+            Mode::Name { popup, .. } => popup.takes_text(),
             Mode::List(list) => list.choosing == Choosing::Models,
             _ => false,
         }
@@ -598,7 +612,7 @@ impl<C: Content> Board<C> {
         let pastes = self.takes_text();
         match &mut self.mode {
             Mode::Edit(editor) if pastes => editor.insert_str(text),
-            Mode::Name { text, .. } => text.push_str(&line),
+            Mode::Name { popup, .. } => popup.paste(text),
             Mode::List(list) if list.choosing == Choosing::Models => {
                 list.text.push_str(&line);
                 list.cursor = 0;
@@ -612,10 +626,10 @@ impl<C: Content> Board<C> {
         let visible = body(height);
         match std::mem::replace(&mut self.mode, Mode::Rows) {
             Mode::Rows => self.rows_key(key, visible),
-            Mode::Act(at) => self.act_key(key, at),
-            Mode::Name { ask, text } => self.name_key(key, ask, text),
-            Mode::Delete(yes) => self.delete_key(key, yes),
-            Mode::Switch { kind, name, answers, answer } => self.switch_key(key, kind, name, answers, answer),
+            Mode::Act(popup) => self.act_key(key, popup),
+            Mode::Name { ask, popup, back } => self.name_key(key, ask, popup, back),
+            Mode::Delete { popup, back } => self.delete_key(key, popup, back),
+            Mode::Switch { kind, name, answers, popup } => self.switch_key(key, kind, name, answers, popup),
             Mode::List(list) => self.list_key(key, list, visible),
             Mode::Edit(editor) => self.edit_key(key, editor),
         }
@@ -631,9 +645,7 @@ impl<C: Content> Board<C> {
             KeyCode::PageUp => self.page(-(visible as isize)),
             KeyCode::PageDown => self.page(visible as isize),
             KeyCode::Enter if self.on_rows => return self.change(),
-            KeyCode::Tab if self.on_rows && key.modifiers.is_empty() && !self.actions().is_empty() => {
-                self.mode = Mode::Act(0);
-            }
+            KeyCode::Tab if self.on_rows && key.modifiers.is_empty() => self.mode = self.menu(0),
             _ => {}
         }
         Command::None
@@ -668,6 +680,9 @@ impl<C: Content> Board<C> {
     }
 
     pub fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) {
+        if self.popup().is_some() {
+            return;
+        }
         let lists = body(usize::from(window.height)) as u16;
         if !(window.y..window.y + lists).contains(&y) {
             return;
@@ -700,7 +715,7 @@ impl<C: Content> Board<C> {
         self.set_entry(flip).map_or(Command::None, Command::Do)
     }
 
-    fn run_entry(&mut self, action: EntryAction) -> Command {
+    fn run_entry(&mut self, action: EntryAction, back: Option<usize>) -> Command {
         let text = |key: &str| {
             let (entry, field) = self.entry()?;
             let value = field.value.get(entry.index?)?.get(key)?;
@@ -724,7 +739,7 @@ impl<C: Content> Board<C> {
             }
             EntryAction::EditPrefix => {
                 if let Some(text) = text("prefix") {
-                    self.mode = Mode::Name { ask: Ask::Prefix, text };
+                    self.ask_name(Ask::Prefix, text, back);
                 }
             }
             EntryAction::EditText => {
@@ -732,7 +747,7 @@ impl<C: Content> Board<C> {
                     self.edit(text);
                 }
             }
-            EntryAction::Delete => self.mode = Mode::Delete(false),
+            EntryAction::Delete => self.ask_delete(back),
         }
         Command::None
     }
@@ -746,7 +761,7 @@ impl<C: Content> Board<C> {
         }
         let Some(field) = self.current().and_then(|row| row.field.clone()) else {
             return match self.actions().into_iter().next() {
-                Some(act) => self.run(act),
+                Some(act) => self.run(act, None),
                 None => Command::None,
             };
         };
@@ -779,80 +794,96 @@ impl<C: Content> Board<C> {
         }
     }
 
-    fn act_key(&mut self, key: KeyEvent, at: usize) -> Command {
+    fn menu(&self, cursor: usize) -> Mode {
+        let labels: Vec<String> = self.actions().iter().map(Act::label).collect();
+        if labels.is_empty() {
+            return Mode::Rows;
+        }
+        let cursor = cursor.min(labels.len() - 1);
+        Mode::Act(Popup { cursor, ..Popup::menu(labels) })
+    }
+
+    fn back(&mut self, back: Option<usize>) {
+        self.mode = back.map_or(Mode::Rows, |at| self.menu(at));
+    }
+
+    fn ask_name(&mut self, ask: Ask, text: String, back: Option<usize>) {
+        let detail = (ask == Ask::Import).then(|| CARD_PATH.to_owned());
+        self.mode = Mode::Name { ask, popup: Popup::field(ask.title(), detail, text), back };
+    }
+
+    fn ask_delete(&mut self, back: Option<usize>) {
+        if let Some((question, line, _)) = self.deletion() {
+            self.mode = Mode::Delete { popup: Popup::confirm(question, line), back };
+        }
+    }
+
+    fn act_key(&mut self, key: KeyEvent, mut popup: Popup) -> Command {
         let acts = self.actions();
         if acts.is_empty() {
             return Command::None;
         }
-        let at = at % acts.len();
-        match key.code {
-            KeyCode::Tab if key.modifiers.is_empty() => self.mode = Mode::Act((at + 1) % acts.len()),
-            KeyCode::Enter if key.modifiers.is_empty() => return self.run(acts[at].clone()),
-            KeyCode::Esc => {}
-            _ => self.mode = Mode::Act(at),
+        popup.items = acts.iter().map(Act::label).collect();
+        popup.cursor = popup.cursor.min(acts.len() - 1);
+        match popup.handle_key(key) {
+            Outcome::Chose(at) => return self.run(acts[at].clone(), Some(at)),
+            Outcome::Back => {}
+            Outcome::None | Outcome::Gave(_) => self.mode = Mode::Act(popup),
         }
         Command::None
     }
 
-    fn run(&mut self, act: Act) -> Command {
+    fn run(&mut self, act: Act, back: Option<usize>) -> Command {
         if let Act::Entry(action) = act {
-            return self.run_entry(action);
+            return self.run_entry(action, back);
         }
         let Some(row) = self.current() else {
             return Command::None;
         };
         match self.content.run(row, act) {
-            Some(Run::Ask(mode)) => self.mode = mode,
+            Some(Run::Name(ask, text)) => self.ask_name(ask, text, back),
+            Some(Run::Delete) => self.ask_delete(back),
             Some(Run::Do(action)) => return Command::Do(action),
             None => {}
         }
         Command::None
     }
 
-    fn name_key(&mut self, key: KeyEvent, ask: Ask, mut text: String) -> Command {
+    fn name_key(&mut self, key: KeyEvent, ask: Ask, mut popup: Popup, back: Option<usize>) -> Command {
+        let outcome = popup.handle_key(key);
         let Some(row) = self.current() else {
             return Command::None;
         };
-        match key.code {
-            KeyCode::Esc => return Command::None,
-            KeyCode::Enter if ask == Ask::Prefix => {
-                let prefix = text.clone();
-                let set = self.set_entry(|list, index| list[index]["prefix"] = Value::String(prefix));
-                self.mode = Mode::Name { ask, text };
-                return set.map_or(Command::None, Command::Do);
+        let action = match outcome {
+            Outcome::Back => {
+                self.back(back);
+                return Command::None;
             }
-            KeyCode::Enter => {
+            Outcome::Gave(text) if ask == Ask::Prefix => {
+                self.set_entry(|list, index| list[index]["prefix"] = Value::String(text))
+            }
+            Outcome::Gave(text) => {
                 let given = text.trim().to_owned();
                 if given.is_empty() && ask == Ask::Import {
-                    return Command::None;
-                }
-                let action = if given.is_empty() {
+                    None
+                } else if given.is_empty() {
                     Some(Action::Fail(Failure::refusal(NAME_REQUIRED)))
                 } else {
                     self.content.named(row, ask, given)
-                };
-                self.mode = Mode::Name { ask, text };
-                return action.map_or(Command::None, Command::Do);
+                }
             }
-            KeyCode::Backspace => {
-                text.pop();
-            }
-            KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => text.push(c),
-            _ => {}
-        }
-        self.mode = Mode::Name { ask, text };
-        Command::None
+            Outcome::None | Outcome::Chose(_) => None,
+        };
+        self.mode = Mode::Name { ask, popup, back };
+        action.map_or(Command::None, Command::Do)
     }
 
-    fn delete_key(&mut self, key: KeyEvent, yes: bool) -> Command {
-        let plain = key.modifiers.is_empty();
-        match key.code {
-            KeyCode::Tab if plain => self.mode = Mode::Delete(!yes),
-            KeyCode::Char('y') if plain => return self.delete(),
-            KeyCode::Enter if plain && yes => return self.delete(),
-            KeyCode::Char('n') | KeyCode::Enter if plain => {}
-            KeyCode::Esc => {}
-            _ => self.mode = Mode::Delete(yes),
+    fn delete_key(&mut self, key: KeyEvent, mut popup: Popup, back: Option<usize>) -> Command {
+        match popup.handle_key(key) {
+            Outcome::Chose(popup::DELETE) => return self.delete(),
+            Outcome::Chose(_) => {}
+            Outcome::Back => self.back(back),
+            Outcome::None | Outcome::Gave(_) => self.mode = Mode::Delete { popup, back },
         }
         Command::None
     }
@@ -881,21 +912,16 @@ impl<C: Content> Board<C> {
         kind: Kind,
         name: Option<String>,
         answers: Vec<Answer>,
-        answer: usize,
+        mut popup: Popup,
     ) -> Command {
-        let answer = answer % answers.len().max(1);
-        match key.code {
-            KeyCode::Tab if key.modifiers.is_empty() => {
-                let answer = (answer + 1) % answers.len().max(1);
-                self.mode = Mode::Switch { kind, name, answers, answer };
-            }
-            KeyCode::Enter if key.modifiers.is_empty() => match answers.get(answer) {
+        match popup.handle_key(key) {
+            Outcome::Chose(at) => match answers.get(at) {
                 Some(Answer::Discard) => return Command::Do(Action::Select(kind, name, true)),
                 Some(Answer::SaveThen) => return Command::Do(Action::SaveThenSelect(kind, name)),
                 _ => {}
             },
-            KeyCode::Esc => {}
-            _ => self.mode = Mode::Switch { kind, name, answers, answer },
+            Outcome::Back => {}
+            Outcome::None | Outcome::Gave(_) => self.mode = Mode::Switch { kind, name, answers, popup },
         }
         Command::None
     }
@@ -909,7 +935,7 @@ impl<C: Content> Board<C> {
             KeyCode::PageUp => list.offset = list.offset.saturating_sub(visible),
             KeyCode::PageDown => list.offset += visible,
             KeyCode::Enter if list.adds_account() => {
-                self.mode = Mode::Name { ask: Ask::Account, text: String::new() };
+                self.ask_name(Ask::Account, String::new(), None);
                 return Command::None;
             }
             KeyCode::Enter => {
@@ -1006,29 +1032,8 @@ impl<C: Content> Board<C> {
                 };
                 (None, keys.to_owned())
             }
-            Mode::Act(at) => {
-                let acts = self.actions();
-                let act = acts.get(at % acts.len().max(1)).map(Act::label);
-                let keys = if acts.len() > 1 { "enter: run, tab: next, esc: back" } else { "enter: run, esc: back" };
-                let act = act.unwrap_or_default();
-                (Some(format!("{label}: {act}")), keys.to_owned())
-            }
-            Mode::Name { ask, text } => {
-                let (noun, verb) = ask.words();
-                (Some(format!("{noun}: {text}")), format!("enter: {verb}, esc: cancel"))
-            }
-            Mode::Delete(yes) => {
-                let deletion = self.deletion();
-                let question = deletion.map(|(question, _, _)| question);
-                let answer = delete_answer(*yes);
-                (Some(format!("{} [y/N]: {answer}", question.unwrap_or_default())), DELETE_KEYS.to_owned())
-            }
-            Mode::Switch { answers, answer, .. } => {
-                let answer = answers.get(answer % answers.len().max(1));
-                (
-                    Some(format!("Unsaved changes: {}", answer.map_or("", |answer| answer.label()))),
-                    "enter: answer, tab: next, esc: cancel".to_owned(),
-                )
+            Mode::Act(_) | Mode::Name { .. } | Mode::Delete { .. } | Mode::Switch { .. } => {
+                return C::NAME.to_owned();
             }
             Mode::List(list) => {
                 let keys = match list.choosing {
@@ -1063,16 +1068,6 @@ impl<C: Content> Board<C> {
                     before.unwrap_or_default()
                 )
             }
-            Mode::Delete(_) => self.deletion().and_then(|(_, line, _)| line).unwrap_or_default(),
-            Mode::Switch { name, answers, .. } => {
-                let name = name.as_deref().unwrap_or("None");
-                if answers.contains(&Answer::SaveThen) {
-                    format!("Switching to {name} will discard the current changes unless you save them first.")
-                } else {
-                    format!("Switching to {name} will discard the current changes. No selected item to save into.")
-                }
-            }
-            Mode::Name { ask: Ask::Import, .. } => CARD_PATH.to_owned(),
             _ => (self.current()).and_then(|row| row.note.clone()).unwrap_or_default(),
         }
     }
@@ -1124,7 +1119,7 @@ impl<C: Content> Board<C> {
         let names: Vec<Line> = (self.content.categories().into_iter().enumerate())
             .map(|(i, name)| if self.content.offered(i) { Line::raw(name) } else { Line::styled(name, fg(P.muted)) })
             .collect();
-        let follow = std::mem::take(&mut self.follow);
+        let follow = std::mem::take(&mut self.follow) || self.popup().is_some();
         if follow && !self.on_rows {
             self.category_offset = follow_row(self.category_offset, self.category, visible, names.len());
         }
@@ -1165,6 +1160,7 @@ impl<C: Content> Board<C> {
         *offset = (*offset).min(total.saturating_sub(visible));
         let marked = marked.filter(|_| on_rows);
         draw_list(buffer, right, &lines, *offset, marked, banded.then(band), true);
+        let anchor = marked.and_then(|marked| marked.checked_sub(*offset)).filter(|&row| row < visible);
         let rule = Line::styled("─".repeat(usize::from(window.width)), fg(P.border));
         buffer.set_line(window.x, window.y + lists, &rule, window.width);
         let text = usize::from(window.width.saturating_sub(2)).max(1);
@@ -1177,6 +1173,9 @@ impl<C: Content> Board<C> {
         for (i, line) in wrapped.iter().enumerate() {
             let y = window.y + lists + 1 + i as u16;
             buffer.set_line(window.x + 1, y, &Line::raw(line.clone()), text as u16);
+        }
+        if let (Some(row), Some(popup)) = (anchor, self.popup_mut()) {
+            popup.draw(buffer, window, (right.x + MARKER_WIDTH, right.y + row as u16));
         }
     }
 }

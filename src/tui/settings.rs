@@ -17,7 +17,10 @@ use super::board::{
     removal, removals,
 };
 use super::field::{self, Field, Row, Section, Target, limits, notes, truncate};
+use super::popup::Popup;
 use super::theme::{P, fg};
+
+pub const UNSAVED_CHANGES: &str = "Unsaved changes";
 
 pub const LOGIN: &str = "Login";
 
@@ -165,7 +168,16 @@ impl Board<Settings> {
     }
 
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
-        self.mode = Mode::Switch { kind, name, answers: self.content.answers(kind), answer: 0 };
+        let answers = self.content.answers(kind);
+        let shown = name.as_deref().unwrap_or("None");
+        let detail = if answers.contains(&Answer::SaveThen) {
+            format!("Switching to {shown} will discard the current changes unless you save them first.")
+        } else {
+            format!("Switching to {shown} will discard the current changes. No selected item to save into.")
+        };
+        let labels = answers.iter().map(|answer| answer.label().to_owned()).collect();
+        let popup = Popup::choice(UNSAVED_CHANGES, Some(detail), labels);
+        self.mode = Mode::Switch { kind, name, answers, popup };
     }
 }
 
@@ -220,13 +232,9 @@ impl Content for Settings {
         let kind = selecting(row);
         Some(Run::Do(match (act, kind) {
             (Act::Save, Some(kind)) => Action::SavePreset(kind),
-            (Act::SaveAs, Some(_)) => {
-                return Some(Run::Ask(Mode::Name { ask: Ask::SaveAs, text: "Untitled".to_owned() }));
-            }
-            (Act::Rename, Some(kind)) => {
-                return Some(Run::Ask(Mode::Name { ask: Ask::Rename, text: self.selected(kind).unwrap_or_default() }));
-            }
-            (Act::Delete, Some(_)) => return Some(Run::Ask(Mode::Delete(false))),
+            (Act::SaveAs, Some(_)) => return Some(Run::Name(Ask::SaveAs, "Untitled".to_owned())),
+            (Act::Rename, Some(kind)) => return Some(Run::Name(Ask::Rename, self.selected(kind).unwrap_or_default())),
+            (Act::Delete, Some(_)) => return Some(Run::Delete),
             (Act::ResetAll, _) => Action::ResetSamplers,
             (Act::Neutralize, _) => Action::Neutralize,
             (Act::Reset, _) => Action::Reset(field.target.clone()),

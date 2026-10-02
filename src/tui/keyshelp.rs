@@ -38,7 +38,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (picker open)",
-            "cycle the highlighted chat's actions in the title row, details and delete; enter runs the one shown, esc backs out; delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
+            "open the highlighted chat's actions in a menu at its row: details and delete; delete asks first",
         ),
         entry(
             "tab (tree open)",
@@ -192,11 +192,11 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (settings open)",
-            "cycle the highlighted row's actions in the title row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, a changed value's reset, a model provider's removal; enter runs the one shown, esc backs out; save as and rename ask for the name, delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
+            "open the highlighted row's actions in a menu at the row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, a changed value's reset, a model provider's removal; save as and rename ask for the name in the menu's place, delete asks first",
         ),
         entry(
             "tab / enter / esc (unsaved changes)",
-            "switching a preset holding unsaved changes asks first: tab cycles discard and switch, save then switch, and cancel; enter answers, esc cancels",
+            "switching a preset holding unsaved changes asks first in a menu at the row: discard and switch, save then switch, and cancel",
         ),
         entry(
             "enter (library open)",
@@ -204,7 +204,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "tab (library open)",
-            "cycle the item row's actions in the title row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; enter runs the one shown, esc backs out; new and rename ask for the name and import card for the card's path, enter giving it and esc cancelling; delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it",
+            "open the item row's actions in a menu at the row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; new and rename ask for the name and import card for the card's path in the menu's place, delete asks first",
         ),
         entry("esc (settings or library open)", "close the box"),
         entry(

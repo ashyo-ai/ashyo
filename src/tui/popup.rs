@@ -1,12 +1,14 @@
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::symbols::border;
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, Widget};
 
+use super::composer::Composer;
+use super::editor::{EditKind, Editor, inserted};
 use super::format::{truncate, width, wrap_words};
-use super::scroll::{MARKER_WIDTH, box_columns, draw_list, follow_row};
+use super::scroll::{MARKER_WIDTH, box_columns, draw_list, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 
 pub const KEEP: usize = 0;
@@ -17,10 +19,11 @@ const PADDING: u16 = 1;
 const BAR: usize = 2;
 const DETAIL_ROWS: usize = 2;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
     None,
     Chose(usize),
+    Gave(String),
     Back,
 }
 
@@ -31,11 +34,12 @@ pub struct Popup {
     pub items: Vec<String>,
     pub cursor: usize,
     pub offset: usize,
+    pub field: Option<Composer>,
 }
 
 impl Popup {
     pub fn menu(items: Vec<String>) -> Popup {
-        Popup { title: None, detail: None, items, cursor: 0, offset: 0 }
+        Popup { title: None, detail: None, items, cursor: 0, offset: 0, field: None }
     }
 
     pub fn choice(title: impl Into<String>, detail: Option<String>, items: Vec<String>) -> Popup {
@@ -47,7 +51,26 @@ impl Popup {
         Popup { cursor: KEEP, ..Popup::choice(title, detail, items) }
     }
 
+    pub fn field(title: impl Into<String>, detail: Option<String>, text: impl Into<String>) -> Popup {
+        let mut field = Composer::default();
+        field.editor = Editor::new(text);
+        Popup { field: Some(field), ..Popup::choice(title, detail, Vec::new()) }
+    }
+
+    pub fn takes_text(&self) -> bool {
+        self.field.is_some()
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if let Some(field) = &mut self.field {
+            field.edit(EditKind::Other, |editor| editor.insert_str(&text.replace(['\r', '\n'], " ")));
+        }
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> Outcome {
+        if let Some(field) = &mut self.field {
+            return field_key(field, key);
+        }
         let count = self.items.len();
         if !key.modifiers.is_empty() {
             return Outcome::None;
@@ -63,7 +86,6 @@ impl Popup {
     }
 
     pub fn draw(&mut self, buffer: &mut Buffer, container: Rect, (column, row): (u16, u16)) {
-        let count = self.items.len();
         let chrome = BORDER + 2 * PADDING;
         let cap = usize::from((container.width / 2).saturating_sub(chrome)).max(1);
         let widest = [
@@ -71,7 +93,11 @@ impl Popup {
             self.items.iter().map(|item| width(item) + usize::from(MARKER_WIDTH)).max(),
             self.detail.as_deref().map(width),
         ];
-        let mut inner = widest.into_iter().flatten().max().unwrap_or(0).clamp(1, cap);
+        let mut inner = match &self.field {
+            Some(_) => cap,
+            None => widest.into_iter().flatten().max().unwrap_or(0).clamp(1, cap),
+        };
+        let count = self.field.as_ref().map_or(self.items.len(), |field| field.editor.rows(inner));
         let mut wrapped = self.detail.as_deref().map(|detail| wrap_words(detail, inner)).unwrap_or_default();
         let full = usize::from(BORDER) + wrapped.len().min(DETAIL_ROWS) + count.max(1);
         let below = usize::from(container.bottom().saturating_sub(row + 1));
@@ -95,7 +121,7 @@ impl Popup {
         }
         let shown = count.min(body);
         let detail = wrapped.len().min(DETAIL_ROWS).min(body - shown);
-        if shown < count {
+        if shown < count && self.field.is_none() {
             inner = (inner + BAR).min(cap);
         }
         let outer = inner as u16 + chrome;
@@ -118,9 +144,45 @@ impl Popup {
             buffer.set_line(left, area.y + 1 + i as u16, &line, inner as u16);
         }
         let list = Rect::new(left, area.y + 1 + detail as u16, inner as u16, shown as u16);
+        if let Some(field) = &mut self.field {
+            self.offset = draw_field(buffer, list, field, self.offset);
+            return;
+        }
         let text = usize::from(box_columns(list, count).saturating_sub(MARKER_WIDTH));
         let lines: Vec<Line> = self.items.iter().map(|item| Line::raw(truncate(item, text))).collect();
         self.offset = follow_row(self.offset, self.cursor, shown, count);
         draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band()), true);
     }
+}
+
+fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {
+    let plain = key.modifiers.is_empty();
+    let control = key.modifiers == KeyModifiers::CONTROL;
+    match key.code {
+        KeyCode::Enter if plain => return Outcome::Gave(field.text().to_owned()),
+        KeyCode::Esc if plain => return Outcome::Back,
+        KeyCode::Tab | KeyCode::BackTab => {}
+        KeyCode::Char('u') if control => field.undo(),
+        KeyCode::Char('r') if control => field.redo(),
+        _ if inserted(&key) == Some('\n') => {}
+        _ => {
+            field.handle_key(key);
+        }
+    }
+    Outcome::None
+}
+
+fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usize) -> usize {
+    let visible = usize::from(area.height);
+    let total = field.editor.rows(usize::from(area.width));
+    let columns = usize::from(box_columns(area, total)).max(1);
+    let editor = &mut field.editor;
+    editor.set_width(columns);
+    let rows = editor.layout(columns);
+    let offset = follow_row(offset, editor.cursor_row(columns), visible, rows.len());
+    for (i, range) in rows.iter().skip(offset).take(visible).enumerate() {
+        buffer.set_line(area.x, area.y + i as u16, &editor.row(range.clone(), true), columns as u16 + 1);
+    }
+    scrollbar(buffer, area, offset, rows.len());
+    offset
 }

@@ -6,8 +6,7 @@ use serde_json::{Value, json};
 
 use super::app::Action;
 use super::board::{
-    Act, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run, removal,
-    removals,
+    Act, Ask, Board, Content, Run, account_actions, account_deletion, account_named, account_run, removal, removals,
 };
 use super::field::{self, Field, Row, Section, Target, limits};
 use super::theme::P;
@@ -151,12 +150,12 @@ impl Content for Library {
     }
 
     fn run(&self, row: &Row, act: Act) -> Option<Run> {
-        let name = |ask, text| Some(Run::Ask(Mode::Name { ask, text }));
+        let name = |ask, text| Some(Run::Name(ask, text));
         match act {
             Act::New => name(Ask::New(self.singular(row.kind?)), String::new()),
             Act::ImportCard => name(Ask::Import, String::new()),
             Act::Rename => name(Ask::Rename, naming(row)?.1),
-            Act::Delete => Some(Run::Ask(Mode::Delete(false))),
+            Act::Delete => Some(Run::Delete),
             Act::RenameAccount | Act::DeleteAccount => account_run(row, &act),
             Act::Remove(id) => Some(Run::Do(removal(row.field.as_ref()?, &id))),
             _ => None,

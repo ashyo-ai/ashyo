@@ -31,8 +31,8 @@ use serde_json::{Map, Value, json};
 
 use super::app::{Action, App, Focus, Generate, ListModels, Listing, Live, Report, Surface};
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, LOG_IN_BROWSER, LOG_IN_DEVICE, LOG_OUT, List,
-    Mode as BoardMode, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
+    LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::clipboard;
 use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
@@ -47,6 +47,7 @@ use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
 use super::popup::Popup;
+use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::theme::{P, palette};
@@ -502,25 +503,42 @@ fn description_row(app: &mut App) -> String {
     rows[rule + 1].clone()
 }
 
+fn field_text(app: &App) -> Option<String> {
+    popup(app).and_then(|popup| popup.field.as_ref()).map(|field| field.text().to_owned())
+}
+
+fn asked(app: &App) -> (Option<String>, Option<String>, Vec<String>) {
+    let popup = popup(app).expect("a popup is open");
+    (popup.title.clone(), popup.detail.clone(), popup.items.clone())
+}
+
 fn erase(app: &mut App) {
-    while let BoardMode::Name { text, .. } = board_mode(app) {
-        if text.is_empty() {
-            break;
-        }
+    while field_text(app).is_some_and(|text| !text.is_empty()) {
         press(app, &[KeyCode::Backspace]);
     }
 }
 
 fn run_act(app: &mut App, act: &str) {
     press(app, &[KeyCode::Tab]);
-    for _ in 0..10 {
-        if box_title(app).contains(&format!(": {act} — ")) {
+    assert_eq!(popup(app).map(|popup| popup.title.clone()), Some(None), "tab opens the row's actions in a menu");
+    for _ in 0..12 {
+        if highlighted(app).as_deref() == Some(act) {
             press(app, &[KeyCode::Enter]);
             return;
         }
         press(app, &[KeyCode::Tab]);
     }
-    panic!("no action {act:?}: {}", box_title(app));
+    panic!("no action {act:?}: {:?}", popup(app));
+}
+
+fn backs_to_menu(app: &mut App, act: &str) {
+    press(app, &[KeyCode::Esc]);
+    assert_eq!(
+        (popup(app).map(|popup| popup.title.clone()), highlighted(app).as_deref()),
+        (Some(None), Some(act)),
+        "esc goes back to the menu on the action"
+    );
+    press(app, &[KeyCode::Enter]);
 }
 
 fn acts(app: &mut App) -> Vec<String> {
@@ -1079,20 +1097,27 @@ fn the_key_help_lists_every_binding_and_every_command() {
     }
     let entries = keyshelp::entries(true, false);
     let row = |keys: &str| entries.iter().find(|(k, _)| k == keys).map(|(_, d)| d.clone()).unwrap_or_default();
-    for keys in ["tab (picker open)", "tab (settings open)", "tab (library open)"] {
-        assert!(
-            row(keys).ends_with(
-                "delete asks first: tab cycles keep and delete, enter answers, y deletes, and n or esc keeps it"
-            ),
-            "{keys}"
-        );
-    }
+    assert_eq!(
+        row("tab (picker open)"),
+        "open the highlighted chat's actions in a menu at its row: details and delete; delete asks first"
+    );
+    assert_eq!(
+        row("tab (settings open)"),
+        "open the highlighted row's actions in a menu at the row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, a changed value's reset, a model provider's removal; save as and rename ask for the name in the menu's place, delete asks first"
+    );
+    assert_eq!(
+        row("tab (library open)"),
+        "open the item row's actions in a menu at the row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; new and rename ask for the name and import card for the card's path in the menu's place, delete asks first"
+    );
+    assert_eq!(
+        row("tab / enter / esc (unsaved changes)"),
+        "switching a preset holding unsaved changes asks first in a menu at the row: discard and switch, save then switch, and cancel"
+    );
     assert_eq!(
         row("pageup / pagedown"),
         "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the focused pane"
     );
     assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
-    assert!(!row("tab (settings open)").contains("test"));
     assert_eq!(
         row("tab (transcript focused)"),
         "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe, previous or next swipe, and continue"
@@ -1335,10 +1360,11 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
     run_act(&mut app, "Import card");
-    app.handle_input(Event::Paste("card.png".to_owned()));
-    let BoardMode::Name { text, .. } = board_mode(&mut app) else { panic!("the card's path is asked for") };
-    assert_eq!(text, "card.png", "the library's question takes the paste");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    app.handle_input(Event::Paste("my\ncard".to_owned()));
+    app.read_clipboard = Box::new(|| Ok(".png".to_owned()));
+    ctrl(&mut app, 'v');
+    assert_eq!(field_text(&app).as_deref(), Some("my card.png"), "the name field takes the paste, a newline a space");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Esc]);
     command(&mut app, "/keys");
     app.handle_input(Event::Paste("lost".to_owned()));
     press(&mut app, &[KeyCode::Esc]);
@@ -1533,7 +1559,12 @@ fn mark(app: &mut App, index: usize) {
 }
 
 fn popup(app: &App) -> Option<&Popup> {
-    app.menu.as_ref().map(|menu| &menu.popup)
+    match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.popup(),
+        Some(Surface::Library(library)) => library.popup(),
+        Some(Surface::Picker(picker)) => picker.popup(),
+        _ => app.menu.as_ref().map(|menu| &menu.popup),
+    }
 }
 
 fn highlighted(app: &App) -> Option<String> {
@@ -1683,11 +1714,11 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert!((0..20).all(|y| (0..80).all(|x| buffer[(x, y)].bg != P.selected_bg)), "clears the highlights");
 }
 
-fn asks_delete(app: &mut App) {
+fn asks_delete(app: &mut App, title: &str, detail: Option<&str>) {
     let question = popup(app).expect("the question is open");
     assert_eq!(
         (question.title.as_deref(), question.detail.as_deref(), &question.items[..], highlighted(app).as_deref()),
-        (Some("Delete?"), None, &["Keep".to_owned(), "Delete".to_owned()][..], Some("Keep"))
+        (Some(title), detail, &["Keep".to_owned(), "Delete".to_owned()][..], Some("Keep"))
     );
     press(app, &[KeyCode::Char('y'), KeyCode::Char('n')]);
     assert_eq!(highlighted(app).as_deref(), Some("Keep"), "y and n do nothing");
@@ -1758,7 +1789,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     );
     mark(&mut app, 0);
     act(&mut app, "Delete");
-    asks_delete(&mut app);
+    asks_delete(&mut app, "Delete?", None);
     assert_eq!((draw(&mut app, 80, 30), app.layout.prompt).1, 0, "the question docks nothing");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(
@@ -1812,7 +1843,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     act(&mut app, "Previous swipe");
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
-    asks_delete(&mut app);
+    asks_delete(&mut app, "Delete?", None);
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(highlighted(&app).as_deref(), Some("Delete swipe"), "esc goes back to the menu on it");
     press(&mut app, &[KeyCode::Esc]);
@@ -2338,6 +2369,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_shows(&mut app, "1 unsaved change.");
     assert_eq!(acts(&mut app), ["Reset"]);
     run_act(&mut app, "Reset");
+    assert!(on_rows(&mut app), "an action that acts closes the menu");
     assert_shows(&mut app, "No unsaved changes.");
     assert_eq!(value_of(&mut app, "Port", 0), ("5002".to_owned(), false));
     open_category(&mut app, Category::Samplers);
@@ -2358,11 +2390,36 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
         "no Save, Rename, or Delete with nothing selected"
     );
     run_act(&mut app, "Save as");
-    assert_eq!(box_title(&mut app), "settings — save as: Untitled — enter: save, esc: cancel");
+    assert_eq!(asked(&app), (Some("Save as".to_owned()), None, Vec::new()), "a name field");
+    assert_eq!((field_text(&app).as_deref(), box_title(&mut app).as_str()), (Some("Untitled"), "settings"));
+    backs_to_menu(&mut app, "Save as");
+    press(&mut app, &[KeyCode::Home]);
+    type_text(&mut app, "My ");
+    chord(&mut app, KeyCode::Right, KeyModifiers::CONTROL);
+    type_text(&mut app, "!");
+    assert_eq!(field_text(&app).as_deref(), Some("My Untitled!"), "the composer's keys move and edit");
+    ctrl(&mut app, 'u');
+    assert_eq!(field_text(&app).as_deref(), Some("My Untitled"), "undo");
+    ctrl(&mut app, 'r');
+    for (code, modifiers) in [
+        (KeyCode::Tab, KeyModifiers::NONE),
+        (KeyCode::BackTab, KeyModifiers::SHIFT),
+        (KeyCode::Enter, KeyModifiers::SHIFT),
+        (KeyCode::Enter, KeyModifiers::ALT),
+        (KeyCode::Char('j'), KeyModifiers::CONTROL),
+    ] {
+        chord(&mut app, code, modifiers);
+    }
+    assert_eq!(
+        field_text(&app).as_deref(),
+        Some("My Untitled!"),
+        "redo, and tab and the newline chords insert nothing"
+    );
     erase(&mut app);
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
-    assert_refused(&mut app, "a name is required");
-    assert!(matches!(settings(&mut app).mode, BoardMode::Name { .. }), "the question stays");
+    assert_eq!(failure(&mut app).as_deref(), Some(NAME_REQUIRED), "a name is required");
+    assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open with its text");
+    erase(&mut app);
     type_text(&mut app, "Warm");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(app.notice, Some(Report::Notice("Saved as Warm.".to_owned())));
@@ -2374,42 +2431,27 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete", "Reset all", "Neutralize"]);
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "None");
-    assert_eq!(
-        box_title(&mut app),
-        "Unsaved changes: Discard and switch — enter: answer, tab: next, esc: cancel",
-        "the noun dropped to fit"
-    );
     press(&mut app, &[KeyCode::Tab]);
-    assert!(box_title(&mut app).contains("Unsaved changes: Save then switch"));
-    assert_eq!(
-        description_row(&mut app),
-        " Switching to None will discard the current changes unless you save them first."
-    );
+    assert_eq!(highlighted(&app).as_deref(), Some("Save then switch"));
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
     assert_shows(&mut app, "No unsaved changes.");
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Warm");
     run_act(&mut app, "Rename");
-    assert_eq!(box_title(&mut app), "settings — rename: Warm — enter: rename, esc: cancel");
-    let longer = " with a much longer name";
-    type_text(&mut app, longer);
-    assert_eq!(
-        box_at(&mut app, 80, 24).0,
-        "rename: Warm with a much longer name — enter: rename,…",
-        "at 80 columns only the noun is dropped, the rest cut"
-    );
-    press(&mut app, &vec![KeyCode::Backspace; longer.chars().count()]);
-    type_text(&mut app, "er");
+    assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Warm".to_owned())));
+    type_text(&mut app, " with a much longer name");
+    assert_eq!(box_at(&mut app, 80, 24).0, "settings", "the title row never shows the typed name");
+    erase(&mut app);
+    type_text(&mut app, "Warmer");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
     run_act(&mut app, "Delete");
-    assert_eq!(box_title(&mut app), "settings — Delete preset? [y/N]: keep — enter: answer, tab: next, esc: keep");
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer", "n keeps it");
-    run_act(&mut app, "Delete");
+    asks_delete(&mut app, "Delete preset?", None);
+    assert_eq!(box_title(&mut app), "settings");
+    backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer", "enter on keep keeps it");
+    assert!(on_rows(&mut app) && value_of(&mut app, "Preset", 0).0 == "Warmer", "enter on keep keeps it");
     run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "None");
@@ -2570,9 +2612,8 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     select_row(&mut app, "Preset", 1);
     assert_eq!(acts(&mut app), ["Save", "Save as", "Rename", "Delete"]);
     run_act(&mut app, "Delete");
-    assert_eq!(box_title(&mut app), "settings — Delete Aria? [y/N]: keep — enter: answer, tab: next, esc: keep");
-    assert_shows(&mut app, "Chats using this character will switch to Assistant.");
-    press(&mut app, &[KeyCode::Esc]);
+    asks_delete(&mut app, "Delete Aria?", Some("Chats using this character will switch to Assistant."));
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(on_rows(&mut app));
     select_row(&mut app, "Preset", 0);
     assert_eq!(acts(&mut app), ["Save as", "Rename"], "the default persona is not deleted, and unchanged is not saved");
@@ -2976,7 +3017,34 @@ fn the_model_and_model_provider_rows_list_in_place() {
 }
 
 #[test]
-fn a_switch_over_unsaved_changes_asks_in_the_title_row() {
+fn a_box_popup_opens_under_its_row_or_above_it_near_the_window_s_bottom() {
+    let (mut app, _events) = start("box-popup");
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Participants);
+    select_row(&mut app, "Preset", 1);
+    press(&mut app, &[KeyCode::Tab]);
+    for (height, edge, below) in [(30, "╭", true), (20, "╰", false)] {
+        let buffer = draw(&mut app, 80, height);
+        let window = box_areas(buffer.area).2;
+        let marker = (window.y..window.bottom())
+            .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].symbol() == "❯")
+            .min_by_key(|&(x, _)| x);
+        let (x, y) = marker.expect("the highlighted row's marker");
+        assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
+        let border = if below { y + 1 } else { y - 1 };
+        assert_eq!(
+            buffer[(x + MARKER_WIDTH, border)].symbol(),
+            edge,
+            "at the row's text start, {} it:\n{}",
+            if below { "under" } else { "above" },
+            rows(&buffer).join("\n")
+        );
+    }
+}
+
+#[test]
+fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     let (mut app, _events) = start("settings-switch");
     app.runtime.save_library_object(Kind::SystemPrompt, None, "Terse", &Map::new()).unwrap();
     new_chat(&mut app);
@@ -2992,15 +3060,18 @@ fn a_switch_over_unsaved_changes_asks_in_the_title_row() {
     assert!(on_rows(&mut app), "the selection again asks nothing");
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Terse");
-    assert!(box_title(&mut app).contains("Unsaved changes: Discard and switch"));
-    assert_eq!(
-        description_row(&mut app),
-        " Switching to Terse will discard the current changes unless you save them first."
-    );
+    let answers = ["Discard and switch", "Save then switch", "Cancel"].map(str::to_owned).to_vec();
+    let detail = "Switching to Terse will discard the current changes unless you save them first.";
+    assert_eq!(asked(&app), (Some("Unsaved changes".to_owned()), Some(detail.to_owned()), answers));
+    assert_eq!((highlighted(&app).as_deref(), box_title(&mut app).as_str()), (Some("Discard and switch"), "settings"));
+    assert!(!description_row(&mut app).contains("Switching"), "the description area describes the row");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert!(box_title(&mut app).contains("Unsaved changes: Cancel"));
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app) && value_of(&mut app, "Preset", 0).0 == selected, "cancel keeps it");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, "Terse");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(on_rows(&mut app) && value_of(&mut app, "Preset", 0).0 == selected, "esc cancels it");
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Terse");
     press(&mut app, &[KeyCode::Enter]);
@@ -3019,11 +3090,15 @@ fn a_switch_over_unsaved_changes_asks_in_the_title_row() {
     set_field(&mut app, "Temperature", 0, "0.3");
     pick(&mut app, "Preset", 0, "Cold");
     assert_eq!(
-        description_row(&mut app),
-        " Switching to Cold will discard the current changes. No selected item to save into."
+        asked(&app),
+        (
+            Some("Unsaved changes".to_owned()),
+            Some("Switching to Cold will discard the current changes. No selected item to save into.".to_owned()),
+            vec!["Discard and switch".to_owned(), "Cancel".to_owned()]
+        ),
+        "so no Save then switch"
     );
     press(&mut app, &[KeyCode::Tab]);
-    assert!(box_title(&mut app).contains("Unsaved changes: Cancel"), "so no Save then switch");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Cold");
     assert_eq!(value_of(&mut app, "Temperature", 0), ("0.2".to_owned(), false));
@@ -3354,49 +3429,51 @@ fn a_list_reads_the_same_in_every_row_and_note() {
     assert_eq!(value_of(&mut app, "Model providers", 0).0, shown, "the library row");
     select_row(&mut app, "Model providers", 0);
     run_act(&mut app, "Remove cerebras");
+    assert!(on_rows(&mut app), "a removal closes the menu");
     run_act(&mut app, "Remove stepfun");
     assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
 }
 
 #[test]
-fn the_title_row_runs_the_toolbar() {
+fn the_item_row_s_actions_open_in_a_popup() {
     let (mut app, _events) = start("library-toolbar");
     errors_naming("");
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
     assert_eq!(acts(&mut app), ["New", "Rename", "Delete"], "no Import card but on the characters");
     run_act(&mut app, "New");
-    assert!(box_title(&mut app).starts_with("library — new persona: "), "{}", box_title(&mut app));
+    assert_eq!((asked(&app).0, field_text(&app)), (Some("New persona".to_owned()), Some(String::new())));
+    assert_eq!(box_title(&mut app), "library");
     type_text(&mut app, "Ada");
     press(&mut app, &[KeyCode::Enter]);
     assert_refused(&mut app, "the name is taken");
-    assert!(matches!(board_mode(&mut app), BoardMode::Name { .. }), "the question stays until a name is taken");
+    assert_eq!(field_text(&app).as_deref(), Some("Ada"), "the field stays open until a name is taken");
     erase(&mut app);
     type_text(&mut app, "Bob");
     press(&mut app, &[KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && on_rows(&mut app) && shown(&mut app) == "Bob", "the new item shown");
     run_act(&mut app, "Rename");
-    assert_eq!(box_title(&mut app), "library — rename: Bob — enter: rename, esc: cancel", "the name to change");
+    assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Bob".to_owned())), "the name");
     erase(&mut app);
     type_text(&mut app, "Robert");
     press(&mut app, &[KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Robert");
     run_act(&mut app, "Delete");
-    assert_eq!(
-        box_title(&mut app),
-        format!("library — {DELETE_ITEM} [y/N]: keep — enter: answer, tab: next, esc: keep")
-    );
-    assert_eq!(description_row(&mut app), " Robert");
-    press(&mut app, &[KeyCode::Char('n')]);
-    assert!(on_rows(&mut app) && shown(&mut app) == "Robert", "n keeps it");
+    asks_delete(&mut app, DELETE_ITEM, Some("Robert"));
+    assert_ne!(description_row(&mut app), " Robert", "the line lives in the popup");
+    backs_to_menu(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(on_rows(&mut app) && shown(&mut app) == "Robert", "enter on keep keeps it");
     run_act(&mut app, "Delete");
-    press(&mut app, &[KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) != "Robert", "the first item shown");
     highlight_kind(&mut app, Kind::Character);
     assert_eq!(acts(&mut app), ["New", "Import card", "Rename", "Delete"]);
     run_act(&mut app, "Import card");
-    assert!(box_title(&mut app).starts_with("library — import card: "));
-    assert_eq!(description_row(&mut app), " Path to a .json or .png file.");
+    assert_eq!(asked(&app), (Some("Import card".to_owned()), Some(CARD_PATH.to_owned()), Vec::new()));
+    press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
+    assert_eq!((failure(&mut app), field_text(&app)), (None, Some(" ".to_owned())), "an empty path does nothing");
+    erase(&mut app);
     let card = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/library-toolbar/card.json");
     let directory = card.parent().unwrap().to_str().unwrap().to_owned();
     for path in ["/nonexistent/card.png", &directory] {
@@ -3405,7 +3482,7 @@ fn the_title_row_runs_the_toolbar() {
         let refusal = format!("No card file at {path}.");
         assert_eq!(failure(&mut app), Some(refusal.clone()), "a path naming no file is the user's to fix");
         assert_eq!(errors_naming(&refusal), 0, "a refusal is not logged");
-        assert!(matches!(board_mode(&mut app), BoardMode::Name { .. }), "the question stays");
+        assert_eq!(field_text(&app).as_deref(), Some(path), "the field stays open with its text");
         erase(&mut app);
     }
     fs::write(&card, "{}").unwrap();
@@ -3439,7 +3516,10 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     );
     assert_eq!(acts(&mut app), ["New"]);
     press(&mut app, &[KeyCode::Enter]);
-    assert!(box_title(&mut app).starts_with("library — new sampler preset: "));
+    assert_eq!(asked(&app).0.as_deref(), Some("New sampler preset"), "enter runs the only action");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(on_rows(&mut app), "esc closes a field with no menu behind it");
+    press(&mut app, &[KeyCode::Enter]);
     type_text(&mut app, "Warm");
     press(&mut app, &[KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Warm");
@@ -3621,15 +3701,19 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(picker_box(&mut app).0, "chats — Tea party: details — enter: show, tab: delete, esc: back");
-    assert_eq!(
-        box_at(&mut app, 84, 24).0,
-        "Tea party: details — enter: show, tab: delete, esc: back",
-        "a narrow title drops the prefix before the chat's name"
-    );
+    assert_eq!(asked(&app), (None, None, vec!["Details".to_owned(), "Delete".to_owned()]), "tab opens a menu");
+    assert_eq!(picker_box(&mut app).0, "chats", "the title reads the box's name alone");
     type_text(&mut app, "x");
-    press(&mut app, &[KeyCode::Down]);
-    assert_eq!(picker(&mut app).text, "", "the title row owns the keys");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(picker(&mut app).text, "", "the menu owns the keys");
+    let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
+    app.handle_input(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 10,
+        row: 10,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
     press(&mut app, &[KeyCode::Enter]);
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "chats — Tea party: details — esc: back");
@@ -3656,23 +3740,16 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
         picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id,
         "esc returns to the rows"
     );
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
-    assert_eq!(picker_box(&mut app).0, "chats — Tea party: delete — enter: delete, tab: details, esc: back");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    asks_delete(&mut app, "Delete Tea party?", None);
+    assert_eq!(picker_box(&mut app).0, "chats");
+    backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(picker_box(&mut app).0, "chats — Tea party — Delete? [y/N]: keep — enter: answer, tab: next, esc: keep");
-    press(&mut app, &[KeyCode::Char('Y'), KeyCode::Char('n')]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "n keeps it");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Enter]);
     assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "enter on keep keeps it");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab]);
-    assert_eq!(
-        picker_box(&mut app).0,
-        "chats — Tea party — Delete? [y/N]: delete — enter: answer, tab: next, esc: keep"
-    );
-    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "tab cycles back to keep");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Char('y')]);
-    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "y deletes it");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Esc]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows, "esc closes the menu");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "enter on delete deletes it");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/close");
     let doomed = saved_chat(&app, "Doomed");
@@ -5398,8 +5475,12 @@ fn the_account_row_manages_the_provider_s_accounts() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Work", "None", ADD_ACCOUNT], "the provider's accounts, read as the list opens");
     choose(&mut app, ADD_ACCOUNT);
+    assert_eq!(asked(&app).0.as_deref(), Some("Account"));
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(on_rows(&mut app), "esc closes a field opened from the list");
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, ADD_ACCOUNT);
     type_text(&mut app, " Home  Base ");
-    assert_eq!(box_title(&mut app), "settings — account:  Home  Base  — enter: add, esc: cancel");
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app));
     assert_eq!(value_of(&mut app, "Account", 0), ("Home Base".to_owned(), true), "added, collapsed, and chosen");
@@ -5419,15 +5500,14 @@ fn the_account_row_manages_the_provider_s_accounts() {
     select_row(&mut app, "Account", 0);
     assert_eq!(acts(&mut app), ["Rename account", "Delete account", "Reset"]);
     run_act(&mut app, "Rename account");
-    assert_eq!(box_title(&mut app), "settings — rename: Home Base — enter: rename, esc: cancel");
+    assert_eq!((asked(&app).0, field_text(&app)), (Some("Rename".to_owned()), Some("Home Base".to_owned())));
     erase(&mut app);
     type_text(&mut app, "Office");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Account", 0), ("Office".to_owned(), true));
     run_act(&mut app, "Delete account");
-    assert_eq!(box_title(&mut app), "settings — Delete Office? [y/N]: keep — enter: answer, tab: next, esc: keep");
-    assert_eq!(description_row(&mut app).trim(), ACCOUNT_DELETION);
-    press(&mut app, &[KeyCode::Char('y')]);
+    asks_delete(&mut app, "Delete Office?", Some(ACCOUNT_DELETION));
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(failure(&mut app), None);
     assert_eq!(value_of(&mut app, "Account", 0), ("None".to_owned(), false));
     press(&mut app, &[KeyCode::Enter]);
@@ -5707,19 +5787,19 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     assert!(!rows(&mut app)[0].enabled, "enter toggles and saves the row's flag");
     assert_eq!(value_of(&mut app, "Rows", 0).0, "5 of 6 enabled");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(box_title(&mut app), "settings — Rows: Move down — enter: run, tab: next, esc: back");
-    press(&mut app, &[KeyCode::Tab]);
-    assert!(box_title(&mut app).contains("Rows: Edit prefix"));
+    assert_eq!(asked(&app), (None, None, vec!["Move down".to_owned(), "Edit prefix".to_owned()]));
+    assert_eq!(box_title(&mut app), "settings");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(on_rows(&mut app), "esc backs out");
+    assert!(on_rows(&mut app), "esc closes the menu");
     run_act(&mut app, "Move down");
     let sections: Vec<&str> = rows(&mut app).iter().map(|row| row.section.label()).collect();
     assert_eq!(sections[..2], ["Lore (early)", "System prompt"]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "the highlight follows the row");
     assert_eq!(acts(&mut app), ["Move up", "Move down", "Edit prefix"]);
     run_act(&mut app, "Edit prefix");
+    assert_eq!((asked(&app).0, field_text(&app)), (Some("Prefix".to_owned()), Some(String::new())));
+    backs_to_menu(&mut app, "Edit prefix");
     type_text(&mut app, "S: ");
-    assert_eq!(box_title(&mut app), "settings — prefix: S:  — enter: set, esc: cancel");
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app));
     assert_eq!(rows(&mut app)[1].prefix, "S: ");
@@ -5757,11 +5837,11 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     assert!(on_rows(&mut app));
     assert_eq!(greetings(&mut app)[0], greeting("Howdy.", false));
     run_act(&mut app, "Delete");
-    assert_eq!(box_title(&mut app), "library — Delete this entry? [y/N]: keep — enter: answer, tab: next, esc: keep");
+    asks_delete(&mut app, DELETE_ENTRY, Some("Howdy."));
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(greetings(&mut app).len(), 2, "keep is the answer shown first");
     run_act(&mut app, "Delete");
-    press(&mut app, &[KeyCode::Char('y')]);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(greetings(&mut app), [greeting("Hello.", true)]);
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(entry_text(&mut app).as_deref(), Some(""), "the blank last sub-row");

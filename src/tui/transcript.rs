@@ -428,7 +428,7 @@ impl App {
             return;
         };
         match (menu.popup.handle_key(key), menu.pending.take()) {
-            (Outcome::None, pending) => menu.pending = pending,
+            (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
             (Outcome::Back, Some((_, back))) => {
                 let turn = menu.turn.clone();
                 let labels = self.action_labels(&turn);

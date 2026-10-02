@@ -6,7 +6,7 @@ const HISTORY_LIMIT: usize = 500;
 
 type State = (String, usize);
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Composer {
     pub editor: Editor,
     undo: Vec<State>,
