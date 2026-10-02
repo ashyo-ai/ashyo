@@ -2247,7 +2247,7 @@ fn each_control_edits_its_value_in_its_row() {
     set_field(&mut app, "Logit bias", 0, "{\"1\":");
     let refusal = failure(&mut app).unwrap();
     assert!(refusal.starts_with("Invalid JSON: "), "{refusal}");
-    replace(&mut app, "[[1, -1]]");
+    replace(&mut app, "{\"1\": -1}");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None, "JSON");
     open_category(&mut app, Category::Prompt);
@@ -2291,10 +2291,10 @@ fn each_sampler_group_is_its_heading_over_its_fields() {
     let (_, rows) = picker_box(&mut app);
     let rows: Vec<&str> = rows.iter().map(|row| row.split('│').nth(1).unwrap_or_default().trim()).collect();
     let at = rows.iter().position(|row| *row == "Output").unwrap_or_else(|| panic!("no heading: {rows:?}"));
-    let labels: Vec<&str> = rows[at + 1..at + 4].iter().map(|row| row.split("  ").next().unwrap()).collect();
-    assert_eq!(labels, ["Max length", "Seed", "Beams"], "{rows:?}");
-    assert_eq!(rows[at + 5], "Sampling", "{rows:?}");
-    assert!(rows[at + 6].starts_with("Temperature"), "{rows:?}");
+    let labels: Vec<&str> = rows[at + 1..at + 3].iter().map(|row| row.split("  ").next().unwrap()).collect();
+    assert_eq!(labels, ["Max length", "Seed"], "{rows:?}");
+    assert_eq!(rows[at + 4], "Sampling", "{rows:?}");
+    assert!(rows[at + 5].starts_with("Temperature"), "{rows:?}");
     assert!(!rows.iter().any(|row| row.contains(" fields")), "no row counts a group's fields: {rows:?}");
 }
 

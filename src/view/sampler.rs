@@ -209,7 +209,6 @@ fn text_completions() -> Spec<SamplerField<()>> {
             vec![
                 sampler("max_tokens", labeled("Max length", range(int(1), None))),
                 sampler("seed", range(int(-1), None)),
-                sampler("num_beams", labeled("Beams", whole())),
             ],
         ),
         (
@@ -223,6 +222,7 @@ fn text_completions() -> Spec<SamplerField<()>> {
                 sampler("top_a", labeled("Top A", unit())),
                 sampler("typical_p", labeled("Typical P", unit())),
                 sampler("tfs", labeled("TFS", unit())),
+                sampler("top_n_sigma", labeled("Top N sigma", real_number())),
             ],
         ),
         (
@@ -258,7 +258,7 @@ fn text_completions() -> Spec<SamplerField<()>> {
                         ..labeled("Banned tokens/strings", short("Banned", control(Control::BannedTokens)))
                     },
                 ),
-                sampler("logit_bias", control(Control::Json)),
+                sampler("logit_bias", Draft { nullable: true, ..control(Control::Json) }),
                 sampler("stop", control(Control::Json)),
             ],
         ),
@@ -278,15 +278,6 @@ fn text_completions() -> Spec<SamplerField<()>> {
                 sampler("repetition_penalty", short("Penalty", real_number())),
                 sampler("repetition_penalty_range", short("Range", whole())),
                 sampler("repetition_penalty_slope", short("Slope", real_number())),
-                sampler("repetition_penalty_decay", short("Decay", real_number())),
-                sampler("repetition_penalty_size", short("Size", whole())),
-            ],
-        ),
-        (
-            "Penalties",
-            Some(9),
-            vec![
-                sampler("frequency_penalty", short("Frequency", real_number())),
                 sampler("presence_penalty", short("Presence", real_number())),
             ],
         ),
@@ -296,17 +287,6 @@ fn text_completions() -> Spec<SamplerField<()>> {
             vec![
                 sampler("smoothing_factor", short("Factor", real_number())),
                 sampler("smoothing_curve", short("Curve", real_number())),
-            ],
-        ),
-        (
-            "Tail filtering",
-            Some(8),
-            vec![
-                sampler("epsilon_cutoff", short("Epsilon", real_number())),
-                sampler("eta_cutoff", short("Eta", real_number())),
-                sampler("min_keep", whole()),
-                sampler("skew", real_number()),
-                sampler("top_n_sigma", labeled("Top N sigma", real_number())),
             ],
         ),
         (
@@ -321,17 +301,14 @@ fn text_completions() -> Spec<SamplerField<()>> {
             "Dynamic temperature",
             Some(8),
             vec![
-                sampler("dynamic_temperature", short("DynaTemp", control(Control::Boolean))),
-                sampler("dynamic_temperature_min", short("Min", real_number())),
-                sampler("dynamic_temperature_max", short("Max", real_number())),
+                sampler("dynamic_temperature_range", short("Range", range(real(0.0), None))),
                 sampler("dynamic_temperature_exponent", short("Exponent", real_number())),
             ],
         ),
         (
-            "Special tokens / sampling",
+            "EOS token",
             Some(10),
             vec![
-                sampler("do_sample", labeled("Sample", control(Control::Boolean))),
                 sampler("ban_eos_token", labeled("Ban EOS token", control(Control::Boolean))),
                 sampler("ignore_eos_token", labeled("Ignore EOS token", control(Control::Boolean))),
             ],

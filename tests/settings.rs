@@ -658,9 +658,52 @@ fn sampler_keys_are_the_protocols_schema_fields_in_order() {
         ]
     );
     let text = config.sampler_keys(Protocol::TextCompletions);
-    assert_eq!(text.first().map(String::as_str), Some("adaptive_decay"));
-    assert_eq!(text.last().map(String::as_str), Some("xtc_threshold"));
-    assert_eq!(text.len(), 54);
+    assert_eq!(text.len(), 40);
+    assert_eq!(
+        text,
+        [
+            "adaptive_decay",
+            "adaptive_target",
+            "ban_eos_token",
+            "banned_tokens",
+            "dry_allowed_length",
+            "dry_base",
+            "dry_multiplier",
+            "dry_penalty_last_n",
+            "dry_sequence_breakers",
+            "dynamic_temperature_exponent",
+            "dynamic_temperature_range",
+            "grammar_retain_state",
+            "grammar_string",
+            "ignore_eos_token",
+            "logit_bias",
+            "max_tokens",
+            "min_p",
+            "mirostat_eta",
+            "mirostat_mode",
+            "mirostat_tau",
+            "presence_penalty",
+            "render_special",
+            "repetition_penalty",
+            "repetition_penalty_range",
+            "repetition_penalty_slope",
+            "sampler_order",
+            "seed",
+            "smoothing_curve",
+            "smoothing_factor",
+            "stop",
+            "temperature",
+            "tfs",
+            "top_a",
+            "top_k",
+            "top_n_sigma",
+            "top_p",
+            "trim_stop",
+            "typical_p",
+            "xtc_probability",
+            "xtc_threshold"
+        ]
+    );
 }
 
 #[test]
@@ -914,12 +957,16 @@ fn every_refused_value_reads_in_its_fields_label_through_every_path() {
         ("temperature", json!("hot"), "Temperature must be a number."),
         ("temperature", json!(null), "Temperature is required."),
         ("max_tokens", json!(2.5), "Max length must be an integer."),
-        ("dynamic_temperature", json!("yes"), "Dynamic temperature must be true or false."),
+        ("ban_eos_token", json!("yes"), "Ban EOS token must be true or false."),
         ("stop", json!("END"), "Invalid value for Stop."),
         ("top_k", json!(-1), ""),
         ("dry_penalty_last_n", json!(-1), ""),
         ("adaptive_target", json!(-1.0), ""),
         ("dynamic_temperature_exponent", json!(0), ""),
+        ("dynamic_temperature_range", json!(-1), "Dynamic temperature range must be 0.0 or higher."),
+        ("logit_bias", json!([]), "Invalid value for Logit bias."),
+        ("logit_bias", json!({"1": 5}), ""),
+        ("logit_bias", json!(null), ""),
         ("temperature", json!(5), ""),
         (
             "trim_stop",

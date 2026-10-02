@@ -341,18 +341,14 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequence
     let chat = chat(&mut config, koboldcpp::KEY, None);
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let expected = json!({
-        "adaptive_decay": 0.9, "adaptive_target": -0.01, "add_bos_token": true,
-        "ban_eos_token": false, "do_sample": true, "dry_allowed_length": 2, "dry_base": 1.75,
-        "dry_multiplier": 0, "dry_penalty_last_n": -1,
-        "dry_sequence_breakers": ["\n", ":", "\"", "*"], "dynatemp": false,
-        "dynatemp_exponent": 1, "temp_max": 2, "temp_min": 0, "epsilon_cutoff": 0,
-        "eta_cutoff": 0, "frequency_penalty": 0, "grammar_retain_state": false,
-        "ignore_eos_token": false, "logit_biases": [], "max_length": 1024, "min_keep": 0,
-        "min_p": 0.01, "mirostat_eta": 0.1, "mirostat": 0, "mirostat_tau": 5, "num_beams": 1,
-        "presence_penalty": 0, "render_special": false, "rep_pen": 1.1, "rep_pen_decay": 0,
-        "rep_pen_range": 0, "rep_pen_size": 0, "rep_pen_slope": 1,
-        "sampler_order": [6, 0, 1, 3, 4, 2, 5], "skew": 0, "skip_special_tokens": true,
-        "smoothing_curve": 1, "smoothing_factor": 0, "spaces_between_special_tokens": true,
+        "adaptive_decay": 0.9, "adaptive_target": -0.01, "ban_eos_token": false,
+        "dry_allowed_length": 2, "dry_base": 1.75, "dry_multiplier": 0, "dry_penalty_last_n": -1,
+        "dry_sequence_breakers": ["\n", ":", "\"", "*"], "dynatemp_exponent": 1,
+        "dynatemp_range": 0, "grammar_retain_state": false, "bypass_eos": false,
+        "logit_bias": null, "max_length": 1024, "min_p": 0.01, "mirostat_eta": 0.1,
+        "mirostat": 0, "mirostat_tau": 5, "presence_penalty": 0, "render_special": false,
+        "rep_pen": 1.1, "rep_pen_range": 0, "rep_pen_slope": 1,
+        "sampler_order": [6, 0, 1, 3, 4, 2, 5], "smoothing_curve": 1, "smoothing_factor": 0,
         "stop_sequence": ["User:", "Assistant:", "System:"], "temperature": 1, "tfs": 1,
         "top_a": 0, "top_k": 0, "nsigma": 0, "top_p": 0.95, "trim_stop": true,
         "typical": 1, "xtc_probability": 0, "xtc_threshold": 0.1
@@ -361,6 +357,19 @@ fn koboldcpp_samplers_are_the_active_ones_under_its_names_with_the_stop_sequence
     let names: Vec<&str> = inputs.samplers.iter().map(|(n, _)| n.as_str()).collect();
     let expected_names: Vec<&str> = expected.as_object().unwrap().keys().map(|k| k.as_str()).collect();
     assert_eq!(names, expected_names);
+}
+
+#[test]
+fn koboldcpp_takes_the_dynamic_temperature_range_and_logit_bias_object() {
+    let mut config = config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    let patch = settings_patch!(
+        sampler_overrides: map(json!({"dynamic_temperature_range": 0.5, "logit_bias": {"1": 5}})),
+    );
+    chat.update_settings(&mut config, &patch).unwrap();
+    let samplers = sampler_pairs(&Inputs::freeze(&chat, &config).unwrap());
+    assert_eq!(samplers["dynatemp_range"], json!(0.5));
+    assert_eq!(samplers["logit_bias"], json!({"1": 5}));
 }
 
 #[test]

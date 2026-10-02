@@ -392,9 +392,36 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(settings.sampler_preset.as_deref(), Some("Precise"));
     assert_eq!(settings.sampler_presets, ["Precise"]);
+    let group = |title, compact_size, keys| Group { title, compact_size, keys };
     assert_eq!(
-        settings.samplers.sampler_groups[0],
-        Group { title: "Output", compact_size: Some(9), keys: vec!["max_tokens", "seed", "num_beams"] }
+        settings.samplers.sampler_groups,
+        [
+            group("Output", Some(9), vec!["max_tokens", "seed"]),
+            group(
+                "Sampling",
+                Some(8),
+                vec!["temperature", "min_p", "top_p", "top_k", "top_a", "typical_p", "tfs", "top_n_sigma"],
+            ),
+            group("XTC", Some(9), vec!["xtc_threshold", "xtc_probability"]),
+            group(
+                "DRY",
+                Some(8),
+                vec!["dry_multiplier", "dry_base", "dry_allowed_length", "dry_penalty_last_n", "dry_sequence_breakers"],
+            ),
+            group("Filters / bans", None, vec!["banned_tokens", "logit_bias", "stop"]),
+            group("Mirostat", Some(9), vec!["mirostat_mode", "mirostat_tau", "mirostat_eta"]),
+            group(
+                "Repetition",
+                Some(9),
+                vec!["repetition_penalty", "repetition_penalty_range", "repetition_penalty_slope", "presence_penalty"],
+            ),
+            group("Smoothing", Some(9), vec!["smoothing_factor", "smoothing_curve"]),
+            group("Adaptive", Some(8), vec!["adaptive_target", "adaptive_decay"]),
+            group("Dynamic temperature", Some(8), vec!["dynamic_temperature_range", "dynamic_temperature_exponent"]),
+            group("EOS token", Some(10), vec!["ban_eos_token", "ignore_eos_token"]),
+            group("Grammar", None, vec!["grammar_string", "grammar_retain_state"]),
+            group("Sampler order", None, vec!["sampler_order"]),
+        ]
     );
     let fields = &settings.samplers.sampler_fields;
     let temperature = find(fields, "temperature");

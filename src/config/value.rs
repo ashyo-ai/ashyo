@@ -15,14 +15,9 @@ pub(crate) fn normalize(value: Value) -> Value {
             _ => Value::Number(number),
         },
         Value::Array(elements) => Value::Array(elements.into_iter().map(normalize).collect()),
-        Value::Object(object) => Value::Object(
-            (object.into_iter())
-                .map(|(key, value)| match value {
-                    Value::Array(_) if key == "logit_bias" => (key, value),
-                    value => (key, normalize(value)),
-                })
-                .collect(),
-        ),
+        Value::Object(object) => {
+            Value::Object(object.into_iter().map(|(key, value)| (key, normalize(value))).collect())
+        }
         other => other,
     }
 }
@@ -109,6 +104,7 @@ validators! {
     positive_integer_or_null: Option<i64> => int(1), None;
     port_or_null: Option<i64> => int(1), int(65535);
     non_negative_integer: i64 => int(0), None;
+    non_negative_real: f64 => real(0.0), None;
     at_least_minus_one: i64 => int(-1), None;
     mirostat_mode: i64 => int(0), int(2);
     unit_interval: f64 => real(0.0), real(1.0);
