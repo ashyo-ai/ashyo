@@ -14,7 +14,6 @@ mod inspector;
 mod keyshelp;
 mod library;
 mod markdown;
-mod overlay;
 mod picker;
 mod popup;
 mod scroll;

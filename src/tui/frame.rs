@@ -5,15 +5,15 @@ use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
+use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::Paragraph;
+use ratatui::widgets::{Block, Clear, Paragraph};
 
 use super::app::{App, End, Focus, Surface};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
-use super::overlay::bordered;
 use super::scroll::{draw_lines, draw_list, fitted, follow_row, scrollbar};
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::{Point, Spot, matches};
@@ -491,7 +491,10 @@ impl App {
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
-        bordered(frame.buffer_mut(), border);
+        let cleared = Rect { x: border.x.saturating_sub(1), width: border.width + 2, ..border }.intersection(screen);
+        frame.render_widget(Clear, cleared);
+        frame.buffer_mut().set_style(cleared, theme::screen());
+        frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
         let heading = match surface {
             Surface::Keys(offset) => {
                 let keys = fitted(window, |width| keyshelp::lines(width, enhanced, inspector), Vec::len);

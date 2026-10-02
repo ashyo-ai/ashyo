@@ -1,14 +1,15 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
+use ratatui::symbols::border;
 use ratatui::text::Line;
+use ratatui::widgets::{Block, Clear, Widget};
 
 use super::composer::Composer;
 use super::editor::{EditKind, Editor, inserted};
 use super::format::{truncate, width, wrap_words};
-use super::overlay::bordered;
 use super::scroll::{MARKER_WIDTH, box_columns, draw_list, follow_row, scrollbar};
-use super::theme::{P, band, bold, fg};
+use super::theme::{self, P, band, bold, fg};
 
 pub const KEEP: usize = 0;
 pub const DELETE: usize = 1;
@@ -126,7 +127,10 @@ impl Popup {
         let outer = inner as u16 + chrome;
         let x = column.min(container.right().saturating_sub(outer)).max(container.x);
         let area = Rect::new(x, top as u16, outer, height as u16).intersection(container);
-        let left = bordered(buffer, area).x + PADDING;
+        Clear.render(area, buffer);
+        buffer.set_style(area, theme::screen());
+        Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)).render(area, buffer);
+        let left = area.x + BORDER / 2 + PADDING;
         if let Some(title) = &self.title {
             let title = Line::styled(format!(" {} ", truncate(title, inner.saturating_sub(2))), bold(P.text));
             buffer.set_line(area.x + 2, area.y, &title, inner as u16);
