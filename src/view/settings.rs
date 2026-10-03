@@ -12,7 +12,6 @@ use crate::config::{Config, Kind, Protocol, ProviderKey};
 pub struct ParticipantOption {
     pub name: String,
     pub description: String,
-    pub default: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,10 +86,9 @@ impl ChatSettings {
         let provider_key = state.provider(config);
         let provider = provider_key.map(|key| config.provider(key));
         let protocol = state.protocol(config);
-        let participant = |kind: Kind, name: &str, description: &str| ParticipantOption {
+        let participant = |name: &str, description: &str| ParticipantOption {
             name: name.to_owned(),
             description: description.to_owned(),
-            default: kind.default_name() == Some(name),
         };
         let system_prompt = state.setting(config, Kind::SystemPrompt, "content")?;
         let template_fields = |kind: Kind, template: Map<String, Value>| -> Vec<LibraryField<ItemValue>> {
@@ -143,10 +141,10 @@ impl ChatSettings {
             persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),
             personas: (config.personas.iter())
-                .map(|persona| participant(Kind::Persona, &persona.name, &persona.description))
+                .map(|persona| participant(&persona.name, &persona.description))
                 .collect(),
             characters: (config.characters.iter())
-                .map(|character| participant(Kind::Character, &character.name, &character.description))
+                .map(|character| participant(&character.name, &character.description))
                 .collect(),
             connection_presets: (config.connection_presets.iter())
                 .map(|preset| ConnectionPresetOption {

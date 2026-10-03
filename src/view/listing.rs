@@ -1,71 +1,9 @@
-use std::cmp::Ordering;
-
+use crate::chat::Meta;
 use crate::runtime::{Catalog, CatalogEntry};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ChatSort {
-    DisplayName,
-    TimeCreated,
-    TimeModified,
-    TurnCount,
-    Duration,
-    FileSize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChatQuery {
-    pub page: usize,
-    pub page_size: usize,
-    pub sort_by: ChatSort,
-    pub ascending: bool,
-    pub query: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ChatList {
-    pub items: Option<Vec<CatalogEntry>>,
-    pub total: usize,
-}
-
-fn matches(entry: &CatalogEntry, query: &str) -> bool {
-    let meta = &entry.meta;
-    [&entry.display_name, &meta.last_message_excerpt, &meta.persona, &meta.character]
-        .into_iter()
-        .chain(&meta.personas)
-        .chain(&meta.characters)
-        .any(|text| text.to_lowercase().contains(query))
-}
-
-fn compare(sort: ChatSort, a: &CatalogEntry, b: &CatalogEntry) -> Ordering {
-    let (a_meta, b_meta) = (&a.meta, &b.meta);
-    match sort {
-        ChatSort::DisplayName => a.display_name.cmp(&b.display_name),
-        ChatSort::TimeCreated => a_meta.time_created.cmp(&b_meta.time_created),
-        ChatSort::TimeModified => {
-            let modified = |meta: &crate::chat::Meta| meta.time_modified.unwrap_or(meta.time_created);
-            modified(a_meta).cmp(&modified(b_meta))
-        }
-        ChatSort::TurnCount => a_meta.turn_count.cmp(&b_meta.turn_count),
-        ChatSort::Duration => a_meta.duration.cmp(&b_meta.duration),
-        ChatSort::FileSize => a.file_size.cmp(&b.file_size),
-    }
-}
-
-pub(crate) fn list_chats(catalog: &Catalog, query: &ChatQuery) -> ChatList {
-    let needle = crate::chat::collapse_extra_whitespace(&query.query).to_lowercase();
-    let mut matching: Vec<&CatalogEntry> =
-        catalog.values().filter(|entry| needle.is_empty() || matches(entry, &needle)).collect();
-    matching.sort_by(|a, b| a.meta.id.cmp(&b.meta.id));
-    matching.sort_by(|a, b| compare(query.sort_by, b, a));
-    if query.ascending {
-        matching.reverse();
-    }
-    let total = matching.len();
-    let page_size = query.page_size.max(1);
-    let start = (query.page.max(1) - 1).saturating_mul(page_size);
-    let items = (start < total).then(|| {
-        let end = total.min(start + page_size);
-        matching[start..end].iter().map(|&entry| entry.clone()).collect()
-    });
-    ChatList { items, total }
+pub(crate) fn list_chats(catalog: &Catalog) -> Vec<CatalogEntry> {
+    let modified = |meta: &Meta| meta.time_modified.unwrap_or(meta.time_created);
+    let mut entries: Vec<CatalogEntry> = catalog.values().cloned().collect();
+    entries.sort_by(|a, b| modified(&b.meta).cmp(&modified(&a.meta)).then_with(|| a.meta.id.cmp(&b.meta.id)));
+    entries
 }

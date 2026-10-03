@@ -225,23 +225,6 @@ impl Chat {
         self.time_modified = Some(Timestamp::now());
     }
 
-    pub fn insert_item(&mut self, index: usize, mut turn: Turn) {
-        let path = self.path_indices();
-        assert!(index <= path.len(), "insertion index out of range");
-        turn.parent = index.checked_sub(1).map(|above| self.turns[path[above]].id.clone());
-        match path.get(index) {
-            Some(&below) => {
-                self.turns[below].parent = Some(turn.id.clone());
-                self.turns.insert(below, turn);
-            }
-            None => {
-                self.state.leaf = Some(turn.id.clone());
-                self.turns.push(turn);
-            }
-        }
-        self.mark_modified();
-    }
-
     fn take_out_of_path(&mut self, id: &str) -> Result<Turn> {
         let path = self.path_indices();
         let position = (path.iter()).position(|&index| self.turns[index].id == id).ok_or(Error::TurnNotFound)?;
@@ -266,11 +249,6 @@ impl Chat {
             self.prompt_snapshots.remove(message.id());
         }
         turn
-    }
-
-    pub fn delete_item(&mut self, index: usize) -> Turn {
-        let id = self.turns[self.path_indices()[index]].id.clone();
-        self.take_out_of_path(&id).expect("the turn is on the path")
     }
 
     pub fn append_item(&mut self, mut turn: Turn) {
@@ -447,14 +425,6 @@ impl Chat {
         Ok(())
     }
 
-    pub fn enable_turn(&mut self, id: &str) -> Result<()> {
-        self.change_turn(id, Turn::enable)
-    }
-
-    pub fn disable_turn(&mut self, id: &str) -> Result<()> {
-        self.change_turn(id, Turn::disable)
-    }
-
     pub fn toggle_turn(&mut self, id: &str) -> Result<()> {
         self.change_turn(id, Turn::toggle)
     }
@@ -520,25 +490,6 @@ impl Chat {
             self.mark_modified();
             Ok(false)
         }
-    }
-
-    fn swipe_message(&mut self, id: &str, cycle: fn(&mut Turn) -> bool) -> Result<Option<&Message>> {
-        let (turn, _) = self.message_position(id)?;
-        if self.leaf() != Some(self.turns[turn].id.as_str()) {
-            return Ok(None);
-        }
-        if cycle(&mut self.turns[turn]) {
-            self.mark_modified();
-        }
-        Ok(self.turns[turn].active())
-    }
-
-    pub fn swipe_message_left(&mut self, id: &str) -> Result<Option<&Message>> {
-        self.swipe_message(id, Turn::cycle_left)
-    }
-
-    pub fn swipe_message_right(&mut self, id: &str) -> Result<Option<&Message>> {
-        self.swipe_message(id, Turn::cycle_right)
     }
 
     pub fn rename(&mut self, name: &str) -> Result<()> {

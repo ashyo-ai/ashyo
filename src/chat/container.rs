@@ -27,22 +27,3 @@ pub(super) fn append<T>(items: &mut Vec<T>, active: &mut Option<usize>, item: T)
     insert(items, active, index, item);
     *active = Some(index);
 }
-
-pub(super) fn relocate<T>(items: &mut [T], active: &mut Option<usize>, from: usize, to: usize) -> bool {
-    if from == to {
-        return false;
-    }
-    if from < to {
-        items[from..=to].rotate_left(1);
-    } else {
-        items[to..=from].rotate_right(1);
-    }
-    if let Some(current) = *active {
-        if current == from {
-            *active = Some(to);
-        } else if from.min(to) <= current && current <= from.max(to) {
-            *active = Some(if from < to { current - 1 } else { current + 1 });
-        }
-    }
-    true
-}

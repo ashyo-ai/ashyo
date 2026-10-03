@@ -46,23 +46,6 @@ fn turn_ids(chat: &Chat) -> Vec<&str> {
 }
 
 #[test]
-fn inserting_keeps_the_active_alternate_and_appending_activates_the_new() {
-    let cases = [(0, ["x", "a", "b", "c"], 2), (1, ["a", "x", "b", "c"], 2), (2, ["a", "b", "x", "c"], 1)];
-    for (index, ids, active) in cases {
-        let mut turn = alternates(&["a", "b", "c"], 1);
-        turn.insert_item(index, user("x"));
-        assert_eq!(alternate_ids(&turn), ids, "inserting at {index}");
-        assert_eq!(turn.active_message, Some(active), "inserting at {index}");
-        assert!(turn.time_modified.is_some());
-    }
-    let mut turn = alternates(&["a", "b"], 0);
-    turn.append_item(user("x"));
-    assert_eq!(alternate_ids(&turn), ["a", "b", "x"]);
-    assert_eq!(turn.active_message, Some(2));
-    assert!(turn.time_modified.is_some());
-}
-
-#[test]
 fn deleting_an_alternate_keeps_the_active_one_or_its_neighbor() {
     type Case<'a> = (&'a [&'a str], usize, usize, &'a [&'a str], Option<usize>);
     let cases: [Case; 5] = [
@@ -82,37 +65,6 @@ fn deleting_an_alternate_keeps_the_active_one_or_its_neighbor() {
 }
 
 #[test]
-fn moving_an_alternate_keeps_the_active_one_active() {
-    let cases = [
-        (1, (0, 2), ["b", "c", "a", "d"], 0),
-        (1, (3, 0), ["d", "a", "b", "c"], 2),
-        (1, (1, 3), ["a", "c", "d", "b"], 3),
-        (3, (3, 0), ["d", "a", "b", "c"], 0),
-        (0, (3, 2), ["a", "b", "d", "c"], 0),
-    ];
-    for (active, (from, to), ids, active_after) in cases {
-        let mut turn = alternates(&["a", "b", "c", "d"], active);
-        turn.move_item(from, to);
-        assert_eq!(alternate_ids(&turn), ids, "{active} active, moving {from} to {to}");
-        assert_eq!(turn.active_message, Some(active_after), "{active} active, moving {from} to {to}");
-        assert!(turn.time_modified.is_some());
-    }
-    let mut turn = alternates(&["a", "b"], 0);
-    turn.move_item(1, 1);
-    assert_eq!(turn, alternates(&["a", "b"], 0));
-}
-
-#[test]
-fn chat_insert_places_the_turn_before_at_or_after_others() {
-    for (index, expected) in [(0, ["x", "a", "b", "c"]), (1, ["a", "x", "b", "c"]), (3, ["a", "b", "c", "x"])] {
-        let mut chat = chat_of(&["a", "b", "c"]);
-        chat.insert_item(index, turn("x", vec![user("xm")], 0));
-        assert_eq!(turn_ids(&chat), expected);
-        assert!(chat.time_modified.is_some());
-    }
-}
-
-#[test]
 fn chat_append_adds_the_last_turn() {
     let mut chat = chat_of(&["a"]);
     chat.append_item(turn("x", vec![user("xm")], 0));
@@ -120,19 +72,6 @@ fn chat_append_adds_the_last_turn() {
     assert_eq!(chat.tail_turn().unwrap().id, "x");
     assert_eq!(chat.item_count(), 2);
     assert!(chat.time_modified.is_some());
-}
-
-#[test]
-fn chat_delete_removes_the_first_middle_last_or_only_turn() {
-    for (index, expected) in [(0, vec!["b", "c"]), (1, vec!["a", "c"]), (2, vec!["a", "b"])] {
-        let mut chat = chat_of(&["a", "b", "c"]);
-        chat.delete_item(index);
-        assert_eq!(turn_ids(&chat), expected);
-        assert!(chat.time_modified.is_some());
-    }
-    let mut chat = chat_of(&["a"]);
-    assert_eq!(chat.delete_item(0).id, "a");
-    assert!(chat.tail_turn().is_none());
 }
 
 #[test]
@@ -253,17 +192,13 @@ fn move_turn_rejects_an_index_outside_the_turns() {
 }
 
 #[test]
-fn enable_disable_and_toggle_mark_the_turn_and_chat() {
+fn toggling_marks_the_turn_and_chat() {
     let mut chat = chat_of(&["a"]);
-    chat.disable_turn("a").unwrap();
+    chat.toggle_turn("a").unwrap();
     assert!(!chat.turns[0].enabled);
     assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
     chat.toggle_turn("a").unwrap();
-    assert!(chat.turns[0].enabled);
-    chat.toggle_turn("a").unwrap();
-    assert!(!chat.turns[0].enabled);
-    chat.enable_turn("a").unwrap();
     assert!(chat.turns[0].enabled);
 }
 
@@ -302,6 +237,7 @@ fn append_message_activates_it() {
     assert_eq!(alternate_ids(turn), ["a-m", id.as_str()]);
     assert_eq!(turn.active_message, Some(1));
     assert_eq!(turn.alternates[1].participant(), "Assistant");
+    assert!(turn.time_modified.is_some());
     assert!(chat.time_modified.is_some());
 }
 
@@ -356,19 +292,6 @@ fn deleting_the_last_alternate_unregisters_the_turn() {
     assert!(chat.delete_message("a").unwrap());
     assert_eq!(turn_ids(&chat), ["u"]);
     assert!(matches!(chat.delete_message("a"), Err(Error::MessageNotFound)));
-}
-
-#[test]
-fn swiping_is_refused_off_the_tail_turn() {
-    let mut chat = chat(vec![alternates(&["a", "b"], 0), turn("u", vec![user("c"), user("d")], 0)]);
-    assert_eq!(chat.swipe_message_left("a").unwrap(), None);
-    assert_eq!(chat.swipe_message_right("b").unwrap(), None);
-    assert_eq!(chat.turns[0].active_message, Some(0));
-    assert_eq!(chat.time_modified, None);
-    assert_eq!(chat.swipe_message_right("c").unwrap().unwrap().id(), "d");
-    assert_eq!(chat.swipe_message_right("c").unwrap().unwrap().id(), "c");
-    assert_eq!(chat.swipe_message_left("c").unwrap().unwrap().id(), "d");
-    assert!(chat.time_modified.is_some());
 }
 
 #[test]
@@ -632,9 +555,8 @@ fn operations_act_on_a_turn_where_it_stands() {
     assert_eq!(chat.find_message("x-m").unwrap().content(), "Edited.");
     chat.append_message("y", user("y2")).unwrap();
     assert_eq!(path_ids(&chat), ["a", "b", "c"], "the leaf stays");
-    assert_eq!(chat.swipe_message_left("y2").unwrap(), None, "only the leaf's turn is swiped");
-    chat.switch_leaf(Some("y")).unwrap();
-    assert_eq!(chat.swipe_message_left("y2").unwrap().unwrap().id(), "y-m");
+    chat.cycle_turn_left("y").unwrap();
+    assert_eq!(chat.find_turn("y").unwrap().active().unwrap().id(), "y-m");
 }
 
 #[test]

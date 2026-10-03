@@ -9,7 +9,6 @@ pub struct ConnectionField<V> {
     pub key: &'static str,
     pub label: &'static str,
     pub control: Control,
-    pub nullable: bool,
     pub integer: bool,
     pub min: Option<Number>,
     pub max: Option<Number>,
@@ -45,7 +44,6 @@ fn field(key: &'static str, label: &'static str, control: Control) -> Connection
         key,
         label,
         control,
-        nullable: false,
         integer: false,
         min: None,
         max: None,
@@ -57,7 +55,6 @@ fn field(key: &'static str, label: &'static str, control: Control) -> Connection
 
 fn integer(key: &'static str, label: &'static str, min: i64, max: Option<i64>) -> ConnectionField<()> {
     ConnectionField {
-        nullable: true,
         integer: true,
         min: Some(Number::Integer(min)),
         max: max.map(Number::Integer),
@@ -117,7 +114,7 @@ pub(super) fn connection_fields<V>(
     Ok(ConnectionFields { connection_groups, connection_fields })
 }
 
-valued! { ConnectionField { key, label, control, nullable, integer, min, max, step, options } }
+valued! { ConnectionField { key, label, control, integer, min, max, step, options } }
 
 pub(super) fn chat_value(state: &State, config: &Config, field: &ConnectionField<()>) -> Result<ChatValue> {
     let setting = state.setting(config, Kind::Connection, field.key)?;

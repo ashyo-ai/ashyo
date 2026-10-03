@@ -6,10 +6,10 @@ use ashyo::runtime::{Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ChatQuery, ChatSort, ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, EntryAction,
-    Group, ItemValue, LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers,
-    ListEntry, ModelView, NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption,
-    TransportView, TurnView, appearance_fields, display, library_kinds,
+    ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, EntryAction, Group, ItemValue,
+    LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView,
+    NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption, TransportView, TurnView,
+    appearance_fields, display, library_kinds,
 };
 use serde_json::{Value, json};
 
@@ -367,7 +367,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
         ]
     );
     let account = find(&settings.connection.connection_fields, "account");
-    assert_eq!((account.label, account.control, account.nullable), ("Account", Control::Account, false));
+    assert_eq!((account.label, account.control), ("Account", Control::Account));
     assert_eq!(
         (&account.value.value, &account.value.inherited_value, &account.value.override_value),
         (&json!("Work"), &json!("Personal"), &json!("Work"))
@@ -496,12 +496,11 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.system_prompt_default, "Be brief.");
     assert_eq!(settings.system_prompt.as_deref(), Some("Be terse."));
     assert_eq!((settings.persona.as_str(), settings.character.as_str()), ("Ada", "Assistant"));
-    let participant = |name: &str, description: &str, default: bool| ParticipantOption {
+    let participant = |name: &str, description: &str| ParticipantOption {
         name: name.to_owned(),
         description: description.to_owned(),
-        default,
     };
-    assert_eq!(settings.personas, [participant("Ada", "Me.", false), participant("User", "A curious human.", true)]);
+    assert_eq!(settings.personas, [participant("Ada", "Me."), participant("User", "A curious human.")]);
     let preset = |name: &str, provider: ProviderKey, protocol: Protocol| ConnectionPresetOption {
         name: name.to_owned(),
         provider,
@@ -833,48 +832,22 @@ fn a_human_message_hides_its_edited_content_count() {
     assert_eq!(count(), None);
 }
 
-fn listed(runtime: &Runtime, query: &ChatQuery) -> Vec<String> {
-    let list = runtime.list_chats(query);
-    list.items.unwrap_or_default().iter().map(|entry| entry.meta.id.clone()).collect()
-}
-
-fn query(sort_by: ChatSort, ascending: bool, text: &str) -> ChatQuery {
-    ChatQuery { page: 1, page_size: 20, sort_by, ascending, query: text.to_owned() }
-}
-
 #[test]
-fn the_chat_list_filters_sorts_and_pages() {
+fn the_chat_list_puts_the_latest_change_first() {
     let (paths, runtime) = runtime("chat-list");
     drop(runtime);
     let mut first = bundle("a", Vec::new());
-    first.meta.name = Some("Tea party".to_owned());
-    first.meta.turn_count = 3;
     first.meta.time_modified = Some(ts("2026-08-05T10:00:00.000000Z"));
-    let mut second = bundle("b", Vec::new());
-    second.meta.name = None;
-    second.meta.turn_count = 1;
-    second.meta.characters = vec!["Nyx".to_owned()];
+    let second = bundle("b", Vec::new());
     let mut third = bundle("c", Vec::new());
-    third.meta.name = Some("Coffee".to_owned());
-    third.meta.turn_count = 2;
     third.meta.time_created = ts("2026-08-03T10:00:00.000000Z");
-    third.meta.last_message_excerpt = "Tea time.".to_owned();
-    for bundle in [&first, &second, &third] {
+    let fourth = bundle("d", Vec::new());
+    for bundle in [&fourth, &third, &second, &first] {
         write(&paths, bundle);
     }
     let runtime = scratch::prepare(paths);
-    assert_eq!(listed(&runtime, &query(ChatSort::TimeModified, false, "")), ["a", "c", "b"]);
-    assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, true, "")), ["b", "c", "a"]);
-    assert_eq!(listed(&runtime, &query(ChatSort::DisplayName, true, "")), ["c", "a", "b"]);
-    assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, false, "  tEA ")), ["a", "c"]);
-    assert_eq!(listed(&runtime, &query(ChatSort::TurnCount, false, "nyx")), ["b"]);
-    let page = ChatQuery { page: 2, page_size: 2, ..query(ChatSort::TurnCount, false, "") };
-    let list = runtime.list_chats(&page);
-    assert_eq!(list.total, 3);
-    assert_eq!(listed(&runtime, &page), ["b"]);
-    let past = ChatQuery { page: 3, ..page };
-    let list = runtime.list_chats(&past);
-    assert_eq!((list.items, list.total), (None, 3));
+    let listed: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
+    assert_eq!(listed, ["a", "c", "b", "d"]);
 }
 
 fn report(label: &str, status: Status) -> EndpointReport {

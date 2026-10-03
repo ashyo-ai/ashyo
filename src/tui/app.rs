@@ -10,7 +10,7 @@ use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::view::{ChatQuery, ChatSort, TurnView};
+use ashyo::view::TurnView;
 use log::error;
 use serde_json::{Map, Value};
 
@@ -384,7 +384,6 @@ impl App {
     }
 
     fn picker_entries(&self) -> (Vec<Entry>, Vec<Entry>) {
-        let catalog = self.runtime.catalog();
         let open: Vec<Entry> = (self.open_chats())
             .filter(|chat| !chat.view.temporary)
             .map(|chat| Entry {
@@ -393,14 +392,7 @@ impl App {
                 entry: self.runtime.catalog_entry(&chat.id),
             })
             .collect();
-        let listed = self.runtime.list_chats(&ChatQuery {
-            page: 1,
-            page_size: catalog.len(),
-            sort_by: ChatSort::TimeModified,
-            ascending: false,
-            query: String::new(),
-        });
-        let disk = (listed.items.unwrap_or_default().into_iter())
+        let disk = (self.runtime.list_chats().into_iter())
             .filter(|entry| !open.iter().any(|open| open.id == entry.meta.id))
             .map(|entry| Entry { id: entry.meta.id.clone(), label: entry.display_name.clone(), entry: Some(entry) })
             .collect();

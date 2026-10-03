@@ -160,10 +160,6 @@ impl Turn {
         self.alternates.len()
     }
 
-    pub fn find_message(&self, id: &str) -> Option<&Message> {
-        self.alternates.iter().find(|message| message.id() == id)
-    }
-
     pub(super) fn message_index(&self, id: &str) -> Option<usize> {
         self.alternates.iter().position(|message| message.id() == id)
     }
@@ -176,11 +172,6 @@ impl Turn {
         self.time_modified = Some(Timestamp::now());
     }
 
-    pub fn insert_item(&mut self, index: usize, message: Message) {
-        container::insert(&mut self.alternates, &mut self.active_message, index, message);
-        self.mark_modified();
-    }
-
     pub fn delete_item(&mut self, index: usize) -> Message {
         let message = container::delete(&mut self.alternates, &mut self.active_message, index);
         self.mark_modified();
@@ -190,12 +181,6 @@ impl Turn {
     pub fn append_item(&mut self, message: Message) {
         container::append(&mut self.alternates, &mut self.active_message, message);
         self.mark_modified();
-    }
-
-    pub fn move_item(&mut self, from: usize, to: usize) {
-        if container::relocate(&mut self.alternates, &mut self.active_message, from, to) {
-            self.mark_modified();
-        }
     }
 
     pub fn enable(&mut self) {

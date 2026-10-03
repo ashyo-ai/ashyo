@@ -19,7 +19,6 @@ pub use library::{
     ContextRowView, ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind,
     LibrarySamplers, library_kinds,
 };
-pub use listing::{ChatList, ChatQuery, ChatSort};
 pub use sampler::{Related, SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
 pub use settings::{
     ChatSettings, ConnectionPresetOption, ContextTemplateOption, CredentialRow, ParticipantOption, SystemPromptOption,

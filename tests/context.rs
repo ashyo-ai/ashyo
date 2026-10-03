@@ -308,7 +308,7 @@ fn empty_disabled_and_skipped_items_are_left_out() {
     add_model_turn(&mut chat, "A reply.");
     let second = tail_turn_id(&chat);
     add_user_turn(&mut chat, "More.");
-    chat.disable_turn(&first).unwrap();
+    chat.toggle_turn(&first).unwrap();
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let candidates = collect_context_candidates(&chat, &config, &inputs, Some(&second)).unwrap();
     assert_eq!(kinds(&candidates), [CandidateKind::ChatMessage]);
