@@ -137,6 +137,7 @@ pub enum Action {
     SwitchLeaf(Option<String>),
     RestartChat,
     LabelTurn(String, String),
+    ClearLabel(String),
     SetTreeView(TreeViewKind),
     ForkChat(String),
     OpenSettings,
@@ -670,6 +671,7 @@ impl App {
             Action::LabelTurn(turn, label) => {
                 runtime.label_turn(&self.chat_id()?, &turn, &label)?;
             }
+            Action::ClearLabel(turn) => runtime.clear_label(&self.chat_id()?, &turn)?,
             Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
             Action::ForkChat(turn) => {
                 self.close_tree();

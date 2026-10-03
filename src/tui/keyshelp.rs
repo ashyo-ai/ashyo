@@ -54,7 +54,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "ctrl+l (tree open)",
-            "label the highlighted turn, so it is found again by name; enter saves it, esc cancels",
+            "label the highlighted turn, so it is found again by name, in a popup holding its label; enter saves it, an empty label clears it, esc cancels",
         ),
         entry(
             "ctrl+f (tree open)",

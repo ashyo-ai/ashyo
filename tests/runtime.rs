@@ -407,6 +407,8 @@ fn labeling_a_turn_saves_it() {
     let error = runtime.label_turn(&id, "b", " ").unwrap_err();
     assert_eq!(error.to_string(), "Label must not be empty.");
     assert_eq!(saved(&paths, &id).turns[1].label.as_deref(), Some("start"));
+    runtime.clear_label(&id, "b").unwrap();
+    assert_eq!(saved(&paths, &id).turns[1].label, None, "a cleared label is gone from messages.jsonl");
 }
 
 #[test]

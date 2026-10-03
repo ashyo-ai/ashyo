@@ -528,6 +528,10 @@ impl Runtime {
         )
     }
 
+    pub fn clear_label(&self, chat_id: &str, turn_id: &str) -> Result<()> {
+        self.change_chat(chat_id, |chat| chat.clear_label(turn_id), |_| true)
+    }
+
     pub fn fork_chat(&self, chat_id: &str, turn_id: &str) -> Result<String> {
         let mut shared = self.lock();
         let shared = &mut *shared;

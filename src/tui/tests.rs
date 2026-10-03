@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn};
+use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn, parse_messages};
 use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -1158,7 +1158,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
             "typing (tree open)",
             "narrow the turn tree to the turns whose text or label says it; backspace widens, esc clears",
         ),
-        ("ctrl+l (tree open)", "label the highlighted turn, so it is found again by name; enter saves it, esc cancels"),
+        (
+            "ctrl+l (tree open)",
+            "label the highlighted turn, so it is found again by name, in a popup holding its label; enter saves it, an empty label clears it, esc cancels",
+        ),
         (
             "ctrl+f (tree open)",
             "fork the path through the highlighted turn into a chat of its own and carry on in it; the original is left where it was",
@@ -1611,6 +1614,7 @@ fn popup(app: &App) -> Option<&Popup> {
         Some(Surface::Settings(settings)) => settings.popup(),
         Some(Surface::Library(library)) => library.popup(),
         Some(Surface::Picker(picker)) => picker.popup(),
+        Some(Surface::Tree(tree)) => tree.popup(),
         _ => app.menu.as_ref().map(|menu| &menu.popup),
     }
 }
@@ -4796,11 +4800,6 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 5, "esc clears the search");
     press(&mut app, &[KeyCode::End]);
     ctrl(&mut app, 'l');
-    type_text(&mut app, "x");
-    assert_eq!(tree_box(&mut app).0, "turn tree — label: x — enter: save, esc: cancel");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(tree(&mut app).label.is_none() && !app.boxes.is_empty(), "esc cancels");
-    ctrl(&mut app, 'l');
     type_text(&mut app, "  keep ");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(tree_box(&mut app).1[4], "❯   [keep] assistant: other answer", "a reply labeled");
@@ -4931,19 +4930,26 @@ fn a_move_past_a_shared_turn_reads_back_its_copies() {
     assert!(!shown.contains(&turns[1].as_str()) && !shown.contains(&turns[5].as_str()), "the copies' ids: {shown:?}");
 }
 
+fn saved_label(id: &str, turn: &str) -> Option<String> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/tree-label/chats");
+    let turns = parse_messages(&fs::read_to_string(root.join(id).join("messages.jsonl")).unwrap()).unwrap();
+    turns.into_iter().find(|saved| saved.id == turn).unwrap().label
+}
+
 #[test]
-fn a_label_is_saved_in_the_title_row_and_shown() {
+fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let (mut app, _events) = start("tree-label");
-    forked_chat(&mut app);
+    let (id, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home]);
     ctrl(&mut app, 'l');
-    assert!(tree(&mut app).label.is_none(), "the root has no turn to label");
+    assert!(popup(&app).is_none(), "the root has no turn to label");
     press(&mut app, &[KeyCode::Down]);
     ctrl(&mut app, 'l');
-    assert_eq!(tree_box(&mut app).0, "turn tree — label:  — enter: save, esc: cancel");
+    assert_eq!(popup(&app).unwrap().field.as_ref().unwrap().text(), "", "an unlabeled turn's popup opens empty");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(tree(&mut app).label.is_none(), "an empty label saves nothing");
+    assert!(popup(&app).is_none(), "enter on nothing closes it");
+    assert_eq!(saved_label(&id, &turns[0]), None, "and saves nothing");
     ctrl(&mut app, 'l');
     type_text(&mut app, "startx");
     press(&mut app, &[KeyCode::Backspace]);
@@ -4951,10 +4957,36 @@ fn a_label_is_saved_in_the_title_row_and_shown() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question", "the label before the role");
     ctrl(&mut app, 'l');
+    assert_eq!(
+        tree_box(&mut app).1[2..],
+        [
+            "  ╭─ Label ────────────────────────────────╮",
+            "  │ startQ                                 │",
+            "  ╰────────────────────────────────────────╯",
+        ],
+        "the popup holding the label, drawn under the highlighted row"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(popup(&app).is_none() && !app.boxes.is_empty(), "esc closes the popup");
+    assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question", "and keeps the label");
+    assert_eq!(saved_label(&id, &turns[0]).as_deref(), Some("startQ"));
+    ctrl(&mut app, 'l');
+    ctrl(&mut app, 'a');
+    app.paste("  opening ");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question", "new text replaces it");
+    assert_eq!(saved_label(&id, &turns[0]).as_deref(), Some("opening"));
+    ctrl(&mut app, 'l');
     type_text(&mut app, &"x".repeat(81));
     press(&mut app, &[KeyCode::Enter]);
     assert_refused(&mut app, "too long, on the status row under the box");
-    assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question");
+    assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question");
+    ctrl(&mut app, 'l');
+    ctrl(&mut app, 'a');
+    type_text(&mut app, "  ");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(tree_box(&mut app).1[1], "❯   user: first question", "blank text clears the label");
+    assert_eq!(saved_label(&id, &turns[0]), None, "from the saved chat too");
 }
 
 #[test]

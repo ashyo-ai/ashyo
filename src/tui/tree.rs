@@ -11,6 +11,7 @@ use strum::IntoStaticStr;
 
 use super::app::{Action, Command};
 use super::format::{char_width, fitting, spans_width};
+use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, follow_row, moved};
 use super::theme::{P, fg};
 
@@ -88,7 +89,7 @@ pub struct Tree {
     expanded: HashSet<String>,
     pub cursor: usize,
     pub offset: usize,
-    pub label: Option<String>,
+    popup: Option<Popup>,
 }
 
 impl Tree {
@@ -100,7 +101,7 @@ impl Tree {
             expanded: HashSet::new(),
             cursor: 0,
             offset: 0,
-            label: None,
+            popup: None,
         };
         let leaf = this.leaf();
         this.cursor = this.rows().iter().position(|row| row.node == leaf).unwrap_or(0);
@@ -237,7 +238,24 @@ impl Tree {
         self.cursor = self.cursor.saturating_add_signed(delta).min(rows.len().saturating_sub(1));
     }
 
+    pub fn popup(&self) -> Option<&Popup> {
+        self.popup.as_ref()
+    }
+
+    pub fn takes_text(&self) -> bool {
+        self.popup.as_ref().is_some_and(Popup::takes_text)
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if let Some(popup) = &mut self.popup {
+            popup.paste(text);
+        }
+    }
+
     pub fn scroll(&mut self, rows: isize, visible: usize) {
+        if self.popup().is_some() {
+            return;
+        }
         let total = self.rows().len();
         self.offset = moved(self.offset, rows, visible, total);
         self.cursor = drag_row(self.cursor, self.offset, visible, total);
@@ -251,8 +269,8 @@ impl Tree {
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         let rows = self.rows();
         let chosen = rows.get(self.cursor).cloned();
-        if self.label.is_some() {
-            return self.label_key(key, chosen, typed);
+        if self.popup.is_some() {
+            return self.label_key(key, chosen);
         }
         match key.code {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
@@ -264,8 +282,9 @@ impl Tree {
                 return Command::Do(Action::SetTreeView(self.view.kind()));
             }
             _ if control('l') => {
-                if chosen.is_some_and(|row| row.node != ROOT) {
-                    self.label = Some(String::new());
+                if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
+                    let label = self.label_of(node).unwrap_or_default().to_owned();
+                    self.popup = Some(Popup::field("Label", None, label));
                 }
             }
             _ if control('f') => {
@@ -316,24 +335,29 @@ impl Tree {
         Command::None
     }
 
-    fn label_key(&mut self, key: KeyEvent, chosen: Option<TreeRow>, typed: Option<char>) -> Command {
-        match key.code {
-            KeyCode::Esc => self.label = None,
-            KeyCode::Enter => {
-                let text = self.label.take().unwrap_or_default().trim().to_owned();
-                let turn = chosen.and_then(|row| self.id(row.node));
-                if let Some(turn) = turn.filter(|_| !text.is_empty()) {
-                    return Command::Do(Action::LabelTurn(turn.to_owned(), text));
-                }
-            }
-            KeyCode::Backspace => {
-                if let Some(label) = &mut self.label {
-                    label.pop();
-                }
-            }
-            _ => self.label.iter_mut().for_each(|label| label.extend(typed)),
+    fn label_key(&mut self, key: KeyEvent, chosen: Option<TreeRow>) -> Command {
+        let Some(popup) = &mut self.popup else {
+            return Command::None;
+        };
+        let outcome = popup.handle_key(key);
+        if matches!(outcome, Outcome::None | Outcome::Chose(_)) {
+            return Command::None;
         }
-        Command::None
+        self.popup = None;
+        let (Outcome::Gave(text), Some(node)) = (outcome, chosen.map(|row| row.node)) else {
+            return Command::None;
+        };
+        let Some(turn) = self.id(node).map(str::to_owned) else {
+            return Command::None;
+        };
+        let text = text.trim();
+        if !text.is_empty() {
+            Command::Do(Action::LabelTurn(turn, text.to_owned()))
+        } else if self.label_of(node).is_some() {
+            Command::Do(Action::ClearLabel(turn))
+        } else {
+            Command::None
+        }
     }
 
     pub fn title(&self, columns: usize) -> String {
@@ -343,23 +367,18 @@ impl Tree {
             Some(Fold::Open) => "← close, ",
             _ => "",
         };
-        let candidates = match &self.label {
-            Some(label) => vec![
-                format!("turn tree — label: {label} — enter: save, esc: cancel"),
-                format!("label: {label} — enter: save, esc: cancel"),
-            ],
-            None if !self.search.is_empty() => {
-                let search = &self.search;
-                vec![
-                    format!("turn tree — {view} — search: {search} — enter: switch, esc: clear"),
-                    format!("{view} — search: {search} — enter: switch, esc: clear"),
-                ]
-            }
-            None => vec![
+        let candidates = if !self.search.is_empty() {
+            let search = &self.search;
+            vec![
+                format!("turn tree — {view} — search: {search} — enter: switch, esc: clear"),
+                format!("{view} — search: {search} — enter: switch, esc: clear"),
+            ]
+        } else {
+            vec![
                 format!("turn tree — {view} — enter: switch, {arrow}esc: close"),
                 format!("{view} — enter: switch, {arrow}esc: close"),
                 format!("{view} — enter: switch, esc: close"),
-            ],
+            ]
         };
         fitting(columns, &candidates)
     }
@@ -404,6 +423,10 @@ impl Tree {
         let lines: Vec<Line> = (rows.iter()).map(|row| cut(self.row_line(row), text)).collect();
         let band = Style::new().bg(P.selected_bg);
         draw_list(buffer, window, &lines, self.offset, Some(self.cursor), Some(band), true);
+        let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
+        if let (Some(popup), Some(row)) = (&mut self.popup, row) {
+            popup.draw(buffer, window, (window.x + MARKER_WIDTH, window.y + row as u16));
+        }
     }
 }
 

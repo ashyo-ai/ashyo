@@ -414,6 +414,16 @@ impl Chat {
         })
     }
 
+    pub fn clear_label(&mut self, id: &str) -> Result<()> {
+        if self.find_turn(id)?.label.is_none() {
+            return Ok(());
+        }
+        self.change_turn(id, |turn| {
+            turn.label = None;
+            turn.mark_modified();
+        })
+    }
+
     pub fn fork(&self, turn_id: &str) -> Result<Chat> {
         self.check_streamable()?;
         let mut turns = Vec::new();

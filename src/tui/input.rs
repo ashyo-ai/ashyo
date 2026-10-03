@@ -576,6 +576,7 @@ impl App {
         match self.boxes.last() {
             Some(Surface::Settings(settings)) => settings.takes_text(),
             Some(Surface::Library(library)) => library.takes_text(),
+            Some(Surface::Tree(tree)) => tree.takes_text(),
             _ => false,
         }
     }
@@ -587,6 +588,7 @@ impl App {
         match self.boxes.last_mut() {
             Some(Surface::Settings(settings)) => return settings.paste(text),
             Some(Surface::Library(library)) => return library.paste(text),
+            Some(Surface::Tree(tree)) => return tree.paste(text),
             Some(_) => return,
             None => {}
         }
