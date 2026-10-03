@@ -40,7 +40,6 @@ pub enum Cause {
     Dns,
     HostUnreachable,
     NoAnswer,
-    Stalled,
 }
 
 impl Cause {
