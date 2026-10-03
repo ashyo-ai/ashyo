@@ -4,10 +4,10 @@ use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE, Estimate, Eviction,
     EvictionPolicy, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead, Overview, OverviewKey,
     ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot, TOKENIZED_CONFIDENCE, Tier,
-    TreeNodeKind, Trigger, Unit, build_prompt_budget, build_prompt_overview, build_prompt_tree,
-    collect_context_candidates, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
-    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
-    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
+    Trigger, Unit, build_prompt_budget, build_prompt_overview, collect_context_candidates, collect_context_item_groups,
+    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
+    freeze_context_budget, measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
+    update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::koboldcpp;
@@ -629,8 +629,6 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::estimated(12, Method::FixedOverhead))]);
-    assert_eq!(estimate.overhead_total, 12);
-    assert_eq!(estimate.total, estimate.item_total + 12);
     assert_eq!(estimate.method, Method::Mixed);
     assert_eq!(estimate.confidence, ESTIMATED_CONFIDENCE);
 }
@@ -650,40 +648,7 @@ fn the_provider_count_measures_the_prompt() {
 }
 
 #[test]
-fn without_a_provider_count_the_tree_totals_the_estimate() {
-    let mut config = baseline_config();
-    let chat = standard_chat(&mut config);
-    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
-    let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
-    estimator.measure_prompt_snapshot(&mut snapshot);
-    assert_eq!(snapshot.measured_count, None);
-    let estimate = estimator.build_prompt_estimate(&snapshot);
-    let tree = build_prompt_tree(&snapshot, &estimate);
-    assert!(tree.total > 0);
-    assert_eq!(tree.total, estimate.total);
-    assert_eq!(tree.kind, TreeNodeKind::Root { description: None });
-    assert_eq!(tree.tier, Tier::Estimated);
-    assert_eq!(tree.method, Method::ByteClasses);
-    let names: Vec<&TreeNodeKind> = tree.children.iter().map(|node| &node.kind).collect();
-    assert_eq!(
-        names,
-        [
-            &TreeNodeKind::Items,
-            &TreeNodeKind::Overhead(Overhead::StoryString),
-            &TreeNodeKind::Overhead(Overhead::FillerMessage),
-            &TreeNodeKind::Overhead(Overhead::GenerationPrefix)
-        ]
-    );
-    let items = &tree.children[0];
-    assert_eq!(items.total, estimate.item_total);
-    assert_eq!(items.children.len(), 5);
-    assert_eq!(items.children[0].kind, TreeNodeKind::Item { index: 0, label: "System prompt".to_owned() });
-    assert_eq!(items.children[1].kind, TreeNodeKind::Item { index: 1, label: "User".to_owned() });
-}
-
-#[test]
-fn a_measured_count_is_reconciled_by_a_remainder() {
+fn a_measured_count_totals_the_overview() {
     let mut config = baseline_config();
     let chat = standard_chat(&mut config);
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
@@ -692,35 +657,13 @@ fn a_measured_count_is_reconciled_by_a_remainder() {
     estimator.estimate_prompt_snapshot(&mut snapshot);
     estimator.measure_prompt_snapshot(&mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
-    let tree = build_prompt_tree(&snapshot, &estimate);
-    assert_eq!(tree.total, 1234);
-    assert_eq!(tree.method, Method::TokenCount);
-    assert_eq!(tree.tier, Tier::Measured);
-    assert_eq!(tree.confidence, MEASURED_CONFIDENCE);
-    let description = format!("The backend counted 1234 tokens; the itemized entries sum to ≈{}.", estimate.total);
-    assert_eq!(tree.kind, TreeNodeKind::Root { description: Some(description) });
-    let remainder = tree.children.last().unwrap();
-    assert_eq!(remainder.kind, TreeNodeKind::Remainder);
-    assert_eq!(remainder.total, 1234 - estimate.total);
-    assert_eq!(remainder.method, Method::Remainder);
-    assert_eq!(remainder.tier, Tier::Measured);
-
+    let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
     let overview = build_prompt_overview(&snapshot, &estimate);
     assert_eq!(overview.total, 1234);
     assert_eq!(overview.tier, Tier::Measured);
     let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
     assert_eq!(sum, 1234);
-    assert_eq!(overview.categories[0].total, estimate.overhead_total + 1234 - estimate.total);
-
-    snapshot.measured_count = Some(Estimate::measured(1000, Method::Tokenizer));
-    let tree = build_prompt_tree(&snapshot, &estimate);
-    assert_eq!(tree.tier, Tier::Counted);
-    assert_eq!(
-        tree.kind,
-        TreeNodeKind::Root {
-            description: Some(format!("Ashyo counted 1000 tokens; the itemized entries sum to ≈{}.", estimate.total))
-        }
-    );
+    assert_eq!(overview.categories[0].total, scaffolding + 1234 - estimate.total);
 }
 
 #[test]
@@ -759,7 +702,8 @@ fn the_overview_totals_each_category_and_counts_injections() {
     let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
     assert_eq!(sum, estimate.total);
     assert_eq!(overview.tier, Tier::Estimated);
-    assert_eq!(overview.categories[0].total, estimate.overhead_total);
+    let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
+    assert_eq!(overview.categories[0].total, scaffolding);
 }
 
 #[test]
@@ -912,8 +856,6 @@ fn the_provider_prices_the_overhead_first() {
     assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::measured(10, Method::Calibrated))]);
     assert_eq!(estimate.method, Method::Mixed);
     assert_eq!(estimate.confidence, TOKENIZED_CONFIDENCE);
-    let tree = build_prompt_tree(&snapshot, &estimate);
-    assert_eq!(tree.tier, Tier::Counted);
 }
 
 #[test]
@@ -1066,7 +1008,7 @@ fn an_impossible_window_is_reported_as_negative() {
     assert!(budget.over);
     assert_eq!(budget.budget.effective, -156);
     assert!(budget.remaining < 0);
-    assert_eq!(budget.used, build_prompt_tree(&snapshot, &estimate).total);
+    assert_eq!(budget.used, build_prompt_overview(&snapshot, &estimate).total);
 }
 
 #[test]

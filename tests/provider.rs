@@ -9,7 +9,7 @@ use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
-    TreeNode, TreeNodeKind, hash_context_content,
+    hash_context_content,
 };
 use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
 use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt};
@@ -142,16 +142,6 @@ fn decode(body: &str) -> Value {
 }
 
 fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
-    fn shape(node: &TreeNode) -> Value {
-        let children: Vec<Value> = node.children.iter().map(shape).collect();
-        json!({"label": node.kind.label(), "total": node.total, "method": node.method, "tier": node.tier.label(),
-               "confidence": node.confidence, "children": children})
-    }
-    fn golden_shape(node: &Value) -> Value {
-        let children: Vec<Value> = node["children"].as_array().unwrap().iter().map(golden_shape).collect();
-        json!({"label": node["label"], "total": node["total"], "method": node["method"], "tier": node["tier_label"],
-               "confidence": node["confidence"], "children": children})
-    }
     let golden = decode(&golden(name));
     let snapshot = &inspection.snapshot;
     assert_eq!(json!(snapshot.inputs.provider.name()), golden["provider"], "{name}");
@@ -162,7 +152,9 @@ fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
         json!({"unit": count.unit, "value": count.value, "method": count.method, "confidence": count.confidence})
     });
     assert_eq!(json!(count), golden["count"], "{name}");
-    assert_eq!(shape(&inspection.tree), golden_shape(&golden["tree"]), "{name}");
+    let overview = &inspection.overview;
+    assert_eq!(json!(overview.total), golden["tree"]["total"], "{name}");
+    assert_eq!(overview.categories.iter().map(|category| category.total).sum::<i64>(), overview.total, "{name}");
     let budget = inspection.budget.map(|budget| {
         let values: Vec<i64> = budget.rows().iter().map(|row| row.value).collect();
         json!({"over": budget.over, "used": budget.used, "rows": values})
@@ -1217,13 +1209,13 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     let before = runtime.open_chat(&id).unwrap();
     let inspection = runtime.inspect_chat_send(&id, "  And then?  ").unwrap();
     assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
-    assert_eq!(inspection.tree.children[0].children.len(), 6);
+    assert_eq!(inspection.items.len(), 6);
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
     let chat_dir = scratch::chats_dir("inspect-send").join(&id);
     assert!(!Store::new(&chat_dir).dir().exists());
     let blank = runtime.inspect_chat_send(&id, "   ").unwrap();
     let empty = runtime.inspect_chat_send(&id, "").unwrap();
-    assert_eq!((blank.artifact, blank.tree, blank.budget), (empty.artifact, empty.tree, empty.budget));
+    assert_eq!((blank.artifact, blank.overview, blank.budget), (empty.artifact, empty.overview, empty.budget));
 }
 
 #[test]
@@ -1235,15 +1227,6 @@ fn inspecting_a_continue_leaves_the_message_open() {
     let tail = tail_turn_id(&runtime, &id);
     let inspection = runtime.inspect_chat_continue(&id, &tail).unwrap();
     assert!(inspection.artifact.ends_with("Its first customer was the sunrise itself."));
-    let kinds: Vec<&TreeNodeKind> = inspection.tree.children.iter().map(|node| &node.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            &TreeNodeKind::Items,
-            &TreeNodeKind::Overhead(Overhead::StoryString),
-            &TreeNodeKind::Overhead(Overhead::FillerMessage)
-        ]
-    );
 }
 
 #[test]
@@ -1272,7 +1255,7 @@ fn an_inspection_budgets_by_the_backends_count_over_the_estimate() {
     set_connection(&runtime, &id, json!({"context_size": 4096}));
     let estimated = inspect(&runtime, &id);
     assert_eq!(estimated.snapshot.measured_count, None, "the backend is unreachable");
-    assert_eq!(estimated.budget.unwrap().used, estimated.tree.total);
+    assert_eq!(estimated.budget.unwrap().used, estimated.overview.total);
     let (port, _requests) = serve(fixed_counter(1234));
     set_connection(&runtime, &id, json!({"port": port}));
     let measured = inspect(&runtime, &id);

@@ -27,7 +27,7 @@ pub use estimate::{
 };
 pub use estimator::{
     Estimator, Overhead, Overview, OverviewCategory, OverviewChild, OverviewKey, PromptEstimate, ProviderCounts,
-    TreeNode, TreeNodeKind, build_prompt_overview, build_prompt_tree, measure_context_row_item_weight,
+    build_prompt_overview, measure_context_row_item_weight,
 };
 pub use eviction::{EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
 pub use gc::{sweep_chat_context_records, sweep_chat_context_store};

@@ -6,8 +6,8 @@ use crate::config::Protocol;
 use crate::prompt::Candidate;
 
 use super::{
-    Estimator, Overview, Presentation, PromptBudget, Snapshot, Store, TreeNode, build_prompt_budget,
-    build_prompt_overview, build_prompt_tree, decode_context_record,
+    Estimator, Overview, Presentation, PromptBudget, Snapshot, Store, build_prompt_budget, build_prompt_overview,
+    decode_context_record,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumMessage)]
@@ -58,7 +58,6 @@ pub struct Item {
 pub struct ItemizedPrompt {
     pub snapshot: Snapshot,
     pub artifact: String,
-    pub tree: TreeNode,
     pub overview: Overview,
     pub budget: Option<PromptBudget>,
     pub items: Vec<Item>,
@@ -72,7 +71,6 @@ impl ItemizedPrompt {
             .collect();
         ItemizedPrompt {
             artifact: build_prompt_artifact(snapshot),
-            tree: build_prompt_tree(snapshot, &estimate),
             overview: build_prompt_overview(snapshot, &estimate),
             budget: build_prompt_budget(snapshot, &estimate),
             items,

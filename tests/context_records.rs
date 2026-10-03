@@ -8,9 +8,9 @@ use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, ItemIndex, Itemization, ItemizationStatus,
-    ItemizedPrompt, Method, Overhead, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot,
-    Store, Tier, TreeNode, TreeNodeKind, Trigger, Unit, hash_context_content, index_context_item_log,
-    persist_context_record, read_message_itemization, sweep_chat_context_records, sweep_chat_context_store,
+    ItemizedPrompt, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot, Store,
+    Trigger, Unit, hash_context_content, index_context_item_log, persist_context_record, read_message_itemization,
+    sweep_chat_context_records, sweep_chat_context_store,
 };
 use ashyo::prompt::{CandidateKind, Inputs};
 use ashyo::provider::koboldcpp;
@@ -899,18 +899,6 @@ fn itemized_contents(store: &Store, chat: &Chat, message_id: &str) -> Vec<String
     contents(&itemized(store, chat, message_id))
 }
 
-fn sum_children(node: &TreeNode) -> i64 {
-    node.children.iter().map(|child| child.total).sum()
-}
-
-fn tree_child(tree: &TreeNode, kind: TreeNodeKind) -> Option<&TreeNode> {
-    tree.children.iter().find(|child| child.kind == kind)
-}
-
-fn overheads(tree: &TreeNode) -> Vec<&TreeNode> {
-    tree.children.iter().filter(|child| matches!(child.kind, TreeNodeKind::Overhead(_))).collect()
-}
-
 #[test]
 fn itemization_reads_the_record_back_after_a_settings_change() {
     let (_, store) = scratch("itemization-settings-change");
@@ -941,22 +929,7 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
     assert!(text.contains("You are a concise storyteller."));
     assert!(!text.contains("### Instruction:"));
     assert!(!text.contains("Rewritten persona prefix:"));
-    let tree = &prompt_2.tree;
-    let group = tree_child(tree, TreeNodeKind::Items).unwrap();
-    assert_eq!(tree.total, estimate_total(&second_snapshot));
-    assert_eq!(sum_children(tree), tree.total);
-    assert_eq!(sum_children(group), group.total);
-    assert_eq!(tree.method, Method::ByteClasses);
-    let kinds: Vec<&TreeNodeKind> = tree.children.iter().map(|child| &child.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            &TreeNodeKind::Items,
-            &TreeNodeKind::Overhead(Overhead::StoryString),
-            &TreeNodeKind::Overhead(Overhead::FillerMessage),
-            &TreeNodeKind::Overhead(Overhead::GenerationPrefix)
-        ]
-    );
+    assert_eq!(prompt_2.overview.total, estimate_total(&second_snapshot));
     assert_eq!(
         contents(&prompt_2),
         ["You are a concise storyteller.", "Hello there.", "Well met, traveler.", "Tell me a story."]
@@ -968,15 +941,10 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
         assert!(estimate.value.unwrap() > 0);
         assert_eq!(estimate.method, Method::ByteClasses);
     }
-    let sum: i64 = prompt_2.items.iter().map(|item| item.candidate.estimate.value.unwrap()).sum();
-    assert_eq!(sum, group.total);
     assert_eq!(itemization_2.status.label(), "Recorded");
     assert_eq!(prompt_2.snapshot.request_type.label(), "Send");
     assert_eq!(prompt_2.snapshot.inputs.provider.label(), "KoboldCPP");
     assert_eq!(prompt_2.snapshot.inputs.protocol.label(), "Text Completions");
-    assert_eq!(tree.method.label(), "Byte classes");
-    let labels: Vec<&str> = overheads(tree).iter().map(|node| node.kind.label()).collect();
-    assert_eq!(labels, ["Story string", "Filler message", "Generation prefix"]);
     let headers: Vec<&str> = prompt_2.items.iter().map(|item| item.presentation.header.as_str()).collect();
     assert_eq!(headers, ["System prompt", "Turn 1 · User", "Turn 2 · Assistant", "Turn 3 · User"]);
     let samplers = &prompt_2.snapshot.inputs.samplers;
@@ -999,7 +967,7 @@ fn itemization_marks_content_whose_blob_is_gone() {
     assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: message deleted]");
     let prompt = itemized(&store, &chat, &message);
     assert_eq!(prompt.items.len(), 4);
-    assert_eq!(prompt.tree.total, estimate_total(&snapshot));
+    assert_eq!(prompt.overview.total, estimate_total(&snapshot));
     store.delete_blob(&hash_context_content("You are a concise storyteller.")).unwrap();
     assert_eq!(itemized_contents(&store, &chat, &message)[0], "[content unavailable]");
 }
@@ -1131,8 +1099,6 @@ fn itemization_reads_back_a_chat_completions_record() {
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
     let inputs = &prompt.snapshot.inputs;
-    let tree = &prompt.tree;
-    let envelope = tree_child(tree, TreeNodeKind::Overhead(Overhead::MessageEnvelope)).unwrap();
     assert_eq!(inputs.protocol, Protocol::ChatCompletions);
     assert_eq!(inputs.protocol.label(), "Chat Completions");
     assert_eq!(inputs.provider.label(), "OpenRouter");
@@ -1140,11 +1106,6 @@ fn itemization_reads_back_a_chat_completions_record() {
     assert_eq!(inputs.instruct_template, None);
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(contents(&prompt), ["Answer in one sentence.", "What is the tallest mountain?"]);
-    assert_eq!(overheads(tree).len(), 1);
-    assert_eq!(envelope.kind.label(), "Message envelope");
-    assert_eq!(TreeNodeKind::Overhead(Overhead::RequestOverhead).label(), "Request overhead");
-    assert_eq!(envelope.method.label(), "Fixed template overhead");
-    assert_eq!(tree.method.label(), "Mixed");
 }
 
 #[test]
@@ -1175,42 +1136,6 @@ fn chat_completions_inputs_are_immune_to_instruct_template_edits() {
     stage_instruct(&mut config, json!({"assistant_prefix": "### Reply:\n"}));
     let second = generate(&store, &config, &mut chat, "The Mariana Trench.");
     assert_eq!(read_record(&store, &second)["inputs_hash"], read_record(&store, &first)["inputs_hash"]);
-}
-
-#[test]
-fn a_measured_root_reconciles_through_a_remainder() {
-    let (_, store) = scratch("itemization-measured-root");
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    add_user_turn(&mut chat, "Hello there.");
-    let counts = Counts(1234, Method::TokenCount);
-    let (message, _) = generate_priced(&store, &config, &mut chat, "Well met, traveler.", &counts, None);
-    let prompt = itemized(&store, &chat, &message);
-    let tree = &prompt.tree;
-    let remainder = tree_child(tree, TreeNodeKind::Remainder).unwrap();
-    assert_eq!(tree.total, 1234);
-    assert_eq!(tree.method, Method::TokenCount);
-    assert_eq!(tree.tier, Tier::Measured);
-    assert_eq!(tree.tier.label(), "Measured");
-    let TreeNodeKind::Root { description: Some(description) } = &tree.kind else {
-        panic!("a measured root describes its reconciliation");
-    };
-    assert!(description.contains("backend counted 1234"));
-    assert_eq!(tree.confidence, 1.0);
-    assert_eq!(sum_children(tree), 1234);
-    assert_eq!(remainder.method, Method::Remainder);
-    assert_eq!(remainder.method.label(), "Remainder");
-    assert_eq!(remainder.kind.label(), "Envelope overhead");
-    assert_eq!(remainder.tier, Tier::Measured);
-    assert_eq!(remainder.confidence, 1.0);
-    let group = tree_child(tree, TreeNodeKind::Items).unwrap();
-    assert_eq!(sum_children(group), group.total);
-    for child in &group.children {
-        let TreeNodeKind::Item { index, .. } = child.kind else {
-            panic!("the items group holds items");
-        };
-        assert_eq!(Some(child.total), prompt.items[index].candidate.estimate.value);
-    }
 }
 
 #[test]
@@ -1336,7 +1261,7 @@ fn the_recorded_budget_survives_reconfiguration() {
     let rows = budget.rows();
     let labels: Vec<&str> = rows.iter().map(|row| row.label).collect();
     assert_eq!(labels, ["Context size", "Generation reserve", "Estimator margin", "Effective budget", "Remaining"]);
-    assert_eq!(budget.used, prompt.tree.total);
+    assert_eq!(budget.used, prompt.overview.total);
     assert_eq!(budget.remaining, 7680 - budget.used);
     assert_eq!(rows[4].value, budget.remaining);
     assert!(!budget.over);
@@ -1353,7 +1278,7 @@ fn an_absent_budget_reads_back_as_none() {
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let prompt = itemization.prompt.unwrap();
     assert_eq!(prompt.budget, None);
-    assert!(prompt.tree.total > 0);
+    assert!(prompt.overview.total > 0);
 }
 
 #[test]

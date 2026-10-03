@@ -36,7 +36,6 @@ pub enum Method {
     Tokenizer,
     #[strum(serialize = "Calibrated envelope")]
     Calibrated,
-    Remainder,
     Mixed,
 }
 

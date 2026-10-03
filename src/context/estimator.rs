@@ -4,7 +4,6 @@ use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
 use crate::tokenizer::{Vocabularies, Vocabulary};
 use log::warn;
-use strum::IntoStaticStr;
 
 use super::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier, TokenWeight,
@@ -12,24 +11,13 @@ use super::{
     combine_context_estimate_tiers, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Overhead {
-    #[strum(serialize = "Story string")]
     StoryString,
-    #[strum(serialize = "Filler message")]
     FillerMessage,
-    #[strum(serialize = "Generation prefix")]
     GenerationPrefix,
-    #[strum(serialize = "Message envelope")]
     MessageEnvelope,
-    #[strum(serialize = "Request overhead")]
     RequestOverhead,
-}
-
-impl Overhead {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
 }
 
 pub trait ProviderCounts {
@@ -58,41 +46,8 @@ pub trait ProviderCounts {
 pub struct PromptEstimate {
     pub method: Method,
     pub confidence: f64,
-    pub item_total: i64,
-    pub overhead_total: i64,
     pub total: i64,
     pub overhead: Vec<(Overhead, Estimate)>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum TreeNodeKind {
-    Root { description: Option<String> },
-    Items,
-    Item { index: usize, label: String },
-    Overhead(Overhead),
-    Remainder,
-}
-
-impl TreeNodeKind {
-    pub fn label(&self) -> &str {
-        match self {
-            TreeNodeKind::Root { .. } => "Prompt",
-            TreeNodeKind::Items => "Items",
-            TreeNodeKind::Item { label, .. } => label,
-            TreeNodeKind::Overhead(overhead) => overhead.label(),
-            TreeNodeKind::Remainder => "Envelope overhead",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct TreeNode {
-    pub kind: TreeNodeKind,
-    pub total: i64,
-    pub method: Method,
-    pub tier: Tier,
-    pub confidence: f64,
-    pub children: Vec<TreeNode>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -243,8 +198,6 @@ impl Estimator<'_> {
         PromptEstimate {
             method: combine_context_estimate_method(&estimates),
             confidence: combine_context_estimate_confidence(&estimates),
-            item_total: sum_context_estimates(&items),
-            overhead_total: sum_context_estimates(&overhead_estimates),
             total: sum_context_estimates(&estimates),
             overhead,
         }
@@ -254,77 +207,6 @@ impl Estimator<'_> {
 fn selected_estimates(snapshot: &Snapshot) -> Vec<Estimate> {
     let plan = &snapshot.plan;
     plan.selected.iter().map(|&index| plan.candidates[index].estimate).collect()
-}
-
-fn leaf(kind: TreeNodeKind, total: i64, estimate: &Estimate) -> TreeNode {
-    TreeNode {
-        kind,
-        total,
-        method: estimate.method,
-        tier: estimate.tier(),
-        confidence: estimate.confidence,
-        children: Vec::new(),
-    }
-}
-
-fn sum_tree_children(children: &[TreeNode]) -> i64 {
-    children.iter().map(|child| child.total).sum()
-}
-
-pub fn build_prompt_tree(snapshot: &Snapshot, estimate: &PromptEstimate) -> TreeNode {
-    let plan = &snapshot.plan;
-    let estimates = selected_estimates(snapshot);
-    let items: Vec<TreeNode> = plan
-        .selected
-        .iter()
-        .enumerate()
-        .map(|(index, &candidate)| {
-            let item = &plan.candidates[candidate];
-            let label = item.participant.clone().unwrap_or_else(|| item.kind.label().to_owned());
-            let value = item.estimate.value.unwrap_or(0);
-            leaf(TreeNodeKind::Item { index, label }, value, &item.estimate)
-        })
-        .collect();
-    let items_node = TreeNode {
-        kind: TreeNodeKind::Items,
-        total: sum_context_estimates(&estimates),
-        method: combine_context_estimate_method(&estimates),
-        tier: Tier::combine(items.iter().map(|node| node.tier)),
-        confidence: combine_context_estimate_confidence(&estimates),
-        children: items,
-    };
-    let mut children = vec![items_node];
-    for (name, overhead) in &estimate.overhead {
-        let value = overhead.value.unwrap_or(0);
-        children.push(leaf(TreeNodeKind::Overhead(*name), value, overhead));
-    }
-    match &snapshot.measured_count {
-        Some(measured) => {
-            let count = measured.value.unwrap_or(0);
-            let entries = sum_tree_children(&children);
-            let counter = if measured.method == Method::TokenCount { "The backend" } else { "Ashyo" };
-            let description = format!("{counter} counted {count} tokens; the itemized entries sum to ≈{entries}.");
-            let mut remainder = leaf(TreeNodeKind::Remainder, count - entries, measured);
-            remainder.method = Method::Remainder;
-            children.push(remainder);
-            TreeNode {
-                kind: TreeNodeKind::Root { description: Some(description) },
-                total: count,
-                method: measured.method,
-                tier: measured.tier(),
-                confidence: measured.confidence,
-                children,
-            }
-        }
-        None => TreeNode {
-            kind: TreeNodeKind::Root { description: None },
-            total: sum_tree_children(&children),
-            method: estimate.method,
-            tier: Tier::combine(children.iter().map(|node| node.tier)),
-            confidence: estimate.confidence,
-            children,
-        },
-    }
 }
 
 pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> Overview {

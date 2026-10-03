@@ -12,7 +12,7 @@ use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
-    Tier, TreeNode, TreeNodeKind,
+    Tier,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
@@ -2326,14 +2326,6 @@ fn synthetic_prompt() -> ItemizedPrompt {
     ItemizedPrompt {
         snapshot,
         artifact: "the prompt".to_owned(),
-        tree: TreeNode {
-            kind: TreeNodeKind::Root { description: None },
-            total: 1200,
-            method: Method::ByteClasses,
-            tier: Tier::Estimated,
-            confidence: 0.5,
-            children: Vec::new(),
-        },
         overview: Overview {
             total: 1200,
             tier: Tier::Estimated,
