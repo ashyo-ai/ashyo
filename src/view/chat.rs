@@ -22,7 +22,6 @@ pub struct TreeTurnView {
     pub id: String,
     pub parent: Option<String>,
     pub role: Option<Role>,
-    pub participant: Option<String>,
     pub content: String,
     pub label: Option<String>,
 }
@@ -163,7 +162,6 @@ impl TreeView {
                     id: turn.id.clone(),
                     parent: turn.parent.clone(),
                     role: message.map(Message::role),
-                    participant: message.map(|message| message.participant().to_owned()),
                     content: message.map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default(),
                     label: turn.label.clone(),
                 }

@@ -190,7 +190,6 @@ fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryConnection {
-    pub name: Option<String>,
     pub connection_provider: Option<ProviderKey>,
     pub connection_provider_label: Option<&'static str>,
     pub connection_protocol: Option<Protocol>,
@@ -202,13 +201,11 @@ pub struct LibraryConnection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibrarySamplers {
-    pub name: Option<String>,
     pub fields: SamplerFields<SamplerLibraryValue>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryFields {
-    pub name: Option<String>,
     pub fields: Vec<LibraryField<ItemValue>>,
 }
 
@@ -241,7 +238,6 @@ pub(crate) fn library_item(
 ) -> Result<LibraryItem> {
     config.check_item(kind, name)?;
     let fields = config.current_fields(kind, name)?;
-    let item_name = fields.get("name").and_then(Value::as_str).map(str::to_owned);
     match kind {
         Kind::Connection => {
             let own = v::decode::<Option<ProviderKey>>(&fields["provider"]).flatten();
@@ -255,7 +251,6 @@ pub(crate) fn library_item(
             }
             let own = own.map(|key| config.provider(key));
             Ok(LibraryItem::Connection(LibraryConnection {
-                name: item_name,
                 connection_provider: key,
                 connection_provider_label: key.map(ProviderKey::label),
                 connection_protocol: protocol,
@@ -273,14 +268,12 @@ pub(crate) fn library_item(
                 _ => Protocol::TextCompletions,
             };
             Ok(LibraryItem::Samplers(LibrarySamplers {
-                name: item_name,
                 fields: sampler::sampler_fields(protocol, |field| {
                     Ok(sampler::library_value(protocol, &fields, field))
                 })?,
             }))
         }
         _ => Ok(LibraryItem::Fields(LibraryFields {
-            name: item_name,
             fields: library_fields(kind)
                 .into_iter()
                 .map(|field| {

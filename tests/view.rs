@@ -231,7 +231,6 @@ fn each_checkbox_entry_hands_its_text_flag_and_actions() {
     use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp};
     let entry = |index, enabled: bool, text: &str, locked, actions: &[EntryAction]| ListEntry {
         index,
-        enabled,
         checkbox: if enabled { "[x]" } else { "[ ]" }.to_owned(),
         text: text.to_owned(),
         locked,
@@ -473,11 +472,8 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.system_prompt_default, "Be brief.");
     assert_eq!(settings.system_prompt.as_deref(), Some("Be terse."));
     assert_eq!((settings.persona.as_str(), settings.character.as_str()), ("Ada", "Assistant"));
-    let participant = |name: &str, description: &str| ParticipantOption {
-        name: name.to_owned(),
-        description: description.to_owned(),
-    };
-    assert_eq!(settings.personas, [participant("Ada", "Me."), participant("User", "A curious human.")]);
+    let participant = |name: &str| ParticipantOption { name: name.to_owned() };
+    assert_eq!(settings.personas, [participant("Ada"), participant("User")]);
     let preset = |name: &str, provider: ProviderKey, protocol: Protocol| ConnectionPresetOption {
         name: name.to_owned(),
         provider,
@@ -498,8 +494,8 @@ fn chat_settings_list_the_choices() {
         settings.connection_protocols,
         [NamedOption { value: Protocol::ChatCompletions, name: "Chat Completions" }]
     );
-    let prompt = |name: &str, prompt: &str| SystemPromptOption { name: name.to_owned(), prompt: prompt.to_owned() };
-    assert_eq!(settings.system_prompts, [prompt("Default", ""), prompt("Neutral", "Be brief.")]);
+    let prompt = |name: &str| SystemPromptOption { name: name.to_owned() };
+    assert_eq!(settings.system_prompts, [prompt("Default"), prompt("Neutral")]);
     assert_eq!(settings.context_templates, ["Default", "Story"]);
     let plain = (settings.instruct_templates.iter()).find(|template| template["name"] == "Plain").unwrap();
     assert_eq!(plain["include_names"], "always");
@@ -707,8 +703,8 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         )
     );
     let tree = runtime.tree_view("c1").unwrap();
-    assert_eq!((tree.turns[0].role, tree.turns[0].participant.as_deref()), (Some(Role::User), Some("User")));
-    assert_eq!((tree.turns[4].role, tree.turns[4].participant.as_deref()), (None, None), "a turn without messages");
+    assert_eq!(tree.turns[0].role, Some(Role::User));
+    assert_eq!(tree.turns[4].role, None, "a turn without messages");
     assert_eq!(
         rows(&fork),
         (

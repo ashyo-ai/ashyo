@@ -11,7 +11,6 @@ use crate::config::{Config, Kind, Protocol, ProviderKey};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
     pub name: String,
-    pub description: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,7 +25,6 @@ pub struct ConnectionPresetOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SystemPromptOption {
     pub name: String,
-    pub prompt: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,10 +78,6 @@ impl ChatSettings {
         let provider_key = state.provider(config);
         let provider = provider_key.map(|key| config.provider(key));
         let protocol = state.protocol(config);
-        let participant = |name: &str, description: &str| ParticipantOption {
-            name: name.to_owned(),
-            description: description.to_owned(),
-        };
         let system_prompt = state.setting(config, Kind::SystemPrompt, "content")?;
         let template_fields = |kind: Kind, template: Map<String, Value>| -> Vec<LibraryField<ItemValue>> {
             (library::library_fields(kind).into_iter())
@@ -135,10 +129,10 @@ impl ChatSettings {
             persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),
             personas: (config.personas.iter())
-                .map(|persona| participant(&persona.name, &persona.description))
+                .map(|persona| ParticipantOption { name: persona.name.clone() })
                 .collect(),
             characters: (config.characters.iter())
-                .map(|character| participant(&character.name, &character.description))
+                .map(|character| ParticipantOption { name: character.name.clone() })
                 .collect(),
             connection_presets: (config.connection_presets.iter())
                 .map(|preset| ConnectionPresetOption {
@@ -156,7 +150,7 @@ impl ChatSettings {
             instruct_templates: config.instruct_templates.iter().map(fields).collect(),
             instruct_template_fields: template_fields(Kind::InstructTemplate, fields(state.instruct_template(config)?)),
             system_prompts: (config.system_prompts.iter())
-                .map(|prompt| SystemPromptOption { name: prompt.name.clone(), prompt: prompt.content.clone() })
+                .map(|prompt| SystemPromptOption { name: prompt.name.clone() })
                 .collect(),
             connection,
             connection_credential: None,

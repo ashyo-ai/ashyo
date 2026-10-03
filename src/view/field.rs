@@ -47,7 +47,6 @@ impl EntryAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListEntry {
     pub index: Option<usize>,
-    pub enabled: bool,
     pub checkbox: String,
     pub text: String,
     pub locked: bool,
@@ -57,7 +56,7 @@ pub struct ListEntry {
 impl ListEntry {
     pub(super) fn new(index: Option<usize>, enabled: bool, text: String, actions: Vec<EntryAction>) -> ListEntry {
         let checkbox = display(&Value::Bool(enabled), Control::Boolean, &[], &[]);
-        ListEntry { index, enabled, checkbox, text, locked: false, actions }
+        ListEntry { index, checkbox, text, locked: false, actions }
     }
 }
 
