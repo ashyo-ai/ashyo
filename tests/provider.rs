@@ -152,7 +152,7 @@ fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
         snapshot.measured_count.map(|count| json!({"unit": count.unit, "value": count.value, "method": count.method}));
     assert_eq!(json!(count), golden["count"], "{name}");
     let overview = &inspection.overview;
-    assert_eq!(json!(overview.total), golden["tree"]["total"], "{name}");
+    assert_eq!(json!(overview.total), golden["total"], "{name}");
     assert_eq!(overview.categories.iter().map(|category| category.total).sum::<i64>(), overview.total, "{name}");
     let budget = inspection.budget.map(|budget| {
         let values: Vec<i64> = budget.rows().iter().map(|row| row.value).collect();
