@@ -131,7 +131,6 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             field("stop_sequence", "Stop sequence", Text),
             field("reasoning_prefix", "Reasoning prefix", Text),
             field("reasoning_suffix", "Reasoning suffix", Text),
-            field("reasoning_separator", "Reasoning separator", Text),
             field("generation_emits_empty_reasoning", "Emit empty reasoning at turn end", Boolean),
         ],
     }

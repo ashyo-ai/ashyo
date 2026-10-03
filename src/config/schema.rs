@@ -529,7 +529,6 @@ pub struct InstructTemplate {
     pub story_string_suffix: String,
     pub reasoning_prefix: String,
     pub reasoning_suffix: String,
-    pub reasoning_separator: String,
     pub generation_emits_empty_reasoning: bool,
 }
 
@@ -554,7 +553,6 @@ impl Default for InstructTemplate {
             story_string_suffix: String::new(),
             reasoning_prefix: String::new(),
             reasoning_suffix: String::new(),
-            reasoning_separator: String::new(),
             generation_emits_empty_reasoning: false,
         }
     }

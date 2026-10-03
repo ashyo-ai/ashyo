@@ -62,7 +62,6 @@ fn instruct(name: &str) -> InstructTemplate {
         story_string_suffix: String::new(),
         reasoning_prefix: String::new(),
         reasoning_suffix: String::new(),
-        reasoning_separator: String::new(),
         generation_emits_empty_reasoning: false,
     }
 }
@@ -128,7 +127,6 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             story_string_suffix: s("<turn|>\n"),
             reasoning_prefix: s("<|channel>thought\n"),
             reasoning_suffix: s("<channel|>"),
-            reasoning_separator: s("\n\n"),
             generation_emits_empty_reasoning: true,
             ..instruct("Gemma 4")
         },
@@ -144,7 +142,6 @@ pub fn instruct_templates() -> Vec<InstructTemplate> {
             story_string_suffix: s("<turn|>\n"),
             reasoning_prefix: s("<|channel>thought\n"),
             reasoning_suffix: s("<channel|>"),
-            reasoning_separator: s("\n\n"),
             ..instruct("Gemma 4 (Thinking)")
         },
         InstructTemplate {

@@ -519,7 +519,7 @@ fn chat_settings_list_the_choices() {
         find(&settings.context_template_fields, "prompt_post_processing").options[1],
         LabeledOption { value: "merge_consecutive", label: "Merge consecutive" }
     );
-    assert_eq!(settings.instruct_template_fields.len(), 19);
+    assert_eq!(settings.instruct_template_fields.len(), 18);
 }
 
 #[test]
