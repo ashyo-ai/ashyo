@@ -10,7 +10,8 @@ use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
-use super::format::{self, char_width, fitting, wrap, wrap_ranges};
+use super::format::{self, char_width, wrap, wrap_ranges};
+use super::frame::Footer;
 use super::scroll::{box_columns, draw_lines, fitted, follow_row, moved};
 use super::status::bar;
 use super::theme::{P, band, bold, fg};
@@ -39,7 +40,7 @@ fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
 }
 
 pub struct Inspector {
-    pub title: String,
+    pub protocol: String,
     pub subtitle: String,
     pub artifact: String,
     pub generate: Generate,
@@ -50,7 +51,7 @@ pub struct Inspector {
 impl Inspector {
     pub fn loading(generate: Generate, request: u64) -> Inspector {
         Inspector {
-            title: "Prompt inspector".to_owned(),
+            protocol: String::new(),
             subtitle: String::new(),
             artifact: String::new(),
             generate,
@@ -68,7 +69,7 @@ impl Inspector {
             .collect::<Vec<_>>()
             .join(" · ");
         Inspector {
-            title: format!("Prompt inspector: {}", inputs.protocol.label()),
+            protocol: inputs.protocol.label().to_owned(),
             subtitle,
             artifact: inspection.artifact,
             generate,
@@ -77,17 +78,18 @@ impl Inspector {
         }
     }
 
-    pub fn title(&self, columns: usize) -> String {
+    pub fn name(&self) -> &'static str {
+        "Prompt inspector"
+    }
+
+    pub fn footer(&self) -> Footer {
         let keys = if self.loading.is_some() { "esc: cancel" } else { "enter: send, esc: cancel" };
-        let mut candidates = Vec::new();
-        if self.subtitle.is_empty() {
-            candidates.push(format!("{} — {keys}", self.title));
-        } else {
-            candidates.push(format!("{} — {} — {keys}", self.title, self.subtitle));
-            candidates.push(format!("{} — {keys}", self.subtitle));
-        }
-        candidates.push(keys.to_owned());
-        fitting(columns, &candidates)
+        let subtitle = match (self.protocol.is_empty(), self.subtitle.is_empty()) {
+            (true, _) => None,
+            (false, true) => Some(self.protocol.clone()),
+            (false, false) => Some(format!("{} — {}", self.protocol, self.subtitle)),
+        };
+        Footer { subtitle, ..Footer::keys(keys) }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
@@ -171,16 +173,17 @@ impl Itemization {
         views
     }
 
-    pub fn title(&self, columns: usize) -> String {
+    pub fn name(&self) -> &'static str {
+        "Prompt itemization"
+    }
+
+    pub fn footer(&self) -> Footer {
         let keys = match self.view {
             View::Breakdown => "enter: open, esc: close",
             _ => "esc: close",
         };
-        if self.views().is_empty() {
-            return fitting(columns, &[format!("Prompt itemization — {keys}"), keys.to_owned()]);
-        }
-        let view = self.view.name();
-        fitting(columns, &[format!("Prompt itemization — {view} — {keys}"), format!("{view} — {keys}")])
+        let subtitle = (!self.views().is_empty()).then(|| self.view.name().to_owned());
+        Footer { subtitle, ..Footer::keys(keys) }
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {

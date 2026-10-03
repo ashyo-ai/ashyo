@@ -98,7 +98,7 @@ fn naming(row: &Row) -> Option<(Kind, String)> {
 }
 
 impl Content for Library {
-    const NAME: &'static str = "library";
+    const NAME: &'static str = "Library";
 
     fn categories(&self) -> Vec<&'static str> {
         self.kinds.iter().map(|kind| kind.label).collect()

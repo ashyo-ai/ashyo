@@ -237,13 +237,6 @@ pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
-pub fn fitting(width: usize, candidates: &[String]) -> String {
-    (candidates.iter())
-        .find(|candidate| self::width(candidate) <= width)
-        .unwrap_or(&candidates[candidates.len() - 1])
-        .clone()
-}
-
 pub fn truncate(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();

@@ -14,15 +14,12 @@ use super::app::{Action, Command, Failure};
 use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
 use super::editor::{Editor, inserted};
 use super::field::{self, Field, Row, Section, Target};
-use super::format::{self, fitting, width, wrap_words};
+use super::format::{self, width};
+use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
-
-const DESCRIPTION_ROWS: u16 = 2;
-
-const CHROME: u16 = 1 + DESCRIPTION_ROWS;
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
 
@@ -410,10 +407,6 @@ pub struct Board<C> {
     pub mode: Mode,
 }
 
-fn body(height: usize) -> usize {
-    height.saturating_sub(usize::from(CHROME)).max(1)
-}
-
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
     let mut laid = Vec::new();
     for section in sections.into_iter().filter(|s| s.heading.is_some() || !s.rows.is_empty()) {
@@ -623,7 +616,7 @@ impl<C: Content> Board<C> {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
-        let visible = body(height);
+        let visible = height.max(1);
         match std::mem::replace(&mut self.mode, Mode::Rows) {
             Mode::Rows => self.rows_key(key, visible),
             Mode::Act(popup) => self.act_key(key, popup),
@@ -683,8 +676,7 @@ impl<C: Content> Board<C> {
         if self.popup().is_some() {
             return;
         }
-        let lists = body(usize::from(window.height)) as u16;
-        if !(window.y..window.y + lists).contains(&y) {
+        if !(window.y..window.bottom()).contains(&y) {
             return;
         }
         let categories = x < window.x + self.category_width(window.width);
@@ -1014,9 +1006,13 @@ impl<C: Content> Board<C> {
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    pub fn title(&self, columns: usize) -> String {
+    pub fn name(&self) -> &'static str {
+        C::NAME
+    }
+
+    pub fn footer(&self) -> Footer {
         let label = self.current().map_or("", |row| row.label.as_str());
-        let (topic, keys) = match &self.mode {
+        let (subtitle, keys) = match &self.mode {
             Mode::Rows => {
                 let keys = if !self.on_rows {
                     "← →: switch pane, esc: close"
@@ -1030,10 +1026,11 @@ impl<C: Content> Board<C> {
                 } else {
                     "← →: switch pane, esc: close"
                 };
-                (None, keys.to_owned())
+                (None, keys)
             }
-            Mode::Act(_) | Mode::Name { .. } | Mode::Delete { .. } | Mode::Switch { .. } => {
-                return C::NAME.to_owned();
+            Mode::Name { ask: Ask::Import, .. } => (None, "enter: give, esc: back"),
+            Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
+                (None, popup.keys())
             }
             Mode::List(list) => {
                 let keys = match list.choosing {
@@ -1045,31 +1042,16 @@ impl<C: Content> Board<C> {
                 };
                 let topic =
                     if list.text.is_empty() { label.to_owned() } else { format!("{label} — search: {}", list.text) };
-                (Some(topic), keys.to_owned())
+                (Some(topic), keys)
             }
-            Mode::Edit(_) => (Some(format!("{label}: editing")), "enter: save, esc: cancel".to_owned()),
+            Mode::Edit(_) => (Some(format!("{label}: editing")), "enter: save, esc: cancel"),
         };
-        let name = C::NAME;
-        let candidates = match topic {
-            Some(topic) => vec![format!("{name} — {topic} — {keys}"), format!("{topic} — {keys}")],
-            None => vec![format!("{name} — {keys}"), keys],
-        };
-        fitting(columns, &candidates)
+        Footer { subtitle, note: self.note(), keys: keys.to_owned() }
     }
 
-    pub fn description(&self) -> String {
-        match &self.mode {
-            Mode::List(list) if self.previewed_scheme().is_some() => {
-                let chosen = list.shown().into_iter().nth(list.cursor);
-                let name = chosen.map_or("", |choice| choice.label.as_str());
-                let before = self.current().and_then(|row| row.value.as_deref());
-                format!(
-                    "Previewing {name}. Enter keeps it and writes it to your config file; esc puts {} back.",
-                    before.unwrap_or_default()
-                )
-            }
-            _ => (self.current()).and_then(|row| row.note.clone()).unwrap_or_default(),
-        }
+    fn note(&self) -> Option<Line<'static>> {
+        let note = self.current().and_then(|row| row.note.clone()).filter(|note| !note.is_empty());
+        note.map(Line::raw)
     }
 
     fn row_lines(&mut self, columns: usize) -> (Vec<Line<'static>>, usize, usize) {
@@ -1110,7 +1092,7 @@ impl<C: Content> Board<C> {
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let lists = body(usize::from(window.height)) as u16;
+        let lists = window.height;
         let category_width = self.category_width(window.width);
         let categories = Rect::new(window.x, window.y, category_width, lists);
         let divider = window.x + category_width;
@@ -1161,19 +1143,6 @@ impl<C: Content> Board<C> {
         let marked = marked.filter(|_| on_rows);
         draw_list(buffer, right, &lines, *offset, marked, banded.then(band), true);
         let anchor = marked.and_then(|marked| marked.checked_sub(*offset)).filter(|&row| row < visible);
-        let rule = Line::styled("─".repeat(usize::from(window.width)), fg(P.border));
-        buffer.set_line(window.x, window.y + lists, &rule, window.width);
-        let text = usize::from(window.width.saturating_sub(2)).max(1);
-        let mut wrapped = wrap_words(&self.description(), text);
-        let rows = usize::from(DESCRIPTION_ROWS);
-        if wrapped.len() > rows {
-            let rest = wrapped.split_off(rows - 1).join(" ");
-            wrapped.push(format::truncate(&rest, text));
-        }
-        for (i, line) in wrapped.iter().enumerate() {
-            let y = window.y + lists + 1 + i as u16;
-            buffer.set_line(window.x + 1, y, &Line::raw(line.clone()), text as u16);
-        }
         if let (Some(row), Some(popup)) = (anchor, self.popup_mut()) {
             popup.draw(buffer, window, (right.x + MARKER_WIDTH, right.y + row as u16));
         }

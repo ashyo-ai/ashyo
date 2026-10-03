@@ -28,6 +28,7 @@ const COMPOSER_MAX_ROWS: i32 = 5;
 const COMPOSER_CHROME: i32 = 2;
 const COMPOSER_GUTTER: u16 = 2;
 const TRANSCRIPT_GUTTER: u16 = 2;
+const NOTE_ROWS: usize = 2;
 
 pub const QUIT_QUESTION: &str = "A generation is running. Quit anyway? [y/N]";
 const QUIT_KEYS: &str = "  y: quit   n / esc: keep working";
@@ -108,6 +109,53 @@ pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
 
 fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
     buffer.set_line(x, y, line, columns);
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Footer {
+    pub subtitle: Option<String>,
+    pub note: Option<Line<'static>>,
+    pub keys: String,
+}
+
+impl Footer {
+    pub fn keys(keys: impl Into<String>) -> Footer {
+        Footer { keys: keys.into(), ..Footer::default() }
+    }
+}
+
+fn footer_lines(footer: &Footer, columns: u16, rows: usize) -> Vec<Line<'static>> {
+    let width = usize::from(columns);
+    let mut lines = vec![Line::styled("─".repeat(width), fg(P.border))];
+    lines.extend(footer.subtitle.as_deref().map(|subtitle| Line::raw(truncate(subtitle, width))));
+    if let Some(note) = &footer.note {
+        let text = width.saturating_sub(2).max(1);
+        let room = rows.saturating_sub(lines.len() + 1).min(NOTE_ROWS);
+        let mut wrapped = wrap_words(&note.to_string(), text);
+        if wrapped.len() > room && room > 0 {
+            let rest = wrapped.split_off(room - 1).join(" ");
+            wrapped.push(truncate(&rest, text));
+        }
+        wrapped.truncate(room);
+        let inset = |row: String| Line::from(vec![Span::raw(" "), Span::styled(row, note.style)]);
+        lines.extend(wrapped.into_iter().map(inset));
+    }
+    lines.push(Line::styled(truncate(&footer.keys, width), fg(P.muted)));
+    lines
+}
+
+pub fn box_window(footer: &Footer, window: Rect) -> (Rect, Rect) {
+    let rows = footer_lines(footer, window.width, usize::from(window.height.saturating_sub(1))).len();
+    let height = (rows as u16).min(window.height);
+    let content = Rect { height: window.height - height, ..window };
+    (content, Rect { y: content.bottom(), height, ..window })
+}
+
+fn draw_footer(buffer: &mut Buffer, footer: &Footer, area: Rect) {
+    let lines = footer_lines(footer, area.width, usize::from(area.height));
+    for (i, line) in lines.iter().take(usize::from(area.height)).enumerate() {
+        put(buffer, area.x, area.y + i as u16, line, area.width);
+    }
 }
 
 impl App {
@@ -482,11 +530,43 @@ impl App {
         draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
     }
 
+    fn key_lines(&self, content: Rect) -> Vec<String> {
+        let inspector = self.chat.as_ref().is_some_and(|chat| chat.inspector);
+        fitted(content, |width| keyshelp::lines(width, self.keyboard_enhanced, inspector), Vec::len)
+    }
+
+    fn box_footer(&self, window: Rect) -> Option<Footer> {
+        Some(match self.boxes.last()? {
+            Surface::Keys(_) => {
+                let (content, _) = box_window(&Footer::keys(""), window);
+                let scrolls = self.key_lines(content).len() > usize::from(content.height);
+                Footer::keys(if scrolls { "↑↓ scroll, esc: close" } else { "esc: close" })
+            }
+            Surface::Settings(settings) => settings.footer(),
+            Surface::Library(library) => library.footer(),
+            Surface::Inspector(inspector) => inspector.footer(),
+            Surface::Itemization(itemization) => itemization.footer(),
+            Surface::Picker(picker) => picker.footer(),
+            Surface::Tree(tree) => tree.footer(),
+        })
+    }
+
+    pub fn box_content(&self) -> (Rect, Rect) {
+        let window = box_areas(self.frame_area()).2;
+        match self.box_footer(window) {
+            Some(footer) => box_window(&footer, window),
+            None => (window, Rect { y: window.bottom(), height: 0, ..window }),
+        }
+    }
+
     fn render_box(&mut self, frame: &mut Frame) {
         let screen = frame.area();
         let (border, title, window) = box_areas(screen);
-        let enhanced = self.keyboard_enhanced;
-        let inspector = self.chat.as_ref().is_some_and(|chat| chat.inspector);
+        let Some(footer) = self.box_footer(window) else {
+            return;
+        };
+        let (content, below) = box_window(&footer, window);
+        let keys = matches!(self.boxes.last(), Some(Surface::Keys(_))).then(|| self.key_lines(content));
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
@@ -497,44 +577,41 @@ impl App {
         let inner = usize::from(border.width.saturating_sub(2));
         let line = Line::styled(format!("├{}┤", "─".repeat(inner)), fg(P.border_accent));
         put(frame.buffer_mut(), border.x, border.y + 2, &line, border.width);
-        let heading = match surface {
+        let buffer = frame.buffer_mut();
+        let name = match surface {
             Surface::Keys(offset) => {
-                let keys = fitted(window, |width| keyshelp::lines(width, enhanced, inspector), Vec::len);
-                let lines: Vec<Line> = keys.iter().map(|line| Line::raw(line.as_str())).collect();
-                *offset = draw_lines(frame.buffer_mut(), window, &lines, *offset);
-                if lines.len() > usize::from(window.height) {
-                    "keys — ↑↓ scroll, esc: close"
-                } else {
-                    "keys — esc: close"
-                }
+                let lines: Vec<Line> = keys.iter().flatten().map(|line| Line::raw(line.as_str())).collect();
+                *offset = draw_lines(buffer, content, &lines, *offset);
+                "Keys"
             }
             Surface::Settings(settings) => {
-                settings.render(frame.buffer_mut(), window);
-                &settings.title(title.width.into())
+                settings.render(buffer, content);
+                settings.name()
             }
             Surface::Library(library) => {
-                library.render(frame.buffer_mut(), window);
-                &library.title(title.width.into())
+                library.render(buffer, content);
+                library.name()
             }
             Surface::Inspector(inspector) => {
-                inspector.render(frame.buffer_mut(), window);
-                &inspector.title(title.width.into())
+                inspector.render(buffer, content);
+                inspector.name()
             }
             Surface::Itemization(itemization) => {
-                itemization.render(frame.buffer_mut(), window);
-                &itemization.title(title.width.into())
+                itemization.render(buffer, content);
+                itemization.name()
             }
             Surface::Picker(picker) => {
-                picker.render(frame.buffer_mut(), window);
-                &picker.title(title.width.into())
+                picker.render(buffer, content);
+                picker.name()
             }
             Surface::Tree(tree) => {
-                tree.render(frame.buffer_mut(), window);
-                &tree.title(title.width.into())
+                tree.render(buffer, content);
+                tree.name()
             }
         };
-        let heading = truncate(heading, title.width.into());
+        draw_footer(buffer, &footer, below);
+        let name = truncate(name, title.width.into());
         let style = bold(P.text).add_modifier(Modifier::BOLD);
-        put(frame.buffer_mut(), title.x, title.y, &Line::styled(heading, style), title.width);
+        put(buffer, title.x, title.y, &Line::styled(name, style), title.width);
     }
 }

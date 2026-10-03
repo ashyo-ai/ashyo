@@ -5,7 +5,8 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{self, fitting, truncate, wrap_words};
+use super::format::{self, truncate, wrap_words};
+use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{
     MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, fitted, follow_row, moved, nearest_row,
@@ -200,29 +201,23 @@ impl Picker {
         Command::None
     }
 
-    pub fn title(&self, columns: usize) -> String {
+    pub fn name(&self) -> &'static str {
+        "Chats"
+    }
+
+    pub fn footer(&self) -> Footer {
         let label = self.chosen().map_or("", |entry| entry.label.as_str());
-        let candidates = match &self.mode {
-            Mode::Rows if self.text.is_empty() => vec![
-                "chats — enter: open, tab: actions, esc: close".to_owned(),
-                "enter: open, tab: actions, esc: close".to_owned(),
-            ],
+        let search = (!self.text.is_empty()).then(|| format!("search: {}", self.text));
+        let (subtitle, keys) = match &self.mode {
+            Mode::Rows if self.text.is_empty() => (None, "enter: open, tab: actions, esc: close".to_owned()),
             Mode::Rows => {
                 let enter = if self.chosen().is_some() { "open" } else { "create" };
-                let text = &self.text;
-                vec![
-                    format!("chats — search: {text} — enter: {enter}, esc: clear"),
-                    format!("search: {text} — enter: {enter}, esc: clear"),
-                ]
+                (search, format!("enter: {enter}, esc: clear"))
             }
-            Mode::Popup(_) => return "chats".to_owned(),
-            Mode::Details(_) => vec![
-                format!("chats — {label}: details — esc: back"),
-                format!("{label}: details — esc: back"),
-                "details — esc: back".to_owned(),
-            ],
+            Mode::Popup(popup) => (search, popup.keys().to_owned()),
+            Mode::Details(_) => (Some(format!("{label}: details")), "esc: back".to_owned()),
         };
-        fitting(columns, &candidates)
+        Footer { subtitle, keys, ..Footer::default() }
     }
 
     fn details(&self, columns: usize) -> Vec<Line<'static>> {

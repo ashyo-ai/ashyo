@@ -13,7 +13,6 @@ use super::completion::{Dock, Source};
 use super::editor::EditKind;
 use super::field::Target;
 use super::format::char_width;
-use super::frame::box_areas;
 use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
 
@@ -336,7 +335,7 @@ impl App {
     }
 
     fn box_key(&mut self, key: KeyEvent) {
-        let visible = usize::from(box_areas(self.frame_area()).2.height);
+        let visible = usize::from(self.box_content().0.height);
         let command = match self.boxes.last_mut() {
             Some(Surface::Keys(offset)) => match key.code {
                 KeyCode::Esc => Command::Back,
@@ -369,7 +368,7 @@ impl App {
         self.run(command);
     }
 
-    fn frame_area(&self) -> Rect {
+    pub fn frame_area(&self) -> Rect {
         Rect::new(0, 0, self.size.0, self.size.1)
     }
 
@@ -821,7 +820,7 @@ impl App {
     }
 
     fn wheel(&mut self, x: u16, y: u16, rows: isize) {
-        let window = box_areas(self.frame_area()).2;
+        let window = self.box_content().0;
         let visible = usize::from(window.height);
         if let Some(surface) = self.boxes.last_mut() {
             match surface {
@@ -872,7 +871,7 @@ impl App {
     }
 
     fn click(&mut self, x: u16, y: u16) {
-        let window = box_areas(self.frame_area()).2;
+        let window = self.box_content().0;
         if let Some(surface) = self.boxes.last_mut() {
             self.drag = None;
             if let Surface::Itemization(itemization) = surface
@@ -923,7 +922,7 @@ impl App {
                 self.selection.on = self.selection.anchor != self.selection.head;
             }
             Some(Drag::Box) => {
-                let window = box_areas(self.frame_area()).2;
+                let window = self.box_content().0;
                 if let Some(Surface::Itemization(itemization)) = self.boxes.last_mut() {
                     itemization.extend_to(x, y, window);
                 }

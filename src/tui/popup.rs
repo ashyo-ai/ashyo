@@ -61,6 +61,10 @@ impl Popup {
         self.field.is_some()
     }
 
+    pub fn keys(&self) -> &'static str {
+        if self.field.is_some() { "enter: save, esc: back" } else { "↑↓: move, enter: choose, esc: back" }
+    }
+
     pub fn paste(&mut self, text: &str) {
         if let Some(field) = &mut self.field {
             field.edit(EditKind::Other, |editor| editor.insert_str(&text.replace(['\r', '\n'], " ")));

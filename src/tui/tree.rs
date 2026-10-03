@@ -10,7 +10,8 @@ use ratatui::text::{Line, Span};
 use strum::IntoStaticStr;
 
 use super::app::{Action, Command};
-use super::format::{char_width, fitting, spans_width};
+use super::format::{char_width, spans_width};
+use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, follow_row, moved};
 use super::theme::{P, fg};
@@ -360,27 +361,24 @@ impl Tree {
         }
     }
 
-    pub fn title(&self, columns: usize) -> String {
+    pub fn name(&self) -> &'static str {
+        "Turn tree"
+    }
+
+    pub fn footer(&self) -> Footer {
         let view = self.view.name();
         let arrow = match self.rows().get(self.cursor).map(|row| row.fold) {
             Some(Fold::Closed) => "→ open, ",
             Some(Fold::Open) => "← close, ",
             _ => "",
         };
-        let candidates = if !self.search.is_empty() {
-            let search = &self.search;
-            vec![
-                format!("turn tree — {view} — search: {search} — enter: switch, esc: clear"),
-                format!("{view} — search: {search} — enter: switch, esc: clear"),
-            ]
+        let (subtitle, keys) = if self.search.is_empty() {
+            (view.to_owned(), format!("enter: switch, {arrow}esc: close"))
         } else {
-            vec![
-                format!("turn tree — {view} — enter: switch, {arrow}esc: close"),
-                format!("{view} — enter: switch, {arrow}esc: close"),
-                format!("{view} — enter: switch, esc: close"),
-            ]
+            (format!("{view} — search: {}", self.search), "enter: switch, esc: clear".to_owned())
         };
-        fitting(columns, &candidates)
+        let keys = self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned());
+        Footer { subtitle: Some(subtitle), keys, ..Footer::default() }
     }
 
     fn row_line(&self, row: &TreeRow) -> Vec<Span<'static>> {

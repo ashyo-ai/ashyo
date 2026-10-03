@@ -182,7 +182,7 @@ impl Board<Settings> {
 }
 
 impl Content for Settings {
-    const NAME: &'static str = "settings";
+    const NAME: &'static str = "Settings";
 
     fn categories(&self) -> Vec<&'static str> {
         CATEGORIES.iter().map(|category| category.name()).collect()
