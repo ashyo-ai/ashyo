@@ -33,6 +33,8 @@ pub const DELETE_ENTRY: &str = "Delete this entry?";
 
 const INDENT: &str = "  ";
 
+const CHANGED: &str = "∗ ";
+
 pub const ADD_ACCOUNT: &str = "Add account…";
 
 pub const LOG_IN_BROWSER: &str = "Log in with the browser";
@@ -426,14 +428,21 @@ fn row_name(row: &Row, nested: bool) -> String {
     if let Some(entry) = &row.entry {
         return format!("{indent}{INDENT}{}", entry.checkbox);
     }
-    let marker = if row.overridden { "* " } else { indent };
+    let marker = if row.overridden { CHANGED } else { indent };
     format!("{marker}{}", row.label)
+}
+
+fn name_spans(row: &Row, name: String) -> Vec<Span<'static>> {
+    match name.strip_prefix(CHANGED) {
+        Some(label) if row.overridden => vec![Span::styled(CHANGED, fg(P.warning)), Span::raw(label.to_owned())],
+        _ => vec![Span::raw(name)],
+    }
 }
 
 fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
-        return Line::raw(format::truncate(&format!("{} {text}", row_name(row, nested)), columns));
+        return Line::from(name_spans(row, format::truncate(&format!("{} {text}", row_name(row, nested)), columns)));
     }
     let Some(value) = &row.value else {
         let style = row.color.map_or_else(|| bold(P.text), fg);
@@ -443,12 +452,14 @@ fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     let name_width = width(&name);
     let value = value.lines().collect::<Vec<_>>().join(" ");
     if name_width + 2 >= columns || value.is_empty() {
-        return Line::raw(format::truncate(&name, columns));
+        return Line::from(name_spans(row, format::truncate(&name, columns)));
     }
     let value = format::truncate(&value, columns - name_width - 1);
     let gap = columns - name_width - width(&value);
     let style = row.color.map_or_else(Default::default, fg);
-    Line::from(vec![Span::raw(name), Span::raw(" ".repeat(gap)), Span::styled(value, style)])
+    let mut spans = name_spans(row, name);
+    spans.extend([Span::raw(" ".repeat(gap)), Span::styled(value, style)]);
+    Line::from(spans)
 }
 
 impl<C: Content> Board<C> {
