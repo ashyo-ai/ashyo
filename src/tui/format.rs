@@ -257,6 +257,26 @@ pub fn truncate(text: &str, width: usize) -> String {
     out
 }
 
+pub fn truncate_start(text: &str, width: usize) -> String {
+    if self::width(text) <= width {
+        return text.to_owned();
+    }
+    let mut kept = Vec::new();
+    let mut taken = 0;
+    for c in text.chars().rev() {
+        let c_width = char_width(c);
+        if taken + c_width + 1 > width {
+            break;
+        }
+        kept.push(c);
+        taken += c_width;
+    }
+    if width > 0 {
+        kept.push('…');
+    }
+    kept.into_iter().rev().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

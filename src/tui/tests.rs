@@ -43,7 +43,7 @@ use super::field::{Field, Target};
 use super::format::{width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION, box_areas};
 use super::input::NO_CHAT;
-use super::inspector::Itemization;
+use super::inspector::{Itemization, View as ItemizationView};
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};
@@ -52,7 +52,7 @@ use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::theme::{P, palette};
-use super::tree::Tree;
+use super::tree::{Tree, View as TreeView};
 
 fn config() -> Value {
     json!({
@@ -273,12 +273,12 @@ fn draw(app: &mut App, width: u16, height: u16) -> Buffer {
 }
 
 fn row(buffer: &Buffer, y: u16) -> String {
-    let line: String = (0..buffer.area.width).map(|x| buffer[(x, y)].symbol()).collect();
-    line.trim_end().to_owned()
+    cells(buffer, y, 0, buffer.area.width).trim_end().to_owned()
 }
 
 fn cells(buffer: &Buffer, y: u16, from: u16, to: u16) -> String {
-    (from..to).map(|x| buffer[(x, y)].symbol()).collect()
+    let wide = |x: u16| x > from && width(buffer[(x - 1, y)].symbol()) > 1;
+    (from..to).filter(|&x| !wide(x)).map(|x| buffer[(x, y)].symbol()).collect()
 }
 
 fn row_of(buffer: &Buffer, text: &str) -> u16 {
@@ -519,21 +519,22 @@ fn footer_rows(app: &mut App) -> Vec<String> {
     (below.y..below.bottom()).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
 }
 
-fn footer(app: &mut App) -> (Option<String>, String) {
-    let rows = footer_rows(app);
-    let subtitled = (app.box_footer(box_areas(app.frame_area()).2)).is_some_and(|footer| footer.subtitle.is_some());
-    let subtitle = rows.get(1).filter(|_| subtitled).cloned();
-    (subtitle, rows.last().cloned().unwrap_or_default())
+fn footer(app: &mut App) -> String {
+    footer_rows(app).last().cloned().unwrap_or_default()
 }
 
-fn footing(subtitle: &str, keys: &str) -> (Option<String>, String) {
-    ((!subtitle.is_empty()).then(|| subtitle.to_owned()), keys.to_owned())
+fn search_row(app: &mut App) -> (String, bool) {
+    let buffer = draw(app, 120, 30);
+    let window = app.box_content().0;
+    let x = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "🔍").expect("a search row");
+    let text = cells(&buffer, window.y, x, window.right()).trim_end().to_owned();
+    let cursor = buffer[(x + width(&text) as u16, window.y)].modifier.contains(Modifier::REVERSED);
+    (text, cursor)
 }
 
 fn note_row(app: &mut App) -> String {
     let rows = footer_rows(app);
-    let first = if footer(app).0.is_some() { 2 } else { 1 };
-    rows.get(first..rows.len().saturating_sub(1)).and_then(|notes| notes.first()).cloned().unwrap_or_default()
+    rows.get(1..rows.len().saturating_sub(1)).and_then(|notes| notes.first()).cloned().unwrap_or_default()
 }
 
 fn field_text(app: &App) -> Option<String> {
@@ -2242,8 +2243,8 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         assert_eq!(inspector.generate, generate);
         let (title, window) = box_at(&mut app, 120, 40);
         assert_eq!(title, "Prompt inspector");
-        let subtitle = Some("Text Completions — koboldcpp · tiny".to_owned());
-        assert_eq!(footer(&mut app), (subtitle, "enter: send, esc: cancel".to_owned()));
+        let rule = "─".repeat(usize::from(app.box_content().1.width));
+        assert_eq!(footer_rows(&mut app), [rule, "enter: send, esc: cancel".to_owned()], "the rule and the keys");
         assert!(window.iter().any(|row| row.contains("Go on.")), "{window:?}");
         press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
         assert!(app.boxes.is_empty() && app.live().is_none(), "esc cancels");
@@ -2352,11 +2353,11 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     app.perform(Action::OpenChat(id));
     act(&mut app, "Itemization");
     assert_eq!(box_title(&mut app), "Prompt itemization");
-    assert_eq!(footer(&mut app), footing("", "esc: close"));
+    assert_eq!(footer(&mut app), "esc: close");
     assert_shows(&mut app, "Not recorded");
     assert_shows(&mut app, "Nothing to show for this message.");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(footer(&mut app), footing("", "esc: close"), "no views");
+    assert_eq!(view(&mut app), ItemizationView::Overview, "no views");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
     let itemization = context::Itemization {
@@ -2367,7 +2368,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         moved: false,
     };
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
-    assert_eq!(footer(&mut app), footing("Overview", "esc: close"));
+    assert_eq!(footer(&mut app), "esc: close");
     for text in [
         "Recorded",
         "Request: Send",
@@ -2382,7 +2383,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         assert_shows(&mut app, text);
     }
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(footer(&mut app), footing("Breakdown", "enter: open, esc: close"));
+    assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
     assert_shows(&mut app, "▶ Chat Message Hello there ");
     assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
@@ -2391,23 +2392,20 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
     assert_shows(&mut app, "  Be kind.");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(footer(&mut app), footing("Prompt as sent", "esc: close"));
+    assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(footer(&mut app), footing("Overview", "esc: close"), "tab cycles");
-    let (breakdown, overview, prompt) = (
-        footing("Breakdown", "enter: open, esc: close"),
-        footing("Overview", "esc: close"),
-        footing("Prompt as sent", "esc: close"),
-    );
+    assert_eq!(view(&mut app), ItemizationView::Overview, "tab cycles");
+    let (breakdown, overview, prompt) =
+        (ItemizationView::Breakdown, ItemizationView::Overview, ItemizationView::Prompt);
     for (shown, why) in [
-        (&prompt, "shift+tab from the overview: the last view"),
-        (&breakdown, "back"),
-        (&overview, "back again"),
-        (&prompt, "wrapping"),
+        (prompt, "shift+tab from the overview: the last view"),
+        (breakdown, "back"),
+        (overview, "back again"),
+        (prompt, "wrapping"),
     ] {
         chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
-        assert_eq!(&footer(&mut app), shown, "{why}");
+        assert_eq!(view(&mut app), shown, "{why}");
     }
     let mut prompt = synthetic_prompt();
     prompt.artifact.clear();
@@ -2415,9 +2413,16 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     let itemization =
         context::Itemization { status, message_id: String::new(), turn_id: None, prompt: Some(prompt), moved: false };
     app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
-    for shown in [&breakdown, &overview, &breakdown] {
+    for shown in [breakdown, overview, breakdown] {
         press(&mut app, &[KeyCode::BackTab]);
-        assert_eq!(&footer(&mut app), shown, "no prompt artifact: two views");
+        assert_eq!(view(&mut app), shown, "no prompt artifact: two views");
+    }
+}
+
+fn view(app: &mut App) -> ItemizationView {
+    match app.boxes.last() {
+        Some(Surface::Itemization(itemization)) => itemization.view,
+        _ => panic!("the itemization is open"),
     }
 }
 
@@ -2633,8 +2638,8 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         footer_rows(&mut app)[1..],
-        ["Port: editing", "min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
-        "the row's topic, its note, and the keys"
+        ["min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
+        "the row's note and the keys"
     );
     replace(&mut app, "70000");
     press(&mut app, &[KeyCode::Enter]);
@@ -2684,7 +2689,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     run_act(&mut app, "Save as");
     assert_eq!(asked(&app), (Some("Save as".to_owned()), None, Vec::new()), "a name field");
     assert_eq!((field_text(&app).as_deref(), box_title(&mut app).as_str()), (Some("Untitled"), "Settings"));
-    assert_eq!(footer(&mut app), (None, "enter: save, esc: back".to_owned()), "the field's keys");
+    assert_eq!(footer(&mut app), "enter: save, esc: back", "the field's keys");
     backs_to_menu(&mut app, "Save as");
     press(&mut app, &[KeyCode::Home]);
     type_text(&mut app, "My ");
@@ -2745,7 +2750,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Warmer");
     run_act(&mut app, "Delete");
     asks_delete(&mut app, "Delete preset?", None);
-    assert_eq!(footer(&mut app), (None, "↑↓: move, enter: choose, esc: back".to_owned()), "the confirmation's keys");
+    assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the confirmation's keys");
     backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app) && value_of(&mut app, "Preset", 0).0 == "Warmer", "enter on keep keeps it");
@@ -2769,7 +2774,7 @@ fn each_control_edits_its_value_in_its_row() {
     assert_ne!(value_of(&mut app, "Auto-update on connect", 0).0, before, "a boolean flips");
     select_row(&mut app, "Address", 0);
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(footer(&mut app), (Some("Address: editing".to_owned()), "enter: save, esc: cancel".to_owned()));
+    assert_eq!(footer(&mut app), "enter: save, esc: cancel");
     replace(&mut app, "127.0.0.2");
     assert!(
         picker_box(&mut app).1.iter().any(|row| row.contains("│❯   Address  127.0.0.2")),
@@ -3164,7 +3169,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let buffer = draw(&mut app, 120, 40);
     let (_, title, window) = box_areas(buffer.area);
     assert_eq!(cells(&buffer, title.y, title.x, title.right()).trim_end(), "Prompt inspector");
-    assert_eq!(footer(&mut app), (None, "esc: cancel".to_owned()), "no protocol while it loads");
+    assert_eq!(footer(&mut app), "esc: cancel", "no protocol while it loads");
     assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading...", "the loading row");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.live().is_none(), "enter sends nothing before the prompt is there");
@@ -3339,7 +3344,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert_eq!(list_labels(&mut app), ["Model One", "Auto Router", "Model Three •"], "as the model picker lists them");
     assert_eq!(box_list(&mut app).cursor, 2, "on the chat's");
     let rows = picker_box(&mut app).1;
-    assert_eq!(footer(&mut app), footing("Model", "enter: set, esc: back"));
+    assert_eq!(footer(&mut app), "enter: set, esc: back");
     assert!(
         rows.iter().any(|row| row.contains("Model One  test/model-1") && row.contains("262144 context")),
         "{}",
@@ -3347,7 +3352,14 @@ fn the_model_and_model_provider_rows_list_in_place() {
     );
     type_text(&mut app, "AUTO");
     assert_eq!(list_labels(&mut app), ["Auto Router"], "typing narrows");
-    assert_eq!(footer(&mut app), footing("Model — search: AUTO", "enter: set, esc: clear"));
+    assert_eq!(footer(&mut app), "enter: set, esc: clear");
+    assert_eq!(search_row(&mut app), ("🔍 AUTO".to_owned(), true), "the search atop the rows pane");
+    let shown = picker_box(&mut app).1;
+    assert!(
+        shown[0].starts_with("  Appearance    │🔍 AUTO") && shown[1].contains("│❯ Auto Router"),
+        "the categories untouched, the match below:\n{}",
+        shown.join("\n")
+    );
     type_text(&mut app, "x");
     assert!(list_labels(&mut app).is_empty());
     assert_shows(&mut app, "no model matches");
@@ -3358,6 +3370,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     type_text(&mut app, "one");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(list_labels(&mut app).len(), 3, "esc clears the text first");
+    assert!(picker_box(&mut app).1[0].contains("│  Model One"), "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
     app.list_models = loopback_models(serve(500, String::new()));
@@ -3369,7 +3382,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     assert!(acts(&mut app).is_empty());
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
-    assert_eq!(footer(&mut app), footing("Model providers", "enter: add, esc: back"));
+    assert_eq!(footer(&mut app), "enter: add, esc: back");
     choose(&mut app, "Chutes · chutes");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "nameless"], "those not yet listed");
@@ -3438,7 +3451,7 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     let detail = "Switching to Terse will discard the current changes unless you save them first.";
     assert_eq!(asked(&app), (Some("Unsaved changes".to_owned()), Some(detail.to_owned()), answers));
     assert_eq!(highlighted(&app).as_deref(), Some("Discard and switch"));
-    assert_eq!(footer(&mut app), footing("", "↑↓: move, enter: choose, esc: back"), "the popup's title is no subtitle");
+    assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the popup's title is no subtitle");
     assert!(!note_row(&mut app).contains("Switching"), "the note describes the row");
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     press(&mut app, &[KeyCode::Enter]);
@@ -3721,7 +3734,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     );
     press(&mut app, &[KeyCode::Right]);
     assert!(drawn_rows(&mut app)[0].starts_with("❯ Connection preset "), "the chevron's blank alone");
-    assert_eq!(footer(&mut app), footing("", "enter: change, tab: actions, esc: close"));
+    assert_eq!(footer(&mut app), "enter: change, tab: actions, esc: close");
     let labels: Vec<String> = (library(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
     assert!(
         labels.contains(&"Account".to_owned()) && !labels.iter().any(|row| row == "API key" || row == "Credential"),
@@ -3761,7 +3774,7 @@ fn the_item_row_chooses_the_item_shown_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Local", "Router"]);
     assert_eq!(box_list(&mut app).cursor, 0, "on the item shown");
-    assert_eq!(footer(&mut app), footing("Connection preset", "enter: choose, esc: back"));
+    assert_eq!(footer(&mut app), "enter: choose, esc: back");
     press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
     assert!(on_rows(&mut app) && shown(&mut app) == "Local", "esc chooses nothing");
     press(&mut app, &[KeyCode::Enter]);
@@ -3827,7 +3840,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
     assert_eq!(acts(&mut app), ["New", "Rename", "Delete"], "no Import card but on the characters");
     run_act(&mut app, "New");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("New persona".to_owned()), Some(String::new())));
-    assert_eq!(footer(&mut app), footing("", "enter: save, esc: back"));
+    assert_eq!(footer(&mut app), "enter: save, esc: back");
     type_text(&mut app, "Ada");
     press(&mut app, &[KeyCode::Enter]);
     assert!(refused(&mut app).is_some(), "the name is taken");
@@ -3855,7 +3868,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
     assert_eq!(acts(&mut app), ["New", "Import card", "Rename", "Delete"]);
     run_act(&mut app, "Import card");
     assert_eq!(asked(&app), (Some("Import card".to_owned()), Some(CARD_PATH.to_owned()), Vec::new()));
-    assert_eq!(footer(&mut app), footing("", "enter: give, esc: back"));
+    assert_eq!(footer(&mut app), "enter: give, esc: back");
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
     assert_eq!((failure(&mut app), field_text(&app)), (None, Some(" ".to_owned())), "an empty path does nothing");
     erase(&mut app);
@@ -4039,7 +4052,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
         "newest modified first"
     );
     let (title, rows) = picker_box(&mut app);
-    assert_eq!((title.as_str(), footer(&mut app)), ("Chats", footing("", "enter: open, tab: actions, esc: close")));
+    assert_eq!((title.as_str(), footer(&mut app).as_str()), ("Chats", "enter: open, tab: actions, esc: close"));
     assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert!(
@@ -4061,19 +4074,26 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(picker(&mut app).cursor, 3, "the rule is stepped over");
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(picker(&mut app).cursor, 1);
-    type_text(&mut app, "TEA");
+    type_text(&mut app, "tea");
     assert_eq!(picker_rows(&mut app), ["Garden tea", "─", "Tea party", "Tea party"], "narrowed ignoring case");
     assert_eq!(picker(&mut app).chosen().unwrap().label, "Garden tea", "the highlight stays on its chat");
-    assert_eq!(footer(&mut app), footing("search: TEA", "enter: open, esc: clear"));
+    assert_eq!(footer(&mut app), "enter: open, esc: clear");
+    assert_eq!(search_row(&mut app), ("🔍 tea".to_owned(), true), "the search, the cursor after it");
+    assert_eq!(
+        picker_box(&mut app).1[1..3],
+        ["❯ Garden tea".to_owned(), format!("  {}", "─".repeat(82))],
+        "the matches below"
+    );
     type_text(&mut app, " x");
     assert!(picker_rows(&mut app).is_empty());
     let rows = picker_box(&mut app).1;
-    assert_eq!(footer(&mut app), footing("search: TEA x", "enter: create, esc: clear"));
-    assert_eq!(rows[0], "  (nothing here says \"TEA x\" — enter creates it, esc clears it)");
+    assert_eq!(footer(&mut app), "enter: create, esc: clear");
+    assert_eq!(rows[1], "  (nothing here says \"tea x\" — enter creates it, esc clears it)");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
     assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
     press(&mut app, &[KeyCode::Esc]);
     assert!(picker(&mut app).text.is_empty() && picker_rows(&mut app).len() == 7, "esc clears the text first");
+    assert_eq!(picker_box(&mut app).1[0], "  User / Assistant", "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then closes");
     ctrl(&mut app, 's');
@@ -4088,7 +4108,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(asked(&app), (None, None, vec!["Details".to_owned(), "Delete".to_owned()]), "tab opens a menu");
     assert_eq!(picker_box(&mut app).0, "Chats", "the title reads the box's name alone");
-    assert_eq!(footer(&mut app), footing("", "↑↓: move, enter: choose, esc: back"), "the menu's keys");
+    assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).text, "", "the menu owns the keys");
@@ -4102,7 +4122,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
     press(&mut app, &[KeyCode::Enter]);
     let rows = picker_box(&mut app).1;
-    assert_eq!(footer(&mut app), footing("Tea party: details", "esc: back"));
+    assert_eq!(footer(&mut app), "esc: back");
     let entry = &app.runtime.catalog()[&id];
     assert_eq!(
         rows[..10],
@@ -4774,7 +4794,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     }
     app.perform(Action::OpenChat(flat));
     command(&mut app, "/tree");
-    assert_eq!(footer(&mut app), footing("all", "enter: switch, esc: close"), "the view, then the keys");
+    assert_eq!(footer(&mut app), "enter: switch, esc: close");
     assert_eq!(
         tree_box(&mut app),
         (
@@ -4809,10 +4829,10 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     command(&mut app, "/tree");
     assert_eq!(tree_box(&mut app).1, TREE_ROWS, "the fork at the first answer folded, its glyph on its own row");
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
-    assert_eq!(footer(&mut app), footing("all", "enter: switch, → open, esc: close"));
+    assert_eq!(footer(&mut app), "enter: switch, → open, esc: close");
     press(&mut app, &[KeyCode::Right]);
     let rows = tree_box(&mut app).1;
-    assert_eq!(footer(&mut app), footing("all", "enter: switch, ← close, esc: close"));
+    assert_eq!(footer(&mut app), "enter: switch, ← close, esc: close");
     assert_eq!(
         rows,
         [
@@ -4898,7 +4918,7 @@ enum After {
     Cursor(usize),
     Rows(&'static [&'static str]),
     Len(usize),
-    Footer(&'static str),
+    View(TreeView),
 }
 
 #[test]
@@ -4923,7 +4943,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         (&[KeyCode::Home, KeyCode::Right], Len(7), "nor right on a row without a glyph"),
         (&[KeyCode::Left], Len(7), "nor left"),
         (&[KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::End], Rows(&TREE_ROWS), "left folds the fork back"),
-        (&[KeyCode::Tab], Footer("active branch"), "tab: the active branch"),
+        (&[KeyCode::Tab], View(TreeView::ActiveBranch), "tab: the active branch"),
         (
             &[],
             Rows(&[
@@ -4935,39 +4955,42 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             ]),
             "only the path, without forks or glyphs, its text where it stood",
         ),
-        (&[KeyCode::Tab], Footer("all"), "tab: back to all"),
-        (&[KeyCode::BackTab], Footer("active branch"), "shift+tab toggles too"),
-        (&[KeyCode::BackTab], Footer("all"), "and back"),
+        (&[KeyCode::Tab], View(TreeView::All), "tab: back to all"),
+        (&[KeyCode::BackTab], View(TreeView::ActiveBranch), "shift+tab toggles too"),
+        (&[KeyCode::BackTab], View(TreeView::All), "and back"),
     ] {
         press(&mut app, keys);
         match after {
             Cursor(at) => assert_eq!(tree(&mut app).cursor, at, "{why}"),
             Rows(rows) => assert_eq!(tree_box(&mut app).1, rows, "{why}"),
             Len(len) => assert_eq!(tree_box(&mut app).1.len(), len, "{why}"),
-            Footer(view) => assert_eq!(footer(&mut app), footing(view, "enter: switch, esc: close"), "{why}"),
+            View(view) => assert_eq!(tree(&mut app).view, view, "{why}"),
         }
     }
     chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
     type_text(&mut app, "SECOND");
     assert_eq!(
         tree_box(&mut app).1,
-        ["  (nothing here says \"SECOND\" — esc clears it)"],
+        ["🔍 SECOND", "  (nothing here says \"SECOND\" — esc clears it)"],
         "a turn off the path is not searched on the active branch"
     );
     press(&mut app, &[KeyCode::Tab]);
     let rows = tree_box(&mut app).1;
-    assert_eq!(footer(&mut app), footing("all — search: SECOND", "enter: switch, esc: clear"));
+    assert_eq!(footer(&mut app), "enter: switch, esc: clear");
+    type_text(&mut app, " answer again");
     let buffer = draw(&mut app, 30, 20);
-    let (title, below) = (box_areas(buffer.area).1, app.box_content().1);
+    let (title, (window, below)) = (box_areas(buffer.area).1, app.box_content());
     let row = |y: u16| cells(&buffer, y, title.x, title.right()).trim_end().to_owned();
     assert_eq!(
-        [row(title.y), row(below.y + 1), row(below.y + 2)],
-        ["Turn tree", "all — search: SEC…", "enter: switch, es…"],
-        "a narrow box cuts the subtitle and the keys, and its title stays the name"
+        [row(title.y), row(window.y), row(below.y + 1)],
+        ["Turn tree", "🔍 … answer again", "enter: switch, es…"],
+        "a narrow box cuts the search from the left and the keys, and its title stays the name"
     );
+    press(&mut app, &[KeyCode::Backspace; 13]);
     assert_eq!(
         rows,
         [
+            "🔍 SECOND",
             "❯   chat",
             "    user: first question",
             "    assistant: first answer",
@@ -4982,16 +5005,18 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert!(rows[0] == "❯   chat" && rows.len() == 5, "the highlight kept");
     type_text(&mut app, "question");
     assert_eq!(
-        tree_box(&mut app).1[2..],
+        tree_box(&mut app).1[3..],
         ["  ▼ assistant: first answer", "    ├─ user: second question", "    user: other question"],
         "a match in a folded branch shows its fork open"
     );
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(tree_box(&mut app).1[2], "  ▶ assistant: first answer", "clearing the search folds it back");
     type_text(&mut app, "again");
+    assert_eq!(search_row(&mut app), ("🔍 again".to_owned(), true), "the search, the cursor after it");
     assert_eq!(
         tree_box(&mut app).1,
         [
+            "🔍 again",
             "❯   chat",
             "    user: first question",
             "    assistant: first answer",
@@ -5011,6 +5036,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert_eq!(
         tree_box(&mut app).1,
         [
+            "🔍 kee",
             "    chat",
             "    user: first question",
             "    assistant: first answer",
@@ -5170,7 +5196,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         ],
         "the popup holding the label, drawn under the highlighted row"
     );
-    assert_eq!(footer(&mut app), footing("all", "enter: save, esc: back"), "the view kept, the keys the field's");
+    assert_eq!(footer(&mut app), "enter: save, esc: back", "the keys the field's");
     press(&mut app, &[KeyCode::Esc]);
     assert!(popup(&app).is_none() && !app.boxes.is_empty(), "esc closes the popup");
     assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question", "and keeps the label");
@@ -5216,7 +5242,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     };
     assert_eq!(
         shown(below.y, below.bottom()),
-        ["─".repeat(usize::from(below.width)), "all".to_owned(), "enter: save, esc: back".to_owned()],
+        ["─".repeat(usize::from(below.width)), "enter: save, esc: back".to_owned()],
         "a popup on the last row never covers the footer"
     );
     assert_eq!(
@@ -5283,12 +5309,12 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert!(app.boxes.is_empty(), "the second closes");
     command(&mut app, "/tree");
     let opened = tree(&mut app);
-    assert_eq!((opened.view.name(), opened.search.as_str()), ("active branch", ""), "the view it closed on");
+    assert_eq!((opened.view, opened.search.as_str()), (TreeView::ActiveBranch, ""), "the view it closed on");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/close");
     app.perform(Action::OpenChat(id));
     command(&mut app, "/tree");
-    assert_eq!(tree(&mut app).view.name(), "active branch", "the chat remembers it");
+    assert_eq!(tree(&mut app).view, TreeView::ActiveBranch, "the chat remembers it");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS);
     press(&mut app, &[KeyCode::Enter]);
@@ -6513,7 +6539,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     assert_eq!(settings(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist), "the hook follows the highlight");
     assert_eq!(
         footer_rows(&mut app)[1..],
-        ["Theme colors", "Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"],
+        ["Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"],
         "the row's own note, no preview note"
     );
     let buffer = draw(&mut app, 120, 30);
@@ -6721,7 +6747,7 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
     select_row(&mut app, "Login", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), [LOG_IN_BROWSER, LOG_IN_DEVICE], "the list opens in place");
-    assert_eq!(footer(&mut app), footing("Login", "enter: choose, esc: back"));
+    assert_eq!(footer(&mut app), "enter: choose, esc: back");
     press(&mut app, &[KeyCode::Esc]);
     assert!(on_rows(&mut app));
     stage_codex_login(&app.runtime);

@@ -17,7 +17,7 @@ use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
+use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, draw_search, fitted, follow_row, listed_rows, nearest_row};
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
 
@@ -950,6 +950,7 @@ impl<C: Content> Board<C> {
     }
 
     fn list_key(&mut self, key: KeyEvent, mut list: List, visible: usize) -> Command {
+        let visible = listed_rows(visible, &list.text).max(1);
         let shown = list.shown().len();
         let narrows = list.choosing == Choosing::Models;
         match key.code {
@@ -1048,10 +1049,9 @@ impl<C: Content> Board<C> {
     }
 
     pub fn footer(&self) -> Footer {
-        let label = self.current().map_or("", |row| row.label.as_str());
-        let (subtitle, keys) = match &self.mode {
+        let keys = match &self.mode {
             Mode::Rows => {
-                let keys = if !self.on_rows {
+                if !self.on_rows {
                     "← →: switch pane, esc: close"
                 } else if !self.actions().is_empty() {
                     "enter: change, tab: actions, esc: close"
@@ -1062,28 +1062,22 @@ impl<C: Content> Board<C> {
                     "enter: change, esc: close"
                 } else {
                     "← →: switch pane, esc: close"
-                };
-                (None, keys)
+                }
             }
-            Mode::Name { ask: Ask::Import, .. } => (None, "enter: give, esc: back"),
+            Mode::Name { ask: Ask::Import, .. } => "enter: give, esc: back",
             Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
-                (None, popup.keys())
+                popup.keys()
             }
-            Mode::List(list) => {
-                let keys = match list.choosing {
-                    _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
-                    Choosing::Models if !list.text.is_empty() => "enter: set, esc: clear",
-                    Choosing::Models => "enter: set, esc: back",
-                    Choosing::Providers => "enter: add, esc: back",
-                    Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
-                };
-                let topic =
-                    if list.text.is_empty() { label.to_owned() } else { format!("{label} — search: {}", list.text) };
-                (Some(topic), keys)
-            }
-            Mode::Edit(_) => (Some(format!("{label}: editing")), "enter: save, esc: cancel"),
+            Mode::List(list) => match list.choosing {
+                _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
+                Choosing::Models if !list.text.is_empty() => "enter: set, esc: clear",
+                Choosing::Models => "enter: set, esc: back",
+                Choosing::Providers => "enter: add, esc: back",
+                Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
+            },
+            Mode::Edit(_) => "enter: save, esc: cancel",
         };
-        Footer { subtitle, note: self.note(), keys: keys.to_owned() }
+        Footer { note: self.note(), keys: keys.to_owned() }
     }
 
     fn note(&self) -> Option<Line<'static>> {
@@ -1155,6 +1149,11 @@ impl<C: Content> Board<C> {
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
+        let right = match &self.mode {
+            Mode::List(list) => draw_search(buffer, right, &list.text),
+            _ => right,
+        };
+        let visible = usize::from(right.height);
         let (lines, marked, followed, banded) = fitted(
             right,
             |columns| {

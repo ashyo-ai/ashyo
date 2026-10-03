@@ -7,24 +7,23 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use strum::IntoStaticStr;
 
 use super::app::{Action, Command};
 use super::format::{char_width, spans_width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, follow_row, moved};
+use super::scroll::{
+    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, draw_search, follow_row, listed_rows, moved,
+};
 use super::theme::{P, fg};
 
 const ROOT: usize = 0;
 
 const ROOT_LABEL: &str = "chat";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    #[strum(serialize = "all")]
     All,
-    #[strum(serialize = "active branch")]
     ActiveBranch,
 }
 
@@ -50,10 +49,6 @@ impl View {
             View::All => TreeViewKind::All,
             View::ActiveBranch => TreeViewKind::ActiveBranch,
         }
-    }
-
-    pub fn name(self) -> &'static str {
-        self.into()
     }
 }
 
@@ -269,6 +264,7 @@ impl Tree {
         if self.popup().is_some() {
             return;
         }
+        let visible = listed_rows(visible, &self.search);
         let total = self.rows().len();
         self.offset = moved(self.offset, rows, visible, total);
         self.cursor = drag_row(self.cursor, self.offset, visible, total);
@@ -282,6 +278,7 @@ impl Tree {
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         let rows = self.rows();
         let chosen = rows.get(self.cursor).cloned();
+        let listed = listed_rows(visible, &self.search);
         if self.popup.is_some() {
             return self.label_key(key, chosen);
         }
@@ -330,10 +327,10 @@ impl Tree {
             }
             KeyCode::End => {
                 self.cursor = rows.len().saturating_sub(1);
-                self.offset = rows.len().saturating_sub(visible);
+                self.offset = rows.len().saturating_sub(listed);
             }
-            KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
-            KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
+            KeyCode::PageUp => self.scroll(-(listed.max(1) as isize), visible),
+            KeyCode::PageDown => self.scroll(listed.max(1) as isize, visible),
             KeyCode::Enter => match chosen {
                 Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
                 Some(row) => return Command::Do(Action::SwitchLeaf(self.id(row.node).map(str::to_owned))),
@@ -382,19 +379,17 @@ impl Tree {
     }
 
     pub fn footer(&self) -> Footer {
-        let view = self.view.name();
         let arrow = match self.rows().get(self.cursor).map(|row| row.fold) {
             Some(Fold::Closed) => "→ open, ",
             Some(Fold::Open) => "← close, ",
             _ => "",
         };
-        let (subtitle, keys) = if self.search.is_empty() {
-            (view.to_owned(), format!("enter: switch, {arrow}esc: close"))
+        let keys = if self.search.is_empty() {
+            format!("enter: switch, {arrow}esc: close")
         } else {
-            (format!("{view} — search: {}", self.search), "enter: switch, esc: clear".to_owned())
+            "enter: switch, esc: clear".to_owned()
         };
-        let keys = self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned());
-        Footer { subtitle: Some(subtitle), keys, ..Footer::default() }
+        Footer::keys(self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()))
     }
 
     fn row_line(&self, row: &TreeRow) -> Vec<Span<'static>> {
@@ -425,21 +420,22 @@ impl Tree {
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let visible = usize::from(window.height);
+        let list = draw_search(buffer, window, &self.search);
+        let visible = usize::from(list.height);
         let rows = self.rows();
-        let text = usize::from(box_columns(window, rows.len()).saturating_sub(MARKER_WIDTH));
+        let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
-            draw_empty(buffer, window, &format!("(nothing here says \"{}\" — esc clears it)", self.search));
+            draw_empty(buffer, list, &format!("(nothing here says \"{}\" — esc clears it)", self.search));
             return;
         }
         self.cursor = self.cursor.min(rows.len() - 1);
         self.offset = follow_row(self.offset, self.cursor, visible, rows.len());
         let lines: Vec<Line> = (rows.iter()).map(|row| cut(self.row_line(row), text)).collect();
         let band = Style::new().bg(P.selected_bg);
-        draw_list(buffer, window, &lines, self.offset, Some(self.cursor), Some(band), true);
+        draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band), true);
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
         if let (Some(popup), Some(row)) = (&mut self.popup, row) {
-            popup.draw(buffer, window, (window.x + MARKER_WIDTH, window.y + row as u16));
+            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
         }
     }
 }

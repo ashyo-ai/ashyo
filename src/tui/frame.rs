@@ -126,7 +126,6 @@ fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Footer {
-    pub subtitle: Option<String>,
     pub note: Option<Line<'static>>,
     pub keys: String,
 }
@@ -140,7 +139,6 @@ impl Footer {
 fn footer_lines(footer: &Footer, columns: u16, rows: usize) -> Vec<Line<'static>> {
     let width = usize::from(columns);
     let mut lines = vec![Line::styled("─".repeat(width), fg(P.border))];
-    lines.extend(footer.subtitle.as_deref().map(|subtitle| Line::raw(truncate(subtitle, width))));
     if let Some(note) = &footer.note {
         let room = rows.saturating_sub(lines.len() + 1).min(NOTE_ROWS);
         let mut wrapped = wrap_words(&note.to_string(), width);

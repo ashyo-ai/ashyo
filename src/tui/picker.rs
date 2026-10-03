@@ -9,7 +9,8 @@ use super::format::{self, truncate, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{
-    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, fitted, follow_row, moved, nearest_row,
+    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, draw_search, fitted, follow_row,
+    listed_rows, moved, nearest_row,
 };
 use super::theme::{P, band, bold, fg};
 
@@ -121,6 +122,7 @@ impl Picker {
             *offset = offset.saturating_add_signed(rows);
             return;
         }
+        let visible = listed_rows(visible, &self.text);
         let listed = listed(&self.open, &self.disk, &self.text);
         let total = listed.len();
         let chat = |i: usize| matches!(listed[i], Row::Chat(_));
@@ -169,13 +171,14 @@ impl Picker {
     }
 
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        let page = listed_rows(visible, &self.text).max(1) as isize;
         match key.code {
             KeyCode::Esc if self.text.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|picker| picker.text.clear()),
             KeyCode::Up => self.step(-1),
             KeyCode::Down => self.step(1),
-            KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
-            KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
+            KeyCode::PageUp => self.scroll(-page, visible),
+            KeyCode::PageDown => self.scroll(page, visible),
             KeyCode::Enter => {
                 if let Some(entry) = self.chosen() {
                     return Command::Do(Action::OpenChat(entry.id.clone()));
@@ -206,18 +209,15 @@ impl Picker {
     }
 
     pub fn footer(&self) -> Footer {
-        let label = self.chosen().map_or("", |entry| entry.label.as_str());
-        let search = (!self.text.is_empty()).then(|| format!("search: {}", self.text));
-        let (subtitle, keys) = match &self.mode {
-            Mode::Rows if self.text.is_empty() => (None, "enter: open, tab: actions, esc: close".to_owned()),
+        Footer::keys(match &self.mode {
+            Mode::Rows if self.text.is_empty() => "enter: open, tab: actions, esc: close".to_owned(),
             Mode::Rows => {
                 let enter = if self.chosen().is_some() { "open" } else { "create" };
-                (search, format!("enter: {enter}, esc: clear"))
+                format!("enter: {enter}, esc: clear")
             }
-            Mode::Popup(popup) => (search, popup.keys().to_owned()),
-            Mode::Details(_) => (Some(format!("{label}: details")), "esc: back".to_owned()),
-        };
-        Footer { subtitle, keys, ..Footer::default() }
+            Mode::Popup(popup) => popup.keys().to_owned(),
+            Mode::Details(_) => "esc: back".to_owned(),
+        })
     }
 
     fn details(&self, columns: usize) -> Vec<Line<'static>> {
@@ -252,21 +252,22 @@ impl Picker {
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let visible = usize::from(window.height);
         if let Mode::Details(offset) = self.mode {
             let lines = fitted(window, |columns| self.details(columns), Vec::len);
             self.mode = Mode::Details(draw_lines(buffer, window, &lines, offset));
             return;
         }
+        let list = draw_search(buffer, window, &self.text);
+        let visible = usize::from(list.height);
         let rows = listed(&self.open, &self.disk, &self.text);
-        let text = usize::from(box_columns(window, rows.len()).saturating_sub(MARKER_WIDTH));
+        let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
             let why = if self.text.is_empty() {
                 "(no known chats)".to_owned()
             } else {
                 format!("(nothing here says \"{}\" — enter creates it, esc clears it)", self.text)
             };
-            draw_empty(buffer, window, &why);
+            draw_empty(buffer, list, &why);
             return;
         }
         self.offset = follow_row(self.offset, self.cursor, visible, rows.len());
@@ -277,10 +278,10 @@ impl Picker {
             })
             .collect();
         let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some(self.cursor);
-        draw_list(buffer, window, &lines, self.offset, chosen, Some(band()), true);
+        draw_list(buffer, list, &lines, self.offset, chosen, Some(band()), true);
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
         if let (Mode::Popup(popup), Some(row)) = (&mut self.mode, row) {
-            popup.draw(buffer, window, (window.x + MARKER_WIDTH, window.y + row as u16));
+            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
         }
     }
 }

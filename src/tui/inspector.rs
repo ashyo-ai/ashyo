@@ -6,7 +6,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
@@ -40,8 +39,6 @@ fn scrolled(offset: usize, key: KeyEvent, visible: usize) -> Option<usize> {
 }
 
 pub struct Inspector {
-    pub protocol: String,
-    pub subtitle: String,
     pub artifact: String,
     pub generate: Generate,
     pub offset: usize,
@@ -50,32 +47,11 @@ pub struct Inspector {
 
 impl Inspector {
     pub fn loading(generate: Generate, request: u64) -> Inspector {
-        Inspector {
-            protocol: String::new(),
-            subtitle: String::new(),
-            artifact: String::new(),
-            generate,
-            offset: 0,
-            loading: Some(request),
-        }
+        Inspector { artifact: String::new(), generate, offset: 0, loading: Some(request) }
     }
 
     pub fn new(inspection: ItemizedPrompt, generate: Generate) -> Inspector {
-        let inputs = &inspection.snapshot.inputs;
-        let subtitle = [Some(inputs.provider.name().to_owned()), inputs.model.clone()]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" · ");
-        Inspector {
-            protocol: inputs.protocol.label().to_owned(),
-            subtitle,
-            artifact: inspection.artifact,
-            generate,
-            offset: 0,
-            loading: None,
-        }
+        Inspector { artifact: inspection.artifact, generate, offset: 0, loading: None }
     }
 
     pub fn name(&self) -> &'static str {
@@ -84,12 +60,7 @@ impl Inspector {
 
     pub fn footer(&self) -> Footer {
         let keys = if self.loading.is_some() { "esc: cancel" } else { "enter: send, esc: cancel" };
-        let subtitle = match (self.protocol.is_empty(), self.subtitle.is_empty()) {
-            (true, _) => None,
-            (false, true) => Some(self.protocol.clone()),
-            (false, false) => Some(format!("{} — {}", self.protocol, self.subtitle)),
-        };
-        Footer { subtitle, ..Footer::keys(keys) }
+        Footer::keys(keys)
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
@@ -116,18 +87,11 @@ impl Inspector {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Overview,
     Breakdown,
-    #[strum(serialize = "Prompt as sent")]
     Prompt,
-}
-
-impl View {
-    fn name(self) -> &'static str {
-        self.into()
-    }
 }
 
 pub struct Itemization {
@@ -182,8 +146,7 @@ impl Itemization {
             View::Breakdown => "enter: open, esc: close",
             _ => "esc: close",
         };
-        let subtitle = (!self.views().is_empty()).then(|| self.view.name().to_owned());
-        Footer { subtitle, ..Footer::keys(keys) }
+        Footer::keys(keys)
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {

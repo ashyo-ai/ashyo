@@ -1,9 +1,9 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
-use ratatui::text::Line;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 
-use super::format::wrap_words;
+use super::format::{truncate_start, width, wrap_words};
 use super::theme::{P, bold, fg};
 
 pub const MARKER: &str = "❯ ";
@@ -12,6 +12,8 @@ pub const MARKER_WIDTH: u16 = 2;
 pub const LIST_CHROME: u16 = MARKER_WIDTH + 2;
 
 const BAR_GUTTER: u16 = 2;
+
+const SEARCH: &str = "🔍 ";
 
 pub fn box_columns(window: Rect, total: usize) -> u16 {
     if total > usize::from(window.height) { window.width.saturating_sub(BAR_GUTTER) } else { window.width }
@@ -71,6 +73,24 @@ pub fn draw_list(
         buffer.set_line(area.x + MARKER_WIDTH, y, line, text);
     }
     scrollbar(buffer, area, offset, lines.len());
+}
+
+pub fn listed_rows(visible: usize, search: &str) -> usize {
+    visible.saturating_sub(usize::from(!search.is_empty()))
+}
+
+pub fn draw_search(buffer: &mut Buffer, area: Rect, search: &str) -> Rect {
+    if search.is_empty() || area.height == 0 {
+        return area;
+    }
+    let room = usize::from(area.width).saturating_sub(width(SEARCH) + 1);
+    let line = Line::from(vec![
+        Span::raw(SEARCH),
+        Span::styled(truncate_start(search, room), fg(P.text)),
+        Span::styled(" ", Style::new().add_modifier(Modifier::REVERSED)),
+    ]);
+    buffer.set_line(area.x, area.y, &line, area.width);
+    Rect { y: area.y + 1, height: area.height - 1, ..area }
 }
 
 pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
