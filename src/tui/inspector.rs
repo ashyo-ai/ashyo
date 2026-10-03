@@ -436,9 +436,8 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
     if let Some(budget) = &prompt.budget
         && budget.budget.effective > 0
     {
-        let used = budget.used as f64;
-        let percent = used / budget.budget.effective as f64 * 100.0;
-        let label = format!(" Used: {} tokens ({percent:.0}%)", thousands(used));
+        let percent = budget.used as f64 / budget.budget.effective as f64 * 100.0;
+        let label = format!(" {percent:.0}%");
         let cells = width.saturating_sub(format::width(&label)).min(BAR_CELLS);
         let mut spans = bar(percent, cells);
         spans.push(Span::raw(label));
