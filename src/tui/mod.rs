@@ -19,6 +19,7 @@ mod popup;
 mod scroll;
 mod settings;
 mod status;
+mod tabs;
 pub mod terminal;
 #[cfg(test)]
 mod tests;

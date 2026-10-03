@@ -13,9 +13,13 @@ use super::format::{self, char_width, wrap, wrap_ranges};
 use super::frame::Footer;
 use super::scroll::{box_columns, draw_lines, fitted, follow_row, moved};
 use super::status::bar;
+use super::tabs;
 use super::theme::{P, band, bold, fg};
 
 const BAR_CELLS: usize = 24;
+
+const VIEWS: [(View, &str); 3] =
+    [(View::Overview, "Overview"), (View::Breakdown, "Breakdown"), (View::Prompt, "Prompt as sent")];
 
 const MOVED_NOTE: &str =
     "Moved after it was generated. This is the context it was generated from, not its context now.";
@@ -126,15 +130,36 @@ impl Itemization {
         self.prompt().map_or(&[], |prompt| &prompt.items)
     }
 
-    fn views(&self) -> Vec<View> {
-        let Some(prompt) = self.prompt() else {
-            return Vec::new();
-        };
-        let mut views = vec![View::Overview, View::Breakdown];
-        if !prompt.artifact.is_empty() {
-            views.push(View::Prompt);
+    fn available(&self, view: View) -> bool {
+        match view {
+            View::Overview => true,
+            View::Breakdown => self.prompt().is_some(),
+            View::Prompt => !self.artifact().is_empty(),
         }
-        views
+    }
+
+    fn tabs(&self) -> Vec<(&'static str, bool)> {
+        VIEWS.iter().map(|&(view, label)| (label, self.available(view))).collect()
+    }
+
+    fn current(&self) -> usize {
+        VIEWS.iter().position(|&(view, _)| view == self.view).unwrap_or(0)
+    }
+
+    fn show(&mut self, at: usize) {
+        if at == self.current() {
+            return;
+        }
+        self.view = VIEWS[at].0;
+        self.offset = 0;
+        self.selection = None;
+    }
+
+    pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
+        if let Some(at) = tabs::hit(tabs::split(window).0, &self.tabs(), self.current(), x) {
+            self.show(at);
+        }
+        Command::None
     }
 
     pub fn name(&self) -> &'static str {
@@ -150,15 +175,14 @@ impl Itemization {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let views = self.views();
+        let visible = visible.saturating_sub(1);
         match key.code {
             KeyCode::Esc => return Command::Back,
-            KeyCode::Tab | KeyCode::BackTab if !views.is_empty() => {
-                let at = views.iter().position(|view| *view == self.view).unwrap_or(0);
-                let step = if key.code == KeyCode::Tab { 1 } else { views.len() - 1 };
-                self.view = views[(at + step) % views.len()];
-                self.offset = 0;
-                self.selection = None;
+            KeyCode::Tab | KeyCode::BackTab => {
+                let (at, count) = (self.current(), VIEWS.len());
+                let step = if key.code == KeyCode::Tab { 1 } else { count - 1 };
+                let next = (1..=count).map(|n| (at + n * step) % count).find(|&i| self.available(VIEWS[i].0));
+                self.show(next.unwrap_or(at));
             }
             KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL && self.view == View::Prompt => {
                 self.select_all();
@@ -261,6 +285,7 @@ impl Itemization {
     }
 
     pub fn select_at(&mut self, x: u16, y: u16, window: Rect) -> bool {
+        let window = tabs::split(window).1;
         self.selection = None;
         if self.view != View::Prompt || !window.contains(Position::new(x, y)) {
             return false;
@@ -270,6 +295,7 @@ impl Itemization {
     }
 
     pub fn extend_to(&mut self, x: u16, y: u16, window: Rect) {
+        let window = tabs::split(window).1;
         let Some((anchor, _)) = self.selection else {
             return;
         };
@@ -286,6 +312,8 @@ impl Itemization {
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let (bar, window) = tabs::split(window);
+        tabs::draw(buffer, bar, &self.tabs(), self.current());
         let (lines, cursor, rows) = self.fit(window);
         if let Some(cursor) = cursor.filter(|_| self.follow) {
             let visible = usize::from(window.height);

@@ -15,11 +15,16 @@ use super::popup::{Outcome, Popup};
 use super::scroll::{
     MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, draw_search, follow_row, listed_rows, moved,
 };
+use super::tabs;
 use super::theme::{P, fg};
 
 const ROOT: usize = 0;
 
 const ROOT_LABEL: &str = "chat";
+
+const VIEWS: [(View, &str); 2] = [(View::All, "All"), (View::ActiveBranch, "Active branch")];
+
+const TABS: [(&str, bool); 2] = [(VIEWS[0].1, true), (VIEWS[1].1, true)];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -42,6 +47,10 @@ impl View {
             View::All => View::ActiveBranch,
             View::ActiveBranch => View::All,
         }
+    }
+
+    fn index(self) -> usize {
+        VIEWS.iter().position(|&(view, _)| view == self).unwrap_or(0)
     }
 
     fn kind(self) -> TreeViewKind {
@@ -260,11 +269,27 @@ impl Tree {
         }
     }
 
+    fn listed(&self, visible: usize) -> usize {
+        listed_rows(visible.saturating_sub(1), &self.search)
+    }
+
+    fn show(&mut self, view: View) -> Command {
+        self.narrow(|this| this.view = view);
+        Command::Do(Action::SetTreeView(view.kind()))
+    }
+
+    pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
+        match tabs::hit(tabs::split(window).0, &TABS, self.view.index(), x) {
+            Some(at) if self.popup.is_none() => self.show(VIEWS[at].0),
+            _ => Command::None,
+        }
+    }
+
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         if self.popup().is_some() {
             return;
         }
-        let visible = listed_rows(visible, &self.search);
+        let visible = self.listed(visible);
         let total = self.rows().len();
         self.offset = moved(self.offset, rows, visible, total);
         self.cursor = drag_row(self.cursor, self.offset, visible, total);
@@ -278,7 +303,7 @@ impl Tree {
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         let rows = self.rows();
         let chosen = rows.get(self.cursor).cloned();
-        let listed = listed_rows(visible, &self.search);
+        let listed = self.listed(visible);
         if self.popup.is_some() {
             return self.label_key(key, chosen);
         }
@@ -288,8 +313,7 @@ impl Tree {
             KeyCode::Tab | KeyCode::BackTab
                 if key.modifiers.is_empty() || key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT =>
             {
-                self.narrow(|this| this.view = this.view.toggled());
-                return Command::Do(Action::SetTreeView(self.view.kind()));
+                return self.show(self.view.toggled());
             }
             _ if control('l') => {
                 if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
@@ -420,6 +444,8 @@ impl Tree {
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let (bar, window) = tabs::split(window);
+        tabs::draw(buffer, bar, &TABS, self.view.index());
         let list = draw_search(buffer, window, &self.search);
         let visible = usize::from(list.height);
         let rows = self.rows();

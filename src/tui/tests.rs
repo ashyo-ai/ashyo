@@ -526,9 +526,12 @@ fn footer(app: &mut App) -> String {
 fn search_row(app: &mut App) -> (String, bool) {
     let buffer = draw(app, 120, 30);
     let window = app.box_content().0;
-    let x = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "🔍").expect("a search row");
-    let text = cells(&buffer, window.y, x, window.right()).trim_end().to_owned();
-    let cursor = buffer[(x + width(&text) as u16, window.y)].modifier.contains(Modifier::REVERSED);
+    let (x, y) = (window.y..window.bottom())
+        .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
+        .find(|&(x, y)| buffer[(x, y)].symbol() == "🔍")
+        .expect("a search row");
+    let text = cells(&buffer, y, x, window.right()).trim_end().to_owned();
+    let cursor = buffer[(x + width(&text) as u16, y)].modifier.contains(Modifier::REVERSED);
     (text, cursor)
 }
 
@@ -2417,6 +2420,60 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         press(&mut app, &[KeyCode::BackTab]);
         assert_eq!(view(&mut app), shown, "no prompt artifact: two views");
     }
+}
+
+fn tab_bar(app: &mut App, width: u16, height: u16) -> (String, String) {
+    let buffer = draw(app, width, height);
+    let window = app.box_content().0;
+    let p = palette(app.ui.color_scheme);
+    let band: Vec<u16> = (window.x..window.right()).filter(|&x| buffer[(x, window.y)].bg == p.accent).collect();
+    for &x in &band {
+        let cell = &buffer[(x, window.y)];
+        assert!(cell.fg == p.on_accent && cell.modifier.contains(Modifier::BOLD), "the current tab bold on the accent");
+    }
+    let row = cells(&buffer, window.y, window.x, window.right()).trim_end().to_owned();
+    (row, band.iter().map(|&x| buffer[(x, window.y)].symbol()).collect())
+}
+
+#[test]
+fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
+    let (mut app, _events) = start("itemization-tabs");
+    app.ui.color_scheme = ColorScheme::VioletMist;
+    let p = palette(ColorScheme::VioletMist);
+    let open = |app: &mut App, artifact: &str| {
+        let mut prompt = synthetic_prompt();
+        prompt.artifact = artifact.to_owned();
+        let (status, prompt) = (ItemizationStatus::Recorded, Some(prompt));
+        let itemization =
+            context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved: false };
+        app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    };
+    open(&mut app, "the prompt");
+    let bar = |band: &str| (" Overview   Breakdown   Prompt as sent".to_owned(), band.to_owned());
+    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Overview "), "the first content row, the current on the accent");
+    assert_eq!(box_at(&mut app, 120, 30).1[1], "Recorded", "the view beneath it");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Breakdown "), "tab moves the band");
+    press(&mut app, &[KeyCode::Tab]);
+    ctrl(&mut app, 'a');
+    assert_eq!(
+        tab_bar(&mut app, 30, 20),
+        (" Prompt as sent".to_owned(), " Prompt as sent ".to_owned()),
+        "kept in view"
+    );
+    let buffer = draw(&mut app, 120, 30);
+    let window = app.box_content().0;
+    let tabs = cells(&buffer, window.y, window.x, window.right());
+    click(&mut app, window.x + column_of(&tabs, "Breakdown"), window.y);
+    assert_eq!(view(&mut app), ItemizationView::Breakdown, "a click on Breakdown switches to it");
+    assert!(app.selected_text().is_none(), "and takes the prompt's selection down");
+    open(&mut app, "");
+    let buffer = draw(&mut app, 120, 30);
+    let colors = ["Overview", "Breakdown", "Prompt as sent"]
+        .map(|label| fg_at(&buffer, window.x + column_of(&tabs, label), window.y));
+    assert_eq!(colors, [p.on_accent, p.dim, p.muted], "with no artifact, Prompt as sent unavailable");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    assert_eq!(view(&mut app), ItemizationView::Overview, "and skipped by tab");
 }
 
 fn view(app: &mut App) -> ItemizationView {
@@ -4739,6 +4796,7 @@ fn tree(app: &mut App) -> &mut Tree {
 
 fn tree_box(app: &mut App) -> (String, Vec<String>) {
     let (title, mut rows) = box_at(app, 120, 30);
+    rows.remove(0);
     while rows.last().is_some_and(String::is_empty) {
         rows.pop();
     }
@@ -4775,7 +4833,7 @@ fn tree_colors(app: &mut App) -> Vec<(Color, bool)> {
     let rows = tree_box(app).1;
     let buffer = draw(app, 120, 30);
     let (_, _, window) = box_areas(buffer.area);
-    (rows.iter().zip(window.y..))
+    (rows.iter().zip(window.y + 1..))
         .map(|(row, y)| {
             let name = row.chars().position(|c| c.is_alphabetic() || c == '[').unwrap() as u16;
             let last = row.chars().count() as u16 - 1;
@@ -4811,6 +4869,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
         ),
         "a chat that never went back: one flat list, without glyphs or connectors, no arrow in the title"
     );
+    assert_eq!(box_at(&mut app, 120, 30).1[0], " All   Active branch", "the tab bar atop the list");
     press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     command(&mut app, "/tree");
     assert_eq!(
@@ -4888,7 +4947,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
     assert_eq!(
-        box_at(&mut app, 54, 30).1[..5],
+        box_at(&mut app, 54, 30).1[1..6],
         [
             "  ▶ chat",
             "    user: show me a markdown table",
@@ -4900,7 +4959,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     );
     press(&mut app, &[KeyCode::Right]);
     assert_eq!(
-        box_at(&mut app, 54, 30).1[..7],
+        box_at(&mut app, 54, 30).1[1..8],
         [
             "  ▶ chat",
             "    user: show me a markdown table",
@@ -4982,9 +5041,9 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     let (title, (window, below)) = (box_areas(buffer.area).1, app.box_content());
     let row = |y: u16| cells(&buffer, y, title.x, title.right()).trim_end().to_owned();
     assert_eq!(
-        [row(title.y), row(window.y), row(below.y + 1)],
-        ["Turn tree", "🔍 … answer again", "enter: switch, es…"],
-        "a narrow box cuts the search from the left and the keys, and its title stays the name"
+        [row(title.y), row(window.y), row(window.y + 1), row(below.y + 1)],
+        ["Turn tree", " All   Active bra…", "🔍 … answer again", "enter: switch, es…"],
+        "a narrow box cuts the tabs, the search from the left beneath them, and the keys; its title stays the name"
     );
     press(&mut app, &[KeyCode::Backspace; 13]);
     assert_eq!(
@@ -5060,7 +5119,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     press(&mut app, &[KeyCode::PageUp, KeyCode::PageUp]);
     assert!(window(&mut app).last().unwrap().starts_with("❯"), "dragged up to the window's last row");
     press(&mut app, &[KeyCode::PageDown]);
-    assert!(window(&mut app)[0].starts_with("❯"), "dragged down to its first");
+    assert!(window(&mut app)[1].starts_with("❯"), "dragged down to its first, under the tab bar");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "esc with nothing typed closes");
     press(&mut app, &[KeyCode::Esc, KeyCode::Home, KeyCode::Enter]);
@@ -5249,8 +5308,8 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         (shown(content.y, content.bottom()).iter())
             .filter_map(|row| row.trim_start().chars().next())
             .collect::<String>(),
-        "c╭│╰❯",
-        "it opens above its row, within the content window"
+        "Ac╭│╰❯",
+        "it opens above its row, beneath the tab bar"
     );
     let buffer = draw(&mut app, 60, 16);
     let content = app.box_content().0;
@@ -6517,6 +6576,37 @@ fn the_ashyo_palettes_carry_doom_one_s_colors() {
         let p = palette(scheme);
         assert_eq!(roles(p), palette_colors.map(rgb), "{scheme:?}'s roles");
         assert_eq!(classes(p), class_colors.map(rgb), "{scheme:?}'s syntax classes");
+    }
+}
+
+#[test]
+fn every_scheme_s_on_accent_reads_on_its_accent() {
+    let luminance = |color: Color| {
+        let Color::Rgb(r, g, b) = color else { panic!("{color:?} is not rgb") };
+        let linear = |c: u8| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    };
+    for scheme in [
+        ColorScheme::BlueGraphite,
+        ColorScheme::BlueMist,
+        ColorScheme::RoseGraphite,
+        ColorScheme::RoseMist,
+        ColorScheme::VioletGraphite,
+        ColorScheme::VioletMist,
+        ColorScheme::Graphite,
+        ColorScheme::Mist,
+        ColorScheme::AshyoDark,
+        ColorScheme::AshyoLight,
+    ] {
+        let p = palette(scheme);
+        let (accent, on) = (luminance(p.accent), luminance(p.on_accent));
+        let ratio = (accent.max(on) + 0.05) / (accent.min(on) + 0.05);
+        assert!(ratio >= 4.5, "{scheme:?}: {ratio:.2}:1");
+        let white = matches!(scheme, ColorScheme::Graphite | ColorScheme::Mist);
+        assert_eq!(p.on_accent, if white { Color::Rgb(255, 255, 255) } else { Color::Rgb(0, 0, 0) }, "{scheme:?}");
     }
 }
 

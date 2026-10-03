@@ -10,6 +10,7 @@ pub struct Palette {
     pub muted: Color,
     pub dim: Color,
     pub accent: Color,
+    pub on_accent: Color,
     pub border: Color,
     pub border_accent: Color,
     pub success: Color,
@@ -73,6 +74,29 @@ const fn mix(color: u32, percent: u32, base: u32) -> Color {
     Color::Rgb(channel(color, percent, base, 16), channel(color, percent, base, 8), channel(color, percent, base, 0))
 }
 
+const fn linear(channel: u32) -> f64 {
+    let c = (channel & 0xff) as f64 / 255.0;
+    if c <= 0.04045 {
+        return c / 12.92;
+    }
+    let x = (c + 0.055) / 1.055;
+    let squared = x * x;
+    let twelfth = squared * squared * squared * squared * squared * squared;
+    let mut root = x;
+    let mut step = 0;
+    while step < 64 {
+        root = (4.0 * root + twelfth / (root * root * root * root)) / 5.0;
+        step += 1;
+    }
+    root
+}
+
+const fn on(accent: u32) -> Color {
+    let luminance = 0.2126 * linear(accent >> 16) + 0.7152 * linear(accent >> 8) + 0.0722 * linear(accent);
+    let lit = luminance + 0.05;
+    if lit / 0.05 >= 1.05 / lit { rgb(0x000000) } else { rgb(0xffffff) }
+}
+
 const PLAIN: Markdown = Markdown { heading: None, list: None, link: None, quote: None, code: None, markup: None };
 
 impl Source {
@@ -83,6 +107,7 @@ impl Source {
             muted: mix(self.text, 45, self.base),
             dim: mix(self.text, 68, self.base),
             accent: rgb(self.highlight),
+            on_accent: on(self.highlight),
             border: rgb(self.undertone),
             border_accent: mix(self.highlight, 62, self.base),
             success: rgb(self.success),
@@ -127,6 +152,7 @@ impl Doom {
             muted: rgb(self.muted),
             dim,
             accent: rgb(self.blue),
+            on_accent: on(self.blue),
             border: rgb(self.border),
             border_accent: mix(self.blue, 62, self.base),
             success: rgb(self.green),

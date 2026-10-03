@@ -882,12 +882,18 @@ impl App {
         let window = self.box_content().0;
         if let Some(surface) = self.boxes.last_mut() {
             self.drag = None;
-            if let Surface::Itemization(itemization) = surface
-                && itemization.select_at(x, y, window)
-            {
-                self.drag = Some(Drag::Box);
-            }
-            return;
+            let tab_row = y == window.y;
+            let command = match surface {
+                Surface::Itemization(itemization) => {
+                    if itemization.select_at(x, y, window) {
+                        self.drag = Some(Drag::Box);
+                    }
+                    if tab_row { itemization.click_tab(x, window) } else { Command::None }
+                }
+                Surface::Tree(tree) if tab_row => tree.click_tab(x, window),
+                _ => Command::None,
+            };
+            return self.run(command);
         }
         self.clear_selection();
         self.drag = None;
