@@ -4965,8 +4965,8 @@ fn each_markdown_element_renders_as_recorded() {
             "   ",
             &fence,
             "   ",
-            "   │ quoted",
-            "   │ more",
+            "   ┃ quoted",
+            "   ┃ more",
             "   ",
             "   • one",
             "   • two",
@@ -5001,7 +5001,7 @@ fn each_markdown_element_renders_as_recorded() {
         ("gone", Style::new().add_modifier(Modifier::CROSSED_OUT), "strikethrough"),
         ("code", Style::new().fg(P.success), "inline code"),
         ("plain  code", Style::new().bg(P.code_fill), "a fence with no language is plain on the code fill"),
-        ("│ ", muted, "a quote's bar"),
+        ("┃ ", muted, "a quote's bar"),
         ("quoted", Style::new().fg(P.dim), "a quote"),
         ("• ", muted, "a bullet"),
         ("◦ ", muted, "a nested bullet"),
@@ -5106,6 +5106,19 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
     let border: Vec<(u16, u16)> = border.filter(|&(x, y)| "┌┬├┼└┴│─".contains(buffer[(x, y)].symbol())).collect();
     assert!(border.len() > 5 * 2 && border.iter().all(|&(x, y)| fg_at(&buffer, x, y) == muted), "every glyph muted");
     assert!((table..table + 5).all(|y| fg_at(&buffer, 37, y) == P.border), "the cut in the border's style");
+}
+
+#[test]
+fn a_quote_and_its_wrapped_rows_draw_a_heavy_bar_repeated_when_nested() {
+    let (mut app, _events) = start("markdown-quote-bar");
+    draw(&mut app, 40, 30);
+    reply_chat(&mut app, "> A quoted line that wraps at forty columns.\n>\n> > Nested.");
+    let buffer = draw(&mut app, 40, 30);
+    let at = row_of(&buffer, "A quoted");
+    assert_eq!(
+        (at..at + 4).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
+        ["     ┃ A quoted line that wraps at", "     ┃ forty columns.", "     ┃", "     ┃ ┃ Nested."]
+    );
 }
 
 #[test]
@@ -5233,7 +5246,7 @@ fn dialogue_is_highlighted_as_the_parser_reads_it() {
             "> *sighs* \"Quote.\"",
             "sighs",
             vec![
-                s("│ ", Style::new().fg(P.muted)),
+                s("┃ ", Style::new().fg(P.muted)),
                 s("sighs", quote.patch(action())),
                 s(" ", quote),
                 s("\"", quote.patch(dialogue())),
@@ -5490,7 +5503,7 @@ fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
     let buffer = draw(&mut app, 40, 30);
     let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
     assert_eq!(drag_select(&mut app, start("x = 1"), end("y = 2")), "~~~python\nx = 1\ny = 2\n~~~");
-    let bar = (column_of(&row(&buffer, start("let q").1), "│"), start("let q").1);
+    let bar = (column_of(&row(&buffer, start("let q").1), "┃"), start("let q").1);
     assert_eq!(drag_select(&mut app, bar, end("let r = 2;")), "> ```rust\n> let q = 1;\n> let r = 2;\n> ```");
     reply_chat(&mut app, "Cut off.\n\n````rust extra\nlet a = 1;\nlet b = 2;");
     let buffer = draw(&mut app, 40, 30);

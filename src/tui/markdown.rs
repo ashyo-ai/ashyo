@@ -818,8 +818,8 @@ impl Renderer<'_> {
         for container in &mut self.containers {
             match container {
                 Container::Quote => {
-                    lead.push(Span::styled("│ ", look::mark()));
-                    hang.push(Span::styled("│ ", look::mark()));
+                    lead.push(Span::styled("┃ ", look::mark()));
+                    hang.push(Span::styled("┃ ", look::mark()));
                 }
                 Container::Item { marker, width, started } => {
                     if first && !*started {
