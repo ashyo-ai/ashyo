@@ -142,16 +142,14 @@ fn footer_lines(footer: &Footer, columns: u16, rows: usize) -> Vec<Line<'static>
     let mut lines = vec![Line::styled("─".repeat(width), fg(P.border))];
     lines.extend(footer.subtitle.as_deref().map(|subtitle| Line::raw(truncate(subtitle, width))));
     if let Some(note) = &footer.note {
-        let text = width.saturating_sub(2).max(1);
         let room = rows.saturating_sub(lines.len() + 1).min(NOTE_ROWS);
-        let mut wrapped = wrap_words(&note.to_string(), text);
+        let mut wrapped = wrap_words(&note.to_string(), width);
         if wrapped.len() > room && room > 0 {
             let rest = wrapped.split_off(room - 1).join(" ");
-            wrapped.push(truncate(&rest, text));
+            wrapped.push(truncate(&rest, width));
         }
         wrapped.truncate(room);
-        let inset = |row: String| Line::from(vec![Span::raw(" "), Span::styled(row, note.style)]);
-        lines.extend(wrapped.into_iter().map(inset));
+        lines.extend(wrapped.into_iter().map(|row| Line::styled(row, note.style)));
     }
     lines.push(Line::styled(truncate(&footer.keys, width), fg(P.muted)));
     lines
@@ -553,7 +551,7 @@ impl App {
         fitted(content, |width| keyshelp::lines(width, self.keyboard_enhanced, inspector), Vec::len)
     }
 
-    fn box_footer(&self, window: Rect) -> Option<Footer> {
+    pub fn box_footer(&self, window: Rect) -> Option<Footer> {
         Some(match self.boxes.last()? {
             Surface::Keys(_) => {
                 let (content, _) = box_window(&Footer::keys(""), window);

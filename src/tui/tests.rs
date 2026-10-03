@@ -521,7 +521,8 @@ fn footer_rows(app: &mut App) -> Vec<String> {
 
 fn footer(app: &mut App) -> (Option<String>, String) {
     let rows = footer_rows(app);
-    let subtitle = rows.get(1).filter(|row| rows.len() > 2 && !row.starts_with(' ')).cloned();
+    let subtitled = (app.box_footer(box_areas(app.frame_area()).2)).is_some_and(|footer| footer.subtitle.is_some());
+    let subtitle = rows.get(1).filter(|_| subtitled).cloned();
     (subtitle, rows.last().cloned().unwrap_or_default())
 }
 
@@ -530,7 +531,9 @@ fn footing(subtitle: &str, keys: &str) -> (Option<String>, String) {
 }
 
 fn note_row(app: &mut App) -> String {
-    footer_rows(app).into_iter().find(|row| row.starts_with(' ')).unwrap_or_default()
+    let rows = footer_rows(app);
+    let first = if footer(app).0.is_some() { 2 } else { 1 };
+    rows.get(first..rows.len().saturating_sub(1)).and_then(|notes| notes.first()).cloned().unwrap_or_default()
 }
 
 fn field_text(app: &App) -> Option<String> {
@@ -1403,7 +1406,7 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
         ashyo::transport::Error::EndpointRefused { label: "KoboldCPP".to_owned(), cause: None, message: None };
     let text = refused.to_string();
     app.handle_event(StreamEvent::Failed { chat_id: shown_chat(&app).id.clone(), error: Error::Transport(refused) });
-    assert_eq!(note_row(&mut app), " min 1 · max 65535 · step 1", "a network failure is no refusal by the editor");
+    assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1", "a network failure is no refusal by the editor");
     let buffer = draw(&mut app, 200, 24);
     let status = row(&buffer, 23);
     assert!(status.ends_with(&format!(" {text}")), "{status:?}");
@@ -2528,12 +2531,17 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     );
     assert_eq!(
         footer_rows(&mut app)[1..],
-        [" Choose the color scheme.", "← →: switch pane, esc: close"],
+        ["Choose the color scheme.", "← →: switch pane, esc: close"],
         "the row's note between the rule and the keys"
     );
     let lists = app.box_content().0.height;
     let buffer = draw(&mut app, 120, 30);
     let (_, _, window) = box_areas(buffer.area);
+    let below = app.box_content().1;
+    assert!(
+        (below.y..below.bottom()).all(|y| below.x == window.x && buffer[(window.x, y)].symbol() != " "),
+        "every footer row starts at the window's left edge, flush with the keys"
+    );
     assert_eq!(fg_at(&buffer, window.x + 2, window.y + 2), P.muted, "Samplers inert without a protocol");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(settings_category(&mut app), Category::Prompt, "the highlight steps over the inert Samplers");
@@ -2596,9 +2604,9 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
         let buffer = draw(app, 120, 30);
         let below = app.box_content().1;
         let note = (below.y..below.bottom())
-            .find(|&y| cells(&buffer, y, below.x, below.right()).trim_end() == format!(" {reason}"))
+            .find(|&y| cells(&buffer, y, below.x, below.right()).trim_end() == reason)
             .unwrap_or_else(|| panic!("{reason:?} not in the footer's note rows"));
-        assert_eq!(fg_at(&buffer, below.x + 1, note), P.error);
+        assert_eq!(fg_at(&buffer, below.x, note), P.error);
         assert!(matches!(board_mode(app), BoardMode::Edit(_)), "the editor stays open");
     };
     new_chat(&mut app);
@@ -2619,7 +2627,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         footer_rows(&mut app)[1..],
-        ["Port: editing", " min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
+        ["Port: editing", "min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
         "the row's topic, its note, and the keys"
     );
     replace(&mut app, "70000");
@@ -2627,9 +2635,9 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let range = "Port must be between 1 and 65535.";
     refused_in_footer(&mut app, range);
     type_text(&mut app, "1");
-    assert_eq!(note_row(&mut app), format!(" {range}"), "typing keeps it");
+    assert_eq!(note_row(&mut app), range, "typing keeps it");
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(note_row(&mut app), " min 1 · max 65535 · step 1", "esc clears it");
+    assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1", "esc clears it");
     set_field(&mut app, "Port", 0, "5003");
     assert_eq!(value_of(&mut app, "Port", 0), ("5003".to_owned(), true));
     assert_shows(&mut app, "* Port");
@@ -2639,7 +2647,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(
         footer_rows(&mut app)[1..],
-        [" Inherits: 5002 · min 1 · max 65535 · step 1", "↑↓: move, enter: choose, esc: back"],
+        ["Inherits: 5002 · min 1 · max 65535 · step 1", "↑↓: move, enter: choose, esc: back"],
         "the row's note kept under its menu, the keys the menu's"
     );
     press(&mut app, &[KeyCode::Esc]);
@@ -3639,7 +3647,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     );
     select_row(&mut app, "Port", 0);
     assert!(drawn_rows(&mut app).iter().any(|row| row.starts_with("❯   Port ")), "a group member highlighted");
-    assert!(note_row(&mut app).starts_with(" min 1 · max 65535"), "the field's note in the description rows");
+    assert!(note_row(&mut app).starts_with("min 1 · max 65535"), "the field's note in the description rows");
     let before = (library(&mut app).category, library(&mut app).cursor);
     for c in "qhjklnirxm".chars() {
         press(&mut app, &[KeyCode::Char(c)]);
@@ -3754,7 +3762,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Robert");
     run_act(&mut app, "Delete");
     asks_delete(&mut app, DELETE_ITEM, Some("Robert"));
-    assert_ne!(note_row(&mut app), " Robert", "the line lives in the popup");
+    assert_ne!(note_row(&mut app), "Robert", "the line lives in the popup");
     backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app) && shown(&mut app) == "Robert", "enter on keep keeps it");
@@ -6423,7 +6431,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     assert_eq!(settings(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist), "the hook follows the highlight");
     assert_eq!(
         footer_rows(&mut app)[1..],
-        ["Theme colors", " Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"],
+        ["Theme colors", "Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"],
         "the row's own note, no preview note"
     );
     let buffer = draw(&mut app, 120, 30);
