@@ -21,9 +21,8 @@ pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_c
 pub(crate) use candidate::collect_system_prompt_candidate;
 pub use candidate::{Collector, Provenance, Trigger, collect_context_candidates};
 pub use estimate::{
-    CHAT_MESSAGE_OVERHEAD_TOKENS, ESTIMATED_CONFIDENCE, Estimate, MEASURED_CONFIDENCE, Method, TOKENIZED_CONFIDENCE,
-    TokenWeight, Unit, combine_context_estimate_confidence, combine_context_estimate_method, estimate_token_weight,
-    measure_token_weight, sum_context_estimates,
+    CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, TokenWeight, Unit, estimate_token_weight, measure_token_weight,
+    sum_context_estimates,
 };
 pub use estimator::{
     Estimator, Overhead, Overview, OverviewCategory, OverviewChild, OverviewKey, PromptEstimate, ProviderCounts,

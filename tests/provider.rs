@@ -148,9 +148,8 @@ fn assert_inspection(inspection: &ItemizedPrompt, name: &str) {
     assert_eq!(json!(snapshot.inputs.protocol), golden["protocol"], "{name}");
     assert_eq!(json!(snapshot.inputs.model), golden["model"], "{name}");
     assert_eq!(json!(inspection.artifact), golden["artifact"], "{name}");
-    let count = snapshot.measured_count.map(|count| {
-        json!({"unit": count.unit, "value": count.value, "method": count.method, "confidence": count.confidence})
-    });
+    let count =
+        snapshot.measured_count.map(|count| json!({"unit": count.unit, "value": count.value, "method": count.method}));
     assert_eq!(json!(count), golden["count"], "{name}");
     let overview = &inspection.overview;
     assert_eq!(json!(overview.total), golden["tree"]["total"], "{name}");

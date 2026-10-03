@@ -4,12 +4,6 @@ use std::ops::{Add, Sub};
 use serde::{Deserialize, Serialize};
 use strum::IntoStaticStr;
 
-pub const ESTIMATED_CONFIDENCE: f64 = 0.5;
-
-pub const MEASURED_CONFIDENCE: f64 = 1.0;
-
-pub const TOKENIZED_CONFIDENCE: f64 = 0.9;
-
 pub const CHAT_MESSAGE_OVERHEAD_TOKENS: i64 = 4;
 
 const WEIGHT_DENOMINATOR: i64 = 84;
@@ -51,20 +45,15 @@ pub struct Estimate {
     pub unit: Unit,
     pub value: Option<i64>,
     pub method: Method,
-    pub confidence: f64,
 }
 
 impl Estimate {
     pub fn estimated(tokens: i64, method: Method) -> Estimate {
-        Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence: ESTIMATED_CONFIDENCE }
+        Estimate { unit: Unit::Tokens, value: Some(tokens), method }
     }
 
     pub fn measured(tokens: i64, method: Method) -> Estimate {
-        let confidence = match method {
-            Method::Tokenizer | Method::Calibrated => TOKENIZED_CONFIDENCE,
-            _ => MEASURED_CONFIDENCE,
-        };
-        Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence }
+        Estimate { unit: Unit::Tokens, value: Some(tokens), method }
     }
 }
 
@@ -150,17 +139,4 @@ pub fn estimate_token_weight(weight: TokenWeight) -> Estimate {
 
 pub fn sum_context_estimates(estimates: &[Estimate]) -> i64 {
     estimates.iter().map(|estimate| estimate.value.unwrap_or(0)).sum()
-}
-
-pub fn combine_context_estimate_method(estimates: &[Estimate]) -> Method {
-    let mut methods = estimates.iter().map(|estimate| estimate.method);
-    match methods.next() {
-        None => Method::Unknown,
-        Some(first) if methods.all(|method| method == first) => first,
-        Some(_) => Method::Mixed,
-    }
-}
-
-pub fn combine_context_estimate_confidence(estimates: &[Estimate]) -> f64 {
-    if estimates.is_empty() { 0.0 } else { estimates.iter().map(|estimate| estimate.confidence).fold(1.0, f64::min) }
 }

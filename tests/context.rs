@@ -1,13 +1,12 @@
 use ashyo::chat::Chat;
 use ashyo::config::{Config, Kind, Protocol};
 use ashyo::context::{
-    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE, Estimate, Eviction,
-    EvictionPolicy, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead, Overview, OverviewKey,
-    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot, TOKENIZED_CONFIDENCE, Trigger,
-    Unit, build_prompt_budget, build_prompt_overview, collect_context_candidates, collect_context_item_groups,
-    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
-    freeze_context_budget, measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
-    update_chat_connection_context_size,
+    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
+    EvictionStrategy, Method, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey, Provenance,
+    ProviderCounts, Ratio, RequestType, Snapshot, Trigger, Unit, build_prompt_budget, build_prompt_overview,
+    collect_context_candidates, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
+    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
+    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::koboldcpp;
@@ -386,23 +385,11 @@ fn token_weight_prices_each_byte_by_its_class() {
     let estimate = estimate_token_weight(weight);
     assert_eq!(estimate.value, Some(5));
     assert_eq!(estimate.method, Method::ByteClasses);
-    assert_eq!(estimate.confidence, ESTIMATED_CONFIDENCE);
     assert_eq!(measure_token_weight("aaaa") + measure_token_weight("aaaa"), measure_token_weight("aaaaaaaa"));
     assert_eq!(estimate_token_weight(measure_token_weight("aaaa")).value, Some(1));
     assert_eq!(estimate_token_weight(measure_token_weight("")).value, Some(0));
     let negative = measure_token_weight("a") - measure_token_weight("aaaaa");
     assert_eq!(estimate_token_weight(negative).value, Some(-1));
-}
-
-#[test]
-fn estimates_carry_their_confidence() {
-    let counted = Estimate::measured(3, Method::Tokenizer);
-    assert_eq!(counted.confidence, TOKENIZED_CONFIDENCE);
-    assert_eq!(Estimate::measured(3, Method::Calibrated).confidence, TOKENIZED_CONFIDENCE);
-    let measured = Estimate::measured(3, Method::TokenCount);
-    assert_eq!(measured.confidence, MEASURED_CONFIDENCE);
-    assert_eq!(Estimate::default().value, None);
-    assert_eq!(Estimate::default().confidence, 0.0);
 }
 
 fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight {
@@ -622,8 +609,6 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     estimator.estimate_prompt_snapshot(&mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::estimated(12, Method::FixedOverhead))]);
-    assert_eq!(estimate.method, Method::Mixed);
-    assert_eq!(estimate.confidence, ESTIMATED_CONFIDENCE);
 }
 
 #[test]
@@ -636,7 +621,7 @@ fn the_provider_count_measures_the_prompt() {
     estimator.measure_prompt_snapshot(&mut snapshot);
     assert_eq!(
         snapshot.measured_count,
-        Some(Estimate { unit: Unit::Tokens, value: Some(1234), method: Method::TokenCount, confidence: 1.0 })
+        Some(Estimate { unit: Unit::Tokens, value: Some(1234), method: Method::TokenCount })
     );
 }
 
@@ -845,8 +830,6 @@ fn the_provider_prices_the_overhead_first() {
     let estimator = estimate::estimator(&provider);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::measured(10, Method::Calibrated))]);
-    assert_eq!(estimate.method, Method::Mixed);
-    assert_eq!(estimate.confidence, TOKENIZED_CONFIDENCE);
 }
 
 #[test]

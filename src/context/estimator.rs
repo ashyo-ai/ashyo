@@ -7,8 +7,7 @@ use log::warn;
 
 use super::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, TokenWeight,
-    collect_context_item_groups, combine_context_estimate_confidence, combine_context_estimate_method,
-    estimate_token_weight, measure_token_weight, sum_context_estimates,
+    collect_context_item_groups, estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -44,8 +43,6 @@ pub trait ProviderCounts {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PromptEstimate {
-    pub method: Method,
-    pub confidence: f64,
     pub total: i64,
     pub overhead: Vec<(Overhead, Estimate)>,
 }
@@ -193,12 +190,7 @@ impl Estimator<'_> {
         let items: Vec<Estimate> = selected_estimates(snapshot);
         let overhead_estimates: Vec<Estimate> = overhead.iter().map(|&(_, estimate)| estimate).collect();
         let estimates: Vec<Estimate> = items.iter().chain(&overhead_estimates).copied().collect();
-        PromptEstimate {
-            method: combine_context_estimate_method(&estimates),
-            confidence: combine_context_estimate_confidence(&estimates),
-            total: sum_context_estimates(&estimates),
-            overhead,
-        }
+        PromptEstimate { total: sum_context_estimates(&estimates), overhead }
     }
 }
 

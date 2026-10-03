@@ -1294,10 +1294,10 @@ fn the_measured_count_round_trips_through_the_record() {
     let count = itemization.prompt.unwrap().snapshot.measured_count.unwrap();
     assert_eq!(count, Estimate::measured(4321, Method::TokenCount));
     assert_eq!(count.method.label(), "Backend token count");
-    assert_eq!((count.confidence, count.unit), (1.0, Unit::Tokens));
+    assert_eq!(count.unit, Unit::Tokens);
     assert_eq!(
         read_record(&store, &message)["count"].to_string(),
-        r#"{"unit":"tokens","value":4321,"method":"token_count","confidence":1.0}"#
+        r#"{"unit":"tokens","value":4321,"method":"token_count"}"#
     );
 }
 
@@ -1312,7 +1312,7 @@ fn an_item_log_entry_writes_its_estimate_with_its_unit() {
     assert_eq!(estimates.len(), 2);
     for estimate in &estimates {
         let keys: Vec<&String> = estimate.as_object().unwrap().keys().collect();
-        assert_eq!(keys, ["unit", "value", "method", "confidence"]);
+        assert_eq!(keys, ["unit", "value", "method"]);
         assert_eq!(estimate["unit"], "tokens");
     }
     for item in &itemized(&store, &chat, &message).items {
