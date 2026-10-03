@@ -76,11 +76,10 @@ pub struct LabeledOption {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
-    pub compact_size: Option<u32>,
     pub keys: Vec<&'static str>,
 }
 
-pub(super) type Spec<F> = Vec<(&'static str, Option<u32>, Vec<F>)>;
+pub(super) type Spec<F> = Vec<(&'static str, Vec<F>)>;
 
 pub(super) trait Valued {
     type With<V>;
@@ -119,12 +118,12 @@ pub(super) fn grouped<F: Valued, V>(
 ) -> Result<Grouped<F, V>> {
     let mut groups = Vec::new();
     let mut valued = Vec::new();
-    for (title, compact_size, fields) in spec {
+    for (title, fields) in spec {
         let kept: Vec<F> = fields.into_iter().filter(|field| keep(field)).collect();
         if kept.is_empty() {
             continue;
         }
-        groups.push(Group { title, compact_size, keys: kept.iter().map(Valued::key).collect() });
+        groups.push(Group { title, keys: kept.iter().map(Valued::key).collect() });
         for field in kept {
             let value = value(&field)?;
             valued.push(field.with_value(value));

@@ -929,8 +929,6 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
     let itemization_1 = itemize(&store, &chat, &first);
     let itemization_2 = itemize(&store, &chat, &second);
     assert_eq!(itemization_1.status, ItemizationStatus::Recorded);
-    assert_eq!(itemization_1.message_id, first);
-    assert_eq!(itemization_1.turn_id.as_deref(), Some(chat.turns[1].id.as_str()));
     let prompt_1 = itemization_1.prompt.unwrap();
     let prompt_2 = itemization_2.prompt.unwrap();
     assert_eq!(prompt_1.snapshot.request_type, RequestType::Completion);
@@ -1016,7 +1014,6 @@ fn itemization_is_unavailable_for_a_human_message() {
     let itemization = itemize(&store, &chat, &user);
     assert_eq!(itemization.status, ItemizationStatus::Unavailable);
     assert_eq!(itemization.status.label(), "Not recorded");
-    assert_eq!(itemization.turn_id, None);
     assert!(itemization.prompt.is_none());
 }
 
@@ -1034,7 +1031,6 @@ fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
     let itemization = itemize(&store, &chat, &id);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     assert_eq!(itemization.status.label(), "This session only");
-    assert_eq!(itemization.turn_id.as_deref(), Some(chat.turns[1].id.as_str()));
     let prompt = itemization.prompt.unwrap();
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(prompt.items.len(), 2);
@@ -1059,7 +1055,6 @@ fn itemization_falls_back_to_memory_for_an_unreadable_record() {
     store.delete_blob(record["inputs_hash"].as_str().unwrap()).unwrap();
     let itemization = itemize(&store, &chat, &message);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
-    assert_eq!(itemization.turn_id.as_deref(), Some(chat.turns[1].id.as_str()));
     assert_eq!(artifact(&itemization.prompt.unwrap()), request_prompt(&snapshot));
     chat.prompt_snapshots.clear();
     assert_eq!(itemize(&store, &chat, &message).status, ItemizationStatus::Unavailable);
@@ -1341,7 +1336,6 @@ fn the_recorded_budget_survives_reconfiguration() {
     let rows = budget.rows();
     let labels: Vec<&str> = rows.iter().map(|row| row.label).collect();
     assert_eq!(labels, ["Context size", "Generation reserve", "Estimator margin", "Effective budget", "Remaining"]);
-    assert!(rows.iter().all(|row| !row.description.is_empty()));
     assert_eq!(budget.used, prompt.tree.total);
     assert_eq!(budget.remaining, 7680 - budget.used);
     assert_eq!(rows[4].value, budget.remaining);

@@ -16,13 +16,11 @@ pub use chat::{
 pub use connection::{ChatValue, ConnectionField, ConnectionFields, LibraryValue};
 pub use field::{Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, display};
 pub use library::{
-    ContextRowView, ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind,
-    LibrarySamplers, library_kinds,
+    ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind, LibrarySamplers, library_kinds,
 };
-pub use sampler::{Related, SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
+pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
 pub use settings::{
-    ChatSettings, ConnectionPresetOption, ContextTemplateOption, CredentialRow, ParticipantOption, SystemPromptOption,
-    setting_value,
+    ChatSettings, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption, setting_value,
 };
 pub use transport::{EndpointView, TransportView};
 

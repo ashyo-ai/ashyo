@@ -36,32 +36,19 @@ pub struct PromptBudget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BudgetRow {
     pub label: &'static str,
-    pub description: &'static str,
     pub value: i64,
 }
 
 impl PromptBudget {
     pub fn rows(&self) -> [BudgetRow; 5] {
         let limits = self.budget;
-        let row = |label, description, value| BudgetRow { label, description, value };
+        let row = |label, value| BudgetRow { label, value };
         [
-            row("Context size", "The context window the connection is configured for.", limits.context_size),
-            row(
-                "Generation reserve",
-                "Tokens withheld for the reply, taken from the max tokens sampler.",
-                limits.generation_reserve,
-            ),
-            row(
-                "Estimator margin",
-                "Headroom withheld to absorb estimation error. Zero when the count is exact.",
-                limits.margin,
-            ),
-            row(
-                "Effective budget",
-                "Context size less the generation reserve and the estimator margin.",
-                limits.effective,
-            ),
-            row("Remaining", "Effective budget less the prompt total.", self.remaining),
+            row("Context size", limits.context_size),
+            row("Generation reserve", limits.generation_reserve),
+            row("Estimator margin", limits.margin),
+            row("Effective budget", limits.effective),
+            row("Remaining", self.remaining),
         ]
     }
 }

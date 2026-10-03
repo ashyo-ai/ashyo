@@ -6,26 +6,16 @@ use crate::config::{Config, Kind, Number, Protocol, request_sampler_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Related {
-    pub scope: &'static str,
-    pub settings_key: &'static str,
-    pub key: &'static str,
     pub label: &'static str,
     pub control: Control,
 }
 
-const GLOBAL_BANNED_TOKENS: Related = Related {
-    scope: "samplers.global",
-    settings_key: "global_banned_tokens",
-    key: "banned_tokens",
-    label: "Global bans",
-    control: Control::BannedTokens,
-};
+const GLOBAL_BANNED_TOKENS: Related = Related { label: "Global bans", control: Control::BannedTokens };
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SamplerField<V> {
     pub key: &'static str,
     pub label: String,
-    pub short_label: String,
     pub control: Control,
     pub integer: bool,
     pub nullable: bool,
@@ -42,9 +32,7 @@ pub struct SamplerField<V> {
 pub struct SamplerChatValue {
     pub value: Value,
     pub display: String,
-    pub default_value: Value,
     pub default_display: String,
-    pub override_value: Value,
     pub overridden: bool,
     pub related: Vec<Related>,
 }
@@ -64,7 +52,6 @@ pub struct SamplerFields<V> {
 #[derive(Default)]
 struct Draft {
     label: Option<&'static str>,
-    short_label: Option<&'static str>,
     control: Option<Control>,
     min: Option<Number>,
     max: Option<Number>,
@@ -83,7 +70,6 @@ fn key_label(key: &str) -> String {
 
 fn sampler(key: &'static str, draft: Draft) -> SamplerField<()> {
     let label = draft.label.map_or_else(|| key_label(key), str::to_owned);
-    let short_label = draft.short_label.map_or_else(|| label.clone(), str::to_owned);
     let limits = [draft.min, draft.max];
     let integer = draft.integer || limits.iter().flatten().any(|limit| limit.is_integer());
     let step = if integer {
@@ -97,7 +83,6 @@ fn sampler(key: &'static str, draft: Draft) -> SamplerField<()> {
     SamplerField {
         key,
         label,
-        short_label,
         control,
         integer,
         nullable: draft.nullable,
@@ -139,15 +124,10 @@ fn labeled(label: &'static str, draft: Draft) -> Draft {
     Draft { label: Some(label), ..draft }
 }
 
-fn short(short_label: &'static str, draft: Draft) -> Draft {
-    Draft { short_label: Some(short_label), ..draft }
-}
-
 fn chat_completions() -> Spec<SamplerField<()>> {
     vec![
         (
             "Output",
-            Some(9),
             vec![
                 sampler("max_tokens", labeled("Max tokens", range(int(1), None))),
                 sampler("seed", range(int(-1), None)),
@@ -155,7 +135,6 @@ fn chat_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "Sampling",
-            Some(8),
             vec![
                 sampler("min_p", labeled("Min P", range(real(0.0), real(1.0)))),
                 sampler("temperature", range(real(0.0), real(2.0))),
@@ -166,21 +145,18 @@ fn chat_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "Penalties",
-            Some(9),
             vec![
-                sampler("frequency_penalty", short("Frequency", range(real(-2.0), real(2.0)))),
-                sampler("presence_penalty", short("Presence", range(real(-2.0), real(2.0)))),
-                sampler("repetition_penalty", short("Repetition", range(real(0.0), real(2.0)))),
+                sampler("frequency_penalty", range(real(-2.0), real(2.0))),
+                sampler("presence_penalty", range(real(-2.0), real(2.0))),
+                sampler("repetition_penalty", range(real(0.0), real(2.0))),
             ],
         ),
         (
             "Model behavior",
-            Some(10),
             vec![
                 sampler(
                     "reasoning_effort",
                     Draft {
-                        short_label: Some("Reasoning"),
                         nullable: true,
                         options: &["none", "minimal", "low", "medium", "high", "xhigh"],
                         ..Draft::default()
@@ -191,7 +167,6 @@ fn chat_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "Misc.",
-            None,
             vec![
                 sampler("logit_bias", Draft { nullable: true, ..control(Control::Json) }),
                 sampler("stop", control(Control::Json)),
@@ -205,7 +180,6 @@ fn text_completions() -> Spec<SamplerField<()>> {
     vec![
         (
             "Output",
-            Some(9),
             vec![
                 sampler("max_tokens", labeled("Max length", range(int(1), None))),
                 sampler("seed", range(int(-1), None)),
@@ -213,7 +187,6 @@ fn text_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "Sampling",
-            Some(8),
             vec![
                 sampler("temperature", real_number()),
                 sampler("min_p", labeled("Min P", unit())),
@@ -227,35 +200,29 @@ fn text_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "XTC",
-            Some(9),
             vec![
-                sampler("xtc_threshold", labeled("XTC threshold", short("Threshold", unit()))),
-                sampler("xtc_probability", labeled("XTC probability", short("Probability", unit()))),
+                sampler("xtc_threshold", labeled("XTC threshold", unit())),
+                sampler("xtc_probability", labeled("XTC probability", unit())),
             ],
         ),
         (
             "DRY",
-            Some(8),
             vec![
-                sampler("dry_multiplier", labeled("DRY multiplier", short("Multiplier", real_number()))),
-                sampler("dry_base", labeled("DRY base", short("Base", real_number()))),
-                sampler("dry_allowed_length", labeled("DRY allowed length", short("Allowed length", whole()))),
-                sampler("dry_penalty_last_n", labeled("DRY penalty last N", short("Last N", whole()))),
-                sampler(
-                    "dry_sequence_breakers",
-                    labeled("DRY sequence breakers", short("Sequence breakers", control(Control::Json))),
-                ),
+                sampler("dry_multiplier", labeled("DRY multiplier", real_number())),
+                sampler("dry_base", labeled("DRY base", real_number())),
+                sampler("dry_allowed_length", labeled("DRY allowed length", whole())),
+                sampler("dry_penalty_last_n", labeled("DRY penalty last N", whole())),
+                sampler("dry_sequence_breakers", labeled("DRY sequence breakers", control(Control::Json))),
             ],
         ),
         (
             "Filters / bans",
-            None,
             vec![
                 sampler(
                     "banned_tokens",
                     Draft {
                         related: Some(GLOBAL_BANNED_TOKENS),
-                        ..labeled("Banned tokens/strings", short("Banned", control(Control::BannedTokens)))
+                        ..labeled("Banned tokens/strings", control(Control::BannedTokens))
                     },
                 ),
                 sampler("logit_bias", Draft { nullable: true, ..control(Control::Json) }),
@@ -264,50 +231,32 @@ fn text_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "Mirostat",
-            Some(9),
             vec![
-                sampler("mirostat_mode", short("Mode", range(int(0), int(2)))),
-                sampler("mirostat_tau", short("Tau", real_number())),
-                sampler("mirostat_eta", short("Eta", real_number())),
+                sampler("mirostat_mode", range(int(0), int(2))),
+                sampler("mirostat_tau", real_number()),
+                sampler("mirostat_eta", real_number()),
             ],
         ),
         (
             "Repetition",
-            Some(9),
             vec![
-                sampler("repetition_penalty", short("Penalty", real_number())),
-                sampler("repetition_penalty_range", short("Range", whole())),
-                sampler("repetition_penalty_slope", short("Slope", real_number())),
-                sampler("presence_penalty", short("Presence", real_number())),
+                sampler("repetition_penalty", real_number()),
+                sampler("repetition_penalty_range", whole()),
+                sampler("repetition_penalty_slope", real_number()),
+                sampler("presence_penalty", real_number()),
             ],
         ),
-        (
-            "Smoothing",
-            Some(9),
-            vec![
-                sampler("smoothing_factor", short("Factor", real_number())),
-                sampler("smoothing_curve", short("Curve", real_number())),
-            ],
-        ),
-        (
-            "Adaptive",
-            Some(8),
-            vec![
-                sampler("adaptive_target", short("Target", range(None, real(1.0)))),
-                sampler("adaptive_decay", short("Decay", unit())),
-            ],
-        ),
+        ("Smoothing", vec![sampler("smoothing_factor", real_number()), sampler("smoothing_curve", real_number())]),
+        ("Adaptive", vec![sampler("adaptive_target", range(None, real(1.0))), sampler("adaptive_decay", unit())]),
         (
             "Dynamic temperature",
-            Some(8),
             vec![
-                sampler("dynamic_temperature_range", short("Range", range(real(0.0), None))),
-                sampler("dynamic_temperature_exponent", short("Exponent", real_number())),
+                sampler("dynamic_temperature_range", range(real(0.0), None)),
+                sampler("dynamic_temperature_exponent", real_number()),
             ],
         ),
         (
             "EOS token",
-            Some(10),
             vec![
                 sampler("ban_eos_token", labeled("Ban EOS token", control(Control::Boolean))),
                 sampler("ignore_eos_token", labeled("Ignore EOS token", control(Control::Boolean))),
@@ -315,20 +264,18 @@ fn text_completions() -> Spec<SamplerField<()>> {
         ),
         (
             "Grammar",
-            None,
             vec![
                 sampler("grammar_string", labeled("Grammar", control(Control::TextArea))),
-                sampler("grammar_retain_state", short("Retain grammar", control(Control::Boolean))),
+                sampler("grammar_retain_state", control(Control::Boolean)),
             ],
         ),
         (
             "Sampler order",
-            None,
             vec![sampler(
                 "sampler_order",
                 Draft {
                     order: &["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"],
-                    ..short("Order", control(Control::Orderable))
+                    ..control(Control::Orderable)
                 },
             )],
         ),
@@ -343,12 +290,12 @@ fn spec(protocol: Protocol) -> Spec<SamplerField<()>> {
 }
 
 pub(super) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerField<()>> {
-    spec(protocol).into_iter().flat_map(|(_, _, fields)| fields).find(|field| field.key == key)
+    spec(protocol).into_iter().flat_map(|(_, fields)| fields).find(|field| field.key == key)
 }
 
 valued! {
     SamplerField {
-        key, label, short_label, control, integer, nullable,
+        key, label, control, integer, nullable,
         min, max, step, options, order, related
     }
 }
@@ -393,8 +340,6 @@ pub(super) fn chat_value(
         display: shown(field, &value),
         value,
         default_display: shown(field, &default_value),
-        default_value,
-        override_value: overridden.map_or(Value::Null, exact),
         overridden: overridden.is_some(),
         related: field.related.into_iter().collect(),
     })

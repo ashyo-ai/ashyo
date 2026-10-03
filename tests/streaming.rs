@@ -395,7 +395,6 @@ fn a_temporary_chat_records_nothing() {
     assert_eq!(read_record(name, &id, &message.id), None);
     let itemization = itemize(&runtime, &id, &message.id);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
-    assert_eq!(itemization.turn_id, Some(tail_turn(&runtime, &id).id));
     let prompt = itemization.prompt.unwrap();
     assert!(prompt.artifact.contains("Hello there."));
     assert_eq!(prompt.items.len(), 2);

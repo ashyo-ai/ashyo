@@ -2384,13 +2384,8 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_eq!(view(&mut app), ItemizationView::Overview, "no views");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
-    let itemization = context::Itemization {
-        status: ItemizationStatus::Recorded,
-        message_id: String::new(),
-        turn_id: None,
-        prompt: Some(synthetic_prompt()),
-        moved: false,
-    };
+    let itemization =
+        context::Itemization { status: ItemizationStatus::Recorded, prompt: Some(synthetic_prompt()), moved: false };
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     assert_eq!(footer(&mut app), "esc: close");
     for text in [
@@ -2435,8 +2430,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     let mut prompt = synthetic_prompt();
     prompt.artifact.clear();
     let status = ItemizationStatus::Recorded;
-    let itemization =
-        context::Itemization { status, message_id: String::new(), turn_id: None, prompt: Some(prompt), moved: false };
+    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
     app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
     for shown in [breakdown, overview, breakdown] {
         press(&mut app, &[KeyCode::BackTab]);
@@ -2466,8 +2460,7 @@ fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
         let mut prompt = synthetic_prompt();
         prompt.artifact = artifact.to_owned();
         let (status, prompt) = (ItemizationStatus::Recorded, Some(prompt));
-        let itemization =
-            context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved: false };
+        let itemization = context::Itemization { status, prompt, moved: false };
         app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
     };
     open(&mut app, "the prompt");
@@ -2510,7 +2503,7 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
     let (mut app, _events) = start("itemization-breakdown");
     let status = ItemizationStatus::Recorded;
     let prompt = Some(synthetic_prompt());
-    let itemization = context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved: false };
+    let itemization = context::Itemization { status, prompt, moved: false };
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     press(&mut app, &[KeyCode::Tab]);
     let width = usize::from(box_areas(Rect::new(0, 0, 120, 40)).2.width);
@@ -2540,7 +2533,7 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     let open = |app: &mut App, moved| {
         let status = ItemizationStatus::Recorded;
         let prompt = Some(synthetic_prompt());
-        let itemization = context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved };
+        let itemization = context::Itemization { status, prompt, moved };
         app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
     };
     open(&mut app, false);
@@ -2563,8 +2556,7 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
     let mut prompt = synthetic_prompt();
     prompt.artifact = artifact.to_owned();
     let status = ItemizationStatus::Recorded;
-    let itemization =
-        context::Itemization { status, message_id: String::new(), turn_id: None, prompt: Some(prompt), moved: false };
+    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
@@ -7135,8 +7127,7 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     let itemization = || {
         let prompt = Some(synthetic_prompt());
         let status = ItemizationStatus::Recorded;
-        let itemization =
-            context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved: false };
+        let itemization = context::Itemization { status, prompt, moved: false };
         Surface::Itemization(Box::new(Itemization::new(itemization)))
     };
     for (open, fits, reaches) in [

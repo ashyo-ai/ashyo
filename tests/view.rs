@@ -1,15 +1,15 @@
 use ashyo::chat::{Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string};
-use ashyo::config::{ContextSection, Kind, Protocol, ProviderKey};
+use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    ConnectionField, ConnectionPresetOption, ContextRowView, Control, CredentialRow, EntryAction, Group, ItemValue,
-    LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView,
-    NamedOption, Number, ParticipantOption, Related, SamplerField, SystemPromptOption, TransportView, TurnView,
-    appearance_fields, display, library_kinds,
+    ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
+    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NamedOption,
+    Number, ParticipantOption, SamplerField, SystemPromptOption, TransportView, TurnView, appearance_fields, display,
+    library_kinds,
 };
 use serde_json::{Value, json};
 
@@ -266,19 +266,19 @@ fn each_checkbox_entry_hands_its_text_flag_and_actions() {
 
 #[test]
 fn the_library_kinds_name_their_items() {
-    let kinds: Vec<(Kind, &str, &str, bool)> =
-        library_kinds().iter().map(|kind| (kind.key, kind.label, kind.singular, kind.sampler)).collect();
+    let kinds: Vec<(Kind, &str, &str)> =
+        library_kinds().iter().map(|kind| (kind.key, kind.label, kind.singular)).collect();
     assert_eq!(
         kinds,
         [
-            (Kind::Connection, "Connection presets", "Connection preset", false),
-            (Kind::ChatCompletions, "Sampler presets (chat)", "Sampler preset", true),
-            (Kind::TextCompletions, "Sampler presets (text)", "Sampler preset", true),
-            (Kind::SystemPrompt, "System prompts", "System prompt", false),
-            (Kind::ContextTemplate, "Context templates", "Context template", false),
-            (Kind::InstructTemplate, "Instruct templates", "Instruct template", false),
-            (Kind::Persona, "Personas", "Persona", false),
-            (Kind::Character, "Characters", "Character", false),
+            (Kind::Connection, "Connection presets", "Connection preset"),
+            (Kind::ChatCompletions, "Sampler presets (chat)", "Sampler preset"),
+            (Kind::TextCompletions, "Sampler presets (text)", "Sampler preset"),
+            (Kind::SystemPrompt, "System prompts", "System prompt"),
+            (Kind::ContextTemplate, "Context templates", "Context template"),
+            (Kind::InstructTemplate, "Instruct templates", "Instruct template"),
+            (Kind::Persona, "Personas", "Persona"),
+            (Kind::Character, "Characters", "Character"),
         ]
     );
 }
@@ -368,18 +368,14 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
     );
     let account = find(&settings.connection.connection_fields, "account");
     assert_eq!((account.label, account.control), ("Account", Control::Account));
-    assert_eq!(
-        (&account.value.value, &account.value.inherited_value, &account.value.override_value),
-        (&json!("Work"), &json!("Personal"), &json!("Work"))
-    );
-    assert!(account.value.overridden);
+    assert_eq!((&account.value.value, account.value.overridden), (&json!("Work"), true));
     assert_eq!((account.value.display.as_str(), account.value.inherited_display.as_str()), ("Work", "Personal"));
     assert_eq!(settings.connection_credential, Some(CredentialRow::Key { account: "Work".to_owned(), present: true }));
     let model = find(&settings.connection.connection_fields, "model");
     assert_eq!(model.control, Control::ModelPicker);
     assert_eq!(
-        (&model.value.value, &model.value.inherited_value, &model.value.override_value, model.value.overridden),
-        (&json!("m/two"), &json!("m/one"), &json!("m/two"), true)
+        (&model.value.value, model.value.inherited_display.as_str(), model.value.overridden),
+        (&json!("m/two"), "m/one", true)
     );
 }
 
@@ -395,40 +391,37 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(settings.sampler_preset.as_deref(), Some("Precise"));
     assert_eq!(settings.sampler_presets, ["Precise"]);
-    let group = |title, compact_size, keys| Group { title, compact_size, keys };
+    let group = |title, keys| Group { title, keys };
     assert_eq!(
         settings.samplers.sampler_groups,
         [
-            group("Output", Some(9), vec!["max_tokens", "seed"]),
+            group("Output", vec!["max_tokens", "seed"]),
             group(
                 "Sampling",
-                Some(8),
                 vec!["temperature", "min_p", "top_p", "top_k", "top_a", "typical_p", "tfs", "top_n_sigma"],
             ),
-            group("XTC", Some(9), vec!["xtc_threshold", "xtc_probability"]),
+            group("XTC", vec!["xtc_threshold", "xtc_probability"]),
             group(
                 "DRY",
-                Some(8),
                 vec!["dry_multiplier", "dry_base", "dry_allowed_length", "dry_penalty_last_n", "dry_sequence_breakers"],
             ),
-            group("Filters / bans", None, vec!["banned_tokens", "logit_bias", "stop"]),
-            group("Mirostat", Some(9), vec!["mirostat_mode", "mirostat_tau", "mirostat_eta"]),
+            group("Filters / bans", vec!["banned_tokens", "logit_bias", "stop"]),
+            group("Mirostat", vec!["mirostat_mode", "mirostat_tau", "mirostat_eta"]),
             group(
                 "Repetition",
-                Some(9),
                 vec!["repetition_penalty", "repetition_penalty_range", "repetition_penalty_slope", "presence_penalty"],
             ),
-            group("Smoothing", Some(9), vec!["smoothing_factor", "smoothing_curve"]),
-            group("Adaptive", Some(8), vec!["adaptive_target", "adaptive_decay"]),
-            group("Dynamic temperature", Some(8), vec!["dynamic_temperature_range", "dynamic_temperature_exponent"]),
-            group("EOS token", Some(10), vec!["ban_eos_token", "ignore_eos_token"]),
-            group("Grammar", None, vec!["grammar_string", "grammar_retain_state"]),
-            group("Sampler order", None, vec!["sampler_order"]),
+            group("Smoothing", vec!["smoothing_factor", "smoothing_curve"]),
+            group("Adaptive", vec!["adaptive_target", "adaptive_decay"]),
+            group("Dynamic temperature", vec!["dynamic_temperature_range", "dynamic_temperature_exponent"]),
+            group("EOS token", vec!["ban_eos_token", "ignore_eos_token"]),
+            group("Grammar", vec!["grammar_string", "grammar_retain_state"]),
+            group("Sampler order", vec!["sampler_order"]),
         ]
     );
     let fields = &settings.samplers.sampler_fields;
     let temperature = find(fields, "temperature");
-    assert_eq!((temperature.label.as_str(), temperature.short_label.as_str()), ("Temperature", "Temperature"));
+    assert_eq!(temperature.label, "Temperature");
     assert_eq!((temperature.control, temperature.integer, temperature.nullable), (Control::Number, false, false));
     assert_eq!(
         (temperature.min, temperature.max, temperature.step),
@@ -436,41 +429,25 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
         "KoboldCPP bounds no temperature"
     );
     let value = &temperature.value;
-    assert_eq!(
-        (&value.value, &value.default_value, &value.override_value, value.overridden),
-        (&json!(0.7), &json!(1.0), &json!(0.7), true)
-    );
+    assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!(0.7), "1.0", true));
     let order = find(fields, "sampler_order");
-    assert_eq!(
-        (order.label.as_str(), order.short_label.as_str(), order.control),
-        ("Sampler order", "Order", Control::Orderable)
-    );
+    assert_eq!((order.label.as_str(), order.control), ("Sampler order", Control::Orderable));
     assert_eq!(order.order, ["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"]);
     let value = &order.value;
     assert_eq!(
-        (&value.value, &value.default_value, &value.override_value, value.overridden),
-        (&json!([5, 0, 1, 2, 3, 4, 6]), &json!([6, 0, 1, 3, 4, 2, 5]), &json!([5, 5, 9, 0]), true)
+        (&value.value, value.default_display.as_str(), value.overridden),
+        (
+            &json!([5, 0, 1, 2, 3, 4, 6]),
+            "Repetition penalty > Top K > Top A > TFS > Typical P > Top P > Temperature",
+            true
+        )
     );
     let banned = find(fields, "banned_tokens");
-    assert_eq!(
-        (banned.label.as_str(), banned.short_label.as_str(), banned.control),
-        ("Banned tokens/strings", "Banned", Control::BannedTokens)
-    );
+    assert_eq!((banned.label.as_str(), banned.control), ("Banned tokens/strings", Control::BannedTokens));
     let value = &banned.value;
-    assert_eq!(
-        (&value.value, &value.default_value, &value.override_value, value.overridden),
-        (&json!([]), &json!([]), &Value::Null, false)
-    );
-    assert_eq!(
-        value.related,
-        [Related {
-            scope: "samplers.global",
-            settings_key: "global_banned_tokens",
-            key: "banned_tokens",
-            label: "Global bans",
-            control: Control::BannedTokens,
-        }]
-    );
+    assert_eq!((&value.value, value.default_display.as_str(), value.overridden), (&json!([]), "None", false));
+    let related: Vec<(&str, Control)> = value.related.iter().map(|related| (related.label, related.control)).collect();
+    assert_eq!(related, [("Global bans", Control::BannedTokens)]);
 }
 
 #[test]
@@ -523,18 +500,7 @@ fn chat_settings_list_the_choices() {
     );
     let prompt = |name: &str, prompt: &str| SystemPromptOption { name: name.to_owned(), prompt: prompt.to_owned() };
     assert_eq!(settings.system_prompts, [prompt("Default", ""), prompt("Neutral", "Be brief.")]);
-    let story = &settings.context_templates[1];
-    assert_eq!((&story.fields["name"], &story.fields["chat_start"]), (&json!("Story"), &json!("---")));
-    assert_eq!(
-        story.rows,
-        [ContextRowView {
-            section: ContextSection::Character,
-            section_label: "Character",
-            prefix: "C: ".to_owned(),
-            enabled: true,
-            locked: false,
-        }]
-    );
+    assert_eq!(settings.context_templates, ["Default", "Story"]);
     let plain = (settings.instruct_templates.iter()).find(|template| template["name"] == "Plain").unwrap();
     assert_eq!(plain["include_names"], "always");
     assert_eq!(
@@ -657,11 +623,7 @@ fn a_chat_view_lists_its_path_s_active_messages() {
     };
     runtime.open_chat("c1").unwrap();
     let view = runtime.chat_view("c1").unwrap();
-    assert_eq!(
-        (view.id.as_str(), view.name.as_deref(), view.temporary, view.can_continue),
-        ("c1", Some("Tea"), false, false)
-    );
-    assert_eq!(view.time_created, ts("2026-08-02T10:00:00.000000Z"));
+    assert_eq!((view.name.as_deref(), view.temporary, view.can_continue), (Some("Tea"), false, false));
     let [first, second] = view.turns.as_slice() else { panic!("two turns on the path") };
     assert_eq!(
         (first.id.as_str(), first.index, first.enabled, first.active_message, first.message_count),
@@ -670,12 +632,11 @@ fn a_chat_view_lists_its_path_s_active_messages() {
     let message = first.message.as_ref().unwrap();
     assert_eq!((message.id.as_str(), message.role, message.participant.as_str()), ("m1", Role::User, "User"));
     assert_eq!((message.content.as_str(), message.content_tokens, message.generated), ("Hello.", Some(2), false));
-    assert_eq!(message.content_hash.as_deref(), Some(hash_context_content("Hello.").as_str()));
     assert_eq!(message.model, None);
     assert_eq!((second.id.as_str(), second.index, second.active_message, second.message_count), ("t2", 1, Some(1), 2));
     let message = second.message.as_ref().unwrap();
     assert_eq!((message.id.as_str(), message.role, message.content.as_str()), ("m3", Role::Assistant, "Hey."));
-    assert_eq!((message.content_tokens, message.content_hash.as_deref(), message.generated), (None, None, true));
+    assert_eq!((message.content_tokens, message.generated), (None, true));
     assert_eq!(
         message.model,
         Some(ModelView {
@@ -684,11 +645,9 @@ fn a_chat_view_lists_its_path_s_active_messages() {
             reasoning: String::new(),
             completion_tokens: Some(3),
             reasoning_tokens: Some(0),
-            reasoning_hash: None,
             content_duration: 1.5,
             reasoning_duration: 0.0,
             reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
-            finish_reason: Some("stop".to_owned()),
         })
     );
     let turn = runtime.turn_view("c1", "t1").unwrap();
@@ -963,15 +922,4 @@ fn context_template_fields_mark_their_protocol() {
         ["example_separator", "chat_start", "separators_as_stop_strings", "names_as_stop_strings"]
     );
     assert_eq!(marked(|field| field.chat_only), ["squash_system_messages", "prompt_post_processing"]);
-    let shipped = &settings.context_templates[0];
-    assert_eq!((&shipped.fields["name"], &shipped.fields["example_separator"]), (&json!("Default"), &json!("")));
-    let rows = &shipped.rows;
-    use ContextSection::{Character, LoreEarly, LoreLate, Persona, Scenario, SystemPrompt};
-    let sections: Vec<ContextSection> = rows.iter().map(|row| row.section).collect();
-    assert_eq!(sections, [SystemPrompt, LoreEarly, Persona, Character, Scenario, LoreLate]);
-    let labels: Vec<&str> = rows.iter().map(|row| row.section_label).collect();
-    assert_eq!(labels, ["System prompt", "Lore (early)", "Persona", "Character", "Scenario", "Lore (late)"]);
-    let locked: Vec<bool> = rows.iter().map(|row| row.locked).collect();
-    assert_eq!(locked, [false, true, false, false, false, true]);
-    assert!(rows.iter().all(|row| row.enabled));
 }

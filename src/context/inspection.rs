@@ -84,8 +84,6 @@ impl ItemizedPrompt {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Itemization {
     pub status: ItemizationStatus,
-    pub message_id: String,
-    pub turn_id: Option<String>,
     pub prompt: Option<ItemizedPrompt>,
     pub moved: bool,
 }
@@ -96,26 +94,22 @@ pub fn read_message_itemization(
     message_id: &str,
     estimator: &Estimator<'_>,
 ) -> Result<Itemization> {
-    let itemization = |status, turn_id: Option<&str>, snapshot: Option<&Snapshot>| Itemization {
+    let itemization = |status, snapshot: Option<&Snapshot>| Itemization {
         status,
-        message_id: message_id.to_owned(),
-        turn_id: turn_id.map(str::to_owned),
         prompt: snapshot.map(|snapshot| ItemizedPrompt::new(snapshot, chat, estimator)),
         moved: chat.find_message(message_id).is_ok_and(Message::moved),
     };
     if let Some(record) = store.read_record(message_id)?
         && let Some(snapshot) = decode_context_record(store, chat, &record)?
     {
-        let turn_id = record.get("turn_id").and_then(Value::as_str);
-        return Ok(itemization(ItemizationStatus::Recorded, turn_id, Some(&snapshot)));
+        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot)));
     }
     let held = match chat.find_message(message_id) {
         Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id),
         _ => None,
     };
     if let Some(snapshot) = held {
-        let turn_id = chat.message_turn(message_id).ok().map(|turn| turn.id.as_str());
-        return Ok(itemization(ItemizationStatus::InMemory, turn_id, Some(snapshot)));
+        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
     }
-    Ok(itemization(ItemizationStatus::Unavailable, None, None))
+    Ok(itemization(ItemizationStatus::Unavailable, None))
 }

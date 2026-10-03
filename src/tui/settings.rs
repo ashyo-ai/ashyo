@@ -563,10 +563,7 @@ impl Settings {
             row = row.note(format!("Preset: {preset}"));
         }
         let mut sections = vec![Section::new("System prompt", vec![selector, row])];
-        let templates = (s.context_templates.iter())
-            .filter_map(|t| t.fields.get("name").and_then(Value::as_str))
-            .map(|name| (name.to_owned(), name.to_owned()))
-            .collect();
+        let templates = (s.context_templates.iter()).map(|name| (name.clone(), name.clone())).collect();
         let mut rows = vec![self.selector(Kind::ContextTemplate, templates, None)];
         for field in &s.context_template_fields {
             rows.extend(

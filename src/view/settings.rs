@@ -2,7 +2,7 @@ use serde_json::{Map, Value};
 
 use super::connection::{self, ChatValue, ConnectionFields};
 use super::field::{Control, NamedOption, Valued, display};
-use super::library::{self, ContextRowView, ItemValue, LibraryField};
+use super::library::{self, ItemValue, LibraryField};
 use super::sampler::{self, SamplerChatValue, SamplerFields};
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
@@ -27,12 +27,6 @@ pub struct ConnectionPresetOption {
 pub struct SystemPromptOption {
     pub name: String,
     pub prompt: String,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct ContextTemplateOption {
-    pub fields: Map<String, Value>,
-    pub rows: Vec<ContextRowView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +57,7 @@ pub struct ChatSettings {
     pub connection_presets: Vec<ConnectionPresetOption>,
     pub connection_providers: Vec<NamedOption<ProviderKey>>,
     pub connection_protocols: Vec<NamedOption<Protocol>>,
-    pub context_templates: Vec<ContextTemplateOption>,
+    pub context_templates: Vec<String>,
     pub context_template_fields: Vec<LibraryField<ItemValue>>,
     pub instruct_templates: Vec<Map<String, Value>>,
     pub instruct_template_fields: Vec<LibraryField<ItemValue>>,
@@ -157,13 +151,7 @@ impl ChatSettings {
                 .collect(),
             connection_providers: library::provider_options(config),
             connection_protocols: library::protocol_options(provider),
-            context_templates: (config.context_templates.iter())
-                .map(|template| {
-                    let mut fields = fields(template);
-                    fields.remove("rows");
-                    ContextTemplateOption { fields, rows: library::context_rows(&template.rows) }
-                })
-                .collect(),
+            context_templates: config.context_templates.iter().map(|template| template.name.clone()).collect(),
             context_template_fields: template_fields(Kind::ContextTemplate, fields(state.context_template(config)?)),
             instruct_templates: config.instruct_templates.iter().map(fields).collect(),
             instruct_template_fields: template_fields(Kind::InstructTemplate, fields(state.instruct_template(config)?)),
@@ -180,13 +168,10 @@ impl ChatSettings {
 }
 
 pub fn setting_value(setting: Setting, control: Control) -> ChatValue {
-    let overridden = setting.value != setting.base;
     ChatValue {
         display: display(&setting.value, control, &[], &[]),
         inherited_display: display(&setting.base, control, &[], &[]),
-        override_value: if overridden { setting.value.clone() } else { Value::Null },
+        overridden: setting.value != setting.base,
         value: setting.value,
-        inherited_value: setting.base,
-        overridden,
     }
 }

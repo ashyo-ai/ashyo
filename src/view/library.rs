@@ -14,20 +14,19 @@ pub struct LibraryKind {
     pub key: Kind,
     pub label: &'static str,
     pub singular: &'static str,
-    pub sampler: bool,
 }
 
 pub fn library_kinds() -> Vec<LibraryKind> {
-    let kind = |key, label, singular, sampler| LibraryKind { key, label, singular, sampler };
+    let kind = |key, label, singular| LibraryKind { key, label, singular };
     vec![
-        kind(Kind::Connection, "Connection presets", "Connection preset", false),
-        kind(Kind::ChatCompletions, "Sampler presets (chat)", "Sampler preset", true),
-        kind(Kind::TextCompletions, "Sampler presets (text)", "Sampler preset", true),
-        kind(Kind::SystemPrompt, "System prompts", "System prompt", false),
-        kind(Kind::ContextTemplate, "Context templates", "Context template", false),
-        kind(Kind::InstructTemplate, "Instruct templates", "Instruct template", false),
-        kind(Kind::Persona, "Personas", "Persona", false),
-        kind(Kind::Character, "Characters", "Character", false),
+        kind(Kind::Connection, "Connection presets", "Connection preset"),
+        kind(Kind::ChatCompletions, "Sampler presets (chat)", "Sampler preset"),
+        kind(Kind::TextCompletions, "Sampler presets (text)", "Sampler preset"),
+        kind(Kind::SystemPrompt, "System prompts", "System prompt"),
+        kind(Kind::ContextTemplate, "Context templates", "Context template"),
+        kind(Kind::InstructTemplate, "Instruct templates", "Instruct template"),
+        kind(Kind::Persona, "Personas", "Persona"),
+        kind(Kind::Character, "Characters", "Character"),
     ]
 }
 
@@ -39,27 +38,6 @@ impl ContextSection {
     pub fn locked(self) -> bool {
         matches!(self, ContextSection::LoreEarly | ContextSection::LoreLate)
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContextRowView {
-    pub section: ContextSection,
-    pub section_label: &'static str,
-    pub prefix: String,
-    pub enabled: bool,
-    pub locked: bool,
-}
-
-pub(super) fn context_rows(rows: &[ContextRow]) -> Vec<ContextRowView> {
-    rows.iter()
-        .map(|row| ContextRowView {
-            section: row.section,
-            section_label: row.section.label(),
-            prefix: row.prefix.clone(),
-            enabled: row.enabled,
-            locked: row.section.locked(),
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq)]

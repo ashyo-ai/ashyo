@@ -4,10 +4,7 @@ use crate::context::hash_context_content;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatView {
-    pub id: String,
     pub name: Option<String>,
-    pub time_created: Timestamp,
-    pub time_modified: Option<Timestamp>,
     pub temporary: bool,
     pub can_continue: bool,
     pub turns: Vec<TurnView>,
@@ -68,7 +65,6 @@ pub struct MessageView {
     pub time_modified: Option<Timestamp>,
     pub content: String,
     pub content_tokens: Option<u64>,
-    pub content_hash: Option<String>,
     pub generated: bool,
     pub model: Option<ModelView>,
 }
@@ -80,11 +76,9 @@ pub struct ModelView {
     pub reasoning: String,
     pub completion_tokens: Option<u64>,
     pub reasoning_tokens: Option<u64>,
-    pub reasoning_hash: Option<String>,
     pub content_duration: f64,
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,
-    pub finish_reason: Option<String>,
 }
 
 fn count_current(hash: Option<&str>, text: &str) -> bool {
@@ -109,11 +103,9 @@ impl MessageView {
                     reasoning: message.reasoning.clone(),
                     completion_tokens: current(Some(message.completion_tokens), content_current),
                     reasoning_tokens: current(Some(message.reasoning_tokens), count_current(hash, &message.reasoning)),
-                    reasoning_hash: message.reasoning_hash.clone(),
                     content_duration: message.content_duration,
                     reasoning_duration: message.reasoning_duration,
                     reply_received_time: message.reply_received_time,
-                    finish_reason: message.finish_reason.clone(),
                 })
             }
         };
@@ -132,7 +124,6 @@ impl MessageView {
             time_modified,
             content: message.content().to_owned(),
             content_tokens: current(content_tokens, content_current),
-            content_hash: content_hash.map(str::to_owned),
             generated: model.is_some(),
             model,
         }
@@ -155,10 +146,7 @@ impl TurnView {
 impl ChatView {
     pub(crate) fn new(chat: &Chat, config: &Config, temporary: bool) -> ChatView {
         ChatView {
-            id: chat.id.clone(),
             name: chat.name.clone(),
-            time_created: chat.time_created,
-            time_modified: chat.time_modified,
             temporary,
             can_continue: chat.protocol(config).is_some_and(|protocol| protocol.continues_message()),
             turns: chat.path().into_iter().enumerate().map(|(index, turn)| TurnView::new(turn, index)).collect(),

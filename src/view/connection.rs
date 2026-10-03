@@ -21,9 +21,7 @@ pub struct ConnectionField<V> {
 pub struct ChatValue {
     pub value: Value,
     pub display: String,
-    pub inherited_value: Value,
     pub inherited_display: String,
-    pub override_value: Value,
     pub overridden: bool,
 }
 
@@ -65,16 +63,11 @@ fn integer(key: &'static str, label: &'static str, min: i64, max: Option<i64>) -
 
 fn spec() -> Spec<ConnectionField<()>> {
     vec![
-        (
-            "Endpoint",
-            Some(8),
-            vec![field("address", "Address", Control::Text), integer("port", "Port", 1, Some(65535))],
-        ),
-        ("Authentication", None, vec![field("account", "Account", Control::Account)]),
-        ("Model", None, vec![field("model", "Model", Control::ModelPicker)]),
+        ("Endpoint", vec![field("address", "Address", Control::Text), integer("port", "Port", 1, Some(65535))]),
+        ("Authentication", vec![field("account", "Account", Control::Account)]),
+        ("Model", vec![field("model", "Model", Control::ModelPicker)]),
         (
             "Routing",
-            None,
             vec![
                 field("model_providers", "Model providers", Control::ModelProviderPicker),
                 field("model_quantizations", "Model quantizations", Control::MultiSelect),
@@ -83,7 +76,6 @@ fn spec() -> Spec<ConnectionField<()>> {
         ),
         (
             "Context",
-            Some(8),
             vec![
                 integer("context_size", "Context size", 1, None),
                 field("context_size_auto_update", "Auto-update on connect", Control::Boolean),
@@ -93,7 +85,7 @@ fn spec() -> Spec<ConnectionField<()>> {
 }
 
 pub(super) fn field_label(key: &str) -> Option<&'static str> {
-    spec().into_iter().flat_map(|(_, _, fields)| fields).find(|field| field.key == key).map(|field| field.label)
+    spec().into_iter().flat_map(|(_, fields)| fields).find(|field| field.key == key).map(|field| field.label)
 }
 
 pub(super) fn connection_fields<V>(
@@ -105,7 +97,7 @@ pub(super) fn connection_fields<V>(
     let mut spec = spec();
     if let Some(provider) = provider {
         let adapter = provider.key.adapter();
-        for field in spec.iter_mut().flat_map(|(_, _, fields)| fields) {
+        for field in spec.iter_mut().flat_map(|(_, fields)| fields) {
             let options = adapter.field_options(field.key).unwrap_or_default();
             field.options = (options.iter()).map(|&option| NamedOption { value: option, name: option }).collect();
         }
@@ -121,14 +113,10 @@ pub(super) fn chat_value(state: &State, config: &Config, field: &ConnectionField
     let overridden = state.overrides(Kind::Connection).and_then(|overrides| overrides.get(field.key));
     let shown = |value: &Value| display(value, field.control, &[], &[]);
     let (display, inherited_display) = (shown(&setting.value), shown(&setting.base));
-    let secret = field.control == Control::Secret;
-    let unless_secret = |value: Value| if secret { Value::Null } else { value };
     Ok(ChatValue {
-        value: unless_secret(setting.value),
+        value: if field.control == Control::Secret { Value::Null } else { setting.value },
         display,
-        inherited_value: unless_secret(setting.base),
         inherited_display,
-        override_value: unless_secret(overridden.cloned().unwrap_or(Value::Null)),
         overridden: overridden.is_some(),
     })
 }
