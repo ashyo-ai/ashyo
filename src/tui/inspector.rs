@@ -187,9 +187,10 @@ impl Itemization {
         let views = self.views();
         match key.code {
             KeyCode::Esc => return Command::Back,
-            KeyCode::Tab if !views.is_empty() => {
+            KeyCode::Tab | KeyCode::BackTab if !views.is_empty() => {
                 let at = views.iter().position(|view| *view == self.view).unwrap_or(0);
-                self.view = views[(at + 1) % views.len()];
+                let step = if key.code == KeyCode::Tab { 1 } else { views.len() - 1 };
+                self.view = views[(at + step) % views.len()];
                 self.offset = 0;
                 self.selection = None;
             }

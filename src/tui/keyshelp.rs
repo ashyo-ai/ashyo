@@ -45,7 +45,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "go back to just before the highlighted user turn, which stays in the tree, so the next message branches there; on the chat row, start the chat over with the character's greetings",
         ),
         entry(
-            "tab (tree open)",
+            "tab / shift+tab (tree open)",
             "switch the turn tree between all and the active branch; the chat remembers which",
         ),
         entry(
@@ -216,8 +216,8 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "send the prompt shown / cancel the generation",
         ),
         entry(
-            "tab (prompt itemization)",
-            "the next view: overview, breakdown, prompt as sent; up / down and enter move through and open the breakdown's items",
+            "tab / shift+tab (prompt itemization)",
+            "the next / previous view: overview, breakdown, prompt as sent; up / down and enter move through and open the breakdown's items",
         ),
         entry("ctrl+a (prompt as sent)", "select the whole prompt as sent"),
         entry(

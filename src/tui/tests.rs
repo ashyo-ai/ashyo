@@ -1137,7 +1137,11 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "copy the selection, the way it was said rather than the way it wrapped, and take it down; not a press of the quit pair; the prompt as sent is copied exactly, whitespace and all"
     );
     let at = |keys: &str| entries.iter().position(|(k, _)| k == keys);
-    assert_eq!(at("ctrl+a (prompt as sent)"), at("tab (prompt itemization)").map(|at| at + 1));
+    assert_eq!(
+        row("tab / shift+tab (prompt itemization)"),
+        "the next / previous view: overview, breakdown, prompt as sent; up / down and enter move through and open the breakdown's items"
+    );
+    assert_eq!(at("ctrl+a (prompt as sent)"), at("tab / shift+tab (prompt itemization)").map(|at| at + 1));
     assert_eq!(
         row("tab / enter / esc (menu open)"),
         "highlight the next item / choose the highlighted one / go back: from a question to its menu, from a menu to what opened it; a delete asks first, keep or delete"
@@ -1160,7 +1164,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
             "fork the path a switch on the highlighted user turn would leave into a chat of its own and carry on in it; the original is left where it was",
         ),
         ("home / end (tree open)", "move the turn tree's highlight to its first / last user turn"),
-        ("tab (tree open)", "switch the turn tree between all and the active branch; the chat remembers which"),
+        (
+            "tab / shift+tab (tree open)",
+            "switch the turn tree between all and the active branch; the chat remembers which",
+        ),
         (
             "left / right (tree open)",
             "on a ▶ / ▼ row, show / hide the branches that split there; nothing on other rows",
@@ -2324,6 +2331,26 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(title(&mut app), "Prompt itemization — Overview — esc: close", "tab cycles");
+    for (view, why) in [
+        ("Prompt as sent — esc: close", "shift+tab from the overview: the last view"),
+        ("Breakdown — enter: open, esc: close", "back"),
+        ("Overview — esc: close", "back again"),
+        ("Prompt as sent — esc: close", "wrapping"),
+    ] {
+        chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(title(&mut app), format!("Prompt itemization — {view}"), "{why}");
+    }
+    let mut prompt = synthetic_prompt();
+    prompt.artifact.clear();
+    let status = ItemizationStatus::Recorded;
+    let itemization =
+        context::Itemization { status, message_id: String::new(), turn_id: None, prompt: Some(prompt), moved: false };
+    app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    let (breakdown, overview) = ("Breakdown — enter: open, esc: close", "Overview — esc: close");
+    for view in [breakdown, overview, breakdown] {
+        press(&mut app, &[KeyCode::BackTab]);
+        assert_eq!(title(&mut app), format!("Prompt itemization — {view}"), "no prompt artifact: two views");
+    }
 }
 
 #[test]
@@ -4698,6 +4725,8 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             "only the path, without forks or glyphs, its text where it stood",
         ),
         (&[KeyCode::Tab], Title("turn tree — all — enter: switch, → open, esc: close"), "tab: back to all"),
+        (&[KeyCode::BackTab], Title("turn tree — active branch — enter: switch, esc: close"), "shift+tab toggles too"),
+        (&[KeyCode::BackTab], Title("turn tree — all — enter: switch, → open, esc: close"), "and back"),
     ] {
         press(&mut app, keys);
         match after {
@@ -4707,7 +4736,8 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             Title(title) => assert_eq!(tree_box(&mut app).0, title, "{why}"),
         }
     }
-    press(&mut app, &[KeyCode::Tab, KeyCode::End]);
+    chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::End]);
     type_text(&mut app, "SECOND");
     assert_eq!(
         tree_box(&mut app).1,

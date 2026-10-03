@@ -300,7 +300,9 @@ impl Tree {
         match key.code {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|this| this.search.clear()),
-            KeyCode::Tab if key.modifiers.is_empty() => {
+            KeyCode::Tab | KeyCode::BackTab
+                if key.modifiers.is_empty() || key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT =>
+            {
                 self.narrow(|this| this.view = this.view.toggled());
                 return Command::Do(Action::SetTreeView(self.view.kind()));
             }
