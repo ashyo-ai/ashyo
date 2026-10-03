@@ -12,7 +12,6 @@ use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
-    Tier,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
@@ -2316,19 +2315,12 @@ fn synthetic_prompt() -> ItemizedPrompt {
     };
     let mut snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
     snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }];
-    let category = |key, total, count, children| OverviewCategory {
-        key,
-        total,
-        tier: Tier::Estimated,
-        count: Some(count),
-        children,
-    };
+    let category = |key, total, count, children| OverviewCategory { key, total, count: Some(count), children };
     ItemizedPrompt {
         snapshot,
         artifact: "the prompt".to_owned(),
         overview: Overview {
             total: 1200,
-            tier: Tier::Estimated,
             categories: vec![
                 category(OverviewKey::Category(context::Category::ChatHistory), 1000, 3, Vec::new()),
                 category(

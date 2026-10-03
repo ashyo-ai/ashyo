@@ -6,9 +6,9 @@ use crate::tokenizer::{Vocabularies, Vocabulary};
 use log::warn;
 
 use super::{
-    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, Tier, TokenWeight,
+    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, TokenWeight,
     collect_context_item_groups, combine_context_estimate_confidence, combine_context_estimate_method,
-    combine_context_estimate_tiers, estimate_token_weight, measure_token_weight, sum_context_estimates,
+    estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -68,7 +68,6 @@ impl OverviewKey {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Overview {
     pub total: i64,
-    pub tier: Tier,
     pub categories: Vec<OverviewCategory>,
 }
 
@@ -80,7 +79,6 @@ impl Overview {
 pub struct OverviewCategory {
     pub key: OverviewKey,
     pub total: i64,
-    pub tier: Tier,
     pub count: Option<usize>,
     pub children: Vec<OverviewChild>,
 }
@@ -216,7 +214,6 @@ pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> 
     let mut categories = vec![OverviewCategory {
         key: OverviewKey::TemplateScaffolding,
         total: sum_context_estimates(&overhead),
-        tier: combine_context_estimate_tiers(&overhead),
         count: None,
         children: Vec::new(),
     }];
@@ -225,7 +222,6 @@ pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> 
         categories.push(OverviewCategory {
             key: OverviewKey::Category(group.category),
             total: sum_context_estimates(&estimates),
-            tier: combine_context_estimate_tiers(&estimates),
             count: group.count,
             children: group
                 .children
@@ -242,12 +238,8 @@ pub fn build_prompt_overview(snapshot: &Snapshot, estimate: &PromptEstimate) -> 
             let count = measured.value.unwrap_or(0);
             let sum: i64 = categories.iter().map(|category| category.total).sum();
             categories[0].total += count - sum;
-            Overview { total: count, tier: measured.tier(), categories }
+            Overview { total: count, categories }
         }
-        None => Overview {
-            total: estimate.total,
-            tier: Tier::combine(categories.iter().map(|category| category.tier)),
-            categories,
-        },
+        None => Overview { total: estimate.total, categories },
     }
 }

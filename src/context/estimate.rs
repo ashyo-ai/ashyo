@@ -2,7 +2,7 @@ use std::iter::Sum;
 use std::ops::{Add, Sub};
 
 use serde::{Deserialize, Serialize};
-use strum::{EnumMessage, IntoStaticStr};
+use strum::IntoStaticStr;
 
 pub const ESTIMATED_CONFIDENCE: f64 = 0.5;
 
@@ -45,45 +45,6 @@ impl Method {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr, EnumMessage)]
-pub enum Tier {
-    #[strum(message = "The backend reported this count for the exact bytes sent.")]
-    Measured,
-    #[strum(message = "Ashyo tokenized this content; the provider's chat template is approximated.")]
-    Counted,
-    #[strum(message = "Approximated from content statistics; the true count varies by model.")]
-    Estimated,
-}
-
-impl Tier {
-    pub fn label(self) -> &'static str {
-        self.into()
-    }
-
-    pub fn description(self) -> &'static str {
-        self.get_message().expect("every tier carries a message")
-    }
-
-    pub fn of(method: Method) -> Tier {
-        match method {
-            Method::TokenCount => Tier::Measured,
-            Method::Tokenizer | Method::Calibrated => Tier::Counted,
-            _ => Tier::Estimated,
-        }
-    }
-
-    pub fn combine(tiers: impl IntoIterator<Item = Tier>) -> Tier {
-        let tiers: Vec<Tier> = tiers.into_iter().collect();
-        if tiers.is_empty() || tiers.contains(&Tier::Estimated) {
-            Tier::Estimated
-        } else if tiers.contains(&Tier::Counted) {
-            Tier::Counted
-        } else {
-            Tier::Measured
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Estimate {
@@ -104,10 +65,6 @@ impl Estimate {
             _ => MEASURED_CONFIDENCE,
         };
         Estimate { unit: Unit::Tokens, value: Some(tokens), method, confidence }
-    }
-
-    pub fn tier(&self) -> Tier {
-        Tier::of(self.method)
     }
 }
 
@@ -206,8 +163,4 @@ pub fn combine_context_estimate_method(estimates: &[Estimate]) -> Method {
 
 pub fn combine_context_estimate_confidence(estimates: &[Estimate]) -> f64 {
     if estimates.is_empty() { 0.0 } else { estimates.iter().map(|estimate| estimate.confidence).fold(1.0, f64::min) }
-}
-
-pub fn combine_context_estimate_tiers(estimates: &[Estimate]) -> Tier {
-    Tier::combine(estimates.iter().map(Estimate::tier))
 }

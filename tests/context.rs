@@ -3,8 +3,8 @@ use ashyo::config::{Config, Kind, Protocol};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, ESTIMATED_CONFIDENCE, Estimate, Eviction,
     EvictionPolicy, EvictionStrategy, MEASURED_CONFIDENCE, Method, Origin, Overhead, Overview, OverviewKey,
-    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot, TOKENIZED_CONFIDENCE, Tier,
-    Trigger, Unit, build_prompt_budget, build_prompt_overview, collect_context_candidates, collect_context_item_groups,
+    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RequestType, Snapshot, TOKENIZED_CONFIDENCE, Trigger,
+    Unit, build_prompt_budget, build_prompt_overview, collect_context_candidates, collect_context_item_groups,
     effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
     freeze_context_budget, measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
     update_chat_connection_context_size,
@@ -395,21 +395,14 @@ fn token_weight_prices_each_byte_by_its_class() {
 }
 
 #[test]
-fn estimates_carry_their_confidence_and_tier() {
+fn estimates_carry_their_confidence() {
     let counted = Estimate::measured(3, Method::Tokenizer);
     assert_eq!(counted.confidence, TOKENIZED_CONFIDENCE);
-    assert_eq!(counted.tier(), Tier::Counted);
     assert_eq!(Estimate::measured(3, Method::Calibrated).confidence, TOKENIZED_CONFIDENCE);
     let measured = Estimate::measured(3, Method::TokenCount);
     assert_eq!(measured.confidence, MEASURED_CONFIDENCE);
-    assert_eq!(measured.tier(), Tier::Measured);
-    assert_eq!(Estimate::estimated(3, Method::FixedOverhead).tier(), Tier::Estimated);
     assert_eq!(Estimate::default().value, None);
     assert_eq!(Estimate::default().confidence, 0.0);
-    assert_eq!(Tier::combine([]), Tier::Estimated);
-    assert_eq!(Tier::combine([Tier::Measured, Tier::Counted]), Tier::Counted);
-    assert_eq!(Tier::combine([Tier::Measured]), Tier::Measured);
-    assert_eq!(Tier::combine([Tier::Counted, Tier::Estimated, Tier::Measured]), Tier::Estimated);
 }
 
 fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight {
@@ -660,7 +653,6 @@ fn a_measured_count_totals_the_overview() {
     let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
     let overview = build_prompt_overview(&snapshot, &estimate);
     assert_eq!(overview.total, 1234);
-    assert_eq!(overview.tier, Tier::Measured);
     let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
     assert_eq!(sum, 1234);
     assert_eq!(overview.categories[0].total, scaffolding + 1234 - estimate.total);
@@ -701,7 +693,6 @@ fn the_overview_totals_each_category_and_counts_injections() {
     assert_eq!(overview.total, estimate.total);
     let sum: i64 = overview.categories.iter().map(|c| c.total).sum();
     assert_eq!(sum, estimate.total);
-    assert_eq!(overview.tier, Tier::Estimated);
     let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
     assert_eq!(overview.categories[0].total, scaffolding);
 }
