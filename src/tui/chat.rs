@@ -1358,7 +1358,7 @@ impl Chat {
             } else {
                 "Thinking...".to_owned()
             };
-            let toggle = if open { "▾" } else { "▸" };
+            let toggle = if open { "▼" } else { "▶" };
             let toggle = format!("{}{toggle} {summary}", " ".repeat(column));
             rows.push(Line::styled(toggle, fg(P.muted).add_modifier(Modifier::ITALIC)));
             if open && editing_reasoning.is_none() {

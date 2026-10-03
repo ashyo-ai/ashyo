@@ -358,7 +358,7 @@ impl Itemization {
                 None => "—".to_owned(),
             };
             let content = &item.candidate.content;
-            let toggle = if open { "▾" } else { "▸" };
+            let toggle = if open { "▼" } else { "▶" };
             let title = format!("{toggle} {} ", item.presentation.header);
             let room = width.saturating_sub(format::width(&title) + 1 + format::width(&estimate));
             let preview = if open { String::new() } else { format::truncate(&content.replace('\n', " "), room) };

@@ -2059,7 +2059,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     mark(&mut app, 1);
     act(&mut app, "Edit reasoning");
     let rows = card_rows(&app);
-    let field = rows.iter().position(|row| row == "   ▾ Thinking...").map(|at| &rows[at + 1..at + 3]);
+    let field = rows.iter().position(|row| row == "   ▼ Thinking...").map(|at| &rows[at + 1..at + 3]);
     assert_eq!(field, Some(&["     Hmm. ".to_owned(), format!("     {EDIT_HINT}")][..]), "2 in from the card column");
     replace(&mut app, "Thought it through.");
     press(&mut app, &[KeyCode::Enter]);
@@ -2322,11 +2322,11 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     }
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(title(&mut app), "Prompt itemization — Breakdown — enter: open, esc: close");
-    assert_shows(&mut app, "▸ Chat Message Hello there ");
-    assert_shows(&mut app, "▸ System prompt Be kind. ");
+    assert_shows(&mut app, "▶ Chat Message Hello there ");
+    assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_shows(&mut app, "▾ System prompt ");
+    assert_shows(&mut app, "▼ System prompt ");
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
     assert_shows(&mut app, "  Be kind.");
     press(&mut app, &[KeyCode::Tab]);
@@ -2375,13 +2375,13 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
         row.chars().count()
     };
     let rows = box_at(&mut app, 120, 40).1;
-    assert_eq!(padded(&rows, "▸ Chat Message Hello there", "4 tokens"), width, "a short preview's count ends the row");
-    let long = rows.iter().find(|row| row.starts_with("▸ Chat Message · Turn 3")).unwrap();
+    assert_eq!(padded(&rows, "▶ Chat Message Hello there", "4 tokens"), width, "a short preview's count ends the row");
+    let long = rows.iter().find(|row| row.starts_with("▶ Chat Message · Turn 3")).unwrap();
     assert!(long.ends_with("… 40 tokens"), "the cut, one space, the count: {long:?}");
     assert_eq!(long.chars().count(), width, "counts end in the same column");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     let rows = box_at(&mut app, 120, 40).1;
-    assert_eq!(padded(&rows, "▾ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
+    assert_eq!(padded(&rows, "▼ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
 }
 
 #[test]
@@ -5896,7 +5896,7 @@ fn a_cards_text_starts_at_its_roles_column() {
             at(6, "Time"),
             at(6, "Generation"),
             at(6, "Thinking"),
-            at(6, "▾"),
+            at(6, "▼"),
             at(8, "Hmm."),
             at(6, "Here's"),
             at(6, "‹")
@@ -6052,10 +6052,10 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
         (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
     };
     assert_eq!(open(&app), [0usize; 0], "always collapsed by default");
-    assert_shows(&mut app, "  ▸ Thinking...");
+    assert_shows(&mut app, "  ▶ Thinking...");
     ctrl(&mut app, 'o');
     assert_eq!(app.focus, Focus::Composer, "from any pane");
-    assert_shows(&mut app, "  ▾ Thinking...");
+    assert_shows(&mut app, "  ▼ Thinking...");
     assert_eq!(open(&app), [1, 2, 3], "Ctrl-O opens every block");
     to_transcript(&mut app);
     ctrl(&mut app, 'o');
