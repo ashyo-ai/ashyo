@@ -223,7 +223,7 @@ impl Runtime {
             })
             .collect();
         endpoints.sort_by(|a, b| a.label.cmp(&b.label));
-        TransportStatus { now, endpoints }
+        TransportStatus { endpoints }
     }
 
     pub fn http_get(&self, url: &str, headers: &[(String, String)], error_message: &str) -> Result<String> {
@@ -314,7 +314,6 @@ impl Runtime {
         });
         loop {
             let event = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)?;
-            self.with_endpoint(&claim, |endpoint| endpoint.record_activity(now_ms()));
             let event = match event {
                 None => return Ok(()),
                 Some(Ok(event)) => event,

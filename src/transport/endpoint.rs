@@ -61,16 +61,10 @@ pub struct EndpointReport {
     pub status: Status,
     pub cause: Option<Cause>,
     pub cause_message: Option<String>,
-    pub attempt: u32,
-    pub probe_started_at: Option<u64>,
-    pub next_probe_at: Option<u64>,
-    pub last_connected_at: Option<u64>,
-    pub last_activity_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransportStatus {
-    pub now: u64,
     pub endpoints: Vec<EndpointReport>,
 }
 
@@ -138,12 +132,10 @@ pub struct Endpoint {
     cause_message: Option<String>,
     attempt: u32,
     probe_token: u64,
-    probe_started_at: Option<u64>,
     next_probe_at: Option<u64>,
     last_result_at: Option<u64>,
     last_connected_at: Option<u64>,
     last_used_at: Option<u64>,
-    last_activity_at: Option<u64>,
 }
 
 impl Endpoint {
@@ -155,12 +147,10 @@ impl Endpoint {
             cause_message: None,
             attempt: 0,
             probe_token: 0,
-            probe_started_at: None,
             next_probe_at: None,
             last_result_at: None,
             last_connected_at: None,
             last_used_at: None,
-            last_activity_at: None,
         }
     }
 
@@ -193,7 +183,6 @@ impl Endpoint {
             return;
         }
         self.last_result_at = Some(now);
-        self.probe_started_at = None;
         match verdict {
             Verdict::Connected => self.connect(now),
             Verdict::Failed(cause, message) => {
@@ -224,16 +213,15 @@ impl Endpoint {
         self.last_connected_at = Some(now);
     }
 
-    fn launch_probe(&mut self, now: u64) -> u64 {
+    fn launch_probe(&mut self) -> u64 {
         self.probe_token += 1;
         self.set_status(Status::Probing);
-        self.probe_started_at = Some(now);
         self.probe_token
     }
 
     fn ensure_probe_scheduled(&mut self, now: u64, override_backoff: bool) -> Option<u64> {
         let due = override_backoff || self.next_probe_at.is_none_or(|at| now >= at);
-        (self.status != Status::Probing && due).then(|| self.launch_probe(now))
+        (self.status != Status::Probing && due).then(|| self.launch_probe())
     }
 
     fn stale_result(&self, now: u64) -> bool {
@@ -293,11 +281,6 @@ impl Endpoint {
 
     pub(crate) fn record_success(&mut self, now: u64) {
         self.connect(now);
-        self.last_activity_at = Some(now);
-    }
-
-    pub(crate) fn record_activity(&mut self, now: u64) {
-        self.last_activity_at = Some(now);
     }
 
     pub(crate) fn note_failure(&mut self, now: u64) -> Option<u64> {
@@ -327,11 +310,6 @@ impl Endpoint {
             status: self.status,
             cause: self.cause,
             cause_message: self.cause_message.clone(),
-            attempt: self.attempt,
-            probe_started_at: self.probe_started_at,
-            next_probe_at: self.next_probe_at,
-            last_connected_at: self.last_connected_at,
-            last_activity_at: self.last_activity_at,
         }
     }
 }

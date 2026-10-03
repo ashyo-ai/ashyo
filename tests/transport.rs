@@ -188,9 +188,6 @@ fn the_report_shows_the_wait_and_why() {
     assert_eq!(report.status, Status::Refused);
     assert_eq!(report.cause, Some(Cause::Refused));
     assert_eq!(report.cause_message.as_deref(), Some("connection refused"));
-    assert_eq!(report.attempt, 1);
-    assert!(report.next_probe_at.is_some_and(|at| at > status.now));
-    assert_eq!(report.last_connected_at, None);
 }
 
 #[test]
@@ -214,7 +211,6 @@ fn a_get_returns_the_body_and_connects_the_endpoint() {
     assert!(request.contains("authorization: bearer key\r\n"));
     let report = status_of(&runtime, port);
     assert_eq!(report.status, Status::Connected);
-    assert!(report.last_activity_at.is_some());
 }
 
 #[test]
@@ -319,7 +315,6 @@ fn a_stream_hands_back_each_delta_until_done() {
     let request = requests.recv().unwrap();
     assert!(request.to_ascii_lowercase().contains("authorization: bearer key\r\n"));
     assert!(request.ends_with("{\"prompt\":\"hi\"}"));
-    assert!(status_of(&runtime, port).last_activity_at.is_some());
 }
 
 #[test]

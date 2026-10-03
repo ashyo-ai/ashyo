@@ -810,28 +810,13 @@ fn the_chat_list_puts_the_latest_change_first() {
 }
 
 fn report(label: &str, status: Status) -> EndpointReport {
-    EndpointReport {
-        label: label.to_owned(),
-        status,
-        cause: None,
-        cause_message: None,
-        attempt: 0,
-        probe_started_at: None,
-        next_probe_at: None,
-        last_connected_at: None,
-        last_activity_at: Some(900),
-    }
+    EndpointReport { label: label.to_owned(), status, cause: None, cause_message: None }
 }
 
 #[test]
 fn the_transport_view_keeps_each_endpoint_s_label_status_and_cause() {
-    let refused = EndpointReport {
-        cause_message: Some("refused".to_owned()),
-        attempt: 2,
-        next_probe_at: Some(3000),
-        ..report("c:3", Status::Refused)
-    };
-    let status = TransportStatus { now: 1000, endpoints: vec![report("a:1", Status::Connected), refused] };
+    let refused = EndpointReport { cause_message: Some("refused".to_owned()), ..report("c:3", Status::Refused) };
+    let status = TransportStatus { endpoints: vec![report("a:1", Status::Connected), refused] };
     let view = TransportView::from(&status);
     let read: Vec<_> = (view.endpoints.iter())
         .map(|endpoint| (endpoint.label.as_str(), endpoint.status, endpoint.cause.as_deref()))
