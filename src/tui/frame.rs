@@ -494,6 +494,9 @@ impl App {
         frame.render_widget(Clear, cleared);
         frame.buffer_mut().set_style(cleared, theme::screen());
         frame.render_widget(Block::bordered().border_set(border::ROUNDED).border_style(fg(P.border_accent)), border);
+        let inner = usize::from(border.width.saturating_sub(2));
+        let line = Line::styled(format!("├{}┤", "─".repeat(inner)), fg(P.border_accent));
+        put(frame.buffer_mut(), border.x, border.y + 2, &line, border.width);
         let heading = match surface {
             Surface::Keys(offset) => {
                 let keys = fitted(window, |width| keyshelp::lines(width, enhanced, inspector), Vec::len);

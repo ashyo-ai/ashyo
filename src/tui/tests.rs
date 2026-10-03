@@ -738,19 +738,22 @@ fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
 #[test]
 fn a_box_has_gos_border_padding_title_and_scrollbar() {
     let (mut app, _events) = start("box");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let accent = palette(ColorScheme::AshyoDark).border_accent;
     command(&mut app, "/keys");
     assert!(matches!(app.boxes.last(), Some(Surface::Keys(0))));
     let buffer = draw(&mut app, 80, 24);
     let (border, title, window) = box_areas(buffer.area);
     assert_eq!((border.x, border.y, border.width, border.height), (11, 3, 58, 18));
     assert_eq!((buffer[(11, 3)].symbol(), buffer[(68, 3)].symbol(), buffer[(11, 20)].symbol()), ("╭", "╮", "╰"));
-    assert_eq!(fg_at(&buffer, 11, 3), P.border_accent);
+    assert_eq!(fg_at(&buffer, 11, 3), accent);
     assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
     assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
     assert_eq!((title.x, title.y, window.y), (13, 4, 6));
     assert_eq!(cells(&buffer, 4, 11, 69), format!("│ keys — ↑↓ scroll, esc: close{}│", " ".repeat(27)));
     assert!(buffer[(13, 4)].modifier.contains(Modifier::BOLD));
-    assert_eq!(cells(&buffer, 5, 11, 69), format!("│{}│", " ".repeat(56)));
+    assert_eq!(cells(&buffer, 5, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
+    assert!((11..69).all(|x| fg_at(&buffer, x, 5) == accent), "in the border's color");
     assert!(row(&buffer, 6).contains("enter"));
     let bar = window.right() - 1;
     assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
