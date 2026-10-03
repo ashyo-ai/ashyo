@@ -41,16 +41,25 @@ pub struct Layout {
     pub activity: u16,
     pub prompt: u16,
     pub prompt_content: u16,
+    pub refusal: u16,
     pub body: u16,
     pub dock: u16,
 }
 
 impl Layout {
-    pub fn new(height: u16, active: bool, prompt: Option<(u16, usize)>, text: usize, rows: usize) -> Layout {
+    pub fn new(
+        height: u16,
+        active: bool,
+        prompt: Option<(u16, usize)>,
+        refused: bool,
+        text: usize,
+        rows: usize,
+    ) -> Layout {
         let height = i32::from(height);
         let activity = if active { 2 } else { 0 };
-        let mut avail = height - 1 - activity;
-        let mut layout = Layout { activity: activity as u16, ..Layout::default() };
+        let refusal = i32::from(refused);
+        let mut avail = height - 1 - activity - refusal;
+        let mut layout = Layout { activity: activity as u16, refusal: refusal as u16, ..Layout::default() };
         if let Some((chrome, content)) = prompt {
             let chrome = i32::from(chrome);
             let cap =
@@ -64,7 +73,7 @@ impl Layout {
         let body = (text as i32).clamp(1, cap.max(1));
         layout.body = body as u16;
         let composer = body + COMPOSER_CHROME;
-        let room = height - 1 - i32::from(layout.prompt) - composer - MIN_TRANSCRIPT_ROWS;
+        let room = height - 1 - i32::from(layout.prompt) - refusal - composer - MIN_TRANSCRIPT_ROWS;
         if rows > 0 && room >= 1 {
             layout.dock = rows.min(LIMIT).min(room as usize) as u16;
         }
@@ -76,8 +85,12 @@ impl Layout {
         self.transcript + self.activity
     }
 
-    pub fn composer_top(&self) -> u16 {
+    pub fn refusal_top(&self) -> u16 {
         self.prompt_top() + self.prompt
+    }
+
+    pub fn composer_top(&self) -> u16 {
+        self.refusal_top() + self.refusal
     }
 
     pub fn composer_rows(&self) -> u16 {
@@ -224,12 +237,13 @@ impl App {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
-        Layout::new(self.size.1, self.live().is_some(), prompt, self.composer_text_rows(), dock)
+        let refused = self.refusal.is_some();
+        Layout::new(self.size.1, self.live().is_some(), prompt, refused, self.composer_text_rows(), dock)
     }
 
     pub fn dock_room(&self) -> usize {
         let layout = self.layout_with(0);
-        let taken = 1 + layout.prompt + layout.composer_rows() + MIN_TRANSCRIPT_ROWS as u16;
+        let taken = 1 + layout.prompt + layout.refusal + layout.composer_rows() + MIN_TRANSCRIPT_ROWS as u16;
         usize::from(self.size.1.saturating_sub(taken)).min(LIMIT)
     }
 
@@ -448,6 +462,10 @@ impl App {
         let body = usize::from(self.layout.body);
         let text = self.text_width();
         let buffer = frame.buffer_mut();
+        if let Some(refusal) = &self.refusal {
+            let line = Line::styled(truncate(refusal, text), fg(P.error));
+            put(buffer, COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
+        }
         self.rule(buffer, top);
         self.rule(buffer, top + 1 + self.layout.body);
         if let Some(lines) = self.chat.as_ref().and_then(|chat| chat.selection_lines()) {

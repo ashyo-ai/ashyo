@@ -5,7 +5,7 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, Mou
 use ratatui::layout::Rect;
 use serde_json::Value;
 
-use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Listing, Selection, Surface};
+use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Input, Listing, Selection, Surface};
 use super::chat::Rows;
 use super::clipboard;
 use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
@@ -118,6 +118,9 @@ impl App {
                 return self.paste_key();
             }
             return self.box_key(key);
+        }
+        if self.focus == Focus::Composer && plain(&key, KeyCode::Esc) && self.refusal.take().is_some() {
+            return;
         }
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
             return;
@@ -739,6 +742,7 @@ impl App {
 
     fn submit(&mut self) {
         self.dock = None;
+        self.refusal = None;
         let text = self.composer.text().trim().to_owned();
         if text.starts_with('/') || self.live().is_none() {
             self.record_input(&text);
@@ -754,40 +758,40 @@ impl App {
             };
             return match name {
                 RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE if !open => {
-                    self.fail(Failure::refusal(NO_CHAT));
+                    self.refuse_command(Failure::refusal(NO_CHAT));
                 }
                 KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
                 TREE if argument.is_empty() => self.open_tree(),
-                TREE => self.fail(usage(TREE)),
+                TREE => self.refuse_command(usage(TREE)),
                 QUIT if text == QUIT => self.request_quit(),
-                SETTINGS if text == SETTINGS => self.perform(Action::OpenSettings),
-                LIBRARY if text == LIBRARY => self.perform(Action::OpenLibrary),
+                SETTINGS if text == SETTINGS => self.command(Action::OpenSettings),
+                LIBRARY if text == LIBRARY => self.command(Action::OpenLibrary),
                 CHAT if argument.is_empty() => self.open_picker(),
-                CHAT if argument == TEMP => self.perform(Action::CreateTemporaryChat),
-                CHAT => self.fail(usage("/chat [temp]")),
-                NEW if argument.is_empty() => self.perform(Action::CreateChat(None)),
-                NEW => self.fail(usage(NEW)),
-                CLOSE if argument.is_empty() => self.perform(Action::CloseChat),
-                CLOSE => self.fail(usage(CLOSE)),
+                CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
+                CHAT => self.refuse_command(usage("/chat [temp]")),
+                NEW if argument.is_empty() => self.command(Action::CreateChat(None)),
+                NEW => self.refuse_command(usage(NEW)),
+                CLOSE if argument.is_empty() => self.command(Action::CloseChat),
+                CLOSE => self.refuse_command(usage(CLOSE)),
                 MODEL if argument.is_empty() => self.open_model_picker(),
                 MODEL if argument.split_whitespace().nth(1).is_some() => {
-                    self.fail(usage("/model <id>"));
+                    self.refuse_command(usage("/model <id>"));
                 }
                 MODEL => {
                     let model = Value::String(argument.to_owned());
-                    self.perform(Action::Set(Target::Connection("model"), model));
+                    self.command(Action::Set(Target::Connection("model"), model));
                 }
                 DELETE if argument.is_empty() => self.start_selecting(),
-                DELETE => self.fail(usage(DELETE)),
+                DELETE => self.refuse_command(usage(DELETE)),
                 INSPECTOR if argument.is_empty() => {
                     if let Some(chat) = &mut self.chat {
                         chat.inspector = !chat.inspector;
                     }
                 }
-                INSPECTOR => self.fail(usage(INSPECTOR)),
+                INSPECTOR => self.refuse_command(usage(INSPECTOR)),
                 RENAME if temporary => {}
-                RENAME => self.perform(Action::RenameChat(argument.to_owned())),
-                _ => self.fail(Failure::refusal(format!("unknown command {name}"))),
+                RENAME => self.command(Action::RenameChat(argument.to_owned())),
+                _ => self.refuse_command(Failure::refusal(format!("unknown command {name}"))),
             };
         }
         let enter = KeyEvent::from(KeyCode::Enter);
@@ -795,10 +799,14 @@ impl App {
             Some(command) => self.run(command),
             None if !text.is_empty() => {
                 self.composer.take();
-                self.fail(Failure::refusal(NO_CHAT));
+                self.refuse_command(Failure::refusal(NO_CHAT));
             }
             None => {}
         }
+    }
+
+    fn refuse_command(&mut self, failure: Failure) {
+        self.refuse(failure, Some(Input::Command));
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
@@ -844,7 +852,7 @@ impl App {
         {
             return dock.scroll(rows, usize::from(layout.dock));
         }
-        if self.docked_prompt() && (layout.prompt_top()..layout.composer_top()).contains(&y) {
+        if self.docked_prompt() && (layout.prompt_top()..layout.refusal_top()).contains(&y) {
             return self.scroll_prompt(rows);
         }
         if (layout.composer_top()..layout.dock_top()).contains(&y) {
@@ -891,9 +899,9 @@ impl App {
                 self.selection = Selection { anchor: cell.clone(), head: cell, on: false };
                 self.drag = Some(Drag::Transcript);
             }
-        } else if y < layout.composer_top() {
+        } else if y < layout.refusal_top() {
             self.set_focus(Focus::Prompt);
-        } else if y < layout.status_top() {
+        } else if (layout.composer_top()..layout.status_top()).contains(&y) {
             self.set_focus(Focus::Composer);
             let top = layout.composer_top() + 1;
             if (top..top + layout.body).contains(&y) {

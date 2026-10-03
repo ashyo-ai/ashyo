@@ -34,7 +34,7 @@ const ACTIONS: [&str; 2] = ["Details", "Delete"];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Rows,
-    Popup(Popup),
+    Popup(Box<Popup>),
     Details(usize),
 }
 
@@ -108,7 +108,7 @@ impl Picker {
 
     pub fn popup(&self) -> Option<&Popup> {
         match &self.mode {
-            Mode::Popup(popup) => Some(popup),
+            Mode::Popup(popup) => Some(popup.as_ref()),
             _ => None,
         }
     }
@@ -140,10 +140,10 @@ impl Picker {
                     (Outcome::Chose(DETAILS), true) => self.mode = Mode::Details(0),
                     (Outcome::Chose(_), true) => {
                         let label = self.chosen().map_or("", |entry| entry.label.as_str());
-                        self.mode = Mode::Popup(Popup::confirm(format!("Delete {label}?"), None));
+                        self.mode = Mode::Popup(Box::new(Popup::confirm(format!("Delete {label}?"), None)));
                     }
                     (Outcome::Chose(popup::DELETE), false) => return self.delete(),
-                    (Outcome::Back, false) => self.mode = Mode::Popup(Popup { cursor: DELETE, ..actions() }),
+                    (Outcome::Back, false) => self.mode = Mode::Popup(Box::new(Popup { cursor: DELETE, ..actions() })),
                     (Outcome::Chose(_) | Outcome::Back, _) => self.mode = Mode::Rows,
                     (Outcome::None | Outcome::Gave(_), _) => {}
                 }
@@ -187,7 +187,7 @@ impl Picker {
             }
             KeyCode::Tab if key.modifiers.is_empty() => {
                 if self.chosen().is_some_and(|entry| entry.entry.is_some()) {
-                    self.mode = Mode::Popup(actions());
+                    self.mode = Mode::Popup(Box::new(actions()));
                 }
             }
             KeyCode::Backspace => self.narrow(|picker| {

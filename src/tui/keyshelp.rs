@@ -172,7 +172,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "esc",
-            "close the search, take down a selection, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation, or with nothing to stop and an empty composer open the turn tree",
+            "close the search, take down a selection, dismiss a refused command's message, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation, or with nothing to stop and an empty composer open the turn tree",
         ),
         entry(
             "esc esc",

@@ -35,11 +35,12 @@ pub struct Popup {
     pub cursor: usize,
     pub offset: usize,
     pub field: Option<Composer>,
+    pub error: Option<String>,
 }
 
 impl Popup {
     pub fn menu(items: Vec<String>) -> Popup {
-        Popup { title: None, detail: None, items, cursor: 0, offset: 0, field: None }
+        Popup { title: None, detail: None, items, cursor: 0, offset: 0, field: None, error: None }
     }
 
     pub fn choice(title: impl Into<String>, detail: Option<String>, items: Vec<String>) -> Popup {
@@ -73,6 +74,9 @@ impl Popup {
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Outcome {
         if let Some(field) = &mut self.field {
+            if key.modifiers.is_empty() && matches!(key.code, KeyCode::Enter | KeyCode::Esc) {
+                self.error = None;
+            }
             return field_key(field, key);
         }
         let count = self.items.len();
@@ -102,8 +106,9 @@ impl Popup {
             None => widest.into_iter().flatten().max().unwrap_or(0).clamp(1, cap),
         };
         let count = self.field.as_ref().map_or(self.items.len(), |field| field.editor.rows(inner));
-        let mut wrapped = self.detail.as_deref().map(|detail| wrap_words(detail, inner)).unwrap_or_default();
-        let full = usize::from(BORDER) + wrapped.len().min(DETAIL_ROWS) + count.max(1);
+        let wrapped = self.detail.as_deref().map(|detail| wrap_words(detail, inner)).unwrap_or_default();
+        let error = self.error.as_deref().map(|error| wrap_words(error, inner)).unwrap_or_default();
+        let full = usize::from(BORDER) + wrapped.len().min(DETAIL_ROWS) + count.max(1) + error.len();
         let below = usize::from(container.bottom().saturating_sub(row + 1));
         let above = usize::from(row.saturating_sub(container.y));
         let least = usize::from(BORDER) + 1;
@@ -124,7 +129,8 @@ impl Popup {
             return;
         }
         let shown = count.min(body);
-        let detail = wrapped.len().min(DETAIL_ROWS).min(body - shown);
+        let errors = error.len().min(body - shown);
+        let detail = wrapped.len().min(DETAIL_ROWS).min(body - shown - errors);
         if shown < count && self.field.is_none() {
             inner = (inner + BAR).min(cap);
         }
@@ -139,15 +145,14 @@ impl Popup {
             let title = Line::styled(format!(" {} ", truncate(title, inner.saturating_sub(2))), bold(P.text));
             buffer.set_line(area.x + 2, area.y, &title, inner as u16);
         }
-        if wrapped.len() > detail && detail > 0 {
-            let rest = wrapped.split_off(detail - 1).join(" ");
-            wrapped.push(truncate(&rest, inner));
-        }
-        for (i, line) in wrapped.iter().take(detail).enumerate() {
-            let line = Line::styled(line.clone(), fg(P.muted));
-            buffer.set_line(left, area.y + 1 + i as u16, &line, inner as u16);
-        }
+        let mut lines = |rows: Vec<String>, kept: usize, y: u16, color| {
+            for (i, line) in cut(rows, kept, inner).into_iter().enumerate() {
+                buffer.set_line(left, y + i as u16, &Line::styled(line, fg(color)), inner as u16);
+            }
+        };
+        lines(wrapped, detail, area.y + 1, P.muted);
         let list = Rect::new(left, area.y + 1 + detail as u16, inner as u16, shown as u16);
+        lines(error, errors, list.bottom(), P.error);
         if let Some(field) = &mut self.field {
             self.offset = draw_field(buffer, list, field, self.offset);
             return;
@@ -157,6 +162,15 @@ impl Popup {
         self.offset = follow_row(self.offset, self.cursor, shown, count);
         draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band()), true);
     }
+}
+
+fn cut(mut rows: Vec<String>, kept: usize, columns: usize) -> Vec<String> {
+    if rows.len() > kept && kept > 0 {
+        let rest = rows.split_off(kept - 1).join(" ");
+        rows.push(truncate(&rest, columns));
+    }
+    rows.truncate(kept);
+    rows
 }
 
 fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {

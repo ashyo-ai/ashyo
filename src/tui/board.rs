@@ -405,6 +405,7 @@ pub struct Board<C> {
     pub offset: usize,
     follow: bool,
     pub mode: Mode,
+    pub refusal: Option<String>,
 }
 
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
@@ -463,6 +464,7 @@ impl<C: Content> Board<C> {
             offset: 0,
             follow: true,
             mode: Mode::Rows,
+            refusal: None,
         };
         this.rebuild();
         this.cursor = this.first();
@@ -591,6 +593,19 @@ impl<C: Content> Board<C> {
         }
     }
 
+    pub fn takes_input(&self) -> bool {
+        matches!(self.mode, Mode::Edit(_) | Mode::Name { .. })
+    }
+
+    pub fn refuse(&mut self, text: &str) -> bool {
+        match &mut self.mode {
+            Mode::Edit(_) => self.refusal = Some(text.to_owned()),
+            Mode::Name { popup, .. } => popup.error = Some(text.to_owned()),
+            _ => return false,
+        }
+        true
+    }
+
     pub fn takes_text(&self) -> bool {
         match &self.mode {
             Mode::Edit(_) => self.current().and_then(|row| row.field.as_ref()).is_some_and(Field::pastes),
@@ -617,7 +632,7 @@ impl<C: Content> Board<C> {
 
     pub fn handle_key(&mut self, key: KeyEvent, height: usize) -> Command {
         let visible = height.max(1);
-        match std::mem::replace(&mut self.mode, Mode::Rows) {
+        let command = match std::mem::replace(&mut self.mode, Mode::Rows) {
             Mode::Rows => self.rows_key(key, visible),
             Mode::Act(popup) => self.act_key(key, popup),
             Mode::Name { ask, popup, back } => self.name_key(key, ask, popup, back),
@@ -625,7 +640,12 @@ impl<C: Content> Board<C> {
             Mode::Switch { kind, name, answers, popup } => self.switch_key(key, kind, name, answers, popup),
             Mode::List(list) => self.list_key(key, list, visible),
             Mode::Edit(editor) => self.edit_key(key, editor),
+        };
+        let submits = key.modifiers.is_empty() && matches!(key.code, KeyCode::Enter | KeyCode::Esc);
+        if submits || !matches!(self.mode, Mode::Edit(_)) {
+            self.refusal = None;
         }
+        command
     }
 
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
@@ -1050,6 +1070,9 @@ impl<C: Content> Board<C> {
     }
 
     fn note(&self) -> Option<Line<'static>> {
+        if let Some(refusal) = &self.refusal {
+            return Some(Line::styled(refusal.clone(), fg(P.error)));
+        }
         let note = self.current().and_then(|row| row.note.clone()).filter(|note| !note.is_empty());
         note.map(Line::raw)
     }

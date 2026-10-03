@@ -364,6 +364,17 @@ fn assert_refused(app: &mut App, why: &str) {
     assert!(failure(app).is_some(), "{why}");
 }
 
+fn refused(app: &mut App) -> Option<String> {
+    assert_eq!(take_report(app), None, "a refusal next to its input is not on the status row");
+    let board = match app.boxes.last() {
+        Some(Surface::Settings(settings)) => settings.refusal.clone(),
+        Some(Surface::Library(library)) => library.refusal.clone(),
+        Some(_) => None,
+        None => app.refusal.clone(),
+    };
+    board.or_else(|| popup(app)?.error.clone())
+}
+
 fn settings(app: &mut App) -> &mut Board<Settings> {
     match app.boxes.last_mut() {
         Some(Surface::Settings(settings)) => settings,
@@ -714,16 +725,16 @@ fn the_row_budget_is_gos_at_every_size() {
     assert_eq!((app.layout.transcript, app.layout.body), (16, 5), "the composer grows into the transcript");
     draw(&mut app, 80, 12);
     assert_eq!((app.layout.transcript, app.layout.body), (5, 4), "and is capped short");
-    let prompted = Layout::new(24, true, Some((2, 1)), 1, 0);
+    let prompted = Layout::new(24, true, Some((2, 1)), false, 1, 0);
     assert_eq!(
         (prompted.transcript, prompted.activity, prompted.prompt, prompted.prompt_content, prompted.body),
         (15, 2, 3, 1, 1)
     );
     for (layout, prompt, prompt_content, dock, transcript) in [
-        (Layout::new(20, false, Some((2, 30)), 1, 0), 8, 6, 0, 8),
-        (Layout::new(12, true, Some((2, 30)), 1, 0), 2, 0, 0, 4),
-        (Layout::new(24, false, None, 1, 4), 0, 0, 4, 16),
-        (Layout::new(12, false, None, 1, 10), 0, 0, 3, 5),
+        (Layout::new(20, false, Some((2, 30)), false, 1, 0), 8, 6, 0, 8),
+        (Layout::new(12, true, Some((2, 30)), false, 1, 0), 2, 0, 0, 4),
+        (Layout::new(24, false, None, false, 1, 4), 0, 0, 4, 16),
+        (Layout::new(12, false, None, false, 1, 10), 0, 0, 3, 5),
     ] {
         assert_eq!(
             (layout.prompt, layout.prompt_content, layout.dock, layout.transcript),
@@ -1065,7 +1076,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     type_text(&mut app, "/nope");
     assert!(app.dock.is_none());
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(failure(&mut app).as_deref(), Some("unknown command /nope"));
+    assert_eq!(refused(&mut app).as_deref(), Some("unknown command /nope"));
     type_text(&mut app, "hello /k");
     assert!(app.dock.is_none(), "a command starts the message");
     replace(&mut app, "/chat ");
@@ -1155,6 +1166,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe and continue"
     );
     assert_eq!(row("up / down (menu open)"), "move the highlight between the menu's items");
+    assert_eq!(
+        row("esc"),
+        "close the search, take down a selection, dismiss a refused command's message, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation, or with nothing to stop and an empty composer open the turn tree"
+    );
     assert_eq!(row("ctrl+a (prompt as sent)"), "select the whole prompt as sent");
     assert_eq!(
         row("mouse drag"),
@@ -1359,8 +1374,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
 fn failures_show_in_the_transcript_or_else_the_status_row() {
     let (mut app, _events) = start("reports");
     draw(&mut app, 80, 24);
-    command(&mut app, "hello");
-    assert_eq!(composer(&app), "", "the refused text goes");
+    ctrl(&mut app, 'p');
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
         (row(&buffer, 23), fg_at(&buffer, 1, 23)),
@@ -1369,8 +1383,6 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
     );
     press(&mut app, &[KeyCode::End]);
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "", "until the next action");
-    command(&mut app, "/close");
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), format!(" {NO_CHAT}"), "a command needing a chat refused");
     new_chat(&mut app);
     assert_shows(&mut app, "No messages yet.");
     type_text(&mut app, "Hello there");
@@ -1384,15 +1396,19 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
     assert_eq!(row(&buffer, 23), "User / Assistant", "not on the status row");
     assert_eq!(composer(&app), "Hello there", "a refused send keeps its text");
     open_settings(&mut app, Category::Connection);
-    select_row(&mut app, "Preset", 0);
-    run_act(&mut app, "Save as");
-    erase(&mut app);
+    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
+    select_row(&mut app, "Port", 0);
     press(&mut app, &[KeyCode::Enter]);
-    let status = row(&draw(&mut app, 80, 24), 23);
-    assert!(
-        status.starts_with("User / Assistant ") && status.len() > "User / Assistant ".len(),
-        "with a box up, on the status row: {status:?}"
-    );
+    let refused =
+        ashyo::transport::Error::EndpointRefused { label: "KoboldCPP".to_owned(), cause: None, message: None };
+    let text = refused.to_string();
+    app.handle_event(StreamEvent::Failed { chat_id: shown_chat(&app).id.clone(), error: Error::Transport(refused) });
+    assert_eq!(note_row(&mut app), " min 1 · max 65535 · step 1", "a network failure is no refusal by the editor");
+    let buffer = draw(&mut app, 200, 24);
+    let status = row(&buffer, 23);
+    assert!(status.ends_with(&format!(" {text}")), "{status:?}");
+    assert_eq!(fg_at(&buffer, column_of(&status, &text), 23), P.error);
+    assert_eq!(failure(&mut app), Some(text), "with a box up, on the status row");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(shown_chat(&app).notes.len(), 1, "and not in the transcript");
 }
@@ -2122,11 +2138,19 @@ fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
 #[test]
 fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     let (mut app, _events) = start("selecting");
-    command(&mut app, "/delete");
-    assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
+    for text in ["/delete", "hello"] {
+        command(&mut app, text);
+        assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
+    }
     chat_with_turns(&mut app, 5);
-    command(&mut app, "/delete now");
-    assert_eq!(failure(&mut app).as_deref(), Some("usage: /delete"));
+    command(&mut app, "/delete extra");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /delete"));
+    let buffer = draw(&mut app, 80, 24);
+    let above = app.layout.composer_top() - 1;
+    assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete".to_owned(), P.error));
+    assert_eq!((row(&buffer, above + 1), app.layout.transcript), ("─".repeat(80), 19), "a row from the transcript");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(refused(&mut app).is_none() && app.boxes.is_empty(), "esc clears it and does nothing else");
     command(&mut app, "/delete");
     assert_eq!(app.focus, Focus::Transcript);
     let buffer = draw(&mut app, 80, 24);
@@ -2567,6 +2591,16 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
 #[test]
 fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let (mut app, _events) = start("settings");
+    let refused_in_footer = |app: &mut App, reason: &str| {
+        assert_eq!(refused(app).as_deref(), Some(reason), "not on the status row");
+        let buffer = draw(app, 120, 30);
+        let below = app.box_content().1;
+        let note = (below.y..below.bottom())
+            .find(|&y| cells(&buffer, y, below.x, below.right()).trim_end() == format!(" {reason}"))
+            .unwrap_or_else(|| panic!("{reason:?} not in the footer's note rows"));
+        assert_eq!(fg_at(&buffer, below.x + 1, note), P.error);
+        assert!(matches!(board_mode(app), BoardMode::Edit(_)), "the editor stays open");
+    };
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Provider", 0).0, "No provider selected");
@@ -2588,7 +2622,14 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
         ["Port: editing", " min 1 · max 65535 · step 1", "enter: save, esc: cancel"],
         "the row's topic, its note, and the keys"
     );
+    replace(&mut app, "70000");
+    press(&mut app, &[KeyCode::Enter]);
+    let range = "Port must be between 1 and 65535.";
+    refused_in_footer(&mut app, range);
+    type_text(&mut app, "1");
+    assert_eq!(note_row(&mut app), format!(" {range}"), "typing keeps it");
     press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(note_row(&mut app), " min 1 · max 65535 · step 1", "esc clears it");
     set_field(&mut app, "Port", 0, "5003");
     assert_eq!(value_of(&mut app, "Port", 0), ("5003".to_owned(), true));
     assert_shows(&mut app, "* Port");
@@ -2609,9 +2650,12 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     open_category(&mut app, Category::Samplers);
     assert_shows(&mut app, "Preset (Text Completions)");
     set_field(&mut app, "Top P", 0, "9");
-    assert_refused(&mut app, "out of range, as the runtime says");
+    assert!(refused(&mut app).is_some(), "out of range, as the runtime says");
     let BoardMode::Edit(editor) = &settings(&mut app).mode else { panic!("the refused value stays in the field") };
     assert_eq!(editor.text(), "9");
+    press(&mut app, &[KeyCode::Esc]);
+    set_field(&mut app, "Temperature", 0, "1..2");
+    refused_in_footer(&mut app, "\"1..2\" is not a number.");
     press(&mut app, &[KeyCode::Esc]);
     set_field(&mut app, "Temperature", 0, "0.7");
     assert!(on_rows(&mut app));
@@ -2652,7 +2696,11 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     );
     erase(&mut app);
     press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
-    assert_eq!(failure(&mut app).as_deref(), Some(NAME_REQUIRED), "a name is required");
+    assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED), "a name is required");
+    let buffer = draw(&mut app, 120, 30);
+    let at = row_of(&buffer, &format!("│ {NAME_REQUIRED}"));
+    assert!(row(&buffer, at - 2).contains("╭─ Save as"), "under the field:\n{}", rows(&buffer).join("\n"));
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, at), NAME_REQUIRED), at), P.error);
     assert_eq!(field_text(&app).as_deref(), Some(" "), "the field stays open with its text");
     erase(&mut app);
     type_text(&mut app, "Warm");
@@ -2732,7 +2780,7 @@ fn each_control_edits_its_value_in_its_row() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Banned tokens/strings", 0).0, "one, two", "a list, one entry a line");
     set_field(&mut app, "Logit bias", 0, "{\"1\":");
-    let refusal = failure(&mut app).unwrap();
+    let refusal = refused(&mut app).unwrap();
     assert!(refusal.starts_with("Invalid JSON: "), "{refusal}");
     replace(&mut app, "{\"1\": -1}");
     press(&mut app, &[KeyCode::Enter]);
@@ -3643,14 +3691,14 @@ fn the_library_refuses_a_value_as_the_settings_box_does() {
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     open_category(&mut app, Category::Samplers);
     set_field(&mut app, "Top A", 0, "5");
-    let settings = failure(&mut app).expect("the settings box refuses it");
+    let settings = refused(&mut app).expect("the settings box refuses it");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::TextCompletions);
     press(&mut app, &[KeyCode::Right]);
     assert_eq!(shown(&mut app), "Cold");
     set_field(&mut app, "Top A", 0, "5");
-    assert_eq!(failure(&mut app), Some(settings), "the library row's refusal");
+    assert_eq!(refused(&mut app), Some(settings), "the library row's refusal");
 }
 
 #[test]
@@ -3692,7 +3740,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
     assert_eq!(footer(&mut app), footing("", "enter: save, esc: back"));
     type_text(&mut app, "Ada");
     press(&mut app, &[KeyCode::Enter]);
-    assert_refused(&mut app, "the name is taken");
+    assert!(refused(&mut app).is_some(), "the name is taken");
     assert_eq!(field_text(&app).as_deref(), Some("Ada"), "the field stays open until a name is taken");
     erase(&mut app);
     type_text(&mut app, "Bob");
@@ -3727,7 +3775,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
         type_text(&mut app, path);
         press(&mut app, &[KeyCode::Enter]);
         let refusal = format!("No card file at {path}.");
-        assert_eq!(failure(&mut app), Some(refusal.clone()), "a path naming no file is the user's to fix");
+        assert_eq!(refused(&mut app), Some(refusal.clone()), "a path naming no file is the user's to fix");
         assert_eq!(errors_naming(&refusal), 0, "a refusal is not logged");
         assert_eq!(field_text(&app).as_deref(), Some(path), "the field stays open with its text");
         erase(&mut app);
@@ -4026,7 +4074,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start("chat-commands");
     for text in ["/close", "/rename Tea"] {
         command(&mut app, text);
-        assert!(app.notice == Some(Report::Failure(NO_CHAT.to_owned())) && composer(&app).is_empty(), "{text}");
+        assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }
     let first = new_chat(&mut app);
     assert!(app.boxes.is_empty() && shown_chat(&app).view.name.is_none(), "unnamed");
@@ -4034,19 +4082,19 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         [("/new now", "usage: /new"), ("/close now", "usage: /close"), ("/chat nope", "usage: /chat [temp]")]
     {
         command(&mut app, text);
-        assert_eq!(failure(&mut app).as_deref(), Some(usage));
+        assert_eq!(refused(&mut app).as_deref(), Some(usage));
     }
     command(&mut app, "/rename   Tea   time ");
-    assert_eq!(failure(&mut app), None);
+    assert_eq!(refused(&mut app), None);
     assert_eq!(shown_chat(&app).view.name.as_deref(), Some("Tea time"), "collapsed, and the transcript patched");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
     command(&mut app, "/rename    ");
-    assert_refused(&mut app, "a name is required");
+    assert!(refused(&mut app).is_some(), "a name is required");
     let second = new_chat(&mut app);
     assert!(second != first && app.parked[0].0.id == first, "the first left as it is");
     app.runtime.with_chat(&second, |chat| chat.streaming = true).unwrap();
     command(&mut app, "/close");
-    assert_refused(&mut app, "streaming");
+    assert!(refused(&mut app).is_some(), "streaming");
     assert_eq!(shown_chat(&app).id, second);
     app.runtime.with_chat(&second, |chat| chat.streaming = false).unwrap();
     command(&mut app, "/close");
@@ -4483,7 +4531,7 @@ fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
         "a model named is set outright"
     );
     command(&mut app, "/model two words");
-    assert_eq!(failure(&mut app).as_deref(), Some("usage: /model <id>"));
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
 }
 
 struct Errors(Mutex<Vec<String>>);
@@ -4519,7 +4567,7 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
     for text in ["/model", "/model test/model-1"] {
         command(&mut app, text);
-        assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
+        assert_eq!(refused(&mut app).as_deref(), Some(NO_CHAT));
     }
     let id = new_chat(&mut app);
     let send = |app: &mut App| {
@@ -5044,9 +5092,16 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question", "new text replaces it");
     assert_eq!(saved_label(&id, &turns[0]).as_deref(), Some("opening"));
     ctrl(&mut app, 'l');
+    ctrl(&mut app, 'a');
     type_text(&mut app, &"x".repeat(81));
     press(&mut app, &[KeyCode::Enter]);
-    assert_refused(&mut app, "too long, on the status row under the box");
+    let too_long = "Label is 81 characters; at most 80 are allowed.";
+    assert_eq!(refused(&mut app).as_deref(), Some(too_long), "too long, the popup open");
+    let buffer = draw(&mut app, 120, 30);
+    let at = row_of(&buffer, "│ Label is 81");
+    assert!(row(&buffer, at - 1).contains("│ xxx"), "under the field:\n{}", rows(&buffer).join("\n"));
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, at), "Label is"), at), P.error);
+    press(&mut app, &[KeyCode::Esc]);
     assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question");
     ctrl(&mut app, 'l');
     ctrl(&mut app, 'a');
@@ -5101,12 +5156,13 @@ fn a_tree_fork_opens_the_path_through_the_turn() {
 fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     command(&mut app, "/tree");
-    assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
-    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(refused(&mut app).as_deref(), Some(NO_CHAT));
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree now");
-    assert_eq!(failure(&mut app).as_deref(), Some("usage: /tree"));
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /tree"));
+    press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "draft");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "not with text in the composer");

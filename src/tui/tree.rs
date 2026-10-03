@@ -243,6 +243,18 @@ impl Tree {
         self.popup.as_ref()
     }
 
+    pub fn refuse(&mut self, text: &str) -> bool {
+        let Some(popup) = &mut self.popup else {
+            return false;
+        };
+        popup.error = Some(text.to_owned());
+        true
+    }
+
+    pub fn labelled(&mut self) {
+        self.popup = None;
+    }
+
     pub fn takes_text(&self) -> bool {
         self.popup.as_ref().is_some_and(Popup::takes_text)
     }
@@ -340,15 +352,18 @@ impl Tree {
         let Some(popup) = &mut self.popup else {
             return Command::None;
         };
-        let outcome = popup.handle_key(key);
-        if matches!(outcome, Outcome::None | Outcome::Chose(_)) {
-            return Command::None;
-        }
-        self.popup = None;
-        let (Outcome::Gave(text), Some(node)) = (outcome, chosen.map(|row| row.node)) else {
-            return Command::None;
+        let text = match popup.handle_key(key) {
+            Outcome::Gave(text) => text,
+            Outcome::Back => {
+                self.popup = None;
+                return Command::None;
+            }
+            Outcome::None | Outcome::Chose(_) => return Command::None,
         };
-        let Some(turn) = self.id(node).map(str::to_owned) else {
+        let node = chosen.map(|row| row.node);
+        let turn = node.and_then(|node| self.id(node)).map(str::to_owned);
+        let (Some(node), Some(turn)) = (node, turn) else {
+            self.popup = None;
             return Command::None;
         };
         let text = text.trim();
@@ -357,6 +372,7 @@ impl Tree {
         } else if self.label_of(node).is_some() {
             Command::Do(Action::ClearLabel(turn))
         } else {
+            self.popup = None;
             Command::None
         }
     }

@@ -34,7 +34,7 @@ pub enum Surface {
     Inspector(Inspector),
     Itemization(Box<Itemization>),
     Picker(Picker),
-    Tree(Tree),
+    Tree(Box<Tree>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +66,12 @@ impl From<runtime::Error> for Failure {
     fn from(error: runtime::Error) -> Failure {
         Failure { text: error.to_string(), refusal: error.is_refusal() }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Input {
+    Box,
+    Command,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -251,6 +257,7 @@ pub struct App {
     pub quit_armed: Option<Instant>,
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
+    pub refusal: Option<String>,
     pub login: Option<PendingLogin>,
     pub login_note: Option<String>,
     pub quit: bool,
@@ -312,6 +319,7 @@ impl App {
             quit_armed: None,
             esc_armed: None,
             notice: None,
+            refusal: None,
             login: None,
             login_note: None,
             quit: false,
@@ -409,7 +417,7 @@ impl App {
             return;
         };
         match self.runtime.tree_view(&chat.id) {
-            Ok(view) => self.boxes.push(Surface::Tree(Tree::new(view))),
+            Ok(view) => self.boxes.push(Surface::Tree(Box::new(Tree::new(view)))),
             Err(e) => self.fail(e.into()),
         }
     }
@@ -516,19 +524,55 @@ impl App {
     }
 
     pub fn perform(&mut self, action: Action) {
-        match self.act(action) {
-            Ok(()) => self.refresh(),
-            Err(failure) => {
-                self.refresh();
-                self.fail(failure);
-            }
+        let input = self.box_input().then_some(Input::Box);
+        self.perform_from(action, input);
+    }
+
+    pub fn command(&mut self, action: Action) {
+        self.perform_from(action, Some(Input::Command));
+    }
+
+    fn perform_from(&mut self, action: Action, input: Option<Input>) {
+        let outcome = self.act(action);
+        self.refresh();
+        if let Err(failure) = outcome {
+            self.refuse(failure, input);
+        }
+    }
+
+    fn box_input(&self) -> bool {
+        match self.boxes.last() {
+            Some(Surface::Settings(settings)) => settings.takes_input(),
+            Some(Surface::Library(library)) => library.takes_input(),
+            Some(Surface::Tree(tree)) => tree.popup().is_some(),
+            _ => false,
+        }
+    }
+
+    pub fn refuse(&mut self, failure: Failure, input: Option<Input>) {
+        let shown = failure.refusal
+            && match input {
+                Some(Input::Command) => {
+                    self.refusal = Some(failure.text.clone());
+                    true
+                }
+                Some(Input::Box) => match self.boxes.last_mut() {
+                    Some(Surface::Settings(settings)) => settings.refuse(&failure.text),
+                    Some(Surface::Library(library)) => library.refuse(&failure.text),
+                    Some(Surface::Tree(tree)) => tree.refuse(&failure.text),
+                    _ => false,
+                },
+                None => false,
+            };
+        if !shown {
+            self.fail(failure);
         }
     }
 
     fn act(&mut self, action: Action) -> Outcome {
         let runtime = Arc::clone(&self.runtime);
         match action {
-            Action::Fail(failure) => self.fail(failure),
+            Action::Fail(failure) => return Err(failure),
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
                     self.close_picker();
@@ -670,8 +714,12 @@ impl App {
             }
             Action::LabelTurn(turn, label) => {
                 runtime.label_turn(&self.chat_id()?, &turn, &label)?;
+                self.labelled();
             }
-            Action::ClearLabel(turn) => runtime.clear_label(&self.chat_id()?, &turn)?,
+            Action::ClearLabel(turn) => {
+                runtime.clear_label(&self.chat_id()?, &turn)?;
+                self.labelled();
+            }
             Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
             Action::ForkChat(turn) => {
                 self.close_tree();
@@ -945,6 +993,12 @@ impl App {
         };
         if asking(mode) {
             *mode = Mode::Rows;
+        }
+    }
+
+    fn labelled(&mut self) {
+        if let Some(Surface::Tree(tree)) = self.boxes.last_mut() {
+            tree.labelled();
         }
     }
 
