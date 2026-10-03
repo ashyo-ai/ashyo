@@ -1150,8 +1150,8 @@ fn an_item_log_entry_writes_its_provenance() {
     assert_eq!(
         provenances,
         [
-            r#"{"collector":"system_prompt","tier":null,"trigger":{"kind":"always"},"dependencies":[]}"#,
-            r#"{"collector":"transcript","tier":null,"trigger":{"kind":"always"},"dependencies":[]}"#,
+            r#"{"collector":"system_prompt","trigger":{"kind":"always"}}"#,
+            r#"{"collector":"transcript","trigger":{"kind":"always"}}"#,
         ]
     );
 }
@@ -1163,26 +1163,18 @@ fn an_item_log_entrys_provenance_reads_back() {
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Hello there.");
     let message = generate(&store, &config, &mut chat, "Well met, traveler.");
-    rewrite_item_log(&store, |entry| {
-        let provenance = entry["provenance"].as_object_mut().unwrap();
-        provenance.insert("tier".to_owned(), json!("early"));
-        provenance.insert("dependencies".to_owned(), json!(["lore-1", "lore-2"]));
-    });
     let itemization = itemize(&store, &chat, &message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
     let items = itemization.prompt.unwrap().items;
     assert_eq!(items.len(), 2);
     for item in &items {
-        let provenance = &item.candidate.provenance;
-        assert_eq!(provenance.tier.as_deref(), Some("early"));
-        assert_eq!(provenance.trigger, Trigger::Always);
-        assert_eq!(provenance.dependencies, ["lore-1", "lore-2"]);
+        assert_eq!(item.candidate.provenance.trigger, Trigger::Always);
     }
 }
 
 #[test]
 fn an_entry_missing_a_provenance_field_does_not_read_back() {
-    for key in ["collector", "tier", "trigger", "dependencies"] {
+    for key in ["collector", "trigger"] {
         let (_, store) = scratch(&format!("record-provenance-missing-{key}"));
         let mut config = config();
         let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
@@ -1228,15 +1220,7 @@ fn provenance_labels_its_collector_and_trigger() {
     let items = itemization.prompt.unwrap().items;
     let system = &items[0].candidate.provenance;
     let transcript = &items[1].candidate.provenance;
-    assert_eq!(
-        *system,
-        Provenance {
-            collector: Collector::SystemPrompt,
-            trigger: Trigger::Always,
-            tier: None,
-            dependencies: Vec::new()
-        }
-    );
+    assert_eq!(*system, Provenance { collector: Collector::SystemPrompt, trigger: Trigger::Always });
     assert_eq!(system.collector.label(), "System prompt");
     assert_eq!(system.trigger.label(), "Always included");
     assert_eq!(transcript.collector, Collector::Transcript);

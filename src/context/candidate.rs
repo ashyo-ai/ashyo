@@ -60,15 +60,12 @@ impl Trigger {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Provenance {
     pub collector: Collector,
-    #[serde(deserialize_with = "Option::deserialize")]
-    pub tier: Option<String>,
     pub trigger: Trigger,
-    pub dependencies: Vec<String>,
 }
 
 impl Provenance {
     pub fn new(collector: Collector) -> Provenance {
-        Provenance { collector, trigger: Trigger::default(), tier: None, dependencies: Vec::new() }
+        Provenance { collector, trigger: Trigger::default() }
     }
 }
 

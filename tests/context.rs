@@ -272,8 +272,6 @@ fn assert_default_provenance(candidates: &[Candidate]) {
     for candidate in candidates {
         let provenance = &candidate.provenance;
         assert_eq!(provenance.trigger, Trigger::Always);
-        assert_eq!(provenance.tier, None);
-        assert!(provenance.dependencies.is_empty());
         assert_eq!(*provenance, Provenance::new(provenance.collector));
     }
 }
