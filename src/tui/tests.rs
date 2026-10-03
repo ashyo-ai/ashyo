@@ -2301,11 +2301,11 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     }
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(title(&mut app), "Prompt itemization — Breakdown — enter: open, esc: close");
-    assert_shows(&mut app, "▸ Chat Message Hello there · 4 tokens");
-    assert_shows(&mut app, "▸ System prompt Be kind. · 3 tokens");
-    assert_shows(&mut app, "A long reply. A long r… · 40 tokens");
+    assert_shows(&mut app, "▸ Chat Message Hello there ");
+    assert_shows(&mut app, "▸ System prompt Be kind. ");
+    assert_shows(&mut app, "A long reply. A long r");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_shows(&mut app, "▾ System prompt  · 3 tokens");
+    assert_shows(&mut app, "▾ System prompt ");
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
     assert_shows(&mut app, "  Be kind.");
     press(&mut app, &[KeyCode::Tab]);
@@ -2313,6 +2313,34 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert_shows(&mut app, "the prompt");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(title(&mut app), "Prompt itemization — Overview — esc: close", "tab cycles");
+}
+
+#[test]
+fn an_itemization_breakdown_row_right_aligns_its_count() {
+    let (mut app, _events) = start("itemization-breakdown");
+    let status = ItemizationStatus::Recorded;
+    let prompt = Some(synthetic_prompt());
+    let itemization = context::Itemization { status, message_id: String::new(), turn_id: None, prompt, moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    press(&mut app, &[KeyCode::Tab]);
+    let width = usize::from(box_areas(Rect::new(0, 0, 120, 40)).2.width);
+    let padded = |rows: &[String], lead: &str, count: &str| {
+        let row = rows.iter().find(|row| row.starts_with(lead)).unwrap_or_else(|| panic!("no row {lead:?}"));
+        let gap = row.strip_prefix(lead).and_then(|rest| rest.strip_suffix(count));
+        assert!(
+            gap.is_some_and(|gap| !gap.is_empty() && gap.trim().is_empty()),
+            "{row:?}: {lead:?}, spaces, {count:?}"
+        );
+        row.chars().count()
+    };
+    let rows = box_at(&mut app, 120, 40).1;
+    assert_eq!(padded(&rows, "▸ Chat Message Hello there", "4 tokens"), width, "a short preview's count ends the row");
+    let long = rows.iter().find(|row| row.starts_with("▸ Chat Message · Turn 3")).unwrap();
+    assert!(long.ends_with("… 40 tokens"), "the cut, one space, the count: {long:?}");
+    assert_eq!(long.chars().count(), width, "counts end in the same column");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    let rows = box_at(&mut app, 120, 40).1;
+    assert_eq!(padded(&rows, "▾ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
 }
 
 #[test]
