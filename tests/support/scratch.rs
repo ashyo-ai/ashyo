@@ -5,7 +5,7 @@ use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 
-use ashyo::runtime::{Paths, Runtime};
+use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 
 #[track_caller]
@@ -48,6 +48,10 @@ pub fn chats_dir(name: &str) -> PathBuf {
 
 pub fn prepare(paths: Paths) -> Runtime {
     Runtime::prepare_sharing(paths, Arc::clone(vocabularies())).unwrap()
+}
+
+pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
+    runtime.list_chats().into_iter().find(|entry| entry.meta.id == id)
 }
 
 pub fn offline(runtime: Runtime) -> Runtime {

@@ -4000,7 +4000,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     ctrl(&mut app, 'c');
     assert!(app.quit);
     drop(app);
-    assert!(runtime.catalog().contains_key(&id));
+    assert!(runtime.list_chats().iter().any(|entry| entry.meta.id == id));
     assert!(matches!(runtime.chat_view(&id), Err(Error::ChatNotLoaded)), "closed on the way out");
     let (mut app, _events) = start("shutdown-failure");
     let id = new_chat(&mut app);
@@ -4178,7 +4178,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Enter]);
     let rows = picker_box(&mut app).1;
     assert_eq!(footer(&mut app), "esc: back");
-    let entry = &app.runtime.catalog()[&id];
+    let entry = app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap();
     assert_eq!(
         rows[..10],
         [
@@ -4219,7 +4219,8 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(
-        picker_box(&mut app).1.contains(&"Turns: 1".to_owned()) && app.runtime.catalog()[&doomed].meta.turn_count == 0,
+        picker_box(&mut app).1.contains(&"Turns: 1".to_owned())
+            && app.runtime.list_chats().iter().find(|entry| entry.meta.id == doomed).unwrap().meta.turn_count == 0,
         "an open chat's details are its own, ahead of its last save"
     );
     press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);

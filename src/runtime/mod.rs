@@ -282,10 +282,6 @@ impl Runtime {
         History::new(self.paths.data_dir().join(history::FILE))
     }
 
-    pub fn catalog(&self) -> Catalog {
-        self.lock().catalog.clone()
-    }
-
     pub fn catalog_entry(&self, id: &str) -> Option<CatalogEntry> {
         let mut shared = self.lock();
         let mut entry = shared.catalog.get(id)?.clone();

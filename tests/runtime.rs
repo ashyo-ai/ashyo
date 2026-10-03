@@ -87,7 +87,7 @@ fn prepare_creates_the_directories_and_loads_defaults() {
     assert!(paths.chats_dir.is_dir());
     assert!(!paths.config_file.exists());
     assert_eq!(runtime.config(), Config::default());
-    assert!(runtime.catalog().is_empty());
+    assert!(runtime.list_chats().is_empty());
 }
 
 #[test]
@@ -116,16 +116,16 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     fs::write(paths.chats_dir.join("meta.json"), "{}").unwrap();
 
     let mark = logs::mark();
-    let catalog = scratch::prepare(paths.clone()).catalog();
+    let runtime = scratch::prepare(paths.clone());
     for id in ["not-json", "bad-shape"] {
         let skipped = format!("Skipped chat {id}: metadata file has invalid JSON.");
         assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     }
-    let mut ids: Vec<&str> = catalog.keys().map(String::as_str).collect();
+    let mut ids: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     ids.sort_unstable();
     assert_eq!(ids, ["a", "b"]);
-    assert_eq!(catalog["a"].display_name, "Tea");
-    let entry = &catalog["b"];
+    assert_eq!(scratch::listed(&runtime, "a").unwrap().display_name, "Tea");
+    let entry = scratch::listed(&runtime, "b").unwrap();
     assert_eq!(entry.meta, bundle("b", None).meta);
     assert_eq!(entry.path, paths.chats_dir.join("b"));
     assert_eq!(entry.display_name, "Ada / Aria", "unnamed, the persona and character");
@@ -154,30 +154,29 @@ fn the_snapshot_task_saves_only_modified_chats() {
     let runtime = Arc::new(scratch::prepare(paths.clone()));
     runtime.open_chat("modified").unwrap();
     runtime.open_chat("unmodified").unwrap();
-    let before = runtime.catalog();
+    let before = scratch::listed(&runtime, "unmodified").unwrap();
     let never_saved = runtime.create_chat(None);
     runtime.with_chat(&never_saved, Chat::mark_modified).unwrap();
     let untouched = runtime.create_chat(None);
     let looping = run_loop(&runtime);
     wait_until("the snapshot task never ran", || {
-        runtime.catalog().contains_key(&never_saved)
-            && runtime.catalog()["modified"].meta.time_saved != modified.meta.time_saved
+        scratch::listed(&runtime, &never_saved).is_some()
+            && scratch::listed(&runtime, "modified").unwrap().meta.time_saved != modified.meta.time_saved
     });
     runtime.stop();
     looping.join().unwrap();
 
-    let catalog = runtime.catalog();
     for id in ["modified", never_saved.as_str()] {
         let chat = runtime.open_chat(id).unwrap();
         let saved = Bundle::read(&paths.chats_dir.join(id)).unwrap();
         assert!(saved.meta.time_saved.unwrap() > chat.time_modified.unwrap());
         assert_eq!(saved, chat.to_bundle());
-        assert_eq!(catalog[id].meta, saved.meta);
+        assert_eq!(scratch::listed(&runtime, id).unwrap().meta, saved.meta);
     }
     assert_eq!(fs::read_to_string(paths.chats_dir.join("unmodified/meta.json")).unwrap(), unmodified_meta);
-    assert_eq!(catalog["unmodified"], before["unmodified"]);
+    assert_eq!(scratch::listed(&runtime, "unmodified").unwrap(), before);
     assert!(!paths.chats_dir.join(&untouched).exists());
-    assert!(!catalog.contains_key(&untouched));
+    assert!(scratch::listed(&runtime, &untouched).is_none());
 }
 
 #[test]
@@ -208,7 +207,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     let created = runtime.open_chat(&id).unwrap();
     assert_eq!(created.name.as_deref(), Some("Tea"));
     assert!(!paths.chats_dir.join(&id).exists());
-    assert!(runtime.catalog().is_empty());
+    assert!(runtime.list_chats().is_empty());
     assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)), "unsaved, there is nothing to delete");
     assert!(runtime.open_chat(&id).is_ok());
 
@@ -229,7 +228,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
     assert_eq!(bundle.meta.turn_count, 1);
     assert_eq!(bundle.meta.personas, ["User"]);
     assert_eq!(bundle.meta.characters, ["Assistant"]);
-    assert_eq!(runtime.catalog()[&id].meta, bundle.meta);
+    assert_eq!(scratch::listed(&runtime, &id).unwrap().meta, bundle.meta);
 
     let reopened = runtime.open_chat(&id).unwrap();
     assert_eq!(reopened.to_bundle(), bundle);
@@ -237,7 +236,7 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 
     runtime.delete_chat(&id).unwrap();
     assert!(!paths.chats_dir.join(&id).exists());
-    assert!(runtime.catalog().is_empty());
+    assert!(runtime.list_chats().is_empty());
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     for error in [runtime.delete_chat(&id).unwrap_err(), runtime.open_chat(&id).unwrap_err()] {
         assert!(matches!(error, Error::ChatNotFound));
@@ -275,7 +274,7 @@ fn opening_normalizes_the_chat_and_writes_its_state_unless_temporary() {
     assert_eq!(chat.state.participants.character.preset, "Assistant");
     let state = fs::read_to_string(paths.chats_dir.join(&id).join("state.json")).unwrap();
     assert_eq!(chat::parse_state(&state).unwrap(), chat.state, "unsaved, its state alone is written");
-    assert!(!runtime.catalog().contains_key(&id));
+    assert!(scratch::listed(&runtime, &id).is_none());
 
     let id = runtime.create_temporary_chat(None);
     runtime.with_chat(&id, |chat| chat.state.participants.persona.preset = "Nobody".to_owned()).unwrap();
@@ -299,7 +298,7 @@ fn operations_that_save_write_the_chat() {
 
     assert_eq!(runtime.rename_chat(&id, " Tea  time ").unwrap(), "Tea time");
     assert_eq!(saved(&paths, &id).meta.name.as_deref(), Some("Tea time"));
-    assert_eq!(runtime.catalog()[&id].display_name, "Tea time");
+    assert_eq!(scratch::listed(&runtime, &id).unwrap().display_name, "Tea time");
     assert!(matches!(runtime.rename_chat(&id, " "), Err(Error::Chat(chat::Error::NameRequired))));
 
     let moved = runtime.move_turn(&id, "a", 2).unwrap();
@@ -323,9 +322,9 @@ fn operations_that_save_write_the_chat() {
     assert_eq!(runtime.unregister_turn(&id, "b").unwrap().id, "b");
     assert_eq!(turn_ids(saved(&paths, &id)), ["c"]);
 
-    let before = runtime.catalog()[&id].clone();
+    let before = scratch::listed(&runtime, &id).unwrap();
     assert!(runtime.unregister_turns(&id, &["zz"]).unwrap().is_empty());
-    assert_eq!(runtime.catalog()[&id], before);
+    assert_eq!(scratch::listed(&runtime, &id).unwrap(), before);
     assert_eq!(runtime.unregister_turns(&id, &["c", "zz"]).unwrap(), ["c"]);
     assert_eq!(saved(&paths, &id).meta.turn_count, 0);
 
@@ -362,19 +361,19 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
     assert_eq!(bundle.state.leaf.as_deref(), Some("a"));
     assert_eq!(bundle.turns.len(), 3, "the branch left is kept");
     assert_eq!(bundle.meta.time_modified, modified, "nothing but the leaf");
-    let entry = &runtime.catalog()[&id];
+    let entry = scratch::listed(&runtime, &id).unwrap();
     assert_eq!(entry.meta.turn_count, 1, "the catalog counts the path");
     assert_eq!(entry.meta.last_message_excerpt, "a1 says hi");
 
     runtime.switch_leaf(&id, None).unwrap();
     assert!(transcript_ids(&runtime, &id).is_empty());
     assert_eq!(saved(&paths, &id).state.leaf, None);
-    assert_eq!(runtime.catalog()[&id].meta.turn_count, 0);
-    assert_eq!(runtime.catalog()[&id].meta.last_message_excerpt, "");
+    assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.turn_count, 0);
+    assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.last_message_excerpt, "");
 
     runtime.switch_leaf(&id, Some("c")).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), ["a", "b", "c"]);
-    let entry = &runtime.catalog()[&id];
+    let entry = scratch::listed(&runtime, &id).unwrap();
     assert_eq!(entry.meta.turn_count, 3);
     assert_eq!(entry.meta.last_message_excerpt, "c1 says hi");
 
@@ -429,7 +428,7 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     assert_eq!(bundle.turns.len(), 2);
     assert_eq!(bundle.turns[0].label.as_deref(), Some("opening"));
     assert_eq!(bundle.meta.name.as_deref(), Some("Tea"));
-    let entry = &runtime.catalog()[&fork];
+    let entry = scratch::listed(&runtime, &fork).unwrap();
     assert_eq!(entry.meta.turn_count, 2);
     assert_eq!(entry.meta.last_message_excerpt, "b1 says hi");
     assert_eq!(saved(&paths, &id), before, "the original is left as it was");
@@ -440,7 +439,7 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
     runtime.with_chat(&id, |chat| chat.streaming = false).unwrap();
     assert!(matches!(runtime.fork_chat(&id, "zz"), Err(Error::Chat(chat::Error::TurnNotFound))));
-    assert_eq!(runtime.catalog().len(), 2, "a refused fork makes no chat");
+    assert_eq!(runtime.list_chats().len(), 2, "a refused fork makes no chat");
 }
 
 #[test]
@@ -684,11 +683,11 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     let registered = runtime.create_chat(None);
     runtime.with_chat(&registered, Chat::mark_modified).unwrap();
     let looping = run_loop(&runtime);
-    wait_until("the snapshot task never ran", || runtime.catalog().contains_key(&registered));
+    wait_until("the snapshot task never ran", || scratch::listed(&runtime, &registered).is_some());
     runtime.stop();
     looping.join().unwrap();
     assert!(!paths.chats_dir.join(&id).exists());
-    assert!(!runtime.catalog().contains_key(&id));
+    assert!(scratch::listed(&runtime, &id).is_none());
     assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatNotFound)));
 
     runtime.close_chat(&id).unwrap();

@@ -1040,7 +1040,7 @@ fn a_settings_patch_saves_the_chat_and_config_it_changed() {
     assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(runtime.config(), saved_config(&paths));
     assert_eq!(saved_state(&paths, &id).participants.persona.preset, "Ada");
-    assert_eq!(runtime.catalog()[&id].meta.persona, "Ada");
+    assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.persona, "Ada");
 }
 
 #[test]
@@ -1151,7 +1151,7 @@ fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
     runtime.delete_preset(Kind::Persona, "Augusta").unwrap();
     assert_eq!(open(&runtime, &id).state.participants.persona.preset, builtin::DEFAULT_PERSONA);
     assert!(!paths.chats_dir.join(&id).exists());
-    assert!(!runtime.catalog().contains_key(&id));
+    assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
@@ -1517,12 +1517,11 @@ impl Sites {
         assert!(self.unsaved_file().exists(), "{kind:?} left the unsaved chat unwritten");
         let unsaved = self.paths.chats_dir.join(&self.unsaved);
         assert!(!unsaved.join("meta.json").exists(), "{kind:?} saved the unsaved chat");
-        assert!(!self.runtime.catalog().contains_key(&self.unsaved));
+        assert!(scratch::listed(&self.runtime, &self.unsaved).is_none());
         let participants = &expected.participants;
-        let catalog = self.runtime.catalog();
         for id in [&self.saved, &self.closed] {
             let text = fs::read_to_string(self.paths.chats_dir.join(id).join("meta.json")).unwrap();
-            for meta in [chat::parse_meta(&text).unwrap(), catalog[id].meta.clone()] {
+            for meta in [chat::parse_meta(&text).unwrap(), scratch::listed(&self.runtime, id).unwrap().meta] {
                 let summary = (meta.persona, meta.character);
                 assert_eq!(summary, (participants.persona.preset.clone(), participants.character.preset.clone()));
             }
