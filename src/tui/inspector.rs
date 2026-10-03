@@ -1,15 +1,17 @@
+use std::ops::Range;
+
 use ashyo::context::{self, ItemizedPrompt, Overview};
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
-use super::format::{self, fitting, wrap};
-use super::scroll::{draw_lines, fitted, follow_row};
+use super::format::{self, char_width, fitting, wrap, wrap_ranges};
+use super::scroll::{box_columns, draw_lines, fitted, follow_row, moved};
 use super::status::bar;
 use super::theme::{P, band, bold, fg};
 
@@ -133,6 +135,7 @@ pub struct Itemization {
     pub cursor: usize,
     follow: bool,
     pub expanded: Vec<bool>,
+    selection: Option<((usize, usize), (usize, usize))>,
 }
 
 impl Itemization {
@@ -145,6 +148,7 @@ impl Itemization {
             cursor: 0,
             follow: false,
             expanded: vec![false; count],
+            selection: None,
         }
     }
 
@@ -187,6 +191,10 @@ impl Itemization {
                 let at = views.iter().position(|view| *view == self.view).unwrap_or(0);
                 self.view = views[(at + 1) % views.len()];
                 self.offset = 0;
+                self.selection = None;
+            }
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL && self.view == View::Prompt => {
+                self.select_all();
             }
             KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
                 let last = self.items().len().saturating_sub(1);
@@ -208,7 +216,7 @@ impl Itemization {
         Command::None
     }
 
-    fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>) {
+    fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>) {
         let status = self.itemization.status;
         let mut lines = wrapped(status.label(), width, bold(P.text));
         lines.extend(wrapped(status.description(), width, fg(P.muted)));
@@ -218,9 +226,10 @@ impl Itemization {
         lines.push(Line::default());
         let Some(prompt) = self.prompt() else {
             lines.push(Line::raw("Nothing to show for this message."));
-            return (lines, None);
+            return (lines, None, Vec::new());
         };
         let mut cursor = None;
+        let mut rows = Vec::new();
         match self.view {
             View::Overview => lines.extend(overview(prompt, width)),
             View::Breakdown => {
@@ -228,19 +237,114 @@ impl Itemization {
                 cursor = Some(lines.len() + at);
                 lines.extend(breakdown);
             }
-            View::Prompt => lines.extend(wrapped(&prompt.artifact, width, Style::new())),
+            View::Prompt => {
+                rows = wrap_ranges(&prompt.artifact, width);
+                lines.extend(rows.iter().map(|range| Line::raw(prompt.artifact[range.clone()].to_owned())));
+            }
         }
-        (lines, cursor)
+        (lines, cursor, rows)
+    }
+
+    fn fit(&self, window: Rect) -> (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>) {
+        fitted(window, |width| self.lines(width.max(1)), |built| built.0.len())
+    }
+
+    fn artifact(&self) -> &str {
+        self.prompt().map_or("", |prompt| &prompt.artifact)
+    }
+
+    fn selection(&self) -> Option<Range<usize>> {
+        let (anchor, head) = self.selection.filter(|(anchor, head)| anchor != head)?;
+        Some(anchor.0.min(head.0)..anchor.1.max(head.1))
+    }
+
+    pub fn selected_text(&self) -> Option<&str> {
+        self.selection().map(|range| &self.artifact()[range])
+    }
+
+    pub fn clear(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn select_all(&mut self) {
+        let end = self.artifact().len();
+        self.selection = Some(((0, 0), (end, end)));
+    }
+
+    fn char_at(&self, x: u16, y: u16, window: Rect, clamped: bool) -> Option<(usize, usize)> {
+        let (lines, _, rows) = self.fit(window);
+        let top = lines.len() - rows.len();
+        let offset = self.offset.min(lines.len().saturating_sub(usize::from(window.height)));
+        let row = offset + usize::from(y.saturating_sub(window.y));
+        let row = if clamped { row.clamp(top, lines.len().saturating_sub(1)) } else { row };
+        let range = rows.get(row.checked_sub(top)?)?;
+        let column = usize::from(x.saturating_sub(window.x));
+        let mut at = range.start;
+        let mut taken = 0;
+        for c in self.artifact()[range.clone()].chars() {
+            let c_width = char_width(c);
+            if taken + c_width > column {
+                break;
+            }
+            taken += c_width;
+            at += c.len_utf8();
+        }
+        let next = self.artifact()[at..range.end].chars().next();
+        Some((at, at + next.map_or(0, char::len_utf8)))
+    }
+
+    pub fn select_at(&mut self, x: u16, y: u16, window: Rect) -> bool {
+        self.selection = None;
+        if self.view != View::Prompt || !window.contains(Position::new(x, y)) {
+            return false;
+        }
+        self.selection = self.char_at(x, y, window, false).map(|at| (at, at));
+        self.selection.is_some()
+    }
+
+    pub fn extend_to(&mut self, x: u16, y: u16, window: Rect) {
+        let Some((anchor, _)) = self.selection else {
+            return;
+        };
+        let y = if y >= window.bottom() {
+            let total = self.fit(window).0.len();
+            self.offset = moved(self.offset, 1, usize::from(window.height), total);
+            window.bottom().saturating_sub(1)
+        } else {
+            y
+        };
+        if let Some(head) = self.char_at(x, y, window, true) {
+            self.selection = Some((anchor, head));
+        }
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
-        let (lines, cursor) = fitted(window, |width| self.lines(width.max(1)), |built| built.0.len());
+        let (lines, cursor, rows) = self.fit(window);
         if let Some(cursor) = cursor.filter(|_| self.follow) {
             let visible = usize::from(window.height);
             self.offset = follow_row(self.offset, cursor, visible, lines.len());
         }
         self.follow = false;
         self.offset = draw_lines(buffer, window, &lines, self.offset);
+        let Some(selected) = self.selection() else {
+            return;
+        };
+        let artifact = self.artifact();
+        let top = lines.len() - rows.len();
+        let text = usize::from(box_columns(window, lines.len()));
+        for (i, range) in rows.iter().enumerate() {
+            let Some(y) = (top + i).checked_sub(self.offset).filter(|&y| y < usize::from(window.height)) else {
+                continue;
+            };
+            let (start, end) =
+                (selected.start.clamp(range.start, range.end), selected.end.clamp(range.start, range.end));
+            let from = format::width(&artifact[range.start..start]).min(text);
+            let to = format::width(&artifact[range.start..end]).min(text);
+            if from < to {
+                let cells = Rect::new(window.x + from as u16, window.y + y as u16, (to - from) as u16, 1);
+                buffer.set_style(cells, Style::new().bg(P.selection));
+            }
+        }
     }
 
     fn breakdown(&self, prompt: &ItemizedPrompt, width: usize) -> (Vec<Line<'static>>, usize) {

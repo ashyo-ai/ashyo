@@ -1127,6 +1127,17 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe and continue"
     );
     assert_eq!(row("up / down (menu open)"), "move the highlight between the menu's items");
+    assert_eq!(row("ctrl+a (prompt as sent)"), "select the whole prompt as sent");
+    assert_eq!(
+        row("mouse drag"),
+        "select text on the transcript or the composer, or the prompt as sent in the itemization box; a click takes a selection down"
+    );
+    assert_eq!(
+        row("ctrl+c (selection)"),
+        "copy the selection, the way it was said rather than the way it wrapped, and take it down; not a press of the quit pair; the prompt as sent is copied exactly, whitespace and all"
+    );
+    let at = |keys: &str| entries.iter().position(|(k, _)| k == keys);
+    assert_eq!(at("ctrl+a (prompt as sent)"), at("tab (prompt itemization)").map(|at| at + 1));
     assert_eq!(
         row("tab / enter / esc (menu open)"),
         "highlight the next item / choose the highlighted one / go back: from a question to its menu, from a menu to what opened it; a delete asks first, keep or delete"
@@ -2362,6 +2373,58 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     assert!(row(&buffer, note - 1).contains(ItemizationStatus::Recorded.description()), "under the status description");
     assert_eq!(cells(&buffer, note + 1, window.x, window.right()).trim(), "", "before the blank row");
     assert_eq!(fg_at(&buffer, window.x, note), P.muted);
+}
+
+#[test]
+fn the_prompt_as_sent_selects_and_copies_exactly() {
+    let (mut app, _events) = start("itemization-copy");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let selection = palette(ColorScheme::AshyoDark).selection;
+    let artifact = "  Leading spaces.\n\nA line long enough to wrap across the box at its width.\nEnd.";
+    let mut prompt = synthetic_prompt();
+    prompt.artifact = artifact.to_owned();
+    let status = ItemizationStatus::Recorded;
+    let itemization =
+        context::Itemization { status, message_id: String::new(), turn_id: None, prompt: Some(prompt), moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    ctrl(&mut app, 'a');
+    let buffer = draw(&mut app, 60, 24);
+    let window = box_areas(buffer.area).2;
+    let (lead, long) = (row_of(&buffer, "  Leading spaces."), row_of(&buffer, "A line long"));
+    let band = |buffer: &Buffer, y: u16| {
+        let x: Vec<u16> = (0..buffer.area.width).filter(|&x| buffer[(x, y)].bg == selection).collect();
+        x.first().map(|&from| (from, x.len() as u16))
+    };
+    let shown = cells(&buffer, long, window.x, window.right()).trim_end().to_owned();
+    assert_eq!(
+        (band(&buffer, lead), band(&buffer, lead + 1), band(&buffer, long), band(&buffer, lead - 1)),
+        (Some((window.x, 17)), None, Some((window.x, shown.chars().count() as u16)), None),
+        "the leading spaces and the text banded, the padding, the blank row, and the status lines bare"
+    );
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.last(), Some(&clipboard::copy(artifact)), "the whole artifact, byte for byte");
+    assert!(app.selected_text().is_none() && app.boxes.len() == 1);
+    let next = cells(&buffer, long + 1, window.x, window.right()).trim_end().to_owned();
+    let (from, to) = (artifact.find("long").unwrap(), artifact.find(next.as_str()).unwrap() + 3);
+    assert_eq!(&artifact[to - 4..to - 3], " ", "the wrap consumed a space");
+    let start = column_of(&row(&buffer, long), "long");
+    let backward = drag_select(&mut app, (window.x + 2, long + 1), (start, long));
+    assert_eq!(backward, &artifact[from..to], "both ends' characters, whichever comes first");
+    assert_eq!(drag_select(&mut app, (start, long), (window.x + 2, long + 1)), &artifact[from..to]);
+    draw(&mut app, 90, 30);
+    assert_eq!(app.selected_text().as_deref(), Some(&artifact[from..to]), "a resize keeps the text");
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.last(), Some(&clipboard::copy(&artifact[from..to])));
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(app.selected_text().is_none(), "another view takes it down");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.selected_text().is_none() && app.boxes.len() == 1, "the first esc takes it down");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "the next closes the box");
 }
 
 #[test]

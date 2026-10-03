@@ -220,10 +220,20 @@ impl App {
     }
 
     pub fn has_selection(&self) -> bool {
-        self.selection.on || self.composer.editor.selection().is_some()
+        self.selection.on || self.composer.editor.selection().is_some() || self.box_text().is_some()
+    }
+
+    fn box_text(&self) -> Option<&str> {
+        match self.boxes.last() {
+            Some(Surface::Itemization(itemization)) => itemization.selected_text(),
+            _ => None,
+        }
     }
 
     pub fn selected_text(&self) -> Option<String> {
+        if let Some(text) = self.box_text() {
+            return Some(text.to_owned());
+        }
         if self.selection.on {
             return Some(self.transcript_text());
         }
@@ -286,6 +296,9 @@ impl App {
     fn clear_selection(&mut self) {
         self.selection = Selection::default();
         self.composer.editor.clear_selection();
+        if let Some(Surface::Itemization(itemization)) = self.boxes.last_mut() {
+            itemization.clear();
+        }
     }
 
     fn copy(&mut self) {
@@ -857,7 +870,14 @@ impl App {
     }
 
     fn click(&mut self, x: u16, y: u16) {
-        if !self.boxes.is_empty() {
+        let window = box_areas(self.frame_area()).2;
+        if let Some(surface) = self.boxes.last_mut() {
+            self.drag = None;
+            if let Surface::Itemization(itemization) = surface
+                && itemization.select_at(x, y, window)
+            {
+                self.drag = Some(Drag::Box);
+            }
             return;
         }
         self.clear_selection();
@@ -899,6 +919,12 @@ impl App {
                 };
                 self.selection.head = self.transcript_cell(x, y);
                 self.selection.on = self.selection.anchor != self.selection.head;
+            }
+            Some(Drag::Box) => {
+                let window = box_areas(self.frame_area()).2;
+                if let Some(Surface::Itemization(itemization)) = self.boxes.last_mut() {
+                    itemization.extend_to(x, y, window);
+                }
             }
             None => {}
         }

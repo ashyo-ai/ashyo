@@ -83,11 +83,11 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "mouse drag",
-            "select text on the transcript or the composer; a click takes a selection down",
+            "select text on the transcript or the composer, or the prompt as sent in the itemization box; a click takes a selection down",
         ),
         entry(
             "ctrl+c (selection)",
-            "copy the selection, the way it was said rather than the way it wrapped, and take it down; not a press of the quit pair",
+            "copy the selection, the way it was said rather than the way it wrapped, and take it down; not a press of the quit pair; the prompt as sent is copied exactly, whitespace and all",
         ),
         entry(
             "ctrl+x (composer selection)",
@@ -219,6 +219,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "tab (prompt itemization)",
             "the next view: overview, breakdown, prompt as sent; up / down and enter move through and open the breakdown's items",
         ),
+        entry("ctrl+a (prompt as sent)", "select the whole prompt as sent"),
         entry(
             "up / down, home / end (prompt inspector, prompt itemization)",
             "scroll a row / to the top or the bottom",

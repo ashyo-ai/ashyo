@@ -216,6 +216,7 @@ pub struct Selection {
 pub enum Drag {
     Transcript,
     Composer,
+    Box,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
