@@ -20,7 +20,7 @@ impl Number {
         self.as_f64() < 0.0
     }
 
-    pub(crate) fn as_f64(self) -> f64 {
+    pub fn as_f64(self) -> f64 {
         match self {
             Number::Integer(value) => value as f64,
             Number::Real(value) => value,

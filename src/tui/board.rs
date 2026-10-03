@@ -795,9 +795,9 @@ impl<C: Content> Board<C> {
             }
             Control::CheckboxList => Command::None,
             Control::ModelPicker => Command::Do(Action::PickModel(field.target)),
-            Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(field)),
+            Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(Box::new(field))),
             Control::Account => match self.content.provider() {
-                Some(provider) => Command::Do(Action::PickAccount(provider, field)),
+                Some(provider) => Command::Do(Action::PickAccount(provider, Box::new(field))),
                 None => Command::None,
             },
             Control::Login => {
@@ -1018,6 +1018,12 @@ impl<C: Content> Board<C> {
             }
             KeyCode::Esc => return Command::None,
             KeyCode::Tab | KeyCode::BackTab => {}
+            KeyCode::Up | KeyCode::Down if key.modifiers.is_empty() && field.step.is_some() => {
+                if let Some(text) = field.stepped(editor.text(), key.code == KeyCode::Up) {
+                    let end = text.len();
+                    editor.set(text, end);
+                }
+            }
             _ if inserted(&key).is_some_and(|c| {
                 let (at, after) = editor.insertion();
                 !field.admits(c, at, after)

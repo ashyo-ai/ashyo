@@ -156,8 +156,8 @@ pub enum Action {
     RenamePreset(Kind, String, String),
     DeletePreset(Kind, String),
     PickModel(Target),
-    PickModelProvider(Field),
-    PickAccount(ProviderKey, Field),
+    PickModelProvider(Box<Field>),
+    PickAccount(ProviderKey, Box<Field>),
     AddAccount(ProviderKey, String, Target),
     RenameAccount(ProviderKey, String, String),
     DeleteAccount(ProviderKey, String),
@@ -840,8 +840,8 @@ impl App {
             Action::PickAccount(provider, field) => {
                 let accounts = runtime.accounts(provider)?;
                 match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => settings.list_accounts(field, accounts),
-                    Some(Surface::Library(library)) => library.list_accounts(field, accounts),
+                    Some(Surface::Settings(settings)) => settings.list_accounts(*field, accounts),
+                    Some(Surface::Library(library)) => library.list_accounts(*field, accounts),
                     _ => {}
                 }
             }

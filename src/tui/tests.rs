@@ -681,7 +681,8 @@ fn editor_edits_by_key() {
 
 #[test]
 fn field_values_parse_as_their_control_edits_them() {
-    let number = |integer| Field::new(Target::Sampler("top_k"), Control::Number, json!(40)).integer(integer, None);
+    let number =
+        |integer| Field::new(Target::Sampler("top_k"), Control::Number, json!(40)).integer(integer, None, None, None);
     assert_eq!(number(true).text(), "40");
     assert_eq!(number(true).parse(" 12 "), Ok(json!(12)));
     assert!(number(true).admits('-', 0, ""), "an integer no bound keeps from zero is signed");
@@ -1165,6 +1166,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
     );
     assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
     assert_eq!(
+        row("up / down (editing a number)"),
+        "step the number by its step size, within its limits; enter saves, esc puts it back"
+    );
+    assert_eq!(
         row("tab (transcript focused)"),
         "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe and continue"
     );
@@ -1188,6 +1193,7 @@ fn the_key_help_lists_every_binding_and_every_command() {
         "the next / previous view: overview, breakdown, prompt as sent; up / down and enter move through and open the breakdown's items"
     );
     assert_eq!(at("ctrl+a (prompt as sent)"), at("tab / shift+tab (prompt itemization)").map(|at| at + 1));
+    assert_eq!(at("up / down (editing a number)"), at("enter (settings open)").map(|at| at + 1));
     assert_eq!(
         row("tab / enter / esc (menu open)"),
         "highlight the next item / choose the highlighted one / go back: from a question to its menu, from a menu to what opened it; a delete asks first, keep or delete"
@@ -2889,6 +2895,60 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
     type_text(&mut app, "2");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Temperature", 0).0, "2.0", "a float takes an integer, and no paste");
+}
+
+#[test]
+fn up_and_down_step_a_number_within_its_limits() {
+    let (mut app, _events) = start("settings-number-steps");
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Connection);
+    pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
+    let step = |app: &mut App, code: KeyCode| {
+        press(app, &[code]);
+        match board_mode(app) {
+            BoardMode::Edit(editor) => {
+                assert_eq!(editor.cursor(), editor.text().len(), "the cursor at the end");
+                editor.text().to_owned()
+            }
+            _ => panic!("no field is edited"),
+        }
+    };
+    let saved = value_of(&mut app, "Port", 0);
+    select_row(&mut app, "Port", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "40");
+    assert_eq!([KeyCode::Up, KeyCode::Down].map(|code| step(&mut app, code)), ["41", "40"]);
+    replace(&mut app, "65535");
+    assert_eq!(step(&mut app, KeyCode::Up), "65535", "an integer stops at its max");
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(value_of(&mut app, "Port", 0), saved, "esc puts the saved value back");
+    open_category(&mut app, Category::Samplers);
+    select_row(&mut app, "Top P", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    replace(&mut app, "0.7");
+    assert_eq!(step(&mut app, KeyCode::Up), "0.71");
+    for (code, snapped) in [(KeyCode::Up, "0.71"), (KeyCode::Down, "0.70")] {
+        replace(&mut app, "0.705");
+        assert_eq!(step(&mut app, code), snapped, "off the grid snaps to it");
+    }
+    replace(&mut app, "0.005");
+    assert_eq!(
+        [KeyCode::Down, KeyCode::Down].map(|code| step(&mut app, code)),
+        ["0.00", "0.00"],
+        "a real stops at its min"
+    );
+    for text in ["", "abc"] {
+        if text.is_empty() {
+            clear(&mut app);
+        } else {
+            replace(&mut app, text);
+        }
+        assert_eq!(
+            [KeyCode::Up, KeyCode::Down].map(|code| step(&mut app, code)),
+            [text, text],
+            "{text:?} is left alone"
+        );
+    }
 }
 
 #[test]

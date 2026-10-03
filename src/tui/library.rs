@@ -211,7 +211,7 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
                 let mut rows = Vec::new();
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                        .integer(field.integer, field.min)
+                        .integer(field.integer, field.min, field.max, field.step)
                         .options(field::sampler_options(field));
                     let row = Row::field(field.label.clone(), field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));
@@ -240,7 +240,7 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
                 let mut rows = Vec::new();
                 for field in fields.iter().filter(|field| group.keys.contains(&field.key)) {
                     let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                        .integer(field.integer, field.min)
+                        .integer(field.integer, field.min, field.max, field.step)
                         .options(field::choices(&field.options));
                     let row = Row::field(field.label, field.value.display.clone(), edit);
                     rows.push(row.note_if(limits(field.min, field.max, field.step)));

@@ -456,7 +456,7 @@ impl Settings {
                     format!("one per line, of: {}", labels.join(", "))
                 });
                 let edit = Field::new(Target::Connection(field.key), field.control, value.value.clone())
-                    .integer(field.integer, field.min)
+                    .integer(field.integer, field.min, field.max, field.step)
                     .options(options);
                 let row = Row::field(field.label, value.display.clone(), edit)
                     .kind(Kind::Connection)
@@ -635,7 +635,7 @@ fn sampler_row(kind: Kind, field: &SamplerField<SamplerChatValue>) -> Row {
     });
     let default = value.overridden.then(|| format!("Default: {}", truncate(&value.default_display)));
     let edit = Field::new(Target::Sampler(field.key), field.control, value.value.clone())
-        .integer(field.integer, field.min)
+        .integer(field.integer, field.min, field.max, field.step)
         .options(field::sampler_options(field));
     let row = Row::field(field.label.clone(), value.display.clone(), edit).kind(kind).overridden(value.overridden);
     row.note_if(notes([default, limits(field.min, field.max, field.step), order]))

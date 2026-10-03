@@ -30,21 +30,64 @@ pub struct Field {
     pub value: Value,
     pub integer: bool,
     pub signed: bool,
+    pub min: Option<Number>,
+    pub max: Option<Number>,
+    pub step: Option<Number>,
     pub options: Vec<(Value, String)>,
 }
 
 impl Field {
     pub fn new(target: Target, control: Control, value: Value) -> Field {
-        Field { target, control, value, integer: false, signed: false, options: Vec::new() }
+        Field {
+            target,
+            control,
+            value,
+            integer: false,
+            signed: false,
+            min: None,
+            max: None,
+            step: None,
+            options: Vec::new(),
+        }
     }
 
     pub fn options(self, options: Vec<(Value, String)>) -> Field {
         Field { options, ..self }
     }
 
-    pub fn integer(self, integer: bool, min: Option<Number>) -> Field {
+    pub fn integer(self, integer: bool, min: Option<Number>, max: Option<Number>, step: Option<Number>) -> Field {
         let signed = integer && min.is_none_or(Number::is_negative);
-        Field { integer, signed, ..self }
+        Field { integer, signed, min, max, step, ..self }
+    }
+
+    pub fn stepped(&self, text: &str, up: bool) -> Option<String> {
+        let step = self.step?;
+        let Ok(Value::Number(number)) = self.parse(text) else {
+            return None;
+        };
+        let (min, max) = (self.min.map(Number::as_f64), self.max.map(Number::as_f64));
+        if let (Number::Integer(step), Some(value)) = (step, number.as_i64()) {
+            let next = if up {
+                value.div_euclid(step).saturating_add(1).saturating_mul(step)
+            } else {
+                value.saturating_add(step - 1).div_euclid(step).saturating_sub(1).saturating_mul(step)
+            };
+            let next = min.map_or(next, |min| next.max(min as i64));
+            return Some(max.map_or(next, |max| next.min(max as i64)).to_string());
+        }
+        let (step, value) = (step.as_f64(), number.as_f64()?);
+        let grid = value / step;
+        let on = (grid - grid.round()).abs() < 1e-9;
+        let next = match (up, on) {
+            (true, true) => grid.round() + 1.0,
+            (true, false) => grid.ceil(),
+            (false, true) => grid.round() - 1.0,
+            (false, false) => grid.floor(),
+        } * step;
+        let next = min.map_or(next, |min| next.max(min));
+        let next = max.map_or(next, |max| next.min(max)) + 0.0;
+        let places = step.to_string().split_once('.').map_or(0, |(_, places)| places.len());
+        Some(format!("{next:.places$}"))
     }
 
     pub fn admits(&self, c: char, at: usize, after: &str) -> bool {
