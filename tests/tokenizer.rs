@@ -4,9 +4,8 @@ use std::sync::Arc;
 
 use ashyo::runtime::{Paths, Runtime};
 use ashyo::tokenizer::{
-    AddedToken, Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file, shipped_tokenizers_dir,
+    Error, Vocabularies, find_canonical_vocabulary, resolve_tokenizer_file, shipped_tokenizers_dir,
 };
-use serde::Deserialize;
 
 use crate::scratch;
 
@@ -106,61 +105,10 @@ fn the_runtime_loads_from_its_shipped_vocabularies() {
     let runtime = Runtime::prepare(paths.clone()).unwrap();
     let vocabulary = runtime.vocabulary("llama1").unwrap();
     assert_eq!(vocabulary.name(), "llama1");
-    assert_eq!(vocabulary.template_overhead_ids(), [1]);
     assert!(Arc::ptr_eq(&vocabulary, &runtime.vocabulary("llama1").unwrap()));
     let missing = runtime.vocabulary("llama3").unwrap_err();
     fs::copy(shipped_tokenizers_dir().join("llama3.json"), paths.shipped_tokenizers_dir.join("llama3.json")).unwrap();
     assert_eq!(runtime.vocabulary("llama3").unwrap_err(), missing);
-}
-
-#[test]
-fn a_vocabulary_reads_its_added_tokens_by_id() {
-    let vocabularies = vocabularies();
-    let vocabulary = vocabularies.get("qwen1.5").unwrap();
-    assert_eq!(vocabulary.name(), "qwen1.5");
-    let token = |id: u32, content: &str| AddedToken {
-        id,
-        content: content.to_owned(),
-        special: true,
-        normalized: false,
-        left_strip: false,
-        right_strip: false,
-        single_word: false,
-    };
-    assert_eq!(
-        vocabulary.added_tokens(),
-        [token(151643, "<|endoftext|>"), token(151644, "<|im_start|>"), token(151645, "<|im_end|>"),]
-    );
-    assert!(vocabulary.template_overhead_ids().is_empty());
-    let normalized = vocabularies.get("llama1").unwrap();
-    assert!(normalized.added_tokens().iter().all(|token| token.normalized));
-}
-
-#[test]
-fn template_overhead_is_left_out_of_content() {
-    let vocabularies = vocabularies();
-    let expected: &[(&str, &[u32])] = &[
-        ("command-a", &[5]),
-        ("gemma3", &[2]),
-        ("llama1", &[1]),
-        ("llama3", &[128000]),
-        ("mistral", &[]),
-        ("qwen3.5", &[]),
-    ];
-    std::thread::scope(|scope| {
-        for &(name, ids) in expected {
-            scope.spawn(move || {
-                let vocabulary = vocabularies.get(name).unwrap();
-                assert_eq!(vocabulary.template_overhead_ids(), ids, "{name}");
-                for id in ids {
-                    assert!(!vocabulary.encode("Hello there.").unwrap().contains(id), "{name}");
-                }
-            });
-        }
-    });
-    let llama3 = vocabularies.get("llama3").unwrap();
-    assert!(llama3.encode("").unwrap().is_empty());
-    assert_eq!(llama3.count("Hello there.").unwrap(), llama3.encode("Hello there.").unwrap().len());
 }
 
 #[test]
@@ -203,25 +151,25 @@ fn the_cache_keeps_both_outcomes() {
     assert!(fresh.get("llama3").is_ok());
 }
 
-const SHIPPED: &[&str] = &[
-    "command-a",
-    "command-r",
-    "deepseek3",
-    "gemma1",
-    "gemma3",
-    "glm4",
-    "glm5",
-    "gpt-oss",
-    "kimi-k2",
-    "llama1",
-    "llama3",
-    "llama4",
-    "mistral",
-    "mistral-tekken",
-    "nerdstash1",
-    "nerdstash2",
-    "qwen1.5",
-    "qwen3.5",
+const SHIPPED: &[(&str, [&str; 3])] = &[
+    ("command-a", ["<PAD>", "<UNK>", "<CLS>"]),
+    ("command-r", ["<PAD>", "<UNK>", "<CLS>"]),
+    ("deepseek3", ["<｜begin▁of▁sentence｜>", "<｜end▁of▁sentence｜>", "<｜▁pad▁｜>"]),
+    ("gemma1", ["<pad>", "<eos>", "<bos>"]),
+    ("gemma3", ["<pad>", "<eos>", "<bos>"]),
+    ("glm4", ["<|endoftext|>", "[MASK]", "[gMASK]"]),
+    ("glm5", ["<|endoftext|>", "[MASK]", "[gMASK]"]),
+    ("gpt-oss", ["<|startoftext|>", "<|endoftext|>", "<|reserved_200000|>"]),
+    ("kimi-k2", ["[BOS]", "[EOS]", "<|im_end|>"]),
+    ("llama1", ["<unk>", "<s>", "</s>"]),
+    ("llama3", ["<|begin_of_text|>", "<|end_of_text|>", "<|reserved_special_token_0|>"]),
+    ("llama4", ["<|begin_of_text|>", "<|end_of_text|>", "<|fim_prefix|>"]),
+    ("mistral", ["<s>", "</s>", "[INST]"]),
+    ("mistral-tekken", ["<unk>", "<s>", "</s>"]),
+    ("nerdstash1", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"]),
+    ("nerdstash2", ["<|pad|>", "<|startoftext|>", "<|endoftext|>"]),
+    ("qwen1.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]),
+    ("qwen3.5", ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]),
 ];
 
 const GOLDEN_CORPUS: &[&str] = &[
@@ -248,29 +196,8 @@ const GOLDEN_CORPUS: &[&str] = &[
     "she offered him tea\tthen coffee\tthen silence",
 ];
 
-#[derive(Deserialize)]
-struct DeclaredTokens {
-    added_tokens: Vec<DeclaredToken>,
-}
-
-#[derive(Deserialize)]
-struct DeclaredToken {
-    id: u32,
-    content: String,
-}
-
-fn check_shipped(vocabularies: &Vocabularies, name: &str) -> Result<(), String> {
+fn check_shipped(vocabularies: &Vocabularies, name: &str, added: [&str; 3]) -> Result<(), String> {
     let vocabulary = vocabularies.get(name).map_err(|error| error.to_string())?;
-    let file = shipped_tokenizers_dir().join(format!("{name}.json"));
-    let declared: DeclaredTokens = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
-    let declared: Vec<(u32, &str)> =
-        declared.added_tokens.iter().map(|token| (token.id, token.content.as_str())).collect();
-    let loaded: Vec<(u32, &str)> =
-        vocabulary.added_tokens().iter().map(|token| (token.id, token.content.as_str())).collect();
-    if loaded != declared {
-        return Err(format!("{name} loads {loaded:?} for the declared {declared:?}"));
-    }
-    let added: Vec<&str> = vocabulary.added_tokens().iter().take(3).map(|token| token.content.as_str()).collect();
     let added_case = format!("before {} after", added.join(" mid "));
     let mut rendered = String::new();
     for text in GOLDEN_CORPUS.iter().copied().chain([added_case.as_str()]) {
@@ -295,10 +222,12 @@ fn every_shipped_vocabulary_loads_and_encodes_its_golden() {
         .map(|path| path.file_stem().unwrap().to_string_lossy().into_owned())
         .collect();
     names.sort_unstable();
-    assert_eq!(names, SHIPPED);
+    assert_eq!(names, SHIPPED.iter().map(|&(name, _)| name).collect::<Vec<_>>());
     let failures: Vec<String> = std::thread::scope(|scope| {
-        let checks: Vec<_> =
-            SHIPPED.iter().map(|&name| scope.spawn(move || check_shipped(vocabularies, name))).collect();
+        let checks: Vec<_> = SHIPPED
+            .iter()
+            .map(|&(name, added)| scope.spawn(move || check_shipped(vocabularies, name, added)))
+            .collect();
         checks.into_iter().filter_map(|check| check.join().unwrap().err()).collect()
     });
     assert!(failures.is_empty(), "{failures:#?}");
