@@ -247,8 +247,21 @@ fn a_rejected_call_fails_with_its_message_and_status() {
 fn a_silent_server_times_the_call_out() {
     let runtime = runtime("silent", Some(1));
     let (port, _requests) = serve(silence(Duration::from_secs(3)));
+    let mark = logs::mark();
     let error = runtime.http_get(&url(port), &[], "Failed.").unwrap_err();
-    assert_eq!(error.to_string(), format!("HTTP request to 127.0.0.1:{port} timed out."));
+    assert!(matches!(error, Error::Stalled), "{error:?}");
+    assert_one_stall(&runtime, mark, port);
+}
+
+fn assert_one_stall(runtime: &Runtime, mark: u64, port: u16) {
+    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port} "));
+    assert_eq!(
+        reports,
+        [format!(
+            "WARN ashyo::runtime::transport 127.0.0.1:{port} stalled: nothing came back within 1 s, so the request was abandoned"
+        )]
+    );
+    assert_eq!(status_of(runtime, port).cause, Some(Cause::Stalled));
 }
 
 #[test]
@@ -361,50 +374,24 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
 }
 
 #[test]
-fn a_stream_whose_read_times_out_first_stalls() {
-    let runtime = runtime("read-timeout", None);
-    let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
-    let result = runtime.run_request_stream(&request(port, 1), |_| {
-        thread::sleep(Duration::from_millis(300));
-    });
-    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
-    assert_eq!(status_of(&runtime, port).cause, Some(Cause::Stalled));
-}
-
-#[test]
-fn a_stall_logs_the_read_error_behind_it_once() {
-    let runtime = runtime("stall-log", None);
+fn a_stream_whose_read_times_out_stalls_and_logs_once() {
+    let runtime = runtime("stream-stall-log", None);
     let events = "data: {\"token\":\"a\"}\n\n";
     let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
     let mark = logs::mark();
-    let result = runtime.run_request_stream(&request(port, 1), |_| {
-        thread::sleep(Duration::from_millis(300));
-    });
+    let result = runtime.run_request_stream(&request(port, 1), |_| {});
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
-    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port} "));
-    assert_eq!(reports.len(), 1, "{reports:?}");
-    let [report] = &reports[..] else { unreachable!() };
-    assert!(report.starts_with("WARN ashyo::runtime::transport "), "{report}");
-    assert!(report.contains("stalled: a read got nothing for 1 s"), "{report}");
-    assert!(report.contains("abandoned: timeout"), "{report}");
+    assert_one_stall(&runtime, mark, port);
 }
 
 #[test]
-fn a_send_whose_read_times_out_stalls_and_logs_the_read_error_once() {
+fn a_send_whose_read_times_out_stalls_and_logs_once() {
     let runtime = runtime("send-stall-log", None);
     let (port, _requests) = serve(silence(Duration::from_secs(3)));
     let mark = logs::mark();
-    let request = request(port, 1).with_read_timeout(Duration::from_millis(1050));
-    let result = runtime.send_request(&request);
+    let result = runtime.send_request(&request(port, 1));
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
-    let reports = logs::reports_since(mark, &format!("127.0.0.1:{port} "));
-    assert_eq!(reports.len(), 1, "{reports:?}");
-    let [report] = &reports[..] else { unreachable!() };
-    assert!(report.starts_with("WARN ashyo::runtime::transport "), "{report}");
-    assert!(report.contains("stalled: a read got nothing for 1 s"), "{report}");
-    assert!(report.contains("abandoned: timeout"), "{report}");
-    assert_eq!(status_of(&runtime, port).cause, Some(Cause::Stalled));
+    assert_one_stall(&runtime, mark, port);
 }
 
 #[test]

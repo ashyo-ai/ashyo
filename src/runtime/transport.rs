@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::error;
 use std::fmt;
 use std::io::{self, BufReader};
 use std::panic;
@@ -19,8 +18,6 @@ use crate::transport::{
     self, ContentType, Delta, Endpoint, Error, Event, GateStep, IMMEDIATE_GATE, Reply, Request, Result,
     TransportStatus, WAIT_INTERVAL, now_ms,
 };
-
-use crate::report::Chain;
 
 use super::{Runtime, State};
 
@@ -267,7 +264,7 @@ impl Runtime {
                 waited.ok_or(Error::Cancelled)?
             }
         };
-        self.settle(&claim, reply, |_, _| error_message.to_owned())
+        self.settle(&claim, reply, self.read_timeout(), |_, _| error_message.to_owned())
     }
 
     pub fn send_request(&self, request: &Request) -> Result<Option<Response>> {
@@ -287,10 +284,8 @@ impl Runtime {
         let Some(reply) = self.wait_for_worker(&mut worker, &request.stop, request.read_timeout, &claim)? else {
             return Ok(None);
         };
-        if let Reply::TimedOut(source) = &reply {
-            return Err(self.stalled(&claim, request.read_timeout, source));
-        }
-        let body = self.settle(&claim, reply, |status, body| error_message(request, status, body))?;
+        let body =
+            self.settle(&claim, reply, request.read_timeout, |status, body| error_message(request, status, body))?;
         Ok(Some(Response { body, claim }))
     }
 
@@ -318,7 +313,7 @@ impl Runtime {
                 None => return Ok(()),
                 Some(Ok(event)) => event,
                 Some(Err(source)) if timed_out(&source) => {
-                    return Err(self.stalled(&claim, request.read_timeout, &source));
+                    return Err(self.stall(&claim, request.read_timeout));
                 }
                 Some(Err(source)) => {
                     self.note_failure(&claim);
@@ -366,30 +361,25 @@ impl Runtime {
                 }
             }
             if Instant::now() >= deadline {
-                let seconds = read_timeout.as_secs();
-                warn!(
-                    "{} stalled: nothing came back within {seconds} s, so the request was \
-                     abandoned",
-                    claim.label
-                );
-                self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
-                return Err(Error::Stalled);
+                return Err(self.stall(claim, read_timeout));
             }
         }
     }
 
-    fn stalled(&self, claim: &Claim, read_timeout: Duration, source: &(dyn error::Error + 'static)) -> Error {
+    fn stall(&self, claim: &Claim, read_timeout: Duration) -> Error {
         let seconds = read_timeout.as_secs();
-        warn!(
-            "{} stalled: a read got nothing for {seconds} s, so the request was abandoned: {}",
-            claim.label,
-            Chain(source)
-        );
+        warn!("{} stalled: nothing came back within {seconds} s, so the request was abandoned", claim.label);
         self.with_endpoint(claim, |endpoint| endpoint.note_stalled(seconds, now_ms()));
         Error::Stalled
     }
 
-    fn settle<T>(&self, claim: &Claim, reply: Reply<T>, error_message: impl FnOnce(u16, &str) -> String) -> Result<T> {
+    fn settle<T>(
+        &self,
+        claim: &Claim,
+        reply: Reply<T>,
+        read_timeout: Duration,
+        error_message: impl FnOnce(u16, &str) -> String,
+    ) -> Result<T> {
         let record_success = |endpoint: &mut Endpoint| endpoint.record_success(now_ms());
         match reply {
             Reply::Ok(value) => {
@@ -400,10 +390,7 @@ impl Runtime {
                 self.with_endpoint(claim, record_success);
                 Err(Error::RequestFailed { message: error_message(status, &body), status, body })
             }
-            Reply::TimedOut(_) => {
-                self.note_failure(claim);
-                Err(Error::Timeout { label: claim.label.clone() })
-            }
+            Reply::TimedOut => Err(self.stall(claim, read_timeout)),
             Reply::Failed(message) => {
                 self.note_failure(claim);
                 Err(Error::Transport(message))
@@ -440,7 +427,7 @@ impl auth::Http for Runtime {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> Result<(u16, String)> {
         let claim = self.claim_immediate(url)?;
         let reply = transport::post_secret(&self.agent, url, body, timeout);
-        self.settle(&claim, reply, |_, _| String::new())
+        self.settle(&claim, reply, timeout, |_, _| String::new())
     }
 }
 

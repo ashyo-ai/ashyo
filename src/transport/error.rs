@@ -12,8 +12,6 @@ pub enum Error {
     EndpointUnavailable { label: String, cause: Option<Cause>, message: Option<String>, seconds: u64 },
     #[error("{message}")]
     RequestFailed { message: String, status: u16, body: String },
-    #[error("HTTP request to {label} timed out.")]
-    Timeout { label: String },
     #[error("HTTP transport error: {0:?}")]
     Transport(String),
     #[error("{0}")]

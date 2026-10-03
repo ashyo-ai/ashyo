@@ -437,7 +437,7 @@ impl Oauth<'_> {
         let (status, answer) = match answered {
             Ok(answer) => answer,
             Err(_) if stopped(stop) => return Err(Error::Cancelled),
-            Err(transport::Error::Timeout { .. } | transport::Error::Stalled) => return Ok(None),
+            Err(transport::Error::Stalled) => return Ok(None),
             Err(error) => return Err(Error::Oauth(format!("{call} failed at {url}: {error}"))),
         };
         if status == 403 || status == 404 {
