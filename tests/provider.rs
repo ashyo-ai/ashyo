@@ -9,7 +9,7 @@ use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
-    hash_context_content,
+    hash_context_content, persist_context_record,
 };
 use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
 use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt};
@@ -497,13 +497,13 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     let snapshot = freeze(&runtime, &id);
     let message = add_model_turn(&runtime, &id, "Mount Everest.");
-    runtime.persist_context_record(&id, &message, &snapshot).unwrap();
+    let store = Store::new(&scratch::chats_dir("routing-record").join(&id));
+    runtime.with_chat(&id, |chat| persist_context_record(&store, chat, &message, &snapshot)).unwrap().unwrap();
     set_connection(
         &runtime,
         &id,
         json!({"model_providers": ["novita", "deepinfra"], "allow_fallback_providers": true}),
     );
-    let store = Store::new(&scratch::chats_dir("routing-record").join(&id));
     let record = store.read_record(&message).unwrap().unwrap();
     let hash = record["inputs_hash"].as_str().unwrap();
     let inputs = decode(&store.read_blob(hash).unwrap().unwrap());

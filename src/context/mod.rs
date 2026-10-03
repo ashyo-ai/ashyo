@@ -33,7 +33,6 @@ pub use eviction::{EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind}
 pub use gc::{sweep_chat_context_records, sweep_chat_context_store};
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
-pub use planner::MAX_PREFLIGHT_PASSES;
 pub(crate) use record::decode_context_record;
 pub use record::{ItemIndex, copy_context_record, index_context_item_log, persist_context_record};
 pub use snapshot::{Plan, RequestType, Snapshot};

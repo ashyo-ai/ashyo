@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::fmt;
 use std::io::{self, BufReader};
 use std::panic;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,12 +99,6 @@ pub struct Claim {
     label: String,
 }
 
-impl Claim {
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub enum Gate<'a> {
     Immediate,
@@ -115,12 +108,6 @@ pub enum Gate<'a> {
 pub struct Response {
     body: BodyReader<'static>,
     claim: Claim,
-}
-
-impl fmt::Debug for Response {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Response").field("claim", &self.claim).finish_non_exhaustive()
-    }
 }
 
 struct Worker<T> {

@@ -194,15 +194,16 @@ fn setting_rejects_invalid_values_unknown_fields_names_and_templates() {
 
 #[test]
 fn resetting_removes_one_override() {
-    let config = config();
+    let mut config = config();
     let mut chat = Chat::new(None);
     chat.state.participants.character.overrides = map(json!({"description": "Kind.", "scenario": "Tea."}));
-    chat.reset_setting(&config, Kind::Character, "scenario").unwrap();
+    let reset = |key: &str| settings_patch!(character_resets: vec![key.to_owned()]);
+    update(&mut chat, &mut config, reset("scenario")).unwrap();
     assert_eq!(chat.state.participants.character.overrides, map(json!({"description": "Kind."})));
-    let error = chat.reset_setting(&config, Kind::Character, "nope").unwrap_err();
+    let error = update(&mut chat, &mut config, reset("nope")).unwrap_err();
     assert_eq!(error_path(error), "state.participants.character.overrides.nope");
     assert!(matches!(
-        config_error(chat.reset_setting(&config, Kind::Character, "name").unwrap_err()),
+        config_error(update(&mut chat, &mut config, reset("name")).unwrap_err()),
         config::Error::NotOverridable { .. }
     ));
 }

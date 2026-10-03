@@ -115,10 +115,6 @@ impl Store {
         Store { path, generations: Mutex::new(HashMap::new()), refreshing: Mutex::new(()) }
     }
 
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
     pub fn load(&self) -> Result<Sidecar> {
         let path = &self.path;
         let metadata = match fs::symlink_metadata(path) {

@@ -564,10 +564,6 @@ impl Chat {
         self.state.set_value(config, kind, key, value)
     }
 
-    pub fn reset_setting(&mut self, config: &Config, kind: Kind, key: &str) -> Result<()> {
-        self.state.reset_value(config, kind, key)
-    }
-
     pub fn provider(&self, config: &Config) -> Option<ProviderKey> {
         self.state.provider(config)
     }

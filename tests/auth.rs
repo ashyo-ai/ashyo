@@ -96,10 +96,10 @@ fn the_file_is_owner_only_in_an_owner_only_directory() {
     assert_eq!(mode(dir), 0o700, "an existing directory chmodded");
     let left: Vec<_> = fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name()).collect();
     assert!(!left.iter().any(|name| name.to_string_lossy().ends_with(".tmp")), "no temporary left: {left:?}");
-    let fresh = Store::new(scratch::dir("modes-fresh").join("a").join("auth.json"));
-    fresh.write(&auth::Sidecar::default()).unwrap();
-    assert_eq!(mode(fresh.path()), 0o600);
-    assert_eq!(mode(fresh.path().parent().unwrap()), 0o700, "a new directory");
+    let fresh = scratch::dir("modes-fresh").join("a").join("auth.json");
+    Store::new(fresh.clone()).write(&auth::Sidecar::default()).unwrap();
+    assert_eq!(mode(&fresh), 0o600);
+    assert_eq!(mode(fresh.parent().unwrap()), 0o700, "a new directory");
 }
 
 #[test]
@@ -202,9 +202,7 @@ fn a_write_from_a_stale_generation_is_refused() {
     let (paths, runtime) = scratch::prepared("generations");
     let provider = openrouter::KEY;
     let read_at = runtime.credential_generation(provider, "Personal");
-    runtime.replace_credential(provider, "Personal", key("one"), read_at).unwrap();
-    let stale = runtime.replace_credential(provider, "Personal", key("two"), read_at);
-    assert!(matches!(stale, Err(Error::CredentialSuperseded)), "{stale:?}");
+    runtime.set_credential(provider, "Personal", key("one")).unwrap();
     let stale = runtime.remove_credential(provider, "Personal", read_at);
     assert!(matches!(stale, Err(Error::CredentialSuperseded)));
     assert_eq!(runtime.api_key(provider, "Personal").unwrap().as_deref(), Some("one"));

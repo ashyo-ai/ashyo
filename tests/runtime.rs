@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
-use ashyo::context::{ItemIndex, ItemizationStatus, RequestType, Snapshot, Store, index_context_item_log};
+use ashyo::context::{
+    ItemIndex, ItemizationStatus, RequestType, Snapshot, Store, index_context_item_log, persist_context_record,
+};
 use ashyo::prompt::Inputs;
 use ashyo::provider::koboldcpp;
 use ashyo::runtime::{Answer, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent};
@@ -562,12 +564,8 @@ fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
         .unwrap();
 }
 
-fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
-    let config = runtime.config();
-    let chat = runtime.open_chat(id).unwrap();
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let snapshot = Snapshot::new(&chat, &config, inputs, None, RequestType::Completion, None).unwrap();
-    let message_id = runtime
+fn add_reply(runtime: &Runtime, id: &str, content: &str) -> String {
+    runtime
         .with_chat(id, |chat| {
             let mut message = ModelMessage::new(chat);
             message.content = content.to_owned();
@@ -575,8 +573,17 @@ fn record_reply(runtime: &Runtime, id: &str, content: &str) -> String {
             chat.register_turn(Turn::new(Message::Model(message)));
             message_id
         })
-        .unwrap();
-    runtime.persist_context_record(id, &message_id, &snapshot).unwrap();
+        .unwrap()
+}
+
+fn record_reply(runtime: &Runtime, paths: &Paths, id: &str, content: &str) -> String {
+    let config = runtime.config();
+    let chat = runtime.open_chat(id).unwrap();
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    let snapshot = Snapshot::new(&chat, &config, inputs, None, RequestType::Completion, None).unwrap();
+    let message_id = add_reply(runtime, id, content);
+    let store = Store::new(&paths.chats_dir.join(id));
+    runtime.with_chat(id, |chat| persist_context_record(&store, chat, &message_id, &snapshot)).unwrap().unwrap();
     message_id
 }
 
@@ -598,9 +605,9 @@ fn closing_and_opening_sweep_the_store_and_cache_its_index() {
     assert_eq!(runtime.open_chat(&id).unwrap().context_item_index, Some(ItemIndex::default()));
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
-    let first = record_reply(&runtime, &id, "Very well.");
+    let first = record_reply(&runtime, &paths, &id, "Very well.");
     add_user_turn(&runtime, &id, "Continue.");
-    let second = record_reply(&runtime, &id, "As you wish.");
+    let second = record_reply(&runtime, &paths, &id, "As you wish.");
     let expected = sorted(vec![first, second.clone()]);
     let store = Store::new(&paths.chats_dir.join(&id));
     let cached = runtime.open_chat(&id).unwrap().context_item_index.unwrap();
@@ -630,7 +637,7 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let id = runtime.create_chat(None);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
-    let reply = record_reply(&runtime, &id, "Very well.");
+    let reply = record_reply(&runtime, &paths, &id, "Very well.");
     let store = Store::new(&paths.chats_dir.join(&id));
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
     let looping = run_loop(&runtime);
@@ -667,7 +674,7 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Scratch"));
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Hello.");
-    let reply = record_reply(&runtime, &id, "Nothing persists.");
+    let reply = add_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
     runtime.move_turn(&id, &runtime.open_chat(&id).unwrap().turns[0].id, 1).unwrap();
     runtime.edit_message(&id, &reply, "Still nothing.").unwrap();

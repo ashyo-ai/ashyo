@@ -87,10 +87,6 @@ impl<'a> Connection<'a> {
         })
     }
 
-    pub fn key(&self) -> ProviderKey {
-        self.key
-    }
-
     pub fn adapter(&self) -> &'static dyn Adapter {
         self.key.adapter()
     }

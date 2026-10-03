@@ -62,18 +62,6 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn replace_credential(
-        &self,
-        provider: ProviderKey,
-        account: &str,
-        credential: Value,
-        generation: u64,
-    ) -> Result<()> {
-        (self.auth).set_credential(provider, account, credential, Some(generation))?;
-        info!("Replaced the credential of {:?} account {account:?}", provider.label());
-        Ok(())
-    }
-
     pub fn remove_credential(&self, provider: ProviderKey, account: &str, generation: u64) -> Result<()> {
         self.auth.remove_credential(provider, account, generation)?;
         info!("Removed the credential of {:?} account {account:?}", provider.label());

@@ -406,10 +406,6 @@ impl Runtime {
         Ok(f(chat))
     }
 
-    pub fn persist_context_record(&self, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
-        self.persist_record(&mut self.lock(), chat_id, message_id, snapshot)
-    }
-
     fn persist_record(&self, shared: &mut Shared, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
         if shared.is_temporary(chat_id) {
             return Ok(());

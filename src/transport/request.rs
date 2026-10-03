@@ -69,14 +69,6 @@ impl Request {
         Request { decode: Box::new(decode), ..self }
     }
 
-    pub fn with_read_timeout(self, read_timeout: Duration) -> Request {
-        Request { read_timeout, ..self }
-    }
-
-    pub fn prompt(&self) -> &str {
-        &self.prompt
-    }
-
     pub fn cancel(&self) {
         self.stop.store(true, Ordering::SeqCst);
     }

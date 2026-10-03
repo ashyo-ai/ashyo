@@ -158,11 +158,6 @@ impl Config {
         }
     }
 
-    pub fn parse(text: &str) -> Result<Config> {
-        let value: Value = serde_json::from_str(text).map_err(Error::Parse)?;
-        Config::from_value(&value)
-    }
-
     pub fn from_value(value: &Value) -> Result<Config> {
         Ok(Config::from_value_holding_keys(value)?.0)
     }
