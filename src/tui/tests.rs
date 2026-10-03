@@ -1432,8 +1432,7 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     select_row(&mut app, "Port", 0);
     press(&mut app, &[KeyCode::Enter]);
-    let refused =
-        ashyo::transport::Error::EndpointRefused { label: "KoboldCPP".to_owned(), cause: None, message: None };
+    let refused = ashyo::transport::Error::EndpointRefused { label: "KoboldCPP".to_owned(), message: None };
     let text = refused.to_string();
     app.handle_event(StreamEvent::Failed { chat_id: shown_chat(&app).id.clone(), error: Error::Transport(refused) });
     assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1", "a network failure is no refusal by the editor");

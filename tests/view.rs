@@ -810,7 +810,7 @@ fn the_chat_list_puts_the_latest_change_first() {
 }
 
 fn report(label: &str, status: Status) -> EndpointReport {
-    EndpointReport { label: label.to_owned(), status, cause: None, cause_message: None }
+    EndpointReport { label: label.to_owned(), status, cause_message: None }
 }
 
 #[test]

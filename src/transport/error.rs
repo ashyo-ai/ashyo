@@ -1,15 +1,13 @@
 use std::io;
 
-use super::endpoint::Cause;
-
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("Invalid URL {0:?}.")]
     InvalidUrl(String),
     #[error("{label} is not accepting connections ({}). Is the server running?", .message.as_deref().unwrap_or("connection refused"))]
-    EndpointRefused { label: String, cause: Option<Cause>, message: Option<String> },
+    EndpointRefused { label: String, message: Option<String> },
     #[error("{label} did not accept a connection within {seconds} second{}{}.", plural(.seconds), parenthesized(.message))]
-    EndpointUnavailable { label: String, cause: Option<Cause>, message: Option<String>, seconds: u64 },
+    EndpointUnavailable { label: String, message: Option<String>, seconds: u64 },
     #[error("{message}")]
     RequestFailed { message: String, status: u16, body: String },
     #[error("HTTP transport error: {0:?}")]

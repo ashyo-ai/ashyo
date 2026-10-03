@@ -59,7 +59,6 @@ pub enum Verdict {
 pub struct EndpointReport {
     pub label: String,
     pub status: Status,
-    pub cause: Option<Cause>,
     pub cause_message: Option<String>,
 }
 
@@ -128,7 +127,6 @@ pub(crate) fn run_probe(host: &str, port: u16) -> Verdict {
 pub struct Endpoint {
     label: String,
     status: Status,
-    cause: Option<Cause>,
     cause_message: Option<String>,
     attempt: u32,
     probe_token: u64,
@@ -143,7 +141,6 @@ impl Endpoint {
         Endpoint {
             label: label(host, port),
             status: Status::Unverified,
-            cause: None,
             cause_message: None,
             attempt: 0,
             probe_token: 0,
@@ -190,7 +187,6 @@ impl Endpoint {
                 let backoff = probe_backoff(self.attempt);
                 warn!("{} failed probe {} ({message}); the next is due in {backoff} s", self.label, self.attempt);
                 self.set_status(if cause.is_hard() { Status::Refused } else { Status::NoAnswer });
-                self.cause = Some(cause);
                 self.cause_message = Some(message);
                 self.next_probe_at = Some(now + 1000 * backoff);
             }
@@ -206,7 +202,6 @@ impl Endpoint {
 
     fn connect(&mut self, now: u64) {
         self.set_status(Status::Connected);
-        self.cause = None;
         self.cause_message = None;
         self.attempt = 0;
         self.next_probe_at = None;
@@ -237,16 +232,11 @@ impl Endpoint {
     }
 
     fn refused(&self) -> Error {
-        Error::EndpointRefused { label: self.label.clone(), cause: self.cause, message: self.cause_message.clone() }
+        Error::EndpointRefused { label: self.label.clone(), message: self.cause_message.clone() }
     }
 
     fn unavailable(&self, seconds: u64) -> Error {
-        Error::EndpointUnavailable {
-            label: self.label.clone(),
-            cause: self.cause,
-            message: self.cause_message.clone(),
-            seconds,
-        }
+        Error::EndpointUnavailable { label: self.label.clone(), message: self.cause_message.clone(), seconds }
     }
 
     pub(crate) fn deadline_error(&self, seconds: u64, hard_fail_only: bool) -> Error {
@@ -293,7 +283,6 @@ impl Endpoint {
     pub(crate) fn note_stalled(&mut self, seconds: u64, now: u64) {
         let plural = if seconds == 1 { "" } else { "s" };
         self.set_status(Status::Unverified);
-        self.cause = Some(Cause::Stalled);
         self.cause_message = Some(format!("no data for {seconds} second{plural}; the request was aborted"));
         self.last_result_at = Some(now);
     }
@@ -305,11 +294,6 @@ impl Endpoint {
     }
 
     pub fn report(&self) -> EndpointReport {
-        EndpointReport {
-            label: self.label.clone(),
-            status: self.status,
-            cause: self.cause,
-            cause_message: self.cause_message.clone(),
-        }
+        EndpointReport { label: self.label.clone(), status: self.status, cause_message: self.cause_message.clone() }
     }
 }

@@ -185,7 +185,6 @@ fn the_report_shows_the_wait_and_why() {
     assert_eq!(labels, sorted);
     let report = status_of(&runtime, second);
     assert_eq!(report.status, Status::Refused);
-    assert_eq!(report.cause, Some(Cause::Refused));
     assert_eq!(report.cause_message.as_deref(), Some("connection refused"));
 }
 
@@ -260,7 +259,10 @@ fn assert_one_stall(runtime: &Runtime, mark: u64, port: u16) {
             "WARN ashyo::runtime::transport 127.0.0.1:{port} stalled: nothing came back within 1 s, so the request was abandoned"
         )]
     );
-    assert_eq!(status_of(runtime, port).cause, Some(Cause::Stalled));
+    assert_eq!(
+        status_of(runtime, port).cause_message.as_deref(),
+        Some("no data for 1 second; the request was aborted")
+    );
 }
 
 #[test]
@@ -368,7 +370,6 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     assert!(elapsed < Duration::from_secs(2));
     assert_eq!(contents, ["a"]);
     let report = status_of(&runtime, port);
-    assert_eq!(report.cause, Some(Cause::Stalled));
     assert_eq!(report.cause_message.as_deref(), Some("no data for 1 second; the request was aborted"));
 }
 
