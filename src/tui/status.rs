@@ -80,6 +80,9 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
         if let Some(reference) = reference {
             left.push(vec![Span::styled(reference, fg(P.accent))]);
         }
+        if chat.inspector {
+            left.push(vec![Span::styled("inspect", fg(P.warning))]);
+        }
         if let Some((used, size)) =
             status.usage.and_then(|usage| usage.used.zip(usage.size)).filter(|&(_, size)| size > 0)
         {
@@ -104,7 +107,7 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
         right = None;
     }
     while left.len() > 1 && spans_width(&spans) + suffix_width > columns {
-        left.pop();
+        left.remove(1);
         spans = joined(&left);
     }
     if let Some((percent, text)) = right {

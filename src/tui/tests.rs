@@ -1384,6 +1384,27 @@ fn the_status_line_reads_the_chat_model_and_context() {
 }
 
 #[test]
+fn the_status_line_shows_inspect_while_the_inspector_is_on() {
+    let (mut app, _events) = start("status-inspect");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let id = new_chat(&mut app);
+    let connection = json!({"model": "z-ai/glm-4.6"}).as_object().unwrap().clone();
+    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.runtime.rename_chat(&id, "Picnic").unwrap();
+    shown_chat_mut(&mut app).view.name = Some("Picnic".to_owned());
+    app.refresh();
+    command(&mut app, "/inspector");
+    let buffer = draw(&mut app, 80, 24);
+    let line = row(&buffer, 23);
+    assert_eq!(line, "Picnic · openrouter/z-ai/glm-4.6 · inspect");
+    assert_eq!(fg_at(&buffer, column_of(&line, "inspect"), 23), palette(ColorScheme::AshyoDark).warning);
+    assert_eq!(row(&draw(&mut app, 30, 24), 23), "Picnic · inspect", "the model goes first");
+    command(&mut app, "/inspector");
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6");
+}
+
+#[test]
 fn failures_show_in_the_transcript_or_else_the_status_row() {
     let (mut app, _events) = start("reports");
     draw(&mut app, 80, 24);
