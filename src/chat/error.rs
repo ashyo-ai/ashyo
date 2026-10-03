@@ -1,6 +1,7 @@
 use std::io;
 use std::path::PathBuf;
 
+use super::LABEL_LIMIT;
 use crate::config::{self, Kind, Refusal};
 
 #[derive(Debug, thiserror::Error)]
@@ -31,7 +32,7 @@ pub enum Error {
     NameRequired,
     #[error("Label must not be empty.")]
     LabelRequired,
-    #[error("Label is {length} characters; at most 80 are allowed.")]
+    #[error("Label is {length} characters; at most {LABEL_LIMIT} are allowed.")]
     LabelTooLong { length: usize },
     #[error("Label {label:?} must be one line without control characters.")]
     LabelNotOneLine { label: String },

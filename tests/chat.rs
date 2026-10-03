@@ -2,8 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::chat::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SamplerSelection, Samplers, Selection, State, TemplateSelection, TreeViewKind, Turn, messages_to_string,
+    Bundle, Error, HumanMessage, LABEL_LIMIT, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt,
+    Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, TreeViewKind, Turn, messages_to_string,
     meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
@@ -411,7 +411,7 @@ fn a_parent_must_name_another_turn_without_a_cycle() {
 
 #[test]
 fn a_written_label_must_be_one_a_turn_can_hold() {
-    for label in [json!(""), json!(" padded"), json!("two\nlines"), json!("é".repeat(81)), json!(null)] {
+    for label in [json!(""), json!(" padded"), json!("two\nlines"), json!("é".repeat(LABEL_LIMIT + 1)), json!(null)] {
         let (error, path) = messages_error(|values| {
             values[1]["label"] = label.clone();
         });
@@ -419,7 +419,7 @@ fn a_written_label_must_be_one_a_turn_can_hold() {
         assert_eq!(path, "messages[1].label", "{label}");
     }
     let mut values = messages_values();
-    values[1]["label"] = json!("é".repeat(80));
+    values[1]["label"] = json!("é".repeat(LABEL_LIMIT));
     assert!(parse_messages(&messages_text(&values)).is_ok());
 }
 

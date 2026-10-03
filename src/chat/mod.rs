@@ -25,7 +25,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 pub(crate) use domain::collapse_extra_whitespace;
-pub use domain::{Chat, MessageIds};
+pub use domain::{Chat, LABEL_LIMIT, MessageIds};
 pub use error::{Error, Result};
 pub(crate) use load::{rewrite_state, summarize_state, write_state};
 pub(crate) use read::parse_settings;

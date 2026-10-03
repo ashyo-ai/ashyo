@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, Message, ModelMessage, Turn, parse_messages};
+use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Turn, parse_messages};
 use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -40,7 +40,7 @@ use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, a
 use super::completion::Source;
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::format::{wrap, wrap_ranges};
+use super::format::{width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION, box_areas};
 use super::input::NO_CHAT;
 use super::inspector::Itemization;
@@ -5074,9 +5074,9 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     assert_eq!(
         tree_box(&mut app).1[2..],
         [
-            "  ╭─ Label ────────────────────────────────╮",
-            "  │ startQ                                 │",
-            "  ╰────────────────────────────────────────╯",
+            format!("  ╭─ Label {}╮", "─".repeat(LABEL_LIMIT - 6)),
+            format!("  │ startQ{} │", " ".repeat(LABEL_LIMIT - 6)),
+            format!("  ╰{}╯", "─".repeat(LABEL_LIMIT + 2)),
         ],
         "the popup holding the label, drawn under the highlighted row"
     );
@@ -5093,13 +5093,21 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     assert_eq!(saved_label(&id, &turns[0]).as_deref(), Some("opening"));
     ctrl(&mut app, 'l');
     ctrl(&mut app, 'a');
-    type_text(&mut app, &"x".repeat(81));
+    type_text(&mut app, &"x".repeat(LABEL_LIMIT));
+    let buffer = draw(&mut app, 200, 30);
+    let longest = format!("│ {} │", "x".repeat(LABEL_LIMIT));
+    assert!(
+        row(&buffer, row_of(&buffer, "│ xxx")).contains(&longest),
+        "the field exactly as wide as the longest label:\n{}",
+        rows(&buffer).join("\n")
+    );
+    type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Enter]);
-    let too_long = "Label is 81 characters; at most 80 are allowed.";
-    assert_eq!(refused(&mut app).as_deref(), Some(too_long), "too long, the popup open");
+    let too_long = format!("Label is {} characters; at most {LABEL_LIMIT} are allowed.", LABEL_LIMIT + 1);
+    assert_eq!(refused(&mut app), Some(too_long), "too long, the popup open");
     let buffer = draw(&mut app, 120, 30);
-    let at = row_of(&buffer, "│ Label is 81");
-    assert!(row(&buffer, at - 1).contains("│ xxx"), "under the field:\n{}", rows(&buffer).join("\n"));
+    let at = row_of(&buffer, &format!("│ Label is {}", LABEL_LIMIT + 1));
+    assert!(row(&buffer, at - 1).contains("│ x "), "under the field's wrapped last x:\n{}", rows(&buffer).join("\n"));
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, at), "Label is"), at), P.error);
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question");
@@ -5128,6 +5136,14 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         "c╭│╰❯",
         "it opens above its row, within the content window"
     );
+    let buffer = draw(&mut app, 60, 16);
+    let content = app.box_content().0;
+    assert!(usize::from(content.width) < LABEL_LIMIT, "{content:?}");
+    let border = (content.y..content.bottom())
+        .map(|y| cells(&buffer, y, content.x, content.right()).trim().to_owned())
+        .find(|row| row.contains('╭'))
+        .unwrap();
+    assert_eq!(width(&border), usize::from(content.width), "narrowed to a window that cannot hold it");
 }
 
 #[test]

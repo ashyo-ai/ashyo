@@ -42,7 +42,7 @@ impl MessageIds {
     }
 }
 
-const LABEL_LIMIT: usize = 80;
+pub const LABEL_LIMIT: usize = 48;
 
 fn check_label(label: &str) -> Result<()> {
     if label.is_empty() {

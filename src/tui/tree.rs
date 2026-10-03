@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ashyo::chat::{Role, TreeViewKind};
+use ashyo::chat::{LABEL_LIMIT, Role, TreeViewKind};
 use ashyo::view::TreeView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -297,7 +297,7 @@ impl Tree {
             _ if control('l') => {
                 if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
                     let label = self.label_of(node).unwrap_or_default().to_owned();
-                    self.popup = Some(Popup::field("Label", None, label));
+                    self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", None, label) });
                 }
             }
             _ if control('f') => {

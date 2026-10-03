@@ -646,23 +646,23 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
     assert!(chat.time_modified.is_some());
     chat.label_turn("y", "the fork").unwrap();
     assert_eq!(chat.find_turn("y").unwrap().label.as_deref(), Some("the fork"));
-    let limit = "é".repeat(80);
+    let limit = "é".repeat(48);
     chat.label_turn("a", &limit).unwrap();
     assert_eq!(chat.find_turn("a").unwrap().label, Some(limit));
     assert!(matches!(chat.label_turn("zz", "x"), Err(Error::TurnNotFound)));
 }
 
 #[test]
-fn a_label_must_be_one_line_within_80_characters() {
+fn a_label_must_be_one_line_within_48_characters() {
     let mut chat = forked("c");
     for blank in ["", " \t\n "] {
         let error = chat.label_turn("a", blank).unwrap_err();
         assert!(matches!(error, Error::LabelRequired));
         assert_eq!(error.to_string(), "Label must not be empty.");
     }
-    let error = chat.label_turn("a", &"é".repeat(81)).unwrap_err();
-    assert!(matches!(error, Error::LabelTooLong { length: 81 }));
-    assert_eq!(error.to_string(), "Label is 81 characters; at most 80 are allowed.");
+    let error = chat.label_turn("a", &"é".repeat(49)).unwrap_err();
+    assert!(matches!(error, Error::LabelTooLong { length: 49 }));
+    assert_eq!(error.to_string(), "Label is 49 characters; at most 48 are allowed.");
     for text in ["two\nlines", "a\tb", "bell\u{7}"] {
         let error = chat.label_turn("a", text).unwrap_err();
         assert!(matches!(error, Error::LabelNotOneLine { .. }), "{text:?}");
