@@ -543,7 +543,7 @@ fn crlf_and_non_ascii_text_renders_and_copies_as_said() {
 
 #[test]
 fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
-    let (mut app, _events) = start("markdown-fences");
+    let (mut app, _events) = start("markdown-fence-copy");
     let said = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);

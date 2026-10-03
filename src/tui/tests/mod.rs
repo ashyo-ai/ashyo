@@ -1397,6 +1397,22 @@ fn window_blocks(app: &mut App) -> usize {
     shown.len()
 }
 
+#[test]
+fn each_test_stages_its_own_runtime_directory() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tui/tests");
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let source = fs::read_to_string(entry.unwrap().path()).unwrap();
+        for call in ["= start(\"", "= launch(\"", "runtime_with(\""] {
+            names.extend(source.split(call).skip(1).map(|rest| rest.split('"').next().unwrap().to_owned()));
+        }
+    }
+    names.sort();
+    let mut shared: Vec<&String> = names.windows(2).filter(|pair| pair[0] == pair[1]).map(|pair| &pair[0]).collect();
+    shared.dedup();
+    assert!(shared.is_empty(), "tests sharing a runtime directory race on it: {shared:?}");
+}
+
 #[path = "format.rs"]
 mod formats;
 mod inspector;
