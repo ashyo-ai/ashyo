@@ -1,0 +1,615 @@
+use super::*;
+
+#[test]
+fn a_box_has_gos_border_padding_title_and_scrollbar() {
+    let (mut app, _events) = start("box");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let accent = palette(ColorScheme::AshyoDark).border_accent;
+    command(&mut app, "/keys");
+    assert!(matches!(app.boxes.last(), Some(Surface::Keys(0))));
+    let buffer = draw(&mut app, 80, 24);
+    let (border, title, window) = box_areas(buffer.area);
+    assert_eq!((border.x, border.y, border.width, border.height), (11, 3, 58, 18));
+    assert_eq!((buffer[(11, 3)].symbol(), buffer[(68, 3)].symbol(), buffer[(11, 20)].symbol()), ("╭", "╮", "╰"));
+    assert_eq!(fg_at(&buffer, 11, 3), accent);
+    assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
+    assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
+    assert_eq!((title.x, title.y, window.y), (13, 4, 6));
+    assert_eq!(cells(&buffer, 4, 11, 69), format!("│ Keys{}│", " ".repeat(51)), "the title is the box's name");
+    assert!(buffer[(13, 4)].modifier.contains(Modifier::BOLD));
+    assert_eq!(cells(&buffer, 5, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
+    assert!((11..69).all(|x| fg_at(&buffer, x, 5) == accent), "in the border's color");
+    assert!(row(&buffer, 6).contains("enter"));
+    let (content, below) = app.box_content();
+    assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
+    assert_eq!(
+        [cells(&buffer, below.y, window.x, window.right()), cells(&buffer, below.y + 1, window.x, window.right())],
+        ["─".repeat(54), format!("↑↓ scroll, esc: close{}", " ".repeat(33))],
+        "a two-row footer: its rule and its keys"
+    );
+    assert_eq!((fg_at(&buffer, window.x, below.y), fg_at(&buffer, window.x, below.y + 1)), (P.border, P.muted));
+    let bar = window.right() - 1;
+    assert_eq!((buffer[(bar, window.y)].symbol(), fg_at(&buffer, bar, window.y)), ("█", P.accent));
+    assert_eq!(
+        (buffer[(bar, content.bottom() - 1)].symbol(), fg_at(&buffer, bar, content.bottom() - 1)),
+        ("│", P.border)
+    );
+    click(&mut app, 1, 1);
+    assert!(!app.boxes.is_empty(), "a click outside the box does nothing");
+    type_text(&mut app, "q");
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "the box owns every key");
+    let buffer = draw(&mut app, 200, 200);
+    let (border, title, window) = box_areas(buffer.area);
+    assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Keys");
+    let below = app.box_content().1;
+    assert_eq!(cells(&buffer, below.y + 1, below.x, below.right()).trim_end(), "esc: close");
+    assert_eq!(buffer[(window.right() - 1, window.y)].symbol(), " ", "no bar or scroll hint when it fits");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+}
+
+#[test]
+fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
+    let (mut app, _events) = start("menu-tight");
+    chat_with_turns(&mut app, 30);
+    to_transcript(&mut app);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Tab]);
+    let menu = |app: &mut App| -> Vec<String> {
+        let buffer = draw(app, 80, 12);
+        (4..8).map(|y| cells(&buffer, y, 2, 19)).collect()
+    };
+    assert_eq!(
+        menu(&mut app),
+        ["╭───────────────╮", "│ ❯ Disable   █ │", "│   Delete    │ │", "╰───────────────╯"],
+        "capped in height to the room below, the bar widening it"
+    );
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(
+        menu(&mut app)[1..3],
+        ["│   Move down │ │", "│ ❯ Edit      █ │"],
+        "the list scrolls to keep the highlight in view"
+    );
+    let area = Rect::new(0, 0, 40, 10);
+    let detail = Some("Gone for good, every one of them.".to_owned());
+    let mut question = Popup::confirm("Delete everything?", detail);
+    let mut buffer = Buffer::empty(area);
+    question.draw(&mut buffer, area, (36, 0));
+    assert_eq!(
+        rows(&buffer)[1..6],
+        [
+            "                    ╭─ Delete everyt… ─╮",
+            "                    │ Gone for good,   │",
+            "                    │ every one of th… │",
+            "                    │ ❯ Keep           │",
+            "                    │   Delete         │",
+        ],
+        "shifted left inside the container, its title and detail cut"
+    );
+    assert_eq!((fg_at(&buffer, 22, 2), buffer[(23, 1)].modifier), (P.muted, Modifier::BOLD));
+    let mut buffer = Buffer::empty(Rect { height: 4, ..area });
+    question.draw(&mut buffer, Rect { height: 4, ..area }, (36, 1));
+    assert_eq!(
+        rows(&buffer)[1..],
+        [
+            "                    ╭─ Delete everyt… ─╮",
+            "                    │ ❯ Keep         █ │",
+            "                    ╰──────────────────╯"
+        ],
+        "with no room on either side it covers the anchor row, the detail giving way first"
+    );
+}
+
+#[test]
+fn each_request_returns_at_once_and_answers_in_its_surface() {
+    let (mut app, _events) = start("never-blocks-picker");
+    let held = serve_held(|_| (200, MODELS.to_owned()));
+    app.list_models = loopback_models(held.port);
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    ctrl(&mut app, 'p');
+    assert!(held.holding(), "the key returned with the listing unanswered");
+    assert_eq!(held.arrived(), "/api/v1/models");
+    let buffer = draw(&mut app, 80, 24);
+    let top = app.layout.dock_top();
+    assert_eq!(
+        (row(&buffer, top), fg_at(&buffer, 2, top)),
+        ("  Loading models...".to_owned(), P.muted),
+        "the loading row"
+    );
+    type_text(&mut app, "model-");
+    assert!(composer(&app) == "model-" && held.holding(), "keys are taken meanwhile");
+    held.release();
+    assert_eq!(
+        dock_values(&mut app),
+        ["test/model-1", "test/model-3"],
+        "the rows replace it, narrowed by what was typed"
+    );
+
+    let (mut app, _events) = start("never-blocks-settings-lists");
+    let held = serve_held(|_| (200, MODELS.to_owned()));
+    app.list_models = loopback_models(held.port);
+    let gate = Gate::default();
+    let providers = gate.clone();
+    app.list_model_providers = Arc::new(move |_, _| {
+        providers.pass();
+        Ok(listed_providers())
+    });
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    open_settings(&mut app, Category::Connection);
+    select_row(&mut app, "Model", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(held.holding());
+    held.arrived();
+    assert_shows(&mut app, "Loading models...");
+    type_text(&mut app, "three");
+    held.release();
+    assert_eq!(list_labels(&mut app), ["Model Three •"], "the models replace it, narrowed by what was typed");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    select_row(&mut app, "Model providers", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_shows(&mut app, "Loading...");
+    assert_hides(&mut app, NOTHING_TO_ADD);
+    gate.open();
+    assert_eq!(list_labels(&mut app), ["AtlasCloud · atlas-cloud", "Chutes · chutes", "nameless"]);
+
+    let (mut app, _events) = start("never-blocks-test");
+    let held = serve_held(koboldcpp_backend);
+    new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    open_settings(&mut app, Category::Connection);
+    select_row(&mut app, "Connection", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(held.holding(), "the key returned with the test unanswered");
+    assert_eq!(held.arrived(), "/api/extra/generate/stream");
+    assert_eq!(
+        (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
+        ("Connecting".to_owned(), Some(P.warning))
+    );
+    press(&mut app, &[KeyCode::Up]);
+    assert_ne!(settings(&mut app).current().unwrap().label, "Connection", "keys are taken meanwhile");
+    held.release();
+    settle(&mut app);
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");
+
+    let (mut app, _events) = start("never-blocks-inspector");
+    let held = serve_held(koboldcpp_backend);
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
+    app.runtime.update_chat_settings(&id, &sized).unwrap();
+    command(&mut app, "/inspector");
+    type_text(&mut app, "Hi");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(held.holding(), "the send returned with the prompt's counts unanswered");
+    assert_eq!(held.arrived(), "/api/extra/tokencount");
+    let buffer = draw(&mut app, 120, 40);
+    let (_, title, window) = box_areas(buffer.area);
+    assert_eq!(cells(&buffer, title.y, title.x, title.right()).trim_end(), "Prompt inspector");
+    assert_eq!(footer(&mut app), "esc: cancel", "no protocol while it loads");
+    assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading...", "the loading row");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.live().is_none(), "enter sends nothing before the prompt is there");
+    held.release();
+    settle(&mut app);
+    let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector stays up") };
+    assert!(inspector.artifact.contains("Hi"), "{:?}", inspector.artifact);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.boxes.is_empty() && app.live().is_some(), "enter sends once it is there");
+
+    let (mut app, _events) = start("never-blocks-open");
+    let held = serve_held(koboldcpp_backend);
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    command(&mut app, "/close");
+    app.perform(Action::OpenChat(id.clone()));
+    assert!(held.holding(), "the chat opened with its metadata unanswered");
+    assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
+    let size = |app: &App| app.chat.as_ref().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
+    assert!(shown_chat(&app).id == id && size(&app).is_none());
+    type_text(&mut app, "hello");
+    assert!(composer(&app) == "hello" && held.holding(), "keys are taken meanwhile");
+    held.release();
+    wait_until(&mut app, |app| size(app) == Some(13312));
+}
+
+#[test]
+fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
+    let (mut app, events) = start("never-blocks-dropped");
+    let held = serve_held(|_| (200, MODELS.to_owned()));
+    app.list_models = loopback_models(held.port);
+    let id = new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    ctrl(&mut app, 'p');
+    let Some(Source::Loading(request, _)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
+        panic!("the picker is loading")
+    };
+    press(&mut app, &[KeyCode::Esc]);
+    let listed =
+        vec![ashyo::provider::Model { id: "late/model".to_owned(), name: "Late".to_owned(), context_length: None }];
+    events.send(StreamEvent::Answered { request, answer: ashyo::runtime::Answer::Models(listed) }).unwrap();
+    app.drain_events();
+    assert!(app.dock.is_none() && take_report(&mut app).is_none(), "an answer for a closed dock is dropped");
+    held.release();
+    app.list_models = Arc::new(|_, _| panic!("a listing panicked on purpose"));
+    ctrl(&mut app, 'p');
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some("The model listing panicked."),
+        "a panicking worker is a failed listing"
+    );
+    assert!(app.dock.is_none());
+    assert_hides(&mut app, "Loading models...");
+    command(&mut app, "/close");
+    events.send(StreamEvent::Refreshed { chat_id: id.clone() }).unwrap();
+    events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error: Error::ChatNotLoaded }).unwrap();
+    app.drain_events();
+    assert_eq!(take_report(&mut app), None, "nothing applied to a closed chat");
+    let id = new_chat(&mut app);
+    events.send(StreamEvent::RefreshFailed { chat_id: id, error: Error::ChatNotLoaded }).unwrap();
+    app.drain_events();
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some(Error::ChatNotLoaded.to_string().as_str()),
+        "a refresh that fails is reported on its chat"
+    );
+
+    let (mut app, events) = start("never-blocks-inspector-dropped");
+    let held = serve_held(koboldcpp_backend);
+    let id = new_chat(&mut app);
+    on_koboldcpp(&mut app, held.port);
+    let sized = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(8192))]));
+    app.runtime.update_chat_settings(&id, &sized).unwrap();
+    command(&mut app, "/inspector");
+    type_text(&mut app, "Hi");
+    press(&mut app, &[KeyCode::Enter]);
+    let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens at once") };
+    let request = inspector.loading.expect("loading");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty() && composer(&app) == "Hi", "esc closes it meanwhile, the text stays");
+    events
+        .send(StreamEvent::Answered {
+            request,
+            answer: ashyo::runtime::Answer::Inspection(Box::new(synthetic_prompt())),
+        })
+        .unwrap();
+    app.drain_events();
+    assert!(app.boxes.is_empty(), "an answer for a closed inspector is dropped");
+    held.release();
+    settle(&mut app);
+    let held = serve_held(|path| {
+        if path.ends_with("tokencount") { (200, r#"{"value":5000}"#.to_owned()) } else { koboldcpp_backend(path) }
+    });
+    on_koboldcpp(&mut app, held.port);
+    let tiny = settings_patch!(connection_overrides: Map::from_iter([("context_size".to_owned(), json!(64))]));
+    app.runtime.update_chat_settings(&id, &tiny).unwrap();
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(app.boxes.last(), Some(Surface::Inspector(_))));
+    held.release();
+    let reported = failure(&mut app);
+    assert!(app.boxes.is_empty() && reported.is_some(), "a failed inspection closes the inspector and is reported");
+}
+
+#[test]
+fn a_box_popup_opens_under_its_row_or_above_it_near_the_window_s_bottom() {
+    let (mut app, _events) = start("box-popup");
+    new_chat(&mut app);
+    open_settings(&mut app, Category::Participants);
+    select_row(&mut app, "Preset", 1);
+    press(&mut app, &[KeyCode::Tab]);
+    for (height, edge, below) in [(30, "╭", true), (20, "╰", false)] {
+        let buffer = draw(&mut app, 80, height);
+        let window = box_areas(buffer.area).2;
+        let marker = (window.y..window.bottom())
+            .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
+            .filter(|&(x, y)| buffer[(x, y)].symbol() == "❯")
+            .min_by_key(|&(x, _)| x);
+        let (x, y) = marker.expect("the highlighted row's marker");
+        assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
+        let border = if below { y + 1 } else { y - 1 };
+        assert_eq!(
+            buffer[(x + MARKER_WIDTH, border)].symbol(),
+            edge,
+            "at the row's text start, {} it:\n{}",
+            if below { "under" } else { "above" },
+            rows(&buffer).join("\n")
+        );
+    }
+}
+
+#[test]
+fn a_persona_rename_reaches_the_built_name_of_a_parked_chat() {
+    let (mut app, _events) = start("persona-rename-parked");
+    let persona = settings_patch!(persona: Some("Ada".to_owned()));
+    for name in [None, Some("Own")] {
+        let id = new_chat(&mut app);
+        app.runtime.update_chat_settings(&id, &persona).unwrap();
+        if let Some(name) = name {
+            app.perform(Action::RenameChat(name.to_owned()));
+        }
+    }
+    new_chat(&mut app);
+    app.perform(Action::RenamePreset(Kind::Persona, "Ada".to_owned(), "Ida".to_owned()));
+    ctrl(&mut app, 's');
+    assert_eq!(picker_rows(&mut app), ["User / Assistant", "Own", "Ida / Assistant"]);
+}
+
+#[test]
+fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
+    let (mut app, _events) = launch("picker");
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
+    let buffer = draw(&mut app, 80, 24);
+    assert!(row(&buffer, 23).is_empty() && (0..3).all(|y| row(&buffer, y).is_empty()), "with no chat only messages");
+    assert_eq!(picker_box(&mut app).1[0], "  (no known chats)");
+    type_text(&mut app, "q");
+    assert!(!app.quit, "the box owns the keys");
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
+    assert!(app.chat.is_none() && !app.boxes.is_empty(), "nothing with nothing");
+    type_text(&mut app, "  ");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.chat.is_none(), "blanks name nothing");
+    press(&mut app, &[KeyCode::Esc]);
+    type_text(&mut app, "Book  club");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.boxes.is_empty());
+    let book = shown_chat(&app).id.clone();
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Book club", "created by the name, collapsed");
+    command(&mut app, "/close");
+    press(&mut app, &[KeyCode::Esc]);
+    for name in ["Tea party", "Picnic", "Garden tea"] {
+        saved_chat(&app, name);
+    }
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Shall we  have\ntea?");
+    app.runtime.rename_chat(&id, "Tea party").unwrap();
+    app.runtime.close_chat(&id).unwrap();
+    ctrl(&mut app, 's');
+    assert_eq!(
+        picker_rows(&mut app),
+        ["Tea party", "Garden tea", "Picnic", "Tea party", "Book club"],
+        "newest modified first"
+    );
+    let (title, rows) = picker_box(&mut app);
+    assert_eq!((title.as_str(), footer(&mut app).as_str()), ("Chats", "enter: open, tab: actions, esc: close"));
+    assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert!(
+        shown_chat(&app).name() == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer,
+        "enter opens the highlighted chat and takes the picker down"
+    );
+    command(&mut app, "/new");
+    command(&mut app, "/chat temp");
+    let temporary = shown_chat(&app).id.clone();
+    command(&mut app, "/chat");
+    assert_eq!(
+        picker_rows(&mut app)[..3],
+        ["User / Assistant", "Garden tea", "─"],
+        "the open chats pinned, the one shown last first, a temporary chat never listed"
+    );
+    assert!(picker(&mut app).rows().iter().all(|row| !matches!(row, Row::Chat(entry) if entry.id == temporary)));
+    assert_eq!(picker_box(&mut app).1[2], format!("  {}", "─".repeat(82)));
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(picker(&mut app).cursor, 3, "the rule is stepped over");
+    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(picker(&mut app).cursor, 1);
+    type_text(&mut app, "tea");
+    assert_eq!(picker_rows(&mut app), ["Garden tea", "─", "Tea party", "Tea party"], "narrowed ignoring case");
+    assert_eq!(picker(&mut app).chosen().unwrap().label, "Garden tea", "the highlight stays on its chat");
+    assert_eq!(footer(&mut app), "enter: open, esc: clear");
+    assert_eq!(search_row(&mut app), ("🔍 tea".to_owned(), true), "the search, the cursor after it");
+    assert_eq!(
+        picker_box(&mut app).1[1..3],
+        ["❯ Garden tea".to_owned(), format!("  {}", "─".repeat(82))],
+        "the matches below"
+    );
+    type_text(&mut app, " x");
+    assert!(picker_rows(&mut app).is_empty());
+    let rows = picker_box(&mut app).1;
+    assert_eq!(footer(&mut app), "enter: create, esc: clear");
+    assert_eq!(rows[1], "  (nothing here says \"tea x\" — enter creates it, esc clears it)");
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
+    assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(picker(&mut app).text.is_empty() && picker_rows(&mut app).len() == 7, "esc clears the text first");
+    assert_eq!(picker_box(&mut app).1[0], "  User / Assistant", "and the search row goes");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "then closes");
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 's');
+    assert!(app.boxes.is_empty(), "ctrl+s closes what it opened");
+
+    ctrl(&mut app, 's');
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows, "a chat never saved has no actions");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(asked(&app), (None, None, vec!["Details".to_owned(), "Delete".to_owned()]), "tab opens a menu");
+    assert_eq!(picker_box(&mut app).0, "Chats", "the title reads the box's name alone");
+    assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
+    type_text(&mut app, "x");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(picker(&mut app).text, "", "the menu owns the keys");
+    let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
+    app.handle_input(Event::Mouse(MouseEvent {
+        kind: MouseEventKind::ScrollDown,
+        column: 10,
+        row: 10,
+        modifiers: KeyModifiers::NONE,
+    }));
+    assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
+    press(&mut app, &[KeyCode::Enter]);
+    let rows = picker_box(&mut app).1;
+    assert_eq!(footer(&mut app), "esc: back");
+    let entry = app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap();
+    assert_eq!(
+        rows[..10],
+        [
+            "Tea party".to_owned(),
+            "Shall we have tea?".to_owned(),
+            String::new(),
+            "Persona: User".to_owned(),
+            "Character: Assistant".to_owned(),
+            "Turns: 1".to_owned(),
+            format!("Size: {}", super::format::size(entry.file_size)),
+            format!("Created: {}", super::format::time(entry.meta.time_created)),
+            format!("Modified: {}", super::format::maybe_time(entry.meta.time_modified)),
+            "Duration: —".to_owned(),
+        ]
+    );
+    assert_eq!(super::format::duration(3903), "     1h  5m  3s", "fixed-width units");
+    assert_eq!(super::format::duration(42), "            42s");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(
+        picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id,
+        "esc returns to the rows"
+    );
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    asks_delete(&mut app, "Delete Tea party?", None);
+    backs_to_menu(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "enter on keep keeps it");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Esc]);
+    assert_eq!(picker(&mut app).mode, Mode::Rows, "esc closes the menu");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "enter on delete deletes it");
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/close");
+    let doomed = saved_chat(&app, "Doomed");
+    let shown = shown_chat(&app).id.clone();
+    app.perform(Action::OpenChat(doomed.clone()));
+    add_user_turn(&app, &doomed, "Not saved yet");
+    ctrl(&mut app, 's');
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    assert!(
+        picker_box(&mut app).1.contains(&"Turns: 1".to_owned())
+            && app.runtime.list_chats().iter().find(|entry| entry.meta.id == doomed).unwrap().meta.turn_count == 0,
+        "an open chat's details are its own, ahead of its last save"
+    );
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    assert_eq!(shown_chat(&app).id, shown, "the shown chat deleted, the one shown before it is shown");
+    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "the picker stays up");
+    assert!(app.parked.iter().all(|(chat, _)| chat.id != doomed));
+    press(&mut app, &[KeyCode::Esc]);
+    while app.chat.is_some() {
+        command(&mut app, "/close");
+    }
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "the last close opens it");
+    let _ = book;
+}
+
+#[test]
+fn the_model_picker_lists_narrows_and_sets_the_chats_model() {
+    let (mut app, _events) = start("model-picker");
+    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    new_chat(&mut app);
+    on_openrouter(&mut app, "test/model-3");
+    ctrl(&mut app, 'p');
+    assert_eq!(
+        dock_rows(&mut app),
+        [
+            "❯ Model One      test/model-1                                   262144 context",
+            "  Auto Router    openrouter/auto",
+            "  Model Three •  test/model-3                                     8192 context",
+        ],
+        "the name, the chat's marked, its id, and its context when known"
+    );
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(composer(&app), "", "tab takes no model");
+    for (typed, listed, why) in [
+        ("AUTO", vec!["openrouter/auto"], "by name or id, any case"),
+        ("model-", vec!["test/model-1", "test/model-3"], "narrowed"),
+    ] {
+        replace(&mut app, typed);
+        assert_eq!(dock_values(&mut app), listed, "{why}");
+    }
+    type_text(&mut app, "x");
+    assert_eq!(dock_rows(&mut app), ["  no model matches"], "up with no row");
+    press(&mut app, &[KeyCode::Backspace, KeyCode::Down, KeyCode::Enter]);
+    assert!(app.dock.is_none() && composer(&app).is_empty(), "enter sets the model and empties the composer");
+    assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-3"));
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "model-", "the emptying a step");
+    clear(&mut app);
+    command(&mut app, "/model");
+    assert_eq!(dock_values(&mut app).len(), 3, "a bare /model opens it too");
+    press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
+    assert!(app.dock.is_none() && shown_chat(&app).status.model.as_deref() == Some("test/model-3"), "esc closes it");
+    type_text(&mut app, "draft");
+    ctrl(&mut app, 'p');
+    assert!(app.dock.is_none(), "ctrl+p only from an empty composer");
+    app.composer.take();
+    to_transcript(&mut app);
+    ctrl(&mut app, 'p');
+    assert!(app.dock.is_none(), "and with the composer focused");
+    command(&mut app, "/model");
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(shown_chat(&app).status.model.as_deref(), Some("test/model-1"));
+    assert_eq!(app.history[0].text, "/model", "the command is recorded; the chord is not");
+    command(&mut app, "/model some/unlisted-model");
+    assert!(app.dock.is_none() && composer(&app).is_empty());
+    assert_eq!(
+        row(&draw(&mut app, 80, 24), 23),
+        "User / Assistant · openrouter/some/unlisted-model",
+        "a model named is set outright"
+    );
+    command(&mut app, "/model two words");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /model <id>"));
+}
+
+#[test]
+fn every_box_keeps_one_blank_beside_its_border_and_bar() {
+    let (mut app, _events) = start("right-padding");
+    let id = app.runtime.create_chat(None);
+    for n in 0..30 {
+        add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
+        saved_chat(&app, &format!("Chat {n}"));
+    }
+    app.perform(Action::OpenChat(id));
+    let edge = |app: &mut App, (width, height): (u16, u16)| {
+        let buffer = draw(app, width, height);
+        let (border, _, window) = box_areas(buffer.area);
+        let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
+        let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
+        let bar = window.right() - 1;
+        let barred: Vec<u16> = (window.y..window.bottom()).filter(|&y| "█│".contains(&at(bar, y))).collect();
+        let rows = if barred.is_empty() { (window.y..window.bottom()).collect() } else { barred.clone() };
+        let end = if barred.is_empty() { window.right() } else { bar };
+        let last = rows.iter().filter_map(|&y| (window.x..end).rev().find(|&x| at(x, y) != " ")).max().unwrap();
+        let bar: String = barred.iter().map(|&y| at(bar, y)).collect();
+        (padding, bar, border.right() - 1 - last)
+    };
+    let itemization = || {
+        let prompt = Some(synthetic_prompt());
+        let status = ItemizationStatus::Recorded;
+        let itemization = context::Itemization { status, prompt, moved: false };
+        Surface::Itemization(Box::new(Itemization::new(itemization)))
+    };
+    for (open, fits, reaches) in [
+        ("/settings", (200, 80), true),
+        ("/library", (200, 80), true),
+        ("/chat", (200, 80), true),
+        ("/keys", (200, 200), false),
+        ("/tree", (200, 80), true),
+        ("itemization", (200, 80), false),
+    ] {
+        if open == "itemization" {
+            app.boxes.push(itemization());
+        } else {
+            command(&mut app, open);
+        }
+        let (padding, bar, gap) = edge(&mut app, fits);
+        assert!(padding.trim().is_empty() && bar.is_empty(), "{open}: one blank before the border, no bar");
+        assert!(gap == 2 || (!reaches && gap > 2), "{open}: fitting, a full row ends {gap} columns from the border");
+        let (padding, bar, gap) = edge(&mut app, (80, 14));
+        assert!(padding.trim().is_empty(), "{open}: one blank between the bar and the border");
+        assert!(bar.contains('█'), "{open}: the bar is drawn");
+        assert!(gap == 4 || (!reaches && gap > 4), "{open}: scrolling, a full row ends {gap} columns from the border");
+        app.boxes.clear();
+    }
+}

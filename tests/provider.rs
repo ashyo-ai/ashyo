@@ -1384,7 +1384,8 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
         ProviderKey::all().flat_map(|key| [key.name(), key.label()]).map(str::to_lowercase).collect();
     let mut named = Vec::new();
     for path in files(&src) {
-        if path.starts_with(src.join("provider")) || path.file_name().is_some_and(|name| name == "tests.rs") {
+        let tests = |path: &Path| path.file_name().is_some_and(|name| name == "tests.rs" || name == "tests");
+        if path.starts_with(src.join("provider")) || tests(&path) || path.parent().is_some_and(tests) {
             continue;
         }
         let Ok(text) = fs::read_to_string(&path) else {

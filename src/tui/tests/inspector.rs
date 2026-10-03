@@ -1,0 +1,297 @@
+use super::*;
+
+#[test]
+fn the_status_line_shows_inspect_while_the_inspector_is_on() {
+    let (mut app, _events) = start("status-inspect");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let id = new_chat(&mut app);
+    let connection = json!({"model": "z-ai/glm-4.6"}).as_object().unwrap().clone();
+    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
+    app.runtime.update_chat_settings(&id, &patch).unwrap();
+    app.runtime.rename_chat(&id, "Picnic").unwrap();
+    shown_chat_mut(&mut app).view.name = Some("Picnic".to_owned());
+    app.refresh();
+    command(&mut app, "/inspector");
+    let buffer = draw(&mut app, 80, 24);
+    let line = row(&buffer, 23);
+    assert_eq!(line, "Picnic · openrouter/z-ai/glm-4.6 · inspect");
+    assert_eq!(fg_at(&buffer, column_of(&line, "inspect"), 23), palette(ColorScheme::AshyoDark).warning);
+    assert_eq!(row(&draw(&mut app, 30, 24), 23), "Picnic · inspect", "the model goes first");
+    command(&mut app, "/inspector");
+    assert_eq!(row(&draw(&mut app, 80, 24), 23), "Picnic · openrouter/z-ai/glm-4.6");
+}
+
+#[test]
+fn the_inspector_shows_each_generation_before_it_sends_it() {
+    let (mut app, _events) = start("inspector-toggle");
+    new_chat(&mut app);
+    type_text(&mut app, "/insp");
+    assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: off");
+    command(&mut app, "/inspector");
+    assert!(shown_chat(&app).inspector);
+    type_text(&mut app, "/insp");
+    assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: on");
+
+    for path in ["send", "swipe", "continue"] {
+        let (mut app, _events) = start(&format!("inspector-{path}"));
+        let id = app.runtime.create_chat(None);
+        add_user_turn(&app, &id, "Go on.");
+        let tail = add_model_turn(&app, &id, "It was late.", "");
+        app.perform(Action::OpenChat(id.clone()));
+        connect(&mut app, &id);
+        let model = settings_patch!(connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]));
+        app.runtime.update_chat_settings(&id, &model).unwrap();
+        app.refresh();
+        command(&mut app, "/inspector");
+        let generate = match path {
+            "send" => Generate::Send("Hi".to_owned()),
+            "swipe" => Generate::Swipe(tail.id.clone()),
+            _ => Generate::Continue(tail.id.clone()),
+        };
+        let open = |app: &mut App| match path {
+            "send" => {
+                app.focus = Focus::Composer;
+                if composer(app).is_empty() {
+                    type_text(app, "Hi");
+                }
+                press(app, &[KeyCode::Enter]);
+            }
+            "swipe" => {
+                app.focus = Focus::Transcript;
+                press(app, &[KeyCode::Right]);
+            }
+            _ => act(app, "Continue"),
+        };
+        open(&mut app);
+        assert_eq!(failure(&mut app), None, "{path}");
+        let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("{path} opens the inspector") };
+        assert_eq!(inspector.generate, generate);
+        let (title, window) = box_at(&mut app, 120, 40);
+        assert_eq!(title, "Prompt inspector");
+        let rule = "─".repeat(usize::from(app.box_content().1.width));
+        assert_eq!(footer_rows(&mut app), [rule, "enter: send, esc: cancel".to_owned()], "the rule and the keys");
+        assert!(window.iter().any(|row| row.contains("Go on.")), "{window:?}");
+        press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
+        assert!(app.boxes.is_empty() && app.live().is_none(), "esc cancels");
+        if path == "send" {
+            assert_eq!(composer(&app), "Hi", "the text stays");
+        }
+        open(&mut app);
+        settle(&mut app);
+        press(&mut app, &[KeyCode::Enter]);
+        assert!(app.boxes.is_empty(), "enter sends");
+        assert_eq!(app.live().map(|live| &live.generate), Some(&generate));
+        if path == "send" {
+            assert_eq!(composer(&app), "");
+        }
+    }
+}
+
+#[test]
+fn the_itemization_cycles_its_three_views_by_tab() {
+    let (mut app, _events) = start("itemization");
+    let id = app.runtime.create_chat(None);
+    add_model_turn(&app, &id, "Answer.", "");
+    app.perform(Action::OpenChat(id));
+    act(&mut app, "Itemization");
+    assert_eq!(box_title(&mut app), "Prompt itemization");
+    assert_eq!(footer(&mut app), "esc: close");
+    assert_shows(&mut app, "Not recorded");
+    assert_shows(&mut app, "Nothing to show for this message.");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(view(&mut app), ItemizationView::Overview, "no views");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    let itemization =
+        context::Itemization { status: ItemizationStatus::Recorded, prompt: Some(synthetic_prompt()), moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    assert_eq!(footer(&mut app), "esc: close");
+    for text in [
+        "Recorded",
+        "Request: Send",
+        "Chat history (3): 1,000 tokens (83%)",
+        "  Persona description: 200",
+        "Total tokens in prompt: 1,200",
+        "Remaining: 2,800",
+        "Evicted messages (2): 1,500 tokens",
+        "  Evicted oldest-first to fit the context budget.",
+    ] {
+        assert_shows(&mut app, text);
+    }
+    let bar = rows(&draw(&mut app, 160, 50)).into_iter().find(|line| line.contains('█')).unwrap();
+    assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 30%") && !bar.contains("Used:"), "{bar:?}");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
+    assert_shows(&mut app, "▶ Chat Message Hello there ");
+    assert_shows(&mut app, "▶ System prompt Be kind. ");
+    assert_shows(&mut app, "A long reply. A long r");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_shows(&mut app, "▼ System prompt ");
+    assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
+    assert_shows(&mut app, "  Be kind.");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Prompt, "esc: close".to_owned()));
+    assert_shows(&mut app, "the prompt");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(view(&mut app), ItemizationView::Overview, "tab cycles");
+    let (breakdown, overview, prompt) =
+        (ItemizationView::Breakdown, ItemizationView::Overview, ItemizationView::Prompt);
+    for (shown, why) in [
+        (prompt, "shift+tab from the overview: the last view"),
+        (breakdown, "back"),
+        (overview, "back again"),
+        (prompt, "wrapping"),
+    ] {
+        chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
+        assert_eq!(view(&mut app), shown, "{why}");
+    }
+    let mut prompt = synthetic_prompt();
+    prompt.artifact.clear();
+    let status = ItemizationStatus::Recorded;
+    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
+    app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    for shown in [breakdown, overview, breakdown] {
+        press(&mut app, &[KeyCode::BackTab]);
+        assert_eq!(view(&mut app), shown, "no prompt artifact: two views");
+    }
+}
+
+#[test]
+fn the_itemization_shows_its_views_as_tabs_atop_the_window() {
+    let (mut app, _events) = start("itemization-tabs");
+    app.ui.color_scheme = ColorScheme::VioletMist;
+    let p = palette(ColorScheme::VioletMist);
+    let open = |app: &mut App, artifact: &str| {
+        let mut prompt = synthetic_prompt();
+        prompt.artifact = artifact.to_owned();
+        let (status, prompt) = (ItemizationStatus::Recorded, Some(prompt));
+        let itemization = context::Itemization { status, prompt, moved: false };
+        app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    };
+    open(&mut app, "the prompt");
+    let bar = |band: &str| (" Overview   Breakdown   Prompt as sent".to_owned(), band.to_owned());
+    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Overview "), "the first content row, the current on the accent");
+    assert_eq!(box_at(&mut app, 120, 30).1[1], "Recorded", "the view beneath it");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(tab_bar(&mut app, 120, 30), bar(" Breakdown "), "tab moves the band");
+    press(&mut app, &[KeyCode::Tab]);
+    ctrl(&mut app, 'a');
+    assert_eq!(
+        tab_bar(&mut app, 30, 20),
+        (" Prompt as sent".to_owned(), " Prompt as sent ".to_owned()),
+        "kept in view"
+    );
+    let buffer = draw(&mut app, 120, 30);
+    let window = app.box_content().0;
+    let tabs = cells(&buffer, window.y, window.x, window.right());
+    click(&mut app, window.x + column_of(&tabs, "Breakdown"), window.y);
+    assert_eq!(view(&mut app), ItemizationView::Breakdown, "a click on Breakdown switches to it");
+    assert!(app.selected_text().is_none(), "and takes the prompt's selection down");
+    open(&mut app, "");
+    let buffer = draw(&mut app, 120, 30);
+    let colors = ["Overview", "Breakdown", "Prompt as sent"]
+        .map(|label| fg_at(&buffer, window.x + column_of(&tabs, label), window.y));
+    assert_eq!(colors, [p.on_accent, p.dim, p.muted], "with no artifact, Prompt as sent unavailable");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    assert_eq!(view(&mut app), ItemizationView::Overview, "and skipped by tab");
+}
+
+#[test]
+fn an_itemization_breakdown_row_right_aligns_its_count() {
+    let (mut app, _events) = start("itemization-breakdown");
+    let status = ItemizationStatus::Recorded;
+    let prompt = Some(synthetic_prompt());
+    let itemization = context::Itemization { status, prompt, moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    press(&mut app, &[KeyCode::Tab]);
+    let width = usize::from(box_areas(Rect::new(0, 0, 120, 40)).2.width);
+    let padded = |rows: &[String], lead: &str, count: &str| {
+        let row = rows.iter().find(|row| row.starts_with(lead)).unwrap_or_else(|| panic!("no row {lead:?}"));
+        let gap = row.strip_prefix(lead).and_then(|rest| rest.strip_suffix(count));
+        assert!(
+            gap.is_some_and(|gap| !gap.is_empty() && gap.trim().is_empty()),
+            "{row:?}: {lead:?}, spaces, {count:?}"
+        );
+        row.chars().count()
+    };
+    let rows = box_at(&mut app, 120, 40).1;
+    assert_eq!(padded(&rows, "▶ Chat Message Hello there", "4 tokens"), width, "a short preview's count ends the row");
+    let long = rows.iter().find(|row| row.starts_with("▶ Chat Message · Turn 3")).unwrap();
+    assert!(long.ends_with("… 40 tokens"), "the cut, one space, the count: {long:?}");
+    assert_eq!(long.chars().count(), width, "counts end in the same column");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    let rows = box_at(&mut app, 120, 40).1;
+    assert_eq!(padded(&rows, "▼ System prompt", "3 tokens"), width, "an open row: header and count, no preview");
+}
+
+#[test]
+fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
+    const NOTE: &str = "Moved after it was generated. This is the context it was generated from, not its context now.";
+    let (mut app, _events) = start("itemization-moved");
+    let open = |app: &mut App, moved| {
+        let status = ItemizationStatus::Recorded;
+        let prompt = Some(synthetic_prompt());
+        let itemization = context::Itemization { status, prompt, moved };
+        app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
+    };
+    open(&mut app, false);
+    assert_hides(&mut app, "Moved after it was generated.");
+    open(&mut app, true);
+    let buffer = draw(&mut app, 160, 50);
+    let (_, _, window) = box_areas(buffer.area);
+    let note = row_of(&buffer, NOTE);
+    assert!(row(&buffer, note - 1).contains(ItemizationStatus::Recorded.description()), "under the status description");
+    assert_eq!(cells(&buffer, note + 1, window.x, window.right()).trim(), "", "before the blank row");
+    assert_eq!(fg_at(&buffer, window.x, note), P.muted);
+}
+
+#[test]
+fn the_prompt_as_sent_selects_and_copies_exactly() {
+    let (mut app, _events) = start("itemization-copy");
+    app.ui.color_scheme = ColorScheme::AshyoDark;
+    let selection = palette(ColorScheme::AshyoDark).selection;
+    let artifact = "  Leading spaces.\n\nA line long enough to wrap across the box at its width.\nEnd.";
+    let mut prompt = synthetic_prompt();
+    prompt.artifact = artifact.to_owned();
+    let status = ItemizationStatus::Recorded;
+    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    ctrl(&mut app, 'a');
+    let buffer = draw(&mut app, 60, 24);
+    let window = box_areas(buffer.area).2;
+    let (lead, long) = (row_of(&buffer, "  Leading spaces."), row_of(&buffer, "A line long"));
+    let band = |buffer: &Buffer, y: u16| {
+        let x: Vec<u16> = (0..buffer.area.width).filter(|&x| buffer[(x, y)].bg == selection).collect();
+        x.first().map(|&from| (from, x.len() as u16))
+    };
+    let shown = cells(&buffer, long, window.x, window.right()).trim_end().to_owned();
+    assert_eq!(
+        (band(&buffer, lead), band(&buffer, lead + 1), band(&buffer, long), band(&buffer, lead - 1)),
+        (Some((window.x, 17)), None, Some((window.x, shown.chars().count() as u16)), None),
+        "the leading spaces and the text banded, the padding, the blank row, and the status lines bare"
+    );
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.last(), Some(&clipboard::copy(artifact)), "the whole artifact, byte for byte");
+    assert!(app.selected_text().is_none() && app.boxes.len() == 1);
+    let next = cells(&buffer, long + 1, window.x, window.right()).trim_end().to_owned();
+    let (from, to) = (artifact.find("long").unwrap(), artifact.find(next.as_str()).unwrap() + 3);
+    assert_eq!(&artifact[to - 4..to - 3], " ", "the wrap consumed a space");
+    let start = column_of(&row(&buffer, long), "long");
+    let backward = drag_select(&mut app, (window.x + 2, long + 1), (start, long));
+    assert_eq!(backward, &artifact[from..to], "both ends' characters, whichever comes first");
+    assert_eq!(drag_select(&mut app, (start, long), (window.x + 2, long + 1)), &artifact[from..to]);
+    draw(&mut app, 90, 30);
+    assert_eq!(app.selected_text().as_deref(), Some(&artifact[from..to]), "a resize keeps the text");
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.last(), Some(&clipboard::copy(&artifact[from..to])));
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(app.selected_text().is_none(), "another view takes it down");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    ctrl(&mut app, 'a');
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.selected_text().is_none() && app.boxes.len() == 1, "the first esc takes it down");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty(), "the next closes the box");
+}
