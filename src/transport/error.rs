@@ -16,7 +16,7 @@ pub enum Error {
     Http(#[source] ureq::Error),
     #[error("HTTP request timed out.")]
     Stalled,
-    #[error("Request timed out.")]
+    #[error("The response was cut off.")]
     Read(#[source] io::Error),
     #[error("Error: {0}")]
     Stream(String),

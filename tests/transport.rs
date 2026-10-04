@@ -360,6 +360,25 @@ fn a_stream_event_that_is_not_json_fails_to_decode() {
 }
 
 #[test]
+fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
+    let runtime = runtime("stream-cut-off", None);
+    let (port, _requests) = serve(|stream| {
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\n\r\n";
+        stream.write_all(head.as_bytes()).unwrap();
+        stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
+        stream.flush().unwrap();
+    });
+    let mut contents = Vec::new();
+    let error =
+        runtime.run_request_stream(&request(port, 300), |delta| contents.push(delta.content.clone())).unwrap_err();
+    assert!(matches!(error, Error::Read(_)), "{error:?}");
+    assert_eq!(error.to_string(), "The response was cut off.");
+    let source = std::error::Error::source(&error).unwrap();
+    assert_eq!(Chain(&error).to_string(), format!("The response was cut off.; caused by: {source}"));
+    assert_eq!(contents, ["a"]);
+}
+
+#[test]
 fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     let runtime = runtime("stalled", None);
     let events = "data: {\"token\":\"a\"}\n\n";
