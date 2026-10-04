@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use ashyo::chat::{
     Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, TreeViewKind, Turn,
@@ -368,6 +369,15 @@ fn tree(tree: &[(&str, Option<&str>)], leaf: &str) -> Chat {
 
 fn forked(leaf: &str) -> Chat {
     tree(&[("a", None), ("b", Some("a")), ("c", Some("b")), ("x", Some("b")), ("y", Some("x"))], leaf)
+}
+
+#[test]
+fn a_turns_position_takes_one_pass_over_a_long_chat() {
+    let ids: Vec<String> = (0..50_000).map(|n| n.to_string()).collect();
+    let chat = chat_of(&ids.iter().map(String::as_str).collect::<Vec<_>>());
+    let started = Instant::now();
+    assert_eq!(chat.turn_position("49999").unwrap(), 49_999);
+    assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
 }
 
 #[test]

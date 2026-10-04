@@ -148,9 +148,12 @@ impl Chat {
         self.state.leaf.as_deref()
     }
 
+    fn places(&self) -> HashMap<&str, usize> {
+        (self.turns.iter().enumerate()).map(|(index, turn)| (turn.id.as_str(), index)).collect()
+    }
+
     fn path_indices(&self) -> Vec<usize> {
-        let at: HashMap<&str, usize> =
-            (self.turns.iter().enumerate()).map(|(index, turn)| (turn.id.as_str(), index)).collect();
+        let at = self.places();
         let mut path = Vec::new();
         let mut step = self.leaf();
         while let Some(&index) = step.and_then(|id| at.get(id)) {
@@ -178,14 +181,12 @@ impl Chat {
     }
 
     pub fn index_under(&self, parent: Option<&str>) -> usize {
+        let at = self.places();
         let mut index = 0;
         let mut step = parent;
-        while let Some(id) = step {
-            let Ok(turn) = self.find_turn(id) else {
-                break;
-            };
+        while let Some(&turn) = step.and_then(|id| at.get(id)) {
             index += 1;
-            step = turn.parent.as_deref();
+            step = self.turns[turn].parent.as_deref();
         }
         index
     }
