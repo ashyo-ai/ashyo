@@ -518,6 +518,132 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
 }
 
 #[test]
+fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
+    let (mut app, events) = start("tree-searching");
+    let (id, turns) = forked_chat(&mut app);
+    command(&mut app, "/tree");
+    let landed = |app: &mut App| {
+        wait_until(app, |app| !matches!(app.boxes.last(), Some(Surface::Tree(tree)) if tree.searching()))
+    };
+    let hold = Arc::clone(&tree(&mut app).hold);
+    type_text(&mut app, "zzz");
+    let nothing = draw(&mut app, 120, 30);
+    press(&mut app, &[KeyCode::Esc, KeyCode::End]);
+    let counted = || (LAID_TREES.with(Cell::get), LOWERED_TEXTS.with(Cell::get));
+    let before = counted();
+    let held = hold.lock().unwrap();
+    type_text(&mut app, "answer");
+    assert_eq!(tree_box(&mut app).1, ["🔍 answer", "  (searching…)"], "the text at once, one line for the rows");
+    let buffer = draw(&mut app, 120, 30);
+    let (y, line) = (row_of(&buffer, "(searching…)"), row_of(&nothing, "(nothing here says"));
+    let x = column_of(&row(&buffer, y), "(searching…)");
+    assert_eq!((x, y), (column_of(&row(&nothing, line), "(nothing"), line), "where the nothing-here line sits");
+    assert_eq!(fg_at(&buffer, x, y), fg_at(&nothing, x, line), "muted as it is");
+    assert_eq!(counted(), before, "nothing searched on the TUI's thread");
+    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
+    ctrl(&mut app, 'f');
+    ctrl(&mut app, 'l');
+    assert!(tree(&mut app).searching() && popup(&app).is_none(), "a key on a row has no row to act on");
+    assert_eq!(shown_chat(&app).id, id);
+    drop(held);
+    landed(&mut app);
+    assert_eq!(
+        tree_box(&mut app).1,
+        [
+            "🔍 answer",
+            "    assistant: first answer",
+            "    assistant: second answer",
+            "    assistant: second answer again",
+            "❯   assistant: other answer",
+        ],
+        "every row together, the highlight on the row it was on"
+    );
+    assert_eq!(counted(), (before.0 + 1, before.1), "one layout for the six letters, the lowercased text kept");
+    press(&mut app, &[KeyCode::Esc]);
+
+    let held = hold.lock().unwrap();
+    type_text(&mut app, "first");
+    press(&mut app, &[KeyCode::Backspace; 5]);
+    type_text(&mut app, "other");
+    drop(held);
+    landed(&mut app);
+    assert_eq!(
+        tree_box(&mut app).1,
+        ["🔍 other", "    user: other question", "❯   assistant: other answer"],
+        "retyped, only the last search lands"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+
+    let held = hold.lock().unwrap();
+    type_text(&mut app, "first");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(!tree(&mut app).searching(), "esc ends the search at once");
+    assert_eq!(tree_box(&mut app).1, TREE_ROWS, "and brings the tree back");
+    let dropped = DROPPED_SEARCHES.with(Cell::get);
+    drop(held);
+    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) > dropped);
+    assert_eq!(tree_box(&mut app).1, TREE_ROWS, "cleared, its result arrives and is dropped");
+
+    let held = hold.lock().unwrap();
+    type_text(&mut app, "second");
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(tree(&mut app).view == TreeView::ActiveBranch && tree(&mut app).searching(), "tab restarts it");
+    drop(held);
+    landed(&mut app);
+    assert_eq!(
+        tree_box(&mut app).1,
+        ["🔍 second", "  (nothing here says \"second\" — esc clears it)"],
+        "searched in the view tab switched to"
+    );
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
+
+    let held = hold.lock().unwrap();
+    type_text(&mut app, "fourth");
+    add_user_turn(&app, &id, "fourth question");
+    app.refresh();
+    drop(held);
+    landed(&mut app);
+    assert_eq!(
+        tree_box(&mut app).1,
+        ["🔍 fourth", "❯   user: fourth question"],
+        "refreshed, the refreshed tree's rows"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+
+    let held = hold.lock().unwrap();
+    type_text(&mut app, "first");
+    app.perform(Action::SwitchLeaf(Some(turns[6].clone())));
+    assert!(app.boxes.is_empty(), "the tree closed while it searched");
+    let dropped = DROPPED_SEARCHES.with(Cell::get);
+    drop(held);
+    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) > dropped);
+    assert!(app.boxes.is_empty(), "its result arrives and is dropped");
+    command(&mut app, "/tree");
+    assert!(tree(&mut app).search.is_empty() && !tree(&mut app).searching(), "nothing carried into the next tree");
+
+    let dropped = DROPPED_SEARCHES.with(Cell::get);
+    let stray = |request| StreamEvent::Answered { request, answer: Answer::Worked(Worked(Box::new(()))) };
+    for error in [Error::ChatNotLoaded, Error::ApiKeyRequired] {
+        events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error }).unwrap();
+        events.send(stray(0)).unwrap();
+    }
+    type_text(&mut app, "first");
+    assert_eq!(tree_box(&mut app).1[1..], ["❯   user: first question", "    assistant: first answer"]);
+    assert_eq!(
+        (app.notice.clone(), DROPPED_SEARCHES.with(Cell::get) - dropped),
+        (None, 0),
+        "the events that came while it waited are not handled inside the key"
+    );
+    app.drain_events();
+    assert_eq!(DROPPED_SEARCHES.with(Cell::get) - dropped, 2, "none lost");
+    assert_eq!(
+        app.notice,
+        Some(Report::Failure(Error::ApiKeyRequired.to_string())),
+        "but after it, both in the order they came"
+    );
+}
+
+#[test]
 fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
     let (mut app, _events) = start("tree-search");
     let id = app.runtime.create_chat(None);

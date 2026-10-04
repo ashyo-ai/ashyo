@@ -1,14 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ashyo::auth::Method;
 use ashyo::chat::{SettingsPatch, Timestamp, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent};
+use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
 use ashyo::settings_patch;
 use ashyo::view::{ChatView, TurnView};
 use log::error;
@@ -236,6 +236,7 @@ pub enum Capture {
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
+    deferred: VecDeque<StreamEvent>,
     pub ui: Ui,
     pub chat: Option<Chat>,
     pub parked: Vec<(Chat, Transcript)>,
@@ -281,6 +282,11 @@ pub struct App {
 
 type Outcome = Result<(), Failure>;
 
+#[cfg(test)]
+thread_local! {
+    pub static DROPPED_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 type Laid = runtime::Result<(Chat, Blocks)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,6 +311,7 @@ impl App {
         let mut app = App {
             runtime,
             events,
+            deferred: VecDeque::new(),
             ui,
             chat: None,
             parked: Vec::new(),
@@ -501,6 +508,7 @@ impl App {
         if let Some(e) = failure {
             self.fail(e.into());
         }
+        self.start_searches();
     }
 
     pub fn fail(&mut self, failure: Failure) {
@@ -534,6 +542,7 @@ impl App {
                 self.refresh();
             }
         }
+        self.start_searches();
     }
 
     pub fn perform(&mut self, action: Action) {
@@ -1245,10 +1254,49 @@ impl App {
     }
 
     pub fn drain_events(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
+        while let Some(event) = self.deferred.pop_front().or_else(|| self.events.try_recv().ok()) {
             self.handle_event(event);
         }
         self.lay_down();
+    }
+
+    fn start_searches(&mut self) {
+        let mut started = None;
+        for surface in &mut self.boxes {
+            if let Surface::Tree(tree) = surface
+                && let Some(job) = tree.job()
+            {
+                let request = self.runtime.start_request("tree search", move |_| Ok(Answer::Worked(Worked(job()))));
+                tree.started(request);
+                started = Some((request, tree.patience()));
+            }
+        }
+        if let Some((request, patience)) = started {
+            self.await_search(request, patience);
+        }
+    }
+
+    fn await_search(&mut self, request: u64, patience: Duration) {
+        let deadline = Instant::now() + patience;
+        while self.searching(request) {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                return;
+            };
+            match self.events.recv_timeout(left) {
+                Ok(StreamEvent::Answered { request: answered, answer }) if answered == request => {
+                    self.answer(request, Ok(answer));
+                }
+                Ok(StreamEvent::Refused { request: refused, error }) if refused == request => {
+                    self.answer(request, Err(error));
+                }
+                Ok(event) => self.deferred.push_back(event),
+                Err(_) => return,
+            }
+        }
+    }
+
+    fn searching(&self, request: u64) -> bool {
+        (self.boxes.iter()).any(|surface| matches!(surface, Surface::Tree(tree) if tree.awaits(request)))
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
@@ -1366,6 +1414,22 @@ impl App {
     }
 
     pub fn answer(&mut self, request: u64, answer: runtime::Result<Answer>) {
+        for surface in &mut self.boxes {
+            if let Surface::Tree(tree) = surface
+                && tree.awaits(request)
+            {
+                let found = match answer {
+                    Ok(Answer::Worked(Worked(found))) => Some(found),
+                    _ => None,
+                };
+                return tree.answered(found);
+            }
+        }
+        if let Ok(Answer::Worked(_)) = answer {
+            #[cfg(test)]
+            DROPPED_SEARCHES.with(|count| count.set(count.get() + 1));
+            return;
+        }
         if let Some(Dock { source: Source::Loading(awaited, current), .. }) = &self.dock
             && *awaited == request
         {

@@ -16,7 +16,7 @@ use ashyo::context::{
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
-use ashyo::runtime::{Error, Paths, Runtime, StreamEvent};
+use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent, Worked};
 use ashyo::settings_patch;
 use ashyo::transport::{Request, Status};
 use ashyo::view::{ContextUsage, Control, EndpointView, TurnView};
@@ -28,7 +28,7 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 
-use super::app::{Action, App, Focus, Generate, ListModels, Listing, Live, Report, Surface};
+use super::app::{Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, Report, Surface};
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
     LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,

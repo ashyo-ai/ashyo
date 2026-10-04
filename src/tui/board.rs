@@ -564,7 +564,8 @@ impl<C: Content> Board<C> {
             runtime::Answer::ConnectionTested
             | runtime::Answer::Inspection(_)
             | runtime::Answer::LoggedIn
-            | runtime::Answer::LoggedOut => return Ok(()),
+            | runtime::Answer::LoggedOut
+            | runtime::Answer::Worked(_) => return Ok(()),
         };
         if !list.text.is_empty() {
             filled.text = list.text;

@@ -1,3 +1,5 @@
+use std::any::Any;
+use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,6 +24,15 @@ pub enum Answer {
     Inspection(Box<ItemizedPrompt>),
     LoggedIn,
     LoggedOut,
+    Worked(Worked),
+}
+
+pub struct Worked(pub Box<dyn Any + Send>);
+
+impl fmt::Debug for Worked {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Worked")
+    }
 }
 
 pub struct Notify {

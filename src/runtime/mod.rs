@@ -42,7 +42,7 @@ pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use provider::Connection;
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
-pub use worker::{Answer, Notify};
+pub use worker::{Answer, Notify, Worked};
 
 pub(crate) use provider::{counted, learned, stored_count};
 

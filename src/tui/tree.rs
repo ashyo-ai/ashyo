@@ -1,4 +1,7 @@
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use ashyo::chat::{LABEL_LIMIT, Role, TreeViewKind, collapse_extra_whitespace};
 use ashyo::view::TreeView;
@@ -25,6 +28,11 @@ const ROOT_LABEL: &str = "chat";
 const VIEWS: [(View, &str); 2] = [(View::All, "All"), (View::ActiveBranch, "Active branch")];
 
 const TABS: [(&str, bool); 2] = [(VIEWS[0].1, true), (VIEWS[1].1, true)];
+
+#[cfg(not(test))]
+const PATIENCE: Duration = Duration::from_millis(30);
+
+const SEARCHING: &str = "(searching…)";
 
 #[cfg(test)]
 thread_local! {
@@ -94,17 +102,38 @@ struct TreeRow {
     fold: Fold,
 }
 
+struct Found {
+    rows: Vec<TreeRow>,
+    #[cfg(test)]
+    spent: (usize, usize),
+}
+
+struct Lineage {
+    parents: Vec<Option<usize>>,
+    children: Vec<Vec<usize>>,
+    order: Vec<usize>,
+}
+
+struct Search {
+    request: Option<u64>,
+    was: Option<String>,
+}
+
 pub struct Tree {
-    tree: TreeView,
+    tree: Arc<TreeView>,
     pub view: View,
     pub search: String,
     expanded: HashSet<String>,
     rows: Vec<TreeRow>,
-    lowered: Option<Vec<String>>,
+    lowered: Arc<OnceLock<Vec<String>>>,
+    lineage: Arc<OnceLock<Lineage>>,
     pub cursor: usize,
     pub offset: usize,
     popup: Option<Popup>,
     drawn: Option<(Shape, Vec<Line<'static>>)>,
+    searching: Option<Search>,
+    #[cfg(test)]
+    pub hold: Arc<std::sync::Mutex<()>>,
 }
 
 type Shape = (usize, usize, usize);
@@ -113,15 +142,19 @@ impl Tree {
     pub fn new(tree: TreeView) -> Tree {
         let mut this = Tree {
             view: tree.kind.into(),
-            tree,
+            tree: Arc::new(tree),
             search: String::new(),
             expanded: HashSet::new(),
             rows: Vec::new(),
-            lowered: None,
+            lowered: Arc::default(),
+            lineage: Arc::default(),
             cursor: 0,
             offset: 0,
             popup: None,
             drawn: None,
+            searching: None,
+            #[cfg(test)]
+            hold: Arc::default(),
         };
         this.rows = this.laid();
         let leaf = this.leaf();
@@ -131,10 +164,16 @@ impl Tree {
     }
 
     pub fn refresh(&mut self, tree: TreeView) {
+        if self.tree.turns == tree.turns && self.tree.leaf == tree.leaf {
+            return;
+        }
         self.narrow(|this| {
             let same = this.tree.turns.iter().map(|turn| &turn.content).eq(tree.turns.iter().map(|turn| &turn.content));
-            this.lowered = this.lowered.take().filter(|_| same);
-            this.tree = tree;
+            if !same {
+                this.lowered = Arc::default();
+            }
+            this.lineage = Arc::default();
+            this.tree = Arc::new(tree);
         });
     }
 
@@ -167,7 +206,7 @@ impl Tree {
             };
             words.iter().try_fold(0, after).is_some()
         };
-        let texts = node.checked_sub(1).zip(self.lowered.as_ref());
+        let texts = node.checked_sub(1).zip(self.lowered.get());
         texts.is_some_and(|(i, lowered)| in_order(&self.tree.turns[i].content, &lowered[i]))
             || self.label_of(node).is_some_and(|label| in_order(label, &lower(label)))
     }
@@ -188,23 +227,30 @@ impl Tree {
             .map_or(ROOT, |i| i + 1)
     }
 
+    fn lineage(&self) -> &Lineage {
+        self.lineage.get_or_init(|| {
+            let parents = self.parents();
+            let mut children = vec![Vec::new(); parents.len()];
+            for (node, parent) in parents.iter().enumerate() {
+                if let Some(parent) = parent {
+                    children[*parent].push(node);
+                }
+            }
+            let mut order = Vec::with_capacity(parents.len());
+            let mut stack = vec![ROOT];
+            while let Some(node) = stack.pop() {
+                order.push(node);
+                stack.extend(children[node].iter().rev());
+            }
+            Lineage { parents, children, order }
+        })
+    }
+
     fn laid(&self) -> Vec<TreeRow> {
         #[cfg(test)]
         LAID_TREES.with(|count| count.set(count.get() + 1));
         let count = self.tree.turns.len() + 1;
-        let parents = self.parents();
-        let mut children = vec![Vec::new(); count];
-        for (node, parent) in parents.iter().enumerate() {
-            if let Some(parent) = parent {
-                children[*parent].push(node);
-            }
-        }
-        let mut order = Vec::with_capacity(count);
-        let mut stack = vec![ROOT];
-        while let Some(node) = stack.pop() {
-            order.push(node);
-            stack.extend(children[node].iter().rev());
-        }
+        let Lineage { parents, children, order } = self.lineage();
         let leaf = self.leaf();
         let mut on_path = vec![false; count];
         let mut step = Some(leaf);
@@ -271,17 +317,100 @@ impl Tree {
     }
 
     fn narrow(&mut self, change: impl FnOnce(&mut Tree)) {
-        let was = self.rows.get(self.cursor).map(|row| self.key(row.node));
+        let was = match self.searching.take() {
+            Some(search) => search.was,
+            None => self.rows.get(self.cursor).map(|row| self.key(row.node)),
+        };
         change(self);
-        if !self.search.trim().is_empty() && self.lowered.is_none() {
-            #[cfg(test)]
-            LOWERED_TEXTS.with(|count| count.set(count.get() + self.tree.turns.len()));
-            self.lowered = Some(self.tree.turns.iter().map(|turn| lower(&turn.content)).collect());
+        if self.search.trim().is_empty() {
+            self.rows = self.laid();
+            return self.place(was);
         }
-        self.rows = self.laid();
+        self.rows = Vec::new();
+        self.searching = Some(Search { request: None, was });
+    }
+
+    pub fn job(&self) -> Option<impl FnOnce() -> Box<dyn Any + Send> + Send + 'static> {
+        self.searching.as_ref().filter(|search| search.request.is_none())?;
+        let this = self.copy();
+        Some(move || -> Box<dyn Any + Send> {
+            #[cfg(test)]
+            drop(this.hold.lock());
+            this.lowered.get_or_init(|| {
+                #[cfg(test)]
+                LOWERED_TEXTS.with(|count| count.set(count.get() + this.tree.turns.len()));
+                this.tree.turns.iter().map(|turn| lower(&turn.content)).collect()
+            });
+            let rows = this.laid();
+            Box::new(Found {
+                rows,
+                #[cfg(test)]
+                spent: (LAID_TREES.with(std::cell::Cell::get), LOWERED_TEXTS.with(std::cell::Cell::get)),
+            })
+        })
+    }
+
+    pub fn started(&mut self, request: u64) {
+        if let Some(search) = &mut self.searching {
+            search.request = Some(request);
+        }
+    }
+
+    pub fn awaits(&self, request: u64) -> bool {
+        self.searching.as_ref().is_some_and(|search| search.request == Some(request))
+    }
+
+    #[cfg(not(test))]
+    pub fn patience(&self) -> Duration {
+        PATIENCE
+    }
+
+    #[cfg(test)]
+    pub fn patience(&self) -> Duration {
+        if self.hold.try_lock().is_ok() { Duration::from_secs(10) } else { Duration::ZERO }
+    }
+
+    fn copy(&self) -> Tree {
+        Tree {
+            tree: Arc::clone(&self.tree),
+            view: self.view,
+            search: self.search.clone(),
+            expanded: HashSet::new(),
+            rows: Vec::new(),
+            lowered: Arc::clone(&self.lowered),
+            lineage: Arc::clone(&self.lineage),
+            cursor: 0,
+            offset: 0,
+            popup: None,
+            drawn: None,
+            searching: None,
+            #[cfg(test)]
+            hold: Arc::clone(&self.hold),
+        }
+    }
+
+    pub fn answered(&mut self, found: Option<Box<dyn Any + Send>>) {
+        let was = self.searching.take().and_then(|search| search.was);
+        let Some(found) = found.and_then(|found| found.downcast::<Found>().ok()) else {
+            return;
+        };
+        #[cfg(test)]
+        {
+            LAID_TREES.with(|count| count.set(count.get() + found.spent.0));
+            LOWERED_TEXTS.with(|count| count.set(count.get() + found.spent.1));
+        }
+        self.rows = found.rows;
+        self.place(was);
+    }
+
+    fn place(&mut self, was: Option<String>) {
         self.drawn = None;
         let at = self.rows.iter().position(|row| self.id(row.node).or(Some("")) == was.as_deref());
         self.cursor = at.unwrap_or(0);
+    }
+
+    pub fn searching(&self) -> bool {
+        self.searching.is_some()
     }
 
     fn step(&mut self, delta: isize) {
@@ -493,6 +622,10 @@ impl Tree {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &TABS, self.view.index());
         let list = draw_search(buffer, window, &self.search);
+        if self.searching() {
+            draw_empty(buffer, list, SEARCHING);
+            return;
+        }
         let visible = usize::from(list.height);
         let total = self.rows.len();
         let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
