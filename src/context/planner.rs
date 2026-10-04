@@ -78,8 +78,11 @@ impl Estimator<'_> {
     }
 
     fn apply_context_eviction(&self, snapshot: &mut Snapshot, droppable: &[usize], drop_count: usize) {
-        let dropped = &droppable[..drop_count];
-        snapshot.plan.selected = (0..snapshot.plan.candidates.len()).filter(|index| !dropped.contains(index)).collect();
+        let mut kept = vec![true; snapshot.plan.candidates.len()];
+        for &index in &droppable[..drop_count] {
+            kept[index] = false;
+        }
+        snapshot.plan.selected = (0..kept.len()).filter(|&index| kept[index]).collect();
         self.refresh_context_row_estimates(snapshot);
     }
 

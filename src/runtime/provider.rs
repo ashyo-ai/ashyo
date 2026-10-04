@@ -73,6 +73,7 @@ pub struct Connection<'a> {
     pub(crate) config: Config,
     pub(crate) key: ProviderKey,
     stamps: RefCell<HashMap<String, (i64, String)>>,
+    urls: RefCell<HashMap<EndpointIntent, Option<String>>>,
 }
 
 impl<'a> Connection<'a> {
@@ -84,6 +85,7 @@ impl<'a> Connection<'a> {
             config: config.clone(),
             key,
             stamps: RefCell::new(HashMap::new()),
+            urls: RefCell::new(HashMap::new()),
         })
     }
 
@@ -96,7 +98,12 @@ impl<'a> Connection<'a> {
     }
 
     pub(crate) fn url(&self, intent: EndpointIntent) -> Result<Option<String>> {
-        Ok(self.chat.endpoint_url(&self.config, intent)?)
+        if let Some(url) = self.urls.borrow().get(&intent) {
+            return Ok(url.clone());
+        }
+        let url = self.chat.endpoint_url(&self.config, intent)?;
+        self.urls.borrow_mut().insert(intent, url.clone());
+        Ok(url)
     }
 
     pub fn endpoint(&self) -> Option<String> {
