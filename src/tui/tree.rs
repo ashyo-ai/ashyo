@@ -30,6 +30,7 @@ const TABS: [(&str, bool); 2] = [(VIEWS[0].1, true), (VIEWS[1].1, true)];
 thread_local! {
     pub static LAID_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static DRAWN_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static FOLDED_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,8 +128,9 @@ impl Tree {
 
     pub fn refresh(&mut self, tree: TreeView) {
         self.narrow(|this| {
+            let same = this.tree.turns.iter().map(|turn| &turn.content).eq(tree.turns.iter().map(|turn| &turn.content));
+            this.folded = this.folded.take().filter(|_| same);
             this.tree = tree;
-            this.folded = None;
         });
     }
 
@@ -249,9 +251,9 @@ impl Tree {
     fn narrow(&mut self, change: impl FnOnce(&mut Tree)) {
         let was = self.rows.get(self.cursor).map(|row| self.key(row.node));
         change(self);
-        if self.search.is_empty() {
-            self.folded = None;
-        } else if self.folded.is_none() {
+        if !self.search.is_empty() && self.folded.is_none() {
+            #[cfg(test)]
+            FOLDED_TEXTS.with(|count| count.set(count.get() + self.tree.turns.len()));
             let folded = |content: &str| collapse_extra_whitespace(content).to_lowercase();
             self.folded = Some(self.tree.turns.iter().map(|turn| folded(&turn.content)).collect());
         }

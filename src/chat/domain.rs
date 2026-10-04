@@ -63,7 +63,12 @@ pub(super) fn valid_label(label: &str) -> bool {
 }
 
 pub fn collapse_extra_whitespace(text: &str) -> String {
-    text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+    let lines = text.split('\n').map(|line| line.trim_matches(' ')).filter(|line| !line.is_empty());
+    let collapsed = lines.collect::<Vec<_>>().join(" ");
+    if collapsed.contains("  ") || WHITESPACE.iter().any(|&odd| odd != ' ' && collapsed.contains(odd)) {
+        return text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    }
+    collapsed
 }
 
 fn selection() -> Selection {

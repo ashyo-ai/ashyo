@@ -519,7 +519,18 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
     assert_eq!(rows.last().unwrap(), "❯   user: late words", "an excerpt collapses its space");
     let (laid, drawn, rows) = costs(&mut app, &[KeyCode::Up, KeyCode::PageUp, KeyCode::Home, KeyCode::End]);
     assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing");
+    let folded = FOLDED_TEXTS.with(Cell::get);
     assert_eq!(costs(&mut app, &[KeyCode::Char('z')]).0, 1, "a search letter lays out once");
+    assert_eq!(FOLDED_TEXTS.with(Cell::get) - folded, 201, "the first one folds each turn's text");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
+    type_text(&mut app, "late w");
+    press(&mut app, &[KeyCode::End]);
+    assert_eq!(
+        tree_box(&mut app).1.last().unwrap(),
+        "❯   user: late words",
+        "a search reads the text as a row shows it"
+    );
+    assert_eq!(FOLDED_TEXTS.with(Cell::get) - folded, 201, "a cleared search and another view keep the folded text");
 }
 
 #[test]
