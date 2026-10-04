@@ -30,7 +30,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
     entries.extend([
         entry(
             "ctrl+up / ctrl+down",
-            "move the focus to the pane above / below: transcript, docked prompt, composer; nothing at either end",
+            "move the focus to the pane above / below: transcript, composer; nothing at either end",
         ),
         entry(
             "typing (picker open)",
@@ -71,7 +71,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         entry("ctrl+s", "open chat picker"),
         entry(
             "pageup / pagedown",
-            "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the focused pane",
+            "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the transcript",
         ),
         entry(
             "mouse wheel",
@@ -124,7 +124,7 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
         ),
         entry(
             "ctrl+home / ctrl+end",
-            "jump the transcript to its first / newest message and mark it, from the composer too; the docked pane to its top / bottom",
+            "jump the transcript to its first / newest message and mark it, from the composer too",
         ),
         entry(
             "up / down (transcript focused)",

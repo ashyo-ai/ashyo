@@ -11,9 +11,6 @@ const MAX_BAR_CELLS: usize = 24;
 const RIGHT_GAP: usize = 2;
 
 pub fn count(tokens: i64) -> String {
-    if tokens <= 0 {
-        return String::new();
-    }
     if tokens < 1000 {
         return tokens.to_string();
     }
@@ -32,9 +29,6 @@ fn aligned(tokens: i64) -> String {
 }
 
 pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
-    if cells == 0 {
-        return Vec::new();
-    }
     let fill = percent.clamp(0.0, 100.0) / 100.0 * cells as f64;
     let full = fill as usize;
     let color = if percent < 50.0 {

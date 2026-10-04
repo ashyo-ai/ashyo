@@ -251,10 +251,6 @@ impl Markdown {
     }
 
     fn apply(&mut self, update: &Update, end: usize, settling: bool, look: (Flags, Style)) {
-        if update.reset {
-            self.blocks.clear();
-            self.end = 0;
-        }
         self.adapter.apply_update(update);
         let normal = &self.normal;
         let rendered = |events: &[Event<'static>], range: Range<usize>| {
@@ -743,7 +739,6 @@ struct Renderer<'a> {
     heading: Option<usize>,
     table: Option<Table>,
     fence: Option<Fence>,
-    html: bool,
     gap: bool,
 }
 
@@ -765,7 +760,6 @@ fn render(events: &[Event<'static>], (text, range): (&str, Range<usize>), (flags
         heading: None,
         table: None,
         fence: None,
-        html: false,
         gap: false,
     };
     for event in events {
@@ -982,7 +976,7 @@ impl Renderer<'_> {
                     *width = 4;
                 }
             }
-            Event::Html(text) if self.html => {
+            Event::Html(text) => {
                 let mut at = self.locate(text).into_iter();
                 for (n, line) in text.split('\n').enumerate() {
                     if n > 0 {
@@ -999,7 +993,7 @@ impl Renderer<'_> {
 
     fn inline_event(&mut self, event: &Event<'static>) {
         match event {
-            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) | Event::FootnoteReference(text) => {
+            Event::Text(text) | Event::InlineHtml(text) | Event::FootnoteReference(text) => {
                 let at = self.locate(text);
                 self.push(Inline::Text(text.to_string(), at));
             }
@@ -1077,10 +1071,7 @@ impl Renderer<'_> {
                 };
                 self.fence = Some(Fence { language, text: String::new(), at: Vec::new() });
             }
-            Tag::HtmlBlock => {
-                self.begin_block();
-                self.html = true;
-            }
+            Tag::HtmlBlock => self.begin_block(),
             Tag::List(start) => {
                 if self.in_item() {
                     self.flush_inline();
@@ -1135,10 +1126,7 @@ impl Renderer<'_> {
                 self.containers.pop();
                 self.gap = true;
             }
-            TagEnd::HtmlBlock => {
-                self.end_block();
-                self.html = false;
-            }
+            TagEnd::HtmlBlock => self.end_block(),
             TagEnd::List(_) => {
                 self.flush_inline();
                 self.lists.pop();

@@ -5,8 +5,7 @@ use crate::context::{
     self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
     build_prompt_overview, decode_context_record, effective_context_size,
 };
-use crate::prompt::{Inputs, apply_context_formatting};
-use crate::provider;
+use crate::prompt::apply_context_formatting;
 use crate::view::ContextUsage;
 
 use super::{Connection, Result, Runtime};
@@ -17,10 +16,6 @@ impl ProviderCounts for Recorded<'_> {
     fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
         let adapter = snapshot.inputs.provider.adapter();
         adapter.estimate_overhead(self.0, snapshot)
-    }
-
-    fn tokenizer_vocabulary(&self, inputs: &Inputs) -> Option<&'static str> {
-        provider::select_tokenizer_vocabulary(inputs.provider.adapter(), self.0, inputs)
     }
 }
 

@@ -90,9 +90,6 @@ pub fn fixed(value: f64, digits: usize) -> String {
             }
         }
     }
-    if kept.last() == Some(&b'.') {
-        kept.pop();
-    }
     String::from_utf8(kept).unwrap_or_default()
 }
 

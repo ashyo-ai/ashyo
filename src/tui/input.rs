@@ -168,12 +168,7 @@ impl App {
                 return;
             }
             KeyCode::Home | KeyCode::End if chord => {
-                let first = key.code == KeyCode::Home;
-                if self.focus == Focus::Prompt && self.docked_prompt() {
-                    let rows = if first { isize::MIN } else { isize::MAX };
-                    return self.scroll_prompt(rows);
-                }
-                return self.jump_end(first);
+                return self.jump_end(key.code == KeyCode::Home);
             }
             _ => {}
         }
@@ -608,11 +603,7 @@ impl App {
     }
 
     fn step_focus(&mut self, delta: isize) {
-        let mut order = vec![Focus::Transcript];
-        if self.docked_prompt() {
-            order.push(Focus::Prompt);
-        }
-        order.push(Focus::Composer);
+        let order = [Focus::Transcript, Focus::Composer];
         let at = order.iter().position(|&focus| focus == self.focus).unwrap_or(order.len() - 1);
         let to = at.saturating_add_signed(delta).min(order.len() - 1);
         self.set_focus(order[to]);
@@ -661,7 +652,6 @@ impl App {
             if up { -rows } else { rows }
         };
         match self.focus {
-            Focus::Prompt => self.scroll_prompt(rows(self.layout.prompt_content)),
             Focus::Composer if self.composer_overflows() => {
                 self.scroll_composer(rows(self.layout.body));
             }

@@ -274,7 +274,7 @@ fn the_key_help_lists_every_binding_and_every_command() {
     );
     assert_eq!(
         row("pageup / pagedown"),
-        "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the focused pane"
+        "scroll by a page: the completion dock, the focused settings or library list, the prompt inspector or prompt itemization box, the composer once it holds more rows than it shows, or the transcript"
     );
     assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
     assert_eq!(

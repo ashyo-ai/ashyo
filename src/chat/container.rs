@@ -1,10 +1,5 @@
-pub(super) fn insert<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize, item: T) {
+pub(super) fn insert<T>(items: &mut Vec<T>, index: usize, item: T) {
     items.insert(index, item);
-    if let Some(active) = active
-        && *active >= index
-    {
-        *active += 1;
-    }
 }
 
 pub(super) fn delete<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: usize) -> T {
@@ -24,6 +19,6 @@ pub(super) fn delete<T>(items: &mut Vec<T>, active: &mut Option<usize>, index: u
 
 pub(super) fn append<T>(items: &mut Vec<T>, active: &mut Option<usize>, item: T) {
     let index = items.len();
-    insert(items, active, index, item);
+    insert(items, index, item);
     *active = Some(index);
 }

@@ -95,10 +95,7 @@ fn collect_system_candidate(
 fn parse_example_message_block(block: &str, persona: &str, character: &str) -> Vec<(Role, String)> {
     let user_marker = format!("{persona}:");
     let assistant_marker = format!("{character}:");
-    let mut lines: Vec<&str> = block.split('\n').collect();
-    if block.is_empty() || block.ends_with('\n') {
-        lines.pop();
-    }
+    let lines: Vec<&str> = block.split('\n').collect();
     let mut messages = Vec::new();
     let mut role = None;
     let mut buffer: Vec<&str> = Vec::new();

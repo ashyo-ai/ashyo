@@ -695,11 +695,7 @@ impl<C: Content> Board<C> {
     }
 
     fn page(&mut self, rows: isize) {
-        let offset = match &mut self.mode {
-            Mode::List(list) => &mut list.offset,
-            _ if self.on_rows => &mut self.offset,
-            _ => &mut self.category_offset,
-        };
+        let offset = if self.on_rows { &mut self.offset } else { &mut self.category_offset };
         *offset = offset.saturating_add_signed(rows);
     }
 

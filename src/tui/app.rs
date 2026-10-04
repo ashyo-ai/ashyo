@@ -734,10 +734,8 @@ impl App {
             }
             Action::AddEntry(target, value) => {
                 self.set(target, value)?;
-                match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => settings.edit(String::new()),
-                    Some(Surface::Library(library)) => library.edit(String::new()),
-                    _ => {}
+                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
+                    library.edit(String::new());
                 }
             }
             Action::Reset(target) => self.reset(target)?,

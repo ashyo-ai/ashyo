@@ -645,9 +645,6 @@ impl Chat {
         }
         if let Some(selecting) = &mut self.selecting {
             selecting.ticked.remove(id);
-            if selecting.anchor.as_deref() == Some(id) {
-                selecting.anchor = None;
-            }
         }
         self.reindex();
         self.prune();
