@@ -73,6 +73,26 @@ impl Inputs {
         chat_completions_content(&self.row_units(items), index, item)
     }
 
+    pub fn count_elided_messages(&self, bounded: impl IntoIterator<Item = Role>) -> usize {
+        let mut roles = bounded.into_iter();
+        let Some(first) = roles.next() else {
+            return 0;
+        };
+        let (mut previous, mut count, mut changes) = (first, 0_usize, 0);
+        for role in roles {
+            count += 1;
+            changes += usize::from(role != previous);
+            previous = role;
+        }
+        match self.prompt_post_processing {
+            PromptPostProcessing::None => count.saturating_sub(1),
+            PromptPostProcessing::SingleUser => 0,
+            PromptPostProcessing::MergeConsecutive
+            | PromptPostProcessing::SemiStrict
+            | PromptPostProcessing::Strict => changes - usize::from(first != previous),
+        }
+    }
+
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         match self.prompt_post_processing {
             PromptPostProcessing::None => messages,

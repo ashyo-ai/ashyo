@@ -34,7 +34,7 @@ fn chain(mut turns: Vec<Turn>) -> Vec<Turn> {
 fn chat(turns: Vec<Turn>) -> Chat {
     let mut chat = Chat::new(None);
     chat.state.leaf = turns.last().map(|turn| turn.id.clone());
-    chat.turns = chain(turns);
+    chat.turns = chain(turns).into();
     chat
 }
 
@@ -362,7 +362,7 @@ fn child(id: &str, parent: Option<&str>) -> Turn {
 
 fn tree(tree: &[(&str, Option<&str>)], leaf: &str) -> Chat {
     let mut chat = Chat::new(None);
-    chat.turns = (tree.iter()).map(|&(id, parent)| child(id, parent)).collect();
+    chat.turns = (tree.iter()).map(|&(id, parent)| child(id, parent)).collect::<Vec<_>>().into();
     chat.state.leaf = Some(leaf.to_owned());
     chat
 }
@@ -697,7 +697,7 @@ fn to_bundle_derives_the_metadata() {
         }
     );
     assert_eq!(bundle.state, chat.state);
-    assert_eq!(bundle.turns, chat.turns);
+    assert_eq!(bundle.turns, *chat.turns);
 }
 
 fn bundle() -> Bundle {
@@ -861,7 +861,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         &full_config(),
     )
     .unwrap();
-    assert_eq!((&full.state, &full.turns), (&bundle.state, &bundle.turns), "every item present loads as written");
+    assert_eq!((&full.state, &*full.turns), (&bundle.state, &bundle.turns), "every item present loads as written");
     let full = full.state;
     let reset = |expected: &mut State, kind: &str| match kind {
         "connection" => expected.connection.preset = None,
@@ -902,7 +902,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         }
         assert_eq!(chat.state, expected, "{kind}");
         assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})), "{kind}: overrides stay");
-        assert_eq!(chat.turns, bundle.turns, "{kind}");
+        assert_eq!(*chat.turns, bundle.turns, "{kind}");
         let rewritten = if kind == "none" { written.state.clone() } else { state_to_string(&expected) };
         assert_eq!(read(&dir, "state.json"), rewritten, "{kind}");
         assert_eq!(read(&dir, "messages.jsonl"), written.messages, "{kind}");

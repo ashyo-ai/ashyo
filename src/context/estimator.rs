@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use crate::chat::Message;
 use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
 use crate::tokenizer::{Vocabularies, Vocabulary};
@@ -27,6 +28,12 @@ pub trait ProviderCounts {
     fn count_item(&self, _inputs: &Inputs, _items: &[Candidate], _index: usize) -> Option<i64> {
         None
     }
+
+    fn count_envelope(&self, _inputs: &Inputs, _item: &Candidate) -> Option<i64> {
+        None
+    }
+
+    fn store_count(&self, _message: &Message, _count: i64) {}
 
     fn count_prompt(&self, _snapshot: &Snapshot) -> Option<(i64, Method)> {
         None
@@ -126,14 +133,24 @@ impl Estimator<'_> {
         i64::try_from(count).ok()
     }
 
+    fn store_content_count(&self, inputs: &Inputs, item: &Candidate, count: i64) {
+        if inputs.instruct.is_none()
+            && let Some(message) = &item.source_message
+        {
+            self.provider.store_count(message, count);
+        }
+    }
+
     pub fn estimate_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Estimate {
         if let Some(count) = self.provider.count_item(inputs, items, index) {
+            self.store_content_count(inputs, &items[index], count);
             return Estimate::measured(count, Method::TokenCount);
         }
         let text = render_item(inputs, items, index);
         if let Some(text) = &text
             && let Some(count) = Self::count_text(self.vocabulary(inputs).as_deref(), text)
         {
+            self.store_content_count(inputs, &items[index], count);
             return Estimate::measured(count, Method::Tokenizer);
         }
         estimate_token_weight(text.map_or_else(TokenWeight::default, |text| measure_token_weight(&text)))
@@ -156,7 +173,7 @@ impl Estimator<'_> {
         let selected = snapshot.plan.selected_items();
         let Some(instruct) = &inputs.instruct else {
             let messages = inputs.build_chat_completions_messages(&selected);
-            let tokens = messages.len() as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
+            let tokens = (messages.len() + snapshot.plan.elided.messages) as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
             return vec![(Overhead::MessageEnvelope, Estimate::estimated(tokens, Method::FixedOverhead))];
         };
         let continuing = snapshot.request_type == RequestType::CompletionContinue;

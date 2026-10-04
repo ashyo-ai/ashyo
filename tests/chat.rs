@@ -260,7 +260,7 @@ fn a_journal_replays_over_the_messages_by_its_last_word() {
     );
     assert_eq!(fs::read_to_string(dir.join("journal.jsonl")).unwrap(), torn, "reading changes nothing");
     let chat = ashyo::chat::Chat::load(&dir, &ashyo::config::Config::default()).unwrap();
-    assert_eq!(chat.turns, expected);
+    assert_eq!(*chat.turns, expected);
     assert_eq!(fs::read_to_string(dir.join("journal.jsonl")).unwrap(), whole, "an open cuts the torn line away");
 }
 

@@ -2,6 +2,7 @@ use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::Value;
 
@@ -164,7 +165,7 @@ impl Chat {
             time_modified: meta.time_modified,
             time_saved: meta.time_saved,
             state,
-            turns,
+            turns: Arc::new(turns),
             unsaved: Unsaved::default(),
             ..Chat::new(None)
         }
@@ -203,7 +204,7 @@ impl Chat {
     }
 
     pub fn to_bundle(&self) -> Bundle {
-        Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.clone() }
+        Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.to_vec() }
     }
 
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {

@@ -12,6 +12,7 @@ use ashyo::view::{
     library_kinds,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 use crate::bundle;
 use crate::json;
@@ -746,7 +747,7 @@ fn the_frontend_view_hides_stale_counts() {
     };
     assert_eq!(tokens(), (Some(7), Some(3)));
     let stamp = |chat: &mut ashyo::chat::Chat| {
-        let Message::Model(message) = &mut chat.turns[1].alternates[0] else { unreachable!() };
+        let Message::Model(message) = &mut Arc::make_mut(&mut chat.turns)[1].alternates[0] else { unreachable!() };
         message.content_hash = Some(hash_context_content("A reply."));
         message.reasoning_hash = Some(hash_context_content("Thinking."));
     };

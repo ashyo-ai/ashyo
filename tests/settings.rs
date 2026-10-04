@@ -1076,7 +1076,7 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
     let text = fs::read_to_string(paths.chats_dir.join(&id).join("messages.jsonl")).unwrap();
     assert_eq!(text.lines().count(), 1, "the greetings' turn");
     let bundle = chat::Bundle::read(&paths.chats_dir.join(&id)).unwrap();
-    assert_eq!(bundle.turns, open(&runtime, &id).turns);
+    assert_eq!(bundle.turns, *open(&runtime, &id).turns);
     assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
     assert_eq!(bundle.meta.characters, ["Nyx"]);
     assert!(bundle.meta.personas.is_empty());

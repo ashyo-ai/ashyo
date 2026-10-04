@@ -18,8 +18,8 @@ pub use budget::{
     update_chat_connection_context_size,
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
-pub(crate) use candidate::collect_system_prompt_candidate;
-pub use candidate::{Collector, Provenance, Trigger, collect_context_candidates};
+pub use candidate::{Collector, Provenance, Transcript, Trigger, collect_context_candidates};
+pub(crate) use candidate::{collect_fixed_candidates, collect_system_prompt_candidate};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, TokenWeight, Unit, estimate_token_weight, measure_token_weight,
     sum_context_estimates,
@@ -34,5 +34,5 @@ pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
 pub(crate) use record::decode_context_record;
 pub use record::{ItemIndex, copy_context_record, index_context_item_log, persist_context_record};
-pub use snapshot::{Plan, RequestType, Snapshot};
-pub use store::{CONTEXT_SWEEP_GRACE, Store, hash_context_content};
+pub use snapshot::{Elided, Plan, RequestType, Snapshot};
+pub use store::{CONTEXT_SWEEP_GRACE, Store, hash_context_content, stamped_content_tokens};

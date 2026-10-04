@@ -23,7 +23,7 @@ pub struct Chat {
     pub time_modified: Option<Timestamp>,
     pub time_saved: Option<Timestamp>,
     pub state: State,
-    pub turns: Vec<Turn>,
+    pub turns: Arc<Vec<Turn>>,
     pub context_item_index: Option<ItemIndex>,
     pub streaming: bool,
     pub active_request: Option<Arc<Request>>,
@@ -36,7 +36,7 @@ pub struct Chat {
 }
 
 #[derive(Debug, Default)]
-pub struct Placement(RefCell<Option<Placed>>);
+pub struct Placement(RefCell<Option<Arc<Placed>>>);
 
 #[derive(Debug)]
 struct Placed {
@@ -49,7 +49,7 @@ struct Placed {
 
 impl Clone for Placement {
     fn clone(&self) -> Placement {
-        Placement::default()
+        Placement(RefCell::new(self.0.borrow().clone()))
     }
 }
 
@@ -169,7 +169,7 @@ impl Chat {
             time_modified: None,
             time_saved: None,
             state: State::default(),
-            turns: Vec::new(),
+            turns: Arc::default(),
             context_item_index: None,
             streaming: false,
             active_request: None,
@@ -180,6 +180,11 @@ impl Chat {
             placement: Placement::default(),
             tally: Tally::default(),
         }
+    }
+
+    pub fn without_turns(&self) -> Chat {
+        let (id, name, state) = (self.id.clone(), self.name.clone(), self.state.clone());
+        Chat { id, name, state, opening: self.opening, ..Chat::new(None) }
     }
 
     pub fn check_streamable(&self) -> Result<()> {
@@ -211,14 +216,18 @@ impl Chat {
 
     fn placed(&self) -> Ref<'_, Placed> {
         let fresh = |placed: &Placed| placed.count == self.turns.len() && placed.leaf.as_deref() == self.leaf();
-        if !self.placement.0.borrow().as_ref().is_some_and(fresh) {
-            self.placement.0.replace(Some(Placed::new(&self.turns, self.leaf())));
+        if !self.placement.0.borrow().as_deref().is_some_and(fresh) {
+            self.placement.0.replace(Some(Arc::new(Placed::new(&self.turns, self.leaf()))));
         }
-        Ref::map(self.placement.0.borrow(), |placed| placed.as_ref().expect("the placement was just made"))
+        Ref::map(self.placement.0.borrow(), |placed| &**placed.as_ref().expect("the placement was just made"))
     }
 
     fn displace(&self) {
         self.placement.0.take();
+    }
+
+    fn turns_mut(&mut self) -> &mut Vec<Turn> {
+        Arc::make_mut(&mut self.turns)
     }
 
     fn path_indices(&self) -> Vec<usize> {
@@ -261,6 +270,7 @@ impl Chat {
         self.turns
             .iter()
             .enumerate()
+            .rev()
             .find_map(|(turn, t)| t.message_index(id).map(|message| (turn, message)))
             .ok_or(Error::MessageNotFound)
     }
@@ -273,7 +283,7 @@ impl Chat {
     pub fn find_message_mut(&mut self, id: &str) -> Result<&mut Message> {
         let (turn, message) = self.message_position(id)?;
         self.unsaved.change(&self.turns[turn].id);
-        Ok(&mut self.turns[turn].alternates[message])
+        Ok(&mut self.turns_mut()[turn].alternates[message])
     }
 
     pub fn message_turn(&self, id: &str) -> Result<&Turn> {
@@ -296,7 +306,7 @@ impl Chat {
         let parent = self.turns[index].parent.clone();
         match path.get(position + 1) {
             Some(&next) => {
-                self.turns[next].parent = parent;
+                self.turns_mut()[next].parent = parent;
                 self.unsaved.change(&self.turns[next].id);
             }
             None => self.state.leaf = parent,
@@ -313,7 +323,7 @@ impl Chat {
 
     fn remove_turn(&mut self, index: usize) -> Turn {
         self.displace();
-        let turn = self.turns.remove(index);
+        let turn = self.turns_mut().remove(index);
         self.unsaved.remove(&turn.id);
         for message in &turn.alternates {
             self.prompt_snapshots.remove(message.id());
@@ -330,7 +340,7 @@ impl Chat {
     fn push_turn(&mut self, turn: Turn) {
         self.displace();
         self.unsaved.append(&turn.id);
-        self.turns.push(turn);
+        self.turns_mut().push(turn);
     }
 
     fn copy_turn(&mut self, index: usize, copies: &mut Vec<(MessageIds, MessageIds)>) -> Turn {
@@ -359,15 +369,17 @@ impl Chat {
             _ => false,
         });
         if !branched {
-            self.turns[lower].parent = self.turns[upper].parent.take();
-            self.turns[upper].parent = Some(lower_id);
+            let turns = self.turns_mut();
+            turns[lower].parent = turns[upper].parent.take();
+            turns[upper].parent = Some(lower_id);
             match below {
-                Some(below) => self.turns[below].parent = Some(upper_id),
+                Some(below) => turns[below].parent = Some(upper_id),
                 None => self.state.leaf = Some(upper_id),
             }
-            self.turns[upper].mark_moved();
-            self.turns[lower].mark_moved();
-            self.turns.swap(upper, lower);
+            let turns = self.turns_mut();
+            turns[upper].mark_moved();
+            turns[lower].mark_moved();
+            turns.swap(upper, lower);
             self.displace();
             if let Some(below) = below_id {
                 self.unsaved.change(&below);
@@ -385,7 +397,7 @@ impl Chat {
         upper_copy.parent = Some(lower_copy.id.clone());
         match below {
             Some(below) => {
-                self.turns[below].parent = Some(upper_copy.id.clone());
+                self.turns_mut()[below].parent = Some(upper_copy.id.clone());
                 self.unsaved.change(&self.turns[below].id);
             }
             None => self.state.leaf = Some(upper_copy.id.clone()),
@@ -503,13 +515,13 @@ impl Chat {
         turns.reverse();
         let mut chat = Chat::new(self.name.clone());
         chat.state = State { leaf: Some(turn_id.to_owned()), ..self.state.clone() };
-        chat.turns = turns;
+        chat.turns = Arc::new(turns);
         Ok(chat)
     }
 
     fn change_turn(&mut self, id: &str, change: impl FnOnce(&mut Turn)) -> Result<()> {
         let index = self.turn_index(id)?;
-        change(&mut self.turns[index]);
+        change(&mut self.turns_mut()[index]);
         self.unsaved.change(id);
         self.mark_modified();
         Ok(())
@@ -521,7 +533,7 @@ impl Chat {
 
     pub fn cycle_turn_left(&mut self, id: &str) -> Result<()> {
         let index = self.turn_index(id)?;
-        if self.turns[index].cycle_left() {
+        if self.turns_mut()[index].cycle_left() {
             self.unsaved.change(id);
             self.mark_modified();
         }
@@ -530,7 +542,7 @@ impl Chat {
 
     pub fn cycle_turn_right(&mut self, id: &str) -> Result<()> {
         let index = self.turn_index(id)?;
-        if self.turns[index].cycle_right() {
+        if self.turns_mut()[index].cycle_right() {
             self.unsaved.change(id);
             self.mark_modified();
         }
@@ -543,7 +555,7 @@ impl Chat {
 
     pub fn change_message<R>(&mut self, id: &str, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
         let (turn, message) = self.message_position(id)?;
-        let turn = &mut self.turns[turn];
+        let turn = &mut Arc::make_mut(&mut self.turns)[turn];
         let result = change(&mut turn.alternates[message]);
         let replaced = turn.alternates[message].id() != id;
         turn.mark_modified();
@@ -578,7 +590,7 @@ impl Chat {
             self.take_out_of_path(&id)?;
             Ok(true)
         } else {
-            self.turns[turn].delete_item(message);
+            self.turns_mut()[turn].delete_item(message);
             self.unsaved.change(&self.turns[turn].id);
             self.prompt_snapshots.remove(id);
             self.mark_modified();

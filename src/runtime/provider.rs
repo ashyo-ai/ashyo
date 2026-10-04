@@ -9,8 +9,8 @@ use crate::chat::{self, Chat, Message};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, RequestType,
-    Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, freeze_context_budget,
-    hash_context_content,
+    Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, hash_context_content,
+    stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
@@ -81,7 +81,7 @@ impl<'a> Connection<'a> {
         let key = chat.provider(config).ok_or(chat::Error::NoProvider)?;
         Ok(Connection {
             runtime,
-            chat: chat.clone(),
+            chat: chat.without_turns(),
             config: config.clone(),
             key,
             stamps: RefCell::new(HashMap::new()),
@@ -168,38 +168,39 @@ impl<'a> Connection<'a> {
 
     pub fn freeze_prompt_snapshot(
         &self,
+        chat: &Chat,
         request_type: RequestType,
         source_turn: Option<&str>,
         overflow_retry: bool,
     ) -> Result<Snapshot> {
-        let skipped_turn = match request_type {
-            RequestType::CompletionSwipe => source_turn,
-            RequestType::Completion | RequestType::CompletionContinue => None,
-        };
-        let (chat, config) = (&self.chat, &self.config);
-        let inputs = Inputs::freeze(chat, config)?;
         let parity = self.runtime.providers(|state| state.parity.clone());
-        let budget = freeze_context_budget(chat, config, &inputs, &parity)?;
-        let mut snapshot = Snapshot::new(chat, config, inputs, budget, request_type, skipped_turn)?;
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        estimator.estimate_prompt_snapshot(&mut snapshot);
-        estimator.plan_prompt_snapshot(&mut snapshot, overflow_retry)?;
+        let snapshot =
+            estimator.freeze_prompt_snapshot(chat, &self.config, &parity, request_type, source_turn, overflow_retry)?;
         Ok(snapshot)
+    }
+
+    pub fn stamp_counted(&self) {
+        for (id, (count, hash)) in self.stamps.borrow().iter() {
+            self.runtime.stamp_content_tokens(&self.chat.id, id, stored_count(*count), hash.clone());
+        }
     }
 
     pub fn build_provider_request(
         &self,
+        chat: &Chat,
         request_type: RequestType,
         source_turn: Option<&str>,
         overflow_retry: bool,
     ) -> Result<(Request, Snapshot)> {
-        let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, overflow_retry)?;
+        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, overflow_retry)?;
         let request = self.request(self.adapter().encode_request(&snapshot))?;
         Ok((request, snapshot))
     }
 
     pub fn recover(
         &self,
+        chat: &Chat,
         error: &transport::Error,
         snapshot: &Snapshot,
         source_turn: Option<&str>,
@@ -212,7 +213,8 @@ impl<'a> Connection<'a> {
                 Ok(Some((request, retry)))
             }
             Recovery::Replan if !replanned => {
-                let (request, mut retry) = self.build_provider_request(snapshot.request_type, source_turn, true)?;
+                let (request, mut retry) =
+                    self.build_provider_request(chat, snapshot.request_type, source_turn, true)?;
                 retry.overflow_retry = Some(error.to_string());
                 retry.resent = snapshot.resent;
                 Ok(Some((request, retry)))
@@ -264,17 +266,12 @@ impl<'a> Connection<'a> {
     }
 
     pub(crate) fn resolve_content_tokens(&self, message: &Message) -> Option<i64> {
-        let content = message.content();
-        let hash = hash_context_content(content);
-        let id = message.id();
-        if let (Some(count), Some(counted)) = message.content_tokens()
-            && counted == hash
-        {
+        if let Some(count) = stamped_content_tokens(message) {
             return i64::try_from(count).ok();
         }
+        let content = message.content();
         let count = self.adapter().count_content_tokens(self, content)?;
-        self.stamps.borrow_mut().insert(id.to_owned(), (count, hash.clone()));
-        self.runtime.stamp_content_tokens(&self.chat.id, id, stored_count(count), hash);
+        self.stamps.borrow_mut().insert(message.id().to_owned(), (count, hash_context_content(content)));
         Some(count)
     }
 }
@@ -286,6 +283,17 @@ impl ProviderCounts for Connection<'_> {
 
     fn count_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
         self.adapter().count_item(self, inputs, items, index)
+    }
+
+    fn count_envelope(&self, inputs: &Inputs, item: &Candidate) -> Option<i64> {
+        self.adapter().count_envelope(self, inputs, item)
+    }
+
+    fn store_count(&self, message: &Message, count: i64) {
+        if stamped_content_tokens(message).and_then(|stored| i64::try_from(stored).ok()) != Some(count) {
+            let hash = hash_context_content(message.content());
+            self.stamps.borrow_mut().insert(message.id().to_owned(), (count, hash));
+        }
     }
 
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {

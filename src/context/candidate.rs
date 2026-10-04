@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
 
-use crate::chat::{Chat, Result};
+use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind};
 use crate::prompt::{
     Candidate, CandidateKind, Inputs, Role, apply_context_formatting, expand_participant_names, trim_whitespace,
@@ -215,25 +215,49 @@ fn collect_context_row_candidates(
     Ok(())
 }
 
-fn collect_chat_message_candidates(candidates: &mut Vec<Candidate>, chat: &Chat, skipped_turn: Option<&str>) {
-    for turn in chat.path() {
-        if !turn.enabled || skipped_turn == Some(turn.id.as_str()) {
-            continue;
-        }
-        if let Some(message) = turn.active() {
-            candidates.push(Candidate {
-                source_id: Some(message.id().to_owned()),
-                source_message: Some(message.clone()),
-                participant: Some(message.participant().to_owned()),
-                parent_id: Some(turn.id.clone()),
-                ..Candidate::new(
-                    CandidateKind::ChatMessage,
-                    message.role().into(),
-                    message.content().to_owned(),
-                    CHAT_MESSAGE_PRIORITY,
-                    Collector::Transcript,
-                )
-            });
+pub struct Transcript<'a> {
+    entries: Vec<(&'a Turn, &'a Message)>,
+}
+
+impl<'a> Transcript<'a> {
+    pub fn new(chat: &'a Chat, skipped_turn: Option<&str>) -> Transcript<'a> {
+        let entries = (chat.path().into_iter())
+            .filter(|turn| turn.enabled && skipped_turn != Some(turn.id.as_str()))
+            .filter_map(|turn| Some((turn, turn.active()?)))
+            .collect();
+        Transcript { entries }
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn message(&self, index: usize) -> &'a Message {
+        self.entries[index].1
+    }
+
+    pub fn last_with_role(&self, role: chat::Role) -> Option<usize> {
+        self.entries.iter().rposition(|(_, message)| message.role() == role)
+    }
+
+    pub fn candidate(&self, index: usize) -> Candidate {
+        let (turn, message) = self.entries[index];
+        Candidate {
+            source_id: Some(message.id().to_owned()),
+            source_message: Some(message.clone()),
+            participant: Some(message.participant().to_owned()),
+            parent_id: Some(turn.id.clone()),
+            ..Candidate::new(
+                CandidateKind::ChatMessage,
+                message.role().into(),
+                message.content().to_owned(),
+                CHAT_MESSAGE_PRIORITY,
+                Collector::Transcript,
+            )
         }
     }
 }
@@ -256,15 +280,21 @@ pub(crate) fn collect_system_prompt_candidate(
     Ok(())
 }
 
+pub(crate) fn collect_fixed_candidates(chat: &Chat, config: &Config, inputs: &Inputs) -> Result<Vec<Candidate>> {
+    let mut candidates = Vec::new();
+    collect_system_prompt_candidate(&mut candidates, chat, config)?;
+    collect_context_row_candidates(&mut candidates, chat, config, inputs)?;
+    Ok(candidates)
+}
+
 pub fn collect_context_candidates(
     chat: &Chat,
     config: &Config,
     inputs: &Inputs,
     skipped_turn: Option<&str>,
 ) -> Result<Vec<Candidate>> {
-    let mut candidates = Vec::new();
-    collect_system_prompt_candidate(&mut candidates, chat, config)?;
-    collect_context_row_candidates(&mut candidates, chat, config, inputs)?;
-    collect_chat_message_candidates(&mut candidates, chat, skipped_turn);
+    let mut candidates = collect_fixed_candidates(chat, config, inputs)?;
+    let transcript = Transcript::new(chat, skipped_turn);
+    candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
     Ok(candidates)
 }

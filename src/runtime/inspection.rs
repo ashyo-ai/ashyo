@@ -20,10 +20,18 @@ impl ProviderCounts for Recorded<'_> {
 }
 
 impl Connection<'_> {
-    fn inspect_prompt(&self, request_type: RequestType, source_turn: Option<&str>) -> Result<ItemizedPrompt> {
-        let snapshot = self.freeze_prompt_snapshot(request_type, source_turn, false)?;
+    fn inspect_prompt(
+        &self,
+        chat: Chat,
+        request_type: RequestType,
+        source_turn: Option<&str>,
+    ) -> Result<ItemizedPrompt> {
+        let snapshot = self.freeze_prompt_snapshot(&chat, request_type, source_turn, false);
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        Ok(ItemizedPrompt::new(&snapshot, &self.chat, &estimator))
+        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, &estimator));
+        drop(chat);
+        self.stamp_counted();
+        itemized
     }
 }
 
@@ -39,7 +47,7 @@ impl Runtime {
             let message = HumanMessage::new(&chat, content);
             chat.register_turn(Turn::new(Message::Human(message)));
         }
-        Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::Completion, None)
+        Connection::new(self, &chat, &config)?.inspect_prompt(chat, RequestType::Completion, None)
     }
 
     pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
@@ -49,7 +57,7 @@ impl Runtime {
             let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionSwipe, Some(turn_id))
+        Connection::new(self, &chat, &config)?.inspect_prompt(chat, RequestType::CompletionSwipe, Some(turn_id))
     }
 
     pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
@@ -60,7 +68,7 @@ impl Runtime {
             chat.check_continuable(&config, turn, message)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?.inspect_prompt(RequestType::CompletionContinue, None)
+        Connection::new(self, &chat, &config)?.inspect_prompt(chat, RequestType::CompletionContinue, None)
     }
 
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {

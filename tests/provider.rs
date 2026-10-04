@@ -111,9 +111,15 @@ fn estimated_candidates(snapshot: &Snapshot) -> i64 {
     snapshot.plan.candidates.iter().map(|item| item.estimate.value.unwrap()).sum()
 }
 
+fn live(runtime: &Runtime, id: &str) -> Chat {
+    runtime.with_chat(id, |chat| chat.clone()).unwrap()
+}
+
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
     let adapter = runtime.connection(id).unwrap();
-    adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap()
+    let snapshot = adapter.freeze_prompt_snapshot(&live(runtime, id), RequestType::Completion, None, false).unwrap();
+    adapter.stamp_counted();
+    snapshot
 }
 
 fn encode(runtime: &Runtime, id: &str) -> String {
@@ -128,7 +134,8 @@ fn tail_turn_id(runtime: &Runtime, id: &str) -> String {
 fn encode_swipe(runtime: &Runtime, id: &str) -> String {
     let tail = tail_turn_id(runtime, id);
     let adapter = runtime.connection(id).unwrap();
-    let snapshot = adapter.freeze_prompt_snapshot(RequestType::CompletionSwipe, Some(&tail), false).unwrap();
+    let snapshot =
+        adapter.freeze_prompt_snapshot(&live(runtime, id), RequestType::CompletionSwipe, Some(&tail), false).unwrap();
     encode_request(&snapshot)
 }
 
@@ -610,7 +617,7 @@ fn the_connection_test_plans_without_a_budget() {
     set_connection(&runtime, &id, json!({"context_size": 1030}));
     set_samplers(&runtime, &id, json!({"max_tokens": 1024}));
     let adapter = runtime.connection(&id).unwrap();
-    let planned = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
+    let planned = adapter.freeze_prompt_snapshot(&live(&runtime, &id), RequestType::Completion, None, false);
     assert!(planned.is_err());
     let snapshot = adapter.connection_test_snapshot().unwrap();
     assert_eq!(snapshot.budget, None);
@@ -654,14 +661,15 @@ fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     let id = openrouter_chat(&runtime, Some("Be brief."), connection);
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
-    let (_, snapshot) = adapter.build_provider_request(RequestType::Completion, None, false).unwrap();
+    let chat = live(&runtime, &id);
+    let (_, snapshot) = adapter.build_provider_request(&chat, RequestType::Completion, None, false).unwrap();
     assert_eq!(snapshot.overflow_retry, None);
-    let recovered = adapter.recover(&rejection(400), &snapshot, None).unwrap();
+    let recovered = adapter.recover(&chat, &rejection(400), &snapshot, None).unwrap();
     let (_, retry) = recovered.unwrap();
     assert_eq!(retry.overflow_retry.as_deref(), Some("Maximum context length exceeded."));
     assert_eq!(retry.request_type, RequestType::Completion);
     assert_ne!(retry.id, snapshot.id);
-    let refused = adapter.recover(&rejection(503), &snapshot, None).unwrap();
+    let refused = adapter.recover(&chat, &rejection(503), &snapshot, None).unwrap();
     assert!(refused.is_none());
 }
 
@@ -725,7 +733,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     let mut four = freeze(&runtime, &id);
     sample(&mut four, 30);
     let adapter = runtime.connection(&id).unwrap();
-    let snapshot = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
+    let snapshot = freeze(&runtime, &id);
     let overhead = adapter.estimate_overhead(&snapshot).unwrap();
     let values: Vec<(Option<i64>, Method)> =
         overhead.iter().map(|(_, estimate)| (estimate.value, estimate.method)).collect();
@@ -943,7 +951,7 @@ fn koboldcpp_recounts_and_restamps_a_stale_content_count() {
     let model = add_model_turn(&runtime, &id, "A reply.");
     runtime
         .with_chat(&id, |chat| {
-            let Message::Model(message) = &mut chat.turns[1].alternates[0] else {
+            let Message::Model(message) = &mut Arc::make_mut(&mut chat.turns)[1].alternates[0] else {
                 unreachable!("the second turn is the model's");
             };
             message.content_tokens = Some(7);
@@ -1036,11 +1044,11 @@ fn listing_openrouter_models_records_their_slugs_for_counting() {
     let connection = json!({"model": "mistralai/mistral-large", "account": STUB_ACCOUNT});
     let chat = loopback_openrouter_chat(&config, connection);
     let adapter = Connection::new(&runtime, &chat, &config).unwrap();
-    let before = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
+    let before = adapter.freeze_prompt_snapshot(&chat, RequestType::Completion, None, false);
     assert_eq!(before.unwrap().measured_count, None);
     let models = adapter.list_models().unwrap();
     assert_eq!(models[0].name, "Mistral Large");
-    let after = adapter.freeze_prompt_snapshot(RequestType::Completion, None, false);
+    let after = adapter.freeze_prompt_snapshot(&chat, RequestType::Completion, None, false);
     assert_eq!(after.unwrap().measured_count.unwrap().method, Method::Tokenizer);
 }
 

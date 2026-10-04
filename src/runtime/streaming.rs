@@ -109,7 +109,7 @@ impl Shared {
     }
 
     fn publish_restamped(&mut self, chat_id: &str, except: &str, stamped: &HashSet<String>) {
-        let Some(chat) = self.open_chat(chat_id) else {
+        let Some(chat) = self.open_chat(chat_id).filter(|_| !stamped.is_empty()) else {
             return;
         };
         let turns: Vec<TurnView> = (chat.path().into_iter().enumerate())
@@ -433,8 +433,10 @@ impl<'a> Connection<'a> {
         self.runtime.with_chat(chat_id, |chat| chat.clone())
     }
 
-    fn refreshed(&self, chat_id: &str) -> Result<Connection<'a>> {
-        Connection::new(self.runtime, &self.live_chat(chat_id)?, &self.config)
+    fn refreshed(&self, chat_id: &str) -> Result<(Chat, Connection<'a>)> {
+        let chat = self.live_chat(chat_id)?;
+        let connection = Connection::new(self.runtime, &chat, &self.config)?;
+        Ok((chat, connection))
     }
 
     fn count_sent_message(&self, chat_id: &str, message_id: &str) {
@@ -486,7 +488,7 @@ impl<'a> Connection<'a> {
     }
 
     fn ensure_context_size(&self, chat_id: &str) -> Result<()> {
-        let connection = self.refreshed(chat_id)?;
+        let connection = Connection::new(self.runtime, &self.live_chat(chat_id)?, &self.config)?;
         let config = &self.config;
         if effective_context_size(&connection.chat, config)?.is_some() {
             return Ok(());
@@ -524,9 +526,12 @@ impl<'a> Connection<'a> {
     ) -> Result<Prepared<'a>> {
         self.adapter().headers(self)?;
         self.ensure_context_size(chat_id)?;
-        let connection = self.refreshed(chat_id)?;
+        let (chat, connection) = self.refreshed(chat_id)?;
         connection.ensure_model_provider_names();
-        let (mut request, snapshot) = connection.build_provider_request(request_type, source_turn, false)?;
+        let built = connection.build_provider_request(&chat, request_type, source_turn, false);
+        drop(chat);
+        connection.stamp_counted();
+        let (mut request, snapshot) = built?;
         let state = GenerationState::new(&connection.chat, &connection.config)?;
         let mut shared = self.runtime.lock();
         if let Some(stop) = shared.generation_stops.get(chat_id) {
@@ -639,8 +644,11 @@ impl<'a> Connection<'a> {
                 debug!("The stopped stream of chat {chat_id} ended in an error: {}", Chain(&error));
                 break;
             }
-            let connection = self.refreshed(chat_id)?;
-            let Some((retry, retry_snapshot)) = connection.recover(&error, snapshot, source_turn)? else {
+            let (chat, connection) = self.refreshed(chat_id)?;
+            let recovered = connection.recover(&chat, &error, snapshot, source_turn);
+            drop(chat);
+            connection.stamp_counted();
+            let Some((retry, retry_snapshot)) = recovered? else {
                 return Err(error.into());
             };
             if retry_snapshot.overflow_retry.is_some() {

@@ -651,7 +651,7 @@ impl Chat {
         self.state.update_settings(config, patch)?;
         if patch.character.is_some() {
             if self.state.participants.character.preset != character && self.holds_only_greetings() {
-                for turn in std::mem::take(&mut self.turns) {
+                for turn in std::mem::take(&mut self.turns).iter() {
                     self.unsaved.remove(&turn.id);
                 }
                 self.state.leaf = None;

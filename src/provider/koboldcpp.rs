@@ -230,15 +230,17 @@ impl Adapter for Koboldcpp {
         if item.kind == CandidateKind::ChatMessage {
             let message: &Message = item.source_message.as_ref()?;
             let content = connection.resolve_content_tokens(message)?;
-            let (prefix, suffix) = instruct.render_message_parts(inputs, item);
-            let prefix = count_fragment_tokens(connection, &prefix)?;
-            let suffix = count_fragment_tokens(connection, &suffix)?;
-            Some(prefix + content + suffix)
+            Some(content + self.count_envelope(connection, inputs, item)?)
         } else if item.kind.is_context_row() {
             count_fragment_tokens(connection, &inputs.render_context_row_item(items, index)?)
         } else {
             count_fragment_tokens(connection, &instruct.render_message(inputs, item))
         }
+    }
+
+    fn count_envelope(&self, connection: &Connection, inputs: &Inputs, item: &Candidate) -> Option<i64> {
+        let (prefix, suffix) = inputs.instruct.as_ref()?.render_message_parts(inputs, item);
+        Some(count_fragment_tokens(connection, &prefix)? + count_fragment_tokens(connection, &suffix)?)
     }
 
     fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)> {

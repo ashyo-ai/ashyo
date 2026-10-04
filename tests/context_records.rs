@@ -9,8 +9,8 @@ use ashyo::config::{Config, Kind};
 use ashyo::context::{
     Budget, Category, Collector, Estimate, EvictionPolicy, EvictionStrategy, ItemIndex, Itemization, ItemizationStatus,
     ItemizedPrompt, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot, Store,
-    Trigger, Unit, hash_context_content, index_context_item_log, persist_context_record, read_message_itemization,
-    sweep_chat_context_records, sweep_chat_context_store,
+    Transcript, Trigger, Unit, hash_context_content, index_context_item_log, persist_context_record,
+    read_message_itemization, sweep_chat_context_records, sweep_chat_context_store,
 };
 use ashyo::prompt::{CandidateKind, Inputs};
 use ashyo::provider::koboldcpp;
@@ -41,17 +41,22 @@ fn config() -> Config {
     chats::config(json!([{"section": "system_prompt"}]))
 }
 
-fn planned(mut snapshot: Snapshot, provider: &dyn ProviderCounts) -> Snapshot {
-    let estimator = estimator(provider);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
-    estimator.plan_prompt_snapshot(&mut snapshot, false).unwrap();
+fn planned(
+    chat: &Chat,
+    config: &Config,
+    (request_type, skipped_turn): (RequestType, Option<&str>),
+    provider: &dyn ProviderCounts,
+    budget: Option<Budget>,
+) -> Snapshot {
+    let inputs = Inputs::freeze(chat, config).unwrap();
+    let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, skipped_turn).unwrap();
+    let transcript = Transcript::new(chat, skipped_turn);
+    estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
     snapshot
 }
 
 fn freeze(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Snapshot {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    let snapshot = Snapshot::new(chat, config, inputs, None, request_type, skipped_turn);
-    planned(snapshot.unwrap(), &NoCounts)
+    planned(chat, config, (request_type, skipped_turn), &NoCounts, None)
 }
 
 fn record_reply(store: &Store, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> String {
@@ -386,8 +391,7 @@ fn generate_with_evictions(store: &Store) -> (Chat, String, Snapshot) {
     let budget =
         ashyo::context::freeze_context_budget(&chat, &config, &inputs, &ashyo::context::ParityDeltas::default())
             .unwrap();
-    let snapshot = Snapshot::new(&chat, &config, inputs, budget, RequestType::Completion, None);
-    let snapshot = planned(snapshot.unwrap(), &NoCounts);
+    let snapshot = planned(&chat, &config, (RequestType::Completion, None), &NoCounts, budget);
     let id = record_reply(store, &mut chat, "Done.", &snapshot);
     (chat, id, snapshot)
 }
@@ -846,9 +850,7 @@ impl ProviderCounts for Counts {
 }
 
 fn freeze_priced(chat: &Chat, config: &Config, provider: &dyn ProviderCounts, budget: Option<Budget>) -> Snapshot {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    let snapshot = Snapshot::new(chat, config, inputs, budget, RequestType::Completion, None);
-    planned(snapshot.unwrap(), provider)
+    planned(chat, config, (RequestType::Completion, None), provider, budget)
 }
 
 fn generate_priced(

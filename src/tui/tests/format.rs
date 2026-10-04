@@ -813,7 +813,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         app.runtime
             .with_chat(&id, |chat| {
                 let message = Message::Model(ModelMessage::new(chat));
-                chat.turns.iter_mut().find(|turn| turn.id == tail.id).unwrap().append_item(message);
+                Arc::make_mut(&mut chat.turns).iter_mut().find(|turn| turn.id == tail.id).unwrap().append_item(message);
             })
             .unwrap();
         let mut spent = Vec::new();

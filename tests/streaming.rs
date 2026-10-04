@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use ashyo::chat::{Bundle, Chat, Message, ModelMessage, Role, Turn};
 use ashyo::config::Kind;
-use ashyo::context::{Itemization, ItemizationStatus, RequestType, Store};
+use ashyo::context::{Itemization, ItemizationStatus, RequestType, Store, hash_context_content};
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Connection, Direction, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -30,7 +30,7 @@ use staging::{
     loopback_openrouter_config, open_chat, populate, set_connection, stage, stage_context, stage_instruct,
     stage_stub_account, wait_refreshed,
 };
-use transcript::{model_message, populate_standard_transcript};
+use transcript::{model_message, populate_long_transcript, populate_standard_transcript};
 
 fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
     let store = Store::new(&scratch::chats_dir(name).join(chat_id));
@@ -211,7 +211,7 @@ fn turn_of<'a>(events: &'a [StreamEvent], index: usize, name: &str) -> &'a TurnV
 }
 
 fn turn_ids(runtime: &Runtime, id: &str) -> Vec<String> {
-    chat(runtime, id).turns.into_iter().map(|turn| turn.id).collect()
+    chat(runtime, id).turns.iter().map(|turn| turn.id.clone()).collect()
 }
 
 fn outcome(events: &[StreamEvent]) -> &StreamEvent {
@@ -1054,6 +1054,57 @@ fn stopping_a_send_gathering_from_an_unanswering_backend_discards_it_at_once() {
 }
 
 #[test]
+fn stopping_a_send_while_its_prompt_is_planned_sends_nothing_and_discards_it() {
+    let runtime = Arc::new(runtime("stop-planning"));
+    stage(&runtime, json!({}));
+    let planning = Arc::new(Mutex::new(None::<String>));
+    let (stopper, stopping) = (Arc::clone(&runtime), Arc::clone(&planning));
+    let (port, requests) = serve(move |path, body| match path {
+        "/api/v1/model" => Answer::Body(200, r#"{"result":"koboldcpp/stub-model"}"#.to_owned()),
+        "/api/extra/tokencount" => {
+            let body: Value = serde_json::from_str(body).unwrap();
+            let prompt = body["prompt"].as_str().unwrap();
+            if prompt.ends_with("Assistant:\n")
+                && let Some(id) = &*stopping.lock().unwrap()
+            {
+                stopper.cancel_streaming(id).unwrap();
+            }
+            Answer::Body(200, json!({"value": prompt.chars().count() + 1}).to_string())
+        }
+        _ => events(koboldcpp_stream(&["Never sent."])),
+    });
+    let id = koboldcpp_chat(&runtime, port);
+    populate(&runtime, &id, |chat| populate_long_transcript(chat, 2_000));
+    *planning.lock().unwrap() = Some(id.clone());
+    let events = send(&runtime, &id, "Hello there.");
+    let sent = tail_turn(&runtime, &id).id;
+    assert_eq!(sequence(&events), [("append", sent.as_str()), ("update", sent.as_str()), ("discarded", "")]);
+    assert!(paths(&requests).iter().all(|path| path != "/api/extra/generate/stream"));
+    assert_eq!(chat(&runtime, &id).item_count(), 4_002);
+    assert_idle(&runtime, &id);
+}
+
+#[test]
+fn a_send_copies_none_of_the_chats_turns() {
+    let runtime = runtime("send-uncopied");
+    stage(&runtime, json!({}));
+    let (port, _requests) = koboldcpp_tokens(&["Hello."]);
+    let id = koboldcpp_chat(&runtime, port);
+    let stale = add_user_turn(&runtime, &id, "Earlier.");
+    populate(&runtime, &id, |chat| {
+        let turns = Arc::make_mut(&mut chat.turns);
+        turns[0].alternates[0].stamp_content_tokens(99, hash_context_content("Once."));
+    });
+    let turns = |runtime: &Runtime| runtime.with_chat(&id, |chat| Arc::as_ptr(&chat.turns)).unwrap();
+    let before = turns(&runtime);
+    let events = send(&runtime, &id, "Hi.");
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
+    assert_eq!(turns(&runtime), before, "the turns were copied on write");
+    let restamped = chat(&runtime, &id).find_message(&stale).unwrap().content_tokens().0;
+    assert_eq!(restamped, Some(8));
+}
+
+#[test]
 fn a_streaming_chat_refuses_another_generation_and_closing() {
     let runtime = Arc::new(runtime("streaming-refusals"));
     stage(&runtime, json!({}));
@@ -1369,7 +1420,8 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     let id = codex_chat(&runtime);
     let margin = |runtime: &Runtime| {
         let connection = runtime.connection(&id).unwrap();
-        let snapshot = connection.freeze_prompt_snapshot(RequestType::Completion, None, false).unwrap();
+        let snapshot = connection.freeze_prompt_snapshot(&chat(runtime, &id), RequestType::Completion, None, false);
+        let snapshot = snapshot.unwrap();
         snapshot.budget.unwrap().margin
     };
     assert_eq!(margin(&runtime), 500);
@@ -1382,6 +1434,11 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     assert_eq!((message.completion_tokens, message.reasoning_tokens), (15, 25));
     assert_eq!(message.model.as_deref(), Some("gpt-5.3-codex"));
+    let sent =
+        chat(&runtime, &id).turns.iter().filter_map(Turn::active).find(|m| m.content() == "Hello there.").cloned();
+    let (tokens, hash) = sent.as_ref().unwrap().content_tokens();
+    assert!(tokens.is_some_and(|tokens| tokens > 0), "the sent message's tokenizer count is stored");
+    assert_eq!(hash, Some(hash_context_content("Hello there.").as_str()));
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], 120);
     assert_eq!(record["served_provider"], "openai");

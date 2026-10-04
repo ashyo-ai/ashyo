@@ -1,14 +1,18 @@
+use std::cell::{Cell, RefCell};
+use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::Chat;
+use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, Protocol};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
-    EvictionStrategy, Method, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey, Provenance,
-    ProviderCounts, Ratio, RequestType, Snapshot, Trigger, Unit, build_prompt_budget, build_prompt_overview,
-    collect_context_candidates, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
-    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
-    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
+    EvictionRun, EvictionStrategy, Method, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
+    Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Transcript, Trigger, Unit,
+    build_prompt_budget, build_prompt_overview, collect_context_candidates, collect_context_item_groups,
+    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
+    freeze_context_budget, hash_context_content, measure_context_row_item_weight, measure_token_weight,
+    sum_tokenized_context_items, update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::koboldcpp;
@@ -23,7 +27,7 @@ use crate::json;
 use crate::scratch;
 use crate::transcript;
 
-use chats::{chat, config, openrouter_chat, stage_instruct};
+use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
 use estimate::{NoCounts, estimator};
 use json::map;
 use scratch::vocabularies;
@@ -1051,10 +1055,8 @@ fn plan_snapshot(
 ) -> ashyo::chat::Result<Snapshot> {
     let inputs = Inputs::freeze(chat, config)?;
     let budget = freeze_context_budget(chat, config, &inputs, &ParityDeltas::default())?;
-    let mut snapshot = Snapshot::new(chat, config, inputs, budget, request_type, None)?;
-    let estimator = estimator(provider);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
-    estimator.plan_prompt_snapshot(&mut snapshot, overflow_retry)?;
+    let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, None)?;
+    estimator(provider).plan_prompt_snapshot(&mut snapshot, &Transcript::new(chat, None), overflow_retry)?;
     Ok(snapshot)
 }
 
@@ -1089,6 +1091,8 @@ impl ProviderCounts for DenseCounts {
 }
 
 const LAST_QUESTION: &str = "And what lies beyond the village?";
+
+const DESCRIPTION: &str = "The assistant gives helpful, detailed, and polite answers to the human's questions.";
 
 fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
     let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
@@ -1198,7 +1202,10 @@ fn eviction_pins_the_continued_message() {
 #[test]
 fn the_rejected_record_one_contiguous_range() {
     let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1030));
+    let mut chat = long_chat(&mut config, Some(1030));
+    for turn in &mut Arc::make_mut(&mut chat.turns)[..12] {
+        turn.alternates[0].stamp_content_tokens(5, hash_context_content("Counted once."));
+    }
     let first = chat.turns[0].active().unwrap().id().to_owned();
     let last = chat.turns[11].active().unwrap().id().to_owned();
     let snapshot = plan(&chat, &config, &NoCounts);
@@ -1208,7 +1215,7 @@ fn the_rejected_record_one_contiguous_range() {
     assert_eq!(run.first_source_id, Some(first));
     assert_eq!(run.last_source_id, Some(last));
     assert_eq!(run.count, 12);
-    assert!(run.estimate_sum > 0);
+    assert_eq!(run.estimate_sum, 60);
     assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
 }
 
@@ -1370,4 +1377,202 @@ fn messages_follow_once_examples_are_gone() {
     assert_eq!(rejection_strategies(&snapshot), [EvictionStrategy::Priority, EvictionStrategy::OldestFirst]);
     assert!(snapshot.plan.rejected.iter().all(|run| run.policy == EvictionPolicy::Budget));
     assert!(row_item_estimates_current(&snapshot));
+}
+
+fn message_id(chat: &Chat, turn: usize) -> Option<String> {
+    Some(chat.turns[turn].active().unwrap().id().to_owned())
+}
+
+fn budget_run(
+    (first_source_id, last_source_id): (Option<String>, Option<String>),
+    count: usize,
+    estimate_sum: i64,
+    strategy: EvictionStrategy,
+) -> EvictionRun {
+    let (kind, policy) = (RejectionKind::EvictedRange, EvictionPolicy::Budget);
+    EvictionRun { kind, first_source_id, last_source_id, count, estimate_sum, policy, strategy }
+}
+
+#[test]
+fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
+    let mut config = character_config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    set_character(&mut chat, &config, "example_messages", json!(["User: Any rooms left?\nAssistant: One, upstairs."]));
+    populate_long_transcript(&mut chat, 5_000);
+    for index in 1..=100 {
+        add_model_turn(&mut chat, &format!("Aside {index}: the mill wheel turns."));
+    }
+    set_context_size(&mut chat, &config, 2048);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let snapshot = plan(&chat, &config, &DenseCounts(3));
+    let asides = (37..=100).map(|index| format!("Aside {index}: the mill wheel turns."));
+    let kept = [SYSTEM_PROMPT, DESCRIPTION, LAST_QUESTION].map(str::to_owned).into_iter().chain(asides);
+    assert_eq!(selected_contents(&snapshot), kept.collect::<Vec<_>>());
+    let examples = (Some("Assistant".to_owned()), Some("Assistant".to_owned()));
+    let rejected = [
+        budget_run(examples, 2, 16, EvictionStrategy::Priority),
+        budget_run((message_id(&chat, 0), message_id(&chat, 9_999)), 10_000, 0, EvictionStrategy::OldestFirst),
+        budget_run((message_id(&chat, 10_001), message_id(&chat, 10_036)), 36, 0, EvictionStrategy::OldestFirst),
+    ];
+    assert_eq!(snapshot.plan.rejected, rejected);
+    assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(1011)));
+}
+
+struct StampedCounts {
+    items: Cell<usize>,
+    widest: Cell<usize>,
+}
+
+impl StampedCounts {
+    fn envelope(inputs: &Inputs, item: &Candidate) -> Option<i64> {
+        let (prefix, suffix) = inputs.instruct.as_ref()?.render_message_parts(inputs, item);
+        Some((prefix.len() + suffix.len()).div_ceil(4) as i64)
+    }
+
+    fn saw(&self, snapshot: &Snapshot) {
+        self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
+    }
+}
+
+impl ProviderCounts for StampedCounts {
+    fn count_item(&self, inputs: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
+        self.items.set(self.items.get() + 1);
+        let message = items[index].source_message.as_ref()?;
+        let tokens = match message.content_tokens() {
+            (Some(tokens), Some(hash)) if hash == hash_context_content(message.content()) => tokens as i64,
+            _ => message.content().len() as i64 / 5,
+        };
+        Some(Self::envelope(inputs, &items[index])? + tokens)
+    }
+
+    fn count_envelope(&self, inputs: &Inputs, item: &Candidate) -> Option<i64> {
+        Self::envelope(inputs, item)
+    }
+
+    fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
+        self.saw(snapshot);
+        DenseCounts(3).count_prompt(snapshot)
+    }
+
+    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
+        self.saw(snapshot);
+        None
+    }
+}
+
+fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
+    let inputs = Inputs::freeze(chat, config).unwrap();
+    let candidates = collect_context_candidates(chat, config, &inputs, None).unwrap();
+    let messages = candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
+    (messages.skip(turns.start).take(turns.len()))
+        .filter_map(|item| {
+            Some(item.source_message.as_ref()?.content_tokens().0? as i64 + StampedCounts::envelope(&inputs, item)?)
+        })
+        .sum()
+}
+
+#[test]
+fn planning_a_long_chat_counts_and_renders_only_what_it_keeps() {
+    let mut config = character_config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, 20_000);
+    set_context_size(&mut chat, &config, 2048);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let pairs = (19_987..=20_000).flat_map(|index| {
+        [
+            format!("Question {index} about the road past the old mill."),
+            format!("Answer {index}: it climbs toward the quiet village."),
+        ]
+    });
+    let kept: Vec<String> = [SYSTEM_PROMPT, DESCRIPTION]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(pairs)
+        .chain([LAST_QUESTION.to_owned()])
+        .collect();
+    let mut stamped = chat.clone();
+    for turn in Arc::make_mut(&mut stamped.turns) {
+        let message = &mut turn.alternates[0];
+        let tokens = message.content().len() as u64 / 5;
+        message.stamp_content_tokens(tokens, hash_context_content(message.content()));
+    }
+    Arc::make_mut(&mut stamped.turns)[5].alternates[0].stamp_content_tokens(3, hash_context_content("Stale."));
+    for (chat, sum) in [(&chat, 0), (&stamped, stored_sum(&stamped, &config, 0..39_972))] {
+        let counts = StampedCounts { items: Cell::new(0), widest: Cell::new(0) };
+        let snapshot = plan(chat, &config, &counts);
+        assert_eq!(selected_contents(&snapshot), kept);
+        let evicted = (message_id(chat, 0), message_id(chat, 39_971));
+        assert_eq!(snapshot.plan.rejected, [budget_run(evicted, 39_972, sum, EvictionStrategy::OldestFirst)]);
+        assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(623)));
+        assert!(counts.items.get() < 1_000, "{} items counted of 40,003", counts.items.get());
+        assert!(counts.widest.get() < 1_000, "{} items rendered as one prompt of 40,003", counts.widest.get());
+    }
+}
+
+struct ChatCounts {
+    per_message: Option<i64>,
+    items: Cell<usize>,
+    widest: Cell<usize>,
+    stored: RefCell<Vec<(String, i64)>>,
+}
+
+impl ChatCounts {
+    fn new(per_message: Option<i64>) -> ChatCounts {
+        ChatCounts { per_message, items: Cell::new(0), widest: Cell::new(0), stored: RefCell::new(Vec::new()) }
+    }
+}
+
+impl ProviderCounts for ChatCounts {
+    fn count_item(&self, _: &Inputs, items: &[Candidate], index: usize) -> Option<i64> {
+        self.items.set(self.items.get() + 1);
+        let item = &items[index];
+        (item.kind == CandidateKind::ChatMessage).then_some(item.content.len() as i64 / 5)
+    }
+
+    fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
+        self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
+        let messages = snapshot.plan.selected_count() as i64;
+        let overhead =
+            |each| vec![(Overhead::MessageEnvelope, Estimate::measured(each * messages, Method::Calibrated))];
+        self.per_message.map(overhead)
+    }
+
+    fn store_count(&self, message: &Message, count: i64) {
+        self.stored.borrow_mut().push((message.id().to_owned(), count));
+    }
+}
+
+#[test]
+fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
+    let mut config = config(json!([{"section": "system_prompt"}, {"section": "scenario"}]));
+    stage_context(&mut config, json!({"prompt_post_processing": "merge_consecutive"}));
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
+    add_user_turn(&mut chat, "Before the road.");
+    add_user_turn(&mut chat, "Before the mill.");
+    populate_long_transcript(&mut chat, 20_000);
+    for turn in &mut Arc::make_mut(&mut chat.turns)[..10] {
+        turn.alternates[0].stamp_content_tokens(7, hash_context_content("Priced long ago."));
+    }
+    set_context_size(&mut chat, &config, 180_000);
+    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
+    for (per_message, first_kept) in [(None, 37_897), (Some(3), 33_453)] {
+        let counts = ChatCounts::new(per_message);
+        let snapshot = plan(&chat, &config, &counts);
+        let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content().to_owned());
+        assert_eq!(
+            selected_contents(&snapshot),
+            [SYSTEM_PROMPT.to_owned()].into_iter().chain(kept).collect::<Vec<_>>()
+        );
+        let evicted = (message_id(&chat, 0), message_id(&chat, first_kept - 1));
+        assert_eq!(snapshot.plan.rejected, [budget_run(evicted, first_kept, 70, EvictionStrategy::OldestFirst)]);
+        assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
+        let sent = snapshot.plan.selected.len();
+        assert!(counts.items.get() < 2 * sent + 100, "{} items counted to send {sent}", counts.items.get());
+        assert_eq!(counts.widest.get(), sent, "items rendered as one prompt");
+        let stored = counts.stored.borrow();
+        for item in snapshot.plan.selected_items().iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
+            let priced = (item.source_id.clone().unwrap(), item.content.len() as i64 / 5);
+            assert!(stored.contains(&priced), "{priced:?} not stored");
+        }
+    }
 }

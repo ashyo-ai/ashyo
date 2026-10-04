@@ -6,7 +6,7 @@ use crate::chat::{Chat, Result, Timestamp};
 use crate::config::Config;
 use crate::prompt::{Candidate, Inputs};
 
-use super::{Budget, Estimate, EvictionRun, collect_context_candidates};
+use super::{Budget, Estimate, EvictionRun, collect_context_candidates, collect_fixed_candidates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -25,17 +25,28 @@ impl RequestType {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Elided {
+    pub items: usize,
+    pub messages: usize,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub candidates: Vec<Candidate>,
     pub selected: Vec<usize>,
     pub rejected: Vec<EvictionRun>,
+    pub elided: Elided,
 }
 
 impl Plan {
     pub fn new(candidates: Vec<Candidate>) -> Plan {
         let selected = (0..candidates.len()).collect();
-        Plan { candidates, selected, rejected: Vec::new() }
+        Plan { candidates, selected, rejected: Vec::new(), elided: Elided::default() }
+    }
+
+    pub fn selected_count(&self) -> usize {
+        self.selected.len() + self.elided.items
     }
 
     pub fn selected_items(&self) -> Vec<Candidate> {
@@ -71,6 +82,18 @@ impl Snapshot {
         skipped_turn: Option<&str>,
     ) -> Result<Snapshot> {
         let candidates = collect_context_candidates(chat, config, &inputs, skipped_turn)?;
+        Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
+    }
+
+    pub fn frame(
+        chat: &Chat,
+        config: &Config,
+        inputs: Inputs,
+        budget: Option<Budget>,
+        request_type: RequestType,
+        skipped_turn: Option<&str>,
+    ) -> Result<Snapshot> {
+        let candidates = collect_fixed_candidates(chat, config, &inputs)?;
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
     }
 

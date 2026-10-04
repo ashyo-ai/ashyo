@@ -1,4 +1,3 @@
-use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
@@ -7,18 +6,28 @@ use std::time::{Duration, SystemTime};
 use ring::digest;
 use serde_json::Value;
 
-use crate::chat::{Error, Result};
+use crate::chat::{Error, Message, Result};
 use crate::files::{io_error, read_optional, write_atomic};
 
 pub const CONTEXT_SWEEP_GRACE: Duration = Duration::from_secs(600);
 
+const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
+
 pub fn hash_context_content(content: &str) -> String {
     let digest = digest::digest(&digest::SHA256, content.as_bytes());
-    let mut hex = String::with_capacity(64);
+    let mut hex = Vec::with_capacity(64);
     for byte in digest.as_ref() {
-        write!(hex, "{byte:02x}").expect("writing to a string succeeds");
+        hex.push(HEX_DIGITS[usize::from(byte >> 4)]);
+        hex.push(HEX_DIGITS[usize::from(byte & 15)]);
     }
-    hex
+    String::from_utf8(hex).expect("hex digits are UTF-8")
+}
+
+pub fn stamped_content_tokens(message: &Message) -> Option<u64> {
+    let (Some(count), Some(hash)) = message.content_tokens() else {
+        return None;
+    };
+    (hash == hash_context_content(message.content())).then_some(count)
 }
 
 fn list_files(dir: &Path) -> Result<Vec<PathBuf>> {
