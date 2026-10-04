@@ -489,6 +489,18 @@ fn a_tree_fork_opens_the_path_through_the_turn() {
 }
 
 #[test]
+fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
+    let (mut app, _events) = start("tree-cluster");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, &"\u{2665}\u{FE0F}".repeat(20));
+    app.perform(Action::OpenChat(id));
+    command(&mut app, "/tree");
+    let rows = box_at(&mut app, 30, 20).1;
+    let row = rows.iter().find(|row| row.contains("user:")).unwrap();
+    assert!(row.ends_with('…'), "{row:?}");
+}
+
+#[test]
 fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     command(&mut app, "/tree");

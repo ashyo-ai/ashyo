@@ -150,6 +150,25 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
 }
 
 #[test]
+fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
+    let (mut app, _events) = start("selection-cluster");
+    let id = app.runtime.create_chat(None);
+    let heart = "\u{2665}\u{FE0F}";
+    add_user_turn(&app, &id, &format!("Say a{heart}b now"));
+    app.perform(Action::OpenChat(id));
+    let buffer = draw(&mut app, 40, 20);
+    let y = row_of(&buffer, "Say a");
+    let x = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol().starts_with('\u{2665}')).unwrap();
+    assert_eq!(drag_select(&mut app, (x - 1, y), (x + 2, y)), format!("a{heart}b"));
+    assert_eq!(drag_select(&mut app, (x + 1, y), (x + 2, y)), format!("{heart}b"), "from the heart's second cell");
+    let y = app.layout.composer_top() + 1;
+    click(&mut app, 3, y);
+    type_text(&mut app, &format!("a{heart}b"));
+    drag(&mut app, (2, y), (5, y));
+    assert_eq!(app.composer.editor.selected_text(), Some(format!("a{heart}").as_str()));
+}
+
+#[test]
 fn the_status_line_reads_the_chat_model_and_context() {
     let (mut app, _events) = start("status");
     let id = new_chat(&mut app);

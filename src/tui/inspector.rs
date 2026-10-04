@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command, Generate};
 use super::board::LOADING;
-use super::format::{self, char_width, wrap, wrap_ranges};
+use super::format::{self, clusters, wrap, wrap_ranges};
 use super::frame::Footer;
 use super::scroll::{box_columns, draw_lines, fitted, follow_row, moved};
 use super::status::bar;
@@ -270,18 +270,16 @@ impl Itemization {
         let row = if clamped { row.clamp(top, lines.len().saturating_sub(1)) } else { row };
         let range = rows.get(row.checked_sub(top)?)?;
         let column = usize::from(x.saturating_sub(window.x));
-        let mut at = range.start;
         let mut taken = 0;
-        for c in self.artifact()[range.clone()].chars() {
-            let c_width = char_width(c);
-            if taken + c_width > column {
-                break;
-            }
-            taken += c_width;
-            at += c.len_utf8();
-        }
-        let next = self.artifact()[at..range.end].chars().next();
-        Some((at, at + next.map_or(0, char::len_utf8)))
+        let found = clusters(&self.artifact()[range.clone()]).find(|&(_, cluster_width)| {
+            taken += cluster_width;
+            taken > column
+        });
+        Some(
+            found.map_or((range.end, range.end), |(cluster, _)| {
+                (range.start + cluster.start, range.start + cluster.end)
+            }),
+        )
     }
 
     pub fn select_at(&mut self, x: u16, y: u16, window: Rect) -> bool {

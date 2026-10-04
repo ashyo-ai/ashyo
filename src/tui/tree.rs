@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{char_width, spans_width};
+use super::format::{clusters, spans_width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{
@@ -486,13 +486,13 @@ fn cut(spans: Vec<Span<'static>>, columns: usize) -> Line<'static> {
     let mut out = Vec::new();
     for span in spans {
         let mut kept = String::new();
-        for c in span.content.chars() {
-            if char_width(c) > room {
+        for (cluster, cluster_width) in clusters(&span.content) {
+            if cluster_width > room {
                 room = 0;
                 break;
             }
-            room -= char_width(c);
-            kept.push(c);
+            room -= cluster_width;
+            kept.push_str(&span.content[cluster]);
         }
         out.push(Span::styled(kept, span.style));
         if room == 0 {

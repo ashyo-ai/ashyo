@@ -4,7 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::format::{char_width, width, wrap_ranges};
+use super::format::{clusters, width, wrap_ranges};
 use super::theme::P;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,11 +111,11 @@ impl Editor {
     }
 
     fn previous_boundary(&self, at: usize) -> usize {
-        self.text[..at].char_indices().last().map_or(at, |(i, _)| i)
+        clusters(&self.text[..at]).next_back().map_or(at, |(cluster, _)| cluster.start)
     }
 
     fn next_boundary(&self, at: usize) -> usize {
-        self.text[at..].chars().next().map_or(at, |c| at + c.len_utf8())
+        clusters(&self.text[at..]).next().map_or(at, |(cluster, _)| at + cluster.end)
     }
 
     fn word_forward(&self, at: usize) -> usize {
@@ -158,13 +158,12 @@ impl Editor {
         };
         let mut at = range.start;
         let mut taken = 0;
-        for c in self.text[range.clone()].chars() {
-            let c_width = char_width(c);
-            if taken + c_width > column {
+        for (cluster, cluster_width) in clusters(&self.text[range.clone()]) {
+            if taken + cluster_width > column {
                 break;
             }
-            taken += c_width;
-            at += c.len_utf8();
+            taken += cluster_width;
+            at = range.start + cluster.end;
         }
         at
     }
@@ -272,8 +271,8 @@ impl Editor {
         let reversed = Style::new().add_modifier(Modifier::REVERSED);
         let selected = Style::new().bg(P.selection);
         let mut spans: Vec<Span<'static>> = Vec::new();
-        let mut at = range.start;
-        for c in self.text[range.clone()].chars() {
+        for (cluster, _) in clusters(&self.text[range.clone()]) {
+            let at = range.start + cluster.start;
             let style = if cursor && at == self.cursor {
                 reversed
             } else if selection.contains(&at) {
@@ -281,8 +280,10 @@ impl Editor {
             } else {
                 Style::new()
             };
-            spans.push(Span::styled(c.to_string(), style));
-            at += c.len_utf8();
+            spans.push(Span::styled(
+                self.text[range.start + cluster.start..range.start + cluster.end].to_owned(),
+                style,
+            ));
         }
         if cursor && self.cursor == range.end && !self.cursor_starts_next(range.end) {
             spans.push(Span::styled(" ", reversed));

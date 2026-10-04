@@ -13,6 +13,14 @@ fn wrap_breaks_at_words_and_long_words() {
 }
 
 #[test]
+fn wrap_ranges_breaks_only_between_whole_clusters() {
+    let text = "a\u{2665}\u{FE0F}b";
+    let ranges = wrap_ranges(text, 2);
+    assert_eq!(ranges, [0..1, 1..7, 7..8]);
+    assert!(ranges.iter().all(|range| width(&text[range.clone()]) <= 2));
+}
+
+#[test]
 fn a_presentation_selector_never_carries_a_line_past_its_width() {
     let lines = format::wrap_words("a\u{263A}\u{FE0F}", 2);
     assert!(lines.iter().all(|line| width(line) <= 2), "{lines:?}");

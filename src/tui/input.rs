@@ -12,7 +12,7 @@ use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW,
 use super::completion::{Dock, Source};
 use super::editor::EditKind;
 use super::field::Target;
-use super::format::char_width;
+use super::format::clusters;
 use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
 
@@ -32,10 +32,10 @@ fn plain(key: &KeyEvent, code: KeyCode) -> bool {
 
 fn byte_at(text: &str, column: usize) -> usize {
     let mut taken = 0;
-    for (at, c) in text.char_indices() {
-        taken += char_width(c);
+    for (cluster, cluster_width) in clusters(text) {
+        taken += cluster_width;
         if taken > column {
-            return at;
+            return cluster.start;
         }
     }
     text.len()
@@ -43,11 +43,11 @@ fn byte_at(text: &str, column: usize) -> usize {
 
 fn byte_after(text: &str, column: usize) -> usize {
     let mut taken = 0;
-    for (at, c) in text.char_indices() {
+    for (cluster, cluster_width) in clusters(text) {
         if taken >= column {
-            return at;
+            return cluster.start;
         }
-        taken += char_width(c);
+        taken += cluster_width;
     }
     text.len()
 }

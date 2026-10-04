@@ -24,6 +24,23 @@ fn editor_edits_by_key() {
 }
 
 #[test]
+fn the_editor_steps_over_and_deletes_a_cluster_whole() {
+    let heart = "\u{2665}\u{FE0F}";
+    let mut editor = Editor::new(format!("a{heart}b"));
+    for code in [KeyCode::Home, KeyCode::Right, KeyCode::Right] {
+        editor.handle_key(key(code));
+    }
+    assert_eq!((editor.cursor(), editor.place(80, editor.cursor())), (1 + heart.len(), (0, 3)));
+    editor.handle_key(key(KeyCode::Backspace));
+    assert_eq!((editor.text(), editor.cursor()), ("ab", 1));
+    let mut editor = Editor::new(format!("a{heart}b"));
+    for code in [KeyCode::Home, KeyCode::Right, KeyCode::Delete] {
+        editor.handle_key(key(code));
+    }
+    assert_eq!(editor.text(), "ab");
+}
+
+#[test]
 fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
     let (mut app, _events) = start("resize");
     let buffer = draw(&mut app, 23, 12);

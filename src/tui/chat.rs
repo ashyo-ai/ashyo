@@ -145,7 +145,9 @@ impl Rows {
                 let mut spans = vec![margin.clone()];
                 spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
                 let start = format::spans_width(&spans);
-                let kept = cut.map_or(row_chars.len(), |room| fitting(row_chars, room.saturating_sub(1)));
+                let fit =
+                    range.start + cut.map_or(range.len(), |room| fitting(&said[range.clone()], room.saturating_sub(1)));
+                let kept = row_chars.partition_point(|&(at, _)| at < fit);
                 let end = row_chars.get(kept).map_or(range.end, |&(at, _)| at);
                 let mut shown = slice(&line.spans, range.start..end);
                 let ellipsis = cut.filter(|&room| room > 0).map(|room| {
@@ -168,13 +170,23 @@ impl Rows {
                     spans.push(Span::styled(" ".repeat(pad), Style::new().bg(fill)));
                 }
                 let source = source.as_ref().map(|line_source| {
-                    let mut cells: Vec<(usize, Option<Range<usize>>)> = (row_chars[..kept].iter())
-                        .zip(row_map)
-                        .map(|(&(_, c), said)| {
-                            let said = said.map(|at| at..at + c.len_utf8());
-                            (format::char_width(c), said)
-                        })
-                        .collect();
+                    let mut cells: Vec<(usize, Option<Range<usize>>)> = Vec::new();
+                    let mut member = 0;
+                    for (cluster, cluster_width) in format::clusters(&said[range.start..end]) {
+                        if member >= row_map.len() {
+                            break;
+                        }
+                        let count = said[range.start + cluster.start..range.start + cluster.end].chars().count();
+                        let spots: Vec<Range<usize>> = (member..member + count)
+                            .filter_map(|i| {
+                                let at = (*row_map.get(i)?)?;
+                                Some(at..at + row_chars[i].1.len_utf8())
+                            })
+                            .collect();
+                        member += count;
+                        let spot = spots.first().zip(spots.last()).map(|(first, last)| first.start..last.end);
+                        cells.push((cluster_width, spot));
+                    }
                     if let Some((_, width)) = ellipsis {
                         let rest = row_map.get(kept..).unwrap_or_default().iter().find_map(|said| *said);
                         cells.push((width, Some(rest.unwrap_or(line_source.end)..line_source.end)));
@@ -237,14 +249,14 @@ fn figures(lines: &[&markdown::Line], indent: usize, width: usize, page: Option<
     placed
 }
 
-fn fitting(chars: &[(usize, char)], room: usize) -> usize {
+fn fitting(text: &str, room: usize) -> usize {
     let mut taken = 0;
-    (chars.iter())
-        .position(|&(_, c)| {
-            taken += format::char_width(c);
+    format::clusters(text)
+        .find(|&(_, cluster_width)| {
+            taken += cluster_width;
             taken > room
         })
-        .unwrap_or(chars.len())
+        .map_or(text.len(), |(cluster, _)| cluster.start)
 }
 
 fn slice(spans: &[Span<'static>], range: Range<usize>) -> Vec<Span<'static>> {

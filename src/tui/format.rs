@@ -9,7 +9,8 @@ use icu_datetime::options::{Alignment, YearStyle};
 use icu_locale_core::Locale;
 use jiff::tz::TimeZone;
 use ratatui::text::Span;
-use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 type DateFormatter = FixedCalendarDateTimeFormatter<Gregorian, YMD>;
 
@@ -143,8 +144,8 @@ pub fn spans_text(spans: &[Span]) -> String {
     spans.iter().map(|span| span.content.as_ref()).collect()
 }
 
-pub fn char_width(c: char) -> usize {
-    UnicodeWidthChar::width(c).unwrap_or(0)
+pub fn clusters(text: &str) -> impl DoubleEndedIterator<Item = (Range<usize>, usize)> + '_ {
+    text.grapheme_indices(true).map(|(at, cluster)| (at..at + cluster.len(), width(cluster)))
 }
 
 pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
@@ -173,16 +174,15 @@ pub fn wrap_ranges(text: &str, width: usize) -> Vec<Range<usize>> {
                 start = word_start;
                 end = word_start;
             }
-            for (at, c) in word.char_indices() {
-                let c_width = char_width(c);
-                if line_width + c_width > width && line_width > 0 {
+            for (cluster, cluster_width) in clusters(word) {
+                if line_width + cluster_width > width && line_width > 0 {
                     lines.push(start..end);
                     line_width = 0;
-                    start = word_start + at;
+                    start = word_start + cluster.start;
                     end = start;
                 }
-                end += c.len_utf8();
-                line_width += c_width;
+                end += cluster.len();
+                line_width += cluster_width;
             }
             word_start += word.len() + 1;
         }
@@ -199,9 +199,13 @@ pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
     for word in text.split_whitespace() {
         let mut word = word;
         while self::width(word) > width {
-            let head = (word.char_indices())
-                .find(|&(at, c)| self::width(&word[..at + c.len_utf8()]) > width)
-                .map_or(word.len(), |(at, _)| at);
+            let mut taken = 0;
+            let head = clusters(word)
+                .find(|&(_, cluster_width)| {
+                    taken += cluster_width;
+                    taken > width
+                })
+                .map_or(word.len(), |(cluster, _)| cluster.start);
             if head == 0 {
                 break;
             }
@@ -233,13 +237,13 @@ pub fn truncate(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();
     }
-    let mut end = 0;
-    for (at, c) in text.char_indices() {
-        if self::width(&text[..at + c.len_utf8()]) + 1 > width {
-            break;
-        }
-        end = at + c.len_utf8();
-    }
+    let mut taken = 0;
+    let end = clusters(text)
+        .find(|&(_, cluster_width)| {
+            taken += cluster_width;
+            taken + 1 > width
+        })
+        .map_or(text.len(), |(cluster, _)| cluster.start);
     let mut out = text[..end].to_owned();
     if width > 0 {
         out.push('…');
@@ -251,13 +255,13 @@ pub fn truncate_start(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();
     }
-    let mut start = text.len();
-    for (at, _) in text.char_indices().rev() {
-        if self::width(&text[at..]) + 1 > width {
-            break;
-        }
-        start = at;
-    }
+    let mut taken = 0;
+    let start = (clusters(text).rev())
+        .find(|&(_, cluster_width)| {
+            taken += cluster_width;
+            taken + 1 > width
+        })
+        .map_or(0, |(cluster, _)| cluster.end);
     if width > 0 { format!("…{}", &text[start..]) } else { text[start..].to_owned() }
 }
 

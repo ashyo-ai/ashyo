@@ -246,6 +246,23 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
 }
 
 #[test]
+fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
+    let (mut app, _events) = start("itemization-cluster");
+    let heart = "\u{2665}\u{FE0F}";
+    let mut prompt = synthetic_prompt();
+    prompt.artifact = format!("a{heart}b");
+    let status = ItemizationStatus::Recorded;
+    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
+    let buffer = draw(&mut app, 60, 24);
+    let window = box_areas(buffer.area).2;
+    let y = row_of(&buffer, "a\u{2665}");
+    let x = (window.x..window.right()).find(|&x| buffer[(x, y)].symbol().starts_with('\u{2665}')).unwrap();
+    assert_eq!(drag_select(&mut app, (x - 1, y), (x + 1, y)), format!("a{heart}"), "its second cell takes it whole");
+}
+
+#[test]
 fn the_prompt_as_sent_selects_and_copies_exactly() {
     let (mut app, _events) = start("itemization-copy");
     app.ui.color_scheme = ColorScheme::AshyoDark;
