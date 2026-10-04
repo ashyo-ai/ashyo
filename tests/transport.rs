@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use ashyo::config::Backend;
 use ashyo::provider::bearer;
+use ashyo::report::Chain;
 use ashyo::runtime::{Gate, Runtime};
 use ashyo::transport::{Cause, ContentType, Delta, Endpoint, Error, Request, Status, Verdict, probe_backoff};
 use serde_json::Value;
@@ -355,6 +356,7 @@ fn a_stream_event_that_is_not_json_fails_to_decode() {
     let (port, _requests) = serve(event_stream("data: {oops\n\n", Duration::ZERO));
     let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
     assert!(matches!(error, Error::Decode(_)));
+    assert_eq!(Chain(&error).to_string(), "Failed to decode JSON: key must be a string at line 1 column 2");
 }
 
 #[test]

@@ -23,7 +23,7 @@ pub enum Error {
     #[error("The request was cancelled.")]
     Cancelled,
     #[error("Failed to decode JSON: {0}")]
-    Decode(#[source] serde_json::Error),
+    Decode(serde_json::Error),
 }
 
 fn plural(seconds: &u64) -> &'static str {
