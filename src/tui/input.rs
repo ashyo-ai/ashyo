@@ -858,7 +858,7 @@ impl App {
         let start = (self.chat.as_ref())
             .and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x)
             .map_or(self.transcript_left(), |x| x as u16);
-        Some(End { key: block.key.clone(), row, column: usize::from(x.saturating_sub(start)) })
+        Some(End { key: block.key.clone(), at, row, column: usize::from(x.saturating_sub(start)) })
     }
 
     fn composer_byte(&self, x: u16, y: u16) -> usize {

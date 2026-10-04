@@ -44,11 +44,11 @@ fn plain(key: &KeyEvent) -> bool {
     !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
 }
 
-fn anchored(old: &Blocks, new: &Blocks, anchor: Option<&(Key, usize)>) -> (usize, usize) {
+fn anchored(old: &Blocks, new: &Blocks, anchor: Option<&(Key, usize)>, hint: usize) -> (usize, usize) {
     let Some((key, row)) = anchor else {
         return (0, 0);
     };
-    if let Some(at) = new.position(key) {
+    if let Some(at) = new.place(key, hint) {
         return (at, (*row).min(new.height(at).saturating_sub(1)));
     }
     let Some(was) = old.position(key) else {
@@ -83,23 +83,38 @@ impl App {
     }
 
     pub fn lay_out_transcript(&mut self) {
-        let next = match &self.chat {
-            Some(chat) => chat.blocks(&self.look()),
-            None => Blocks::default(),
-        };
         let visible = usize::from(self.layout.transcript);
-        let ends = [&self.selection.anchor, &self.selection.head];
-        if ends.iter().any(|end| end.as_ref().is_some_and(|end| next.position(&end.key).is_none())) {
-            self.selection = Selection::default();
-        }
-        let view = &mut self.transcript;
-        let (at, row) = anchored(&view.blocks, &next, view.anchor.as_ref());
-        view.blocks.adopt(next);
-        view.anchor = view.blocks.list().get(at).map(|block| (block.key.clone(), row));
-        view.top = match view.anchor {
-            Some(_) if !view.pinned => view.blocks.start(at) + row,
-            _ => view.blocks.total().saturating_sub(visible),
+        let mut blocks = std::mem::take(&mut self.transcript.blocks);
+        let hint = blocks.locate(self.transcript.top).map_or(0, |(at, _)| at);
+        let next = match &self.chat {
+            Some(chat) => chat.arrange(&mut blocks, &self.look()),
+            None => Some(Blocks::default()),
         };
+        let view = &mut self.transcript;
+        let (at, row) = match next {
+            Some(next) => {
+                let mut kept = true;
+                for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
+                    match next.place(&end.key, end.at) {
+                        Some(at) => end.at = at,
+                        None => kept = false,
+                    }
+                }
+                if !kept {
+                    self.selection = Selection::default();
+                }
+                let place = anchored(&blocks, &next, view.anchor.as_ref(), hint);
+                blocks.adopt(next);
+                place
+            }
+            None => anchored(&blocks, &blocks, view.anchor.as_ref(), hint),
+        };
+        view.anchor = blocks.list().get(at).map(|block| (block.key.clone(), row));
+        view.top = match view.anchor {
+            Some(_) if !view.pinned => blocks.start(at) + row,
+            _ => blocks.total().saturating_sub(visible),
+        };
+        view.blocks = blocks;
     }
 
     pub fn follow(&mut self, visible: usize) {
@@ -214,11 +229,6 @@ impl App {
         if let Some(row) = row {
             self.place_window(row);
         }
-    }
-
-    pub fn current_match(&self) -> Option<(usize, usize)> {
-        let (message, line) = self.transcript.matches.get(self.transcript.current)?;
-        Some((self.match_block(message)?, *line))
     }
 
     pub fn scroll_transcript(&mut self, rows: isize) {

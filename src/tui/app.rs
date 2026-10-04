@@ -208,6 +208,7 @@ pub struct MessageMenu {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct End {
     pub key: Key,
+    pub at: usize,
     pub row: usize,
     pub column: usize,
 }

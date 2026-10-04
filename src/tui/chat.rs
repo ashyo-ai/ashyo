@@ -26,6 +26,7 @@ const TICK_BLANK: &str = "  ";
 #[cfg(test)]
 thread_local! {
     pub static WRAPPED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static LAID_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -289,19 +290,38 @@ pub struct Block {
     last: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Basis {
+    revised: u64,
+    width: usize,
+    page: Option<Page>,
+    ui: Ui,
+    open: Option<bool>,
+    selecting: bool,
+    edit: Option<(String, bool)>,
+    live: Option<(Generate, bool, bool)>,
+    notes: Vec<usize>,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Blocks {
     list: Vec<Block>,
     heights: Vec<usize>,
     starts: Vec<usize>,
-    stale: bool,
+    stale: Option<usize>,
+    basis: Option<Basis>,
+    remeasured: Vec<usize>,
 }
 
 impl Blocks {
     fn push(&mut self, block: Block, height: usize) {
+        self.unsettle(self.list.len());
         self.list.push(block);
         self.heights.push(height);
-        self.stale = true;
+    }
+
+    fn unsettle(&mut self, at: usize) {
+        self.stale = Some(self.stale.map_or(at, |from| from.min(at)));
     }
 
     pub fn list(&self) -> &[Block] {
@@ -328,6 +348,10 @@ impl Blocks {
         self.list.iter().position(|block| block.key == *key)
     }
 
+    pub fn place(&self, key: &Key, hint: usize) -> Option<usize> {
+        if self.list.get(hint).is_some_and(|block| block.key == *key) { Some(hint) } else { self.position(key) }
+    }
+
     pub fn locate(&self, row: usize) -> Option<(usize, usize)> {
         let last = self.list.len().checked_sub(1)?;
         let at = self.starts.partition_point(|&start| start <= row).saturating_sub(1).min(last);
@@ -337,29 +361,29 @@ impl Blocks {
     pub fn measure(&mut self, at: usize, height: usize) {
         if self.heights[at] != height {
             self.heights[at] = height;
-            self.stale = true;
+            self.unsettle(at);
         }
     }
 
     pub fn settle(&mut self) {
-        if !self.stale {
+        let Some(from) = self.stale.take() else {
             return;
+        };
+        self.starts.truncate(from + 1);
+        if self.starts.is_empty() {
+            self.starts.push(0);
         }
-        self.starts.clear();
-        self.starts.push(0);
-        let mut total = 0;
-        for height in &self.heights {
+        let mut total = self.starts[from];
+        for height in &self.heights[from..] {
             total += height;
             self.starts.push(total);
         }
-        self.stale = false;
     }
 
     pub fn adopt(&mut self, mut next: Blocks) {
-        if !self.stale && next.heights == self.heights {
-            next.starts = std::mem::take(&mut self.starts);
-            next.stale = false;
-        }
+        let same = self.heights.iter().zip(&next.heights).take_while(|(old, new)| old == new).count();
+        next.starts = std::mem::take(&mut self.starts);
+        next.stale = Some(self.stale.map_or(same, |from| from.min(same)));
         *self = next;
         self.settle();
     }
@@ -508,6 +532,7 @@ pub struct Chat {
     preview: RefCell<[Option<Body>; 2]>,
     revisions: HashMap<String, u64>,
     revised: u64,
+    numbered: usize,
 }
 
 fn blank(text: &str) -> bool {
@@ -546,7 +571,9 @@ impl Chat {
             preview: RefCell::default(),
             revisions: HashMap::new(),
             revised: 0,
+            numbered: 0,
         };
+        chat.reindex();
         chat.refresh(runtime)?;
         Ok(chat)
     }
@@ -577,6 +604,7 @@ impl Chat {
             .map(|turn| turn.id.clone())
             .collect();
         self.view = view;
+        self.reindex();
         for id in &changed {
             self.revise(id);
         }
@@ -663,9 +691,12 @@ impl Chat {
     }
 
     fn reindex(&mut self) {
+        self.numbered = 0;
         for (index, turn) in self.view.turns.iter_mut().enumerate() {
             turn.index = index;
+            self.numbered += usize::from(turn.message.is_some());
         }
+        self.revised += 1;
     }
 
     pub fn marked(&self) -> Option<usize> {
@@ -982,6 +1013,49 @@ impl Chat {
         found
     }
 
+    fn basis(&self, look: &Look) -> Basis {
+        let live = self.live.as_ref().map(|live| {
+            let generate = match &live.generate {
+                Generate::Send(_) => Generate::Send(String::new()),
+                streamed => streamed.clone(),
+            };
+            (generate, live.turn.is_some(), live.reasoning.is_empty())
+        });
+        Basis {
+            revised: self.revised,
+            width: look.width,
+            page: look.page,
+            ui: look.ui.clone(),
+            open: self.open,
+            selecting: self.selecting.is_some(),
+            edit: self.edit.as_ref().map(|edit| (edit.turn.clone(), edit.reasoning)),
+            live,
+            notes: self.notes.iter().map(|note| note.after).collect(),
+        }
+    }
+
+    fn remeasured(&self, key: &Key) -> bool {
+        match key {
+            Key::Live => true,
+            Key::Turn(id) => self.streams(id) || self.edit.as_ref().is_some_and(|edit| edit.turn == *id),
+            Key::Note(_) | Key::Empty => false,
+        }
+    }
+
+    pub fn arrange(&self, blocks: &mut Blocks, look: &Look) -> Option<Blocks> {
+        if blocks.basis.as_ref() != Some(&self.basis(look)) {
+            return Some(self.blocks(look));
+        }
+        let column = self.column(look.ui);
+        for n in 0..blocks.remeasured.len() {
+            let at = blocks.remeasured[n];
+            let height = self.height(&blocks.list[at], look, column);
+            blocks.measure(at, height);
+        }
+        blocks.settle();
+        None
+    }
+
     pub fn blocks(&self, look: &Look) -> Blocks {
         let live = self.live.as_ref();
         if live.is_none() {
@@ -994,10 +1068,15 @@ impl Chat {
             self.notes.iter().enumerate().map(|(i, note)| (note.after.min(bound), i)).collect();
         notes.sort_unstable();
         let mut notes = notes.into_iter().peekable();
-        let mut blocks = Blocks::default();
+        let mut blocks = Blocks { basis: Some(self.basis(look)), ..Blocks::default() };
         let column = self.column(look.ui);
         let mut add = |block: Block| {
+            #[cfg(test)]
+            LAID_BLOCKS.with(|count| count.set(count.get() + 1));
             let height = self.height(&block, look, column);
+            if self.remeasured(&block.key) {
+                blocks.remeasured.push(blocks.len());
+            }
             blocks.push(block, height);
         };
         let mut number = 0;
@@ -1032,7 +1111,7 @@ impl Chat {
         if !ui.show_message_indices {
             return self.slot();
         }
-        let highest = self.turns().iter().filter(|turn| turn.message.is_some()).count() + usize::from(self.sending());
+        let highest = self.numbered + usize::from(self.sending());
         self.slot() + format!("#{highest} ").len()
     }
 
@@ -1051,10 +1130,13 @@ impl Chat {
         }
     }
 
+    pub fn message_id(&self, block: &Block) -> Option<&str> {
+        Some(self.block_turn(block)?.message.as_ref()?.id.as_str())
+    }
+
     pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
-        let message = self.block_turn(block)?.message.as_ref()?;
         let bodies = self.bodies.borrow();
-        let rendering = bodies.get(&message.id)?[0].as_ref()?.rendering.as_ref()?;
+        let rendering = bodies.get(self.message_id(block)?)?[0].as_ref()?.rendering.as_ref()?;
         rendering.lines().get(line).map(|line| line.text())
     }
 

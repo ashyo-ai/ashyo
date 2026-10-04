@@ -332,7 +332,7 @@ impl App {
         if self.transcript.current >= self.transcript.matches.len() {
             self.transcript.current = 0;
         }
-        let current = self.current_match();
+        let current = self.transcript.matches.get(self.transcript.current);
         let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
         let view = &self.transcript;
         let buffer = frame.buffer_mut();
@@ -354,6 +354,9 @@ impl App {
                         line.insert((at, said, found))
                     }
                 };
+                let here = current.is_some_and(|(message, line)| {
+                    *line == at.1 && chat.message_id(&view.blocks.list()[at.0]) == Some(message.as_str())
+                });
                 let range = &content.range;
                 let column = |at: usize, end: bool| {
                     let shown = content.lead + said.get(range.start..at).map_or(0, width);
@@ -368,7 +371,7 @@ impl App {
                     if start >= end {
                         continue;
                     }
-                    let style = if n == 0 && current == Some(at) {
+                    let style = if n == 0 && here {
                         Style::new().bg(P.accent).fg(P.base).add_modifier(Modifier::BOLD)
                     } else {
                         Style::new().bg(P.search).fg(P.search_text)
@@ -398,11 +401,7 @@ impl App {
     }
 
     pub fn selection_bounds(&self) -> Option<(Point, Point)> {
-        let blocks = &self.transcript.blocks;
-        let spot = |end: &Option<End>| {
-            let end = end.as_ref()?;
-            Some((blocks.position(&end.key)?, end.row, end.column))
-        };
+        let spot = |end: &Option<End>| end.as_ref().map(|end| (end.at, end.row, end.column));
         let (a, b) = (spot(&self.selection.anchor)?, spot(&self.selection.head)?);
         Some(if b < a { (b, a) } else { (a, b) })
     }

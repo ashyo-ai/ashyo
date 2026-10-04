@@ -800,6 +800,32 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
 }
 
 #[test]
+fn a_frame_lays_out_the_transcript_only_when_it_changes() {
+    let (mut app, _events) = start("virtual-idle");
+    let id = long_chat(&mut app, 200);
+    let laid = |app: &mut App| {
+        let before = super::chat::LAID_BLOCKS.with(Cell::get);
+        draw(app, 80, 24);
+        super::chat::LAID_BLOCKS.with(Cell::get) - before
+    };
+    assert_eq!((laid(&mut app), laid(&mut app)), (200, 0), "once opened, never while idle");
+    type_text(&mut app, "typed");
+    click(&mut app, 10, 3);
+    press(&mut app, &[KeyCode::PageUp]);
+    assert_eq!(laid(&mut app), 0, "nor for typing, a click, or a scroll");
+    set_live(&mut app, Generate::Send(String::new()));
+    let reply = add_model_turn(&app, &id, "", "");
+    app.handle_event(turn_event!(Start, &id, reply.clone()));
+    assert_eq!(laid(&mut app), 201, "the live card joins");
+    let total = app.transcript.blocks.total();
+    app.handle_event(delta(&id, &reply.id, "Once\n\nupon a time."));
+    assert_eq!(laid(&mut app), 0, "a delta lays out nothing");
+    assert!(app.transcript.blocks.total() > total, "and measures the live card, off the window");
+    app.handle_event(turn_event!(Finished, &id, reply));
+    assert_eq!((laid(&mut app), laid(&mut app)), (201, 0), "the finished turn, once");
+}
+
+#[test]
 fn the_window_holds_its_rows_through_height_changes_above_it() {
     let (mut app, _events) = start("virtual-anchor");
     let id = app.runtime.create_chat(None);
