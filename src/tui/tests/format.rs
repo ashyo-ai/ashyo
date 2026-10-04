@@ -13,6 +13,17 @@ fn wrap_breaks_at_words_and_long_words() {
 }
 
 #[test]
+fn a_presentation_selector_never_carries_a_line_past_its_width() {
+    let lines = format::wrap_words("a\u{263A}\u{FE0F}", 2);
+    assert!(lines.iter().all(|line| width(line) <= 2), "{lines:?}");
+    let text = "a\u{263A}\u{FE0F}b";
+    for room in 1..=4 {
+        assert!(width(&format::truncate(text, room)) <= room, "truncate to {room}");
+        assert!(width(&format::truncate_start(text, room)) <= room, "truncate_start to {room}");
+    }
+}
+
+#[test]
 fn fixed_rounds_an_exact_half_up_and_carries_through_a_nine() {
     assert_eq!(format::fixed(0.125, 2), "0.13");
     assert_eq!(format::fixed(0.625, 2), "0.63");

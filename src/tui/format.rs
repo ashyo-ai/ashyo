@@ -199,13 +199,8 @@ pub fn wrap_words(text: &str, width: usize) -> Vec<String> {
     for word in text.split_whitespace() {
         let mut word = word;
         while self::width(word) > width {
-            let mut taken = 0;
-            let head = word
-                .char_indices()
-                .find(|&(_, c)| {
-                    taken += char_width(c);
-                    taken > width
-                })
+            let head = (word.char_indices())
+                .find(|&(at, c)| self::width(&word[..at + c.len_utf8()]) > width)
                 .map_or(word.len(), |(at, _)| at);
             if head == 0 {
                 break;
@@ -238,16 +233,14 @@ pub fn truncate(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();
     }
-    let mut out = String::new();
-    let mut taken = 0;
-    for c in text.chars() {
-        let c_width = char_width(c);
-        if taken + c_width + 1 > width {
+    let mut end = 0;
+    for (at, c) in text.char_indices() {
+        if self::width(&text[..at + c.len_utf8()]) + 1 > width {
             break;
         }
-        out.push(c);
-        taken += c_width;
+        end = at + c.len_utf8();
     }
+    let mut out = text[..end].to_owned();
     if width > 0 {
         out.push('…');
     }
@@ -258,20 +251,14 @@ pub fn truncate_start(text: &str, width: usize) -> String {
     if self::width(text) <= width {
         return text.to_owned();
     }
-    let mut kept = Vec::new();
-    let mut taken = 0;
-    for c in text.chars().rev() {
-        let c_width = char_width(c);
-        if taken + c_width + 1 > width {
+    let mut start = text.len();
+    for (at, _) in text.char_indices().rev() {
+        if self::width(&text[at..]) + 1 > width {
             break;
         }
-        kept.push(c);
-        taken += c_width;
+        start = at;
     }
-    if width > 0 {
-        kept.push('…');
-    }
-    kept.into_iter().rev().collect()
+    if width > 0 { format!("…{}", &text[start..]) } else { text[start..].to_owned() }
 }
 
 #[cfg(test)]
