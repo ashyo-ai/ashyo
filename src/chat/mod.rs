@@ -11,6 +11,7 @@ pub(crate) use authored;
 mod container;
 mod domain;
 mod error;
+mod journal;
 mod load;
 mod read;
 mod settings;
@@ -26,6 +27,8 @@ use serde_json::{Map, Value};
 
 pub use domain::{Chat, LABEL_LIMIT, MessageIds, collapse_extra_whitespace};
 pub use error::{Error, Result};
+pub use journal::Unsaved;
+pub(crate) use journal::{commit_merge, discard_merge, journal_length, merge_journal};
 pub(crate) use load::{rewrite_state, summarize_state, write_state};
 pub(crate) use read::parse_settings;
 pub use read::{parse_messages, parse_meta, parse_state};

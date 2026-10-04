@@ -231,6 +231,40 @@ fn nulls_round_trip() {
 }
 
 #[test]
+fn a_journal_replays_over_the_messages_by_its_last_word() {
+    let dir = scratch::dir("journal-replay");
+    let mut bundle = full_bundle();
+    for (n, turn) in bundle.turns.iter_mut().enumerate() {
+        turn.id = format!("t{n}");
+    }
+    bundle.write(&dir).unwrap();
+    let [first, second, _, fourth] = <[Turn; 4]>::try_from(bundle.turns.clone()).unwrap();
+    let labelled = |label: &str| Turn { label: Some(label.to_owned()), ..second.clone() };
+    let new = Turn { id: "n".to_owned(), ..first.clone() };
+    let marker = |id: &str| format!("{{\"kind\":\"deleted\",\"id\":\"{id}\"}}\n");
+    let whole = [
+        messages_to_string(&[labelled("once"), labelled("twice")]),
+        marker("t2"),
+        messages_to_string(std::slice::from_ref(&new)),
+        marker("t0"),
+        messages_to_string(std::slice::from_ref(&first)),
+    ]
+    .concat();
+    let torn = format!("{whole}{{\"kind\":\"turn\",\"id\":\"t3\",\"lab");
+    fs::write(dir.join("journal.jsonl"), &torn).unwrap();
+    let expected = vec![labelled("twice"), fourth, new, first];
+    assert_eq!(
+        Bundle::read(&dir).unwrap().turns,
+        expected,
+        "the last line wins, a marker deletes, the torn line is dropped"
+    );
+    assert_eq!(fs::read_to_string(dir.join("journal.jsonl")).unwrap(), torn, "reading changes nothing");
+    let chat = ashyo::chat::Chat::load(&dir, &ashyo::config::Config::default()).unwrap();
+    assert_eq!(chat.turns, expected);
+    assert_eq!(fs::read_to_string(dir.join("journal.jsonl")).unwrap(), whole, "an open cuts the torn line away");
+}
+
+#[test]
 fn empty_transcript_round_trips_as_an_empty_file() {
     let bundle = Bundle { turns: Vec::new(), ..full_bundle() };
     let dir = scratch::dir("empty");

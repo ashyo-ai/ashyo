@@ -3,8 +3,11 @@ use std::path::Path;
 
 use serde_json::Value;
 
+use super::journal::repair_journal;
 use super::settings::KINDS;
-use super::{Bundle, Chat, Meta, Result, Role, State, Turn, meta_to_string, parse_meta, parse_state, state_to_string};
+use super::{
+    Bundle, Chat, Meta, Result, Role, State, Turn, Unsaved, meta_to_string, parse_meta, parse_state, state_to_string,
+};
 use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
 use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
 use crate::files::{io_error, read_optional, write_atomic};
@@ -57,6 +60,7 @@ impl Chat {
             time_saved: meta.time_saved,
             state,
             turns,
+            unsaved: Unsaved::default(),
             ..Chat::new(None)
         }
     }
@@ -84,6 +88,7 @@ impl Chat {
 
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
+        repair_journal(dir)?;
         chat.normalize_state(dir, config)?;
         let store = Store::new(dir);
         sweep_chat_context_records(&store, &chat)?;

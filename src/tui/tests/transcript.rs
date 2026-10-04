@@ -675,7 +675,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Tab]);
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
-    assert!(app.quit, "the quit pair still quits");
+    wait_until(&mut app, |app| app.quit);
 
     let (mut app, _events) = start("actions-swipes");
     chat_with_greetings(&mut app);

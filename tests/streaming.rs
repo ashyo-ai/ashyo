@@ -811,7 +811,7 @@ fn a_branched_move_keeps_each_replys_record_under_its_marked_copy() {
     let reply_id = reply.alternates[0].id().to_owned();
     let branch = |chat: &mut Chat| {
         let message = Message::Model(model_message(chat, "Elsewhere."));
-        chat.turns.push(Turn { parent: Some(reply.id.clone()), ..Turn::new(message) });
+        chat.register_reply(Turn { parent: Some(reply.id.clone()), ..Turn::new(message) });
     };
     runtime.with_chat(&id, branch).unwrap();
     let before = itemize(&runtime, &id, &reply_id);
@@ -1100,7 +1100,8 @@ fn deleting_a_streaming_chat_stops_it_first() {
 }
 
 fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
-    let events: Vec<StreamEvent> = events.try_iter().filter(|e| !matches!(e, StreamEvent::Delta { .. })).collect();
+    let events = events.try_iter().filter(|e| !matches!(e, StreamEvent::Delta { .. } | StreamEvent::Merged { .. }));
+    let events: Vec<StreamEvent> = events.collect();
     match &events[..] {
         [StreamEvent::Stopped { .. } | StreamEvent::Discarded { turn: None, .. }] => {}
         events => panic!("{events:?}"),

@@ -340,13 +340,8 @@ impl Runtime {
         let Some(chat) = shared.open_chat(chat_id) else {
             return false;
         };
-        let message = chat
-            .turns
-            .iter_mut()
-            .flat_map(|turn| turn.alternates.iter_mut())
-            .find(|message| message.id() == message_id);
-        match message {
-            Some(message) if hash_context_content(message.content()) == hash => {
+        match chat.find_message_mut(message_id) {
+            Ok(message) if hash_context_content(message.content()) == hash => {
                 message.stamp_content_tokens(tokens, hash);
                 true
             }

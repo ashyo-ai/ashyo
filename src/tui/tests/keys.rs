@@ -518,6 +518,28 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
 }
 
 #[test]
+fn a_quit_names_each_chat_until_its_journal_is_merged() {
+    let (mut app, _events) = start("quit-merging");
+    let id = new_chat(&mut app);
+    let empty = draw(&mut app, 80, 24);
+    let y = row_of(&empty, "No messages yet.");
+    let x = column_of(&row(&empty, y), "No messages yet.");
+    command(&mut app, "/rename Tea");
+    add_user_turn(&app, &id, "Hello.");
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "the merge is waited on");
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, y), format!("{}Saving Tea…", " ".repeat(x.into())));
+    assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
+    wait_until(&mut app, |app| app.quit);
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/quit-merging/chats").join(&id);
+    assert!(!dir.join("journal.jsonl").exists());
+    let turns = Bundle::read(&dir).unwrap().turns;
+    assert_eq!(turns.last().unwrap().alternates[0].content(), "Hello.");
+}
+
+#[test]
 fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
     let (mut app, _events) = start("quit-gathering");
     new_chat(&mut app);
@@ -532,7 +554,7 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
     press(&mut app, &[KeyCode::Enter]);
     command(&mut app, "/quit");
     press(&mut app, &[KeyCode::Char('y')]);
-    assert!(app.quit);
+    wait_until(&mut app, |app| app.quit);
     let started = Instant::now();
     assert_eq!(app.shutdown(), Ok(()));
     assert!(started.elapsed() < Duration::from_secs(1), "shut down in {:?}", started.elapsed());

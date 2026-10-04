@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
-    TemplateSelection, Timestamp, TreeViewKind, Turn,
+    TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, builtin};
 use crate::context::{ItemIndex, Snapshot};
@@ -28,6 +28,7 @@ pub struct Chat {
     pub prompt_snapshots: HashMap<String, Snapshot>,
     pub prompt_total: Option<i64>,
     pub opening: u64,
+    pub unsaved: Unsaved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +119,7 @@ impl Chat {
             prompt_snapshots: HashMap::new(),
             prompt_total: None,
             opening: 0,
+            unsaved: Unsaved::fresh(),
         }
     }
 
@@ -210,6 +212,7 @@ impl Chat {
 
     pub fn find_message_mut(&mut self, id: &str) -> Result<&mut Message> {
         let (turn, message) = self.message_position(id)?;
+        self.unsaved.change(&self.turns[turn].id);
         Ok(&mut self.turns[turn].alternates[message])
     }
 
@@ -232,7 +235,10 @@ impl Chat {
         let index = path[position];
         let parent = self.turns[index].parent.clone();
         match path.get(position + 1) {
-            Some(&next) => self.turns[next].parent = parent,
+            Some(&next) => {
+                self.turns[next].parent = parent;
+                self.unsaved.change(&self.turns[next].id);
+            }
             None => self.state.leaf = parent,
         }
         let turn = if self.hangs_from(id) { self.turns[index].clone() } else { self.remove_turn(index) };
@@ -246,6 +252,7 @@ impl Chat {
 
     fn remove_turn(&mut self, index: usize) -> Turn {
         let turn = self.turns.remove(index);
+        self.unsaved.remove(&turn.id);
         for message in &turn.alternates {
             self.prompt_snapshots.remove(message.id());
         }
@@ -254,8 +261,13 @@ impl Chat {
 
     pub fn append_item(&mut self, mut turn: Turn) {
         turn.parent = self.state.leaf.replace(turn.id.clone());
-        self.turns.push(turn);
+        self.push_turn(turn);
         self.mark_modified();
+    }
+
+    fn push_turn(&mut self, turn: Turn) {
+        self.unsaved.append(&turn.id);
+        self.turns.push(turn);
     }
 
     fn copy_turn(&mut self, index: usize, copies: &mut Vec<(MessageIds, MessageIds)>) -> Turn {
@@ -293,6 +305,13 @@ impl Chat {
             self.turns[upper].mark_moved();
             self.turns[lower].mark_moved();
             self.turns.swap(upper, lower);
+            if let Some(below) = below_id {
+                self.unsaved.change(&below);
+            }
+            for turn in &self.turns[upper.min(lower)..] {
+                self.unsaved.remove(&turn.id);
+                self.unsaved.append(&turn.id);
+            }
             return Vec::new();
         }
         let mut copies = Vec::new();
@@ -301,10 +320,14 @@ impl Chat {
         lower_copy.parent = self.turns[upper].parent.clone();
         upper_copy.parent = Some(lower_copy.id.clone());
         match below {
-            Some(below) => self.turns[below].parent = Some(upper_copy.id.clone()),
+            Some(below) => {
+                self.turns[below].parent = Some(upper_copy.id.clone());
+                self.unsaved.change(&self.turns[below].id);
+            }
             None => self.state.leaf = Some(upper_copy.id.clone()),
         }
-        self.turns.extend([lower_copy, upper_copy]);
+        self.push_turn(lower_copy);
+        self.push_turn(upper_copy);
         for id in [lower_id, upper_id] {
             if !self.hangs_from(&id) {
                 let index = self.turn_index(&id).expect("the original is in the chat");
@@ -343,7 +366,7 @@ impl Chat {
         if parent == self.leaf() || parent.is_some_and(|id| self.find_turn(id).is_err()) {
             self.register_turn(turn);
         } else {
-            self.turns.push(turn);
+            self.push_turn(turn);
             self.mark_modified();
         }
     }
@@ -422,6 +445,7 @@ impl Chat {
     fn change_turn(&mut self, id: &str, change: impl FnOnce(&mut Turn)) -> Result<()> {
         let index = self.turn_index(id)?;
         change(&mut self.turns[index]);
+        self.unsaved.change(id);
         self.mark_modified();
         Ok(())
     }
@@ -433,6 +457,7 @@ impl Chat {
     pub fn cycle_turn_left(&mut self, id: &str) -> Result<()> {
         let index = self.turn_index(id)?;
         if self.turns[index].cycle_left() {
+            self.unsaved.change(id);
             self.mark_modified();
         }
         Ok(())
@@ -441,6 +466,7 @@ impl Chat {
     pub fn cycle_turn_right(&mut self, id: &str) -> Result<()> {
         let index = self.turn_index(id)?;
         if self.turns[index].cycle_right() {
+            self.unsaved.change(id);
             self.mark_modified();
         }
         Ok(())
@@ -456,6 +482,7 @@ impl Chat {
         let result = change(&mut turn.alternates[message]);
         let replaced = turn.alternates[message].id() != id;
         turn.mark_modified();
+        self.unsaved.change(&turn.id);
         if replaced {
             self.prompt_snapshots.remove(id);
         }
@@ -487,6 +514,7 @@ impl Chat {
             Ok(true)
         } else {
             self.turns[turn].delete_item(message);
+            self.unsaved.change(&self.turns[turn].id);
             self.prompt_snapshots.remove(id);
             self.mark_modified();
             Ok(false)

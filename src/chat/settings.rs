@@ -561,7 +561,12 @@ impl Chat {
     }
 
     pub fn set_setting(&mut self, config: &Config, kind: Kind, key: &str, value: &Value) -> Result<Value> {
-        self.state.set_value(config, kind, key, value)
+        let before = self.state.clone();
+        let set = self.state.set_value(config, kind, key, value)?;
+        if self.state != before {
+            self.unsaved.change_state();
+        }
+        Ok(set)
     }
 
     pub fn provider(&self, config: &Config) -> Option<ProviderKey> {
@@ -646,7 +651,9 @@ impl Chat {
         self.state.update_settings(config, patch)?;
         if patch.character.is_some() {
             if self.state.participants.character.preset != character && self.holds_only_greetings() {
-                self.turns.clear();
+                for turn in std::mem::take(&mut self.turns) {
+                    self.unsaved.remove(&turn.id);
+                }
                 self.state.leaf = None;
             }
             if self.turns.is_empty() {

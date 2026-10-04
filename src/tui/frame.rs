@@ -313,6 +313,10 @@ impl App {
         let region = Rect::new(0, 0, w, self.layout.transcript);
         if self.chat.is_none() {
             self.transcript.blocks = Default::default();
+            if let Some((_, name)) = self.saving.first() {
+                let line = Line::styled(format!("Saving {name}…"), fg(P.muted));
+                put(frame.buffer_mut(), self.transcript_x(), 0, &line, w.saturating_sub(self.transcript_x()));
+            }
             return;
         }
         self.lay_out_transcript();

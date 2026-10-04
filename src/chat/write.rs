@@ -101,11 +101,12 @@ pub fn state_to_string(state: &State) -> String {
     serde_json::to_string_pretty(&Tagged { kind: "state", body: state }).expect("state serializes")
 }
 
+pub(super) fn turn_to_string(turn: &Turn) -> String {
+    serde_json::to_string(&Tagged { kind: "turn", body: turn }).expect("a turn serializes")
+}
+
 pub fn messages_to_string(turns: &[Turn]) -> String {
-    turns
-        .iter()
-        .map(|turn| serde_json::to_string(&Tagged { kind: "turn", body: turn }).expect("a turn serializes") + "\n")
-        .collect()
+    turns.iter().map(|turn| turn_to_string(turn) + "\n").collect()
 }
 
 impl Bundle {

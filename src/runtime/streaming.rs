@@ -77,6 +77,9 @@ pub enum StreamEvent {
         chat_id: String,
         error: Error,
     },
+    Merged {
+        chat_id: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -588,7 +591,8 @@ impl<'a> Connection<'a> {
             | StreamEvent::Refused { .. }
             | StreamEvent::Refreshed { .. }
             | StreamEvent::Notice { .. }
-            | StreamEvent::RefreshFailed { .. } => {}
+            | StreamEvent::RefreshFailed { .. }
+            | StreamEvent::Merged { .. } => {}
         }
         Runtime::end_generation(&mut shared, chat_id);
         if let Some(chat) = shared.open_chat(chat_id)

@@ -65,9 +65,10 @@ pub(super) fn catalog_chats(chats_dir: &Path, catalog: &mut Catalog) -> Result<(
     Ok(())
 }
 
-pub(super) fn save_chat(chats_dir: &Path, catalog: &mut Catalog, chat: &mut Chat) -> Result<()> {
+pub(super) fn save_chat(chats_dir: &Path, catalog: &mut Catalog, chat: &mut Chat) -> Result<bool> {
     chat.time_saved = Some(Timestamp::now());
-    chat.to_bundle().write(&chats_dir.join(&chat.id))?;
+    let journaled = chat.save(&chats_dir.join(&chat.id))?;
     info!("Saved chat {}", chat.id);
-    catalog_chat(chats_dir, catalog, &chat.id)
+    catalog_chat(chats_dir, catalog, &chat.id)?;
+    Ok(journaled)
 }

@@ -262,6 +262,8 @@ pub struct App {
     pub login: Option<PendingLogin>,
     pub login_note: Option<String>,
     pub quit: bool,
+    pub saving: Vec<(String, String)>,
+    left: Option<String>,
     pub clock: Box<dyn Fn() -> Instant>,
     started: (jiff::Timestamp, Instant),
     pub list_models: ListModels,
@@ -324,6 +326,8 @@ impl App {
             login: None,
             login_note: None,
             quit: false,
+            saving: Vec::new(),
+            left: None,
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
             list_models: Arc::new(|runtime, listing| match listing {
@@ -1204,6 +1208,13 @@ impl App {
                     self.report_on(&chat_id, Failure::from(error).shown());
                 }
             }
+            StreamEvent::Merged { .. } => {
+                if !self.saving.is_empty() {
+                    let merging = self.runtime.merging();
+                    self.saving.retain(|(id, _)| merging.contains(id));
+                    self.quit = self.saving.is_empty();
+                }
+            }
         }
     }
 
@@ -1362,7 +1373,31 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 }
 
 impl App {
+    pub fn leave(&mut self) {
+        let mut merging = Vec::new();
+        if let Err(message) = self.close_all(&mut merging) {
+            self.left = Some(message);
+        }
+        for id in self.runtime.merging() {
+            if !merging.contains(&id) {
+                merging.push(id);
+            }
+        }
+        let name = |id: &String| self.runtime.catalog_entry(id).map_or_else(|| id.clone(), |entry| entry.display_name);
+        self.saving = merging.iter().map(|id| (id.clone(), name(id))).collect();
+        self.boxes.clear();
+        self.menu = None;
+        self.search = None;
+        self.quit_prompt = None;
+        self.quit = self.saving.is_empty();
+    }
+
     pub fn shutdown(&mut self) -> Result<(), String> {
+        let left = self.left.take().map_or(Ok(()), Err);
+        left.and(self.close_all(&mut Vec::new()))
+    }
+
+    fn close_all(&mut self, merging: &mut Vec<String>) -> Result<(), String> {
         let chats: Vec<Chat> =
             (self.chat.take().into_iter()).chain(self.parked.drain(..).map(|(chat, _)| chat)).collect();
         for chat in &chats {
@@ -1376,8 +1411,10 @@ impl App {
         }
         let mut result = Ok(());
         for chat in chats {
-            if let Err(e) = self.runtime.close_chat(&chat.id) {
-                result = result.and(Err(e.to_string()));
+            match self.runtime.close_chat(&chat.id) {
+                Ok(true) => merging.push(chat.id),
+                Ok(false) => {}
+                Err(e) => result = result.and(Err(e.to_string())),
             }
         }
         result

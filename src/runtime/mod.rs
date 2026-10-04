@@ -4,6 +4,7 @@ mod error;
 mod generation;
 mod history;
 mod inspection;
+mod merge;
 mod provider;
 mod references;
 mod streaming;
@@ -97,6 +98,8 @@ struct Shared {
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
     stream_events: Option<Sender<StreamEvent>>,
+    journals: HashMap<String, Instant>,
+    merging: Vec<String>,
 }
 
 impl Shared {
@@ -229,6 +232,8 @@ impl Runtime {
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
                     stream_events: None,
+                    journals: HashMap::new(),
+                    merging: Vec::new(),
                 }),
                 endpoint_changed: Condvar::new(),
             }),
@@ -349,6 +354,9 @@ impl Runtime {
             };
             accounts::adopt_chat_key(&self.auth, &mut chat, &shared.config)?;
             catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
+            if chat::journal_length(&chats_dir.join(id))? > 0 {
+                shared.journals.entry(id.to_owned()).or_insert_with(Instant::now);
+            }
             let chat = shared.opening(chat);
             shared.registered_chats.insert(id.to_owned(), chat);
             info!("Opened chat {id}");
@@ -361,20 +369,40 @@ impl Runtime {
         shared.open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
-    pub fn close_chat(&self, id: &str) -> Result<()> {
-        let mut shared = self.lock();
-        let shared = &mut *shared;
+    pub fn close_chat(&self, id: &str) -> Result<bool> {
+        let mut guard = self.lock();
+        let shared = &mut *guard;
         if shared.open_chat(id).is_some_and(|chat| chat.streaming) {
             return Err(Error::ClosingWhileStreaming);
         }
         if shared.is_temporary(id) {
             shared.temporary_chat = None;
             info!("Discarded temporary chat {id}");
-        } else if let Some(chat) = shared.registered_chats.get_mut(id) {
-            catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)?;
-            context::sweep_chat_context_store(&self.store(id), chat, CONTEXT_SWEEP_GRACE)?;
-            shared.registered_chats.remove(id);
-            info!("Closed chat {id}");
+            return Ok(false);
+        }
+        let Some(chat) = shared.registered_chats.get(id) else {
+            return Ok(false);
+        };
+        if chat.unwritten() {
+            self.save(shared, id)?;
+        }
+        let chat = shared.registered_chats.get_mut(id).expect("the chat is open");
+        context::sweep_chat_context_store(&self.store(id), chat, CONTEXT_SWEEP_GRACE)?;
+        let closed = shared.registered_chats.remove(id);
+        if shared.journals.remove(id).is_some() {
+            self.start_merge(shared, id);
+        }
+        let merging = shared.merging.iter().any(|merging| merging == id);
+        drop(guard);
+        drop(closed);
+        info!("Closed chat {id}");
+        Ok(merging)
+    }
+
+    fn save(&self, shared: &mut Shared, id: &str) -> Result<()> {
+        let chat = shared.registered_chats.get_mut(id).ok_or(Error::ChatNotLoaded)?;
+        if catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)? {
+            shared.journals.insert(id.to_owned(), Instant::now());
         }
         Ok(())
     }
@@ -391,6 +419,7 @@ impl Runtime {
         let mut shared = self.lock();
         shared.registered_chats.remove(id);
         shared.catalog.remove(id);
+        shared.journals.remove(id);
         fs::remove_dir_all(&dir).map_err(io_error(&dir))?;
         info!("Deleted chat {id}");
         Ok(())
@@ -431,8 +460,7 @@ impl Runtime {
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         let result = change(chat)?;
         if save(&result) && !temporary {
-            let chat = shared.registered_chats.get_mut(id).expect("the chat is registered");
-            catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)?;
+            self.save(shared, id)?;
         }
         Ok(result)
     }
@@ -531,8 +559,8 @@ impl Runtime {
         let fork = Chat { context_item_index: Some(Default::default()), ..chat.fork(turn_id)? };
         let id = fork.id.clone();
         let fork = shared.opening(fork);
-        let fork = shared.registered_chats.entry(id.clone()).insert_entry(fork);
-        catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, fork.into_mut())?;
+        shared.registered_chats.insert(id.clone(), fork);
+        self.save(shared, &id)?;
         info!("Forked chat {chat_id} at turn {turn_id} into chat {id}");
         Ok(id)
     }
@@ -626,7 +654,7 @@ impl Runtime {
         } else {
             let open = shared.registered_chats.get_mut(chat_id).expect("the chat is open");
             *open = chat;
-            catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, open)?;
+            self.save(shared, chat_id)?;
         }
         Ok(result)
     }

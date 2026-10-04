@@ -4,6 +4,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::domain::valid_label;
+use super::journal::{MESSAGES, read_journal, replay};
 use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection, Participants, Prompt,
     Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
@@ -332,8 +333,11 @@ pub fn parse_state(text: &str) -> Result<State> {
 }
 
 pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
-    let turns = text
-        .lines()
+    parse_lines(text.lines())
+}
+
+fn parse_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Vec<Turn>> {
+    let turns = lines
         .enumerate()
         .map(|(index, line)| {
             let path = format!("messages[{index}]");
@@ -373,9 +377,10 @@ impl Bundle {
             read_optional(&path)?.ok_or(Error::MissingFile { path })
         };
         let state = required("state.json")?;
-        let messages = required("messages.jsonl")?;
-        let bundle =
-            Bundle { meta: parse_meta(&meta)?, state: parse_state(&state)?, turns: parse_messages(&messages)? };
+        let messages = required(MESSAGES)?;
+        let journal = read_journal(dir)?;
+        let turns = parse_lines(replay(&messages, &journal)?.into_iter())?;
+        let bundle = Bundle { meta: parse_meta(&meta)?, state: parse_state(&state)?, turns };
         if let Some(leaf) = &bundle.state.leaf
             && !bundle.turns.iter().any(|turn| &turn.id == leaf)
         {

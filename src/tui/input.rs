@@ -88,6 +88,9 @@ fn slash_segment(before: &str) -> Option<usize> {
 
 impl App {
     pub fn handle_input(&mut self, event: Event) {
+        if !self.saving.is_empty() {
+            return;
+        }
         match event {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
             Event::Mouse(mouse) => self.handle_mouse(mouse),
@@ -206,7 +209,7 @@ impl App {
 
     fn quit_prompt_key(&mut self, key: KeyEvent) {
         match key.code {
-            KeyCode::Char('y') if key.modifiers.is_empty() => self.quit = true,
+            KeyCode::Char('y') if key.modifiers.is_empty() => self.leave(),
             KeyCode::Char('n') | KeyCode::Esc if key.modifiers.is_empty() => {
                 if let Some(back) = self.quit_prompt.take() {
                     self.set_focus(back);
@@ -549,7 +552,7 @@ impl App {
 
     fn request_quit(&mut self) {
         if !self.streaming() {
-            self.quit = true;
+            self.leave();
             return;
         }
         if self.quit_prompt.is_none() {

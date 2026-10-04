@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Turn, parse_messages};
+use ashyo::chat::{Bundle, HumanMessage, LABEL_LIMIT, Message, ModelMessage, Turn};
 use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -1125,7 +1125,7 @@ enum After {
 
 fn saved_label(id: &str, turn: &str) -> Option<String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/tree-label/chats");
-    let turns = parse_messages(&fs::read_to_string(root.join(id).join("messages.jsonl")).unwrap()).unwrap();
+    let turns = Bundle::read(&root.join(id)).unwrap().turns;
     turns.into_iter().find(|saved| saved.id == turn).unwrap().label
 }
 
