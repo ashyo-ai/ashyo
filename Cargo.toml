@@ -29,7 +29,7 @@ pulldown-cmark = { version = "0.13.4", default-features = false }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 ring = { version = "0.17.14", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.151", features = ["float_roundtrip", "preserve_order"] }
 strum = { version = "0.28.0", default-features = false, features = ["derive"] }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "regex-fancy"] }
 sys-locale = { version = "0.3.2", default-features = false }

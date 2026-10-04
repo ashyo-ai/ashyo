@@ -207,6 +207,17 @@ fn full_bundle_round_trips() {
 }
 
 #[test]
+fn a_summed_duration_round_trips_to_the_same_bits() {
+    let mut bundle = full_bundle();
+    let Message::Model(model) = &mut bundle.turns[2].alternates[0] else {
+        panic!("a generated message");
+    };
+    model.content_duration = 1.4004539999999999;
+    model.reasoning_duration = 0.1 + 0.2;
+    round_trip("summed-durations", &bundle);
+}
+
+#[test]
 fn nulls_round_trip() {
     let bundle = null_bundle();
     round_trip("nulls", &bundle);
