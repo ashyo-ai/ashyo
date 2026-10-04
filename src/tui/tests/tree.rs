@@ -501,8 +501,9 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
     let (laid, drawn, rows) = costs(&mut app, &[]);
     assert_eq!((laid, drawn), (0, rows.len()), "a frame draws its window from the rows it kept");
     assert_eq!(rows.last().unwrap(), "❯   user: late words", "an excerpt collapses its space");
-    let (laid, drawn, rows) = costs(&mut app, &[KeyCode::Up, KeyCode::PageUp, KeyCode::Home, KeyCode::End]);
-    assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing");
+    assert_eq!(costs(&mut app, &[KeyCode::Up]).1, 0, "a frame of the same window draws no row");
+    let (laid, drawn, rows) = costs(&mut app, &[KeyCode::PageUp, KeyCode::Home]);
+    assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing, a moved window draws its rows");
     let lowered = LOWERED_TEXTS.with(Cell::get);
     assert_eq!(costs(&mut app, &[KeyCode::Char('z')]).0, 1, "a search letter lays out once");
     assert_eq!(LOWERED_TEXTS.with(Cell::get) - lowered, 201, "the first one lowercases each turn's text");

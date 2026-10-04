@@ -104,7 +104,10 @@ pub struct Tree {
     pub cursor: usize,
     pub offset: usize,
     popup: Option<Popup>,
+    drawn: Option<(Shape, Vec<Line<'static>>)>,
 }
+
+type Shape = (usize, usize, usize);
 
 impl Tree {
     pub fn new(tree: TreeView) -> Tree {
@@ -118,6 +121,7 @@ impl Tree {
             cursor: 0,
             offset: 0,
             popup: None,
+            drawn: None,
         };
         this.rows = this.laid();
         let leaf = this.leaf();
@@ -275,6 +279,7 @@ impl Tree {
             self.lowered = Some(self.tree.turns.iter().map(|turn| lower(&turn.content)).collect());
         }
         self.rows = self.laid();
+        self.drawn = None;
         let at = self.rows.iter().position(|row| self.id(row.node).or(Some("")) == was.as_deref());
         self.cursor = at.unwrap_or(0);
     }
@@ -497,10 +502,17 @@ impl Tree {
         }
         self.cursor = self.cursor.min(total - 1);
         self.offset = follow_row(self.offset, self.cursor, visible, total);
-        let shown = &self.rows[self.offset..(self.offset + visible).min(total)];
-        let lines: Vec<Line> = shown.iter().map(|row| cut(self.row_line(row, text), text)).collect();
+        let shape = (self.offset, visible, text);
+        let lines = match self.drawn.take() {
+            Some((at, lines)) if at == shape => lines,
+            _ => {
+                let shown = &self.rows[self.offset..(self.offset + visible).min(total)];
+                shown.iter().map(|row| cut(self.row_line(row, text), text)).collect()
+            }
+        };
         let band = Style::new().bg(P.selected_bg);
         draw_window(buffer, list, (&lines, total), self.offset, Some(self.cursor), Some(band), true);
+        self.drawn = Some((shape, lines));
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
         if let (Some(popup), Some(row)) = (&mut self.popup, row) {
             popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
