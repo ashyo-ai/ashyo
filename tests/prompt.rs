@@ -1,3 +1,5 @@
+use std::time::{Duration, Instant};
+
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::collect_context_candidates;
@@ -14,7 +16,7 @@ use crate::transcript;
 use chats::{chat, stage_context};
 use json::map;
 use transcript::{
-    SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript,
+    SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript, populate_long_transcript,
     populate_past_participant_transcript, populate_standard_transcript,
 };
 
@@ -568,4 +570,17 @@ fn normalizing_caps_line_feed_runs_at_two_and_trims() {
     stage_context(&mut config, json!({"normalize_whitespace": true}));
     let template = &config.context_templates[0];
     assert_eq!(apply_context_formatting(template, "\n a\n\n\n\nb\r\n\n\nc \t", false), "a\n\nb\r\n\nc");
+}
+
+#[test]
+fn rendering_each_chat_completions_item_does_not_scan_the_whole_prompt() {
+    let mut config = chats::config(json!([{"section": "system_prompt"}, {"section": "scenario"}]));
+    let mut chat = chat(&mut config, openrouter::KEY, Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, 20_000);
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    let items = candidates(&chat, &config);
+    let started = Instant::now();
+    let rendered: usize = (0..items.len()).map(|index| inputs.render_chat_completions_item(&items, index).len()).sum();
+    assert!(rendered > 0);
+    assert!(started.elapsed() < Duration::from_secs(1), "took {:?}", started.elapsed());
 }

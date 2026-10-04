@@ -66,7 +66,11 @@ fn chat_completions_content(units: &[RowUnit], index: usize, item: &Candidate) -
 
 impl Inputs {
     pub fn render_chat_completions_item(&self, items: &[Candidate], index: usize) -> String {
-        chat_completions_content(&self.row_units(items), index, &items[index])
+        let item = &items[index];
+        if !item.kind.is_context_row() {
+            return item.content.clone();
+        }
+        chat_completions_content(&self.row_units(items), index, item)
     }
 
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
