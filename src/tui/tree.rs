@@ -30,7 +30,7 @@ const TABS: [(&str, bool); 2] = [(VIEWS[0].1, true), (VIEWS[1].1, true)];
 thread_local! {
     pub static LAID_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static DRAWN_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static FOLDED_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static LOWERED_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +100,7 @@ pub struct Tree {
     pub search: String,
     expanded: HashSet<String>,
     rows: Vec<TreeRow>,
-    folded: Option<Vec<String>>,
+    lowered: Option<Vec<String>>,
     pub cursor: usize,
     pub offset: usize,
     popup: Option<Popup>,
@@ -114,7 +114,7 @@ impl Tree {
             search: String::new(),
             expanded: HashSet::new(),
             rows: Vec::new(),
-            folded: None,
+            lowered: None,
             cursor: 0,
             offset: 0,
             popup: None,
@@ -129,7 +129,7 @@ impl Tree {
     pub fn refresh(&mut self, tree: TreeView) {
         self.narrow(|this| {
             let same = this.tree.turns.iter().map(|turn| &turn.content).eq(tree.turns.iter().map(|turn| &turn.content));
-            this.folded = this.folded.take().filter(|_| same);
+            this.lowered = this.lowered.take().filter(|_| same);
             this.tree = tree;
         });
     }
@@ -154,9 +154,18 @@ impl Tree {
         node.checked_sub(1).and_then(|i| self.tree.turns[i].role)
     }
 
-    fn says(&self, node: usize, needle: &str) -> bool {
-        (node.checked_sub(1).zip(self.folded.as_ref())).is_some_and(|(i, folded)| folded[i].contains(needle))
-            || (self.label_of(node)).is_some_and(|label| label.to_lowercase().contains(needle))
+    fn says(&self, node: usize, words: &[(String, bool)]) -> bool {
+        let in_order = |text: &str, lowered: &str| {
+            let after = |at: usize, (word, exact): &(String, bool)| {
+                let rest =
+                    Some(&(if *exact { text } else { lowered })[at..]).filter(|rest| rest.contains(word.as_str()));
+                rest.and_then(|rest| rest.find(word.as_str())).map(|found| at + found + word.len())
+            };
+            words.iter().try_fold(0, after).is_some()
+        };
+        let texts = node.checked_sub(1).zip(self.lowered.as_ref());
+        texts.is_some_and(|(i, lowered)| in_order(&self.tree.turns[i].content, &lowered[i]))
+            || self.label_of(node).is_some_and(|label| in_order(label, &lower(label)))
     }
 
     fn parents(&self) -> Vec<Option<usize>> {
@@ -200,13 +209,18 @@ impl Tree {
             step = parents[node];
         }
         let shows = |node: usize| self.view == View::All || on_path[node];
-        let needle = self.search.to_lowercase();
-        let searching = !needle.is_empty();
+        let exact = |word: &str| word.chars().any(char::is_uppercase);
+        let typed = self.search.split_whitespace().map(|word| (word, exact(word)));
+        let words: Vec<(String, bool)> =
+            typed.map(|(word, exact)| (if exact { word.to_owned() } else { lower(word) }, exact)).collect();
+        let searching = !words.is_empty();
+        let mut said = vec![false; count];
         let mut hit = vec![false; count];
         let mut kids: Vec<Vec<usize>> = vec![Vec::new(); count];
         for &node in order.iter().rev() {
             kids[node] = (children[node].iter()).copied().filter(|&child| hit[child]).collect();
-            hit[node] = (shows(node) && (!searching || self.says(node, &needle))) || !kids[node].is_empty();
+            said[node] = shows(node) && (!searching || self.says(node, &words));
+            hit[node] = said[node] || !kids[node].is_empty();
         }
         let main = |node: usize| {
             if node == leaf {
@@ -243,7 +257,11 @@ impl Tree {
                     (child, true, rails)
                 }));
             }
-            rows.push(TreeRow { node, branch, rails, on_path: on_path[node], fold });
+            if !searching {
+                rows.push(TreeRow { node, branch, rails, on_path: on_path[node], fold });
+            } else if said[node] {
+                rows.push(TreeRow { node, branch: false, rails: Vec::new(), on_path: on_path[node], fold: Fold::None });
+            }
         }
         rows
     }
@@ -251,11 +269,10 @@ impl Tree {
     fn narrow(&mut self, change: impl FnOnce(&mut Tree)) {
         let was = self.rows.get(self.cursor).map(|row| self.key(row.node));
         change(self);
-        if !self.search.is_empty() && self.folded.is_none() {
+        if !self.search.trim().is_empty() && self.lowered.is_none() {
             #[cfg(test)]
-            FOLDED_TEXTS.with(|count| count.set(count.get() + self.tree.turns.len()));
-            let folded = |content: &str| collapse_extra_whitespace(content).to_lowercase();
-            self.folded = Some(self.tree.turns.iter().map(|turn| folded(&turn.content)).collect());
+            LOWERED_TEXTS.with(|count| count.set(count.get() + self.tree.turns.len()));
+            self.lowered = Some(self.tree.turns.iter().map(|turn| lower(&turn.content)).collect());
         }
         self.rows = self.laid();
         let at = self.rows.iter().position(|row| self.id(row.node).or(Some("")) == was.as_deref());
@@ -489,6 +506,24 @@ impl Tree {
             popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
         }
     }
+}
+
+fn lower(text: &str) -> String {
+    let lowered = text.to_lowercase();
+    let starts = |byte: u8| byte & 0xC0 != 0x80;
+    let aligned =
+        || lowered.len() == text.len() && text.bytes().zip(lowered.bytes()).all(|(a, b)| starts(a) == starts(b));
+    if text.is_ascii() || aligned() {
+        return lowered;
+    }
+    let same_length = |c: char| {
+        let mut lowered = c.to_lowercase();
+        match (lowered.next(), lowered.next()) {
+            (Some(lowered), None) if lowered.len_utf8() == c.len_utf8() => lowered,
+            _ => c,
+        }
+    };
+    text.chars().map(same_length).collect()
 }
 
 fn prefix(row: &TreeRow) -> String {

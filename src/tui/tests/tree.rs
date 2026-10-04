@@ -178,10 +178,10 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         }
     }
     chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
-    type_text(&mut app, "SECOND");
+    type_text(&mut app, "second");
     assert_eq!(
         tree_box(&mut app).1,
-        ["🔍 SECOND", "  (nothing here says \"SECOND\" — esc clears it)"],
+        ["🔍 second", "  (nothing here says \"second\" — esc clears it)"],
         "a turn off the path is not searched on the active branch"
     );
     press(&mut app, &[KeyCode::Tab]);
@@ -200,40 +200,34 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert_eq!(
         rows,
         [
-            "🔍 SECOND",
-            "❯   chat",
-            "    user: first question",
-            "    assistant: first answer",
-            "  ▼ user: second question",
-            "    ├─ assistant: second answer",
+            "🔍 second",
+            "❯   user: second question",
+            "    assistant: second answer",
             "    assistant: second answer again",
         ],
-        "the matches with the rows above them; the highlight's row gone, the first row"
+        "the turns that say it in the tree's order, flat, no row above them; the highlight's row gone, the first row"
     );
     press(&mut app, &[KeyCode::Backspace; 6]);
     let (_, rows) = tree_box(&mut app);
-    assert!(rows[0] == "❯   chat" && rows.len() == 5, "the highlight kept");
+    assert!(rows[0] == "❯   chat" && rows.len() == 5, "the search cleared, its highlight folded away, the first row");
     type_text(&mut app, "question");
     assert_eq!(
-        tree_box(&mut app).1[3..],
-        ["  ▼ assistant: first answer", "    ├─ user: second question", "    user: other question"],
-        "a match in a folded branch shows its fork open"
+        tree_box(&mut app).1[1..],
+        ["❯   user: first question", "    user: second question", "    user: other question"],
+        "a match in a folded branch is listed with the rest"
     );
     press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(tree_box(&mut app).1[2], "  ▶ assistant: first answer", "clearing the search folds it back");
+    assert_eq!(
+        tree_box(&mut app).1[1..3],
+        ["❯   user: first question", "  ▶ assistant: first answer"],
+        "clearing the search brings the tree back, its fork folded, the highlight kept"
+    );
     type_text(&mut app, "again");
     assert_eq!(search_row(&mut app), ("🔍 again".to_owned(), true), "the search, the cursor after it");
     assert_eq!(
         tree_box(&mut app).1,
-        [
-            "🔍 again",
-            "❯   chat",
-            "    user: first question",
-            "    assistant: first answer",
-            "    user: second question",
-            "    assistant: second answer again"
-        ],
-        "a reply's words find it"
+        ["🔍 again", "❯   assistant: second answer again"],
+        "a reply's words find it, and it alone"
     );
     press(&mut app, &[KeyCode::Esc]);
     assert!(tree(&mut app).search.is_empty() && tree_box(&mut app).1.len() == 5, "esc clears the search");
@@ -243,18 +237,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(tree_box(&mut app).1[4], "❯   [keep] assistant: other answer", "a reply labeled");
     type_text(&mut app, "kee");
-    assert_eq!(
-        tree_box(&mut app).1,
-        [
-            "🔍 kee",
-            "    chat",
-            "    user: first question",
-            "    assistant: first answer",
-            "    user: other question",
-            "❯   [keep] assistant: other answer"
-        ],
-        "the label is searched"
-    );
+    assert_eq!(tree_box(&mut app).1, ["🔍 kee", "❯   [keep] assistant: other answer"], "the label is searched");
     press(&mut app, &[KeyCode::Esc]);
     let long = app.runtime.create_chat(None);
     for n in 0..20 {
@@ -519,18 +502,46 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
     assert_eq!(rows.last().unwrap(), "❯   user: late words", "an excerpt collapses its space");
     let (laid, drawn, rows) = costs(&mut app, &[KeyCode::Up, KeyCode::PageUp, KeyCode::Home, KeyCode::End]);
     assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing");
-    let folded = FOLDED_TEXTS.with(Cell::get);
+    let lowered = LOWERED_TEXTS.with(Cell::get);
     assert_eq!(costs(&mut app, &[KeyCode::Char('z')]).0, 1, "a search letter lays out once");
-    assert_eq!(FOLDED_TEXTS.with(Cell::get) - folded, 201, "the first one folds each turn's text");
+    assert_eq!(LOWERED_TEXTS.with(Cell::get) - lowered, 201, "the first one lowercases each turn's text");
     press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
-    type_text(&mut app, "late w");
-    press(&mut app, &[KeyCode::End]);
+    type_text(&mut app, "late");
+    assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯   user: late words", "the next search finds its turn");
     assert_eq!(
-        tree_box(&mut app).1.last().unwrap(),
-        "❯   user: late words",
-        "a search reads the text as a row shows it"
+        LOWERED_TEXTS.with(Cell::get) - lowered,
+        201,
+        "a cleared search and another view keep the lowercased text"
     );
-    assert_eq!(FOLDED_TEXTS.with(Cell::get) - folded, 201, "a cleared search and another view keep the folded text");
+}
+
+#[test]
+fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
+    let (mut app, _events) = start("tree-search");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "\"Hey, what's that you're drinking?\" Kara asked.");
+    add_model_turn(&app, &id, "Drinking again? Hey, why not?", "");
+    add_user_turn(&app, &id, "İxẞ Tail");
+    app.perform(Action::OpenChat(id));
+    command(&mut app, "/tree");
+    let (asked, answered, tail) = (
+        "user: \"Hey, what's that you're drinking?\" Kara asked.",
+        "assistant: Drinking again? Hey, why not?",
+        "user: İxẞ Tail",
+    );
+    for (search, found, why) in [
+        ("hey drinking", &[asked][..], "words apart, in the order typed, whatever their case"),
+        ("drinking hey", &[answered], "not in the other order"),
+        ("Drinking hey", &[answered], "a word typed with a capital finds only that capital"),
+        ("hey Drinking", &["(nothing here says \"hey Drinking\" — esc clears it)"], "and nothing without it"),
+        ("x Tail", &[tail], "a letter whose lowercase is another length keeps the words' places"),
+    ] {
+        type_text(&mut app, search);
+        let rows = tree_box(&mut app).1;
+        let rows: Vec<&str> = rows[1..].iter().map(|row| row.trim_start_matches(['❯', ' '])).collect();
+        assert_eq!(rows, found, "{why}");
+        press(&mut app, &[KeyCode::Esc]);
+    }
 }
 
 #[test]

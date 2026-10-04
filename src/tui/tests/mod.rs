@@ -51,7 +51,7 @@ use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::theme::{self, P, palette};
-use super::tree::{DRAWN_ROWS, FOLDED_TEXTS, LAID_TREES, Tree, View as TreeView};
+use super::tree::{DRAWN_ROWS, LAID_TREES, LOWERED_TEXTS, Tree, View as TreeView};
 
 fn config() -> Value {
     json!({
