@@ -527,11 +527,25 @@ impl Runtime {
     }
 
     pub fn unregister_turn(&self, chat_id: &str, turn_id: &str) -> Result<Turn> {
-        self.change_chat(chat_id, |chat| chat.unregister_turn(turn_id), |_| true)
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.check_streamable()?;
+                chat.unregister_turn(turn_id)
+            },
+            |_| true,
+        )
     }
 
     pub fn unregister_turns(&self, chat_id: &str, turn_ids: &[&str]) -> Result<Vec<String>> {
-        self.change_chat(chat_id, |chat| Ok(chat.unregister_turns(turn_ids)), |deleted| !deleted.is_empty())
+        self.change_chat(
+            chat_id,
+            |chat| {
+                chat.check_streamable()?;
+                Ok(chat.unregister_turns(turn_ids))
+            },
+            |deleted| !deleted.is_empty(),
+        )
     }
 
     pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
@@ -540,6 +554,7 @@ impl Runtime {
             &mut shared,
             chat_id,
             |chat| {
+                chat.check_streamable()?;
                 let (moved, copies) = chat.move_turn(turn_id, index)?;
                 Ok((view_turn(chat, &moved)?, copies))
             },
@@ -675,6 +690,7 @@ impl Runtime {
         self.change_chat(
             chat_id,
             |chat| {
+                chat.check_streamable()?;
                 let turn = message_turn(chat, message_id)?;
                 let deleted = chat.delete_message(message_id)?;
                 let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;

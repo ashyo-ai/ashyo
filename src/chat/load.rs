@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+use super::domain::collapse_extra_whitespace;
 use super::journal::repair_journal;
 use super::settings::KINDS;
 use super::{
@@ -140,7 +141,7 @@ impl Tallied {
             self.seconds -= self.durations.remove(id).unwrap_or(0.0);
         }
         for id in chat.unsaved.touched() {
-            let Ok(turn) = chat.find_turn(id) else {
+            let Ok(turn) = chat.standing(id) else {
                 continue;
             };
             let now = duration(turn);
@@ -181,6 +182,11 @@ impl Chat {
         Ref::map(self.tally.0.borrow(), |tallied| tallied.as_ref().expect("the tally was just made"))
     }
 
+    fn standing_excerpt(&self) -> String {
+        let tail = self.leaf().and_then(|id| self.standing(id).ok());
+        tail.and_then(Turn::active).map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default()
+    }
+
     pub fn duration(&self) -> u64 {
         self.tallied().seconds.round_ties_even() as u64
     }
@@ -195,7 +201,7 @@ impl Chat {
             time_saved: self.time_saved,
             duration: tallied.seconds.round_ties_even() as u64,
             turn_count: self.item_count() as u64,
-            last_message_excerpt: self.excerpt(),
+            last_message_excerpt: self.standing_excerpt(),
             persona: self.state.participants.persona.preset.clone(),
             personas: tallied.personas.names.clone(),
             character: self.state.participants.character.preset.clone(),

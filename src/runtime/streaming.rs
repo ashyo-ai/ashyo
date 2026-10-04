@@ -228,6 +228,7 @@ impl Runtime {
         if let Some(chat) = shared.open_chat(chat_id) {
             chat.streaming = false;
             chat.active_request = None;
+            chat.release();
         }
     }
 
@@ -256,6 +257,8 @@ impl Runtime {
         let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
         chat.check_continuable(&config, turn, message)?;
         let intent = Intent::Continue { message_id: message.id().to_owned() };
+        let turn_id = turn.id.clone();
+        shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(&turn_id)?;
         Runtime::claim_generation(&mut shared, chat_id, intent)
     }
 

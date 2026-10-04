@@ -24,6 +24,13 @@ pub struct Unsaved {
     removed: Vec<String>,
     state: bool,
     fresh: bool,
+    held: Option<Held>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Held {
+    before: Turn,
+    pending: bool,
 }
 
 impl Unsaved {
@@ -60,8 +67,19 @@ impl Unsaved {
         self.state = true;
     }
 
+    fn quiet(&self) -> Option<&str> {
+        self.held.as_ref().filter(|held| !held.pending).map(|held| held.before.id.as_str())
+    }
+
     fn is_empty(&self) -> bool {
-        self.changed.is_empty() && self.appended.is_empty() && self.removed.is_empty() && !self.state
+        let quiet = self.quiet();
+        let held = |id: &String| Some(id.as_str()) == quiet;
+        self.changed.iter().all(held) && self.appended.iter().all(held) && self.removed.is_empty() && !self.state
+    }
+
+    fn saved(&mut self) -> Unsaved {
+        let held = self.held.take().map(|held| Held { pending: false, ..held });
+        Unsaved { held, ..Unsaved::default() }
     }
 }
 
@@ -221,6 +239,35 @@ impl Chat {
         !self.unsaved.is_empty() || self.time_modified.is_some_and(|modified| self.time_saved < Some(modified))
     }
 
+    pub(crate) fn hold(&mut self, id: &str) -> Result<()> {
+        let before = self.find_turn(id)?.clone();
+        let pending = self.unsaved.touched().any(|touched| touched == id);
+        self.unsaved.held = Some(Held { before, pending });
+        Ok(())
+    }
+
+    pub(crate) fn release(&mut self) {
+        if let Some(held) = self.unsaved.held.take()
+            && self.find_turn(&held.before.id).is_ok()
+        {
+            self.unsaved.change(&held.before.id);
+        }
+    }
+
+    pub(super) fn standing(&self, id: &str) -> Result<&Turn> {
+        match &self.unsaved.held {
+            Some(held) if held.before.id == id => Ok(&held.before),
+            _ => self.find_turn(id),
+        }
+    }
+
+    fn journaled<'a>(&'a self, turn: &'a Turn) -> Option<&'a Turn> {
+        match &self.unsaved.held {
+            Some(held) if held.before.id == turn.id => held.pending.then_some(&held.before),
+            _ => Some(turn),
+        }
+    }
+
     fn journal(&self) -> String {
         let unsaved = &self.unsaved;
         let mut text = String::new();
@@ -235,8 +282,10 @@ impl Chat {
             .filter(|&index| index < tail)
             .collect();
         placed.sort_unstable();
-        placed.into_iter().for_each(|index| push_turn(&mut text, &self.turns[index]));
-        self.turns[tail..].iter().for_each(|turn| push_turn(&mut text, turn));
+        let placed = placed.into_iter().map(|index| &self.turns[index]);
+        for turn in placed.chain(&self.turns[tail..]).filter_map(|turn| self.journaled(turn)) {
+            push_turn(&mut text, turn);
+        }
         text
     }
 
@@ -255,7 +304,7 @@ impl Chat {
         };
         super::write_state(dir, &self.state)?;
         write_atomic(&dir.join("meta.json"), &super::meta_to_string(&self.meta()))?;
-        self.unsaved = Unsaved::default();
+        self.unsaved = self.unsaved.saved();
         Ok(journaled)
     }
 }

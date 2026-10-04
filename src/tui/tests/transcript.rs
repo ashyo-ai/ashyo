@@ -881,6 +881,20 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     set_live(&mut app, Generate::Send(String::new()));
     command(&mut app, "/delete");
     assert!(shown_chat(&app).selecting.is_none(), "not while a generation streams");
+    assert!(refused(&mut app).is_none() && take_report(&mut app).is_none(), "refused without a word");
+    shown_chat_mut(&mut app).live = None;
+    command(&mut app, "/delete");
+    press(&mut app, &[KeyCode::Char(' ')]);
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    set_live(&mut app, Generate::Send(String::new()));
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(transcript(&app).len(), 3, "ticked before the send, nothing deleted under its reply");
+    assert!(refused(&mut app).is_none() && take_report(&mut app).is_none(), "refused as /delete is");
+    assert_shows(&mut app, "1 selected.");
+    shown_chat_mut(&mut app).live = None;
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(transcript(&app), ["message 0", "message 1"], "the same enter once the reply ends");
 }
 
 #[test]

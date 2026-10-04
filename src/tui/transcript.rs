@@ -339,6 +339,7 @@ impl App {
                 chat.tick();
                 return;
             }
+            KeyCode::Enter if selecting && live => return,
             KeyCode::Enter if selecting => chat.delete_ticked(),
             KeyCode::Left if !selecting && !live => chat.swipe(Direction::Left),
             KeyCode::Right if !selecting && !live => chat.swipe(Direction::Right),
