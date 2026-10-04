@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ashyo::chat::{LABEL_LIMIT, Role, TreeViewKind};
+use ashyo::chat::{LABEL_LIMIT, Role, TreeViewKind, collapse_extra_whitespace};
 use ashyo::view::TreeView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -9,11 +9,11 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{clusters, spans_width};
+use super::format::{clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{
-    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_list, draw_search, follow_row, listed_rows, moved,
+    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_search, draw_window, follow_row, listed_rows, moved,
 };
 use super::tabs;
 use super::theme::{P, fg};
@@ -25,6 +25,12 @@ const ROOT_LABEL: &str = "chat";
 const VIEWS: [(View, &str); 2] = [(View::All, "All"), (View::ActiveBranch, "Active branch")];
 
 const TABS: [(&str, bool); 2] = [(VIEWS[0].1, true), (VIEWS[1].1, true)];
+
+#[cfg(test)]
+thread_local! {
+    pub static LAID_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static DRAWN_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -92,6 +98,8 @@ pub struct Tree {
     pub view: View,
     pub search: String,
     expanded: HashSet<String>,
+    rows: Vec<TreeRow>,
+    folded: Option<Vec<String>>,
     pub cursor: usize,
     pub offset: usize,
     popup: Option<Popup>,
@@ -104,18 +112,24 @@ impl Tree {
             tree,
             search: String::new(),
             expanded: HashSet::new(),
+            rows: Vec::new(),
+            folded: None,
             cursor: 0,
             offset: 0,
             popup: None,
         };
+        this.rows = this.laid();
         let leaf = this.leaf();
-        this.cursor = this.rows().iter().position(|row| row.node == leaf).unwrap_or(0);
+        this.cursor = this.rows.iter().position(|row| row.node == leaf).unwrap_or(0);
         this.offset = this.cursor;
         this
     }
 
     pub fn refresh(&mut self, tree: TreeView) {
-        self.narrow(|this| this.tree = tree);
+        self.narrow(|this| {
+            this.tree = tree;
+            this.folded = None;
+        });
     }
 
     fn id(&self, node: usize) -> Option<&str> {
@@ -139,7 +153,7 @@ impl Tree {
     }
 
     fn says(&self, node: usize, needle: &str) -> bool {
-        self.content(node).to_lowercase().contains(needle)
+        (node.checked_sub(1).zip(self.folded.as_ref())).is_some_and(|(i, folded)| folded[i].contains(needle))
             || (self.label_of(node)).is_some_and(|label| label.to_lowercase().contains(needle))
     }
 
@@ -159,7 +173,9 @@ impl Tree {
             .map_or(ROOT, |i| i + 1)
     }
 
-    fn rows(&self) -> Vec<TreeRow> {
+    fn laid(&self) -> Vec<TreeRow> {
+        #[cfg(test)]
+        LAID_TREES.with(|count| count.set(count.get() + 1));
         let count = self.tree.turns.len() + 1;
         let parents = self.parents();
         let mut children = vec![Vec::new(); count];
@@ -184,12 +200,11 @@ impl Tree {
         let shows = |node: usize| self.view == View::All || on_path[node];
         let needle = self.search.to_lowercase();
         let searching = !needle.is_empty();
-        let says: Vec<bool> = (0..count).map(|node| self.says(node, &needle)).collect();
         let mut hit = vec![false; count];
         let mut kids: Vec<Vec<usize>> = vec![Vec::new(); count];
         for &node in order.iter().rev() {
             kids[node] = (children[node].iter()).copied().filter(|&child| hit[child]).collect();
-            hit[node] = (shows(node) && (!searching || says[node])) || !kids[node].is_empty();
+            hit[node] = (shows(node) && (!searching || self.says(node, &needle))) || !kids[node].is_empty();
         }
         let main = |node: usize| {
             if node == leaf {
@@ -232,15 +247,21 @@ impl Tree {
     }
 
     fn narrow(&mut self, change: impl FnOnce(&mut Tree)) {
-        let was = self.rows().get(self.cursor).map(|row| self.key(row.node));
+        let was = self.rows.get(self.cursor).map(|row| self.key(row.node));
         change(self);
-        let rows = self.rows();
-        let key = |row: &TreeRow| Some(self.key(row.node));
-        self.cursor = rows.iter().position(|row| key(row) == was).unwrap_or(0);
+        if self.search.is_empty() {
+            self.folded = None;
+        } else if self.folded.is_none() {
+            let folded = |content: &str| collapse_extra_whitespace(content).to_lowercase();
+            self.folded = Some(self.tree.turns.iter().map(|turn| folded(&turn.content)).collect());
+        }
+        self.rows = self.laid();
+        let at = self.rows.iter().position(|row| self.id(row.node).or(Some("")) == was.as_deref());
+        self.cursor = at.unwrap_or(0);
     }
 
-    fn step(&mut self, rows: &[TreeRow], delta: isize) {
-        self.cursor = self.cursor.saturating_add_signed(delta).min(rows.len().saturating_sub(1));
+    fn step(&mut self, delta: isize) {
+        self.cursor = self.cursor.saturating_add_signed(delta).min(self.rows.len().saturating_sub(1));
     }
 
     pub fn popup(&self) -> Option<&Popup> {
@@ -290,7 +311,7 @@ impl Tree {
             return;
         }
         let visible = self.listed(visible);
-        let total = self.rows().len();
+        let total = self.rows.len();
         self.offset = moved(self.offset, rows, visible, total);
         self.cursor = drag_row(self.cursor, self.offset, visible, total);
     }
@@ -301,8 +322,7 @@ impl Tree {
             _ => None,
         };
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
-        let rows = self.rows();
-        let chosen = rows.get(self.cursor).cloned();
+        let chosen = self.rows.get(self.cursor).cloned();
         let listed = self.listed(visible);
         if self.popup.is_some() {
             return self.label_key(key, chosen);
@@ -329,8 +349,8 @@ impl Tree {
             KeyCode::Backspace => self.narrow(|this| {
                 this.search.pop();
             }),
-            KeyCode::Up => self.step(&rows, -1),
-            KeyCode::Down => self.step(&rows, 1),
+            KeyCode::Up => self.step(-1),
+            KeyCode::Down => self.step(1),
             KeyCode::Left | KeyCode::Right => {
                 let shows = key.code == KeyCode::Right;
                 let Some(row) = chosen.filter(|row| row.fold == if shows { Fold::Closed } else { Fold::Open }) else {
@@ -350,8 +370,8 @@ impl Tree {
                 self.offset = 0;
             }
             KeyCode::End => {
-                self.cursor = rows.len().saturating_sub(1);
-                self.offset = rows.len().saturating_sub(listed);
+                self.cursor = self.rows.len().saturating_sub(1);
+                self.offset = self.rows.len().saturating_sub(listed);
             }
             KeyCode::PageUp => self.scroll(-(listed.max(1) as isize), visible),
             KeyCode::PageDown => self.scroll(listed.max(1) as isize, visible),
@@ -403,7 +423,7 @@ impl Tree {
     }
 
     pub fn footer(&self) -> Footer {
-        let arrow = match self.rows().get(self.cursor).map(|row| row.fold) {
+        let arrow = match self.rows.get(self.cursor).map(|row| row.fold) {
             Some(Fold::Closed) => "→ open, ",
             Some(Fold::Open) => "← close, ",
             _ => "",
@@ -416,7 +436,9 @@ impl Tree {
         Footer::keys(self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()))
     }
 
-    fn row_line(&self, row: &TreeRow) -> Vec<Span<'static>> {
+    fn row_line(&self, row: &TreeRow, columns: usize) -> Vec<Span<'static>> {
+        #[cfg(test)]
+        DRAWN_ROWS.with(|count| count.set(count.get() + 1));
         let color = match self.role(row.node) {
             Some(Role::User) if row.on_path => P.user,
             Some(Role::Assistant) if row.on_path => P.assistant,
@@ -432,7 +454,7 @@ impl Tree {
         spans.push(Span::styled(prefix(row), fg(P.muted)));
         let mut head = self.label_of(row.node).map(|label| format!("[{label}] ")).unwrap_or_default();
         head.push_str(name);
-        let content = self.content(row.node);
+        let content = excerpt(self.content(row.node), columns);
         if content.is_empty() {
             spans.push(Span::styled(head, fg(color)));
             return spans;
@@ -448,17 +470,18 @@ impl Tree {
         tabs::draw(buffer, bar, &TABS, self.view.index());
         let list = draw_search(buffer, window, &self.search);
         let visible = usize::from(list.height);
-        let rows = self.rows();
-        let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
-        if rows.is_empty() {
+        let total = self.rows.len();
+        let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
+        if total == 0 {
             draw_empty(buffer, list, &format!("(nothing here says \"{}\" — esc clears it)", self.search));
             return;
         }
-        self.cursor = self.cursor.min(rows.len() - 1);
-        self.offset = follow_row(self.offset, self.cursor, visible, rows.len());
-        let lines: Vec<Line> = (rows.iter()).map(|row| cut(self.row_line(row), text)).collect();
+        self.cursor = self.cursor.min(total - 1);
+        self.offset = follow_row(self.offset, self.cursor, visible, total);
+        let shown = &self.rows[self.offset..(self.offset + visible).min(total)];
+        let lines: Vec<Line> = shown.iter().map(|row| cut(self.row_line(row, text), text)).collect();
         let band = Style::new().bg(P.selected_bg);
-        draw_list(buffer, list, &lines, self.offset, Some(self.cursor), Some(band), true);
+        draw_window(buffer, list, (&lines, total), self.offset, Some(self.cursor), Some(band), true);
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
         if let (Some(popup), Some(row)) = (&mut self.popup, row) {
             popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
@@ -475,6 +498,18 @@ fn prefix(row: &TreeRow) -> String {
             (false, false) => "   ",
         })
         .collect()
+}
+
+fn excerpt(content: &str, columns: usize) -> String {
+    let mut bytes = (columns + 1) * 4;
+    loop {
+        let end = content.floor_char_boundary(bytes.min(content.len()));
+        let said = collapse_extra_whitespace(&content[..end]);
+        if end == content.len() || width(&said) > columns {
+            return said;
+        }
+        bytes *= 2;
+    }
 }
 
 fn cut(spans: Vec<Span<'static>>, columns: usize) -> Line<'static> {

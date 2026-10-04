@@ -501,6 +501,28 @@ fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
 }
 
 #[test]
+fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
+    let (mut app, _events) = start("tree-cost");
+    let id = app.runtime.create_chat(None);
+    add_long_turns(&app, &id, 0..200);
+    add_user_turn(&app, &id, &format!("{}late\n\n  words", " ".repeat(2000)));
+    app.perform(Action::OpenChat(id));
+    command(&mut app, "/tree");
+    let costs = |app: &mut App, keys: &[KeyCode]| {
+        let (laid, drawn) = (LAID_TREES.with(Cell::get), DRAWN_ROWS.with(Cell::get));
+        press(app, keys);
+        let rows = tree_box(app).1;
+        (LAID_TREES.with(Cell::get) - laid, DRAWN_ROWS.with(Cell::get) - drawn, rows)
+    };
+    let (laid, drawn, rows) = costs(&mut app, &[]);
+    assert_eq!((laid, drawn), (0, rows.len()), "a frame draws its window from the rows it kept");
+    assert_eq!(rows.last().unwrap(), "❯   user: late words", "an excerpt collapses its space");
+    let (laid, drawn, rows) = costs(&mut app, &[KeyCode::Up, KeyCode::PageUp, KeyCode::Home, KeyCode::End]);
+    assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing");
+    assert_eq!(costs(&mut app, &[KeyCode::Char('z')]).0, 1, "a search letter lays out once");
+}
+
+#[test]
 fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     command(&mut app, "/tree");

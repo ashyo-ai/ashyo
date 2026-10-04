@@ -62,7 +62,7 @@ pub(super) fn valid_label(label: &str) -> bool {
     label.trim() == label && check_label(label).is_ok()
 }
 
-pub(crate) fn collapse_extra_whitespace(text: &str) -> String {
+pub fn collapse_extra_whitespace(text: &str) -> String {
     text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }
 

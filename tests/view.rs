@@ -693,7 +693,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         rows("c1"),
         (
             vec![
-                row("t1", None, "Hello, there.", None),
+                row("t1", None, "Hello,\n\n  there.", None),
                 row("t2", Some("t1"), "Hey.", Some("first reply")),
                 row("t3", Some("t2"), "Tell me a story.", None),
                 row("x1", Some("t1"), "Something else.", None),
@@ -709,7 +709,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         rows(&fork),
         (
             vec![
-                row("t1", None, "Hello, there.", None),
+                row("t1", None, "Hello,\n\n  there.", None),
                 row("x1", Some("t1"), "Something else.", Some("the other way"))
             ],
             Some("x1".to_owned())

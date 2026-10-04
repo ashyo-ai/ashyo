@@ -57,12 +57,25 @@ pub fn draw_list(
     band: Option<Style>,
     boxed: bool,
 ) {
+    let shown = lines.get(offset..).unwrap_or_default();
+    draw_window(buffer, area, (shown, lines.len()), offset, cursor, band, boxed);
+}
+
+pub fn draw_window(
+    buffer: &mut Buffer,
+    area: Rect,
+    (lines, total): (&[Line], usize),
+    offset: usize,
+    cursor: Option<usize>,
+    band: Option<Style>,
+    boxed: bool,
+) {
     let visible = usize::from(area.height);
-    let spare = if boxed { area.width - box_columns(area, lines.len()) } else { BAR_GUTTER };
+    let spare = if boxed { area.width - box_columns(area, total) } else { BAR_GUTTER };
     let text = area.width.saturating_sub(MARKER_WIDTH + spare);
-    for (i, line) in lines.iter().enumerate().skip(offset).take(visible) {
-        let y = area.y + (i - offset) as u16;
-        if cursor == Some(i) {
+    for (row, line) in lines.iter().take(visible).enumerate() {
+        let y = area.y + row as u16;
+        if cursor == Some(offset + row) {
             if let Some(band) = band {
                 let row = Rect::new(area.x, y, area.width.saturating_sub(spare.min(1)), 1);
                 buffer.set_style(row, band);
@@ -72,7 +85,7 @@ pub fn draw_list(
         }
         buffer.set_line(area.x + MARKER_WIDTH, y, line, text);
     }
-    scrollbar(buffer, area, offset, lines.len());
+    scrollbar(buffer, area, offset, total);
 }
 
 pub fn listed_rows(visible: usize, search: &str) -> usize {

@@ -1,4 +1,4 @@
-use crate::chat::{Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored, collapse_extra_whitespace};
+use crate::chat::{Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -162,7 +162,7 @@ impl TreeView {
                     id: turn.id.clone(),
                     parent: turn.parent.clone(),
                     role: message.map(Message::role),
-                    content: message.map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default(),
+                    content: message.map(|message| message.content().to_owned()).unwrap_or_default(),
                     label: turn.label.clone(),
                 }
             })
