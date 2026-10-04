@@ -48,6 +48,14 @@ impl Unsaved {
         }
     }
 
+    pub(super) fn touched(&self) -> impl Iterator<Item = &String> {
+        self.changed.iter().chain(&self.appended)
+    }
+
+    pub(super) fn removed(&self) -> &[String] {
+        &self.removed
+    }
+
     pub(super) fn change_state(&mut self) {
         self.state = true;
     }
@@ -221,11 +229,13 @@ impl Chat {
             text.push('\n');
         }
         let tail = self.turns.len().saturating_sub(unsaved.appended.len());
-        let placed = unsaved.changed.iter().filter(|id| !unsaved.appended.contains(*id)).count();
-        if placed > 0 {
-            let changed = self.turns[..tail].iter().filter(|turn| unsaved.changed.contains(&turn.id));
-            changed.for_each(|turn| push_turn(&mut text, turn));
-        }
+        let mut placed: Vec<usize> = (unsaved.changed.iter())
+            .filter(|id| !unsaved.appended.contains(*id))
+            .filter_map(|id| self.turn_index(id).ok())
+            .filter(|&index| index < tail)
+            .collect();
+        placed.sort_unstable();
+        placed.into_iter().for_each(|index| push_turn(&mut text, &self.turns[index]));
         self.turns[tail..].iter().for_each(|turn| push_turn(&mut text, turn));
         text
     }

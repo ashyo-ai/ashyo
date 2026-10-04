@@ -1,3 +1,5 @@
+use std::cell::{Ref, RefCell};
+use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -6,7 +8,8 @@ use serde_json::Value;
 use super::journal::repair_journal;
 use super::settings::KINDS;
 use super::{
-    Bundle, Chat, Meta, Result, Role, State, Turn, Unsaved, meta_to_string, parse_meta, parse_state, state_to_string,
+    Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved, meta_to_string, parse_meta, parse_state,
+    state_to_string,
 };
 use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
 use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
@@ -34,15 +37,114 @@ impl State {
     }
 }
 
-fn participant_names(turns: &[Turn], role: Role) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for message in turns.iter().flat_map(|turn| &turn.alternates) {
-        let name = message.participant();
-        if message.role() == role && !names.iter().any(|known| known == name) {
-            names.push(name.to_owned());
+#[cfg(test)]
+thread_local! {
+    pub(crate) static READ_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn read_turn() {
+    #[cfg(test)]
+    READ_TURNS.with(|count| count.set(count.get() + 1));
+}
+
+fn duration(turn: &Turn) -> f64 {
+    turn.active().map_or(0.0, Message::duration)
+}
+
+#[derive(Debug, Default)]
+pub struct Tally(RefCell<Option<Tallied>>);
+
+#[derive(Debug)]
+struct Tallied {
+    durations: HashMap<String, f64>,
+    seconds: f64,
+    personas: Named,
+    characters: Named,
+}
+
+#[derive(Debug)]
+struct Named {
+    role: Role,
+    names: Vec<String>,
+    firsts: Vec<String>,
+}
+
+impl Clone for Tally {
+    fn clone(&self) -> Tally {
+        Tally::default()
+    }
+}
+
+impl PartialEq for Tally {
+    fn eq(&self, _: &Tally) -> bool {
+        true
+    }
+}
+
+impl Named {
+    fn new(turns: &[Turn], role: Role) -> Named {
+        let mut named = Named { role, names: Vec::new(), firsts: Vec::new() };
+        for turn in turns {
+            read_turn();
+            for message in &turn.alternates {
+                let name = message.participant();
+                if message.role() == role && !named.names.iter().any(|known| known == name) {
+                    named.names.push(name.to_owned());
+                    named.firsts.push(turn.id.clone());
+                }
+            }
+        }
+        named
+    }
+
+    fn holds(&self, chat: &Chat, id: &str) -> bool {
+        let Ok(at) = chat.turn_index(id) else {
+            return false;
+        };
+        let mut said = chat.turns[at].alternates.iter().filter(|message| message.role() == self.role);
+        said.all(|message| {
+            let known = self.names.iter().position(|name| name == message.participant());
+            known.and_then(|known| chat.turn_index(&self.firsts[known]).ok()).is_some_and(|first| first < at)
+        })
+    }
+
+    fn update(&mut self, chat: &Chat) {
+        let unsaved = &chat.unsaved;
+        let first = |id: &String| self.firsts.contains(id);
+        let kept =
+            !unsaved.removed().iter().any(first) && unsaved.touched().all(|id| !first(id) && self.holds(chat, id));
+        if !kept {
+            *self = Named::new(&chat.turns, self.role);
         }
     }
-    names
+}
+
+impl Tallied {
+    fn new(turns: &[Turn]) -> Tallied {
+        let durations: HashMap<String, f64> =
+            turns.iter().inspect(|_| read_turn()).map(|turn| (turn.id.clone(), duration(turn))).collect();
+        Tallied {
+            seconds: turns.iter().filter_map(|turn| durations.get(&turn.id)).sum(),
+            durations,
+            personas: Named::new(turns, Role::User),
+            characters: Named::new(turns, Role::Assistant),
+        }
+    }
+
+    fn update(&mut self, chat: &Chat) {
+        for id in chat.unsaved.removed() {
+            self.seconds -= self.durations.remove(id).unwrap_or(0.0);
+        }
+        for id in chat.unsaved.touched() {
+            let Ok(turn) = chat.find_turn(id) else {
+                continue;
+            };
+            let now = duration(turn);
+            self.seconds += now - self.durations.insert(id.clone(), now).unwrap_or(0.0);
+        }
+        self.personas.update(chat);
+        self.characters.update(chat);
+    }
 }
 
 impl Chat {
@@ -65,20 +167,35 @@ impl Chat {
         }
     }
 
+    fn tallied(&self) -> Ref<'_, Tallied> {
+        let tallied = self.tally.0.take().map(|mut tallied| {
+            tallied.update(self);
+            tallied
+        });
+        let tallied = tallied.filter(|tallied| tallied.durations.len() == self.turns.len());
+        self.tally.0.replace(Some(tallied.unwrap_or_else(|| Tallied::new(&self.turns))));
+        Ref::map(self.tally.0.borrow(), |tallied| tallied.as_ref().expect("the tally was just made"))
+    }
+
+    pub fn duration(&self) -> u64 {
+        self.tallied().seconds.round_ties_even() as u64
+    }
+
     pub fn meta(&self) -> Meta {
+        let tallied = self.tallied();
         Meta {
             id: self.id.clone(),
             name: self.name.clone(),
             time_created: self.time_created,
             time_modified: self.time_modified,
             time_saved: self.time_saved,
-            duration: self.duration(),
+            duration: tallied.seconds.round_ties_even() as u64,
             turn_count: self.item_count() as u64,
             last_message_excerpt: self.excerpt(),
             persona: self.state.participants.persona.preset.clone(),
-            personas: participant_names(&self.turns, Role::User),
+            personas: tallied.personas.names.clone(),
             character: self.state.participants.character.preset.clone(),
-            characters: participant_names(&self.turns, Role::Assistant),
+            characters: tallied.characters.names.clone(),
         }
     }
 
@@ -93,6 +210,7 @@ impl Chat {
         let store = Store::new(dir);
         sweep_chat_context_records(&store, &chat)?;
         chat.context_item_index = Some(index_context_item_log(&store)?);
+        drop(chat.tallied());
         Ok(chat)
     }
 }

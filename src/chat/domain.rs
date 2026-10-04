@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
+use super::load::Tally;
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
     TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
@@ -31,6 +32,7 @@ pub struct Chat {
     pub opening: u64,
     pub unsaved: Unsaved,
     pub placement: Placement,
+    pub tally: Tally,
 }
 
 #[derive(Debug, Default)]
@@ -176,6 +178,7 @@ impl Chat {
             opening: 0,
             unsaved: Unsaved::fresh(),
             placement: Placement::default(),
+            tally: Tally::default(),
         }
     }
 
@@ -230,7 +233,7 @@ impl Chat {
         self.placed().path.len()
     }
 
-    fn turn_index(&self, id: &str) -> Result<usize> {
+    pub(super) fn turn_index(&self, id: &str) -> Result<usize> {
         let placed = |chat: &Chat| chat.placed().at.get(id).copied().filter(|&index| chat.turns[index].id == id);
         if let Some(index) = placed(self) {
             return Ok(index);
@@ -598,10 +601,5 @@ impl Chat {
             .and_then(Turn::active)
             .map(|message| collapse_extra_whitespace(message.content()))
             .unwrap_or_default()
-    }
-
-    pub fn duration(&self) -> u64 {
-        let seconds: f64 = self.turns.iter().filter_map(Turn::active).map(Message::duration).sum();
-        seconds.round_ties_even() as u64
     }
 }

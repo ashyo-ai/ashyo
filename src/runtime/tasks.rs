@@ -257,6 +257,23 @@ mod tests {
     }
 
     #[test]
+    fn a_one_turn_change_saves_without_reading_every_turn() {
+        let read = |count: usize| {
+            let runtime = runtime(&format!("journal-reads-{count}"));
+            let id = runtime.create_chat(None);
+            for n in 0..count {
+                add_turn(&runtime, &id, &format!("t{n}"), &[&format!("m{n}")], None);
+            }
+            snapshot_chats(&runtime).unwrap();
+            let before = chat::READ_TURNS.with(std::cell::Cell::get);
+            runtime.toggle_turn(&id, &format!("t{}", count - 1)).unwrap();
+            snapshot_chats(&runtime).unwrap();
+            chat::READ_TURNS.with(std::cell::Cell::get) - before
+        };
+        assert_eq!(read(20), read(200), "the save of a toggle reads as many turns in a short chat as in a long one");
+    }
+
+    #[test]
     fn a_journal_merges_after_five_still_seconds_and_at_close() {
         let runtime = runtime("journal-merge");
         let events = runtime.stream_events();
