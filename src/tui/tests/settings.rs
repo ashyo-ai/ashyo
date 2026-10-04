@@ -915,7 +915,7 @@ fn each_scheme_paints_its_base_text_and_selection_band() {
     let (mut app, _events) = start("scheme-each");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "The quick brown fox");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     for (scheme, base, text, selection) in SCHEMES {
         app.ui.color_scheme = scheme;
         app.selection = Default::default();

@@ -616,7 +616,7 @@ fn closing_and_opening_sweep_the_store_and_cache_its_index() {
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
-    assert_eq!(record_ids(&store), expected);
+    wait_until("the close never swept the store", || record_ids(&store) == expected);
 
     store.write_record(STALE_RECORD_ID, STALE_RECORD).unwrap();
     let reopened = runtime.open_chat(&id).unwrap();

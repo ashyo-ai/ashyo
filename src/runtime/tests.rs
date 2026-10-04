@@ -1,14 +1,15 @@
 use std::collections::HashMap;
+use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, json};
 
-use super::{Runtime, StreamEvent, test_runtime};
+use super::{Error, Runtime, StreamEvent, test_runtime};
 use crate::provider::openrouter;
 use crate::settings_patch;
 
@@ -61,6 +62,70 @@ fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16
         }
     });
     port
+}
+
+#[test]
+fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
+    let runtime = test_runtime("open", "off-lock");
+    let id = runtime.create_chat(None);
+    runtime.rename_chat(&id, "Tea").unwrap();
+    runtime.close_chat(&id).unwrap();
+    let dir = runtime.paths.chats_dir.join(&id);
+    let messages = dir.join("messages.jsonl");
+    let written = fs::read_to_string(&messages).unwrap();
+    fs::remove_file(&messages).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&messages).status().unwrap().success());
+    let events = runtime.stream_events();
+    let loads = || crate::chat::LOADS.load(Ordering::SeqCst);
+    let before = loads();
+    runtime.start_open_chat(&id);
+    let mut pipe = fs::OpenOptions::new().write(true).open(&messages).unwrap();
+    let held = runtime.state.shared.try_lock().expect("the read holds no lock");
+    pipe.write_all(written.as_bytes()).unwrap();
+    drop(pipe);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while loads() == before {
+        assert!(Instant::now() < deadline, "the parse never ended while the lock was held");
+        thread::sleep(Duration::from_millis(2));
+    }
+    drop(held);
+    let (opened, view) = loop {
+        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
+            StreamEvent::Opened { chat_id, view } => break (chat_id, view),
+            _ => continue,
+        }
+    };
+    assert_eq!(opened, id);
+    assert_eq!(view.name.as_deref(), Some("Tea"), "the view arrives ready with the event");
+    assert_eq!(runtime.with_chat(&id, |chat| chat.name.clone()).unwrap(), Some("Tea".to_owned()));
+    fs::remove_file(&messages).unwrap();
+    fs::write(&messages, &written).unwrap();
+    runtime.close_chat(&id).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !runtime.lock().sweeping.is_empty() {
+        assert!(Instant::now() < deadline, "the close never swept");
+        thread::sleep(Duration::from_millis(2));
+    }
+    runtime.lock().sweeping.push(id.clone());
+    runtime.start_open_chat(&id);
+    thread::sleep(Duration::from_millis(50));
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)), "an open waits for the sweep");
+    runtime.lock().sweeping.clear();
+    let opened = loop {
+        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
+            StreamEvent::Opened { chat_id, .. } => break chat_id,
+            _ => continue,
+        }
+    };
+    assert_eq!(opened, id);
+    runtime.start_open_chat("17e01c81-ca4b-4d26-b79b-6e3cbb9b7f2a");
+    let failed = loop {
+        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
+            StreamEvent::OpenFailed { error, .. } => break error,
+            _ => continue,
+        }
+    };
+    assert!(matches!(failed, Error::ChatNotFound), "{failed}");
 }
 
 #[test]

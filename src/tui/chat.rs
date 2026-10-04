@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
 use ashyo::chat::{Role, Timestamp};
@@ -317,7 +317,7 @@ impl Basis {
 #[derive(Debug, Clone)]
 struct Size {
     rows: usize,
-    bodies: Vec<(usize, Rc<Profile>)>,
+    bodies: Vec<(usize, Arc<Profile>)>,
 }
 
 impl Size {
@@ -493,7 +493,7 @@ struct Body {
     height: usize,
     rendering: Option<Rendering>,
     rows: Option<Vec<Row>>,
-    profile: Option<Rc<Profile>>,
+    profile: Option<Arc<Profile>>,
 }
 
 #[derive(Debug)]
@@ -662,6 +662,10 @@ fn connection(settings: &ChatSettings) -> (Option<String>, Option<String>) {
 impl Chat {
     pub fn open(runtime: &Runtime, id: String) -> runtime::Result<Chat> {
         let view = runtime.chat_view(&id)?;
+        Chat::viewed(runtime, id, view)
+    }
+
+    pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
         let mut chat = Chat {
             id,
             view,
@@ -1537,12 +1541,12 @@ impl Chat {
         f(&mut entry[slot])
     }
 
-    fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> (usize, Rc<Profile>) {
+    fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> (usize, Arc<Profile>) {
         self.with_body(which, |slot| {
             let kept = slot.take();
             let profile = (kept.as_ref().and_then(|body| body.profile.clone()))
                 .filter(|profile| profile.fits(shape.revision, text))
-                .unwrap_or_else(|| Rc::new(Profile::new(shape.revision, text)));
+                .unwrap_or_else(|| Arc::new(Profile::new(shape.revision, text)));
             let body = match kept {
                 Some(body) if body.shape == shape => Body { profile: Some(profile.clone()), ..body },
                 kept => Body {

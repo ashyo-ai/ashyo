@@ -37,7 +37,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         let id = app.runtime.create_chat(None);
         add_user_turn(&app, &id, "Go on.");
         let tail = add_model_turn(&app, &id, "It was late.", "");
-        app.perform(Action::OpenChat(id.clone()));
+        open_chat(&mut app, &id);
         connect(&mut app, &id);
         let model = settings_patch!(connection_overrides: Map::from_iter([("model".to_owned(), json!("tiny"))]));
         app.runtime.update_chat_settings(&id, &model).unwrap();
@@ -92,7 +92,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     let (mut app, _events) = start("itemization");
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "Answer.", "");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     act(&mut app, "Itemization");
     assert_eq!(box_title(&mut app), "Prompt itemization");
     assert_eq!(footer(&mut app), "esc: close");

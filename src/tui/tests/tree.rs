@@ -8,7 +8,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
         add_user_turn(&app, &flat, &format!("question {n}"));
         add_model_turn(&app, &flat, &format!("answer {n}"), "");
     }
-    app.perform(Action::OpenChat(flat));
+    open_chat(&mut app, &flat);
     command(&mut app, "/tree");
     assert_eq!(footer(&mut app), "enter: switch, esc: close");
     assert_eq!(
@@ -101,7 +101,7 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     app.runtime.switch_leaf(&drawn, Some(&table)).unwrap();
     add_user_turn(&app, &drawn, "Write some bold and italic text");
     add_model_turn(&app, &drawn, "Sure! Here's some **bold** text", "");
-    app.perform(Action::OpenChat(drawn));
+    open_chat(&mut app, &drawn);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Up, KeyCode::Up]);
     assert_eq!(
@@ -246,7 +246,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         add_model_turn(&app, &long, &format!("answer {n} continued"), "");
     }
     press(&mut app, &[KeyCode::Esc]);
-    app.perform(Action::OpenChat(long));
+    open_chat(&mut app, &long);
     command(&mut app, "/tree");
     let window = |app: &mut App| box_at(app, 80, 24).1;
     assert_eq!(window(&mut app).last().unwrap(), "❯   assistant: answer 19 continued", "the leaf");
@@ -309,7 +309,7 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
     app.runtime.update_chat_settings(&id, &settings_patch!(character: Some("Aria".to_owned()))).unwrap();
     add_user_turn(&app, &id, "question");
     add_model_turn(&app, &id, "answer", "");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a restart closes the box");
@@ -461,6 +461,7 @@ fn a_tree_fork_opens_the_path_through_the_turn() {
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     ctrl(&mut app, 'f');
     assert!(app.boxes.is_empty(), "a fork closes the box");
+    opened(&mut app);
     assert_ne!(shown_chat(&app).id, id);
     assert_eq!(
         transcript(&app),
@@ -476,7 +477,7 @@ fn a_narrow_tree_cuts_a_row_of_wide_clusters_within_its_width() {
     let (mut app, _events) = start("tree-cluster");
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, &"\u{2665}\u{FE0F}".repeat(20));
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     command(&mut app, "/tree");
     let rows = box_at(&mut app, 30, 20).1;
     let row = rows.iter().find(|row| row.contains("user:")).unwrap();
@@ -489,7 +490,7 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
     let id = app.runtime.create_chat(None);
     add_long_turns(&app, &id, 0..200);
     add_user_turn(&app, &id, &format!("{}late\n\n  words", " ".repeat(2000)));
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     command(&mut app, "/tree");
     let costs = |app: &mut App, keys: &[KeyCode]| {
         let (laid, drawn) = (LAID_TREES.with(Cell::get), DRAWN_ROWS.with(Cell::get));
@@ -522,7 +523,7 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
     add_user_turn(&app, &id, "\"Hey, what's that you're drinking?\" Kara asked.");
     add_model_turn(&app, &id, "Drinking again? Hey, why not?", "");
     add_user_turn(&app, &id, "İxẞ Tail");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     command(&mut app, "/tree");
     let (asked, answered, tail) = (
         "user: \"Hey, what's that you're drinking?\" Kara asked.",
@@ -572,7 +573,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert_eq!((opened.view, opened.search.as_str()), (TreeView::ActiveBranch, ""), "the view it closed on");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/close");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     command(&mut app, "/tree");
     assert_eq!(tree(&mut app).view, TreeView::ActiveBranch, "the chat remembers it");
     press(&mut app, &[KeyCode::Tab]);

@@ -385,7 +385,7 @@ fn a_rendering_is_cached_until_its_inputs_change() {
     let (mut app, _events) = start("markdown-cache");
     let id = app.runtime.create_chat(None);
     add_model_turn(&app, &id, "One.\n\nTwo.", "*Thinks.*");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     shown_chat_mut(&mut app).open = Some(true);
     let drawn = |app: &mut App| {
         blocks_rendered(|| {
@@ -411,7 +411,7 @@ fn an_appearance_change_renders_the_transcript_and_its_cards_again() {
     let id = app.runtime.create_chat(None);
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
     add_model_turn(&app, &id, "A [link](https://example.com).", "");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let (name, time) = participant_and_time(&app);
     assert_shows(&mut app, &format!("#1 {name} · {time} · koboldcpp · m"));
     assert_shows(&mut app, "  A link (https://example.com).");
@@ -825,7 +825,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
             let after = counters.map(|counter| counter.with(Cell::get));
             spent.push((why, [0, 1, 2].map(|n| after[n] - before[n])));
         };
-        step(&mut app, "opened", &|app| app.perform(Action::OpenChat(id.clone())));
+        step(&mut app, "opened", &|app| open_chat(app, &id));
         step(&mut app, "idle", &|_| {});
         step(&mut app, "typing, a click and a scroll", &|app| {
             type_text(app, "typed");
@@ -865,12 +865,11 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         spent
     };
     let (short, long) = (costs(20), costs(200));
-    assert_eq!(short[0], ("opened", [21, 0, 21]));
-    assert_eq!(long[0], ("opened", [201, 0, 201]));
-    assert_eq!(short[1..], long[1..], "a one-turn change costs the same in a short chat and a long one");
+    assert_eq!(short, long, "a one-turn change costs the same in a short chat and a long one");
     assert_eq!(
-        long[1..],
+        long,
         [
+            ("opened", [0, 0, 0]),
             ("idle", [0, 0, 0]),
             ("typing, a click and a scroll", [0, 0, 0]),
             ("a disable", [0, 0, 1]),
@@ -897,7 +896,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     let id = app.runtime.create_chat(None);
     add_figured_turn(&app, &id, Figures { completion_tokens: 20, content_duration: 2.0, ..Figures::default() });
     add_long_turns(&app, &id, 0..200);
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
@@ -933,7 +932,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     for name in ["Tall", "Taller"] {
         add_model_turn(&app, &id, &tall(name), "");
     }
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
@@ -1018,7 +1017,7 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
             &format!("Turn {n} opens on a line that a narrow terminal has to wrap.\n\nIt closes."),
         );
     }
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let total = |app: &mut App, width: u16| {
         draw(app, width, 24);
         app.transcript.blocks.total()

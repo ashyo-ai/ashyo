@@ -205,16 +205,146 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
     on_koboldcpp(&mut app, held.port);
+    command(&mut app, "/rename Tea");
+    let empty = draw(&mut app, 80, 24);
+    let y = row_of(&empty, "No messages yet.");
+    let x = column_of(&row(&empty, y), "No messages yet.");
     command(&mut app, "/close");
-    app.perform(Action::OpenChat(id.clone()));
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.boxes.is_empty() && app.chat.is_none(), "the picker goes down at once");
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!(row(&buffer, y), format!("{}Opening Tea…", " ".repeat(x.into())));
+    assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
+    for text in ["hello", "/close", "/tree"] {
+        replace(&mut app, text);
+        press(&mut app, &[KeyCode::Enter]);
+        assert_eq!(app.refusal.as_deref(), Some(OPENING), "{text}");
+        assert_eq!(composer(&app), text, "{text}: the typed text stays");
+    }
+    opened(&mut app);
     assert!(held.holding(), "the chat opened with its metadata unanswered");
     assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
     let size = |app: &App| app.chat.as_ref().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
     assert!(shown_chat(&app).id == id && size(&app).is_none());
-    type_text(&mut app, "hello");
-    assert!(composer(&app) == "hello" && held.holding(), "keys are taken meanwhile");
+    assert_eq!(composer(&app), "/tree", "opened, what was typed is still there");
+    type_text(&mut app, "!");
+    assert!(composer(&app) == "/tree!" && held.holding(), "keys are taken meanwhile");
+    app.composer.take();
     held.release();
     wait_until(&mut app, |app| size(app) == Some(13312));
+    app.perform(Action::OpenChat(id.clone()));
+    assert!(app.opening.is_empty() && shown_chat(&app).id == id, "the chat shown opens at once");
+    let garden = saved_chat(&app, "Garden");
+    open_chat(&mut app, &garden);
+    app.perform(Action::OpenChat(id.clone()));
+    assert!(app.opening.is_empty() && shown_chat(&app).id == id, "a parked chat opens at once");
+
+    let picnic = saved_chat(&app, "Picnic");
+    let late = saved_chat(&app, "Late");
+    app.perform(Action::OpenChat(picnic.clone()));
+    app.perform(Action::OpenChat(late.clone()));
+    assert_shows(&mut app, "Opening Late…");
+    opened(&mut app);
+    assert_eq!(shown_chat(&app).id, late, "the newest pick is shown");
+    assert_eq!(app.parked[0].0.id, picnic, "the earlier pick joins the parked chats");
+
+    let gone = saved_chat(&app, "Gone");
+    app.runtime.delete_chat(&gone).unwrap();
+    app.perform(Action::OpenChat(gone));
+    opened(&mut app);
+    assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
+    assert_eq!(shown_chat(&app).id, late, "a failed open leaves the chat shown before it");
+
+    let held = |app: &App, id: &str| app.open_chats_named(id);
+    let twice = saved_chat(&app, "Twice");
+    app.perform(Action::OpenChat(twice.clone()));
+    app.perform(Action::OpenChat(garden.clone()));
+    app.perform(Action::OpenChat(twice.clone()));
+    assert_eq!(app.opening.iter().filter(|(id, _)| *id == twice).count(), 1, "a chat opening is not loaded again");
+    assert_shows(&mut app, "Opening Twice…");
+    opened(&mut app);
+    quiet(&mut app);
+    assert_eq!(shown_chat(&app).id, twice, "picked again, it is the newest pick");
+    assert_eq!(held(&app, &twice), 1, "never two chats for one id");
+
+    let doomed = saved_chat(&app, "Doomed");
+    app.perform(Action::OpenChat(doomed.clone()));
+    app.perform(Action::DeleteChat(doomed.clone()));
+    assert!(app.opening.is_empty() && shown_chat(&app).id == twice, "the delete forgets the open");
+    quiet(&mut app);
+    assert_eq!(held(&app, &doomed), 0, "its load lands nowhere");
+    assert_eq!(take_report(&mut app), None, "and fails silently");
+    assert!(matches!(app.runtime.chat_view(&doomed), Err(Error::ChatNotLoaded)), "nothing left in the runtime");
+
+    command(&mut app, "/chat temp");
+    let temporary = shown_chat(&app).id.clone();
+    let gone = saved_chat(&app, "Gone too");
+    app.runtime.delete_chat(&gone).unwrap();
+    app.perform(Action::OpenChat(gone.clone()));
+    assert!(app.chat.is_none(), "the temporary chat steps aside");
+    assert_shows(&mut app, &format!("Opening {gone}…"));
+    opened(&mut app);
+    assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
+    assert_eq!(shown_chat(&app).id, temporary, "a failed open brings the temporary chat back");
+    open_chat(&mut app, &picnic);
+    assert!(matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded)), "an open discards it");
+
+    let pending = saved_chat(&app, "Pending");
+    app.perform(Action::OpenChat(pending));
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    wait_until(&mut app, |app| app.quit);
+    assert!(!app.opening.is_empty(), "the quit never waited for the load");
+}
+
+fn quiet(app: &mut App) {
+    let until = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < until {
+        app.drain_events();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
+    let arrive = |app: &mut App, id: &str| {
+        app.runtime.open_chat(id).unwrap();
+        let view = Box::new(app.runtime.chat_view(id).unwrap());
+        app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), view });
+        wait_until(app, |app| app.quit || app.opening.iter().all(|(opening, _)| opening != id));
+    };
+    let pick = |app: &mut App, ids: &[&String]| {
+        app.opening = ids.iter().map(|id| ((*id).clone(), String::new())).collect();
+    };
+    for (name, newest_first) in [("open-order-newest", true), ("open-order-oldest", false)] {
+        let (mut app, _events) = start(name);
+        let (older, newer) = (saved_chat(&app, "Older"), saved_chat(&app, "Newer"));
+        pick(&mut app, &[&older, &newer]);
+        let order = if newest_first { [&newer, &older] } else { [&older, &newer] };
+        for id in order {
+            arrive(&mut app, id);
+        }
+        assert_eq!(shown_chat(&app).id, newer, "{name}: the newest pick is shown");
+        assert_eq!(app.parked.iter().map(|(chat, _)| &chat.id).collect::<Vec<_>>(), [&older], "{name}");
+    }
+
+    let (mut app, _events) = start("open-races");
+    let shown = new_chat(&mut app);
+    pick(&mut app, &[&shown]);
+    arrive(&mut app, &shown);
+    assert!(app.open_chats_named(&shown) == 1 && app.opening.is_empty(), "opened elsewhere, its load is dropped");
+    let late = saved_chat(&app, "Late");
+    pick(&mut app, &[&late]);
+    command(&mut app, "/close");
+    arrive(&mut app, &late);
+    assert!(shown_chat(&app).id == late && app.open_chats_named(&shown) == 0, "a close leaves the open to land");
+    let later = saved_chat(&app, "Later");
+    pick(&mut app, &[&later]);
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    wait_until(&mut app, |app| app.quit);
+    arrive(&mut app, &later);
+    assert!(app.chat.is_none() && app.parked.is_empty(), "after a quit nothing lands");
 }
 
 #[test]
@@ -377,6 +507,8 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!((title.as_str(), footer(&mut app).as_str()), ("Chats", "enter: open, tab: actions, esc: close"));
     assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert!(app.boxes.is_empty() && app.chat.is_none(), "the picker goes down at once, the chat still opening");
+    opened(&mut app);
     assert!(
         shown_chat(&app).name() == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer,
         "enter opens the highlighted chat and takes the picker down"
@@ -481,7 +613,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     command(&mut app, "/close");
     let doomed = saved_chat(&app, "Doomed");
     let shown = shown_chat(&app).id.clone();
-    app.perform(Action::OpenChat(doomed.clone()));
+    open_chat(&mut app, &doomed);
     add_user_turn(&app, &doomed, "Not saved yet");
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
@@ -570,7 +702,7 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         add_user_turn(&app, &id, &format!("message {n} {}", "word ".repeat(40)));
         saved_chat(&app, &format!("Chat {n}"));
     }
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let edge = |app: &mut App, (width, height): (u16, u16)| {
         let buffer = draw(app, width, height);
         let (border, _, window) = box_areas(buffer.area);

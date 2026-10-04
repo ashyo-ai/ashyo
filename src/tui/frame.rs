@@ -1,6 +1,6 @@
 use std::ops::Range;
 
-use ashyo::config::ColorScheme;
+use ashyo::config::{ColorScheme, Ui};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
@@ -120,6 +120,21 @@ pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
     (border, title, window)
 }
 
+fn text_width(screen: u16) -> usize {
+    usize::from(screen.saturating_sub(2 + COMPOSER_GUTTER))
+}
+
+pub fn page_at(screen: u16, ui: &Ui, column: u16) -> Option<Page> {
+    let measure = usize::from(ui.reading_format.measure()?);
+    let screen = usize::from(screen);
+    let x = usize::from(TRANSCRIPT_GUTTER + column).max(screen.saturating_sub(measure) / 2);
+    (x + measure <= screen.saturating_sub(2)).then_some(Page { x, measure, screen })
+}
+
+pub fn width_at(screen: u16, ui: &Ui, column: u16) -> usize {
+    page_at(screen, ui, column).map_or(text_width(screen), |page| usize::from(column) + page.measure)
+}
+
 fn put(buffer: &mut Buffer, x: u16, y: u16, line: &Line, columns: u16) {
     buffer.set_line(x, y, line, columns);
 }
@@ -181,7 +196,7 @@ impl App {
     }
 
     pub fn text_width(&self) -> usize {
-        usize::from(self.size.0.saturating_sub(2 + COMPOSER_GUTTER))
+        text_width(self.size.0)
     }
 
     fn column(&self) -> u16 {
@@ -189,10 +204,7 @@ impl App {
     }
 
     pub fn reading(&self) -> Option<Page> {
-        let measure = usize::from(self.ui.reading_format.measure()?);
-        let screen = usize::from(self.size.0);
-        let x = usize::from(TRANSCRIPT_GUTTER + self.column()).max(screen.saturating_sub(measure) / 2);
-        (x + measure <= screen.saturating_sub(2)).then_some(Page { x, measure, screen })
+        page_at(self.size.0, &self.ui, self.column())
     }
 
     pub fn transcript_x(&self) -> u16 {
@@ -204,7 +216,7 @@ impl App {
     }
 
     pub fn transcript_width(&self) -> usize {
-        self.reading().map_or(self.text_width(), |page| usize::from(self.column()) + page.measure)
+        width_at(self.size.0, &self.ui, self.column())
     }
 
     pub fn prompt_lines(&self) -> Vec<String> {
@@ -313,8 +325,13 @@ impl App {
         let region = Rect::new(0, 0, w, self.layout.transcript);
         if self.chat.is_none() {
             self.transcript.blocks = Default::default();
-            if let Some((_, name)) = self.saving.first() {
-                let line = Line::styled(format!("Saving {name}…"), fg(P.muted));
+            let waiting = match (self.saving.first(), self.opening.last()) {
+                (Some((_, name)), _) => Some(format!("Saving {name}…")),
+                (None, Some((_, name))) => Some(format!("Opening {name}…")),
+                (None, None) => None,
+            };
+            if let Some(text) = waiting {
+                let line = Line::styled(text, fg(P.muted));
                 put(frame.buffer_mut(), self.transcript_x(), 0, &line, w.saturating_sub(self.transcript_x()));
             }
             return;

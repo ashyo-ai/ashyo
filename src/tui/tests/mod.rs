@@ -41,7 +41,7 @@ use super::editor::Editor;
 use super::field::{Field, Target};
 use super::format::{self, width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION, box_areas};
-use super::input::NO_CHAT;
+use super::input::{NO_CHAT, OPENING};
 use super::inspector::{Itemization, View as ItemizationView};
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
@@ -132,6 +132,15 @@ fn start(name: &str) -> (App, mpsc::Sender<StreamEvent>) {
 fn new_chat(app: &mut App) -> String {
     command(app, "/new");
     shown_chat(app).id.clone()
+}
+
+fn open_chat(app: &mut App, id: &str) {
+    app.perform(Action::OpenChat(id.to_owned()));
+    opened(app);
+}
+
+fn opened(app: &mut App) {
+    wait_until(app, |app| app.opening.is_empty());
 }
 
 fn shown_chat(app: &App) -> &super::chat::Chat {
@@ -640,14 +649,14 @@ fn chat_with_turns(app: &mut App, count: usize) -> String {
     for n in 0..count {
         add_user_turn(app, &id, &format!("message {n}"));
     }
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(app, &id);
     id
 }
 
 fn reply_chat(app: &mut App, content: &str) -> String {
     let id = app.runtime.create_chat(None);
     add_model_turn(app, &id, content, "");
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(app, &id);
     id
 }
 
@@ -1091,7 +1100,7 @@ fn forked_chat(app: &mut App) -> (String, Vec<String>) {
     app.runtime.switch_leaf(&id, Some(&turns[1])).unwrap();
     turns.push(user(app, "other question"));
     turns.push(model(app, "other answer"));
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(app, &id);
     (id, turns)
 }
 
@@ -1216,7 +1225,7 @@ fn add_figured_turn(app: &App, id: &str, figures: Figures) {
 fn figured_chat(app: &mut App, figures: Figures) -> String {
     let id = app.runtime.create_chat(None);
     add_figured_turn(app, &id, figures);
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(app, &id);
     id
 }
 
@@ -1252,7 +1261,7 @@ fn measured_chat(app: &mut App) {
     let id = app.runtime.create_chat(None);
     add_user_turn(app, &id, "Hello.");
     add_user_turn(app, &id, MEASURED);
-    app.perform(Action::OpenChat(id));
+    open_chat(app, &id);
     to_transcript(app);
 }
 
@@ -1359,7 +1368,7 @@ fn add_long_turns(app: &App, id: &str, turns: std::ops::Range<usize>) {
 fn long_chat(app: &mut App, count: usize) -> String {
     let id = app.runtime.create_chat(None);
     add_long_turns(app, &id, 0..count);
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(app, &id);
     id
 }
 
@@ -1382,7 +1391,7 @@ fn fenced_chat(app: &mut App, count: usize) {
     for n in 0..count {
         add_user_turn(app, &id, &format!("Turn {n} opens.\n\n```\ncode\n```\n\nIt closes."));
     }
-    app.perform(Action::OpenChat(id));
+    open_chat(app, &id);
 }
 
 fn find(app: &mut App, query: &str) {

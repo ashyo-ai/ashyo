@@ -30,7 +30,7 @@ pub use error::{Error, Result};
 pub use journal::Unsaved;
 pub(crate) use journal::{commit_merge, discard_merge, journal_length, merge_journal};
 #[cfg(test)]
-pub(crate) use load::READ_TURNS;
+pub(crate) use load::{LOADS, READ_TURNS};
 pub(crate) use load::{rewrite_state, summarize_state, write_state};
 pub(crate) use read::parse_settings;
 pub use read::{parse_messages, parse_meta, parse_state};

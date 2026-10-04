@@ -42,6 +42,9 @@ thread_local! {
     pub(crate) static READ_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+pub(crate) static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub(super) fn read_turn() {
     #[cfg(test)]
     READ_TURNS.with(|count| count.set(count.get() + 1));
@@ -211,6 +214,8 @@ impl Chat {
         sweep_chat_context_records(&store, &chat)?;
         chat.context_item_index = Some(index_context_item_log(&store)?);
         drop(chat.tallied());
+        #[cfg(test)]
+        LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(chat)
     }
 }

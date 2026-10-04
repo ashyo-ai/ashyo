@@ -618,7 +618,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let offset = app.transcript.top;
     command(&mut app, "/inspector");
     set_live(&mut app, Generate::Send(String::new()));
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     assert!(app.live().is_none());
     draw(&mut app, 80, 24);
     assert_eq!(app.layout.activity, 0, "the activity row is the shown chat's");
@@ -632,7 +632,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert!(!app.quit && app.quit_prompt.is_some(), "a generation in any chat asks");
     press(&mut app, &[KeyCode::Char('n')]);
     app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
-    app.perform(Action::OpenChat(long.clone()));
+    open_chat(&mut app, &long);
     let chat = shown_chat(&app);
     assert!(chat.id == long && chat.inspector, "its state kept");
     assert!(app.transcript.top == offset && !app.transcript.pinned, "its window kept");

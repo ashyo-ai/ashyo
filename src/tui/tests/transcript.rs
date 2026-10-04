@@ -111,7 +111,7 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     let id = app.runtime.create_chat(None);
     let said = "The quick brown fox jumps over the lazy dog and keeps running far away";
     add_user_turn(&app, &id, said);
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let buffer = draw(&mut app, 40, 20);
     let first = row_of(&buffer, "The quick");
     assert_eq!(row(&buffer, first), "     The quick brown fox jumps over");
@@ -155,7 +155,7 @@ fn a_drag_beside_a_cluster_lands_on_its_edges_and_copies_it_whole() {
     let id = app.runtime.create_chat(None);
     let heart = "\u{2665}\u{FE0F}";
     add_user_turn(&app, &id, &format!("Say a{heart}b now"));
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let buffer = draw(&mut app, 40, 20);
     let y = row_of(&buffer, "Say a");
     let x = (0..buffer.area.width).find(|&x| buffer[(x, y)].symbol().starts_with('\u{2665}')).unwrap();
@@ -441,7 +441,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "Go on.");
     let continued = add_model_turn(&app, &id, "  It was late.  ", "Hmm.");
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     set_live(&mut app, Generate::Continue(continued.id.clone()));
     let mut start = continued.clone();
     start.message.as_mut().unwrap().content = "It was late.".to_owned();
@@ -582,7 +582,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     add_user_turn(&app, &id, "first");
     add_user_turn(&app, &id, "second");
     add_model_turn(&app, &id, "Answer.", "Hmm.");
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Tab]);
     let menu = popup(&app).expect("tab opens the menu");
@@ -670,7 +670,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
     app.perform(Action::CreateChat(None));
     assert!(app.menu.is_none(), "another chat closes it");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Tab]);
     ctrl(&mut app, 'c');
@@ -762,7 +762,7 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     let id = app.runtime.create_chat(None);
     add_user_turn(&app, &id, "first");
     add_model_turn(&app, &id, "Answer.", "Hmm.");
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     mark(&mut app, 0);
     act(&mut app, "Edit");
     assert!(app.focus == Focus::Transcript && app.menu.is_none());
@@ -1066,7 +1066,7 @@ fn the_card_header_reads_the_date_in_the_locale_s_order_at_a_fixed_width() {
         message.time_created = local(2026, 10, 2, 3);
         Message::Model(message)
     });
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let second = |app: &App| card_rows(app).into_iter().find(|row| row.starts_with("#2 ")).unwrap();
     let header = second(&app);
     assert_eq!(header, "#2 Assistant · 10/02/2026 03:24am · KoboldCPP · Slush-FallMix-12B.i1-Q6_K");
@@ -1171,7 +1171,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     assert_eq!(card_rows(&app)[3], "   Time to first token: 0s", "a reply before its queueing");
     figured_chat(&mut app, Figures::default());
     assert_eq!(card_rows(&app)[1], "   Answer.", "no duration, no timing lines");
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     let turn = shown_chat(&app).view.turns[0].id.clone();
     set_live(&mut app, Generate::Continue(turn.clone()));
     let later = ashyo::chat::Timestamp(queued().0 + jiff::SignedDuration::from_secs(4));
@@ -1200,7 +1200,7 @@ fn a_cards_text_starts_at_its_roles_column() {
         add_user_turn(&app, &id, &format!("message {n}"));
     }
     add_user_turn(&app, &id, "Tell me a story.");
-    app.perform(Action::OpenChat(id.clone()));
+    open_chat(&mut app, &id);
     to_transcript(&mut app);
     let card = |app: &mut App, said: &str| {
         let buffer = draw(app, 80, 40);
@@ -1273,7 +1273,7 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
         add_model_turn(&app, &id, &format!("Answer {n}."), &format!("Thought {n}."));
     }
     add_user_turn(&app, &id, "No reasoning here.");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let open = |app: &App| -> Vec<usize> {
         let rows = card_rows(app);
         (1..=3).filter(|n| rows.contains(&format!("     Thought {n}."))).collect()
@@ -1367,7 +1367,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
         Message::Model(message)
     });
     add_user_turn(&app, &id, "The last word.");
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     app.perform(Action::ToggleTurn(figured.id));
     shown_chat_mut(&mut app).notes.push(super::chat::Note { after: 50, report: Report::Failure("boom".to_owned()) });
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
@@ -1411,7 +1411,7 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
         };
         add_user_turn(&app, &id, &said);
     }
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     let shown = costs(&mut app, 80, 24).0;
     to_transcript(&mut app);
     let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
@@ -1445,7 +1445,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     for n in 0..5 {
         add_user_turn(&app, &id, &format!("needle {n}"));
     }
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "needle");
@@ -1541,7 +1541,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     for n in 0..2 {
         add_user_turn(&app, &id, &format!("Turn {n} goes, {}hides a needle.", "word ".repeat(11)));
     }
-    app.perform(Action::OpenChat(id));
+    open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "hides a needle");

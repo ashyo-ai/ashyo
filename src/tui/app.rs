@@ -10,12 +10,12 @@ use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::view::TurnView;
+use ashyo::view::{ChatView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
 
 use super::board::{Ask, Board, Choosing, Mode};
-use super::chat::{Blocks, Chat, Key};
+use super::chat::{Blocks, Chat, Key, Look};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
@@ -240,6 +240,7 @@ pub struct App {
     pub chat: Option<Chat>,
     pub parked: Vec<(Chat, Transcript)>,
     streams: HashMap<String, JoinHandle<()>>,
+    laying: Vec<(String, JoinHandle<Laid>)>,
     pub boxes: Vec<Surface>,
     pub composer: Composer,
     pub composer_offset: usize,
@@ -263,6 +264,8 @@ pub struct App {
     pub login_note: Option<String>,
     pub quit: bool,
     pub saving: Vec<(String, String)>,
+    pub opening: Vec<(String, String)>,
+    pub temporary: Option<(Chat, Transcript)>,
     left: Option<String>,
     pub clock: Box<dyn Fn() -> Instant>,
     started: (jiff::Timestamp, Instant),
@@ -277,6 +280,8 @@ pub struct App {
 }
 
 type Outcome = Result<(), Failure>;
+
+type Laid = runtime::Result<(Chat, Blocks)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listing {
@@ -304,6 +309,7 @@ impl App {
             chat: None,
             parked: Vec::new(),
             streams: HashMap::new(),
+            laying: Vec::new(),
             boxes: Vec::new(),
             composer: Composer::default(),
             composer_offset: 0,
@@ -327,6 +333,8 @@ impl App {
             login_note: None,
             quit: false,
             saving: Vec::new(),
+            opening: Vec::new(),
+            temporary: None,
             left: None,
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
@@ -378,14 +386,18 @@ impl App {
     }
 
     fn open_chats(&self) -> impl Iterator<Item = &Chat> {
-        self.chat.iter().chain(self.parked.iter().map(|(chat, _)| chat))
+        let held = self.parked.iter().chain(&self.temporary).map(|(chat, _)| chat);
+        self.chat.iter().chain(held)
+    }
+
+    #[cfg(test)]
+    pub fn open_chats_named(&self, id: &str) -> usize {
+        self.open_chats().filter(|chat| chat.id == id).count()
     }
 
     fn open_chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
-        match &mut self.chat {
-            Some(chat) if chat.id == id => Some(chat),
-            _ => (self.parked.iter_mut()).map(|(chat, _)| chat).find(|chat| chat.id == id),
-        }
+        let held = self.parked.iter_mut().chain(&mut self.temporary).map(|(chat, _)| chat);
+        self.chat.iter_mut().chain(held).find(|chat| chat.id == id)
     }
 
     fn picker_entries(&self) -> (Vec<Entry>, Vec<Entry>) {
@@ -447,7 +459,11 @@ impl App {
     }
 
     fn chat_id(&self) -> Result<String, Failure> {
-        self.chat.as_ref().map(|chat| chat.id.clone()).ok_or_else(|| Failure::refusal(super::input::NO_CHAT))
+        self.chat.as_ref().map(|chat| chat.id.clone()).ok_or_else(|| Failure::refusal(self.no_chat()))
+    }
+
+    pub fn no_chat(&self) -> &'static str {
+        if self.opening.is_empty() { super::input::NO_CHAT } else { super::input::OPENING }
     }
 
     pub fn refresh(&mut self) {
@@ -578,10 +594,7 @@ impl App {
                     self.leave_chat();
                     self.show_chat(chat, transcript);
                 } else {
-                    runtime.open_chat(&id)?;
-                    let chat = Chat::open(&runtime, id)?;
-                    self.leave_chat();
-                    self.show_chat(chat, Transcript::bottom());
+                    self.start_opening(id);
                 }
             }
             Action::CreateChat(name) => {
@@ -591,6 +604,7 @@ impl App {
             }
             Action::CreateTemporaryChat => {
                 self.leave_chat();
+                self.drop_temporary();
                 let chat = Chat::open(&runtime, runtime.create_temporary_chat(None))?;
                 self.show_chat(chat, Transcript::bottom());
             }
@@ -604,6 +618,10 @@ impl App {
             Action::DeleteChat(id) => {
                 runtime.delete_chat(&id)?;
                 self.parked.retain(|(chat, _)| chat.id != id);
+                if self.opening.iter().any(|(opening, _)| *opening == id) {
+                    self.opening.retain(|(opening, _)| *opening != id);
+                    self.unopened();
+                }
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
                     self.chat = None;
                     self.show_next();
@@ -923,7 +941,125 @@ impl App {
         Ok(())
     }
 
+    fn start_opening(&mut self, id: String) {
+        match self.chat.take() {
+            Some(chat) if chat.view.temporary => {
+                self.temporary = Some((chat, std::mem::take(&mut self.transcript)));
+            }
+            chat => {
+                self.chat = chat;
+                self.leave_chat();
+            }
+        }
+        self.close_picker();
+        self.set_focus(Focus::Composer);
+        let picked = self.opening.iter().position(|(opening, _)| *opening == id);
+        let opening = match picked {
+            Some(at) => self.opening.remove(at),
+            None => {
+                self.runtime.start_open_chat(&id);
+                let label = self.chat_label(&id);
+                (id, label)
+            }
+        };
+        self.opening.push(opening);
+    }
+
+    fn unopened(&mut self) {
+        if self.chat.is_some() || !self.opening.is_empty() {
+            return;
+        }
+        match self.temporary.take() {
+            Some((chat, transcript)) => {
+                self.chat = Some(chat);
+                self.transcript = transcript;
+            }
+            None => self.show_next(),
+        }
+    }
+
+    fn chat_label(&self, id: &str) -> String {
+        (self.runtime.catalog_entry(id)).map_or_else(|| id.to_owned(), |entry| entry.display_name)
+    }
+
+    fn awaited(&mut self, chat_id: &str) -> bool {
+        if self.quit || !self.saving.is_empty() {
+            return false;
+        }
+        if self.open_chats().any(|chat| chat.id == chat_id) {
+            self.opening.retain(|(id, _)| id != chat_id);
+            return false;
+        }
+        self.opening.iter().any(|(id, _)| id == chat_id)
+    }
+
+    fn opened(&mut self, chat_id: &str, view: Result<ChatView, Failure>) {
+        if !self.awaited(chat_id) {
+            return;
+        }
+        let view = match view {
+            Ok(view) => view,
+            Err(failure) => return self.laid(chat_id, Err(failure)),
+        };
+        let runtime = Arc::clone(&self.runtime);
+        let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
+        let laying = thread::Builder::new()
+            .name("lay-out".to_owned())
+            .spawn(move || {
+                let chat = Chat::viewed(&runtime, id, view)?;
+                let column = chat.column(&ui) as u16;
+                let (width, page) =
+                    (super::frame::width_at(screen, &ui, column), super::frame::page_at(screen, &ui, column));
+                let mut blocks = chat.blocks(&Look { width, page, focused: false, now, ui: &ui });
+                blocks.settle();
+                Ok((chat, blocks))
+            })
+            .expect("the OS starts a thread");
+        self.laying.push((chat_id.to_owned(), laying));
+    }
+
+    fn lay_down(&mut self) {
+        while let Some(at) = self.laying.iter().position(|(_, laying)| laying.is_finished()) {
+            let (id, laying) = self.laying.remove(at);
+            let laid = laying.join().unwrap_or(Err(runtime::Error::Panicked("layout")));
+            self.laid(&id, laid.map_err(Failure::from));
+        }
+    }
+
+    fn laid(&mut self, chat_id: &str, laid: Result<(Chat, Blocks), Failure>) {
+        if !self.awaited(chat_id) {
+            return;
+        }
+        let newest = self.opening.last().is_some_and(|(id, _)| id == chat_id);
+        self.opening.retain(|(id, _)| id != chat_id);
+        let (chat, blocks) = match laid {
+            Ok(laid) => laid,
+            Err(failure) => {
+                self.fail(failure);
+                self.unopened();
+                self.refresh();
+                return;
+            }
+        };
+        let transcript = Transcript { blocks, ..Transcript::bottom() };
+        if newest && self.chat.is_none() {
+            self.show_chat(chat, transcript);
+        } else {
+            self.parked.insert(0, (chat, transcript));
+        }
+        self.refresh();
+    }
+
+    fn drop_temporary(&mut self) {
+        if let Some((temporary, _)) = self.temporary.take()
+            && let Err(e) = self.runtime.discard_temporary_chat(&temporary.id)
+        {
+            self.fail(e.into());
+        }
+    }
+
     fn show_chat(&mut self, chat: Chat, transcript: Transcript) {
+        self.drop_temporary();
         self.chat = Some(chat);
         self.transcript = transcript;
         self.selection = Selection::default();
@@ -1112,6 +1248,7 @@ impl App {
         while let Ok(event) = self.events.try_recv() {
             self.handle_event(event);
         }
+        self.lay_down();
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
@@ -1208,6 +1345,8 @@ impl App {
                     self.report_on(&chat_id, Failure::from(error).shown());
                 }
             }
+            StreamEvent::Opened { chat_id, view } => self.opened(&chat_id, Ok(*view)),
+            StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
             StreamEvent::Merged { .. } => {
                 if !self.saving.is_empty() {
                     let merging = self.runtime.merging();
@@ -1398,8 +1537,8 @@ impl App {
     }
 
     fn close_all(&mut self, merging: &mut Vec<String>) -> Result<(), String> {
-        let chats: Vec<Chat> =
-            (self.chat.take().into_iter()).chain(self.parked.drain(..).map(|(chat, _)| chat)).collect();
+        let held = self.parked.drain(..).chain(self.temporary.take()).map(|(chat, _)| chat);
+        let chats: Vec<Chat> = self.chat.take().into_iter().chain(held).collect();
         for chat in &chats {
             if chat.live.is_some() {
                 let _ = self.runtime.cancel_streaming(&chat.id);

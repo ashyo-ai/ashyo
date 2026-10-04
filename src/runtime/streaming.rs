@@ -12,7 +12,7 @@ use crate::context::{RequestType, Snapshot, effective_context_size, ensure_chat_
 use crate::prompt::{apply_context_formatting, trim_whitespace};
 use crate::report::Chain;
 use crate::transport::{self, Request};
-use crate::view::TurnView;
+use crate::view::{ChatView, TurnView};
 
 use super::generation::GenerationState;
 use super::provider::{counted, stored_count};
@@ -79,6 +79,14 @@ pub enum StreamEvent {
     },
     Merged {
         chat_id: String,
+    },
+    Opened {
+        chat_id: String,
+        view: Box<ChatView>,
+    },
+    OpenFailed {
+        chat_id: String,
+        error: Error,
     },
 }
 
@@ -592,7 +600,9 @@ impl<'a> Connection<'a> {
             | StreamEvent::Refreshed { .. }
             | StreamEvent::Notice { .. }
             | StreamEvent::RefreshFailed { .. }
-            | StreamEvent::Merged { .. } => {}
+            | StreamEvent::Merged { .. }
+            | StreamEvent::Opened { .. }
+            | StreamEvent::OpenFailed { .. } => {}
         }
         Runtime::end_generation(&mut shared, chat_id);
         if let Some(chat) = shared.open_chat(chat_id)

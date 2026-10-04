@@ -20,6 +20,8 @@ const PAIR_WINDOW: Duration = Duration::from_millis(500);
 
 pub const NO_CHAT: &str = "no chat is open; press ctrl+s to pick a chat";
 
+pub const OPENING: &str = "the chat is still opening";
+
 fn control(key: &KeyEvent, c: char) -> bool {
     key.code == KeyCode::Char(c)
         && key.modifiers.contains(KeyModifiers::CONTROL)
@@ -73,6 +75,14 @@ fn fenced(text: &str, fences: &[Fenced], from: usize, to: usize) -> Option<Strin
         }
     }
     Some(said)
+}
+
+fn needs_chat(text: &str) -> bool {
+    if !text.starts_with('/') {
+        return !text.is_empty();
+    }
+    let name = text.split_whitespace().next().unwrap_or_default();
+    matches!(name, RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE)
 }
 
 fn slash_segment(before: &str) -> Option<usize> {
@@ -472,7 +482,7 @@ impl App {
 
     fn open_model_picker(&mut self) {
         let Some(chat) = &self.chat else {
-            return self.fail(Failure::refusal(NO_CHAT));
+            return self.fail(Failure::refusal(self.no_chat()));
         };
         if self.dock_room() == 0 {
             return;
@@ -737,6 +747,9 @@ impl App {
         self.dock = None;
         self.refusal = None;
         let text = self.composer.text().trim().to_owned();
+        if self.chat.is_none() && !self.opening.is_empty() && needs_chat(&text) {
+            return self.refuse_command(Failure::refusal(OPENING));
+        }
         if text.starts_with('/') || self.live().is_none() {
             self.record_input(&text);
         }

@@ -34,7 +34,7 @@ use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::files::io_error;
 use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
-use crate::view::{GreetingChange, MessageDeletion, TurnView};
+use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
@@ -50,6 +50,7 @@ use references::{Op, Referent};
 use view::view_turn;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
+const SWEEP_POLL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -100,6 +101,7 @@ struct Shared {
     stream_events: Option<Sender<StreamEvent>>,
     journals: HashMap<String, Instant>,
     merging: Vec<String>,
+    sweeping: Vec<String>,
 }
 
 impl Shared {
@@ -234,6 +236,7 @@ impl Runtime {
                     stream_events: None,
                     journals: HashMap::new(),
                     merging: Vec::new(),
+                    sweeping: Vec::new(),
                 }),
                 endpoint_changed: Condvar::new(),
             }),
@@ -338,35 +341,79 @@ impl Runtime {
         Ok(())
     }
 
+    pub fn start_open_chat(&self, id: &str) {
+        let opening = id.to_owned();
+        let opened = id.to_owned();
+        self.spawn_worker(
+            "open",
+            move |runtime| runtime.load_chat(&opening, true),
+            move |runtime, done| {
+                let event = match done.unwrap_or(Err(Error::Panicked("open"))) {
+                    Ok(view) => {
+                        let view = Box::new(view.expect("an open asked for a view gets one"));
+                        StreamEvent::Opened { chat_id: opened, view }
+                    }
+                    Err(error) => StreamEvent::OpenFailed { chat_id: opened, error },
+                };
+                runtime.lock().publish(event);
+            },
+        );
+    }
+
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
+        self.load_chat(id, false)?;
+        self.lock().open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
+    }
+
+    fn load_chat(&self, id: &str, viewed: bool) -> Result<Option<ChatView>> {
+        let reopened = |runtime: &Runtime| viewed.then(|| runtime.chat_view(id)).transpose();
+        if self.normalize_if_open(id)? {
+            return reopened(self);
+        }
+        while self.lock().sweeping.iter().any(|sweeping| sweeping == id) {
+            thread::sleep(SWEEP_POLL);
+        }
+        let chats_dir = &self.paths.chats_dir;
+        let config = self.lock().config.clone();
+        let mut chat = match Chat::load(&chats_dir.join(id), &config) {
+            Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
+            result => result?,
+        };
+        accounts::adopt_chat_key(&self.auth, &mut chat, &config)?;
+        let journaled = chat::journal_length(&chats_dir.join(id))? > 0;
+        chat.prompt_total = self.recorded_prompt_total(&chat)?;
+        let view = viewed.then(|| ChatView::new(&chat, &config, false));
         {
-            let mut shared = self.lock();
-            let shared = &mut *shared;
+            let mut guard = self.lock();
+            let shared = &mut *guard;
             if shared.open_chat(id).is_some() {
-                self.normalize_open_chat(shared, id)?;
-                let chat = shared.open_chat(id).expect("the chat is open");
-                return Ok(chat.clone());
+                drop(guard);
+                self.normalize_if_open(id)?;
+                return reopened(self);
             }
-            let chats_dir = &self.paths.chats_dir;
-            let mut chat = match Chat::load(&chats_dir.join(id), &shared.config) {
-                Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
-                result => result?,
-            };
-            accounts::adopt_chat_key(&self.auth, &mut chat, &shared.config)?;
+            if !chats_dir.join(id).is_dir() {
+                return Err(Error::ChatNotFound);
+            }
             catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
-            if chat::journal_length(&chats_dir.join(id))? > 0 {
+            if journaled {
                 shared.journals.entry(id.to_owned()).or_insert_with(Instant::now);
             }
             let chat = shared.opening(chat);
             shared.registered_chats.insert(id.to_owned(), chat);
             info!("Opened chat {id}");
         }
-        let chat = self.with_chat(id, |chat| chat.clone())?;
-        let total = self.recorded_prompt_total(&chat)?;
-        self.with_chat(id, |chat| chat.prompt_total = total)?;
         self.start_connection_metadata_refresh(id);
+        Ok(view)
+    }
+
+    fn normalize_if_open(&self, id: &str) -> Result<bool> {
         let mut shared = self.lock();
-        shared.open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
+        let shared = &mut *shared;
+        if shared.open_chat(id).is_none() {
+            return Ok(false);
+        }
+        self.normalize_open_chat(shared, id)?;
+        Ok(true)
     }
 
     pub fn close_chat(&self, id: &str) -> Result<bool> {
@@ -386,17 +433,31 @@ impl Runtime {
         if chat.unwritten() {
             self.save(shared, id)?;
         }
-        let chat = shared.registered_chats.get_mut(id).expect("the chat is open");
-        context::sweep_chat_context_store(&self.store(id), chat, CONTEXT_SWEEP_GRACE)?;
-        let closed = shared.registered_chats.remove(id);
+        let closed = shared.registered_chats.remove(id).expect("the chat is open");
         if shared.journals.remove(id).is_some() {
             self.start_merge(shared, id);
         }
+        self.start_sweep(shared, closed);
         let merging = shared.merging.iter().any(|merging| merging == id);
         drop(guard);
-        drop(closed);
         info!("Closed chat {id}");
         Ok(merging)
+    }
+
+    fn start_sweep(&self, shared: &mut Shared, closed: Chat) {
+        shared.sweeping.push(closed.id.clone());
+        let swept = closed.id.clone();
+        self.spawn_worker(
+            "sweep",
+            move |runtime| {
+                let mut closed = closed;
+                let store = runtime.store(&closed.id);
+                if let Err(failure) = context::sweep_chat_context_store(&store, &mut closed, CONTEXT_SWEEP_GRACE) {
+                    error!("Could not sweep the context store of closed chat {}: {}", closed.id, Chain(&failure));
+                }
+            },
+            move |runtime, _| runtime.lock().sweeping.retain(|sweeping| *sweeping != swept),
+        );
     }
 
     fn save(&self, shared: &mut Shared, id: &str) -> Result<()> {
