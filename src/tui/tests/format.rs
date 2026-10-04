@@ -991,14 +991,43 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
 
 #[test]
 fn a_resize_flag_or_fold_wraps_only_the_window() {
-    let (mut app, _events) = start("virtual-rewrap");
-    long_chat(&mut app, 200);
-    costs(&mut app, 80, 24);
-    assert_eq!(costs(&mut app, 100, 24), (0, 3), "a resize rewraps the window's bodies");
+    let resized = |count: usize| {
+        let (mut app, events) = start(&format!("virtual-rewrap-{count}"));
+        long_chat(&mut app, count);
+        costs(&mut app, 80, 24);
+        let counters = [&chat::ESTIMATED_BODIES, &chat::LAID_BLOCKS];
+        let before = counters.map(|counter| counter.with(Cell::get));
+        let cost = costs(&mut app, 100, 24);
+        let after = counters.map(|counter| counter.with(Cell::get));
+        (cost, [0, 1].map(|n| after[n] - before[n]), app, events)
+    };
+    let ((short, short_read, ..), (long, long_read, mut app, _events)) = (resized(20), resized(200));
+    assert_eq!((short, short_read), (long, long_read), "a resize costs the same in a short chat and a long one");
+    assert_eq!(long, (0, 3), "a resize rewraps the window's bodies");
+    assert_eq!(long_read, [0, 0], "and reads no other body's text nor lays a block again");
     app.ui.highlight_dialogue = false;
     assert_eq!(costs(&mut app, 100, 24), (9, 3), "a flag renders them again");
     ctrl(&mut app, 'o');
     assert_eq!(costs(&mut app, 100, 24), (3, 6), "Ctrl-O renders the reasoning shown and rewraps the window");
+    let (mut app, _events) = start("virtual-rewrap-estimate");
+    let id = app.runtime.create_chat(None);
+    for n in 0..100 {
+        add_user_turn(
+            &app,
+            &id,
+            &format!("Turn {n} opens on a line that a narrow terminal has to wrap.\n\nIt closes."),
+        );
+    }
+    app.perform(Action::OpenChat(id));
+    let total = |app: &mut App, width: u16| {
+        draw(app, width, 24);
+        app.transcript.blocks.total()
+    };
+    let wide = total(&mut app, 80);
+    let narrow = total(&mut app, 40);
+    assert!(narrow >= wide + 100, "every estimate grows a row as the line wraps: {wide} then {narrow}");
+    app.ui.highlight_dialogue = !app.ui.highlight_dialogue;
+    assert_eq!(total(&mut app, 40), narrow, "the estimates a resize gives are those every text read again gives");
 }
 
 #[test]

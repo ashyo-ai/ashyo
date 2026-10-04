@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Instant;
 
 use ashyo::chat::{Role, Timestamp};
@@ -29,6 +30,7 @@ thread_local! {
     pub static LAID_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static RENUMBERED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static COLLECTED_IDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static ESTIMATED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 const CHANGES: usize = 64;
@@ -306,6 +308,29 @@ struct Basis {
     notes: Vec<usize>,
 }
 
+impl Basis {
+    fn resized(&self, next: &Basis) -> bool {
+        Basis { width: next.width, page: next.page, ..self.clone() } == *next
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Size {
+    rows: usize,
+    bodies: Vec<(usize, Rc<Profile>)>,
+}
+
+impl Size {
+    fn height(&self, width: usize) -> usize {
+        self.rows
+            + (self.bodies.iter())
+                .map(|(indent, profile)| profile.estimate(width.saturating_sub(*indent)))
+                .sum::<usize>()
+    }
+}
+
+type Height = (usize, Option<Size>);
+
 type Streamed = Option<(Generate, bool, bool)>;
 
 type Edited = Option<(String, bool)>;
@@ -320,6 +345,7 @@ enum Change {
 pub struct Blocks {
     list: Vec<Block>,
     heights: Vec<usize>,
+    sizes: Vec<Option<Size>>,
     starts: Vec<usize>,
     stale: Option<usize>,
     basis: Option<Basis>,
@@ -331,18 +357,20 @@ pub struct Blocks {
 }
 
 impl Blocks {
-    fn put(&mut self, at: usize, block: Block, height: usize, remeasured: bool) {
+    fn put(&mut self, at: usize, block: Block, (height, size): Height, remeasured: bool) {
         self.remeasured.retain(|&each| each != at);
         if remeasured {
             self.remeasured.push(at);
         }
         if at < self.list.len() {
             self.list[at] = block;
+            self.sizes[at] = size;
             self.measure(at, height);
         } else {
             self.unsettle(at);
             self.list.push(block);
             self.heights.push(height);
+            self.sizes.push(size);
         }
     }
 
@@ -350,6 +378,7 @@ impl Blocks {
         if at < self.list.len() {
             self.list.truncate(at);
             self.heights.truncate(at);
+            self.sizes.truncate(at);
             self.remeasured.retain(|&each| each < at);
             self.unsettle(at);
         }
@@ -464,6 +493,43 @@ struct Body {
     height: usize,
     rendering: Option<Rendering>,
     rows: Option<Vec<Row>>,
+    profile: Option<Rc<Profile>>,
+}
+
+#[derive(Debug)]
+struct Profile {
+    revision: u64,
+    bytes: usize,
+    lines: usize,
+    long: Vec<u32>,
+}
+
+impl Profile {
+    fn new(revision: u64, text: &str) -> Profile {
+        #[cfg(test)]
+        ESTIMATED_BODIES.with(|count| count.set(count.get() + 1));
+        let mut lines = 0;
+        let mut long = Vec::new();
+        for line in text.split('\n') {
+            lines += 1;
+            let chars = line.chars().count();
+            if chars > 1 {
+                long.push(chars as u32);
+            }
+        }
+        long.sort_unstable_by(|a, b| b.cmp(a));
+        Profile { revision, bytes: text.len(), lines, long }
+    }
+
+    fn fits(&self, revision: u64, text: &str) -> bool {
+        self.revision == revision && self.bytes == text.len()
+    }
+
+    fn estimate(&self, columns: usize) -> usize {
+        let columns = columns.max(1);
+        let wrapped = self.long.iter().map(|&chars| chars as usize).take_while(|&chars| chars > columns);
+        self.lines + wrapped.map(|chars| chars.div_ceil(columns) - 1).sum::<usize>()
+    }
 }
 
 type Which<'a> = (Option<&'a str>, bool);
@@ -479,11 +545,6 @@ fn rendered<'a>(
         *wrapped = None;
     }
     rendering
-}
-
-fn estimate(text: &str, columns: usize) -> usize {
-    let columns = columns.max(1);
-    text.split('\n').map(|line| line.chars().count().div_ceil(columns).max(1)).sum()
 }
 
 fn same(old: &TurnView, new: &TurnView) -> bool {
@@ -1171,18 +1232,34 @@ impl Chat {
     }
 
     pub fn arrange(&self, blocks: &mut Blocks, look: &Look) -> Option<Blocks> {
-        if blocks.basis.as_ref() != Some(&self.basis(look)) {
-            return Some(self.blocks(look));
+        let basis = self.basis(look);
+        let column = self.column(look.ui);
+        if blocks.basis.as_ref() != Some(&basis) {
+            if !blocks.basis.as_ref().is_some_and(|old| old.resized(&basis)) {
+                return Some(self.blocks(look));
+            }
+            self.rescale(blocks, look, column);
+            blocks.basis = Some(basis);
         }
         self.amend(blocks, look);
-        let column = self.column(look.ui);
         for n in 0..blocks.remeasured.len() {
             let at = blocks.remeasured[n];
-            let height = self.height(&blocks.list[at], look, column);
+            let (height, _) = self.height(&blocks.list[at], look, column);
             blocks.measure(at, height);
         }
         blocks.settle();
         None
+    }
+
+    fn rescale(&self, blocks: &mut Blocks, look: &Look, column: usize) {
+        for at in 0..blocks.len() {
+            let height = match &blocks.sizes[at] {
+                Some(size) => size.height(look.width),
+                None if blocks.remeasured.contains(&at) => continue,
+                None => self.height(&blocks.list[at], look, column).0,
+            };
+            blocks.measure(at, height);
+        }
     }
 
     fn amend(&self, blocks: &mut Blocks, look: &Look) {
@@ -1331,13 +1408,18 @@ impl Chat {
         ui.show_message_indices.then(|| Span::styled(format!("{:>width$} ", format!("#{number}")), fg(P.muted)))
     }
 
-    fn height(&self, block: &Block, look: &Look, column: usize) -> usize {
+    fn height(&self, block: &Block, look: &Look, column: usize) -> Height {
+        let fixed = |rows: usize| (rows, Some(Size { rows, bodies: Vec::new() }));
         match &block.key {
-            Key::Turn(id) if !self.streams(id) => {
-                (self.block_turn(block)).map_or(1, |turn| self.card_height(turn, block.last, look, column) + 1)
-            }
-            Key::Empty => 1,
-            _ => self.block_rows(block, look).rows.len(),
+            Key::Turn(id) if !self.streams(id) => match self.block_turn(block) {
+                Some(turn) => {
+                    let (height, size) = self.card_height(turn, block.last, look, column);
+                    (height + 1, size.map(|size| Size { rows: size.rows + 1, ..size }))
+                }
+                None => fixed(1),
+            },
+            Key::Empty => fixed(1),
+            _ => (self.block_rows(block, look).rows.len(), None),
         }
     }
 
@@ -1455,28 +1537,38 @@ impl Chat {
         f(&mut entry[slot])
     }
 
-    fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> usize {
-        self.with_body(which, |slot| match slot {
-            Some(body) if body.shape == shape => body.height,
-            _ => {
-                let height = estimate(text, shape.width.saturating_sub(indent));
-                *slot =
-                    Some(Body { shape, height, rendering: slot.take().and_then(|body| body.rendering), rows: None });
-                height
-            }
+    fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> (usize, Rc<Profile>) {
+        self.with_body(which, |slot| {
+            let kept = slot.take();
+            let profile = (kept.as_ref().and_then(|body| body.profile.clone()))
+                .filter(|profile| profile.fits(shape.revision, text))
+                .unwrap_or_else(|| Rc::new(Profile::new(shape.revision, text)));
+            let body = match kept {
+                Some(body) if body.shape == shape => Body { profile: Some(profile.clone()), ..body },
+                kept => Body {
+                    shape,
+                    height: profile.estimate(shape.width.saturating_sub(indent)),
+                    rendering: kept.and_then(|body| body.rendering),
+                    rows: None,
+                    profile: Some(profile.clone()),
+                },
+            };
+            let height = body.height;
+            *slot = Some(body);
+            (height, profile)
         })
     }
 
-    fn card_height(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> usize {
+    fn card_height(&self, turn: &TurnView, last: bool, look: &Look, column: usize) -> Height {
         let Some(message) = &turn.message else {
-            return 1;
+            return (1, Some(Size { rows: 1, bodies: Vec::new() }));
         };
         let width = look.width;
         let model = message.model.as_ref();
         let durations = model.map_or((0.0, 0.0), |m| (m.content_duration, m.reasoning_duration));
-        let mut height = 1;
+        let mut rows = 1;
         if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(durations).is_some() {
-            height += 5 + usize::from(generation_tokens(model).is_some());
+            rows += 5 + usize::from(generation_tokens(model).is_some());
         }
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
@@ -1484,32 +1576,38 @@ impl Chat {
         let open = shape.open;
         let id = Some(message.id.as_str());
         let reasoning = model.map_or("", |model| model.reasoning.as_str());
+        let mut height = 0;
+        let mut bodies = Vec::new();
+        let mut body = |which: Which, text: &str, indent: usize| {
+            let (rows, profile) = self.body_height(which, shape, text, indent);
+            height += rows;
+            bodies.push((indent, profile));
+        };
         if !reasoning.is_empty() {
-            height += 1;
+            rows += 1;
             if open && editing_reasoning.is_none() {
-                height += self.body_height((id, true), shape, reasoning, column + 2);
+                body((id, true), reasoning, column + 2);
             }
         }
         if let Some(edit) = editing_reasoning {
-            height += field_height(edit, width, column);
+            rows += field_height(edit, width, column);
         }
         match edit.filter(|edit| !edit.reasoning) {
-            Some(edit) => height += field_height(edit, width, column),
-            None if !blank(&message.content) => {
-                height += self.body_height((id, false), shape, &message.content, column);
-            }
+            Some(edit) => rows += field_height(edit, width, column),
+            None if !blank(&message.content) => body((id, false), &message.content, column),
             None => {}
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
-            height += 1;
+            rows += 1;
         }
-        height
+        (rows + height, edit.is_none().then_some(Size { rows, bodies }))
     }
 
     fn render(&self, rows: &mut Rows, said: Said, shape: Shape, indent: usize, flags: Flags) {
         self.with_body(said.which, |slot| {
-            let body = slot.get_or_insert_with(|| Body { shape, height: 0, rendering: None, rows: None });
-            let Body { shape: kept, height, rendering, rows: wrapped } = body;
+            let body =
+                slot.get_or_insert_with(|| Body { shape, height: 0, rendering: None, rows: None, profile: None });
+            let Body { shape: kept, height, rendering, rows: wrapped, .. } = body;
             if *kept != shape {
                 *kept = shape;
                 *wrapped = None;
