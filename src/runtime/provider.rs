@@ -260,11 +260,6 @@ impl<'a> Connection<'a> {
         let content = message.content();
         let hash = hash_context_content(content);
         let id = message.id();
-        if let Some((count, stamped)) = self.stamps.borrow().get(id)
-            && *stamped == hash
-        {
-            return Some(*count);
-        }
         if let (Some(count), Some(counted)) = message.content_tokens()
             && counted == hash
         {

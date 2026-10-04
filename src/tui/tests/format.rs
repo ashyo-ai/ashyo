@@ -13,6 +13,13 @@ fn wrap_breaks_at_words_and_long_words() {
 }
 
 #[test]
+fn fixed_rounds_an_exact_half_up_and_carries_through_a_nine() {
+    assert_eq!(format::fixed(0.125, 2), "0.13");
+    assert_eq!(format::fixed(0.625, 2), "0.63");
+    assert_eq!(format::fixed(0.195, 2), "0.20");
+}
+
+#[test]
 fn each_markdown_element_renders_as_recorded() {
     let (mut app, _events) = start("markdown-elements");
     app.ui.highlight_dialogue = false;

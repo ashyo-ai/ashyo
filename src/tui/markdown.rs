@@ -999,12 +999,7 @@ impl Renderer<'_> {
 
     fn inline_event(&mut self, event: &Event<'static>) {
         match event {
-            Event::Text(text)
-            | Event::Html(text)
-            | Event::InlineHtml(text)
-            | Event::InlineMath(text)
-            | Event::DisplayMath(text)
-            | Event::FootnoteReference(text) => {
+            Event::Text(text) | Event::Html(text) | Event::InlineHtml(text) | Event::FootnoteReference(text) => {
                 let at = self.locate(text);
                 self.push(Inline::Text(text.to_string(), at));
             }
@@ -1273,9 +1268,6 @@ fn highlight(text: &str, language: &str, scheme: ColorScheme) -> Option<Vec<Vec<
                 }
                 if style.font_style.contains(FontStyle::ITALIC) {
                     look = look.add_modifier(Modifier::ITALIC);
-                }
-                if style.font_style.contains(FontStyle::UNDERLINE) {
-                    look = look.add_modifier(Modifier::UNDERLINED);
                 }
                 (!piece.is_empty()).then(|| Span::styled(piece.to_owned(), look))
             })

@@ -146,9 +146,7 @@ pub trait Adapter: Sync {
         Ok(connection.model())
     }
 
-    fn max_context_size(&self, _connection: &Connection) -> Option<i64> {
-        None
-    }
+    fn max_context_size(&self, connection: &Connection) -> Option<i64>;
 
     fn count_content_tokens(&self, _connection: &Connection, _text: &str) -> Option<i64> {
         None
@@ -164,21 +162,17 @@ pub trait Adapter: Sync {
         None
     }
 
-    fn count_prompt(&self, _connection: &Connection, _snapshot: &Snapshot) -> Option<(i64, Method)> {
-        None
-    }
+    fn count_prompt(&self, connection: &Connection, snapshot: &Snapshot) -> Option<(i64, Method)>;
 
     fn abort_generation(&self, _connection: &Connection) {}
 
     fn finalize(
         &self,
-        _connection: &Connection,
-        _message: &mut ModelMessage,
-        _reasoning_tokens_base: u64,
-        _snapshot: &Snapshot,
-    ) -> runtime::Result<()> {
-        Ok(())
-    }
+        connection: &Connection,
+        message: &mut ModelMessage,
+        reasoning_tokens_base: u64,
+        snapshot: &Snapshot,
+    ) -> runtime::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

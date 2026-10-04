@@ -1477,11 +1477,6 @@ fn note_rows(rows: &mut Rows, report: &Report, width: usize) {
         Report::Failure(message) => {
             rows.text(format!("error: {message}"), 0, width, fg(P.error));
         }
-        Report::Notice(message) => {
-            let label = "── ashyo ";
-            let rule = "─".repeat(width.saturating_sub(format::width(label)));
-            rows.push(Line::styled(format!("{label}{rule}"), bold(P.muted)));
-            rows.text(message.clone(), 0, width, Style::new());
-        }
+        Report::Notice(_) => {}
     }
 }

@@ -1042,11 +1042,7 @@ impl App {
                 self.runtime.save_library_object(kind, Some(&name), &name, &one(&key, value))?;
                 return Ok(());
             }
-            Target::Credential(provider, account) => {
-                let key = decode(value)?;
-                return self.act(Action::SetCredential(provider, account, key));
-            }
-            Target::Login(..) => return Ok(()),
+            Target::Credential(..) | Target::Login(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value))?;
                 let display = self.ui.reasoning_display;
