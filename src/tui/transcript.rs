@@ -93,22 +93,22 @@ impl App {
         let view = &mut self.transcript;
         let (at, row) = match next {
             Some(next) => {
-                let mut kept = true;
-                for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
-                    match next.place(&end.key, end.at) {
-                        Some(at) => end.at = at,
-                        None => kept = false,
-                    }
-                }
-                if !kept {
-                    self.selection = Selection::default();
-                }
                 let place = anchored(&blocks, &next, view.anchor.as_ref(), hint);
                 blocks.adopt(next);
                 place
             }
             None => anchored(&blocks, &blocks, view.anchor.as_ref(), hint),
         };
+        let mut kept = true;
+        for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
+            match blocks.place(&end.key, end.at) {
+                Some(at) => end.at = at,
+                None => kept = false,
+            }
+        }
+        if !kept {
+            self.selection = Selection::default();
+        }
         view.anchor = blocks.list().get(at).map(|block| (block.key.clone(), row));
         view.top = match view.anchor {
             Some(_) if !view.pinned => blocks.start(at) + row,
@@ -123,10 +123,10 @@ impl App {
         let mut top = None;
         if let Some(chat) = &self.chat {
             let look = self.look();
-            let edited = chat.edit.as_ref().map(|edit| (Key::Turn(edit.turn.clone()), true));
-            let marked = chat.marked_turn().map(|turn| (Key::Turn(turn.id.clone()), false));
-            for (key, edited) in edited.into_iter().chain(marked) {
-                let Some(at) = blocks.position(&key) else {
+            let edited = chat.edit.as_ref().and_then(|edit| chat.place(&edit.turn)).map(|turn| (turn, true));
+            let marked = chat.marked().map(|turn| (turn, false));
+            for (turn, edited) in edited.into_iter().chain(marked) {
+                let Some(at) = blocks.turn(turn) else {
                     continue;
                 };
                 let rows = built(chat, &mut blocks, at, &look);
@@ -420,11 +420,11 @@ impl App {
     }
 
     pub fn show_marked(&mut self) {
-        let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked_turn()) else {
+        let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked()) else {
             return;
         };
         let blocks = &self.transcript.blocks;
-        if let Some(at) = blocks.position(&Key::Turn(turn.id.clone())) {
+        if let Some(at) = blocks.turn(turn) {
             self.place_window(blocks.start(at));
         }
     }

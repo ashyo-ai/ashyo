@@ -801,28 +801,94 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
 
 #[test]
 fn a_frame_lays_out_the_transcript_only_when_it_changes() {
-    let (mut app, _events) = start("virtual-idle");
-    let id = long_chat(&mut app, 200);
-    let laid = |app: &mut App| {
-        let before = super::chat::LAID_BLOCKS.with(Cell::get);
-        draw(app, 80, 24);
-        super::chat::LAID_BLOCKS.with(Cell::get) - before
+    let costs = |count: usize| {
+        let (mut app, _events) = start(&format!("virtual-idle-{count}"));
+        let id = app.runtime.create_chat(None);
+        add_long_turns(&app, &id, 0..count);
+        let tail = add_turn(&app, &id, |chat| {
+            let mut message = ModelMessage::new(chat);
+            message.content = "Swiped.".to_owned();
+            Message::Model(message)
+        });
+        app.runtime
+            .with_chat(&id, |chat| {
+                let message = Message::Model(ModelMessage::new(chat));
+                chat.turns.iter_mut().find(|turn| turn.id == tail.id).unwrap().append_item(message);
+            })
+            .unwrap();
+        let mut spent = Vec::new();
+        let mut step = |app: &mut App, why: &'static str, change: &dyn Fn(&mut App)| {
+            let counters = [&chat::RENUMBERED_TURNS, &chat::COLLECTED_IDS, &chat::LAID_BLOCKS];
+            let before = counters.map(|counter| counter.with(Cell::get));
+            change(app);
+            draw(app, 80, 24);
+            let after = counters.map(|counter| counter.with(Cell::get));
+            spent.push((why, [0, 1, 2].map(|n| after[n] - before[n])));
+        };
+        step(&mut app, "opened", &|app| app.perform(Action::OpenChat(id.clone())));
+        step(&mut app, "idle", &|_| {});
+        step(&mut app, "typing, a click and a scroll", &|app| {
+            type_text(app, "typed");
+            click(app, 10, 3);
+            press(app, &[KeyCode::PageUp]);
+            app.composer.take();
+        });
+        step(&mut app, "a disable", &|app| app.perform(Action::ToggleTurn(tail.id.clone())));
+        step(&mut app, "an enable", &|app| app.perform(Action::ToggleTurn(tail.id.clone())));
+        step(&mut app, "a swipe", &|app| {
+            app.perform(Action::CycleTurn(tail.id.clone(), ashyo::runtime::Direction::Left))
+        });
+        step(&mut app, "an edit opened", &|app| act(app, "Edit"));
+        step(&mut app, "a key in it", &|app| press(app, &[KeyCode::Char('!')]));
+        step(&mut app, "the edit saved", &|app| press(app, &[KeyCode::Enter]));
+        let continued = app.runtime.turn_view(&id, &tail.id).unwrap();
+        step(&mut app, "a continue starts", &|app| {
+            set_live(app, Generate::Continue(continued.id.clone()));
+            app.handle_event(turn_event!(Start, &id, continued.clone()));
+        });
+        step(&mut app, "a chunk grows the newest turn", &|app| app.handle_event(delta(&id, &continued.id, " More.")));
+        step(&mut app, "the continue finishes", &|app| {
+            app.handle_event(turn_event!(Finished, &id, continued.clone()));
+        });
+        let sent = add_user_turn(&app, &id, "Go on.");
+        let reply = add_model_turn(&app, &id, "", "");
+        step(&mut app, "a send", &|app| {
+            set_live(app, Generate::Send(String::new()));
+            app.handle_event(turn_event!(Append, &id, sent.clone()));
+        });
+        step(&mut app, "its live card", &|app| app.handle_event(turn_event!(Start, &id, reply.clone())));
+        let total = app.transcript.blocks.total();
+        step(&mut app, "a chunk grows the live card", &|app| app.handle_event(delta(&id, &reply.id, "Once\n\nupon.")));
+        assert!(app.transcript.blocks.total() > total, "the live card is measured again, off the window");
+        step(&mut app, "the reply appended", &|app| app.handle_event(turn_event!(Finished, &id, reply.clone())));
+        step(&mut app, "idle after", &|_| {});
+        spent
     };
-    assert_eq!((laid(&mut app), laid(&mut app)), (200, 0), "once opened, never while idle");
-    type_text(&mut app, "typed");
-    click(&mut app, 10, 3);
-    press(&mut app, &[KeyCode::PageUp]);
-    assert_eq!(laid(&mut app), 0, "nor for typing, a click, or a scroll");
-    set_live(&mut app, Generate::Send(String::new()));
-    let reply = add_model_turn(&app, &id, "", "");
-    app.handle_event(turn_event!(Start, &id, reply.clone()));
-    assert_eq!(laid(&mut app), 201, "the live card joins");
-    let total = app.transcript.blocks.total();
-    app.handle_event(delta(&id, &reply.id, "Once\n\nupon a time."));
-    assert_eq!(laid(&mut app), 0, "a delta lays out nothing");
-    assert!(app.transcript.blocks.total() > total, "and measures the live card, off the window");
-    app.handle_event(turn_event!(Finished, &id, reply));
-    assert_eq!((laid(&mut app), laid(&mut app)), (201, 0), "the finished turn, once");
+    let (short, long) = (costs(20), costs(200));
+    assert_eq!(short[0], ("opened", [21, 0, 21]));
+    assert_eq!(long[0], ("opened", [201, 0, 201]));
+    assert_eq!(short[1..], long[1..], "a one-turn change costs the same in a short chat and a long one");
+    assert_eq!(
+        long[1..],
+        [
+            ("idle", [0, 0, 0]),
+            ("typing, a click and a scroll", [0, 0, 0]),
+            ("a disable", [0, 0, 1]),
+            ("an enable", [0, 0, 1]),
+            ("a swipe", [0, 0, 1]),
+            ("an edit opened", [0, 0, 1]),
+            ("a key in it", [0, 0, 0]),
+            ("the edit saved", [0, 0, 1]),
+            ("a continue starts", [0, 0, 1]),
+            ("a chunk grows the newest turn", [0, 0, 0]),
+            ("the continue finishes", [0, 0, 1]),
+            ("a send", [0, 0, 3]),
+            ("its live card", [0, 0, 1]),
+            ("a chunk grows the live card", [0, 0, 0]),
+            ("the reply appended", [0, 0, 2]),
+            ("idle after", [0, 0, 0]),
+        ]
+    );
 }
 
 #[test]
