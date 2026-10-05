@@ -386,11 +386,6 @@ impl Runtime {
         }
     }
 
-    fn claim_immediate(&self, url: &str) -> Result<Claim> {
-        let claim = self.claim(url, IMMEDIATE_GATE, None, true)?;
-        Ok(claim.expect("an immediate gate is never cancelled"))
-    }
-
     fn with_endpoint(&self, claim: &Claim, f: impl FnOnce(&mut Endpoint)) {
         if let Some(entry) = self.lock().endpoints.claimed(claim) {
             f(&mut entry.endpoint);
@@ -412,7 +407,7 @@ impl Runtime {
 
 impl auth::Http for Runtime {
     fn post(&self, url: &str, body: (ContentType, &str), timeout: Duration) -> Result<(u16, String)> {
-        let claim = self.claim_immediate(url)?;
+        let claim = self.claim(url, IMMEDIATE_GATE, None, true)?.expect("an immediate gate is never cancelled");
         let reply = transport::post_secret(&self.agent, url, body, timeout);
         self.settle(&claim, reply, timeout, |_, _| String::new())
     }
