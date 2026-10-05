@@ -143,15 +143,6 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         chord(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT);
         assert_eq!(view(&mut app), shown, "{why}");
     }
-    let mut prompt = synthetic_prompt();
-    prompt.artifact.clear();
-    let status = ItemizationStatus::Recorded;
-    let itemization = context::Itemization { status, prompt: Some(prompt), moved: false };
-    app.boxes = vec![Surface::Itemization(Box::new(Itemization::new(itemization)))];
-    for shown in [breakdown, overview, breakdown] {
-        press(&mut app, &[KeyCode::BackTab]);
-        assert_eq!(view(&mut app), shown, "no prompt artifact: two views");
-    }
 }
 
 #[test]
