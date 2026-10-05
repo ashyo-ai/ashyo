@@ -1261,11 +1261,6 @@ fn timing_stamp(timestamp: ashyo::chat::Timestamp) -> String {
     format!("{month:02}/{day:02}/{year} {}", zoned.strftime("%I:%M:%S%P"))
 }
 
-fn local(year: i16, month: i8, day: i8, hour: i8) -> ashyo::chat::Timestamp {
-    let civil = jiff::civil::date(year, month, day).at(hour, 24, 0, 0);
-    ashyo::chat::Timestamp(civil.to_zoned(jiff::tz::TimeZone::system()).unwrap().timestamp())
-}
-
 const MEASURED: &str = "Reading formats center the prose at measures, so a long line of said text wraps where the \
                         standard puts it, never at the far edge of a wide terminal screen.";
 

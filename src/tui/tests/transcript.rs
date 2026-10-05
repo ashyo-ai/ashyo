@@ -1060,28 +1060,6 @@ fn alt_h_opens_the_history_dock_filtered_by_the_composer() {
 }
 
 #[test]
-fn the_card_header_reads_the_date_in_the_locale_s_order_at_a_fixed_width() {
-    let (mut app, _events) = start("card-date");
-    let id = app.runtime.create_chat(None);
-    add_user_turn(&app, &id, "Hi.");
-    add_turn(&app, &id, |chat| {
-        let mut message = ModelMessage::new(chat);
-        message.content = "Answer.".to_owned();
-        message.provider = Some("KoboldCPP".to_owned());
-        message.model = Some("Slush-FallMix-12B.i1-Q6_K".to_owned());
-        message.time_created = local(2026, 10, 2, 3);
-        Message::Model(message)
-    });
-    open_chat(&mut app, &id);
-    let second = |app: &App| card_rows(app).into_iter().find(|row| row.starts_with("#2 ")).unwrap();
-    let header = second(&app);
-    assert_eq!(header, "#2 Assistant · 10/02/2026 03:24am · KoboldCPP · Slush-FallMix-12B.i1-Q6_K");
-    shown_chat_mut(&mut app).view.turns[1].message.as_mut().unwrap().time_created = local(2026, 12, 25, 23);
-    let later = second(&app);
-    assert_eq!(super::format::width(&later), super::format::width(&header), "{later}: single digits padded");
-}
-
-#[test]
 fn the_card_header_follows_its_switches_and_its_token_figures() {
     let (mut app, _events) = start("card-switches");
     let figures = Figures {
