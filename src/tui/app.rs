@@ -289,6 +289,7 @@ type Outcome = Result<(), Failure>;
 thread_local! {
     pub static DROPPED_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static VIEWED_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static REFRESHED_CHATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
@@ -423,7 +424,9 @@ impl App {
             .filter(|chat| !chat.view.temporary)
             .map(|chat| Entry {
                 id: chat.id.clone(),
-                label: chat.name().to_owned(),
+                label: (chat.view.name.clone())
+                    .or_else(|| self.runtime.participants(&chat.id).ok())
+                    .unwrap_or_else(|| chat.name().to_owned()),
                 entry: self.runtime.catalog_entry(&chat.id),
             })
             .collect();
@@ -488,13 +491,7 @@ impl App {
 
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        let parked = self.parked.iter_mut().map(|(chat, _)| chat);
-        let mut failure = None;
-        for chat in self.chat.iter_mut().chain(parked) {
-            if let Err(e) = chat.refresh(&runtime) {
-                failure.get_or_insert(e);
-            }
-        }
+        let mut failure = self.chat.as_mut().and_then(|chat| chat.refresh(&runtime).err());
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
         for surface in &mut self.boxes {

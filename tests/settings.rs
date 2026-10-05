@@ -1044,6 +1044,15 @@ fn a_settings_patch_saves_the_chat_and_config_it_changed() {
 }
 
 #[test]
+fn a_chats_participants_are_its_settings_persona_and_character() {
+    let (_paths, runtime) = runtime("participants");
+    let id = runtime.create_chat(None);
+    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
+    let settings = runtime.chat_settings(&id).unwrap();
+    assert_eq!(runtime.participants(&id).unwrap(), format!("{} / {}", settings.persona, settings.character));
+}
+
+#[test]
 fn a_failing_settings_patch_changes_nothing() {
     let (paths, runtime) = runtime("patch-fails");
     let id = runtime.create_chat(None);

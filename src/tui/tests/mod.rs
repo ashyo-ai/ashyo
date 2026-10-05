@@ -29,7 +29,8 @@ use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 
 use super::app::{
-    Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, Report, Surface, VIEWED_TREES,
+    Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, Surface,
+    VIEWED_TREES,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,

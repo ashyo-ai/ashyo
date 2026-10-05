@@ -722,6 +722,8 @@ impl Chat {
     }
 
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
+        #[cfg(test)]
+        super::app::REFRESHED_CHATS.with(|count| count.set(count.get() + 1));
         let settings = runtime.chat_settings(&self.id)?;
         let (provider, model) = connection(&settings);
         self.status = Status {

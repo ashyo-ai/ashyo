@@ -39,6 +39,16 @@ impl Runtime {
         self.with_credential(settings)
     }
 
+    pub fn participants(&self, id: &str) -> Result<String> {
+        let shared = self.lock();
+        let chat = match &shared.temporary_chat {
+            Some(chat) if chat.id == id => chat,
+            _ => shared.registered_chats.get(id).ok_or(Error::ChatNotLoaded)?,
+        };
+        let (state, config) = (&chat.state, &shared.config);
+        Ok(format!("{} / {}", state.persona(config)?.name, state.character(config)?.name))
+    }
+
     pub fn default_settings(&self) -> Result<ChatSettings> {
         let settings = {
             let config = &self.lock().config;
