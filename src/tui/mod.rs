@@ -38,7 +38,9 @@ pub use app::App;
 const TICK: Duration = Duration::from_millis(50);
 
 pub fn run(screen: &mut terminal::Screen, app: &mut App) -> io::Result<()> {
-    format::set_locale(sys_locale::get_locale().as_deref());
+    let var = |name| std::env::var(name).ok();
+    let (lc_all, lc_time, lang) = (var("LC_ALL"), var("LC_TIME"), var("LANG"));
+    format::set_locale(format::time_locale(lc_all.as_deref(), lc_time.as_deref(), lang.as_deref()).as_deref());
     while !app.quit {
         app.tick();
         screen.draw(|frame| app.render(frame))?;

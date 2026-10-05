@@ -20,6 +20,11 @@ thread_local! {
     static DATE: Option<DateFormatter> = formatter(LOCALE.get_or_init(|| None).as_ref());
 }
 
+pub fn time_locale(lc_all: Option<&str>, lc_time: Option<&str>, lang: Option<&str>) -> Option<String> {
+    let value = [lc_all, lc_time, lang].into_iter().flatten().find(|value| !value.is_empty())?;
+    value.split(['.', '@']).next().map(|name| name.replace('_', "-"))
+}
+
 pub fn set_locale(name: Option<&str>) {
     let _ = LOCALE.set(name.and_then(|name| Locale::try_from_str(name).ok()));
 }
@@ -270,6 +275,21 @@ mod tests {
             (None, "2026-10-02"),
         ] {
             assert_eq!(shown("2026-10-02T03:24:07Z", locale, CLOCK), format!("{date} 03:24am"), "{locale:?}");
+        }
+    }
+
+    #[test]
+    fn the_date_locale_follows_posix_precedence_for_the_time_category() {
+        let (german, english) = (Some("de_DE.UTF-8"), Some("en_US.UTF-8"));
+        for (lc_all, lc_time, lang, locale) in [
+            (None, german, english, Some("de-DE")),
+            (Some("ja_JP.UTF-8"), german, english, Some("ja-JP")),
+            (Some(""), Some("de_DE.UTF-8@euro"), english, Some("de-DE")),
+            (Some(""), Some(""), Some("en_GB"), Some("en-GB")),
+            (None, None, Some("C.UTF-8"), Some("C")),
+            (None, None, None, None),
+        ] {
+            assert_eq!(time_locale(lc_all, lc_time, lang).as_deref(), locale, "{lc_all:?} {lc_time:?} {lang:?}");
         }
     }
 
