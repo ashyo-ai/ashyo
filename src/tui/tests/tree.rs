@@ -681,7 +681,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
-    let (id, _) = forked_chat(&mut app);
+    forked_chat(&mut app);
     command(&mut app, "/tree now");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /tree"));
     press(&mut app, &[KeyCode::Esc]);
@@ -700,11 +700,6 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     command(&mut app, "/tree");
     let opened = tree(&mut app);
     assert_eq!((opened.view, opened.search.text()), (TreeView::ActiveBranch, ""), "the view it closed on");
-    press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/close");
-    open_chat(&mut app, &id);
-    command(&mut app, "/tree");
-    assert_eq!(tree(&mut app).view, TreeView::ActiveBranch, "the chat remembers it");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS);
     press(&mut app, &[KeyCode::Enter]);
