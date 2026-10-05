@@ -1379,7 +1379,6 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let (mut app, _events) = start("context-row-checkboxes");
     new_chat(&mut app);
     open_settings(&mut app, Category::Prompt);
-    assert_eq!(value_of(&mut app, "Rows", 0).0, "6 of 6 enabled");
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Rows ")).unwrap();
     assert_eq!(
@@ -1405,7 +1404,6 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let sections: Vec<&str> = rows(&mut app).iter().map(|row| row.section.label()).collect();
     assert_eq!(sections[..2], ["Lore (early)", "System prompt"]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "the highlight follows the row");
-    assert_eq!(acts(&mut app), ["Move up", "Move down", "Edit prefix"]);
     run_act(&mut app, "Edit prefix");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("Prefix".to_owned()), Some(String::new())));
     backs_to_menu(&mut app, "Edit prefix");

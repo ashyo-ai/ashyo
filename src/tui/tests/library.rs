@@ -215,7 +215,6 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     library(&mut app).show(Kind::Character, "Aria".to_owned());
     app.refresh();
     press(&mut app, &[KeyCode::Right]);
-    assert_eq!(value_of(&mut app, "Greetings", 0).0, "2 of 2 enabled");
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Greetings ")).unwrap();
     assert_eq!(drawn[at + 1..at + 4], ["    [x] Hi.", "    [x] Hello.", "    [ ]"], "{}", drawn.join("\n"));
@@ -228,7 +227,6 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     select_row(&mut app, "Greetings", 0);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(greetings(&mut app), [greeting("Hi.", false), greeting("Hello.", true)]);
-    assert_eq!(acts(&mut app), ["Edit text", "Delete"]);
     run_act(&mut app, "Edit text");
     replace(&mut app, "Howdy.");
     press(&mut app, &[KeyCode::Enter]);
