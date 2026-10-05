@@ -1120,6 +1120,10 @@ fn a_streaming_chat_refuses_another_generation_and_closing() {
         runtime.prepare_chat_send(&id, "Again.").unwrap_err(),
         runtime.prepare_chat_swipe(&id, &turn.id).unwrap_err(),
         runtime.prepare_chat_continue(&id, &turn.id).unwrap_err(),
+        runtime.move_turn(&id, &turn.id, 0).unwrap_err(),
+        runtime.unregister_turn(&id, &turn.id).unwrap_err(),
+        runtime.unregister_turns(&id, &[turn.id.as_str()]).unwrap_err(),
+        runtime.delete_message(&id, turn.alternates[0].id()).unwrap_err(),
     ];
     for error in refused {
         assert_eq!(error.to_string(), "Streaming in progress.");
@@ -1522,8 +1526,13 @@ fn journal(name: &str, id: &str) -> String {
     fs::read_to_string(scratch::chats_dir(name).join(id).join("journal.jsonl")).unwrap_or_default()
 }
 
-fn stream_to_the_end(continued: bool, end: End) {
-    let name = format!("journal-stream-{continued}-{end:?}");
+type During = fn(&Runtime, &Chat);
+
+fn stream_to_the_end(continued: bool, end: End, during: Option<(&str, During)>) {
+    let name = match during {
+        Some((case, _)) => format!("journal-held-{case}"),
+        None => format!("journal-stream-{continued}-{end:?}"),
+    };
     let runtime = Arc::new(runtime(&name));
     stage(&runtime, json!({}));
     let last = match end {
@@ -1550,23 +1559,32 @@ fn stream_to_the_end(continued: bool, end: End) {
         spawn_send(&runtime, &id, "Shine on.")
     };
     until_delta(&events);
+    if let Some((_, during)) = during {
+        during(&runtime, &chat(&runtime, &id));
+    }
     thread::sleep(Duration::from_millis(250));
-    assert!(!journal(&name, &id).contains("Brightly"), "{continued} {end:?}: nothing of the streamed text");
-    let standing = chat(&runtime, &id);
-    let saved = Bundle::read(&dir).unwrap();
-    let leaf = saved.state.leaf.as_deref().unwrap();
-    assert!(saved.turns.iter().any(|turn| turn.id == leaf), "{continued} {end:?}: the leaf is on disk");
-    if continued {
-        let live = standing.find_turn(&tail).unwrap().active().unwrap().content().to_owned();
-        assert!(live.ends_with("Brightly"), "{live}");
-        let before = saved.turns.iter().find(|turn| turn.id == tail).unwrap().active().unwrap().content();
-        assert_eq!(before, "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.");
-        let others = |turns: &[Turn]| turns.iter().filter(|turn| turn.id != tail).cloned().collect::<Vec<_>>();
-        assert_eq!(others(&saved.turns), others(&standing.turns), "{end:?}: every other turn");
-        assert_eq!(saved.meta.last_message_excerpt, collapse(before), "{end:?}: the excerpt it holds");
+    if during.is_some() {
+        let saved = Bundle::read(&dir).unwrap_or_else(|error| panic!("{name}: mid-stream {error}"));
+        let leaf = saved.state.leaf.as_deref();
+        assert!(leaf.is_none_or(|leaf| saved.turns.iter().any(|turn| turn.id == leaf)), "{name}: the leaf is on disk");
     } else {
-        assert_eq!(saved.turns, *standing.turns, "{end:?}: the sent turn, no reply");
-        assert_eq!(saved.meta, standing.meta(), "{end:?}");
+        assert!(!journal(&name, &id).contains("Brightly"), "{continued} {end:?}: nothing of the streamed text");
+        let standing = chat(&runtime, &id);
+        let saved = Bundle::read(&dir).unwrap();
+        let leaf = saved.state.leaf.as_deref().unwrap();
+        assert!(saved.turns.iter().any(|turn| turn.id == leaf), "{continued} {end:?}: the leaf is on disk");
+        if continued {
+            let live = standing.find_turn(&tail).unwrap().active().unwrap().content().to_owned();
+            assert!(live.ends_with("Brightly"), "{live}");
+            let before = saved.turns.iter().find(|turn| turn.id == tail).unwrap().active().unwrap().content();
+            assert_eq!(before, "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.");
+            let others = |turns: &[Turn]| turns.iter().filter(|turn| turn.id != tail).cloned().collect::<Vec<_>>();
+            assert_eq!(others(&saved.turns), others(&standing.turns), "{end:?}: every other turn");
+            assert_eq!(saved.meta.last_message_excerpt, collapse(before), "{end:?}: the excerpt it holds");
+        } else {
+            assert_eq!(saved.turns, *standing.turns, "{end:?}: the sent turn, no reply");
+            assert_eq!(saved.meta, standing.meta(), "{end:?}");
+        }
     }
     if let End::Stop = end {
         runtime.stop_streaming(&id).unwrap();
@@ -1576,7 +1594,10 @@ fn stream_to_the_end(continued: bool, end: End) {
     runtime.stop();
     looping.join().unwrap();
     let chat = chat(&runtime, &id);
-    assert_eq!(Bundle::read(&dir).unwrap(), chat.to_bundle(), "{continued} {end:?}: the end as it stands");
+    assert_eq!(Bundle::read(&dir).unwrap(), chat.to_bundle(), "{name}: the end as it stands");
+    if during.is_some() {
+        return;
+    }
     let kept = match end {
         End::Finish => " Brightly glowing.",
         End::Stop | End::Failure => " Brightly",
@@ -1593,67 +1614,16 @@ fn collapse(text: &str) -> String {
 #[test]
 fn a_streaming_turn_is_journaled_once_its_stream_ends() {
     let ends = [false, true].into_iter().flat_map(|continued| {
-        [End::Finish, End::Stop, End::Failure].map(|end| thread::spawn(move || stream_to_the_end(continued, end)))
+        [End::Finish, End::Stop, End::Failure].map(|end| thread::spawn(move || stream_to_the_end(continued, end, None)))
     });
     for streamed in ends.collect::<Vec<_>>() {
         streamed.join().unwrap();
     }
 }
 
-type During = fn(&Runtime, &Chat);
-
-fn continue_with(name: &'static str, during: During) {
-    let name = format!("journal-held-{name}");
-    let runtime = Arc::new(runtime(&name));
-    stage(&runtime, json!({}));
-    let (port, _requests) = koboldcpp(move || {
-        let token = |token: &str| format!("data: {}\n\n", json!({"token": token}));
-        let gap = Duration::from_millis(400);
-        let chunks =
-            vec![(Duration::ZERO, token(" Brightly")), (gap, token(" glowing.")), (gap, "data: {}\n\n".into())];
-        Answer::Events(chunks, gap)
-    });
-    let id = koboldcpp_chat(&runtime, port);
-    let dir = scratch::chats_dir(&name).join(&id);
-    populate(&runtime, &id, populate_standard_transcript);
-    let looping = {
-        let runtime = Arc::clone(&runtime);
-        thread::spawn(move || runtime.run())
-    };
-    settled(&runtime, &id);
-    let tail = tail_turn(&runtime, &id).id;
-    let (events, worker) = spawn(&runtime, runtime.prepare_chat_continue(&id, &tail).unwrap());
-    until_delta(&events);
-    during(&runtime, &chat(&runtime, &id));
-    thread::sleep(Duration::from_millis(250));
-    let saved = Bundle::read(&dir).unwrap_or_else(|error| panic!("{name}: mid-stream {error}"));
-    let leaf = saved.state.leaf.as_deref();
-    assert!(leaf.is_none_or(|leaf| saved.turns.iter().any(|turn| turn.id == leaf)), "{name}: the leaf is on disk");
-    worker.join().unwrap();
-    settled(&runtime, &id);
-    runtime.stop();
-    looping.join().unwrap();
-    assert_eq!(Bundle::read(&dir).unwrap(), chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
-}
-
-fn refused<T: std::fmt::Debug>(result: Result<T, Error>) {
-    assert_eq!(result.unwrap_err().to_string(), "Streaming in progress.");
-}
-
 #[test]
 fn changes_during_a_continue_leave_the_files_loadable_and_in_order() {
-    let cases: [(&'static str, During); 5] = [
-        ("move", |runtime, chat| {
-            let ids: Vec<&str> = chat.turns.iter().map(|turn| turn.id.as_str()).collect();
-            refused(runtime.move_turn(&chat.id, ids[3], 2));
-            refused(runtime.move_turn(&chat.id, ids[2], 3));
-        }),
-        ("delete", |runtime, chat| {
-            let parent = &chat.turns[2];
-            refused(runtime.unregister_turn(&chat.id, &parent.id));
-            refused(runtime.unregister_turns(&chat.id, &[parent.id.as_str()]));
-            refused(runtime.delete_message(&chat.id, parent.alternates[0].id()));
-        }),
+    let cases: [(&'static str, During); 3] = [
         ("touch", |runtime, chat| {
             let (first, held) = (&chat.turns[0], &chat.turns[3]);
             runtime.toggle_turn(&chat.id, &held.id).unwrap();
@@ -1664,7 +1634,7 @@ fn changes_during_a_continue_leave_the_files_loadable_and_in_order() {
         ("switch", |runtime, chat| runtime.switch_leaf(&chat.id, Some(&chat.turns[1].id)).unwrap()),
         ("restart", |runtime, chat| runtime.restart_chat(&chat.id).unwrap()),
     ];
-    let runs = cases.map(|(name, during)| thread::spawn(move || continue_with(name, during)));
+    let runs = cases.map(|case| thread::spawn(move || stream_to_the_end(true, End::Finish, Some(case))));
     for run in runs {
         run.join().unwrap();
     }
