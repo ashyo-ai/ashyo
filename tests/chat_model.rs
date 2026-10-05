@@ -587,6 +587,17 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
 }
 
 #[test]
+fn relabeling_a_turn_with_its_own_label_changes_nothing() {
+    let mut labeled = turn("a", vec![user("a-m")], 0);
+    labeled.label = Some("checkpoint".to_owned());
+    let mut chat = chat(vec![labeled]);
+    let before = chat.clone();
+    chat.label_turn("a", "  checkpoint \t").unwrap();
+    assert_eq!(chat, before);
+    assert!(!chat.unsaved(), "nothing to journal");
+}
+
+#[test]
 fn a_label_must_be_one_line_within_48_characters() {
     let mut chat = forked("c");
     for blank in ["", " \t\n "] {

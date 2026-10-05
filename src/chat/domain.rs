@@ -576,6 +576,9 @@ impl Chat {
     pub fn label_turn(&mut self, id: &str, label: &str) -> Result<()> {
         let label = label.trim();
         check_label(label)?;
+        if self.find_turn(id)?.label.as_deref() == Some(label) {
+            return Ok(());
+        }
         let label = label.to_owned();
         self.change_turn(id, |turn| {
             turn.label = Some(label);
