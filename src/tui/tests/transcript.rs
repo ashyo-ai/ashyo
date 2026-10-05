@@ -835,10 +835,8 @@ fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
 #[test]
 fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     let (mut app, _events) = start("selecting");
-    for text in ["/delete", "hello"] {
-        command(&mut app, text);
-        assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
-    }
+    command(&mut app, "hello");
+    assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
     chat_with_turns(&mut app, 5);
     command(&mut app, "/delete extra");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /delete"));

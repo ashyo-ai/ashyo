@@ -698,7 +698,7 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start("chat-commands");
-    for text in ["/close", "/rename Tea"] {
+    for text in ["/rename", "/close", "/model", "/delete", "/inspector", "/tree"] {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }
@@ -791,10 +791,6 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     errors_naming("");
     ctrl(&mut app, 'p');
     assert_eq!(failure(&mut app).as_deref(), Some(NO_CHAT));
-    for text in ["/model", "/model test/model-1"] {
-        command(&mut app, text);
-        assert_eq!(refused(&mut app).as_deref(), Some(NO_CHAT));
-    }
     let id = new_chat(&mut app);
     let send = |app: &mut App| {
         command(app, "Hi");

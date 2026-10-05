@@ -693,8 +693,6 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
 #[test]
 fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     let (mut app, _events) = start("tree-ways");
-    command(&mut app, "/tree");
-    assert_eq!(refused(&mut app).as_deref(), Some(NO_CHAT));
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
     let (id, _) = forked_chat(&mut app);
