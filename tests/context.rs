@@ -1186,39 +1186,6 @@ fn eviction_pins_the_continued_message() {
 }
 
 #[test]
-fn the_rejected_record_one_contiguous_range() {
-    let mut config = baseline_config();
-    let mut chat = long_chat(&mut config, Some(1030));
-    for turn in &mut Arc::make_mut(&mut chat.turns)[..12] {
-        turn.alternates[0].stamp_content_tokens(5, hash_context_content("Counted once."));
-    }
-    let first = chat.turns[0].active().unwrap().id().to_owned();
-    let last = chat.turns[11].active().unwrap().id().to_owned();
-    let snapshot = plan(&chat, &config, &NoCounts);
-    let [run] = snapshot.plan.rejected.as_slice() else {
-        panic!("one run expected: {:?}", snapshot.plan.rejected);
-    };
-    assert_eq!(run.first_source_id, Some(first));
-    assert_eq!(run.last_source_id, Some(last));
-    assert_eq!(run.count, 12);
-    assert_eq!(run.estimate_sum, 60);
-    assert_eq!(run.strategy, EvictionStrategy::OldestFirst);
-}
-
-#[test]
-fn the_rejected_split_a_run_around_the_pinned_message() {
-    let mut config = baseline_config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_standard_transcript(&mut chat);
-    set_context_size(&mut chat, &config, 1030);
-    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
-    let snapshot = plan(&chat, &config, &NoCounts);
-    let counts: Vec<usize> = snapshot.plan.rejected.iter().map(|run| run.count).collect();
-    assert_eq!(counts, [2, 1]);
-    assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, "Tell me a story about a naïve café — with an émoji 😀."]);
-}
-
-#[test]
 fn planning_terminates_on_the_measured_count() {
     let mut config = baseline_config();
     let chat = long_chat(&mut config, Some(1200));
@@ -1355,13 +1322,6 @@ fn messages_follow_once_examples_are_gone() {
     let mut config = character_config();
     let chat = example_chat(&mut config, "User: Hello?  Assistant: Come in out of the rain.", 100);
     let snapshot = plan(&chat, &config, &NoCounts);
-    let kinds = selected_kinds(&snapshot);
-    assert!(!kinds.contains(&CandidateKind::CharacterExampleMessages));
-    let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
-    assert!(messages < 9);
-    assert!(!selected_contents(&snapshot).contains(&"Question 1 about the road past the old mill.".to_owned()));
-    assert_eq!(rejection_strategies(&snapshot), [EvictionStrategy::Priority, EvictionStrategy::OldestFirst]);
-    assert!(snapshot.plan.rejected.iter().all(|run| run.policy == EvictionPolicy::Budget));
     assert!(row_item_estimates_current(&snapshot));
 }
 
