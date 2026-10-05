@@ -312,13 +312,13 @@ fn rename_collapses_whitespace_and_requires_a_name() {
 
 #[test]
 fn excerpt_is_the_tail_turns_active_content_collapsed() {
-    assert_eq!(Chat::new(None).excerpt(), "");
-    assert_eq!(chat(vec![turn("t", Vec::new(), 0)]).excerpt(), "");
+    assert_eq!(Chat::new(None).meta().last_message_excerpt, "");
+    assert_eq!(chat(vec![turn("t", Vec::new(), 0)]).meta().last_message_excerpt, "");
     let first = Message::Human(HumanMessage { content: "first".to_owned(), ..human("a", Role::User, "User") });
     let active =
         Message::Human(HumanMessage { content: "  Hello,\n\n  there. ".to_owned(), ..human("b", Role::User, "User") });
     let chat = chat(vec![turn("s", vec![first.clone()], 0), turn("t", vec![first, active], 1)]);
-    assert_eq!(chat.excerpt(), "Hello, there.");
+    assert_eq!(chat.meta().last_message_excerpt, "Hello, there.");
 }
 
 #[test]
@@ -395,7 +395,7 @@ fn the_path_is_the_leaf_and_its_ancestors_root_first() {
     assert!(chat.path().is_empty());
     assert_eq!(chat.item_count(), 0);
     assert!(chat.tail_turn().is_none());
-    assert_eq!(chat.excerpt(), "");
+    assert_eq!(chat.meta().last_message_excerpt, "");
     assert_eq!(chat.turns.len(), 5, "every branch is kept");
 }
 

@@ -607,11 +607,4 @@ impl Chat {
         self.mark_modified();
         Ok(())
     }
-
-    pub fn excerpt(&self) -> String {
-        self.tail_turn()
-            .and_then(Turn::active)
-            .map(|message| collapse_extra_whitespace(message.content()))
-            .unwrap_or_default()
-    }
 }
