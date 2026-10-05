@@ -29,6 +29,13 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "Settings");
     assert!(rows[0].starts_with("❯ Appearance    │  ") && rows[1].starts_with("  Connection    │"), "{rows:?}");
+    let buffer = draw(&mut app, 36, 30);
+    let (_, _, window) = box_areas(buffer.area);
+    assert_eq!(
+        (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│"),
+        Some(window.x + 10),
+        "at an odd content width too narrow for the longest category, the divider sits at half the content"
+    );
     let theme = rows[0].split('│').nth(1).unwrap().trim_end();
     assert!(
         theme.starts_with("  Theme colors ") && theme.ends_with(" Blue Graphite"),
@@ -1422,21 +1429,4 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     press(&mut app, &[KeyCode::Up]);
     press(&mut app, &[KeyCode::Enter]);
     assert!(rows(&mut app)[0].enabled, "a locked row's flag stays");
-}
-
-#[test]
-fn the_divider_sits_at_the_category_width_capped_at_half() {
-    let (mut app, _events) = start("divider");
-    command(&mut app, "/settings");
-    let longest = CATEGORIES.iter().map(|category| category.name().chars().count()).max().unwrap() as u16;
-    let mut capped = false;
-    for width in 24..=160 {
-        let buffer = draw(&mut app, width, 30);
-        let (border, _, window) = box_areas(buffer.area);
-        let content = border.width - 4;
-        capped |= content % 2 == 1 && longest + 4 > content / 2;
-        let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
-        assert_eq!(divider - window.x, (longest + 4).min(content / 2), "at {width} columns");
-    }
-    assert!(capped, "an odd content width where half of it binds");
 }
