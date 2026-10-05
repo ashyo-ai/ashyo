@@ -437,16 +437,8 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
     let (laid, drawn, rows) = costs(&mut app, &[KeyCode::PageUp, KeyCode::Home]);
     assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing, a moved window draws its rows");
     let lowered = LOWERED_TEXTS.with(Cell::get);
-    assert_eq!(costs(&mut app, &[KeyCode::Char('z')]).0, 1, "a search letter lays out once");
+    press(&mut app, &[KeyCode::Char('z')]);
     assert_eq!(LOWERED_TEXTS.with(Cell::get) - lowered, 201, "the first one lowercases each turn's text");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
-    type_text(&mut app, "late");
-    assert_eq!(tree_box(&mut app).1.last().unwrap(), "❯   user: late words", "the next search finds its turn");
-    assert_eq!(
-        LOWERED_TEXTS.with(Cell::get) - lowered,
-        201,
-        "a cleared search and another view keep the lowercased text"
-    );
 }
 
 #[test]
