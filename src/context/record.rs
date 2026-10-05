@@ -437,7 +437,7 @@ mod tests {
         chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, "Hello there.".to_owned()))));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let budget = Some(Budget::new(1300, 1024, 0));
-        let mut snapshot = Snapshot::new(&chat, &config, inputs, budget, RequestType::Completion, None).unwrap();
+        let mut snapshot = Snapshot::frame(&chat, &config, inputs, budget, RequestType::Completion, None).unwrap();
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = ModelMessage::new(&chat);

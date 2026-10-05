@@ -7,11 +7,11 @@ use ashyo::config::{Config, Kind, Protocol};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
     EvictionRun, EvictionStrategy, Method, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
-    Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Transcript, Trigger, Unit,
-    build_prompt_budget, build_prompt_overview, collect_context_candidates, collect_context_item_groups,
-    effective_context_size, ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size,
-    freeze_context_budget, hash_context_content, measure_context_row_item_weight, measure_token_weight,
-    sum_tokenized_context_items, update_chat_connection_context_size,
+    Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit, build_prompt_budget,
+    build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
+    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, hash_context_content,
+    measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
+    update_chat_connection_context_size,
 };
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::koboldcpp;
@@ -27,7 +27,7 @@ use crate::scratch;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, estimator};
+use estimate::{NoCounts, estimate_every_item, estimator, full_snapshot};
 use json::map;
 use scratch::vocabularies;
 use transcript::{
@@ -42,13 +42,11 @@ fn set_character(chat: &mut Chat, config: &Config, key: &str, value: Value) {
 }
 
 fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    collect_context_candidates(chat, config, &inputs, None).unwrap()
+    full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
 }
 
 fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    Snapshot::new(chat, config, inputs, None, request_type, None).unwrap()
+    full_snapshot(chat, config, request_type, None)
 }
 
 struct StubCounts {
@@ -311,8 +309,7 @@ fn empty_disabled_and_skipped_items_are_left_out() {
     let second = tail_turn_id(&chat);
     add_user_turn(&mut chat, "More.");
     chat.toggle_turn(&first).unwrap();
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let candidates = collect_context_candidates(&chat, &config, &inputs, Some(&second)).unwrap();
+    let candidates = full_snapshot(&chat, &config, RequestType::Completion, Some(&second)).plan.candidates;
     assert_eq!(kinds(&candidates), [CandidateKind::ChatMessage]);
     assert_eq!(candidates[0].content, "More.");
 }
@@ -418,7 +415,7 @@ fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight 
 fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapshot, i64, i64) {
     let estimator = estimator(&NoCounts);
     let mut snapshot = snapshot(chat, config, request_type);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let continuing = request_type == RequestType::CompletionContinue;
     let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), continuing).unwrap();
     let estimate = estimator.build_prompt_estimate(&snapshot);
@@ -526,7 +523,7 @@ fn a_row_item_is_priced_as_its_row_renders_it() {
     let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let candidates = &snapshot.plan.candidates;
     let weight = |text| estimate_token_weight(measure_token_weight(text));
     assert_eq!(candidates[0].estimate, weight("Be brief.\n"));
@@ -539,7 +536,7 @@ fn a_row_item_no_row_renders_costs_nothing() {
     let chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let system = &snapshot.plan.candidates[0];
     assert_eq!(system.kind, CandidateKind::SystemPrompt);
     assert_eq!(system.estimate, Estimate::estimated(0, Method::ByteClasses));
@@ -552,7 +549,7 @@ fn the_provider_count_is_the_first_rung() {
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let provider = StubCounts { item: Some(7), prompt: None };
     let estimator = estimator(&provider);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     assert!(snapshot.plan.candidates.iter().all(|item| item.estimate == Estimate::measured(7, Method::TokenCount)));
 }
 
@@ -563,7 +560,7 @@ fn a_shipped_vocabulary_counts_chat_completions_items() {
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let vocabulary = vocabularies()
         .get(
             find_canonical_vocabulary(openrouter::canonicalize_model_name(LLAMA, &ModelSlugs::default()).unwrap())
@@ -593,7 +590,7 @@ fn a_model_without_a_vocabulary_falls_back_to_byte_classes() {
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let weight = |text| estimate_token_weight(measure_token_weight(text));
     let estimates: Vec<Estimate> = snapshot.plan.candidates.iter().map(|c| c.estimate).collect();
     assert_eq!(estimates, [weight("Be brief."), weight("Hello there.")]);
@@ -609,7 +606,7 @@ fn chat_completions_overhead_is_a_fixed_envelope_per_message() {
     add_user_turn(&mut chat, "Anyone?");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     assert_eq!(estimate.overhead, [(Overhead::MessageEnvelope, Estimate::estimated(12, Method::FixedOverhead))]);
 }
@@ -635,7 +632,7 @@ fn a_measured_count_totals_the_overview() {
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let provider = StubCounts { item: None, prompt: Some((1234, Method::TokenCount)) };
     let estimator = estimator(&provider);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     estimator.measure_prompt_snapshot(&mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     let scaffolding: i64 = estimate.overhead.iter().map(|(_, overhead)| overhead.value.unwrap()).sum();
@@ -654,7 +651,7 @@ fn the_overview_totals_each_category_and_counts_injections() {
     add_user_turn(&mut chat, "Hello.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     let estimate = estimator.build_prompt_estimate(&snapshot);
     let overview = build_prompt_overview(&snapshot, &estimate);
     let keys: Vec<OverviewKey> = overview.categories.iter().map(|c| c.key).collect();
@@ -753,7 +750,7 @@ fn tokenized_snapshot() -> Snapshot {
     add_user_turn(&mut chat, "Hello there.");
     let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
     let estimator = estimator(&NoCounts);
-    estimator.estimate_prompt_snapshot(&mut snapshot);
+    estimate_every_item(&estimator, &mut snapshot);
     snapshot
 }
 
@@ -1052,11 +1049,14 @@ fn plan_snapshot(
     request_type: RequestType,
     overflow_retry: bool,
 ) -> ashyo::chat::Result<Snapshot> {
-    let inputs = Inputs::freeze(chat, config)?;
-    let budget = freeze_context_budget(chat, config, &inputs, &ParityDeltas::default())?;
-    let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, None)?;
-    estimator(provider).plan_prompt_snapshot(&mut snapshot, &Transcript::new(chat, None), overflow_retry)?;
-    Ok(snapshot)
+    estimator(provider).freeze_prompt_snapshot(
+        chat,
+        config,
+        &ParityDeltas::default(),
+        request_type,
+        None,
+        overflow_retry,
+    )
 }
 
 fn plan(chat: &Chat, config: &Config, provider: &dyn ProviderCounts) -> Snapshot {
@@ -1407,12 +1407,12 @@ impl ProviderCounts for StampedCounts {
 }
 
 fn stored_sum(chat: &Chat, config: &Config, turns: Range<usize>) -> i64 {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    let candidates = collect_context_candidates(chat, config, &inputs, None).unwrap();
-    let messages = candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
+    let snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    let inputs = &snapshot.inputs;
+    let messages = snapshot.plan.candidates.iter().filter(|item| item.kind == CandidateKind::ChatMessage);
     (messages.skip(turns.start).take(turns.len()))
         .filter_map(|item| {
-            Some(item.source_message.as_ref()?.content_tokens().0? as i64 + StampedCounts::envelope(&inputs, item)?)
+            Some(item.source_message.as_ref()?.content_tokens().0? as i64 + StampedCounts::envelope(inputs, item)?)
         })
         .sum()
 }

@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
-use ashyo::context::{Estimator, ProviderCounts};
+use ashyo::chat::Chat;
+use ashyo::config::Config;
+use ashyo::context::{Estimator, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
 use ashyo::prompt::Inputs;
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
@@ -25,4 +27,23 @@ pub fn vocabulary_knowing_no_slugs(inputs: &Inputs) -> Option<&'static str> {
 
 pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
     Estimator { provider, vocabularies: vocabularies() }
+}
+
+pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Snapshot {
+    let inputs = Inputs::freeze(chat, config).unwrap();
+    let mut snapshot = Snapshot::frame(chat, config, inputs, None, request_type, skipped_turn).unwrap();
+    let transcript = Transcript::new(chat, skipped_turn);
+    let mut candidates = snapshot.plan.candidates;
+    candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
+    snapshot.plan = Plan::new(candidates);
+    snapshot
+}
+
+pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {
+    let candidates = &snapshot.plan.candidates;
+    let estimates: Vec<_> =
+        (0..candidates.len()).map(|index| estimator.estimate_item(&snapshot.inputs, candidates, index)).collect();
+    for (candidate, estimate) in snapshot.plan.candidates.iter_mut().zip(estimates) {
+        candidate.estimate = estimate;
+    }
 }

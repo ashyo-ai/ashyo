@@ -2,18 +2,20 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
-use ashyo::context::collect_context_candidates;
+use ashyo::context::RequestType;
 use ashyo::prompt::{Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
 
 use crate::chats;
+use crate::estimate;
 use crate::json;
 use crate::staging;
 use crate::transcript;
 
 use chats::{chat, stage_context};
+use estimate::full_snapshot;
 use json::map;
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript, populate_long_transcript,
@@ -47,8 +49,7 @@ fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
 }
 
 fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
-    let inputs = Inputs::freeze(chat, config).unwrap();
-    collect_context_candidates(chat, config, &inputs, None).unwrap()
+    full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
 }
 
 fn render(chat: &Chat, config: &Config, continuing: bool) -> String {

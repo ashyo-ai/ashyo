@@ -10,9 +10,8 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{
-    ItemIndex, ItemizationStatus, RequestType, Snapshot, Store, index_context_item_log, persist_context_record,
+    ItemIndex, ItemizationStatus, RequestType, Store, index_context_item_log, persist_context_record,
 };
-use ashyo::prompt::Inputs;
 use ashyo::provider::koboldcpp;
 use ashyo::runtime::{Answer, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -20,11 +19,13 @@ use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
 
 use crate::bundle;
+use crate::estimate;
 use crate::json;
 use crate::logs;
 use crate::scratch;
 
 use bundle::{participant, participants_state, ts, user_turn, write};
+use estimate::full_snapshot;
 use json::map;
 
 fn bundle(id: &str, name: Option<&str>) -> Bundle {
@@ -579,8 +580,7 @@ fn add_reply(runtime: &Runtime, id: &str, content: &str) -> String {
 fn record_reply(runtime: &Runtime, paths: &Paths, id: &str, content: &str) -> String {
     let config = runtime.config();
     let chat = runtime.open_chat(id).unwrap();
-    let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let snapshot = Snapshot::new(&chat, &config, inputs, None, RequestType::Completion, None).unwrap();
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
     let message_id = add_reply(runtime, id, content);
     let store = Store::new(&paths.chats_dir.join(id));
     runtime.with_chat(id, |chat| persist_context_record(&store, chat, &message_id, &snapshot)).unwrap().unwrap();

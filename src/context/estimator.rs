@@ -156,15 +156,6 @@ impl Estimator<'_> {
         estimate_token_weight(text.map_or_else(TokenWeight::default, |text| measure_token_weight(&text)))
     }
 
-    pub fn estimate_prompt_snapshot(&self, snapshot: &mut Snapshot) {
-        let candidates = &snapshot.plan.candidates;
-        let estimates: Vec<Estimate> =
-            (0..candidates.len()).map(|index| self.estimate_item(&snapshot.inputs, candidates, index)).collect();
-        for (candidate, estimate) in snapshot.plan.candidates.iter_mut().zip(estimates) {
-            candidate.estimate = estimate;
-        }
-    }
-
     pub fn estimate_overhead(&self, snapshot: &Snapshot) -> Vec<(Overhead, Estimate)> {
         if let Some(overhead) = self.provider.estimate_overhead(snapshot) {
             return overhead;

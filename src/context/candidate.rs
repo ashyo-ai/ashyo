@@ -286,15 +286,3 @@ pub(crate) fn collect_fixed_candidates(chat: &Chat, config: &Config, inputs: &In
     collect_context_row_candidates(&mut candidates, chat, config, inputs)?;
     Ok(candidates)
 }
-
-pub fn collect_context_candidates(
-    chat: &Chat,
-    config: &Config,
-    inputs: &Inputs,
-    skipped_turn: Option<&str>,
-) -> Result<Vec<Candidate>> {
-    let mut candidates = collect_fixed_candidates(chat, config, inputs)?;
-    let transcript = Transcript::new(chat, skipped_turn);
-    candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
-    Ok(candidates)
-}
