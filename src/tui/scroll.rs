@@ -96,13 +96,23 @@ pub fn draw_empty(buffer: &mut Buffer, area: Rect, why: &str) {
 }
 
 pub fn draw_lines(buffer: &mut Buffer, window: Rect, lines: &[Line], offset: usize) -> usize {
+    draw_rows(buffer, window, lines.len(), offset, |row| lines[row].clone())
+}
+
+pub fn draw_rows<'a>(
+    buffer: &mut Buffer,
+    window: Rect,
+    total: usize,
+    offset: usize,
+    line: impl Fn(usize) -> Line<'a>,
+) -> usize {
     let visible = usize::from(window.height);
-    let offset = offset.min(lines.len().saturating_sub(visible));
-    let text = box_columns(window, lines.len());
-    for (i, line) in lines.iter().skip(offset).take(visible).enumerate() {
-        buffer.set_line(window.x, window.y + i as u16, line, text);
+    let offset = offset.min(total.saturating_sub(visible));
+    let text = box_columns(window, total);
+    for (i, row) in (offset..total).take(visible).enumerate() {
+        buffer.set_line(window.x, window.y + i as u16, &line(row), text);
     }
-    scrollbar(buffer, window, offset, lines.len());
+    scrollbar(buffer, window, offset, total);
     offset
 }
 

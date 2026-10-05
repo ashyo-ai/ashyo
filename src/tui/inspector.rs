@@ -11,7 +11,7 @@ use super::app::{Action, Command, Generate};
 use super::board::LOADING;
 use super::format::{self, clusters, wrap, wrap_ranges};
 use super::frame::Footer;
-use super::scroll::{box_columns, draw_lines, fitted, follow_row, moved};
+use super::scroll::{box_columns, draw_rows, fitted, follow_row, moved};
 use super::status::bar;
 use super::tabs;
 use super::theme::{P, band, bold, fg};
@@ -23,6 +23,47 @@ const VIEWS: [(View, &str); 3] =
 
 const MOVED_NOTE: &str =
     "Moved after it was generated. This is the context it was generated from, not its context now.";
+
+#[cfg(test)]
+thread_local! {
+    pub static FITTED_PROMPTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+type Size = (u16, u16);
+
+#[derive(Default)]
+struct Rows {
+    size: Option<Size>,
+    lines: Vec<Line<'static>>,
+    cursor: Option<usize>,
+    ranges: Vec<Range<usize>>,
+}
+
+type Built = (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>);
+
+impl Rows {
+    fn fitted(window: Rect, build: impl FnMut(usize) -> Built) -> Rows {
+        #[cfg(test)]
+        FITTED_PROMPTS.with(|count| count.set(count.get() + 1));
+        let (lines, cursor, ranges) = fitted(window, build, |(lines, _, ranges)| lines.len() + ranges.len());
+        Rows { size: Some((window.width, window.height)), lines, cursor, ranges }
+    }
+
+    fn fits(&self, window: Rect) -> bool {
+        self.size == Some((window.width, window.height))
+    }
+
+    fn total(&self) -> usize {
+        self.lines.len() + self.ranges.len()
+    }
+
+    fn draw(&self, buffer: &mut Buffer, window: Rect, artifact: &str, offset: usize) -> usize {
+        draw_rows(buffer, window, self.total(), offset, |row| match row.checked_sub(self.lines.len()) {
+            Some(at) => Line::raw(&artifact[self.ranges[at].clone()]),
+            None => self.lines[row].clone(),
+        })
+    }
+}
 
 fn wrapped(text: &str, width: usize, style: Style) -> Vec<Line<'static>> {
     (wrap(text, width).into_iter()).map(|line| Line::styled(line, style)).collect()
@@ -47,15 +88,16 @@ pub struct Inspector {
     pub generate: Generate,
     pub offset: usize,
     pub loading: Option<u64>,
+    rows: Rows,
 }
 
 impl Inspector {
     pub fn loading(generate: Generate, request: u64) -> Inspector {
-        Inspector { artifact: String::new(), generate, offset: 0, loading: Some(request) }
+        Inspector { artifact: String::new(), generate, offset: 0, loading: Some(request), rows: Rows::default() }
     }
 
     pub fn new(inspection: ItemizedPrompt, generate: Generate) -> Inspector {
-        Inspector { artifact: inspection.artifact, generate, offset: 0, loading: None }
+        Inspector { artifact: inspection.artifact, generate, offset: 0, loading: None, rows: Rows::default() }
     }
 
     pub fn name(&self) -> &'static str {
@@ -86,8 +128,10 @@ impl Inspector {
             buffer.set_line(window.x, window.y, &Line::styled(LOADING, fg(P.muted)), window.width);
             return;
         }
-        let lines = fitted(window, |width| wrapped(&self.artifact, width.max(1), Style::new()), Vec::len);
-        self.offset = draw_lines(buffer, window, &lines, self.offset);
+        if !self.rows.fits(window) {
+            self.rows = Rows::fitted(window, |width| (Vec::new(), None, wrap_ranges(&self.artifact, width)));
+        }
+        self.offset = self.rows.draw(buffer, window, &self.artifact, self.offset);
     }
 }
 
@@ -106,6 +150,7 @@ pub struct Itemization {
     follow: bool,
     pub expanded: Vec<bool>,
     selection: Option<((usize, usize), (usize, usize))>,
+    rows: Rows,
 }
 
 impl Itemization {
@@ -119,6 +164,7 @@ impl Itemization {
             follow: false,
             expanded: vec![false; count],
             selection: None,
+            rows: Rows::default(),
         }
     }
 
@@ -153,6 +199,7 @@ impl Itemization {
         self.view = VIEWS[at].0;
         self.offset = 0;
         self.selection = None;
+        self.rows.size = None;
     }
 
     pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
@@ -189,13 +236,18 @@ impl Itemization {
             }
             KeyCode::Up | KeyCode::Down if self.view == View::Breakdown => {
                 let last = self.items().len().saturating_sub(1);
-                self.cursor =
+                let cursor =
                     if key.code == KeyCode::Up { self.cursor.saturating_sub(1) } else { (self.cursor + 1).min(last) };
+                if cursor != self.cursor {
+                    self.rows.size = None;
+                }
+                self.cursor = cursor;
                 self.follow = true;
             }
             KeyCode::Enter if self.view == View::Breakdown => {
                 if let Some(open) = self.expanded.get_mut(self.cursor) {
                     *open = !*open;
+                    self.rows.size = None;
                 }
             }
             _ => {
@@ -207,7 +259,7 @@ impl Itemization {
         Command::None
     }
 
-    fn lines(&self, width: usize) -> (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>) {
+    fn lines(&self, width: usize) -> Built {
         let status = self.itemization.status;
         let mut lines = wrapped(status.label(), width, bold(P.text));
         lines.extend(wrapped(status.description(), width, fg(P.muted)));
@@ -228,16 +280,15 @@ impl Itemization {
                 cursor = Some(lines.len() + at);
                 lines.extend(breakdown);
             }
-            View::Prompt => {
-                rows = wrap_ranges(&prompt.artifact, width);
-                lines.extend(rows.iter().map(|range| Line::raw(prompt.artifact[range.clone()].to_owned())));
-            }
+            View::Prompt => rows = wrap_ranges(&prompt.artifact, width),
         }
         (lines, cursor, rows)
     }
 
-    fn fit(&self, window: Rect) -> (Vec<Line<'static>>, Option<usize>, Vec<Range<usize>>) {
-        fitted(window, |width| self.lines(width.max(1)), |built| built.0.len())
+    fn fit(&mut self, window: Rect) {
+        if !self.rows.fits(window) {
+            self.rows = Rows::fitted(window, |width| self.lines(width.max(1)));
+        }
     }
 
     fn artifact(&self) -> &str {
@@ -262,13 +313,13 @@ impl Itemization {
         self.selection = Some(((0, 0), (end, end)));
     }
 
-    fn char_at(&self, x: u16, y: u16, window: Rect, clamped: bool) -> Option<(usize, usize)> {
-        let (lines, _, rows) = self.fit(window);
-        let top = lines.len() - rows.len();
-        let offset = self.offset.min(lines.len().saturating_sub(usize::from(window.height)));
+    fn char_at(&mut self, x: u16, y: u16, window: Rect, clamped: bool) -> Option<(usize, usize)> {
+        self.fit(window);
+        let (top, total) = (self.rows.lines.len(), self.rows.total());
+        let offset = self.offset.min(total.saturating_sub(usize::from(window.height)));
         let row = offset + usize::from(y.saturating_sub(window.y));
-        let row = if clamped { row.clamp(top, lines.len().saturating_sub(1)) } else { row };
-        let range = rows.get(row.checked_sub(top)?)?;
+        let row = if clamped { row.clamp(top, total.saturating_sub(1)) } else { row };
+        let range = self.rows.ranges.get(row.checked_sub(top)?)?;
         let column = usize::from(x.saturating_sub(window.x));
         let mut taken = 0;
         let found = clusters(&self.artifact()[range.clone()]).find(|&(_, cluster_width)| {
@@ -298,7 +349,8 @@ impl Itemization {
             return;
         };
         let y = if y >= window.bottom() {
-            let total = self.fit(window).0.len();
+            self.fit(window);
+            let total = self.rows.total();
             self.offset = moved(self.offset, 1, usize::from(window.height), total);
             window.bottom().saturating_sub(1)
         } else {
@@ -312,21 +364,22 @@ impl Itemization {
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &self.tabs(), self.current());
-        let (lines, cursor, rows) = self.fit(window);
-        if let Some(cursor) = cursor.filter(|_| self.follow) {
+        self.fit(window);
+        let total = self.rows.total();
+        if let Some(cursor) = self.rows.cursor.filter(|_| self.follow) {
             let visible = usize::from(window.height);
-            self.offset = follow_row(self.offset, cursor, visible, lines.len());
+            self.offset = follow_row(self.offset, cursor, visible, total);
         }
         self.follow = false;
-        self.offset = draw_lines(buffer, window, &lines, self.offset);
+        self.offset = self.rows.draw(buffer, window, self.artifact(), self.offset);
         let Some(selected) = self.selection() else {
             return;
         };
         let artifact = self.artifact();
-        let top = lines.len() - rows.len();
-        let text = usize::from(box_columns(window, lines.len()));
-        for (i, range) in rows.iter().enumerate() {
-            let Some(y) = (top + i).checked_sub(self.offset).filter(|&y| y < usize::from(window.height)) else {
+        let top = self.rows.lines.len();
+        let text = usize::from(box_columns(window, total));
+        for y in 0..usize::from(window.height) {
+            let Some(range) = (self.offset + y).checked_sub(top).and_then(|at| self.rows.ranges.get(at)) else {
                 continue;
             };
             let (start, end) =

@@ -30,8 +30,8 @@ use serde_json::{Map, Value, json};
 
 use super::app::{Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, Report, Surface};
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LOG_IN_BROWSER, LOG_IN_DEVICE,
-    LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
+    LOG_IN_DEVICE, LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
@@ -42,7 +42,7 @@ use super::field::{Field, Target};
 use super::format::{self, width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION, box_areas};
 use super::input::{NO_CHAT, OPENING};
-use super::inspector::{Itemization, View as ItemizationView};
+use super::inspector::{FITTED_PROMPTS, Inspector, Itemization, View as ItemizationView};
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::picker::{Mode, Row};

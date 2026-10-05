@@ -17,7 +17,7 @@ use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
+use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
 use super::search::Search;
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
@@ -51,6 +51,11 @@ pub const CANCEL_LOGIN: &str = "Cancel login";
 pub const ACCOUNT_DELETION: &str = "Presets and chats using this account will have none.";
 
 const COLOR_SCHEME: &str = "color_scheme";
+
+#[cfg(test)]
+thread_local! {
+    pub static LINED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub trait Content {
     const NAME: &'static str;
@@ -441,6 +446,8 @@ fn name_spans(row: &Row, name: String) -> Vec<Span<'static>> {
 }
 
 fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
+    #[cfg(test)]
+    LINED_ROWS.with(|count| count.set(count.get() + 1));
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
         return Line::raw(format::truncate(&format!("{} {text}", row_name(row, nested)), columns));
@@ -1145,21 +1152,27 @@ impl<C: Content> Board<C> {
             _ => right,
         };
         let visible = usize::from(right.height);
-        let (lines, marked, followed, banded) = fitted(
-            right,
-            |columns| {
-                let columns = columns.saturating_sub(usize::from(MARKER_WIDTH));
-                if let Mode::List(list) = &self.mode {
-                    let (lines, cursor) = list.lines(columns);
-                    (lines, cursor, cursor, true)
-                } else {
-                    let banded = !matches!(self.mode, Mode::Edit(_));
-                    let (lines, marked, followed) = self.row_lines(columns);
-                    (lines, Some(marked), Some(followed), banded)
-                }
-            },
-            |built| built.0.len(),
-        );
+        let (lines, marked, followed, banded) = if matches!(self.mode, Mode::Edit(_) | Mode::List(_)) {
+            fitted(
+                right,
+                |columns| {
+                    let columns = columns.saturating_sub(usize::from(MARKER_WIDTH));
+                    if let Mode::List(list) = &self.mode {
+                        let (lines, cursor) = list.lines(columns);
+                        (lines, cursor, cursor, true)
+                    } else {
+                        let (lines, marked, followed) = self.row_lines(columns);
+                        (lines, Some(marked), Some(followed), false)
+                    }
+                },
+                |built| built.0.len(),
+            )
+        } else {
+            let total = 2 * usize::from(self.content.status(self.category).is_some()) + self.rows.len();
+            let columns = usize::from(box_columns(right, total).saturating_sub(MARKER_WIDTH));
+            let (lines, marked, followed) = self.row_lines(columns);
+            (lines, Some(marked), Some(followed), true)
+        };
         let on_rows = self.on_rows;
         let total = lines.len();
         let offset = match &mut self.mode {

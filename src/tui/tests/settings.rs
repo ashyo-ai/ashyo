@@ -112,6 +112,10 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let buffer = draw(&mut app, 80, 24);
     let (_, _, window) = box_areas(buffer.area);
     assert!(settings(&mut app).rows.len() + 2 > usize::from(app.box_content().0.height), "the rows overflow");
+    let lined = LINED_ROWS.with(Cell::get);
+    draw(&mut app, 80, 24);
+    let rows = settings(&mut app).rows.len();
+    assert_eq!(LINED_ROWS.with(Cell::get) - lined, rows, "an overflowing tab builds each row once a frame");
     let cursor = settings(&mut app).cursor;
     press(&mut app, &[KeyCode::PageDown]);
     draw(&mut app, 80, 24);
