@@ -587,7 +587,11 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     let buffer = draw(&mut app, 80, 24);
     let y = (found[0] - app.transcript.top) as u16;
     assert_eq!(text_row(&buffer, y), "      message 1", "at the card column of #30");
-    assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), (P.accent, P.base), "the match the search is on, inverted");
+    assert_eq!(
+        (buffer[(6, y)].bg, buffer[(6, y)].fg),
+        (P.accent, P.on_accent),
+        "the match the search is on, on-accent"
+    );
     assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
     assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
     if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.top < 20) {
@@ -1540,7 +1544,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     to_transcript(&mut app);
     find(&mut app, "hides a needle");
     let buffer = draw(&mut app, 80, 24);
-    for (n, look) in [(0, (P.accent, P.base)), (1, (P.search, P.search_text))] {
+    for (n, look) in [(0, (P.accent, P.on_accent)), (1, (P.search, P.search_text))] {
         let y = row_of(&buffer, &format!("Turn {n} goes,"));
         let line = row(&buffer, y);
         assert!(

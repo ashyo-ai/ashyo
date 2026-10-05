@@ -393,7 +393,7 @@ impl App {
                         continue;
                     }
                     let style = if n == 0 && here {
-                        Style::new().bg(P.accent).fg(P.base).add_modifier(Modifier::BOLD)
+                        Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
                     } else {
                         Style::new().bg(P.search).fg(P.search_text)
                     };
