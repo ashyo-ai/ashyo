@@ -1571,3 +1571,68 @@ fn a_match_in_a_cut_line_highlights_its_ellipsis() {
     assert!(!row(&buffer, y).contains("needle") && buffer[(37, y)].symbol() == "…", "{:?}", row(&buffer, y));
     assert_eq!((buffer[(37, y)].bg, buffer[(36, y)].bg == P.accent), (P.accent, false), "the … stands for the match");
 }
+
+#[test]
+fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
+    use super::chat::BUILT_BLOCKS;
+    let built = |app: &mut App, act: &dyn Fn(&mut App)| {
+        let was = BUILT_BLOCKS.with(Cell::get);
+        act(app);
+        BUILT_BLOCKS.with(Cell::get) - was
+    };
+    let frame = |app: &mut App| built(app, &|app| drop(draw(app, 100, 40)));
+    let (mut app, _events) = start("kept-window");
+    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
+    let mut cases = vec![(new_chat(&mut app), "No messages yet.")];
+    let wide = format!("```\nlet wide = \"{}\";\n```", "w".repeat(110));
+    cases.extend([
+        (reply_chat(&mut app, &format!("Some prose.\n\n{wide}")), "Some prose."),
+        (String::new(), "let wide"),
+    ]);
+    shown_chat_mut(&mut app).note(Report::Failure("boom".to_owned()));
+    cases.push((String::new(), "error: boom"));
+    assert!(frame(&mut app) > 0);
+    assert_eq!(frame(&mut app), 0, "an unchanged frame builds no block");
+    to_transcript(&mut app);
+    assert!(frame(&mut app) > 0, "a key builds the window again");
+    mouse(&mut app, MouseEventKind::ScrollUp, 10, 5);
+    assert!(frame(&mut app) > 0, "so does a scroll");
+    assert!(built(&mut app, &|app| drop(draw(app, 100, 30))) > 0, "and a resize");
+    let mut placed = Vec::new();
+    for (chat, text) in cases {
+        if !chat.is_empty() {
+            app.perform(Action::OpenChat(chat));
+        }
+        let y = row_of(&draw(&mut app, 100, 40), text);
+        placed.push(app.kept.as_ref().unwrap().1[usize::from(y)].1.x.is_some());
+        let mut cells = Vec::new();
+        for kind in [MouseEventKind::Down(MouseButton::Left), MouseEventKind::Drag(MouseButton::Left)] {
+            frame(&mut app);
+            for _ in 0..2 {
+                let cost = built(&mut app, &|app| mouse(app, kind, 30, y));
+                cells.push((cost > 0, app.selection.head.clone().unwrap()));
+            }
+        }
+        assert_eq!(cells.iter().map(|(cost, _)| *cost).collect::<Vec<_>>(), [false, true, false, true], "{text}");
+        assert!(cells.iter().all(|(_, cell)| *cell == cells[0].1), "{text}: kept and built agree");
+    }
+    assert_eq!(placed, [true, false, true, true], "a figure's rows carry an x as a note's and the empty block's do");
+    app.start_selecting();
+    press(&mut app, &[KeyCode::Char(' ')]);
+    assert_eq!(shown_chat(&app).selecting.as_ref().map(|selecting| selecting.ticked.len()), Some(1));
+    assert!(frame(&mut app) > 0);
+    assert_eq!(frame(&mut app), 0, "nor does one with a turn ticked");
+    press(&mut app, &[KeyCode::Esc]);
+    set_live(&mut app, Generate::Send(String::new()));
+    for _ in 0..3 {
+        advance(4000);
+        assert!(frame(&mut app) > 0, "each frame of a live stream builds");
+    }
+    let y = row_of(&draw(&mut app, 100, 40), "Still waiting");
+    let cell = |app: &mut App| {
+        mouse(app, MouseEventKind::Down(MouseButton::Left), 30, y);
+        app.selection.head.clone().unwrap()
+    };
+    let live = cell(&mut app);
+    assert_eq!((live.key.clone(), cell(&mut app)), (super::chat::Key::Live, live), "the live block's row");
+}

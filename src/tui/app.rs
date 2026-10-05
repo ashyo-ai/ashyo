@@ -25,6 +25,7 @@ use super::library::Library;
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
 use super::settings::{PendingLogin, Settings, login_under_way};
+use super::transcript::Kept;
 use super::tree::Tree;
 
 pub enum Surface {
@@ -252,6 +253,7 @@ pub struct App {
     pub recall: Option<(usize, String)>,
     history_failed: Option<String>,
     pub transcript: Transcript,
+    pub kept: Option<Kept>,
     pub selection: Selection,
     pub drag: Option<Drag>,
     pub quit_prompt: Option<Focus>,
@@ -334,6 +336,7 @@ impl App {
             recall: None,
             history_failed: None,
             transcript: Transcript::default(),
+            kept: None,
             selection: Selection::default(),
             drag: None,
             quit_prompt: None,
@@ -1044,6 +1047,7 @@ impl App {
     fn lay_down(&mut self) {
         while let Some(at) = self.laying.iter().position(|(_, laying)| laying.is_finished()) {
             let (id, laying) = self.laying.remove(at);
+            self.kept = None;
             let laid = laying.join().unwrap_or(Err(runtime::Error::Panicked("layout")));
             self.laid(&id, laid.map_err(Failure::from));
         }
@@ -1314,6 +1318,7 @@ impl App {
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
+        self.kept = None;
         match event {
             StreamEvent::Start { chat_id, turn } => {
                 let Some(chat) = self.open_chat_mut(&chat_id) else {

@@ -1,11 +1,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
+use ashyo::config::{ColorScheme, Ui};
 use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::app::{App, Focus, MessageMenu, Selection};
-use super::chat::{Blocks, Chat, Key, Look, MessageAction, Row, Rows};
+use super::chat::{Blocks, Chat, Key, Look, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
@@ -64,6 +65,27 @@ fn anchored(old: &Blocks, new: &Blocks, anchor: Option<&(Key, usize)>, hint: usi
 pub type Spot = (usize, usize);
 
 pub type Point = (usize, usize, usize);
+
+#[derive(PartialEq)]
+pub struct Shown {
+    chat: String,
+    revised: u64,
+    mark: Option<usize>,
+    selecting: Option<usize>,
+    open: Option<bool>,
+    notes: usize,
+    blocks: u64,
+    visible: usize,
+    place: (Option<(Key, usize)>, usize, bool),
+    width: usize,
+    page: Option<Page>,
+    focused: bool,
+    ui: Ui,
+    scheme: ColorScheme,
+    zone: jiff::tz::TimeZone,
+}
+
+pub type Kept = (Shown, Vec<(Spot, Row)>);
 
 fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
     let rows = chat.block_rows(&blocks.list()[at], look);
@@ -153,7 +175,37 @@ impl App {
         }
     }
 
+    fn shown(&self, visible: usize) -> Option<Shown> {
+        let chat = self.chat.as_ref().filter(|chat| chat.live.is_none() && chat.edit.is_none())?;
+        let (view, look) = (&self.transcript, self.look());
+        Some(Shown {
+            chat: chat.id.clone(),
+            revised: chat.revised(),
+            mark: chat.marked(),
+            selecting: chat.selecting.as_ref().map(|selecting| selecting.ticked.len()),
+            open: chat.open,
+            notes: chat.notes.len(),
+            blocks: view.blocks.version(),
+            visible,
+            place: (view.anchor.clone(), view.top, view.pinned),
+            width: look.width,
+            page: look.page,
+            focused: look.focused,
+            ui: self.ui.clone(),
+            scheme: self.scheme(),
+            zone: jiff::tz::TimeZone::system(),
+        })
+    }
+
+    pub fn kept(&self, visible: usize) -> Option<&[(Spot, Row)]> {
+        let (shown, rows) = self.kept.as_ref()?;
+        (self.shown(visible).as_ref() == Some(shown)).then_some(rows)
+    }
+
     pub fn window(&mut self, visible: usize) -> Vec<(Spot, Row)> {
+        if let Some(rows) = self.kept(visible) {
+            return rows.to_vec();
+        }
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
         let (pinned, top) = (self.transcript.pinned, self.transcript.top);
         let mut shown = VecDeque::new();
@@ -196,7 +248,9 @@ impl App {
         self.transcript.top = first.map_or(0, |(at, row)| blocks.start(at) + row);
         self.transcript.blocks = blocks;
         shown.truncate(visible);
-        shown.into()
+        let shown: Vec<(Spot, Row)> = shown.into();
+        self.kept = self.shown(visible).map(|key| (key, shown.clone()));
+        shown
     }
 
     fn find(&mut self, query: &str) {

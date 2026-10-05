@@ -110,9 +110,11 @@ impl App {
             }
             _ => {}
         }
+        self.kept = None;
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        self.kept = None;
         if self.capture_key(&key) || self.too_small() {
             return;
         }
@@ -871,9 +873,14 @@ impl App {
         let blocks = &self.transcript.blocks;
         let (at, row) = blocks.locate((self.transcript.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
         let block = &blocks.list()[at];
-        let start = (self.chat.as_ref())
-            .and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x)
-            .map_or(self.transcript_left(), |x| x as u16);
+        let kept = self
+            .kept(usize::from(self.layout.transcript))
+            .and_then(|rows| rows.iter().find(|(spot, _)| *spot == (at, row)));
+        let placed = match kept {
+            Some((_, each)) => each.x,
+            None => self.chat.as_ref().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
+        };
+        let start = placed.map_or(self.transcript_left(), |x| x as u16);
         Some(End { key: block.key.clone(), at, row, column: usize::from(x.saturating_sub(start)) })
     }
 
@@ -905,9 +912,9 @@ impl App {
         self.drag = None;
         let layout = self.layout;
         if y < layout.prompt_top() {
+            let cell = (self.chat.is_some() && y < layout.transcript).then(|| self.transcript_cell(x, y));
             self.set_focus(Focus::Transcript);
-            if self.chat.is_some() && y < layout.transcript {
-                let cell = self.transcript_cell(x, y);
+            if let Some(cell) = cell {
                 self.selection = Selection { anchor: cell.clone(), head: cell, on: false };
                 self.drag = Some(Drag::Transcript);
             }

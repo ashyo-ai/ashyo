@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use ashyo::chat::{Role, Timestamp};
@@ -32,7 +33,10 @@ thread_local! {
     pub static COLLECTED_IDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static ESTIMATED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static SEARCHED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static BUILT_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+static VERSIONS: AtomicU64 = AtomicU64::new(0);
 
 const CHANGES: usize = 64;
 
@@ -365,10 +369,20 @@ pub struct Blocks {
     last: Option<usize>,
     live: Streamed,
     edit: Edited,
+    version: u64,
 }
 
 impl Blocks {
+    fn touch(&mut self) {
+        self.version = VERSIONS.fetch_add(1, Ordering::Relaxed) + 1;
+    }
+
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
     fn put(&mut self, at: usize, block: Block, (height, size): Height, remeasured: bool) {
+        self.touch();
         self.remeasured.retain(|&each| each != at);
         if remeasured {
             self.remeasured.push(at);
@@ -387,6 +401,7 @@ impl Blocks {
 
     fn truncate(&mut self, at: usize) {
         if at < self.list.len() {
+            self.touch();
             self.list.truncate(at);
             self.heights.truncate(at);
             self.sizes.truncate(at);
@@ -443,6 +458,7 @@ impl Blocks {
 
     pub fn measure(&mut self, at: usize, height: usize) {
         if self.heights[at] != height {
+            self.touch();
             self.heights[at] = height;
             self.unsettle(at);
         }
@@ -896,6 +912,10 @@ impl Chat {
             self.places.insert(turn.id.clone(), index);
         }
         self.reshape();
+    }
+
+    pub fn revised(&self) -> u64 {
+        self.revised
     }
 
     pub fn marked(&self) -> Option<usize> {
@@ -1483,6 +1503,8 @@ impl Chat {
     }
 
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
+        #[cfg(test)]
+        BUILT_BLOCKS.with(|count| count.set(count.get() + 1));
         let mut rows = Rows::default();
         let column = self.column(look.ui);
         match &block.key {
