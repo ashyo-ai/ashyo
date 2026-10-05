@@ -184,6 +184,13 @@ fn the_status_line_reads_the_chat_model_and_context() {
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, 23), "Picnic · openrouter/z-ai/glm-4.6", "no gauge until both exist");
     assert_eq!(fg_at(&buffer, 9, 23), P.accent, "the model in the accent");
+    command(&mut app, "/inspector");
+    let buffer = draw(&mut app, 80, 24);
+    let line = row(&buffer, 23);
+    assert_eq!(line, "Picnic · openrouter/z-ai/glm-4.6 · inspect");
+    assert_eq!(fg_at(&buffer, column_of(&line, "inspect"), 23), P.warning);
+    assert_eq!(row(&draw(&mut app, 30, 24), 23), "Picnic · inspect", "the model goes first");
+    command(&mut app, "/inspector");
     shown_chat_mut(&mut app).status.usage = Some(ContextUsage { used: Some(3100), size: Some(8192) });
     let buffer = draw(&mut app, 80, 24);
     let line = row(&buffer, 23);
