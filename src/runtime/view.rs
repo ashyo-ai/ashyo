@@ -25,6 +25,10 @@ impl Runtime {
         self.with_chat(id, |chat| TreeView::new(chat))
     }
 
+    pub fn tree_revision(&self, id: &str) -> Result<(u64, Option<String>)> {
+        self.with_chat(id, |chat| (chat.revision(), chat.leaf().map(str::to_owned)))
+    }
+
     pub fn chat_settings(&self, id: &str) -> Result<ChatSettings> {
         let settings = {
             let mut shared = self.lock();

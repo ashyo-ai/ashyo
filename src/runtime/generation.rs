@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::chat::{Chat, ModelMessage, Result, Timestamp};
 use crate::config::{Config, Protocol};
 use crate::context::Snapshot;
@@ -164,7 +166,7 @@ impl GenerationState {
         if content.is_empty() && reasoning.is_empty() {
             return None;
         }
-        message.content.push_str(&content);
+        Arc::make_mut(&mut message.content).push_str(&content);
         message.reasoning.push_str(&reasoning);
         self.time_chunk(message, &content, &reasoning);
         Some((content, reasoning))
@@ -172,7 +174,7 @@ impl GenerationState {
 
     pub(super) fn flush(&mut self, message: &mut ModelMessage) -> Option<(String, String)> {
         let (content, reasoning) = self.parser.flush()?;
-        message.content.push_str(&content);
+        Arc::make_mut(&mut message.content).push_str(&content);
         message.reasoning.push_str(&reasoning);
         Some((content, reasoning))
     }

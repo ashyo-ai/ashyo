@@ -482,7 +482,7 @@ impl<'a> Connection<'a> {
             let turn_id = chat.message_turn(message_id)?.id.clone();
             match chat.find_message_mut(message_id)? {
                 Message::Model(message) => {
-                    message.content = trim_whitespace(&message.content).to_owned();
+                    message.content = Arc::new(trim_whitespace(&message.content).to_owned());
                     Ok((turn_id, message.clone()))
                 }
                 Message::Human(_) => Err(chat::Error::MessageNotFound.into()),
@@ -686,7 +686,7 @@ impl<'a> Connection<'a> {
             finalized?;
         }
         let template = self.chat.context_template(&self.config)?;
-        message.content = apply_context_formatting(template, &message.content, true);
+        message.content = Arc::new(apply_context_formatting(template, &message.content, true));
         message.content_tokens = (self.adapter()).count_content_tokens(self, &message.content).map(stored_count);
         if message.content_tokens.is_some() || message.completion_tokens > 0 {
             message.content_hash = Some(hash_context_content(&message.content));

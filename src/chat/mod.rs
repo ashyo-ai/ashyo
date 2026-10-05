@@ -21,6 +21,7 @@ mod write;
 
 use std::env;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -165,7 +166,7 @@ pub struct HumanMessage {
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub content: String,
+    pub content: Arc<String>,
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
     pub moved: bool,
@@ -178,7 +179,7 @@ pub struct ModelMessage {
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub content: String,
+    pub content: Arc<String>,
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
     pub provider: Option<String>,

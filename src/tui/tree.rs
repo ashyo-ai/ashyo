@@ -85,6 +85,7 @@ struct Pending {
 
 pub struct Tree {
     tree: Arc<TreeView>,
+    pub built: (u64, Option<String>),
     pub view: TreeViewKind,
     pub search: Search,
     expanded: HashSet<String>,
@@ -103,10 +104,11 @@ pub struct Tree {
 type Shape = (usize, usize, usize);
 
 impl Tree {
-    pub fn new(tree: TreeView) -> Tree {
+    pub fn new(tree: TreeView, built: (u64, Option<String>)) -> Tree {
         let mut this = Tree {
             view: tree.kind,
             tree: Arc::new(tree),
+            built,
             search: Search::default(),
             expanded: HashSet::new(),
             rows: Vec::new(),
@@ -335,6 +337,7 @@ impl Tree {
     fn copy(&self) -> Tree {
         Tree {
             tree: Arc::clone(&self.tree),
+            built: self.built.clone(),
             view: self.view,
             search: self.search.clone(),
             expanded: HashSet::new(),

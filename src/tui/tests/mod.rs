@@ -28,7 +28,9 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 
-use super::app::{Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, Report, Surface};
+use super::app::{
+    Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, Report, Surface, VIEWED_TREES,
+};
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
     LOG_IN_DEVICE, LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
@@ -629,7 +631,7 @@ fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
 fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnView {
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat);
-        message.content = content.to_owned();
+        message.content = content.to_owned().into();
         message.reasoning = reasoning.to_owned();
         Message::Model(message)
     })
@@ -1214,7 +1216,7 @@ fn queued() -> ashyo::chat::Timestamp {
 fn add_figured_turn(app: &App, id: &str, figures: Figures) {
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat);
-        message.content = "Answer.".to_owned();
+        message.content = "Answer.".to_owned().into();
         message.provider = Some("koboldcpp".to_owned());
         message.model = Some("m".to_owned());
         message.time_created = queued();

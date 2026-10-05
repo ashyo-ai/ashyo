@@ -10,7 +10,7 @@ use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
 use ashyo::settings_patch;
-use ashyo::view::{ChatView, TurnView};
+use ashyo::view::{ChatView, TreeView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
 
@@ -286,6 +286,13 @@ type Outcome = Result<(), Failure>;
 #[cfg(test)]
 thread_local! {
     pub static DROPPED_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static VIEWED_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
+    #[cfg(test)]
+    VIEWED_TREES.with(|count| count.set(count.get() + 1));
+    runtime.tree_view(id)
 }
 
 type Laid = runtime::Result<(Chat, Blocks)>;
@@ -433,8 +440,10 @@ impl App {
         let Some(chat) = &self.chat else {
             return;
         };
-        match self.runtime.tree_view(&chat.id) {
-            Ok(view) => self.boxes.push(Surface::Tree(Box::new(Tree::new(view)))),
+        let opened = (self.runtime.tree_revision(&chat.id))
+            .and_then(|built| Ok(Tree::new(tree_view(&self.runtime, &chat.id)?, built)));
+        match opened {
+            Ok(tree) => self.boxes.push(Surface::Tree(Box::new(tree))),
             Err(e) => self.fail(e.into()),
         }
     }
@@ -496,7 +505,13 @@ impl App {
                     Ok(())
                 }
                 Surface::Tree(tree) => match self.chat.as_ref() {
-                    Some(chat) => (runtime.tree_view(&chat.id)).map(|view| tree.refresh(view)),
+                    Some(chat) => runtime.tree_revision(&chat.id).and_then(|built| {
+                        if built != tree.built {
+                            tree.refresh(tree_view(&runtime, &chat.id)?);
+                            tree.built = built;
+                        }
+                        Ok(())
+                    }),
                     None => Ok(()),
                 },
                 Surface::Keys(_) | Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),

@@ -532,7 +532,7 @@ fn human(id: &str, content: &str) -> Message {
         participant: "User".to_owned(),
         time_created: ts("2026-08-02T10:01:00.000000Z"),
         time_modified: None,
-        content: content.to_owned(),
+        content: content.to_owned().into(),
         content_tokens: Some(2),
         content_hash: Some(hash_context_content(content)),
         moved: false,
@@ -546,7 +546,7 @@ fn model(id: &str, content: &str) -> ModelMessage {
         participant: "Assistant".to_owned(),
         time_created: ts("2026-08-02T10:02:00.000000Z"),
         time_modified: None,
-        content: content.to_owned(),
+        content: content.to_owned().into(),
         content_tokens: None,
         content_hash: None,
         provider: Some("KoboldCPP".to_owned()),
@@ -678,7 +678,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     let rows = |id: &str| -> (Vec<Row>, Option<String>) {
         let tree = runtime.tree_view(id).unwrap();
         let turns = (tree.turns.iter())
-            .map(|turn| (turn.id.clone(), turn.parent.clone(), turn.content.clone(), turn.label.clone()))
+            .map(|turn| (turn.id.clone(), turn.parent.clone(), turn.content.to_string(), turn.label.clone()))
             .collect();
         (turns, tree.leaf)
     };
@@ -699,6 +699,14 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         )
     );
     let tree = runtime.tree_view("c1").unwrap();
+    let shared = runtime.with_chat("c1", |chat| {
+        (tree.turns.iter().zip(chat.turns.iter())).all(|(view, turn)| match turn.active() {
+            Some(Message::Human(message)) => Arc::ptr_eq(&view.content, &message.content),
+            Some(Message::Model(message)) => Arc::ptr_eq(&view.content, &message.content),
+            None => view.content.is_empty(),
+        })
+    });
+    assert!(shared.unwrap(), "each turn's text its active message's own, not a copy");
     assert_eq!(tree.turns[0].role, Some(Role::User));
     assert_eq!(tree.turns[4].role, None, "a turn without messages");
     assert_eq!(

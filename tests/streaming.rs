@@ -252,10 +252,10 @@ fn a_send_streams_a_new_turn_and_finalizes_it() {
     let Message::Human(sent) = &chat.turns[0].alternates[0] else {
         panic!("the sent message is a human message");
     };
-    assert_eq!(sent.content, "Hi.");
+    assert_eq!(*sent.content, "Hi.");
     assert_eq!(sent.content_tokens, Some(3));
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.content, "Hello there.");
+    assert_eq!(*message.content, "Hello there.");
     assert_eq!(message.role, Role::Assistant);
     assert_eq!(message.participant, chat.state.participants.character.preset);
     assert_eq!(message.provider.as_deref(), Some("KoboldCPP"));
@@ -331,7 +331,7 @@ fn a_send_formats_the_sent_content_and_the_reply() {
     send(&runtime, &id, "  first\n\n\n\nsecond  ");
     let chat = chat(&runtime, &id);
     assert_eq!(chat.turns[0].alternates[0].content(), "first\n\nsecond");
-    assert_eq!(tail_model_message(&runtime, &id).content, "All done.");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "All done.");
 }
 
 #[test]
@@ -479,7 +479,7 @@ fn reasoning_is_split_from_the_content_and_both_are_timed() {
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("", "Plan"), ("", " it."), ("Answer.", "")]);
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.content, "Answer.");
+    assert_eq!(*message.content, "Answer.");
     assert_eq!(message.reasoning, "Plan it.");
     assert_eq!(message.reasoning_tokens, 9);
     assert!(message.reasoning_hash.is_some());
@@ -503,7 +503,7 @@ fn a_partial_delimiter_is_flushed_when_the_stream_ends() {
     let id = koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("Hi ", ""), ("<th", "")]);
-    assert_eq!(tail_model_message(&runtime, &id).content, "Hi <th");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Hi <th");
 }
 
 #[test]
@@ -531,7 +531,7 @@ fn an_unwritable_record_is_logged_once_and_the_reply_kept() {
     let mark = logs::mark();
     let events = send(&runtime, &id, "Hi.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    assert_eq!(tail_model_message(&runtime, &id).content, "Kept.");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Kept.");
     let reports = logs::reports_since(mark, &id);
     assert_eq!(reports.len(), 1, "{reports:?}");
     assert!(
@@ -591,7 +591,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
     assert_eq!(swiped.item_count(), 2);
     assert_eq!(swiped.active_message, Some(1));
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.content, "Another take.");
+    assert_eq!(*message.content, "Another take.");
     assert_eq!(message.role, Role::Assistant);
     let record = read_record(name, &id, &message.id).unwrap();
     assert_eq!(record["request_type"], "completion_swipe");
@@ -706,7 +706,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id));
     let message = tail_model_message(&runtime, &id);
     assert_eq!(
-        message.content,
+        *message.content,
         "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself. \
          The dawn lingered."
     );
@@ -727,7 +727,7 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     add_user_turn(&runtime, &id, "Hello there.");
     let message_id = add_turn(&runtime, &id, |chat| {
         let mut message = ModelMessage::new(chat);
-        message.content = "  Some.  \n".to_owned();
+        message.content = "  Some.  \n".to_owned().into();
         message.content_duration = 5.0;
         message.completion_tokens = 7;
         Message::Model(message)
@@ -737,7 +737,7 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     let events = run(&runtime, generation);
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.id, message_id);
-    assert_eq!(message.content, "Some. More.");
+    assert_eq!(*message.content, "Some. More.");
     assert!(message.content_duration >= 5.0);
     assert_eq!(message.completion_tokens, "Some. More.".chars().count() as u64 + 1);
     let delta = events.iter().find(|event| matches!(event, StreamEvent::Delta { .. }));
@@ -955,7 +955,7 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
     assert!(matches!(&received[4], StreamEvent::Stopped { chat_id, .. } if *chat_id == id));
     assert_eq!(turn_of(&received, 4, "stopped"), &runtime.turn_view(&id, reply).unwrap());
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.content, "Partial reply.");
+    assert_eq!(*message.content, "Partial reply.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     assert!(read_record(name, &id, &message.id).is_some());
     assert_idle(&runtime, &id);
@@ -1311,7 +1311,7 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.content, "Recovered.");
+    assert_eq!(*message.content, "Recovered.");
     assert_eq!(message.provider.as_deref(), Some("OpenRouter"));
     assert_eq!(message.model.as_deref(), Some("test/model-1"));
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
@@ -1433,7 +1433,7 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert_eq!(deltas(&events), [("", "Thinking."), ("Hi there.", "")]);
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(message.content, "Hi there.");
+    assert_eq!(*message.content, "Hi there.");
     assert_eq!(message.reasoning, "Thinking.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     assert_eq!((message.completion_tokens, message.reasoning_tokens), (15, 25));
@@ -1467,7 +1467,7 @@ fn a_codex_generation_ends_at_its_completed_event() {
     let events = send_codex(&runtime, &id, backend, closed_port());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert!(started.elapsed() < Duration::from_secs(10), "finished at the event, not at the connection's close");
-    assert_eq!(tail_model_message(&runtime, &id).content, "Held.");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Held.");
     assert_idle(&runtime, &id);
 }
 
@@ -1489,7 +1489,7 @@ fn a_codex_401_refreshes_the_login_and_resends_once() {
     assert_eq!(bearers, [old, new.clone(), new]);
     let refreshed: Vec<String> = refreshes.try_iter().map(|(path, _)| path).collect();
     assert_eq!(refreshed, ["/oauth/token"]);
-    assert_eq!(tail_model_message(&runtime, &id).content, "Recovered.");
+    assert_eq!(*tail_model_message(&runtime, &id).content, "Recovered.");
     assert_idle(&runtime, &id);
 }
 

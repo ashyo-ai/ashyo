@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use uuid::Uuid;
 
 use super::container;
@@ -23,7 +25,7 @@ impl HumanMessage {
             participant,
             time_created: Timestamp::now(),
             time_modified: None,
-            content,
+            content: Arc::new(content),
             content_tokens: None,
             content_hash: None,
             moved: false,
@@ -47,7 +49,7 @@ impl ModelMessage {
             participant: participant(chat, role),
             time_created: Timestamp::now(),
             time_modified: None,
-            content: String::new(),
+            content: Arc::default(),
             content_tokens: None,
             content_hash: None,
             provider: None,
@@ -119,7 +121,7 @@ impl Message {
 
     pub fn edit(&mut self, content: String) {
         authored!(self, message => {
-            message.content = content;
+            message.content = Arc::new(content);
             message.mark_modified();
         })
     }

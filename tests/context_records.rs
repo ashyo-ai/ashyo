@@ -1083,7 +1083,7 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
     assert_eq!(held(&chat), std::slice::from_ref(&second));
     chat.change_message(&second, |message| {
         if let Message::Model(message) = message {
-            message.content = "Greetings, friend.".to_owned();
+            message.content = "Greetings, friend.".to_owned().into();
         }
     })
     .unwrap();

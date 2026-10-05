@@ -569,7 +569,7 @@ fn add_reply(runtime: &Runtime, id: &str, content: &str) -> String {
     runtime
         .with_chat(id, |chat| {
             let mut message = ModelMessage::new(chat);
-            message.content = content.to_owned();
+            message.content = content.to_owned().into();
             let message_id = message.id.clone();
             chat.register_turn(Turn::new(Message::Model(message)));
             message_id

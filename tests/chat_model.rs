@@ -123,7 +123,7 @@ fn constructors_stamp_the_selected_persona_and_character() {
     assert_ne!(human.id, HumanMessage::new(&chat, String::new()).id);
     assert_eq!(human.role, Role::User);
     assert_eq!(human.participant, "Ada");
-    assert_eq!(human.content, "Hello.");
+    assert_eq!(*human.content, "Hello.");
     assert_eq!(human.time_modified, None);
     assert_eq!(human.content_tokens, None);
     assert_eq!(human.content_hash, None);
@@ -132,7 +132,7 @@ fn constructors_stamp_the_selected_persona_and_character() {
     assert!(uuid_shape(&model.id), "{} is not a v4 uuid", model.id);
     assert_eq!(model.role, Role::Assistant);
     assert_eq!(model.participant, "Aria");
-    assert_eq!(model.content, "");
+    assert_eq!(*model.content, "");
     assert_eq!(model.time_modified, None);
     assert_eq!(model.provider, None);
     assert_eq!(model.model, None);
@@ -153,7 +153,7 @@ fn a_human_message_can_speak_as_another_participant() {
     assert!(uuid_shape(&greeting.id), "{} is not a v4 uuid", greeting.id);
     assert_eq!(greeting.role, Role::Assistant);
     assert_eq!(greeting.participant, "Nyx");
-    assert_eq!(greeting.content, "Hi.");
+    assert_eq!(*greeting.content, "Hi.");
     assert_eq!(greeting.time_modified, None);
     assert_eq!(HumanMessage::new(&chat, String::new()).participant, "Ada");
 }
@@ -249,7 +249,7 @@ fn editing_marks_the_message_turn_and_chat() {
     let Message::Human(message) = &chat.turns[0].alternates[0] else {
         panic!("a human message");
     };
-    assert_eq!(message.content, "  as given\n");
+    assert_eq!(*message.content, "  as given\n");
     assert!(message.time_modified.is_some());
     assert!(chat.turns[0].time_modified.is_some());
     assert!(chat.time_modified.is_some());
@@ -314,9 +314,11 @@ fn rename_collapses_whitespace_and_requires_a_name() {
 fn excerpt_is_the_tail_turns_active_content_collapsed() {
     assert_eq!(Chat::new(None).meta().last_message_excerpt, "");
     assert_eq!(chat(vec![turn("t", Vec::new(), 0)]).meta().last_message_excerpt, "");
-    let first = Message::Human(HumanMessage { content: "first".to_owned(), ..human("a", Role::User, "User") });
-    let active =
-        Message::Human(HumanMessage { content: "  Hello,\n\n  there. ".to_owned(), ..human("b", Role::User, "User") });
+    let first = Message::Human(HumanMessage { content: "first".to_owned().into(), ..human("a", Role::User, "User") });
+    let active = Message::Human(HumanMessage {
+        content: "  Hello,\n\n  there. ".to_owned().into(),
+        ..human("b", Role::User, "User")
+    });
     let chat = chat(vec![turn("s", vec![first.clone()], 0), turn("t", vec![first, active], 1)]);
     assert_eq!(chat.meta().last_message_excerpt, "Hello, there.");
 }
@@ -656,7 +658,7 @@ fn transcript() -> Vec<Turn> {
             vec![
                 message("m3", Role::Assistant, "Aria"),
                 generated("m4", 0.0, 0.0),
-                Message::Model(ModelMessage { content: " Last\n reply ".to_owned(), ..model("m5", 2.0, 0.5) }),
+                Message::Model(ModelMessage { content: " Last\n reply ".to_owned().into(), ..model("m5", 2.0, 0.5) }),
             ],
             2,
         ),
@@ -719,6 +721,8 @@ fn from_bundle_then_to_bundle_round_trips() {
     assert_eq!(chat.time_modified, bundle.meta.time_modified);
     assert_eq!(chat.time_saved, bundle.meta.time_saved);
     assert_eq!(chat.to_bundle(), bundle);
+    let again = Chat::from_bundle(bundle);
+    assert!(again.revision() != chat.revision() && again == chat, "equal content, equal chats, whatever the revision");
 }
 
 #[test]

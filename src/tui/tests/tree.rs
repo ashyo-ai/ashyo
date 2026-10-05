@@ -436,6 +436,9 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
     assert_eq!(costs(&mut app, &[KeyCode::Up]).1, 0, "a frame of the same window draws no row");
     let (laid, drawn, rows) = costs(&mut app, &[KeyCode::PageUp, KeyCode::Home]);
     assert_eq!((laid, drawn), (0, rows.len()), "moving the cursor lays out nothing, a moved window draws its rows");
+    let viewed = VIEWED_TREES.with(Cell::get);
+    press(&mut app, &[KeyCode::Tab, KeyCode::BackTab]);
+    assert_eq!(VIEWED_TREES.with(Cell::get), viewed, "a view switch asks the runtime for no tree");
     let lowered = LOWERED_TEXTS.with(Cell::get);
     press(&mut app, &[KeyCode::Char('z')]);
     assert_eq!(LOWERED_TEXTS.with(Cell::get) - lowered, 201, "the first one lowercases each turn's text");

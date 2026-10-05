@@ -6,7 +6,7 @@ pub const SYSTEM_PROMPT: &str = "You are a concise, imaginative storyteller.\nKe
 
 pub fn model_message(chat: &Chat, content: &str) -> ModelMessage {
     let mut message = ModelMessage::new(chat);
-    message.content = content.to_owned();
+    message.content = content.to_owned().into();
     message
 }
 

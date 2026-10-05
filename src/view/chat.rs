@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use crate::chat::{Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 use crate::context::hash_context_content;
@@ -22,7 +24,7 @@ pub struct TreeTurnView {
     pub id: String,
     pub parent: Option<String>,
     pub role: Option<Role>,
-    pub content: String,
+    pub content: Arc<String>,
     pub label: Option<String>,
 }
 
@@ -162,7 +164,7 @@ impl TreeView {
                     id: turn.id.clone(),
                     parent: turn.parent.clone(),
                     role: message.map(Message::role),
-                    content: message.map(|message| message.content().to_owned()).unwrap_or_default(),
+                    content: message.map(|message| authored!(message, m => Arc::clone(&m.content))).unwrap_or_default(),
                     label: turn.label.clone(),
                 }
             })

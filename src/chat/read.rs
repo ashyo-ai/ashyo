@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
@@ -253,7 +254,7 @@ fn message(value: &Value, path: String) -> Result<Message> {
     let participant = object.decode("participant", string)?;
     let time_created = object.decode("time_created", timestamp)?;
     let time_modified = object.nullable("time_modified", timestamp)?;
-    let content = object.decode("content", string)?;
+    let content = Arc::new(object.decode("content", string)?);
     let content_tokens = object.nullable("content_tokens", Value::as_u64)?;
     let content_hash = object.nullable("content_hash", string)?;
     let moved = object.optional("moved", Value::as_bool)?.unwrap_or_default();

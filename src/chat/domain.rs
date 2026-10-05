@@ -1,6 +1,7 @@
 use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use uuid::Uuid;
 
@@ -33,6 +34,7 @@ pub struct Chat {
     pub unsaved: Unsaved,
     pub placement: Placement,
     pub tally: Tally,
+    pub revision: Revision,
 }
 
 #[derive(Debug, Default)]
@@ -55,6 +57,23 @@ impl Clone for Placement {
 
 impl PartialEq for Placement {
     fn eq(&self, _: &Placement) -> bool {
+        true
+    }
+}
+
+static REVISIONS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Copy)]
+pub struct Revision(u64);
+
+impl Default for Revision {
+    fn default() -> Revision {
+        Revision(REVISIONS.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for Revision {
+    fn eq(&self, _: &Revision) -> bool {
         true
     }
 }
@@ -179,6 +198,7 @@ impl Chat {
             unsaved: Unsaved::fresh(),
             placement: Placement::default(),
             tally: Tally::default(),
+            revision: Revision::default(),
         }
     }
 
@@ -226,8 +246,18 @@ impl Chat {
         self.placement.0.take();
     }
 
+    pub fn revision(&self) -> u64 {
+        self.revision.0
+    }
+
     fn turns_mut(&mut self) -> &mut Vec<Turn> {
+        self.revision = Revision::default();
         Arc::make_mut(&mut self.turns)
+    }
+
+    pub(super) fn take_turns(&mut self) -> Arc<Vec<Turn>> {
+        self.revision = Revision::default();
+        std::mem::take(&mut self.turns)
     }
 
     fn path_indices(&self) -> Vec<usize> {
@@ -513,10 +543,11 @@ impl Chat {
             step = turn.parent.as_deref();
         }
         turns.reverse();
-        let mut chat = Chat::new(self.name.clone());
-        chat.state = State { leaf: Some(turn_id.to_owned()), ..self.state.clone() };
-        chat.turns = Arc::new(turns);
-        Ok(chat)
+        Ok(Chat {
+            state: State { leaf: Some(turn_id.to_owned()), ..self.state.clone() },
+            turns: Arc::new(turns),
+            ..Chat::new(self.name.clone())
+        })
     }
 
     fn change_turn(&mut self, id: &str, change: impl FnOnce(&mut Turn)) -> Result<()> {
@@ -555,6 +586,7 @@ impl Chat {
 
     pub fn change_message<R>(&mut self, id: &str, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
         let (turn, message) = self.message_position(id)?;
+        self.revision = Revision::default();
         let turn = &mut Arc::make_mut(&mut self.turns)[turn];
         let result = change(&mut turn.alternates[message]);
         let replaced = turn.alternates[message].id() != id;

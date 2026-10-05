@@ -795,7 +795,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         add_long_turns(&app, &id, 0..count);
         let tail = add_turn(&app, &id, |chat| {
             let mut message = ModelMessage::new(chat);
-            message.content = "Swiped.".to_owned();
+            message.content = "Swiped.".to_owned().into();
             Message::Model(message)
         });
         app.runtime
