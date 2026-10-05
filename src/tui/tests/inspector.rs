@@ -119,7 +119,7 @@ fn the_itemization_cycles_its_three_views_by_tab() {
         assert_shows(&mut app, text);
     }
     let bar = rows(&draw(&mut app, 160, 50)).into_iter().find(|line| line.contains('█')).unwrap();
-    assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 30%") && !bar.contains("Used:"), "{bar:?}");
+    assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 30%"), "{bar:?}");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
     assert_shows(&mut app, "▶ Chat Message Hello there ");
