@@ -1,6 +1,6 @@
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
-use crate::view::{self, ChatSettings, ChatView, LibraryItem, TransportView, TreeView, TurnView};
+use crate::view::{self, ChatSettings, ChatView, LibraryItem, TreeView, TurnView};
 
 use super::{CatalogEntry, Error, Result, Runtime};
 
@@ -63,9 +63,5 @@ impl Runtime {
     ) -> Result<LibraryItem> {
         let config = &self.lock().config;
         Ok(view::library_item(config, kind, name, provider, protocol)?)
-    }
-
-    pub fn transport_view(&self) -> TransportView {
-        TransportView::from(&self.transport_status())
     }
 }

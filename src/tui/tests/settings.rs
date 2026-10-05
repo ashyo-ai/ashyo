@@ -818,7 +818,7 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
         [(Status::Probing, "Connecting", P.warning), (Status::Connected, "Connected", P.success)]
     {
         settings(&mut app).content.transport.endpoints =
-            vec![EndpointView { label: label.clone(), status, cause: None }];
+            vec![EndpointReport { label: label.clone(), status, cause_message: None }];
         settings(&mut app).rebuild();
         assert_eq!(
             (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),

@@ -1,10 +1,10 @@
 use ashyo::chat::Setting;
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
-use ashyo::transport::Status;
+use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
-    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, EndpointView, ItemValue, LibraryField,
-    SamplerChatValue, SamplerField, TransportView, appearance_values, setting_value,
+    AppearanceField, ChatSettings, ChatValue, Control, CredentialRow, ItemValue, LibraryField, SamplerChatValue,
+    SamplerField, appearance_values, setting_value,
 };
 use ratatui::style::Color;
 use ratatui::text::Line;
@@ -80,7 +80,7 @@ pub struct Settings {
     pub chat_id: Option<String>,
     pub settings: ChatSettings,
     pub descriptions: [ChatValue; 2],
-    pub transport: TransportView,
+    pub transport: TransportStatus,
     pub ui: Vec<(&'static AppearanceField, ItemValue)>,
     pub endpoint: Option<String>,
     pub verdict: Option<Result<(), String>>,
@@ -129,7 +129,7 @@ impl Board<Settings> {
             chat_id,
             settings,
             descriptions,
-            transport: runtime.transport_view(),
+            transport: runtime.transport_status(),
             ui,
             endpoint,
             verdict: None,
@@ -150,7 +150,7 @@ impl Board<Settings> {
         content.descriptions = descriptions;
         content.ui = ui;
         content.endpoint = endpoint;
-        content.transport = runtime.transport_view();
+        content.transport = runtime.transport_status();
         if !content.offered(self.category) {
             self.highlight(1);
         } else {
@@ -160,7 +160,7 @@ impl Board<Settings> {
     }
 
     pub fn tick(&mut self, runtime: &Runtime) {
-        let transport = runtime.transport_view();
+        let transport = runtime.transport_status();
         if transport != self.content.transport {
             self.content.transport = transport;
             self.rebuild();
@@ -609,14 +609,14 @@ impl Settings {
     }
 }
 
-fn reading(endpoint: Option<&EndpointView>) -> (String, Color) {
+fn reading(endpoint: Option<&EndpointReport>) -> (String, Color) {
     let Some(endpoint) = endpoint else {
         return ("Disconnected — not yet checked".to_owned(), P.error);
     };
     match endpoint.status {
         Status::Connected => ("Connected".to_owned(), P.success),
         Status::Probing => ("Connecting".to_owned(), P.warning),
-        _ => (format!("Disconnected — {}", endpoint.cause.as_deref().unwrap_or("not yet checked")), P.error),
+        _ => (format!("Disconnected — {}", endpoint.cause_message.as_deref().unwrap_or("not yet checked")), P.error),
     }
 }
 

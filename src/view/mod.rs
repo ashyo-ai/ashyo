@@ -7,7 +7,6 @@ mod listing;
 mod protocol;
 mod sampler;
 mod settings;
-mod transport;
 
 pub use appearance::{AppearanceField, appearance_fields, appearance_values};
 pub use chat::{
@@ -22,7 +21,6 @@ pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryV
 pub use settings::{
     ChatSettings, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption, setting_value,
 };
-pub use transport::{EndpointView, TransportView};
 
 pub(crate) use library::library_item;
 pub(crate) use listing::list_chats;

@@ -4,12 +4,10 @@ use ashyo::context::hash_context_content;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Error, Paths, Runtime};
 use ashyo::settings_patch;
-use ashyo::transport::{EndpointReport, Status, TransportStatus};
 use ashyo::view::{
     ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
     LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NamedOption,
-    Number, ParticipantOption, SamplerField, SystemPromptOption, TransportView, TurnView, appearance_fields, display,
-    library_kinds,
+    Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display, library_kinds,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -801,23 +799,6 @@ fn the_chat_list_puts_the_latest_change_first() {
     let runtime = scratch::prepare(paths);
     let listed: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     assert_eq!(listed, ["a", "c", "b", "d"]);
-}
-
-fn report(label: &str, status: Status) -> EndpointReport {
-    EndpointReport { label: label.to_owned(), status, cause_message: None }
-}
-
-#[test]
-fn the_transport_view_keeps_each_endpoint_s_label_status_and_cause() {
-    let refused = EndpointReport { cause_message: Some("refused".to_owned()), ..report("c:3", Status::Refused) };
-    let status = TransportStatus { endpoints: vec![report("a:1", Status::Connected), refused] };
-    let view = TransportView::from(&status);
-    let read: Vec<_> = (view.endpoints.iter())
-        .map(|endpoint| (endpoint.label.as_str(), endpoint.status, endpoint.cause.as_deref()))
-        .collect();
-    assert_eq!(read, [("a:1", Status::Connected, None), ("c:3", Status::Refused, Some("refused"))]);
-    let (_, runtime) = runtime("transport-view");
-    assert_eq!(runtime.transport_view().endpoints, Vec::new());
 }
 
 #[test]
