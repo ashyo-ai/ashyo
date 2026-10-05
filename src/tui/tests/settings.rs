@@ -1319,17 +1319,28 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     open_settings(&mut app, Category::Prompt);
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Rows ")).unwrap();
+    let checkboxes: Vec<&str> =
+        drawn[at + 1..at + 7].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect();
     assert_eq!(
-        drawn[at + 1..at + 7].iter().map(|row| row.trim_start_matches('❯').trim_start()).collect::<Vec<_>>(),
+        checkboxes,
         ["[x] System prompt", "[x] Lore (early)", "[x] Persona", "[x] Character", "[x] Scenario", "[x] Lore (late)"],
         "one indented checkbox per row:\n{}",
         drawn.join("\n")
     );
+    let buffer = draw(&mut app, 120, 30);
+    let muted: Vec<bool> = (checkboxes.iter())
+        .map(|text| {
+            let y = row_of(&buffer, text);
+            fg_at(&buffer, column_of(&row(&buffer, y), text), y) == P.muted
+        })
+        .collect();
+    assert_eq!(muted, [false, true, false, false, false, true], "a locked row's checkbox is muted");
     select_row(&mut app, "Rows", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app), "no JSON edit of the rows");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "↓ reaches the sub-rows");
+    assert_eq!(footer(&mut app), "enter: change, tab: actions, esc: close");
     press(&mut app, &[KeyCode::Enter]);
     let rows = |app: &mut App| app.runtime.config().context_templates[0].rows.clone();
     assert!(!rows(&mut app)[0].enabled, "enter toggles and saves the row's flag");
@@ -1351,6 +1362,10 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     assert_eq!(rows(&mut app)[1].prefix, "S: ");
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt · S: "));
     press(&mut app, &[KeyCode::Up]);
+    assert_eq!(footer(&mut app), "tab: actions, esc: close");
     press(&mut app, &[KeyCode::Enter]);
     assert!(rows(&mut app)[0].enabled, "a locked row's flag stays");
+    assert!(on_rows(&mut app), "enter on a locked row shows nothing");
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(asked(&app).2, ["Move down".to_owned(), "Edit prefix".to_owned()], "tab still offers its actions");
 }

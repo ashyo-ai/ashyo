@@ -450,7 +450,18 @@ fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     LINED_ROWS.with(|count| count.set(count.get() + 1));
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
-        return Line::raw(format::truncate(&format!("{} {text}", row_name(row, nested)), columns));
+        let name = row_name(row, nested);
+        let line = format::truncate(&format!("{name} {text}"), columns);
+        if !entry.locked {
+            return Line::raw(line);
+        }
+        let lead = line.floor_char_boundary(name.len() - entry.checkbox.len());
+        let end = line.floor_char_boundary(name.len());
+        return Line::from(vec![
+            Span::raw(line[..lead].to_owned()),
+            Span::styled(line[lead..end].to_owned(), fg(P.muted)),
+            Span::raw(line[end..].to_owned()),
+        ]);
     }
     let Some(value) = &row.value else {
         let style = row.color.map_or_else(|| bold(P.text), fg);
@@ -1055,6 +1066,8 @@ impl<C: Content> Board<C> {
             Mode::Rows => {
                 if !self.on_rows {
                     "← →: switch pane, esc: close"
+                } else if self.entry().is_some_and(|(entry, _)| entry.locked) {
+                    "tab: actions, esc: close"
                 } else if !self.actions().is_empty() {
                     "enter: change, tab: actions, esc: close"
                 } else if (self.field())
