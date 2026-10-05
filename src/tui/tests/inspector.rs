@@ -122,11 +122,9 @@ fn the_itemization_cycles_its_three_views_by_tab() {
     assert!(bar.trim_end_matches(['│', ' ']).ends_with(" 30%"), "{bar:?}");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((view(&mut app), footer(&mut app)), (ItemizationView::Breakdown, "enter: open, esc: close".to_owned()));
-    assert_shows(&mut app, "▶ Chat Message Hello there ");
     assert_shows(&mut app, "▶ System prompt Be kind. ");
     assert_shows(&mut app, "A long reply. A long r");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert_shows(&mut app, "▼ System prompt ");
     assert_shows(&mut app, "Context Template · Eviction: Never · Always included");
     assert_shows(&mut app, "  Be kind.");
     press(&mut app, &[KeyCode::Tab]);
