@@ -14,6 +14,8 @@ mod http;
 mod json;
 #[path = "support/log.rs"]
 mod logs;
+#[path = "support/port.rs"]
+mod port;
 #[path = "support/scratch.rs"]
 mod scratch;
 #[path = "support/staging.rs"]

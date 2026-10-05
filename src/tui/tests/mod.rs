@@ -85,9 +85,7 @@ fn runtime_with(name: &str, config: Value) -> Arc<Runtime> {
 }
 
 fn offline(runtime: &Runtime) {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let port = port::closed_port();
     let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
     for mut provider in remote {
         provider.address = "127.0.0.1".to_owned();
@@ -725,7 +723,7 @@ fn act(app: &mut App, label: &str) {
 }
 
 fn connect(app: &mut App, id: &str) {
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = port::closed_port();
     let patch = settings_patch!(
         connection_preset: Some(Some("Local".to_owned())),
         connection_overrides: Map::from_iter([("port".to_owned(), json!(port))]),
@@ -1434,6 +1432,8 @@ mod inspector;
 mod keys;
 mod library;
 mod picker;
+#[path = "../../../tests/support/port.rs"]
+mod port;
 mod settings;
 mod transcript;
 mod tree;

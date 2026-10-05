@@ -55,9 +55,7 @@ pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
 }
 
 pub fn offline(runtime: Runtime) -> Runtime {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let port = crate::port::closed_port();
     let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
     for mut provider in remote {
         provider.address = "127.0.0.1".to_owned();

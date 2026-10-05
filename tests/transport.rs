@@ -14,9 +14,11 @@ use serde_json::Value;
 
 use crate::http;
 use crate::logs;
+use crate::port;
 use crate::scratch;
 
-use http::{closed_port, fill_accept_queue, read_request, unanswering_listener};
+use http::{fill_accept_queue, read_request, unanswering_listener};
+use port::closed_port;
 
 fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
     match read_timeout {

@@ -23,14 +23,16 @@ use crate::codex_support;
 use crate::estimate;
 use crate::http;
 use crate::json;
+use crate::port;
 use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
 use codex_support::{ACCOUNT as CODEX_ACCOUNT, ACCOUNT_ID as CODEX_ACCOUNT_ID, loopback_codex_config, stage_login};
 use estimate::estimator;
-use http::{closed_port, serve, serve_whole};
+use http::{serve, serve_whole};
 use json::map;
+use port::closed_port;
 use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, fixture, golden,

@@ -802,9 +802,7 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
+    let port = port::closed_port();
     on_koboldcpp(&mut app, port);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "never contacted");
     let label = format!("127.0.0.1:{port}");

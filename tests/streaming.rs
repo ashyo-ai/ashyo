@@ -18,12 +18,14 @@ use crate::codex_support;
 use crate::http;
 use crate::json;
 use crate::logs;
+use crate::port;
 use crate::scratch;
 use crate::staging;
 use crate::transcript;
 
-use http::{Answer, closed_port, events, serve, serve_whole, unanswering_listener};
+use http::{Answer, events, serve, serve_whole, unanswering_listener};
 use json::map;
+use port::closed_port;
 use scratch::runtime;
 use staging::{
     KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn, fixture,
