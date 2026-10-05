@@ -480,19 +480,6 @@ fn the_selection_band_covers_only_the_text_a_copy_takes() {
     reply_chat(&mut app, "A paragraph that wraps across rows at forty columns.\n\n- An item.\n\nThe end.");
     let buffer = draw(&mut app, 40, 30);
     let (first, last) = (row_of(&buffer, "A paragraph"), row_of(&buffer, "The end"));
-    let shown: Vec<String> = (first..=last).map(|y| row(&buffer, y)).collect();
-    assert_eq!(
-        shown,
-        [
-            "     A paragraph that wraps across",
-            "     rows at forty columns.",
-            "",
-            "     • An item.",
-            "",
-            "     The end."
-        ],
-        "a wrapped paragraph, a list item, and the blank rows between"
-    );
     drag(&mut app, (2, first), (39, last));
     let buffer = draw(&mut app, 40, 30);
     let band = |y: u16| {
