@@ -525,9 +525,13 @@ impl<C: Content> Board<C> {
         }
     }
 
+    fn field(&self) -> Option<&Field> {
+        self.current()?;
+        self.rows[..=self.cursor].iter().rev().find(|row| row.entry.is_none())?.field.as_ref()
+    }
+
     fn entry(&self) -> Option<(&ListEntry, &Field)> {
-        let row = self.current()?;
-        Some((row.entry.as_ref()?, row.field.as_ref()?))
+        Some((self.current()?.entry.as_ref()?, self.field()?))
     }
 
     fn set_entry(&self, change: impl FnOnce(&mut Vec<Value>, usize)) -> Option<Action> {
@@ -628,7 +632,7 @@ impl<C: Content> Board<C> {
 
     pub fn takes_text(&self) -> bool {
         match &self.mode {
-            Mode::Edit(_) => self.current().and_then(|row| row.field.as_ref()).is_some_and(Field::pastes),
+            Mode::Edit(_) => self.field().is_some_and(Field::pastes),
             Mode::Name { popup, .. } => popup.takes_text(),
             Mode::List(list) => list.choosing == Choosing::Models,
             _ => false,
@@ -996,7 +1000,7 @@ impl<C: Content> Board<C> {
     }
 
     fn edit_key(&mut self, key: KeyEvent, mut editor: Editor) -> Command {
-        let Some(field) = self.current().and_then(|row| row.field.clone()) else {
+        let Some(field) = self.field().cloned() else {
             return Command::None;
         };
         match key.code {
@@ -1053,7 +1057,7 @@ impl<C: Content> Board<C> {
                     "← →: switch pane, esc: close"
                 } else if !self.actions().is_empty() {
                     "enter: change, tab: actions, esc: close"
-                } else if (self.current().and_then(|row| row.field.as_ref()))
+                } else if (self.field())
                     .is_some_and(|field| field.control != Control::CheckboxList || self.entry().is_some())
                     || self.current().is_some_and(|row| row.runs.is_some())
                 {
@@ -1090,6 +1094,7 @@ impl<C: Content> Board<C> {
         let status = self.content.status(self.category);
         let mut lines: Vec<Line<'static>> = status.into_iter().flat_map(|line| [line, Line::default()]).collect();
         let (mut marked, mut followed) = (0, 0);
+        let secret = self.field().is_some_and(|field| field.control == Control::Secret);
         for (i, (row, &nested)) in self.rows.iter().zip(&self.nested).enumerate() {
             if i != self.cursor {
                 lines.push(row_line(row, nested, columns));
@@ -1107,7 +1112,6 @@ impl<C: Content> Board<C> {
             let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };
             let field_width = columns.saturating_sub(x).max(1);
             editor.set_width(field_width);
-            let secret = (row.field.as_ref()).is_some_and(|field| field.control == Control::Secret);
             let shown = if secret { editor.masked() } else { editor.clone() };
             if below {
                 lines.push(Line::raw(name.clone()));

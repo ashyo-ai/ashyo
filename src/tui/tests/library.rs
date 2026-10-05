@@ -241,10 +241,23 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     assert_eq!(greetings(&mut app), [greeting("Hello.", true)]);
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(entry_text(&mut app).as_deref(), Some(""), "the blank last sub-row");
+    assert_eq!(footer(&mut app), "enter: change, esc: close");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("", true)], "a blank enabled greeting");
     assert!(matches!(board_mode(&mut app), BoardMode::Edit(_)), "its text open");
-    type_text(&mut app, "Welcome.");
+    app.handle_input(Event::Paste("Wel".to_owned()));
+    type_text(&mut app, "come.");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("Welcome.", true)]);
+}
+
+#[test]
+fn only_the_parent_of_checkbox_rows_carries_their_field() {
+    use super::super::field::Row;
+    use ashyo::view::ListEntry;
+    let entry =
+        ListEntry { index: None, checkbox: String::new(), text: String::new(), locked: false, actions: Vec::new() };
+    let field = Field::new(Target::GlobalBans, Control::TextList, json!(["Hi."]));
+    let rows = Row::field("Greetings", "", field.clone()).with_entries(&[entry.clone(), entry]);
+    assert_eq!(rows.into_iter().map(|row| row.field).collect::<Vec<_>>(), [Some(field), None, None]);
 }

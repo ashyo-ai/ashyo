@@ -225,10 +225,11 @@ impl Row {
         self.value.is_none()
     }
 
-    pub fn with_entries(self, entries: &[ListEntry]) -> Vec<Row> {
+    pub fn with_entries(mut self, entries: &[ListEntry]) -> Vec<Row> {
+        let field = self.field.take();
         let sub = |entry: &ListEntry| Row { value: Some(String::new()), entry: Some(entry.clone()), ..self.clone() };
         let subs: Vec<Row> = entries.iter().map(sub).collect();
-        [vec![self], subs].concat()
+        [vec![Row { field, ..self }], subs].concat()
     }
 }
 
