@@ -132,6 +132,10 @@ impl Shared {
         self.temporary_chat.as_ref().is_some_and(|chat| chat.id == id)
     }
 
+    fn closing(&self, id: &str) -> bool {
+        self.sweeping.iter().chain(&self.merging).any(|closing| closing == id)
+    }
+
     fn publish(&self, event: StreamEvent) {
         if let Some(events) = &self.stream_events {
             let _ = events.send(event);
@@ -370,7 +374,7 @@ impl Runtime {
         if self.normalize_if_open(id)? {
             return reopened(self);
         }
-        while self.lock().sweeping.iter().any(|sweeping| sweeping == id) {
+        while self.lock().closing(id) {
             thread::sleep(SWEEP_POLL);
         }
         let chats_dir = &self.paths.chats_dir;

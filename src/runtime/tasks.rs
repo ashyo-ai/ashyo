@@ -319,4 +319,33 @@ mod tests {
         assert_eq!((fs::read(&meta).unwrap(), fs::metadata(&meta).unwrap().modified().unwrap()), written);
         assert!(!dir.join("journal.jsonl").exists(), "nothing changed, nothing written");
     }
+
+    #[test]
+    fn an_open_waits_for_the_chats_running_merge() {
+        let runtime = runtime("journal-merge-open");
+        let events = runtime.stream_events();
+        let id = runtime.create_chat(None);
+        let dir = runtime.paths.chats_dir.join(&id);
+        add_turn(&runtime, &id, "a", &["a1"], None);
+        snapshot_chats(&runtime).unwrap();
+        runtime.toggle_turn(&id, "a").unwrap();
+        runtime.lock().merging.push(id.clone());
+        assert!(runtime.close_chat(&id).unwrap());
+        let loads = || chat::LOADS.load(std::sync::atomic::Ordering::SeqCst);
+        let before = loads();
+        runtime.start_open_chat(&id);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(loads(), before, "nothing read while the merge runs");
+        let length = chat::journal_length(&dir).unwrap();
+        let merged = chat::merge_journal(&dir, length).unwrap();
+        chat::commit_merge(&dir, &merged, length).unwrap();
+        runtime.lock().merging.clear();
+        loop {
+            match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
+                StreamEvent::Opened { chat_id, .. } if chat_id == id => break,
+                _ => continue,
+            }
+        }
+        assert!(!runtime.with_chat(&id, |chat| chat.turns[0].enabled).unwrap(), "the journaled toggle");
+    }
 }
