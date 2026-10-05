@@ -148,6 +148,9 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     set_field(&mut app, "Port", 0, "5003");
     assert_eq!(value_of(&mut app, "Port", 0), ("5003".to_owned(), true));
     assert_shows(&mut app, "∗ Port");
+    let buffer = draw(&mut app, 120, 30);
+    let y = row_of(&buffer, "∗ Port");
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "∗ Port"), y), P.warning, "the mark in the warning role");
     assert_shows(&mut app, "Inherits: 5002");
     assert_shows(&mut app, "1 unsaved change.");
     assert_eq!(acts(&mut app), ["Reset"]);
@@ -480,28 +483,6 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     select_row(&mut app, "Trim spaces", 0);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None, "a template field edits the library item");
-}
-
-#[test]
-fn a_changed_row_is_marked_in_the_warning_role_until_reset() {
-    let (mut app, _events) = start("settings-changed-mark");
-    app.ui.color_scheme = ColorScheme::AshyoDark;
-    let id = new_chat(&mut app);
-    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)));
-    app.runtime.update_chat_settings(&id, &patch).unwrap();
-    app.refresh();
-    open_settings(&mut app, Category::Samplers);
-    set_field(&mut app, "Temperature", 0, "0.7");
-    let buffer = draw(&mut app, 120, 40);
-    let y = row_of(&buffer, "∗ Temperature");
-    let x = column_of(&row(&buffer, y), "∗ Temperature");
-    assert_eq!(
-        (buffer[(x, y)].symbol(), fg_at(&buffer, x, y), column_of(&row(&buffer, y), "Temperature")),
-        ("∗", palette(ColorScheme::AshyoDark).warning, x + 2),
-        "the mark in the warning role, the label two columns past it"
-    );
-    run_act(&mut app, "Reset");
-    assert_hides(&mut app, "∗ Temperature");
 }
 
 #[test]
