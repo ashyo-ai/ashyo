@@ -331,6 +331,7 @@ fn operations_that_save_write_the_chat() {
     let error = runtime.rename_chat("zz", "Tea").unwrap_err();
     assert!(matches!(error, Error::ChatNotLoaded));
     assert_eq!(error.to_string(), "Chat not loaded.");
+    assert!(matches!(runtime.restart_chat("zz"), Err(Error::ChatNotLoaded)));
 }
 
 fn chat_of_three(runtime: &Runtime) -> String {

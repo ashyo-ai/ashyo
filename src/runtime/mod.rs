@@ -595,9 +595,7 @@ impl Runtime {
     }
 
     pub fn restart_chat(&self, chat_id: &str) -> Result<()> {
-        if self.with_chat(chat_id, |chat| chat.streaming)? {
-            self.stop_running(chat_id)?;
-        }
+        self.stop_running(chat_id)?;
         let config = self.config();
         self.change_chat(chat_id, |chat| chat.restart(&config), |_| true)
     }
