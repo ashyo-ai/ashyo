@@ -1383,6 +1383,8 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
     open_chat(&mut app, &id);
     let shown = costs(&mut app, 80, 24).0;
     to_transcript(&mut app);
+    let rendered = blocks_rendered(|| find(&mut app, ""));
+    assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "an empty search scans nothing");
     let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
     let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
     assert_eq!((rendered, app.transcript.matches.len()), (200 - shown, 4), "each unrendered message once");
@@ -1405,6 +1407,8 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
     }
     press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
     assert_eq!(top(&mut app, 0).0, "Turn 150", "wrapping");
+    find(&mut app, "");
+    assert!(app.transcript.matches.is_empty() && app.transcript.query.is_empty(), "an empty search clears");
 }
 
 #[test]

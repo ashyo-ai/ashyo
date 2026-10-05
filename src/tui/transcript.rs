@@ -200,6 +200,9 @@ impl App {
     }
 
     fn find(&mut self, query: &str) -> Vec<(String, usize)> {
+        if query.is_empty() {
+            return Vec::new();
+        }
         self.lay_out_transcript();
         (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.look()))
     }
