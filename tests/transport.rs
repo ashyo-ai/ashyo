@@ -384,24 +384,13 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     let events = "data: {\"token\":\"a\"}\n\n";
     let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
     let mut contents = Vec::new();
+    let mark = logs::mark();
     let (result, elapsed) =
         timed(|| runtime.run_request_stream(&request(port, 1), |delta| contents.push(delta.content.clone())));
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
     assert!(elapsed < Duration::from_secs(2));
     assert_eq!(contents, ["a"]);
-    let report = status_of(&runtime, port);
-    assert_eq!(report.cause_message.as_deref(), Some("no data for 1 second; the request was aborted"));
-}
-
-#[test]
-fn a_stream_whose_read_times_out_stalls_and_logs_once() {
-    let runtime = runtime("stream-stall-log", None);
-    let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
-    let mark = logs::mark();
-    let result = runtime.run_request_stream(&request(port, 1), |_| {});
-    assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_one_stall(&runtime, mark, port);
 }
 
