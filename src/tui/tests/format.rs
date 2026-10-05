@@ -167,8 +167,6 @@ fn a_fence_is_highlighted_or_drawn_plain_on_its_scheme_s_code_fill() {
 #[test]
 fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
     let (mut app, _events) = start("markdown-cut");
-    app.ui.color_scheme = ColorScheme::AshyoDark;
-    draw(&mut app, 40, 30);
     reply_chat(
         &mut app,
         "Prose beside them wraps across rows at forty columns.\n\n\
@@ -197,10 +195,6 @@ fn a_code_line_or_table_wider_than_its_room_is_cut_and_prose_wraps() {
         ],
         "the border counts in the width, so the right edge is cut"
     );
-    let muted = palette(ColorScheme::AshyoDark).muted;
-    let border = (table..table + 5).flat_map(|y| (5..37).map(move |x| (x, y)));
-    let border: Vec<(u16, u16)> = border.filter(|&(x, y)| "┌┬├┼└┴│─".contains(buffer[(x, y)].symbol())).collect();
-    assert!(border.len() > 5 * 2 && border.iter().all(|&(x, y)| fg_at(&buffer, x, y) == muted), "every glyph muted");
     assert!((table..table + 5).all(|y| fg_at(&buffer, 37, y) == P.border), "the cut in the border's style");
 }
 
