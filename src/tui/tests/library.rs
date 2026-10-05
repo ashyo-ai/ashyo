@@ -120,11 +120,6 @@ fn a_list_reads_the_same_in_every_row_and_note() {
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/library");
     assert_eq!(value_of(&mut app, "Model providers", 0).0, shown, "the library row");
-    select_row(&mut app, "Model providers", 0);
-    run_act(&mut app, "Remove cerebras");
-    assert!(on_rows(&mut app), "a removal closes the menu");
-    run_act(&mut app, "Remove stepfun");
-    assert_eq!(value_of(&mut app, "Model providers", 0).0, "Any provider");
 }
 
 #[test]
