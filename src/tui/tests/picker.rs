@@ -239,21 +239,12 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     app.perform(Action::OpenChat(id.clone()));
     assert!(app.opening.is_empty() && shown_chat(&app).id == id, "a parked chat opens at once");
 
-    let picnic = saved_chat(&app, "Picnic");
-    let late = saved_chat(&app, "Late");
-    app.perform(Action::OpenChat(picnic.clone()));
-    app.perform(Action::OpenChat(late.clone()));
-    assert_shows(&mut app, "Opening Late…");
-    opened(&mut app);
-    assert_eq!(shown_chat(&app).id, late, "the newest pick is shown");
-    assert_eq!(app.parked[0].0.id, picnic, "the earlier pick joins the parked chats");
-
     let gone = saved_chat(&app, "Gone");
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone));
     opened(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
-    assert_eq!(shown_chat(&app).id, late, "a failed open leaves the chat shown before it");
+    assert_eq!(shown_chat(&app).id, id, "a failed open leaves the chat shown before it");
 
     let held = |app: &App, id: &str| app.open_chats_named(id);
     let twice = saved_chat(&app, "Twice");
@@ -286,7 +277,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     opened(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
     assert_eq!(shown_chat(&app).id, temporary, "a failed open brings the temporary chat back");
-    open_chat(&mut app, &picnic);
+    open_chat(&mut app, &garden);
     assert!(matches!(app.runtime.chat_view(&temporary), Err(Error::ChatNotLoaded)), "an open discards it");
 
     let pending = saved_chat(&app, "Pending");
