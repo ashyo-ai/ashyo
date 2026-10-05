@@ -251,8 +251,9 @@ impl Section {
 
 pub fn truncate(text: &str) -> String {
     let flat = text.replace('\n', " ");
-    match flat.char_indices().nth(80) {
-        Some((end, _)) => format!("{}…", &flat[..end]),
+    let cut = super::format::clusters(&flat).nth(80).map(|(cluster, _)| cluster.start);
+    match cut {
+        Some(end) => format!("{}…", &flat[..end]),
         None => flat,
     }
 }

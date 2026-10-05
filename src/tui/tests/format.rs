@@ -31,6 +31,15 @@ fn a_presentation_selector_never_carries_a_line_past_its_width() {
 }
 
 #[test]
+fn a_settings_preview_is_cut_at_a_cluster_start() {
+    let emoji = "\u{2665}\u{FE0F}";
+    let long = format!("{}{emoji}x", "a".repeat(79));
+    assert_eq!(super::super::field::truncate(&long), format!("{}{emoji}…", "a".repeat(79)));
+    let whole = format!("{}{emoji}", "a".repeat(79));
+    assert_eq!(super::super::field::truncate(&whole), whole);
+}
+
+#[test]
 fn fixed_rounds_an_exact_half_up_and_carries_through_a_nine() {
     assert_eq!(format::fixed(0.125, 2), "0.13");
     assert_eq!(format::fixed(0.625, 2), "0.63");
