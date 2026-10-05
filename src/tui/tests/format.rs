@@ -742,6 +742,15 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     app.drain_events();
     assert_eq!(costs(&mut app, 80, 24), (3, 1), "the inserted block's body alone");
     assert_shows(&mut app, "#200 Assistant");
+    command(&mut app, "/delete");
+    press(&mut app, &[KeyCode::Char(' ')]);
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    let counters = [&chat::RENUMBERED_TURNS, &chat::COLLECTED_IDS];
+    let before = counters.map(|counter| counter.with(Cell::get));
+    press(&mut app, &[KeyCode::Enter]);
+    let after = counters.map(|counter| counter.with(Cell::get));
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [197, 0], "three ticked turns gone in one reindex");
 }
 
 #[test]

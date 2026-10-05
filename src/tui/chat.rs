@@ -863,16 +863,26 @@ impl Chat {
         }
     }
 
-    pub fn remove(&mut self, id: &str) {
-        self.view.turns.retain(|turn| turn.id != id);
-        if self.edit.as_ref().is_some_and(|edit| edit.turn == id) {
+    pub fn remove_all(&mut self, ids: &[String]) {
+        let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let bodies = self.bodies.get_mut();
+        self.view.turns.retain(|turn| {
+            let removed = ids.contains(turn.id.as_str());
+            if let Some(message) = turn.message.as_ref().filter(|_| removed) {
+                bodies.remove(&message.id);
+            }
+            !removed
+        });
+        if self.edit.as_ref().is_some_and(|edit| ids.contains(edit.turn.as_str())) {
             self.edit = None;
         }
-        if let Some(selecting) = &mut self.selecting {
-            selecting.ticked.remove(id);
+        for &id in &ids {
+            self.revisions.remove(id);
+            if let Some(selecting) = &mut self.selecting {
+                selecting.ticked.remove(id);
+            }
         }
         self.reindex();
-        self.prune();
     }
 
     fn reindex(&mut self) {

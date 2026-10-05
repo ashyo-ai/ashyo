@@ -698,7 +698,7 @@ impl App {
             Action::DeleteTurn(turn) => {
                 let turn = runtime.unregister_turn(&self.chat_id()?, &turn)?;
                 if let Some(chat) = &mut self.chat {
-                    chat.remove(&turn.id);
+                    chat.remove_all(&[turn.id]);
                 }
             }
             Action::DeleteMessage(message) => {
@@ -706,7 +706,7 @@ impl App {
                 if let Some(chat) = &mut self.chat {
                     match deletion.turn {
                         Some(turn) if !deletion.deleted => chat.put(turn),
-                        _ => chat.remove(&deletion.id),
+                        _ => chat.remove_all(&[deletion.id]),
                     }
                 }
             }
@@ -714,9 +714,7 @@ impl App {
                 let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
                 let deleted = runtime.unregister_turns(&self.chat_id()?, &turns)?;
                 if let Some(chat) = &mut self.chat {
-                    for turn in &deleted {
-                        chat.remove(turn);
-                    }
+                    chat.remove_all(&deleted);
                     chat.selecting = None;
                 }
             }
@@ -1167,8 +1165,8 @@ impl App {
         let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) else {
             return Ok(());
         };
-        if let Some(removed) = &change.removed {
-            chat.remove(removed);
+        if let Some(removed) = change.removed {
+            chat.remove_all(&[removed]);
         }
         if let Some(turn) = change.seeded {
             self.put(turn);
