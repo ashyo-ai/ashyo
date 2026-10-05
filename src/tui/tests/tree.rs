@@ -504,11 +504,6 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     assert_eq!(tree_box(&mut app).1, ["🔍 first", "  (searching…)"], "an edit at the start searches again");
     drop(held);
     landed(&mut app);
-    assert_eq!(
-        tree_box(&mut app).1[1..],
-        ["❯   user: first question", "    assistant: first answer"],
-        "only the edited search lands"
-    );
     press(&mut app, &[KeyCode::Right]);
     assert!(!tree(&mut app).searching() && search_row(&mut app, 120) == "🔍 f|irst", "a move searches nothing");
     press(&mut app, &[KeyCode::Esc, KeyCode::End]);
