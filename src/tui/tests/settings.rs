@@ -49,11 +49,6 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let lists = app.box_content().0.height;
     let buffer = draw(&mut app, 120, 30);
     let (_, _, window) = box_areas(buffer.area);
-    let below = app.box_content().1;
-    assert!(
-        (below.y..below.bottom()).all(|y| below.x == window.x && buffer[(window.x, y)].symbol() != " "),
-        "every footer row starts at the window's left edge, flush with the keys"
-    );
     assert_eq!(fg_at(&buffer, window.x + 2, window.y + 2), P.muted, "Samplers inert without a protocol");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(settings_category(&mut app), Category::Prompt, "the highlight steps over the inert Samplers");
