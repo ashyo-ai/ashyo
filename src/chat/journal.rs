@@ -184,7 +184,11 @@ pub(super) fn repair_journal(dir: &Path) -> Result<()> {
 fn append_journal(dir: &Path, text: &str) -> Result<()> {
     let path = dir.join(JOURNAL);
     let mut file = OpenOptions::new().append(true).create(true).open(&path).map_err(io_error(&path))?;
-    file.write_all(text.as_bytes()).map_err(io_error(&path))?;
+    let length = file.metadata().map_err(io_error(&path))?.len();
+    if let Err(source) = file.write_all(text.as_bytes()) {
+        let _ = file.set_len(length);
+        return Err(io_error(&path)(source).into());
+    }
     Ok(())
 }
 
