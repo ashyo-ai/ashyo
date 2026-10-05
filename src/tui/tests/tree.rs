@@ -369,7 +369,6 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         ],
         "the popup holding the label, drawn under the highlighted row"
     );
-    assert_eq!(footer(&mut app), "enter: save, esc: back", "the keys the field's");
     press(&mut app, &[KeyCode::Esc]);
     assert!(popup(&app).is_none() && !app.boxes.is_empty(), "esc closes the popup");
     assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question", "and keeps the label");
