@@ -135,34 +135,37 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
                 assert_eq!(cursor(&mut app), 0, "{modifiers:?} home: the first row");
                 assert_eq!(search_row(&mut app, 120), held, "{modifiers:?} home and end leave the search");
             }
+            press(&mut app, &[KeyCode::Esc]);
+            type_text(&mut app, "one two three");
+            for (code, modifiers, shown) in edits {
+                chord(&mut app, code, modifiers);
+                assert_eq!(search_row(&mut app, 120), shown, "{surface}: {modifiers:?} {code:?}");
+            }
+            press(&mut app, &[KeyCode::Esc]);
+            let long = "one two three four five six seven eight nine ten ".repeat(4);
+            type_text(&mut app, long.trim_end());
+            let end = search_row(&mut app, 120);
+            let tail = end.strip_prefix("🔍 …").and_then(|tail| tail.strip_suffix('|')).unwrap_or_default();
+            assert!(!tail.is_empty() && long.trim_end().ends_with(tail), "{surface}: the end as before: {end}");
+            press(&mut app, &[KeyCode::Home]);
+            let start = search_row(&mut app, 120);
+            assert!(
+                start.starts_with("🔍 |one two") && start.ends_with('…'),
+                "{surface}: scrolled to the start: {start}"
+            );
+            press(&mut app, &[KeyCode::End]);
+            assert_eq!(search_row(&mut app, 120), end, "{surface}: and back");
+            for _ in 0..3 {
+                chord(&mut app, KeyCode::Left, control);
+            }
+            let back = search_row(&mut app, 120);
+            assert_eq!(
+                back.replace('|', ""),
+                end.replace('|', ""),
+                "{surface}: the window holds while the cursor is in it"
+            );
+            assert_ne!(back, end);
         }
-        press(&mut app, &[KeyCode::Esc]);
-        type_text(&mut app, "one two three");
-        for (code, modifiers, shown) in edits {
-            chord(&mut app, code, modifiers);
-            assert_eq!(search_row(&mut app, 120), shown, "{surface}: {modifiers:?} {code:?}");
-        }
-        press(&mut app, &[KeyCode::Esc]);
-        let long = "one two three four five six seven eight nine ten ".repeat(4);
-        type_text(&mut app, long.trim_end());
-        let end = search_row(&mut app, 120);
-        let tail = end.strip_prefix("🔍 …").and_then(|tail| tail.strip_suffix('|')).unwrap_or_default();
-        assert!(!tail.is_empty() && long.trim_end().ends_with(tail), "{surface}: the end as before: {end}");
-        press(&mut app, &[KeyCode::Home]);
-        let start = search_row(&mut app, 120);
-        assert!(start.starts_with("🔍 |one two") && start.ends_with('…'), "{surface}: scrolled to the start: {start}");
-        press(&mut app, &[KeyCode::End]);
-        assert_eq!(search_row(&mut app, 120), end, "{surface}: and back");
-        for _ in 0..3 {
-            chord(&mut app, KeyCode::Left, control);
-        }
-        let back = search_row(&mut app, 120);
-        assert_eq!(
-            back.replace('|', ""),
-            end.replace('|', ""),
-            "{surface}: the window holds while the cursor is in it"
-        );
-        assert_ne!(back, end);
         press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
         if surface == "model list" {
             press(&mut app, &[KeyCode::Esc]);
