@@ -1476,33 +1476,13 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
 }
 
 #[test]
-fn ashyo_dark_paints_matches_in_prose_and_code_alike() {
-    let (mut app, _events) = start("search-ashyo");
-    app.ui.color_scheme = ColorScheme::AshyoDark;
-    reply_chat(&mut app, "A needle first.\n\n```rust\nlet needle = 1;\n```\n\nA needle last.");
-    draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    find(&mut app, "needle");
-    let buffer = draw(&mut app, 80, 24);
-    let look = |text: &str| {
-        let y = row_of(&buffer, text);
-        let cell = &buffer[(column_of(&row(&buffer, y), "needle"), y)];
-        (cell.bg, cell.fg, cell.modifier.contains(Modifier::BOLD))
-    };
-    let (blue, base) = (Color::Rgb(0x51, 0xaf, 0xef), Color::Rgb(0x0b, 0x0e, 0x12));
-    let other = (Color::Rgb(0x39, 0x7a, 0xa7), Color::Rgb(0xdf, 0xdf, 0xdf), false);
-    assert_eq!(look("A needle first"), (blue, base, true), "the current match, inverted");
-    assert_eq!(look("let needle"), other, "another in code");
-    assert_eq!(look("A needle last"), other, "another in prose");
-}
-
-#[test]
 fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
     let (mut app, _events) = start("search-straddle");
     let id = app.runtime.create_chat(None);
     for n in 0..2 {
         add_user_turn(&app, &id, &format!("Turn {n} goes, {}hides a needle.", "word ".repeat(11)));
     }
+    add_user_turn(&app, &id, "```rust\nlet code = \"hides a needle\";\n```");
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -1522,6 +1502,9 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
         }
         assert_eq!(buffer[(a + 8, y + 1)].bg, P.base, "the period is not the match");
     }
+    let y = row_of(&buffer, "let code");
+    let hides = column_of(&row(&buffer, y), "hides");
+    assert_eq!((buffer[(hides, y)].bg, buffer[(hides, y)].fg), (P.search, P.search_text), "a match in code");
 }
 
 #[test]
