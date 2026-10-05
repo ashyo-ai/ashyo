@@ -527,6 +527,44 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
 }
 
 #[test]
+fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
+    use super::chat::{Key, Note};
+    let (mut app, _events) = start("mark-off-screen");
+    chat_with_turns(&mut app, 30);
+    let note = |after, words| Note { after, report: Report::Failure("boom ".repeat(words)) };
+    shown_chat_mut(&mut app).notes.extend([note(0, 1), note(10, 1), note(10, 1), note(31, 400)]);
+    set_live(&mut app, Generate::Send(String::new()));
+    to_transcript(&mut app);
+    draw(&mut app, 80, 24);
+    let blocks = &app.transcript.blocks;
+    let turn = |k| blocks.start(blocks.turn(k).unwrap());
+    let block = |key| blocks.start(blocks.position(&key).unwrap());
+    let (live, last) = (block(Key::Live), blocks.total() - usize::from(app.layout.transcript));
+    let cases = [
+        (0, turn(20) + 1, -1, 20),
+        (0, turn(20) + 1, 1, 21),
+        (0, turn(20), -1, 19),
+        (0, turn(20), 1, 21),
+        (5, turn(6) - 1, -1, 5),
+        (29, turn(5) + 1, -1, 5),
+        (29, turn(5), 1, 6),
+        (0, block(Key::Note(1)) + 1, -1, 9),
+        (0, block(Key::Note(2)), 1, 10),
+        (29, block(Key::Note(0)), -1, 0),
+        (29, block(Key::Note(0)), 1, 1),
+        (0, live, -1, 29),
+        (0, live + 1, 1, 29),
+    ]
+    .map(|(marked, top, delta, next)| (marked, top, delta, next, turn(next).min(last)));
+    for (marked, top, delta, next, placed) in cases {
+        mark(&mut app, marked);
+        app.place_window(top);
+        chord(&mut app, if delta < 0 { KeyCode::Up } else { KeyCode::Down }, KeyModifiers::SHIFT);
+        assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(next), placed), "{marked} at {top}, {delta}");
+    }
+}
+
+#[test]
 fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     let (mut app, _events) = start("search");
     chat_with_turns(&mut app, 30);

@@ -270,27 +270,26 @@ impl App {
         let top = self.transcript.top;
         let visible = usize::from(self.layout.transcript);
         let blocks = &self.transcript.blocks;
-        let spans: Vec<Range<usize>> = (0..blocks.len())
-            .filter(|&at| matches!(blocks.list()[at].key, Key::Turn(_)))
-            .map(|at| blocks.start(at)..blocks.start(at) + blocks.height(at) - 1)
-            .collect();
         let Some(chat) = &mut self.chat else {
             return;
         };
-        let Some(marked) = chat.marked().filter(|&marked| marked < spans.len()) else {
+        let Some((marked, at)) = chat.marked().and_then(|marked| Some((marked, blocks.turn(marked)?))) else {
             return;
         };
-        let on_screen = |span: &Range<usize>| span.start < top + visible && span.end > top;
-        let from = if on_screen(&spans[marked]) {
+        let start = blocks.start(at);
+        let from = if start < top + visible && start + blocks.height(at) - 1 > top {
             marked
         } else {
-            let after = (spans.iter()).position(|span| span.start > top).unwrap_or(spans.len());
-            let anchor = after.saturating_sub(1);
-            if delta < 0 && spans[anchor].start < top { anchor + 1 } else { anchor }
+            let (above, _) = blocks.locate(top).unwrap_or_default();
+            let list = blocks.list();
+            let anchor = (0..=above).rev().find(|&at| matches!(list[at].key, Key::Turn(_)));
+            anchor.map_or(0, |at| list[at].at + usize::from(delta < 0 && blocks.start(at) < top))
         };
-        let next = from.saturating_add_signed(delta).min(spans.len() - 1);
+        let next = from.saturating_add_signed(delta).min(chat.turns().len() - 1);
         chat.set_mark(next);
-        self.place_window(spans[next].start);
+        if let Some(start) = blocks.turn(next).map(|at| blocks.start(at)) {
+            self.place_window(start);
+        }
     }
 
     pub fn jump_end(&mut self, first: bool) {
