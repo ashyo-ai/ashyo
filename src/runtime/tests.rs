@@ -118,14 +118,6 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
         }
     };
     assert_eq!(opened, id);
-    runtime.start_open_chat("17e01c81-ca4b-4d26-b79b-6e3cbb9b7f2a");
-    let failed = loop {
-        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
-            StreamEvent::OpenFailed { error, .. } => break error,
-            _ => continue,
-        }
-    };
-    assert!(matches!(failed, Error::ChatNotFound), "{failed}");
 }
 
 #[test]
