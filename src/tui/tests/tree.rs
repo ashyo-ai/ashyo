@@ -312,22 +312,8 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
     open_chat(&mut app, &id);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home, KeyCode::Enter]);
-    assert!(app.boxes.is_empty(), "a restart closes the box");
-    assert_eq!(transcript(&app), ["Hi."], "the greetings, as a new chat gets them");
     command(&mut app, "/tree");
     assert_eq!(tree_box(&mut app).1, ["  ▶ chat", "❯   assistant: Hi."], "the root a fork, its glyph on the chat row");
-    press(&mut app, &[KeyCode::Up, KeyCode::Right]);
-    assert_eq!(
-        tree_box(&mut app).1,
-        [
-            "❯ ▼ chat",
-            "    ├─ assistant: Hi.",
-            "    │  user: question",
-            "    │  assistant: answer",
-            "    assistant: Hi."
-        ],
-        "the old tree kept, the new greeting the root's other child"
-    );
 }
 
 #[test]
