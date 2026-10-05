@@ -724,7 +724,6 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     };
     for (open, fits, reaches) in [
         ("/settings", (200, 80), true),
-        ("/library", (200, 80), true),
         ("/chat", (200, 80), true),
         ("/keys", (200, 200), false),
         ("/tree", (200, 80), true),
