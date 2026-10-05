@@ -785,6 +785,20 @@ fn endpoint_urls_use_the_connections_fields_the_provider_shares() {
 }
 
 #[test]
+fn the_endpoint_label_names_the_host_and_port_the_chat_s_protocol_reaches() {
+    let mut config = config();
+    let mut chat = local_chat(&mut config);
+    assert_eq!(runtime::endpoint_label(&chat, &config).as_deref(), Some("127.0.0.1:5002"));
+    chat.state.connection.overrides = map(json!({"address": ""}));
+    assert_eq!(runtime::endpoint_label(&chat, &config), None, "no usable URL");
+    chat.state.connection.preset = name("Router");
+    assert_eq!(runtime::endpoint_label(&chat, &config).as_deref(), Some("openrouter.ai:443"));
+    chat.state.connection.preset = None;
+    chat.state.connection.overrides.clear();
+    assert_eq!(runtime::endpoint_label(&chat, &config), None, "no provider");
+}
+
+#[test]
 fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let mut value = config_value();
     value["connection_presets"][0]["protocol"] = json!("chat_completions");

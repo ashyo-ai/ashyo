@@ -37,6 +37,13 @@ fn protocol_intent(protocol: Protocol) -> EndpointIntent {
     }
 }
 
+pub fn endpoint_label(chat: &Chat, config: &Config) -> Option<String> {
+    let protocol = chat.protocol(config)?;
+    let url = chat.endpoint_url(config, protocol_intent(protocol)).ok()??;
+    let (host, port) = transport::address(&url).ok()?;
+    Some(transport::label(&host, port))
+}
+
 fn endpoint_down_or_stopped(error: &(dyn std::error::Error + 'static)) -> bool {
     std::iter::successors(Some(error), |error| error.source()).any(|error| {
         matches!(
@@ -104,13 +111,6 @@ impl<'a> Connection<'a> {
         let url = self.chat.endpoint_url(&self.config, intent)?;
         self.urls.borrow_mut().insert(intent, url.clone());
         Ok(url)
-    }
-
-    pub fn endpoint(&self) -> Option<String> {
-        let protocol = self.chat.protocol(&self.config)?;
-        let url = self.url(protocol_intent(protocol)).ok()??;
-        let (host, port) = transport::address(&url).ok()?;
-        Some(transport::label(&host, port))
     }
 
     pub(crate) fn setting(&self, key: &str) -> String {

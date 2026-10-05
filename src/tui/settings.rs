@@ -1,4 +1,4 @@
-use ashyo::chat::Setting;
+use ashyo::chat::{Chat, Setting};
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
 use ashyo::transport::{EndpointReport, Status, TransportStatus};
@@ -106,11 +106,14 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
         Ok(setting_value(setting, Control::TextArea))
     };
     let descriptions = [description(Kind::Persona)?, description(Kind::Character)?];
-    let connection = match chat_id {
-        Some(id) => runtime.connection(id),
-        None => runtime.default_connection(),
+    let endpoint = match chat_id {
+        Some(id) => runtime.with_chat(id, |chat| runtime::endpoint_label(chat, &config)).ok().flatten(),
+        None => {
+            let mut chat = Chat::new(None);
+            chat.state = config.defaults.clone();
+            runtime::endpoint_label(&chat, &config)
+        }
     };
-    let endpoint = connection.ok().and_then(|connection| connection.endpoint());
     Ok((settings, descriptions, appearance_values(&config.ui.values()), endpoint))
 }
 

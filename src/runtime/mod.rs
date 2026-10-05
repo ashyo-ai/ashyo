@@ -39,7 +39,7 @@ use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
 pub use catalog::{Catalog, CatalogEntry};
 pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
-pub use provider::Connection;
+pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
 pub use transport::{Claim, Gate, Response};
 pub use worker::{Answer, Notify, Worked};
