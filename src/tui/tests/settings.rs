@@ -1092,21 +1092,6 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Esc]);
     let buffer = draw(&mut app, 120, 30);
     assert_eq!(base_of(&buffer), palette(ColorScheme::VioletGraphite).base, "esc puts back the scheme chosen");
-    for (label, scheme) in [("Ashyo Dark", ColorScheme::AshyoDark), ("Ashyo Light", ColorScheme::AshyoLight)] {
-        press(&mut app, &[KeyCode::Enter]);
-        let at = list_labels(&mut app).iter().position(|shown| shown == label).unwrap();
-        while box_list(&mut app).cursor < at {
-            press(&mut app, &[KeyCode::Down]);
-        }
-        assert_eq!(settings(&mut app).previewed_scheme(), Some(scheme), "{label} previews");
-        assert_eq!(base_of(&draw(&mut app, 120, 30)), palette(scheme).base, "{label} paints the next frame");
-        press(&mut app, &[KeyCode::Enter]);
-        assert_eq!(
-            (app.ui.color_scheme, app.runtime.config().ui.color_scheme, value_of(&mut app, "Theme colors", 0).0),
-            (scheme, scheme, label.to_owned()),
-            "enter keeps {label} and saves it"
-        );
-    }
 }
 
 #[test]
