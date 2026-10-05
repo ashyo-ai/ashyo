@@ -774,6 +774,7 @@ impl App {
                 QUIT if text == QUIT => self.request_quit(),
                 SETTINGS if text == SETTINGS => self.command(Action::OpenSettings),
                 LIBRARY if text == LIBRARY => self.command(Action::OpenLibrary),
+                KEYS | QUIT | SETTINGS | LIBRARY => self.refuse_command(usage(name)),
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
                 CHAT => self.refuse_command(usage("/chat [temp]")),
@@ -797,8 +798,7 @@ impl App {
                     }
                 }
                 INSPECTOR => self.refuse_command(usage(INSPECTOR)),
-                RENAME if temporary => {}
-                RENAME => self.command(Action::RenameChat(argument.to_owned())),
+                RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
                 _ => self.refuse_command(Failure::refusal(format!("unknown command {name}"))),
             };
         }

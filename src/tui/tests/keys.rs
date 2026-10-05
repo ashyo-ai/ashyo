@@ -654,9 +654,15 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     }
     let first = new_chat(&mut app);
     assert!(app.boxes.is_empty() && shown_chat(&app).view.name.is_none(), "unnamed");
-    for (text, usage) in
-        [("/new now", "usage: /new"), ("/close now", "usage: /close"), ("/chat nope", "usage: /chat [temp]")]
-    {
+    for (text, usage) in [
+        ("/new now", "usage: /new"),
+        ("/close now", "usage: /close"),
+        ("/chat nope", "usage: /chat [temp]"),
+        ("/quit now", "usage: /quit"),
+        ("/keys x", "usage: /keys"),
+        ("/settings x", "usage: /settings"),
+        ("/library x", "usage: /library"),
+    ] {
         command(&mut app, text);
         assert_eq!(refused(&mut app).as_deref(), Some(usage));
     }
@@ -686,10 +692,8 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     );
     type_text(&mut app, "rename Tea");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(
-        composer(&app).is_empty() && take_report(&mut app).is_none() && shown_chat(&app).view.name.is_none(),
-        "typed anyway it runs nothing"
-    );
+    assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"), "typed anyway it is unknown");
+    assert!(composer(&app).is_empty() && shown_chat(&app).view.name.is_none());
     command(&mut app, "/close");
     assert!(shown_chat(&app).id == first && app.parked.is_empty(), "closed, it is gone");
     command(&mut app, "/chat temp");
