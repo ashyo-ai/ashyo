@@ -494,7 +494,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
 
 #[test]
 fn the_title_row_runs_the_samplers_and_connection_actions() {
-    let (mut app, _events) = start("settings-actions");
+    let (mut app, events) = start("settings-actions");
     let warm = json!({"temperature": 0.5}).as_object().unwrap().clone();
     app.runtime.save_library_object(Kind::ChatCompletions, None, "Warm", &warm).unwrap();
     let id = new_chat(&mut app);
@@ -557,6 +557,19 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     );
     app.perform(Action::Set(Target::Connection("model"), json!("test/other")));
     assert!(live(&mut app), "live again on a change");
+    select_row(&mut app, "Connection", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    let stale = settings(&mut app).content.testing.expect("a test in flight");
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Connecting");
+    app.perform(Action::Set(Target::Connection("model"), json!("test/third")));
+    assert!(with_row(&mut app, "Connection", 0, |row| row.runs.is_some()), "a change drops the test in flight");
+    events.send(StreamEvent::Answered { request: stale, answer: Answer::ConnectionTested }).unwrap();
+    app.drain_events();
+    assert_eq!(
+        (settings(&mut app).content.verdict.clone(), failure(&mut app)),
+        (None, None),
+        "the superseded answer sets nothing"
+    );
 }
 
 #[test]
@@ -586,9 +599,16 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     assert_eq!(value_of(&mut app, "Context size", 0).0, "None");
     select_row(&mut app, "Connection", 0);
     press(&mut app, &[KeyCode::Enter]);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while value_of(&mut app, "Context size", 0).0 != "13312" {
+        assert!(Instant::now() < deadline, "the test never learned it");
+        std::thread::sleep(Duration::from_millis(2));
+        app.refresh();
+    }
+    assert!(settings(&mut app).content.testing.is_some(), "a re-read before the answer keeps the test");
     settle(&mut app);
-    assert_eq!(value_of(&mut app, "Context size", 0).0, "13312", "the test learned it");
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));
+    assert_eq!(settings(&mut app).content.verdict, Some(Ok(())), "the verdict, not the live status");
     std::thread::sleep(Duration::from_millis(300));
     app.drain_events();
     app.tick();

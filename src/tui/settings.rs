@@ -117,6 +117,12 @@ fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     Ok((settings, descriptions, appearance_values(&config.ui.values()), endpoint))
 }
 
+fn without_learned(settings: &ChatSettings) -> ChatSettings {
+    let mut settings = settings.clone();
+    settings.connection.connection_fields.retain(|field| field.key != "context_size");
+    settings
+}
+
 fn status_line(changes: usize) -> Line<'static> {
     match changes {
         0 => Line::styled("No unsaved changes.", fg(P.muted)),
@@ -148,6 +154,9 @@ impl Board<Settings> {
         let content = &mut self.content;
         if settings != content.settings {
             content.verdict = None;
+            if content.testing.is_some() && without_learned(&settings) != without_learned(&content.settings) {
+                content.testing = None;
+            }
         }
         content.settings = settings;
         content.descriptions = descriptions;
