@@ -12,7 +12,7 @@ use ureq::unversioned::resolver::DefaultResolver;
 use ureq::unversioned::transport::{
     Buffers, ConnectProxyConnector, ConnectionDetails, Connector, NextTimeout, RustlsConnector, TcpConnector, Transport,
 };
-use ureq::{Agent, Body, BodyReader, RequestBuilder};
+use ureq::{Agent, Body, BodyReader, RequestBuilder, Timeout};
 
 use super::endpoint::{GATED_CONNECT_TIMEOUT, WAIT_INTERVAL};
 
@@ -145,6 +145,7 @@ fn headers<B>(builder: RequestBuilder<B>, headers: &[(String, String)]) -> Reque
 
 fn classify<T>(error: ureq::Error) -> Reply<T> {
     match error {
+        ureq::Error::Timeout(Timeout::Connect) => Reply::Failed(error.to_string()),
         ureq::Error::Timeout(_) => Reply::TimedOut,
         ureq::Error::Io(ref inner) if inner.kind() == io::ErrorKind::TimedOut => Reply::TimedOut,
         ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed => {
@@ -284,5 +285,17 @@ pub(crate) fn post_secret(
     match body {
         Ok(body) => Reply::Ok((status, body)),
         Err(error) => classify(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_connect_timeout_is_a_failure_and_a_receive_timeout_a_stall() {
+        let connect = classify::<()>(ureq::Error::Timeout(Timeout::Connect));
+        assert!(matches!(connect, Reply::Failed(ref message) if message == "timeout: connect"));
+        assert!(matches!(classify::<()>(ureq::Error::Timeout(Timeout::RecvResponse)), Reply::TimedOut));
     }
 }
