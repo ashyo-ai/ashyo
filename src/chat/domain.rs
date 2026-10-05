@@ -11,7 +11,7 @@ use super::{
     TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, builtin};
-use crate::context::{ItemIndex, Snapshot};
+use crate::context::{ItemIndex, Snapshot, hash_context_content};
 use crate::prompt::apply_context_formatting;
 use crate::text::{WHITESPACE, trim_whitespace};
 use crate::transport::Request;
@@ -332,6 +332,27 @@ impl Chat {
         let (turn, message) = self.message_position(id)?;
         self.unsaved.change(&self.turns[turn].id);
         Ok(&mut self.turns_mut()[turn].alternates[message])
+    }
+
+    pub fn stamp_content_tokens(&mut self, stamps: &HashMap<String, (u64, String)>) {
+        let stamped: Vec<(usize, usize, u64, &String)> = (self.turns.iter().enumerate())
+            .flat_map(|(turn, t)| {
+                (t.alternates.iter().enumerate()).filter_map(move |(message, m)| {
+                    let (tokens, hash) = stamps.get(m.id())?;
+                    (hash_context_content(m.content()) == *hash).then_some((turn, message, *tokens, hash))
+                })
+            })
+            .collect();
+        if stamped.is_empty() {
+            return;
+        }
+        let turns = self.turns_mut();
+        for &(turn, message, tokens, hash) in &stamped {
+            turns[turn].alternates[message].stamp_content_tokens(tokens, hash.clone());
+        }
+        for (turn, ..) in stamped {
+            self.unsaved.change(&self.turns[turn].id);
+        }
     }
 
     pub fn message_turn(&self, id: &str) -> Result<&Turn> {
@@ -723,5 +744,37 @@ mod tests {
         chat.switch_leaf(Some(&first)).unwrap();
         chat.register_turn(said(&chat, None));
         check(&chat, 1, "a stale placement");
+    }
+
+    #[test]
+    fn a_batch_stamps_each_message_whose_content_it_counted_and_marks_only_their_turns() {
+        let mut chat = Chat::new(None);
+        for _ in 0..4 {
+            chat.register_turn(said(&chat, None));
+        }
+        chat.append_message(&chat.turns[1].id.clone(), Message::Human(HumanMessage::new(&chat, "Hey.".to_owned())))
+            .unwrap();
+        chat.unsaved = Unsaved::default();
+        let id = |turn: usize, message: usize| chat.turns[turn].alternates[message].id().to_owned();
+        let hi = hash_context_content("Hi.");
+        let stale =
+            HashMap::from([(id(2, 0), (5, hash_context_content("Bye."))), ("unknown".to_owned(), (6, hi.clone()))]);
+        let mut stamps = stale.clone();
+        stamps.extend([(id(0, 0), (3, hi.clone())), (id(1, 0), (4, hi.clone()))]);
+        let (shared, revision) = (chat.clone(), chat.revision());
+        chat.stamp_content_tokens(&stale);
+        assert!(
+            Arc::ptr_eq(&chat.turns, &shared.turns) && chat.revision() == revision,
+            "nothing stamped, nothing moved"
+        );
+        assert_eq!(chat.unsaved, Unsaved::default());
+        chat.stamp_content_tokens(&stamps);
+        let counts: Vec<Vec<_>> = (chat.turns.iter())
+            .map(|turn| turn.alternates.iter().map(|message| message.content_tokens().0).collect())
+            .collect();
+        assert_eq!(counts, [vec![Some(3)], vec![Some(4), None], vec![None], vec![None]]);
+        assert_eq!(chat.turns[1].alternates[0].content_tokens().1, Some(hi.as_str()));
+        let touched: std::collections::HashSet<&String> = chat.unsaved.touched().collect();
+        assert_eq!(touched, [&chat.turns[0].id, &chat.turns[1].id].into());
     }
 }
