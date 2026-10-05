@@ -164,9 +164,7 @@ impl Tree {
     fn says(&self, node: usize, words: &[(String, bool)]) -> bool {
         let in_order = |text: &str, lowered: &str| {
             let after = |at: usize, (word, exact): &(String, bool)| {
-                let rest =
-                    Some(&(if *exact { text } else { lowered })[at..]).filter(|rest| rest.contains(word.as_str()));
-                rest.and_then(|rest| rest.find(word.as_str())).map(|found| at + found + word.len())
+                (if *exact { text } else { lowered })[at..].find(word.as_str()).map(|found| at + found + word.len())
             };
             words.iter().try_fold(0, after).is_some()
         };
