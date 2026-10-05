@@ -304,7 +304,11 @@ impl Runtime {
                 }
                 Some(Err(source)) => {
                     self.note_failure(&claim);
-                    return Err(Error::Read(source));
+                    return Err(if source.kind() == io::ErrorKind::InvalidData {
+                        Error::NotText(source)
+                    } else {
+                        Error::Read(source)
+                    });
                 }
             };
             trace!("{} sent event {event:?}", claim.label);
