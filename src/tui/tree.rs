@@ -95,6 +95,7 @@ pub struct Tree {
     pub cursor: usize,
     pub offset: usize,
     popup: Option<Popup>,
+    labeling: String,
     drawn: Option<(Shape, Vec<Line<'static>>)>,
     searching: Option<Pending>,
     #[cfg(test)]
@@ -117,6 +118,7 @@ impl Tree {
             cursor: 0,
             offset: 0,
             popup: None,
+            labeling: String::new(),
             drawn: None,
             searching: None,
             #[cfg(test)]
@@ -347,6 +349,7 @@ impl Tree {
             cursor: 0,
             offset: 0,
             popup: None,
+            labeling: String::new(),
             drawn: None,
             searching: None,
             #[cfg(test)]
@@ -436,10 +439,10 @@ impl Tree {
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
-        let chosen = self.rows.get(self.cursor).cloned();
         if self.popup.is_some() {
-            return self.label_key(key, chosen);
+            return self.label_key(key);
         }
+        let chosen = self.rows.get(self.cursor).cloned();
         match key.code {
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|this| this.search.clear()),
@@ -451,6 +454,7 @@ impl Tree {
             _ if control('l') => {
                 if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
                     let label = self.label_of(node).unwrap_or_default().to_owned();
+                    self.labeling = self.key(node);
                     self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", None, label) });
                 }
             }
@@ -506,7 +510,7 @@ impl Tree {
         }
     }
 
-    fn label_key(&mut self, key: KeyEvent, chosen: Option<TreeRow>) -> Command {
+    fn label_key(&mut self, key: KeyEvent) -> Command {
         let Some(popup) = &mut self.popup else {
             return Command::None;
         };
@@ -518,16 +522,11 @@ impl Tree {
             }
             Outcome::None | Outcome::Chose(_) => return Command::None,
         };
-        let node = chosen.map(|row| row.node);
-        let turn = node.and_then(|node| self.id(node)).map(str::to_owned);
-        let (Some(node), Some(turn)) = (node, turn) else {
-            self.popup = None;
-            return Command::None;
-        };
+        let turn = self.labeling.clone();
         let text = text.trim();
         if !text.is_empty() {
             Command::Do(Action::LabelTurn(turn, text.to_owned()))
-        } else if self.label_of(node).is_some() {
+        } else if self.tree.turns.iter().any(|shown| shown.id == turn && shown.label.is_some()) {
             Command::Do(Action::ClearLabel(turn))
         } else {
             self.popup = None;
@@ -586,16 +585,23 @@ impl Tree {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &TABS, index(self.view));
         let list = self.search.draw(buffer, window);
+        let row = self.draw_rows(buffer, list);
+        if let (Some(popup), Some(row)) = (&mut self.popup, row) {
+            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
+        }
+    }
+
+    fn draw_rows(&mut self, buffer: &mut Buffer, list: Rect) -> Option<usize> {
         if self.searching() {
             draw_empty(buffer, list, SEARCHING);
-            return;
+            return Some(0);
         }
         let visible = usize::from(list.height);
         let total = self.rows.len();
         let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
         if total == 0 {
             draw_empty(buffer, list, &format!("(nothing here says \"{}\" — esc clears it)", self.search.text()));
-            return;
+            return Some(0);
         }
         self.cursor = self.cursor.min(total - 1);
         self.offset = follow_row(self.offset, self.cursor, visible, total);
@@ -610,10 +616,7 @@ impl Tree {
         let band = Style::new().bg(P.selected_bg);
         draw_window(buffer, list, (&lines, total), self.offset, Some(self.cursor), Some(band), true);
         self.drawn = Some((shape, lines));
-        let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
-        if let (Some(popup), Some(row)) = (&mut self.popup, row) {
-            popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
-        }
+        self.cursor.checked_sub(self.offset).filter(|&row| row < visible)
     }
 }
 

@@ -545,6 +545,21 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
         ["🔍 fourth", "❯   user: fourth question"],
         "refreshed, the refreshed tree's rows"
     );
+    ctrl(&mut app, 'l');
+    type_text(&mut app, "kept");
+    let held = hold.lock().unwrap();
+    add_user_turn(&app, &id, "fifth question");
+    app.refresh();
+    assert_eq!(
+        tree_box(&mut app).1[..3],
+        ["🔍 fourth".to_owned(), "  (searching…)".to_owned(), format!("  ╭─ Label {}╮", "─".repeat(LABEL_LIMIT - 6))],
+        "the popup stays drawn while the refreshed tree searches"
+    );
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(popup(&app).is_none(), "enter with no row shown still labels");
+    drop(held);
+    landed(&mut app);
+    assert_eq!(tree_box(&mut app).1[1..], ["❯   [kept] user: fourth question"], "the turn the popup was opened on");
     press(&mut app, &[KeyCode::Esc]);
 
     let held = hold.lock().unwrap();
