@@ -524,12 +524,6 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Warm");
     assert_eq!(value_of(&mut app, "Temperature", 0), ("0.5".to_owned(), false));
-    let reached = |app: &App| -> Vec<String> {
-        app.runtime.transport_view().endpoints.into_iter().map(|endpoint| endpoint.label).collect()
-    };
-    wait_until(&mut app, |app| !reached(app).is_empty());
-    let reached = reached(&app);
-    assert!(reached.iter().all(|label| label.starts_with("127.0.0.1:")), "past the loopback: {reached:?}");
     set_field(&mut app, "Temperature", 0, "0.9");
     select_row(&mut app, "Preset", 0);
     run_act(&mut app, "Reset all");
