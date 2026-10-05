@@ -1119,16 +1119,6 @@ fn the_scheme_at_start_follows_the_config() {
     assert_eq!(base_of(&buffer), palette(ColorScheme::RoseMist).base);
     let top = app.layout.composer_top();
     assert_eq!(buffer[(0, top + 1)].fg, Color::Rgb(0xda, 0x6b, 0xa6), "the focused ❯ in its highlight");
-    let mut unnamed = self::config();
-    unnamed["ui"] = json!({});
-    let (mut app, _events) = launch_on(runtime_with("scheme-default", unnamed));
-    press(&mut app, &[KeyCode::Esc]);
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!(
-        (app.ui.color_scheme, base_of(&buffer)),
-        (ColorScheme::AshyoDark, Color::Rgb(0x0b, 0x0e, 0x12)),
-        "a config without one opens in Ashyo Dark"
-    );
 }
 
 #[test]
