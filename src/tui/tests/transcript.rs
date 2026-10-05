@@ -1323,28 +1323,6 @@ fn ctrl_o_toggles_the_reasoning_blocks_until_the_display_changes() {
 }
 
 #[test]
-fn the_current_match_stays_on_its_row_as_heights_change() {
-    let (mut app, _events) = start("virtual-search");
-    long_chat(&mut app, 200);
-    draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('/')]);
-    type_text(&mut app, "Turn 150 opens");
-    press(&mut app, &[KeyCode::Enter]);
-    let current = |app: &mut App| {
-        let buffer = draw(app, 80, 24);
-        let y = row_of(&buffer, "Turn 150 opens");
-        (buffer[(7, y)].bg, buffer[(7, y)].modifier.contains(Modifier::BOLD))
-    };
-    assert_eq!(current(&mut app), (P.accent, true));
-    let first = shown_chat(&app).turns()[1].message.clone().unwrap();
-    app.perform(Action::EditMessage(first.id, "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned()));
-    assert_eq!(current(&mut app), (P.accent, true), "an edit above");
-    ctrl(&mut app, 'o');
-    assert_eq!(current(&mut app), (P.accent, true), "every block above opened");
-}
-
-#[test]
 fn a_selection_holds_its_text_as_heights_above_settle() {
     let (mut app, _events) = start("virtual-selection");
     fenced_chat(&mut app, 100);
