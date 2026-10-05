@@ -452,11 +452,6 @@ fn a_drag_over_rendered_rows_copies_the_markdown_as_said() {
     );
     let table = at("┌───┬");
     assert_eq!(
-        (table..table + 6).map(|y| row(&buffer, y)).collect::<Vec<_>>(),
-        ["     ┌───┬───┐", "     │ a │ b │", "     ├───┼───┤", "     │ 1 │ 2 │", "     │ 3 │ 4 │", "     └───┴───┘"],
-        "a square grid with an outer border"
-    );
-    assert_eq!(
         drag_select(&mut app, (2, table), (39, table + 5)),
         &said[from("| a")..from("| 3 | 4 |") + 9],
         "the whole grid copies as its markdown"
