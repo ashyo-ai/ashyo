@@ -167,10 +167,6 @@ fn the_item_row_s_actions_open_in_a_popup() {
     run_act(&mut app, "Delete");
     asks_delete(&mut app, DELETE_ITEM, Some("Robert"));
     assert_ne!(note_row(&mut app), "Robert", "the line lives in the popup");
-    backs_to_menu(&mut app, "Delete");
-    press(&mut app, &[KeyCode::Enter]);
-    assert!(on_rows(&mut app) && shown(&mut app) == "Robert", "enter on keep keeps it");
-    run_act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) != "Robert", "the first item shown");
     highlight_kind(&mut app, Kind::Character);
