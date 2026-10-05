@@ -191,13 +191,11 @@ fn every_control_displays_a_value_as_its_one_text() {
     let names = [LabeledOption { value: "always", label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
-    let cases: [(Control, Value, &str); 29] = [
+    let cases: [(Control, Value, &str); 27] = [
         (Enum, json!("always"), "Always"),
         (Enum, json!("never"), "never"),
         (Boolean, json!(false), "[ ]"),
         (Boolean, json!(true), "[x]"),
-        (Secret, json!(" "), "No key"),
-        (Secret, json!("sk-1"), "Saved key"),
         (TextList, json!([]), "None"),
         (TextList, json!(["Hi."]), "1 entry"),
         (TextList, json!(["Hi.", "Hey."]), "2 entries"),

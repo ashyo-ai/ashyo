@@ -3,7 +3,6 @@ use strum::IntoStaticStr;
 
 use crate::chat::Result;
 use crate::json::plain;
-use crate::text::is_blank;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -131,10 +130,6 @@ pub(super) fn grouped<F: Valued, V>(
     Ok((groups, valued))
 }
 
-pub(super) fn secret_present(value: &Value) -> bool {
-    value.as_str().is_some_and(|text| !is_blank(text))
-}
-
 pub fn display(value: &Value, control: Control, options: &[LabeledOption], order: &[&str]) -> String {
     let labels = || -> Vec<&str> {
         let indices = value.as_array().into_iter().flatten();
@@ -145,7 +140,6 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             .iter()
             .find(|option| value.as_str() == Some(option.value))
             .map_or_else(|| plain(value), |option| option.label.to_owned()),
-        (Control::Secret, _) => if secret_present(value) { "Saved key" } else { "No key" }.to_owned(),
         (Control::TextList, _) => match value.as_array().map_or(0, Vec::len) {
             0 => "None".to_owned(),
             1 => "1 entry".to_owned(),

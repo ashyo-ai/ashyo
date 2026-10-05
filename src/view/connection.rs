@@ -113,12 +113,7 @@ pub(super) fn chat_value(state: &State, config: &Config, field: &ConnectionField
     let overridden = state.overrides(Kind::Connection).and_then(|overrides| overrides.get(field.key));
     let shown = |value: &Value| display(value, field.control, &[], &[]);
     let (display, inherited_display) = (shown(&setting.value), shown(&setting.base));
-    Ok(ChatValue {
-        value: if field.control == Control::Secret { Value::Null } else { setting.value },
-        display,
-        inherited_display,
-        overridden: overridden.is_some(),
-    })
+    Ok(ChatValue { value: setting.value, display, inherited_display, overridden: overridden.is_some() })
 }
 
 pub(super) fn library_value(
@@ -132,8 +127,5 @@ pub(super) fn library_value(
     {
         value = provider.field(field.key);
     }
-    LibraryValue {
-        display: display(&value, field.control, &[], &[]),
-        value: if field.control == Control::Secret { Value::Null } else { value },
-    }
+    LibraryValue { display: display(&value, field.control, &[], &[]), value }
 }
