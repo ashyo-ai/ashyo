@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Turn};
+use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, TreeViewKind, Turn};
 use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -51,7 +51,7 @@ use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::theme::{self, P, palette};
-use super::tree::{DRAWN_ROWS, LAID_TREES, LOWERED_TEXTS, Tree, View as TreeView};
+use super::tree::{DRAWN_ROWS, LAID_TREES, LOWERED_TEXTS, Tree};
 
 fn config() -> Value {
     json!({
@@ -1142,7 +1142,7 @@ enum After {
     Cursor(usize),
     Rows(&'static [&'static str]),
     Len(usize),
-    View(TreeView),
+    View(TreeViewKind),
 }
 
 fn all_rows(app: &App) -> Vec<super::chat::Row> {

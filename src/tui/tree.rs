@@ -24,7 +24,7 @@ const ROOT: usize = 0;
 
 const ROOT_LABEL: &str = "chat";
 
-const VIEWS: [(View, &str); 2] = [(View::All, "All"), (View::ActiveBranch, "Active branch")];
+const VIEWS: [(TreeViewKind, &str); 2] = [(TreeViewKind::All, "All"), (TreeViewKind::ActiveBranch, "Active branch")];
 
 const TABS: [(&str, bool); 2] = [(VIEWS[0].1, true), (VIEWS[1].1, true)];
 
@@ -38,41 +38,6 @@ thread_local! {
     pub static LAID_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static DRAWN_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static LOWERED_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum View {
-    All,
-    ActiveBranch,
-}
-
-impl From<TreeViewKind> for View {
-    fn from(kind: TreeViewKind) -> View {
-        match kind {
-            TreeViewKind::All => View::All,
-            TreeViewKind::ActiveBranch => View::ActiveBranch,
-        }
-    }
-}
-
-impl View {
-    fn toggled(self) -> View {
-        match self {
-            View::All => View::ActiveBranch,
-            View::ActiveBranch => View::All,
-        }
-    }
-
-    fn index(self) -> usize {
-        VIEWS.iter().position(|&(view, _)| view == self).unwrap_or(0)
-    }
-
-    fn kind(self) -> TreeViewKind {
-        match self {
-            View::All => TreeViewKind::All,
-            View::ActiveBranch => TreeViewKind::ActiveBranch,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -120,7 +85,7 @@ struct Pending {
 
 pub struct Tree {
     tree: Arc<TreeView>,
-    pub view: View,
+    pub view: TreeViewKind,
     pub search: Search,
     expanded: HashSet<String>,
     rows: Vec<TreeRow>,
@@ -140,7 +105,7 @@ type Shape = (usize, usize, usize);
 impl Tree {
     pub fn new(tree: TreeView) -> Tree {
         let mut this = Tree {
-            view: tree.kind.into(),
+            view: tree.kind,
             tree: Arc::new(tree),
             search: Search::default(),
             expanded: HashSet::new(),
@@ -257,7 +222,7 @@ impl Tree {
             on_path[node] = true;
             step = parents[node];
         }
-        let shows = |node: usize| self.view == View::All || on_path[node];
+        let shows = |node: usize| self.view == TreeViewKind::All || on_path[node];
         let exact = |word: &str| word.chars().any(char::is_uppercase);
         let typed = self.search.text().split_whitespace().map(|word| (word, exact(word)));
         let words: Vec<(String, bool)> =
@@ -446,13 +411,13 @@ impl Tree {
         self.search.listed(visible.saturating_sub(1))
     }
 
-    fn show(&mut self, view: View) -> Command {
+    fn show(&mut self, view: TreeViewKind) -> Command {
         self.narrow(|this| this.view = view);
-        Command::Do(Action::SetTreeView(view.kind()))
+        Command::Do(Action::SetTreeView(view))
     }
 
     pub fn click_tab(&mut self, x: u16, window: Rect) -> Command {
-        match tabs::hit(tabs::split(window).0, &TABS, self.view.index(), x) {
+        match tabs::hit(tabs::split(window).0, &TABS, index(self.view), x) {
             Some(at) if self.popup.is_none() => self.show(VIEWS[at].0),
             _ => Command::None,
         }
@@ -480,7 +445,7 @@ impl Tree {
             KeyCode::Tab | KeyCode::BackTab
                 if key.modifiers.is_empty() || key.code == KeyCode::BackTab && key.modifiers == KeyModifiers::SHIFT =>
             {
-                return self.show(self.view.toggled());
+                return self.show(toggled(self.view));
             }
             _ if control('l') => {
                 if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
@@ -618,7 +583,7 @@ impl Tree {
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (bar, window) = tabs::split(window);
-        tabs::draw(buffer, bar, &TABS, self.view.index());
+        tabs::draw(buffer, bar, &TABS, index(self.view));
         let list = self.search.draw(buffer, window);
         if self.searching() {
             draw_empty(buffer, list, SEARCHING);
@@ -649,6 +614,17 @@ impl Tree {
             popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
         }
     }
+}
+
+fn toggled(view: TreeViewKind) -> TreeViewKind {
+    match view {
+        TreeViewKind::All => TreeViewKind::ActiveBranch,
+        TreeViewKind::ActiveBranch => TreeViewKind::All,
+    }
+}
+
+fn index(view: TreeViewKind) -> usize {
+    VIEWS.iter().position(|&(shown, _)| shown == view).unwrap_or(0)
 }
 
 fn lower(text: &str) -> String {

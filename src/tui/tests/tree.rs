@@ -106,7 +106,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         (&[KeyCode::Home, KeyCode::Right], Len(7), "nor right on a row without a glyph"),
         (&[KeyCode::Left], Len(7), "nor left"),
         (&[KeyCode::Down, KeyCode::Down, KeyCode::Left, KeyCode::End], Rows(&TREE_ROWS), "left folds the fork back"),
-        (&[KeyCode::Tab], View(TreeView::ActiveBranch), "tab: the active branch"),
+        (&[KeyCode::Tab], View(TreeViewKind::ActiveBranch), "tab: the active branch"),
         (
             &[],
             Rows(&[
@@ -118,9 +118,9 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
             ]),
             "only the path, without forks or glyphs, its text where it stood",
         ),
-        (&[KeyCode::Tab], View(TreeView::All), "tab: back to all"),
-        (&[KeyCode::BackTab], View(TreeView::ActiveBranch), "shift+tab toggles too"),
-        (&[KeyCode::BackTab], View(TreeView::All), "and back"),
+        (&[KeyCode::Tab], View(TreeViewKind::All), "tab: back to all"),
+        (&[KeyCode::BackTab], View(TreeViewKind::ActiveBranch), "shift+tab toggles too"),
+        (&[KeyCode::BackTab], View(TreeViewKind::All), "and back"),
     ] {
         press(&mut app, keys);
         match after {
@@ -521,7 +521,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let held = hold.lock().unwrap();
     type_text(&mut app, "second");
     press(&mut app, &[KeyCode::Tab]);
-    assert!(tree(&mut app).view == TreeView::ActiveBranch && tree(&mut app).searching(), "tab restarts it");
+    assert!(tree(&mut app).view == TreeViewKind::ActiveBranch && tree(&mut app).searching(), "tab restarts it");
     drop(held);
     landed(&mut app);
     assert_eq!(
@@ -632,7 +632,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert!(app.boxes.is_empty(), "the second closes");
     command(&mut app, "/tree");
     let opened = tree(&mut app);
-    assert_eq!((opened.view, opened.search.text()), (TreeView::ActiveBranch, ""), "the view it closed on");
+    assert_eq!((opened.view, opened.search.text()), (TreeViewKind::ActiveBranch, ""), "the view it closed on");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS);
     press(&mut app, &[KeyCode::Enter]);
