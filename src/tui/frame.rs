@@ -381,11 +381,11 @@ impl App {
                 let range = &content.range;
                 let column = |at: usize, end: bool| {
                     let shown = content.lead + said.get(range.start..at).map_or(0, width);
-                    let shown = match content.cut {
-                        Some(cut) if shown > cut => cut + usize::from(end),
-                        _ => shown,
+                    let (shown, cut) = match content.cut {
+                        Some(cut) if shown > cut => (cut + usize::from(end), true),
+                        _ => (shown, false),
                     };
-                    shown.min(usize::from(text)) as u16
+                    (shown.min(usize::from(text)) as u16, cut)
                 };
                 for (n, found) in found.iter().enumerate() {
                     let (start, end) = (found.start.max(range.start), found.end.min(range.end));
@@ -397,8 +397,11 @@ impl App {
                     } else {
                         Style::new().bg(P.search).fg(P.search_text)
                     };
-                    let (from, to) = (column(start, false), column(end, true));
+                    let ((from, _), (to, cut)) = (column(start, false), column(end, true));
                     buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);
+                    if cut {
+                        break;
+                    }
                 }
             }
             if let (Some((start, end)), Some(source)) = (bounds, &row.source)

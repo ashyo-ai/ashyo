@@ -1562,7 +1562,7 @@ fn a_match_straddling_a_wrap_is_highlighted_on_both_rows() {
 #[test]
 fn a_match_in_a_cut_line_highlights_its_ellipsis() {
     let (mut app, _events) = start("search-cut");
-    reply_chat(&mut app, "```\nlet said = \"a code line far too wide, its needle cut\";\n```");
+    reply_chat(&mut app, "```\nlet said = \"a code line far too wide, its needle cut needle\";\n```");
     draw(&mut app, 40, 30);
     to_transcript(&mut app);
     find(&mut app, "needle");
