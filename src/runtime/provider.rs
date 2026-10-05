@@ -344,17 +344,7 @@ impl Runtime {
     }
 
     pub(super) fn stamp_content_tokens(&self, chat_id: &str, message_id: &str, tokens: u64, hash: String) -> bool {
-        let mut shared = self.lock();
-        let Some(chat) = shared.open_chat(chat_id) else {
-            return false;
-        };
-        match chat.find_message_mut(message_id) {
-            Ok(message) if hash_context_content(message.content()) == hash => {
-                message.stamp_content_tokens(tokens, hash);
-                true
-            }
-            _ => false,
-        }
+        self.lock().open_chat(chat_id).is_some_and(|chat| chat.stamp_message(message_id, tokens, hash))
     }
 
     pub(super) fn fetch_model_provider_list(&self, provider: &Provider) -> Result<Option<Vec<ModelProvider>>> {

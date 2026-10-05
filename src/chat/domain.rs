@@ -334,6 +334,18 @@ impl Chat {
         Ok(&mut self.turns_mut()[turn].alternates[message])
     }
 
+    pub fn stamp_message(&mut self, id: &str, tokens: u64, hash: String) -> bool {
+        let Ok((turn, message)) = self.message_position(id) else {
+            return false;
+        };
+        if hash_context_content(self.turns[turn].alternates[message].content()) != hash {
+            return false;
+        }
+        self.unsaved.change(&self.turns[turn].id);
+        self.turns_mut()[turn].alternates[message].stamp_content_tokens(tokens, hash);
+        true
+    }
+
     pub fn stamp_content_tokens(&mut self, stamps: &HashMap<String, (u64, String)>) {
         let stamped: Vec<(usize, usize, u64, &String)> = (self.turns.iter().enumerate())
             .flat_map(|(turn, t)| {
@@ -776,5 +788,19 @@ mod tests {
         assert_eq!(chat.turns[1].alternates[0].content_tokens().1, Some(hi.as_str()));
         let touched: std::collections::HashSet<&String> = chat.unsaved.touched().collect();
         assert_eq!(touched, [&chat.turns[0].id, &chat.turns[1].id].into());
+    }
+
+    #[test]
+    fn a_single_stamp_changes_its_turn_only_when_its_hash_matches() {
+        let mut chat = Chat::new(None);
+        chat.register_turn(said(&chat, None));
+        chat.unsaved = Unsaved::default();
+        let (id, revision) = (chat.turns[0].alternates[0].id().to_owned(), chat.revision());
+        assert!(!chat.stamp_message(&id, 3, hash_context_content("Stale.")));
+        assert!(!chat.stamp_message("unknown", 3, hash_context_content("Hi.")));
+        assert!(chat.unsaved == Unsaved::default() && chat.revision() == revision, "nothing stamped, nothing moved");
+        assert!(chat.stamp_message(&id, 3, hash_context_content("Hi.")));
+        assert_eq!(chat.turns[0].alternates[0].content_tokens().0, Some(3));
+        assert_eq!(chat.unsaved.touched().collect::<Vec<_>>(), [&chat.turns[0].id]);
     }
 }
