@@ -519,7 +519,7 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
 
 #[test]
 fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
-    let (mut app, events) = start("tree-searching");
+    let (mut app, _events) = start("tree-searching");
     let (id, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let landed = |app: &mut App| {
@@ -621,6 +621,9 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     command(&mut app, "/tree");
     assert!(tree(&mut app).search.is_empty() && !tree(&mut app).searching(), "nothing carried into the next tree");
 
+    let (mut app, events) = start("tree-searching-strays");
+    let (id, _) = forked_chat(&mut app);
+    command(&mut app, "/tree");
     let dropped = DROPPED_SEARCHES.with(Cell::get);
     let stray = |request| StreamEvent::Answered { request, answer: Answer::Worked(Worked(Box::new(()))) };
     for error in [Error::ChatNotLoaded, Error::ApiKeyRequired] {
