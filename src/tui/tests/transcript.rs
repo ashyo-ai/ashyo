@@ -901,7 +901,13 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     let (mut app, _events) = start("selecting");
     command(&mut app, "hello");
     assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
-    chat_with_turns(&mut app, 5);
+    let id = chat_with_turns(&mut app, 5);
+    assert_eq!(refused(&mut app), None, "a chat shown takes the no-chat refusal away");
+    command(&mut app, "/delete extra");
+    let other = saved_chat(&app, "Other");
+    open_chat(&mut app, &other);
+    assert_eq!(refused(&mut app), None, "another chat shown takes the refusal away");
+    open_chat(&mut app, &id);
     command(&mut app, "/delete extra");
     assert_eq!(refused(&mut app).as_deref(), Some("usage: /delete"));
     let buffer = draw(&mut app, 80, 24);

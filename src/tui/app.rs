@@ -993,10 +993,7 @@ impl App {
             return;
         }
         match self.temporary.take() {
-            Some((chat, transcript)) => {
-                self.chat = Some(chat);
-                self.transcript = transcript;
-            }
+            Some((chat, transcript)) => self.present(chat, transcript),
             None => self.show_next(),
         }
     }
@@ -1084,12 +1081,17 @@ impl App {
 
     fn show_chat(&mut self, chat: Chat, transcript: Transcript) {
         self.drop_temporary();
-        self.chat = Some(chat);
-        self.transcript = transcript;
+        self.present(chat, transcript);
         self.selection = Selection::default();
         self.menu = None;
         self.close_picker();
         self.set_focus(Focus::Composer);
+    }
+
+    fn present(&mut self, chat: Chat, transcript: Transcript) {
+        self.chat = Some(chat);
+        self.transcript = transcript;
+        self.refusal = None;
     }
 
     fn leave_chat(&mut self) {
@@ -1113,8 +1115,7 @@ impl App {
         self.set_focus(Focus::Composer);
         if !self.parked.is_empty() {
             let (chat, transcript) = self.parked.remove(0);
-            self.chat = Some(chat);
-            self.transcript = transcript;
+            self.present(chat, transcript);
         } else if !(self.boxes.iter()).any(|surface| matches!(surface, Surface::Picker(_))) {
             self.open_picker();
         }
