@@ -330,7 +330,7 @@ fn only_a_model_message_has_a_duration() {
 
 #[test]
 fn chat_duration_rounds_the_active_messages_sum() {
-    assert_eq!(Chat::new(None).duration(), 0);
+    assert_eq!(Chat::new(None).meta().duration, 0);
     let chat_with = |durations: &[f64]| {
         chat(
             durations
@@ -343,9 +343,9 @@ fn chat_duration_rounds_the_active_messages_sum() {
                 .collect(),
         )
     };
-    assert_eq!(chat_with(&[1.25, 1.25]).duration(), 2);
-    assert_eq!(chat_with(&[1.75, 1.75]).duration(), 4);
-    assert_eq!(chat_with(&[1.2, 0.2]).duration(), 1);
+    assert_eq!(chat_with(&[1.25, 1.25]).meta().duration, 2);
+    assert_eq!(chat_with(&[1.75, 1.75]).meta().duration, 4);
+    assert_eq!(chat_with(&[1.2, 0.2]).meta().duration, 1);
 }
 
 fn path_ids(chat: &Chat) -> Vec<&str> {

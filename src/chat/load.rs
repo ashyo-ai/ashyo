@@ -187,10 +187,6 @@ impl Chat {
         tail.and_then(Turn::active).map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default()
     }
 
-    pub fn duration(&self) -> u64 {
-        self.tallied().seconds.round_ties_even() as u64
-    }
-
     pub fn meta(&self) -> Meta {
         let tallied = self.tallied();
         Meta {
