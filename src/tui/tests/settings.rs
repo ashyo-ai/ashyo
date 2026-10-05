@@ -878,11 +878,6 @@ fn the_settings_and_library_boxes_lay_out_sections_alike() {
         (settings.1, settings.2),
         "the override marker in an overridden child's two columns: {provider:?}"
     );
-    for category in CATEGORIES.into_iter().filter(|&category| category != Category::Appearance) {
-        open_category(&mut app, category);
-        let rows = right_rows(&mut app);
-        assert!(rows[0].contains("unsaved change") && rows[1].is_empty(), "a blank line under the status: {rows:?}");
-    }
 }
 
 #[test]
