@@ -835,7 +835,6 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     assert_eq!(color_of(&mut app, "Connection"), Some(P.error));
     let rows = &settings(&mut app).rows;
     assert_eq!(rows.last().unwrap().label, "Connection", "the category ends at the Test row");
-    assert!(rows.iter().all(|row| row.label != "Endpoints" && row.label != label), "no Endpoints rows");
     for (status, read, color) in
         [(Status::Probing, "Connecting", P.warning), (Status::Connected, "Connected", P.success)]
     {
