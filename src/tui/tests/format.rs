@@ -572,32 +572,32 @@ fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
     let said = "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.";
     reply_chat(&mut app, said);
     let buffer = draw(&mut app, 40, 30);
-    let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
+    let (begin, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
     let code = "let a = 1;\nlet b = 2;\nlet c = 3;";
-    assert_eq!(drag_select(&mut app, start("let a"), end("let c = 3;")), format!("```rust\n{code}\n```"), "whole");
-    assert_eq!(drag_select(&mut app, start("let a"), end("let b = 2;")), code[..21], "short of the whole");
-    assert_eq!(drag_select(&mut app, start("Before"), end("After the code.")), said, "through it");
+    assert_eq!(drag_select(&mut app, begin("let a"), end("let c = 3;")), format!("```rust\n{code}\n```"), "whole");
+    assert_eq!(drag_select(&mut app, begin("let a"), end("let b = 2;")), code[..21], "short of the whole");
+    assert_eq!(drag_select(&mut app, begin("Before"), end("After the code.")), said, "through it");
     assert_eq!(
-        drag_select(&mut app, start("Before"), end("let b = 2;")),
+        drag_select(&mut app, begin("Before"), end("let b = 2;")),
         "Before the code.\n\n```rust\nlet a = 1;\nlet b = 2;\n```",
         "into it"
     );
     assert_eq!(
-        drag_select(&mut app, start("let b"), end("After the code.")),
+        drag_select(&mut app, begin("let b"), end("After the code.")),
         "```rust\nlet b = 2;\nlet c = 3;\n```\n\nAfter the code.",
         "out of it"
     );
     reply_chat(&mut app, "~~~python\nx = 1\ny = 2\n~~~\n\n> ```rust\n> let q = 1;\n> let r = 2;\n> ```");
     let buffer = draw(&mut app, 40, 30);
-    let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
-    assert_eq!(drag_select(&mut app, start("x = 1"), end("y = 2")), "~~~python\nx = 1\ny = 2\n~~~");
-    let bar = (column_of(&row(&buffer, start("let q").1), "┃"), start("let q").1);
+    let (begin, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
+    assert_eq!(drag_select(&mut app, begin("x = 1"), end("y = 2")), "~~~python\nx = 1\ny = 2\n~~~");
+    let bar = (column_of(&row(&buffer, begin("let q").1), "┃"), begin("let q").1);
     assert_eq!(drag_select(&mut app, bar, end("let r = 2;")), "> ```rust\n> let q = 1;\n> let r = 2;\n> ```");
     reply_chat(&mut app, "Cut off.\n\n````rust extra\nlet a = 1;\nlet b = 2;");
     let buffer = draw(&mut app, 40, 30);
-    let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
+    let (begin, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
     assert_eq!(
-        drag_select(&mut app, start("let a"), end("let b = 2;")),
+        drag_select(&mut app, begin("let a"), end("let b = 2;")),
         "````rust extra\nlet a = 1;\nlet b = 2;\n````"
     );
 }
@@ -807,8 +807,7 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
 
 #[test]
 fn a_frame_lays_out_the_transcript_only_when_it_changes() {
-    let costs = |count: usize| {
-        let (mut app, _events) = start(&format!("virtual-idle-{count}"));
+    let costs = |(mut app, _events): (App, _), count: usize| {
         let id = app.runtime.create_chat(None);
         add_long_turns(&app, &id, 0..count);
         let tail = add_turn(&app, &id, |chat| {
@@ -870,7 +869,7 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         step(&mut app, "idle after", &|_| {});
         spent
     };
-    let (short, long) = (costs(20), costs(200));
+    let (short, long) = (costs(start("virtual-idle-20"), 20), costs(start("virtual-idle-200"), 200));
     assert_eq!(short, long, "a one-turn change costs the same in a short chat and a long one");
     assert_eq!(
         long,
@@ -1016,8 +1015,7 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
 
 #[test]
 fn a_resize_flag_or_fold_wraps_only_the_window() {
-    let resized = |count: usize| {
-        let (mut app, events) = start(&format!("virtual-rewrap-{count}"));
+    let resized = |(mut app, events): (App, _), count: usize| {
         long_chat(&mut app, count);
         costs(&mut app, 80, 24);
         let counters = [&chat::ESTIMATED_BODIES, &chat::LAID_BLOCKS];
@@ -1026,7 +1024,8 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
         let after = counters.map(|counter| counter.with(Cell::get));
         (cost, [0, 1].map(|n| after[n] - before[n]), app, events)
     };
-    let ((short, short_read, ..), (long, long_read, mut app, _events)) = (resized(20), resized(200));
+    let ((short, short_read, ..), (long, long_read, mut app, _events)) =
+        (resized(start("virtual-rewrap-20"), 20), resized(start("virtual-rewrap-200"), 200));
     assert_eq!((short, short_read), (long, long_read), "a resize costs the same in a short chat and a long one");
     assert_eq!(long, (0, 3), "a resize rewraps the window's bodies");
     assert_eq!(long_read, [0, 0], "and reads no other body's text nor lays a block again");

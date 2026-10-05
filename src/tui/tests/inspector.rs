@@ -12,7 +12,11 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
     assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: on");
 
     for path in ["send", "swipe", "continue"] {
-        let (mut app, _events) = start(&format!("inspector-{path}"));
+        let (mut app, _events) = match path {
+            "send" => start("inspector-send"),
+            "swipe" => start("inspector-swipe"),
+            _ => start("inspector-continue"),
+        };
         let id = app.runtime.create_chat(None);
         add_user_turn(&app, &id, "Go on.");
         let tail = add_model_turn(&app, &id, "It was late.", "");

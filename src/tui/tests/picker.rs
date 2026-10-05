@@ -308,7 +308,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
         app.opening = ids.iter().map(|id| ((*id).clone(), String::new())).collect();
     };
     for (name, newest_first) in [("open-order-newest", true), ("open-order-oldest", false)] {
-        let (mut app, _events) = start(name);
+        let (mut app, _events) = if newest_first { start("open-order-newest") } else { start("open-order-oldest") };
         let (older, newer) = (saved_chat(&app, "Older"), saved_chat(&app, "Newer"));
         pick(&mut app, &[&older, &newer]);
         let order = if newest_first { [&newer, &older] } else { [&older, &newer] };

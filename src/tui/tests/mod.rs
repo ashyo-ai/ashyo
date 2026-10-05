@@ -1414,10 +1414,34 @@ fn window_blocks(app: &mut App) -> usize {
 fn each_test_stages_its_own_runtime_directory() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/tui/tests");
     let mut names = Vec::new();
+    let helpers = ["start", "launch", "runtime_with"];
     for entry in fs::read_dir(dir).unwrap() {
-        let source = fs::read_to_string(entry.unwrap().path()).unwrap();
-        for call in ["= start(\"", "= launch(\"", "runtime_with(\""] {
-            names.extend(source.split(call).skip(1).map(|rest| rest.split('"').next().unwrap().to_owned()));
+        let path = entry.unwrap().path();
+        let source = fs::read_to_string(&path).unwrap();
+        let definitions: Vec<_> = helpers
+            .iter()
+            .filter_map(|helper| {
+                let at = source.find(&format!("\nfn {helper}("))?;
+                Some(at..at + source[at..].find("\n}\n")?)
+            })
+            .collect();
+        for helper in helpers {
+            let call = format!("{helper}(");
+            for (at, _) in source.match_indices(&call) {
+                let before = source[..at].chars().next_back();
+                if before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                    || definitions.iter().any(|definition| definition.contains(&at))
+                {
+                    continue;
+                }
+                let name = source[at + call.len()..].strip_prefix('"').and_then(|rest| rest.split_once('"'));
+                let line = source[..at].matches('\n').count() + 1;
+                let shown = source[at..].lines().next().unwrap();
+                let (name, _) = name.unwrap_or_else(|| {
+                    panic!("{}:{line}: {shown} names its runtime directory with no string literal", path.display())
+                });
+                names.push(name.to_owned());
+            }
         }
     }
     names.sort();
