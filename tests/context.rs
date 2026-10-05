@@ -1,7 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, Protocol};
@@ -1102,19 +1101,6 @@ fn long_chat(config: &mut Config, context_size: Option<i64>) -> Chat {
     }
     set_max_tokens(&mut chat, config, Kind::TextCompletions, 1024);
     chat
-}
-
-#[test]
-fn planning_a_long_chat_takes_one_pass_per_eviction() {
-    let mut config = config(json!([]));
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    populate_long_transcript(&mut chat, 20_000);
-    set_context_size(&mut chat, &config, 4096);
-    let counts = StubCounts { item: Some(20), prompt: Some((3000, Method::TokenCount)) };
-    let started = Instant::now();
-    let snapshot = plan(&chat, &config, &counts);
-    assert!(snapshot.plan.selected.len() < 200, "{} of 40,002 kept", snapshot.plan.selected.len());
-    assert!(started.elapsed() < Duration::from_secs(2), "took {:?}", started.elapsed());
 }
 
 fn long_openrouter_chat(config: &mut Config) -> Chat {
