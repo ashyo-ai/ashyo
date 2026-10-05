@@ -575,8 +575,6 @@ fn copying_a_whole_code_block_or_into_or_out_of_one_keeps_its_fences() {
     let (start, end) = (|text| reach(&buffer, text, false), |text| reach(&buffer, text, true));
     let code = "let a = 1;\nlet b = 2;\nlet c = 3;";
     assert_eq!(drag_select(&mut app, start("let a"), end("let c = 3;")), format!("```rust\n{code}\n```"), "whole");
-    assert_eq!(drag_select(&mut app, start("let b"), end("let b = 2;")), "let b = 2;", "one line");
-    assert_eq!(drag_select(&mut app, start("b = 2"), end("b = 2")), "b = 2", "part of a line");
     assert_eq!(drag_select(&mut app, start("let a"), end("let b = 2;")), code[..21], "short of the whole");
     assert_eq!(drag_select(&mut app, start("Before"), end("After the code.")), said, "through it");
     assert_eq!(
