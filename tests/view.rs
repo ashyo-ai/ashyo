@@ -496,8 +496,7 @@ fn chat_settings_list_the_choices() {
     let prompt = |name: &str| SystemPromptOption { name: name.to_owned() };
     assert_eq!(settings.system_prompts, [prompt("Default"), prompt("Neutral")]);
     assert_eq!(settings.context_templates, ["Default", "Story"]);
-    let plain = (settings.instruct_templates.iter()).find(|template| template["name"] == "Plain").unwrap();
-    assert_eq!(plain["include_names"], "always");
+    assert!(settings.instruct_templates.contains(&"Plain".to_owned()));
     assert_eq!(
         *find(&settings.context_template_fields, "chat_start"),
         LibraryField {

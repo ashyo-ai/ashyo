@@ -572,10 +572,7 @@ impl Settings {
         }
         sections.push(Section::new("Context template", rows));
         if s.prompt_serialized {
-            let templates = (s.instruct_templates.iter())
-                .filter_map(|t| t.get("name").and_then(Value::as_str))
-                .map(|name| (name.to_owned(), name.to_owned()))
-                .collect();
+            let templates = (s.instruct_templates.iter()).map(|name| (name.clone(), name.clone())).collect();
             let mut rows = vec![self.selector(Kind::InstructTemplate, templates, None)];
             for field in &s.instruct_template_fields {
                 rows.push(template_row(Kind::InstructTemplate, &s.instruct_template, field));

@@ -57,7 +57,7 @@ pub struct ChatSettings {
     pub connection_protocols: Vec<NamedOption<Protocol>>,
     pub context_templates: Vec<String>,
     pub context_template_fields: Vec<LibraryField<ItemValue>>,
-    pub instruct_templates: Vec<Map<String, Value>>,
+    pub instruct_templates: Vec<String>,
     pub instruct_template_fields: Vec<LibraryField<ItemValue>>,
     pub system_prompts: Vec<SystemPromptOption>,
     pub connection: ConnectionFields<ChatValue>,
@@ -147,7 +147,7 @@ impl ChatSettings {
             connection_protocols: library::protocol_options(provider),
             context_templates: config.context_templates.iter().map(|template| template.name.clone()).collect(),
             context_template_fields: template_fields(Kind::ContextTemplate, fields(state.context_template(config)?)),
-            instruct_templates: config.instruct_templates.iter().map(fields).collect(),
+            instruct_templates: config.instruct_templates.iter().map(|template| template.name.clone()).collect(),
             instruct_template_fields: template_fields(Kind::InstructTemplate, fields(state.instruct_template(config)?)),
             system_prompts: (config.system_prompts.iter())
                 .map(|prompt| SystemPromptOption { name: prompt.name.clone() })
