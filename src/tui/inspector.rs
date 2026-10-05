@@ -353,6 +353,9 @@ impl Itemization {
             let total = self.rows.total();
             self.offset = moved(self.offset, 1, usize::from(window.height), total);
             window.bottom().saturating_sub(1)
+        } else if y < window.y {
+            self.offset = self.offset.saturating_sub(1);
+            window.y
         } else {
             y
         };

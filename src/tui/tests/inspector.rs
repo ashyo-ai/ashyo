@@ -289,7 +289,7 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
 fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
     let (mut app, _events) = start("prompt-box-cost");
     let mut prompt = synthetic_prompt();
-    prompt.artifact = "Many words. ".repeat(1000);
+    prompt.artifact = (0..1000).map(|i| format!("Word {i}. ")).collect();
     let fits = |app: &mut App, act: &dyn Fn(&mut App)| {
         let was = FITTED_PROMPTS.with(Cell::get);
         act(app);
@@ -318,4 +318,15 @@ fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
     };
     assert_eq!(fits(&mut app, &mouse), 0, "a click, a drag and a drag below the window wrap nothing");
     assert!(app.selected_text().is_some_and(|text| text.len() > 1000), "the drag below scrolled and selected");
+    let up = |app: &mut App, offset: usize, from: u16, to: u16| {
+        let Some(Surface::Itemization(itemization)) = app.boxes.last_mut() else { panic!("the itemization is open") };
+        itemization.offset = offset;
+        drag(app, (x, from), (x, to));
+        let Some(Surface::Itemization(itemization)) = app.boxes.last() else { panic!("the itemization is open") };
+        (itemization.offset, app.selected_text().unwrap())
+    };
+    let above = up(&mut app, 10, y, window.y);
+    assert_eq!(above, up(&mut app, 9, y + 1, window.y + 1), "a drag above scrolls up one and selects to the top row");
+    let (offset, text) = up(&mut app, 0, y, window.y);
+    assert!(offset == 0 && text.starts_with("rd 0. "), "at the top the view stays and the drag reaches the first row");
 }
