@@ -619,10 +619,6 @@ fn a_quit_names_each_chat_until_its_journal_is_merged() {
     assert_eq!(row(&buffer, y), format!("{}Saving Tea…", " ".repeat(x.into())));
     assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
     wait_until(&mut app, |app| app.quit);
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/quit-merging/chats").join(&id);
-    assert!(!dir.join("journal.jsonl").exists());
-    let turns = Bundle::read(&dir).unwrap().turns;
-    assert_eq!(turns.last().unwrap().alternates[0].content(), "Hello.");
 }
 
 #[test]

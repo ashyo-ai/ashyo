@@ -7,7 +7,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{Bundle, HumanMessage, LABEL_LIMIT, Message, ModelMessage, Turn};
+use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Turn};
 use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
