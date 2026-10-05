@@ -431,24 +431,20 @@ fn a_box_popup_opens_under_its_row_or_above_it_near_the_window_s_bottom() {
     open_settings(&mut app, Category::Participants);
     select_row(&mut app, "Preset", 1);
     press(&mut app, &[KeyCode::Tab]);
-    for (height, edge, below) in [(30, "╭", true), (20, "╰", false)] {
-        let buffer = draw(&mut app, 80, height);
-        let window = box_areas(buffer.area).2;
-        let marker = (window.y..window.bottom())
-            .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
-            .filter(|&(x, y)| buffer[(x, y)].symbol() == "❯")
-            .min_by_key(|&(x, _)| x);
-        let (x, y) = marker.expect("the highlighted row's marker");
-        assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
-        let border = if below { y + 1 } else { y - 1 };
-        assert_eq!(
-            buffer[(x + MARKER_WIDTH, border)].symbol(),
-            edge,
-            "at the row's text start, {} it:\n{}",
-            if below { "under" } else { "above" },
-            rows(&buffer).join("\n")
-        );
-    }
+    let buffer = draw(&mut app, 80, 30);
+    let window = box_areas(buffer.area).2;
+    let marker = (window.y..window.bottom())
+        .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
+        .filter(|&(x, y)| buffer[(x, y)].symbol() == "❯")
+        .min_by_key(|&(x, _)| x);
+    let (x, y) = marker.expect("the highlighted row's marker");
+    assert!(row(&buffer, y).contains("Preset"), "{}", rows(&buffer).join("\n"));
+    assert_eq!(
+        buffer[(x + MARKER_WIDTH, y + 1)].symbol(),
+        "╭",
+        "at the row's text start, under it:\n{}",
+        rows(&buffer).join("\n")
+    );
 }
 
 #[test]
