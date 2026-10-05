@@ -22,6 +22,38 @@ fn field_values_parse_as_their_control_edits_them() {
 }
 
 #[test]
+fn a_number_steps_on_its_grid_within_its_limits() {
+    let port = Field::new(Target::Connection("port"), Control::Number, json!(5001)).integer(
+        true,
+        Some(Number::Integer(1)),
+        Some(Number::Integer(65535)),
+        Some(Number::Integer(1)),
+    );
+    let top_p = Field::new(Target::Sampler("top_p"), Control::Number, json!(1.0)).integer(
+        false,
+        Some(Number::Real(0.0)),
+        Some(Number::Real(1.0)),
+        Some(Number::Real(0.01)),
+    );
+    for (field, text, up, stepped, why) in [
+        (&port, "40", true, Some("41"), "an integer steps up"),
+        (&port, "41", false, Some("40"), "an integer steps down"),
+        (&port, "65535", true, Some("65535"), "an integer stops at its max"),
+        (&top_p, "0.7", true, Some("0.71"), "a real steps up"),
+        (&top_p, "0.705", true, Some("0.71"), "off the grid snaps up to it"),
+        (&top_p, "0.705", false, Some("0.70"), "off the grid snaps down to it"),
+        (&top_p, "0.005", false, Some("0.00"), "a real stops at its min"),
+        (&top_p, "0.00", false, Some("0.00"), "a real stays at its min"),
+        (&top_p, "", true, None, "nothing steps to nothing"),
+        (&top_p, "", false, None, "nothing steps to nothing"),
+        (&top_p, "abc", true, None, "garbage steps to nothing"),
+        (&top_p, "abc", false, None, "garbage steps to nothing"),
+    ] {
+        assert_eq!(field.stepped(text, up).as_deref(), stepped, "{text:?}: {why}");
+    }
+}
+
+#[test]
 fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let (mut app, _events) = start("settings-box");
     new_chat(&mut app);
@@ -421,37 +453,8 @@ fn up_and_down_step_a_number_within_its_limits() {
     press(&mut app, &[KeyCode::Enter]);
     replace(&mut app, "40");
     assert_eq!([KeyCode::Up, KeyCode::Down].map(|code| step(&mut app, code)), ["41", "40"]);
-    replace(&mut app, "65535");
-    assert_eq!(step(&mut app, KeyCode::Up), "65535", "an integer stops at its max");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(value_of(&mut app, "Port", 0), saved, "esc puts the saved value back");
-    open_category(&mut app, Category::Samplers);
-    select_row(&mut app, "Top P", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    replace(&mut app, "0.7");
-    assert_eq!(step(&mut app, KeyCode::Up), "0.71");
-    for (code, snapped) in [(KeyCode::Up, "0.71"), (KeyCode::Down, "0.70")] {
-        replace(&mut app, "0.705");
-        assert_eq!(step(&mut app, code), snapped, "off the grid snaps to it");
-    }
-    replace(&mut app, "0.005");
-    assert_eq!(
-        [KeyCode::Down, KeyCode::Down].map(|code| step(&mut app, code)),
-        ["0.00", "0.00"],
-        "a real stops at its min"
-    );
-    for text in ["", "abc"] {
-        if text.is_empty() {
-            clear(&mut app);
-        } else {
-            replace(&mut app, text);
-        }
-        assert_eq!(
-            [KeyCode::Up, KeyCode::Down].map(|code| step(&mut app, code)),
-            [text, text],
-            "{text:?} is left alone"
-        );
-    }
 }
 
 #[test]
