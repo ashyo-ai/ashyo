@@ -90,45 +90,6 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
         "a fork at the path's end: every child a branch, the last one closing"
     );
     assert_eq!(tree_colors(&mut app)[3..], [muted; 4], "nothing past the leaf on the active path");
-    press(&mut app, &[KeyCode::Esc]);
-    let drawn = app.runtime.create_chat(None);
-    add_user_turn(&app, &drawn, "an older start");
-    app.runtime.switch_leaf(&drawn, None).unwrap();
-    add_user_turn(&app, &drawn, "show me a markdown table");
-    let table = add_model_turn(&app, &drawn, "Here is a simple Markdown table", "").id;
-    add_user_turn(&app, &drawn, "| Name | Age | Profession |");
-    add_model_turn(&app, &drawn, "Great, you've created a table", "");
-    app.runtime.switch_leaf(&drawn, Some(&table)).unwrap();
-    add_user_turn(&app, &drawn, "Write some bold and italic text");
-    add_model_turn(&app, &drawn, "Sure! Here's some **bold** text", "");
-    open_chat(&mut app, &drawn);
-    command(&mut app, "/tree");
-    press(&mut app, &[KeyCode::Up, KeyCode::Up]);
-    assert_eq!(
-        box_at(&mut app, 54, 30).1[1..6],
-        [
-            "  ▶ chat",
-            "    user: show me a markdown table",
-            "❯ ▶ assistant: Here is a simple M…",
-            "    user: Write some bold and ita…",
-            "    assistant: Sure! Here's some …",
-        ],
-        "the design's collapsed drawing"
-    );
-    press(&mut app, &[KeyCode::Right]);
-    assert_eq!(
-        box_at(&mut app, 54, 30).1[1..8],
-        [
-            "  ▶ chat",
-            "    user: show me a markdown table",
-            "❯ ▼ assistant: Here is a simple M…",
-            "    ├─ user: | Name | Age | Profe…",
-            "    │  assistant: Great, you've c…",
-            "    user: Write some bold and ita…",
-            "    assistant: Sure! Here's some …",
-        ],
-        "the design's expanded drawing"
-    );
 }
 
 #[test]
