@@ -569,7 +569,7 @@ impl App {
         fitted(content, |width| keyshelp::lines(width, self.keyboard_enhanced, inspector), Vec::len)
     }
 
-    pub fn box_footer(&self, window: Rect) -> Option<Footer> {
+    fn box_footer(&self, window: Rect) -> Option<Footer> {
         Some(match self.boxes.last()? {
             Surface::Keys(_) => {
                 let (content, _) = box_window(&Footer::keys(""), window);
