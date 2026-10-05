@@ -103,8 +103,26 @@ impl Placed {
             step = parent(index);
         }
         path.reverse();
+        #[cfg(test)]
+        PLACEMENTS.with(|count| count.set(count.get() + 1));
         Placed { count: turns.len(), leaf: leaf.map(str::to_owned), at, depths, path }
     }
+
+    fn extend(&mut self, turn: &Turn, leads: bool) {
+        let parent = turn.parent.as_deref().and_then(|id| self.at.get(id));
+        self.depths.push(parent.map_or(0, |&index| self.depths[index]) + 1);
+        self.at.insert(turn.id.clone(), self.count);
+        if leads {
+            self.path.push(self.count);
+            self.leaf = Some(turn.id.clone());
+        }
+        self.count += 1;
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,7 +386,15 @@ impl Chat {
     }
 
     fn push_turn(&mut self, turn: Turn) {
-        self.displace();
+        let leads = self.leaf() == Some(turn.id.as_str());
+        let before = if leads { turn.parent.as_deref() } else { self.state.leaf.as_deref() };
+        let fresh = |placed: &&mut Placed| {
+            placed.count == self.turns.len() && placed.leaf.as_deref() == before && !placed.at.contains_key(&turn.id)
+        };
+        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
+            Some(placed) => placed.extend(&turn, leads),
+            None => self.displace(),
+        }
         self.unsaved.append(&turn.id);
         self.turns_mut().push(turn);
     }
@@ -432,6 +458,7 @@ impl Chat {
             }
             None => self.state.leaf = Some(upper_copy.id.clone()),
         }
+        self.displace();
         self.push_turn(lower_copy);
         self.push_turn(upper_copy);
         for id in [lower_id, upper_id] {
@@ -638,5 +665,63 @@ impl Chat {
         self.name = Some(name);
         self.mark_modified();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::chat::HumanMessage;
+
+    fn said(chat: &Chat, parent: Option<&str>) -> Turn {
+        let turn = Turn::new(Message::Human(HumanMessage::new(chat, "Hi.".to_owned())));
+        Turn { parent: parent.map(str::to_owned), ..turn }
+    }
+
+    type Answers<'a> = (Vec<&'a str>, usize, Vec<(Option<usize>, Option<&'a str>, usize, Option<usize>)>);
+
+    fn answers(chat: &Chat) -> Answers<'_> {
+        let path = chat.path().into_iter().map(|turn| turn.id.as_str()).collect();
+        let each = (chat.turns.iter().map(|turn| turn.id.as_str()))
+            .map(|id| {
+                let found = chat.find_turn(id).ok().map(|turn| turn.id.as_str());
+                (chat.turn_index(id).ok(), found, chat.index_under(Some(id)), chat.turn_position(id).ok())
+            })
+            .collect();
+        (path, chat.item_count(), each)
+    }
+
+    fn check(chat: &Chat, builds: usize, what: &str) {
+        let before = PLACEMENTS.with(std::cell::Cell::get);
+        let answered = answers(chat);
+        assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, builds, "{what}");
+        let rebuilt = chat.clone();
+        rebuilt.displace();
+        assert_eq!(answers(&rebuilt), answered, "{what}");
+    }
+
+    #[test]
+    fn an_append_extends_a_fresh_unshared_placement_as_a_rebuild_would_place_it() {
+        let mut chat = Chat::new(None);
+        for _ in 0..3 {
+            chat.register_turn(said(&chat, None));
+        }
+        let first = chat.turns[0].id.clone();
+        chat.path();
+        chat.register_turn(said(&chat, None));
+        check(&chat, 0, "a user turn");
+        chat.register_reply(said(&chat, chat.leaf()));
+        check(&chat, 0, "a reply at the leaf");
+        chat.register_reply(said(&chat, Some(&first)));
+        check(&chat, 0, "a reply off the leaf");
+        let clone = chat.clone();
+        let kept = answers(&clone);
+        chat.register_turn(said(&chat, None));
+        assert_eq!(answers(&clone), kept, "a clone keeps its placement");
+        check(&chat, 1, "a shared placement");
+        drop(clone);
+        chat.switch_leaf(Some(&first)).unwrap();
+        chat.register_turn(said(&chat, None));
+        check(&chat, 1, "a stale placement");
     }
 }
