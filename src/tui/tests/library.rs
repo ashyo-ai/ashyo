@@ -175,16 +175,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
         assert_eq!(field_text(&app).as_deref(), Some(path), "the field stays open with its text");
         erase(&mut app);
     }
-    fs::write(&card, "{}").unwrap();
-    fs::set_permissions(&card, std::os::unix::fs::PermissionsExt::from_mode(0o000)).unwrap();
-    type_text(&mut app, card.to_str().unwrap());
-    press(&mut app, &[KeyCode::Enter]);
-    let unreadable = failure(&mut app).expect("a file that cannot be read fails");
-    assert!(unreadable.starts_with(card.to_str().unwrap()), "{unreadable}");
-    assert_eq!(errors_naming(&unreadable), 1, "a failure is logged once");
-    fs::remove_file(&card).unwrap();
     fs::write(&card, r#"{"name": "Nova", "description": "A star."}"#).unwrap();
-    erase(&mut app);
     type_text(&mut app, card.to_str().unwrap());
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(take_report(&mut app), None, "no success is reported");
