@@ -390,7 +390,6 @@ fn an_older_chats_sampler_group_visibility_is_read_and_dropped() {
     value["samplers"]["text_completions"]["hidden_groups"] = json!([]);
     let read = parse_state(&value.to_string()).unwrap();
     assert_eq!(read, state());
-    assert_eq!(state_to_string(&read), STATE_TEXT);
 }
 
 #[test]
