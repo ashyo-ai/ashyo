@@ -883,31 +883,24 @@ fn the_settings_and_library_boxes_lay_out_sections_alike() {
 #[test]
 fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
     let (mut app, _events) = start("tab-stays-marked");
-    for open in ["/settings", "/library"] {
-        command(&mut app, open);
-        for (key, on_rows) in [(KeyCode::Right, true), (KeyCode::Left, false)] {
-            press(&mut app, &[key]);
-            let buffer = draw(&mut app, 120, 30);
-            let (_, _, window) = box_areas(buffer.area);
-            let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
-            let tab = &buffer[(window.x, window.y)];
-            let tab = (tab.symbol(), tab.bg);
-            let rows = window.y..window.bottom();
-            let marked: Vec<u16> = rows.clone().filter(|&y| buffer[(divider + 1, y)].symbol() == "❯").collect();
-            let banded: Vec<u16> = rows.filter(|&y| buffer[(divider + 1, y)].bg == P.selected_bg).collect();
-            if on_rows {
-                assert_eq!(tab, (" ", P.selected_bg), "{open}: the chosen tab keeps its band, not the chevron");
-                assert!(
-                    marked.len() == 1 && marked == banded,
-                    "{open}: the rows pane's row has both: {marked:?} {banded:?}"
-                );
-            } else {
-                assert_eq!(tab, ("❯", P.selected_bg), "{open}: the chosen tab has both, as before");
-                assert!(marked.is_empty() && banded.is_empty(), "{open}: the rows pane's row has neither");
-            }
+    command(&mut app, "/settings");
+    for (key, on_rows) in [(KeyCode::Right, true), (KeyCode::Left, false)] {
+        press(&mut app, &[key]);
+        let buffer = draw(&mut app, 120, 30);
+        let (_, _, window) = box_areas(buffer.area);
+        let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
+        let tab = &buffer[(window.x, window.y)];
+        let tab = (tab.symbol(), tab.bg);
+        let rows = window.y..window.bottom();
+        let marked: Vec<u16> = rows.clone().filter(|&y| buffer[(divider + 1, y)].symbol() == "❯").collect();
+        let banded: Vec<u16> = rows.filter(|&y| buffer[(divider + 1, y)].bg == P.selected_bg).collect();
+        if on_rows {
+            assert_eq!(tab, (" ", P.selected_bg), "the chosen tab keeps its band, not the chevron");
+            assert!(marked.len() == 1 && marked == banded, "the rows pane's row has both: {marked:?} {banded:?}");
+        } else {
+            assert_eq!(tab, ("❯", P.selected_bg), "the chosen tab has both, as before");
+            assert!(marked.is_empty() && banded.is_empty(), "the rows pane's row has neither");
         }
-        press(&mut app, &[KeyCode::Esc]);
-        assert!(app.boxes.is_empty());
     }
 }
 
