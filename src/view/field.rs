@@ -145,7 +145,6 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             .iter()
             .find(|option| value.as_str() == Some(option.value))
             .map_or_else(|| plain(value), |option| option.label.to_owned()),
-        (Control::Boolean, _) => if *value == Value::Bool(false) { "[ ]" } else { "[x]" }.to_owned(),
         (Control::Secret, _) => if secret_present(value) { "Saved key" } else { "No key" }.to_owned(),
         (Control::TextList, _) => match value.as_array().map_or(0, Vec::len) {
             0 => "None".to_owned(),
