@@ -28,19 +28,6 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
         "a chat that never went back: one flat list, without glyphs or connectors, no arrow in the title"
     );
     assert_eq!(box_at(&mut app, 120, 30).1[0], " All   Active branch", "the tab bar atop the list");
-    press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
-    command(&mut app, "/tree");
-    assert_eq!(
-        tree_box(&mut app).1,
-        ["    chat", "    user: question 0", "❯ ▶ assistant: answer 0"],
-        "the leaf with one child a fork, nothing below it"
-    );
-    press(&mut app, &[KeyCode::Right]);
-    assert_eq!(
-        tree_box(&mut app).1[2..],
-        ["❯ ▼ assistant: answer 0", "    └─ user: question 1", "       assistant: answer 1"],
-        "its child a last branch, its reply indented by three blanks"
-    );
     press(&mut app, &[KeyCode::Esc]);
     forked_chat(&mut app);
     command(&mut app, "/tree");
@@ -77,6 +64,11 @@ fn the_tree_draws_a_row_a_turn_folded_at_forks_and_muted_off_the_path() {
     );
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     command(&mut app, "/tree");
+    assert_eq!(
+        tree_box(&mut app).1.last().unwrap(),
+        "❯ ▶ assistant: first answer",
+        "the leaf a fork, folded, nothing below it"
+    );
     press(&mut app, &[KeyCode::Right]);
     assert_eq!(
         tree_box(&mut app).1[2..],
