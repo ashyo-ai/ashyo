@@ -443,7 +443,7 @@ fn name_spans(row: &Row, name: String) -> Vec<Span<'static>> {
 fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
-        return Line::from(name_spans(row, format::truncate(&format!("{} {text}", row_name(row, nested)), columns)));
+        return Line::raw(format::truncate(&format!("{} {text}", row_name(row, nested)), columns));
     }
     let Some(value) = &row.value else {
         let style = row.color.map_or_else(|| bold(P.text), fg);
