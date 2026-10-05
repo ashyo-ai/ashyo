@@ -151,6 +151,7 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
         }
         (Control::Orderable, _) if !labels().is_empty() => labels().join(" > "),
         (Control::ModelProviderPicker, _) if value.as_array().is_none_or(Vec::is_empty) => "Any provider".to_owned(),
+        (Control::Text, Value::String(text)) if !text.is_empty() => text.replace('\n', "↵"),
         _ => scalar(value),
     }
 }
