@@ -15,7 +15,7 @@ use log::error;
 use serde_json::{Map, Value};
 
 use super::board::{Ask, Board, Choosing, Mode};
-use super::chat::{Blocks, Chat, Key, Look};
+use super::chat::{Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
@@ -188,7 +188,8 @@ pub struct Transcript {
     pub follow: bool,
     pub blocks: Blocks,
     pub query: String,
-    pub matches: Vec<(String, usize)>,
+    pub matches: Vec<Match>,
+    pub found: Option<Stamp>,
     pub current: usize,
 }
 

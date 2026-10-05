@@ -199,25 +199,23 @@ impl App {
         shown.into()
     }
 
-    fn find(&mut self, query: &str) -> Vec<(String, usize)> {
-        if query.is_empty() {
-            return Vec::new();
-        }
-        self.lay_out_transcript();
-        (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.look()))
-    }
-
-    fn match_block(&self, message: &str) -> Option<usize> {
-        let turns = self.chat.as_ref()?.turns();
-        let turn = turns.iter().find(|turn| turn.message.as_ref().is_some_and(|said| said.id == message))?;
-        self.transcript.blocks.position(&Key::Turn(turn.id.clone()))
+    fn find(&mut self, query: &str) {
+        self.transcript.found = self.chat.as_ref().and_then(|chat| chat.stamp(&self.ui));
+        self.transcript.matches = if query.is_empty() {
+            Vec::new()
+        } else {
+            self.lay_out_transcript();
+            (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.look()))
+        };
     }
 
     fn place_match(&mut self) {
-        let Some((message, line)) = self.transcript.matches.get(self.transcript.current).cloned() else {
+        let Some((turn, _, line)) = self.transcript.matches.get(self.transcript.current) else {
             return;
         };
-        let Some(at) = self.match_block(&message) else {
+        let line = *line;
+        let place = self.chat.as_ref().and_then(|chat| chat.place(turn));
+        let Some(at) = place.and_then(|index| self.transcript.blocks.turn(index)) else {
             return;
         };
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
@@ -379,7 +377,7 @@ impl App {
 
     fn commit_search(&mut self) {
         let query = (self.search.take()).map(|editor| editor.text().to_owned()).unwrap_or_default();
-        self.transcript.matches = self.find(&query);
+        self.find(&query);
         self.transcript.query = query;
         self.transcript.current = 0;
         self.place_match();
@@ -389,8 +387,11 @@ impl App {
         if self.transcript.query.is_empty() {
             return;
         }
-        let query = self.transcript.query.clone();
-        self.transcript.matches = self.find(&query);
+        let stamp = self.chat.as_ref().and_then(|chat| chat.stamp(&self.ui));
+        if stamp.is_none() || stamp != self.transcript.found {
+            let query = self.transcript.query.clone();
+            self.find(&query);
+        }
         let count = self.transcript.matches.len();
         if count == 0 {
             return;

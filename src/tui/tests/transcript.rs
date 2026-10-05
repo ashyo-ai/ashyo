@@ -543,7 +543,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
         let turn = turns.iter().find(|turn| turn.message.as_ref().unwrap().id == message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id.clone())).unwrap())
     };
-    let found: Vec<usize> = app.transcript.matches.iter().map(|(message, line)| block(message) + 1 + line).collect();
+    let found: Vec<usize> = app.transcript.matches.iter().map(|(_, message, line)| block(message) + 1 + line).collect();
     assert_eq!(found.len(), 11, "message 1 and message 10 to 19, whatever the case");
     assert_eq!(app.transcript.top, found[0]);
     let buffer = draw(&mut app, 80, 24);
@@ -1398,6 +1398,7 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "no frame searches the transcript");
     let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
     assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "the same search again");
+    let searched = super::chat::SEARCHED_TURNS.with(Cell::get);
     for (code, turn, fresh) in [('n', "Turn 50", true), ('n', "Turn 100", true), ('N', "Turn 50", false)] {
         let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
         let rendered = blocks_rendered(|| press(&mut app, &[KeyCode::Char(code)]));
@@ -1407,6 +1408,7 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
     }
     press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
     assert_eq!(top(&mut app, 0).0, "Turn 150", "wrapping");
+    assert_eq!(super::chat::SEARCHED_TURNS.with(Cell::get), searched, "n and N search an unchanged chat no more");
     find(&mut app, "");
     assert!(app.transcript.matches.is_empty() && app.transcript.query.is_empty(), "an empty search clears");
 }
@@ -1429,15 +1431,15 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     let (deleted, edited) = (message(&app, "needle 2"), message(&app, "needle 3"));
     app.perform(Action::DeleteTurn(turn_id(&app, "needle 2")));
     press(&mut app, &[KeyCode::Char('n')]);
-    let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(message, _)| message == id).count();
+    let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(_, message, _)| message == id).count();
     assert_eq!((app.transcript.matches.len(), found(&app, &deleted)), (4, 0), "the deleted message's are gone");
     app.perform(Action::EditMessage(edited.clone(), "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
     press(&mut app, &[KeyCode::Char('N')]);
     assert_eq!(app.transcript.matches.len(), 5);
-    assert_eq!(app.transcript.matches.iter().filter(|(message, _)| *message == edited).count(), 2, "re-found");
+    assert_eq!(app.transcript.matches.iter().filter(|(_, message, _)| *message == edited).count(), 2, "re-found");
     for _ in 0..5 {
         press(&mut app, &[KeyCode::Char('n')]);
-        let (message, line) = app.transcript.matches[app.transcript.current].clone();
+        let (_, message, line) = app.transcript.matches[app.transcript.current].clone();
         let buffer = draw(&mut app, 80, 24);
         let said = &shown_chat(&app).turns().iter().find_map(|turn| turn.message.clone().filter(|m| m.id == message));
         let first = said.as_ref().unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
@@ -1479,10 +1481,11 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     to_transcript(&mut app);
     find(&mut app, "needle");
     assert!(app.transcript.matches.is_empty());
-    let message = shown_chat(&app).turns()[3].message.clone().unwrap();
+    let turn = shown_chat(&app).turns()[3].clone();
+    let message = turn.message.unwrap();
     app.perform(Action::EditMessage(message.id.clone(), "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(app.transcript.matches, [(message.id, 0)], "the edit's match is found");
+    assert_eq!(app.transcript.matches, [(turn.id, message.id, 0)], "the edit's match is found");
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
 }
 

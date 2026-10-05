@@ -375,7 +375,7 @@ impl App {
                         line.insert((at, said, found))
                     }
                 };
-                let here = current.is_some_and(|(message, line)| {
+                let here = current.is_some_and(|(_, message, line)| {
                     *line == at.1 && chat.message_id(&view.blocks.list()[at.0]) == Some(message.as_str())
                 });
                 let range = &content.range;

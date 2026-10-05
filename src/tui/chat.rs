@@ -31,6 +31,7 @@ thread_local! {
     pub static RENUMBERED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static COLLECTED_IDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static ESTIMATED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static SEARCHED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 const CHANGES: usize = 64;
@@ -333,6 +334,17 @@ type Height = (usize, Option<Size>);
 type Streamed = Option<(Generate, bool, bool)>;
 
 type Edited = Option<(String, bool)>;
+
+pub type Match = (String, String, usize);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stamp {
+    chat: String,
+    revised: u64,
+    flags: Flags,
+    live: Streamed,
+    edit: Edited,
+}
 
 #[derive(Debug, Clone, Copy)]
 enum Change {
@@ -1166,12 +1178,22 @@ impl Chat {
         }
     }
 
-    pub fn found(&self, query: &str, look: &Look) -> Vec<(String, usize)> {
+    pub fn stamp(&self, ui: &Ui) -> Option<Stamp> {
+        if self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Continue(_))) {
+            return None;
+        }
+        let (chat, flags) = (self.id.clone(), Flags::new(ui));
+        Some(Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() })
+    }
+
+    pub fn found(&self, query: &str, look: &Look) -> Vec<Match> {
         let flags = Flags::new(look.ui);
         let last = self.last_reasoning();
         let column = self.column(look.ui);
         let mut found = Vec::new();
         for turn in self.turns() {
+            #[cfg(test)]
+            SEARCHED_TURNS.with(|count| count.set(count.get() + 1));
             let Some(message) = &turn.message else {
                 continue;
             };
@@ -1191,7 +1213,7 @@ impl Chat {
                 };
                 for (at, line) in rendered(rendering, rows, &said, flags).lines().into_iter().enumerate() {
                     if !matches(&line.text(), query).is_empty() {
-                        found.push((message.id.clone(), at));
+                        found.push((turn.id.clone(), message.id.clone(), at));
                     }
                 }
             });
