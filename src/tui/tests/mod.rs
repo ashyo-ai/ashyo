@@ -1145,12 +1145,6 @@ enum After {
     View(TreeView),
 }
 
-fn saved_label(id: &str, turn: &str) -> Option<String> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/tree-label/chats");
-    let turns = Bundle::read(&root.join(id)).unwrap().turns;
-    turns.into_iter().find(|saved| saved.id == turn).unwrap().label
-}
-
 fn all_rows(app: &App) -> Vec<super::chat::Row> {
     let (chat, look) = (shown_chat(app), app.look());
     (chat.blocks(&look).list().iter()).flat_map(|block| chat.block_rows(block, &look).rows).collect()

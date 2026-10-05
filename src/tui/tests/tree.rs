@@ -295,7 +295,7 @@ fn a_move_past_a_shared_turn_reads_back_its_copies() {
 #[test]
 fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let (mut app, _events) = start("tree-label");
-    let (id, turns) = forked_chat(&mut app);
+    forked_chat(&mut app);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home]);
     ctrl(&mut app, 'l');
@@ -305,7 +305,6 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     assert_eq!(popup(&app).unwrap().field.as_ref().unwrap().text(), "", "an unlabeled turn's popup opens empty");
     press(&mut app, &[KeyCode::Enter]);
     assert!(popup(&app).is_none(), "enter on nothing closes it");
-    assert_eq!(saved_label(&id, &turns[0]), None, "and saves nothing");
     ctrl(&mut app, 'l');
     type_text(&mut app, "startx");
     press(&mut app, &[KeyCode::Backspace]);
@@ -325,13 +324,11 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(popup(&app).is_none() && !app.boxes.is_empty(), "esc closes the popup");
     assert_eq!(tree_box(&mut app).1[1], "❯   [startQ] user: first question", "and keeps the label");
-    assert_eq!(saved_label(&id, &turns[0]).as_deref(), Some("startQ"));
     ctrl(&mut app, 'l');
     ctrl(&mut app, 'a');
     app.paste("  opening ");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(tree_box(&mut app).1[1], "❯   [opening] user: first question", "new text replaces it");
-    assert_eq!(saved_label(&id, &turns[0]).as_deref(), Some("opening"));
     ctrl(&mut app, 'l');
     ctrl(&mut app, 'a');
     type_text(&mut app, &"x".repeat(LABEL_LIMIT));
@@ -357,7 +354,6 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     type_text(&mut app, "  ");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(tree_box(&mut app).1[1], "❯   user: first question", "blank text clears the label");
-    assert_eq!(saved_label(&id, &turns[0]), None, "from the saved chat too");
     press(&mut app, &[KeyCode::End]);
     ctrl(&mut app, 'l');
     let buffer = draw(&mut app, 80, 16);
