@@ -412,6 +412,27 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
 }
 
 #[test]
+fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
+    let (mut app, _events) = start("finish-scrolled");
+    let id = new_chat(&mut app);
+    set_live(&mut app, Generate::Send("Hi.".to_owned()));
+    app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Hi.")));
+    let mut reply = add_model_turn(&app, &id, "", "");
+    app.handle_event(turn_event!(Start, &id, reply.clone()));
+    let content = (1..=40).map(|n| format!("Line {n}.")).collect::<Vec<_>>().join("\n\n");
+    app.handle_event(delta(&id, &reply.id, &content));
+    draw(&mut app, 80, 24);
+    app.scroll_transcript(-10);
+    let (top, row) = (app.transcript.top, app.transcript.anchor.as_ref().unwrap().1);
+    assert_eq!(app.transcript.anchor.as_ref().unwrap().0, chat::Key::Live);
+    reply.message.as_mut().unwrap().content = content;
+    app.handle_event(turn_event!(Finished, &id, reply.clone()));
+    draw(&mut app, 80, 24);
+    assert_eq!(app.transcript.anchor, Some((chat::Key::Turn(reply.id), row)));
+    assert_eq!(app.transcript.top, top, "the window stays on the reply rather than going back to row 0");
+}
+
+#[test]
 fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let (mut app, _events) = start("swipe-events");
     let id = chat_with_greetings(&mut app);

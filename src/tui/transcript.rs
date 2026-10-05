@@ -108,6 +108,7 @@ impl App {
         let visible = usize::from(self.layout.transcript);
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
         let hint = blocks.locate(self.transcript.top).map_or(0, |(at, _)| at);
+        let was = (self.transcript.anchor.as_ref()).and_then(|(key, row)| Some((blocks.place(key, hint)?, *row)));
         let next = match &self.chat {
             Some(chat) => chat.arrange(&mut blocks, &self.look()),
             None => Some(Blocks::default()),
@@ -119,7 +120,13 @@ impl App {
                 blocks.adopt(next);
                 place
             }
-            None => anchored(&blocks, &blocks, view.anchor.as_ref(), hint),
+            None => match (view.anchor.as_ref(), was, blocks.len().checked_sub(1)) {
+                (Some((key, _)), Some((was, row)), Some(last)) if blocks.place(key, hint).is_none() => {
+                    let at = was.min(last);
+                    (at, row.min(blocks.height(at).saturating_sub(1)))
+                }
+                _ => anchored(&blocks, &blocks, view.anchor.as_ref(), hint),
+            },
         };
         let mut kept = true;
         for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
