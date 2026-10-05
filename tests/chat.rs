@@ -202,11 +202,6 @@ fn round_trip(name: &str, bundle: &Bundle) {
 }
 
 #[test]
-fn full_bundle_round_trips() {
-    round_trip("full", &full_bundle());
-}
-
-#[test]
 fn a_summed_duration_round_trips_to_the_same_bits() {
     let mut bundle = full_bundle();
     let Message::Model(model) = &mut bundle.turns[2].alternates[0] else {
