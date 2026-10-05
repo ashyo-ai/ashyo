@@ -184,14 +184,13 @@ impl Rows {
                             break;
                         }
                         let count = said[range.start + cluster.start..range.start + cluster.end].chars().count();
-                        let spots: Vec<Range<usize>> = (member..member + count)
-                            .filter_map(|i| {
-                                let at = (*row_map.get(i)?)?;
-                                Some(at..at + row_chars[i].1.len_utf8())
-                            })
-                            .collect();
+                        let mut spots = (member..member + count).filter_map(|i| {
+                            let at = (*row_map.get(i)?)?;
+                            Some(at..at + row_chars[i].1.len_utf8())
+                        });
                         member += count;
-                        let spot = spots.first().zip(spots.last()).map(|(first, last)| first.start..last.end);
+                        let spot =
+                            spots.next().map(|first| first.start..spots.next_back().map_or(first.end, |last| last.end));
                         cells.push((cluster_width, spot));
                     }
                     if let Some((_, width)) = ellipsis {
