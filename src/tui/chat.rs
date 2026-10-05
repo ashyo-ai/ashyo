@@ -1455,7 +1455,7 @@ impl Chat {
     pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
         let bodies = self.bodies.borrow();
         let rendering = bodies.get(self.message_id(block)?)?[0].as_ref()?.rendering.as_ref()?;
-        rendering.lines().get(line).map(|line| line.text())
+        rendering.line(line).map(|line| line.text())
     }
 
     fn block_turn(&self, block: &Block) -> Option<&TurnView> {

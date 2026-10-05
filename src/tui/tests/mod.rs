@@ -45,6 +45,7 @@ use super::input::{NO_CHAT, OPENING};
 use super::inspector::{FITTED_PROMPTS, Inspector, Itemization, View as ItemizationView};
 use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
+use super::markdown::{Flags, Rendering};
 use super::picker::{Mode, Row};
 use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;

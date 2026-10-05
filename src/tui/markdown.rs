@@ -345,6 +345,27 @@ impl Rendering {
         lines
     }
 
+    pub fn line(&self, mut n: usize) -> Option<&Line> {
+        let markdown = match &self.body {
+            Body::Plain(lines) => return lines.get(n),
+            Body::Markdown(markdown) => markdown,
+        };
+        let blocks = (markdown.blocks.iter()).map(|(.., (lines, _))| lines).chain([&markdown.pending.0]);
+        for (i, block) in blocks.filter(|block| !block.is_empty()).enumerate() {
+            if i > 0 {
+                let Some(rest) = n.checked_sub(1) else {
+                    return Some(&BLANK);
+                };
+                n = rest;
+            }
+            if let Some(line) = block.get(n) {
+                return Some(line);
+            }
+            n -= block.len();
+        }
+        None
+    }
+
     pub fn fences(&self) -> Vec<Fenced> {
         match &self.body {
             Body::Plain(_) => Vec::new(),

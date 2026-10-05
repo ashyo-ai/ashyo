@@ -256,6 +256,21 @@ fn a_streamed_reply_parses_only_its_pending_block() {
 }
 
 #[test]
+fn a_rendering_takes_one_line_as_its_whole_list_holds_it() {
+    let text = "# Head\n\n[r]: https://x\n\nFirst\nparagraph.\n\n- one\n- two\n\n```rust\nfn main";
+    for markdown in [true, false] {
+        let flags = Flags { markdown, dialogue: true, code: true, scheme: ColorScheme::AshyoDark };
+        let mut rendering = Rendering::new(flags, Style::new());
+        rendering.update(text, Style::new(), flags, true);
+        let lines = rendering.lines();
+        assert!(lines.len() > 8);
+        for n in 0..lines.len() + 2 {
+            assert_eq!(rendering.line(n), lines.get(n).copied(), "line {n} with markdown {markdown}");
+        }
+    }
+}
+
+#[test]
 fn with_markdown_off_paragraphs_split_on_blank_lines() {
     let (mut app, _events) = start("markdown-plain");
     app.ui.render_markdown = false;
