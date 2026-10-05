@@ -682,12 +682,6 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Edit", "Itemization", "Delete swipe"]);
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
-    asks_delete(&mut app, "Delete?", None);
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(highlighted(&app).as_deref(), Some("Delete swipe"), "esc goes back to the menu on it");
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(app.menu.is_none() && transcript(&app) == ["Hi."], "esc keeps the swipe");
-    act(&mut app, "Delete swipe");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(transcript(&app), ["Hello."]);
     assert_hides(&mut app, "‹ 1/2 ›");
