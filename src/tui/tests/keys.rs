@@ -41,6 +41,137 @@ fn the_editor_steps_over_and_deletes_a_cluster_whole() {
 }
 
 #[test]
+fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list() {
+    let (mut app, _events) = start("search-line");
+    let more: Vec<String> = (0..40).map(|n| format!(r#"{{"id":"test/more-{n}","name":"Model More {n}"}}"#)).collect();
+    app.list_models = loopback_models(serve(200, MODELS.replace("\n]}", &format!(",{}]}}", more.join(",")))));
+    for n in 0..40 {
+        saved_chat(&app, &format!("Tea {n}"));
+    }
+    let (id, _) = forked_chat(&mut app);
+    for n in 0..40 {
+        add_user_turn(&app, &id, &format!("first of many {n}"));
+    }
+    app.refresh();
+    on_openrouter(&mut app, "test/model-3");
+    let cursor = |app: &mut App| match app.boxes.last_mut() {
+        Some(Surface::Tree(tree)) => tree.cursor,
+        Some(Surface::Picker(picker)) => picker.cursor,
+        _ => box_list(app).cursor,
+    };
+    let place = |app: &mut App| match app.boxes.last_mut() {
+        Some(Surface::Tree(tree)) => (tree.cursor, tree.offset),
+        Some(Surface::Picker(picker)) => (picker.cursor, picker.offset),
+        _ => (box_list(app).cursor, box_list(app).offset),
+    };
+    let (none, control, alt, shift) =
+        (KeyModifiers::NONE, KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SHIFT);
+    let edits = [
+        (KeyCode::Left, none, "🔍 one two thre|e"),
+        (KeyCode::Left, control, "🔍 one two |three"),
+        (KeyCode::Left, alt, "🔍 one |two three"),
+        (KeyCode::Home, none, "🔍 |one two three"),
+        (KeyCode::Right, none, "🔍 o|ne two three"),
+        (KeyCode::Right, control, "🔍 one| two three"),
+        (KeyCode::Right, alt, "🔍 one two| three"),
+        (KeyCode::Delete, none, "🔍 one two|three"),
+        (KeyCode::Delete, control, "🔍 one two|"),
+        (KeyCode::Char('u'), control, "🔍 one two| three"),
+        (KeyCode::Delete, alt, "🔍 one two|"),
+        (KeyCode::Char('u'), control, "🔍 one two| three"),
+        (KeyCode::Backspace, none, "🔍 one tw| three"),
+        (KeyCode::Backspace, control, "🔍 one | three"),
+        (KeyCode::Backspace, alt, "🔍 | three"),
+        (KeyCode::Char('a'), none, "🔍 a| three"),
+        (KeyCode::End, none, "🔍 a three|"),
+        (KeyCode::Left, shift, "🔍 a thre|e"),
+        (KeyCode::Left, shift, "🔍 a thr|e{e}"),
+        (KeyCode::Left, control | shift, "🔍 a |t{hree}"),
+        (KeyCode::Right, shift, "🔍 a t|h{ree}"),
+        (KeyCode::Char('X'), shift, "🔍 a tX|"),
+        (KeyCode::Char('a'), control, "🔍 {a tX}|"),
+        (KeyCode::Char('b'), none, "🔍 b|"),
+        (KeyCode::Char('j'), control, "🔍 b|"),
+        (KeyCode::Char('c'), none, "🔍 bc|"),
+        (KeyCode::Char('h'), control, "🔍 b|"),
+    ];
+    let unmarked =
+        |app: &mut App| -> Vec<String> { box_at(app, 120, 30).1.iter().map(|row| row.replace('❯', " ")).collect() };
+    for (surface, word) in [("tree", "first"), ("picker", "tea"), ("model list", "model")] {
+        match surface {
+            "tree" => command(&mut app, "/tree"),
+            "picker" => ctrl(&mut app, 's'),
+            _ => {
+                open_settings(&mut app, Category::Connection);
+                select_row(&mut app, "Model", 0);
+                press(&mut app, &[KeyCode::Enter]);
+                settle(&mut app);
+            }
+        }
+        type_text(&mut app, &format!("x{word}"));
+        let nothing = unmarked(&mut app);
+        press(&mut app, &[KeyCode::Home, KeyCode::Delete]);
+        assert_eq!(search_row(&mut app, 120), format!("🔍 |{word}"), "{surface}: an edit at the start");
+        let edited = unmarked(&mut app);
+        assert_ne!(edited, nothing, "{surface}: an edit at the start narrows");
+        press(&mut app, &[KeyCode::Esc]);
+        type_text(&mut app, word);
+        assert_eq!(unmarked(&mut app), edited, "{surface}: as typing it narrows");
+        press(&mut app, &[KeyCode::Up; 50]);
+        press(&mut app, &[KeyCode::Left]);
+        let held = format!("🔍 {}|{}", &word[..word.len() - 1], &word[word.len() - 1..]);
+        assert_eq!((cursor(&mut app), search_row(&mut app, 120)), (0, held.clone()), "{surface}: up moves the rows");
+        for code in [KeyCode::Down, KeyCode::PageDown, KeyCode::PageUp, KeyCode::Up] {
+            let before = place(&mut app);
+            press(&mut app, &[code]);
+            assert_eq!(search_row(&mut app, 120), held, "{surface}: {code:?} leaves the search");
+            assert_ne!(place(&mut app), before, "{surface}: {code:?} moves the rows");
+        }
+        if surface == "tree" {
+            for modifiers in [control, alt, shift] {
+                chord(&mut app, KeyCode::End, modifiers);
+                assert!(cursor(&mut app) > 40, "{modifiers:?} end: the last row");
+                chord(&mut app, KeyCode::Home, modifiers);
+                assert_eq!(cursor(&mut app), 0, "{modifiers:?} home: the first row");
+                assert_eq!(search_row(&mut app, 120), held, "{modifiers:?} home and end leave the search");
+            }
+        }
+        press(&mut app, &[KeyCode::Esc]);
+        type_text(&mut app, "one two three");
+        for (code, modifiers, shown) in edits {
+            chord(&mut app, code, modifiers);
+            assert_eq!(search_row(&mut app, 120), shown, "{surface}: {modifiers:?} {code:?}");
+        }
+        press(&mut app, &[KeyCode::Esc]);
+        let long = "one two three four five six seven eight nine ten ".repeat(4);
+        type_text(&mut app, long.trim_end());
+        let end = search_row(&mut app, 120);
+        let tail = end.strip_prefix("🔍 …").and_then(|tail| tail.strip_suffix('|')).unwrap_or_default();
+        assert!(!tail.is_empty() && long.trim_end().ends_with(tail), "{surface}: the end as before: {end}");
+        press(&mut app, &[KeyCode::Home]);
+        let start = search_row(&mut app, 120);
+        assert!(start.starts_with("🔍 |one two") && start.ends_with('…'), "{surface}: scrolled to the start: {start}");
+        press(&mut app, &[KeyCode::End]);
+        assert_eq!(search_row(&mut app, 120), end, "{surface}: and back");
+        for _ in 0..3 {
+            chord(&mut app, KeyCode::Left, control);
+        }
+        let back = search_row(&mut app, 120);
+        assert_eq!(
+            back.replace('|', ""),
+            end.replace('|', ""),
+            "{surface}: the window holds while the cursor is in it"
+        );
+        assert_ne!(back, end);
+        press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+        if surface == "model list" {
+            press(&mut app, &[KeyCode::Esc]);
+        }
+        assert!(app.boxes.is_empty(), "{surface}: closed");
+    }
+}
+
+#[test]
 fn a_terminal_too_small_shows_the_notice_and_holds_keys() {
     let (mut app, _events) = start("resize");
     let buffer = draw(&mut app, 23, 12);
@@ -344,14 +475,18 @@ fn the_key_help_lists_every_binding_and_every_command() {
             "ctrl+f (tree open)",
             "fork the path through the highlighted turn into a chat of its own and carry on in it; the original is left where it was",
         ),
-        ("home / end (tree open)", "move the turn tree's highlight to its first / last row"),
+        ("home / end (tree open, no search)", "move the turn tree's highlight to its first / last row"),
         (
             "tab / shift+tab (tree open)",
             "switch the turn tree between all and the active branch; the chat remembers which",
         ),
         (
-            "left / right (tree open)",
+            "left / right (tree open, no search)",
             "on a ▶ / ▼ row, show / hide the branches that split there; nothing on other rows",
+        ),
+        (
+            "left / right, home / end, delete (a search with text)",
+            "move the cursor within the search or delete at it, a character at a time, or a word with ctrl or alt; shift selects; the rows still move with up / down and page up / page down",
         ),
     ] {
         assert_eq!(row(keys), description, "{keys}");

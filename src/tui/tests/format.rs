@@ -27,7 +27,6 @@ fn a_presentation_selector_never_carries_a_line_past_its_width() {
     let text = "a\u{263A}\u{FE0F}b";
     for room in 1..=4 {
         assert!(width(&format::truncate(text, room)) <= room, "truncate to {room}");
-        assert!(width(&format::truncate_start(text, room)) <= room, "truncate_start to {room}");
     }
 }
 

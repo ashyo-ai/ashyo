@@ -9,9 +9,9 @@ use super::format::{self, truncate, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{
-    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, draw_search, fitted, follow_row,
-    listed_rows, moved, nearest_row,
+    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_lines, draw_list, fitted, follow_row, moved, nearest_row,
 };
+use super::search::Search;
 use super::theme::{P, band, bold, fg};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -42,7 +42,7 @@ pub enum Mode {
 pub struct Picker {
     pub open: Vec<Entry>,
     pub disk: Vec<Entry>,
-    pub text: String,
+    pub search: Search,
     pub cursor: usize,
     pub offset: usize,
     pub mode: Mode,
@@ -64,8 +64,14 @@ fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> 
 
 impl Picker {
     pub fn new(open: Vec<Entry>, disk: Vec<Entry>) -> Picker {
-        let mut picker =
-            Picker { open: Vec::new(), disk: Vec::new(), text: String::new(), cursor: 0, offset: 0, mode: Mode::Rows };
+        let mut picker = Picker {
+            open: Vec::new(),
+            disk: Vec::new(),
+            search: Search::default(),
+            cursor: 0,
+            offset: 0,
+            mode: Mode::Rows,
+        };
         picker.refresh(open, disk);
         picker
     }
@@ -81,7 +87,7 @@ impl Picker {
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
-        listed(&self.open, &self.disk, &self.text)
+        listed(&self.open, &self.disk, self.search.text())
     }
 
     pub fn chosen(&self) -> Option<&Entry> {
@@ -94,6 +100,10 @@ impl Picker {
     fn narrow(&mut self, change: impl FnOnce(&mut Picker)) {
         let was = self.chosen().map(|entry| entry.id.clone());
         change(self);
+        self.place(was);
+    }
+
+    fn place(&mut self, was: Option<String>) {
         let rows = self.rows();
         let at = rows.iter().position(|row| matches!(row, Row::Chat(entry) if Some(&entry.id) == was.as_ref()));
         let chat = |i: usize| matches!(rows[i], Row::Chat(_));
@@ -122,8 +132,8 @@ impl Picker {
             *offset = offset.saturating_add_signed(rows);
             return;
         }
-        let visible = listed_rows(visible, &self.text);
-        let listed = listed(&self.open, &self.disk, &self.text);
+        let visible = self.search.listed(visible);
+        let listed = listed(&self.open, &self.disk, self.search.text());
         let total = listed.len();
         let chat = |i: usize| matches!(listed[i], Row::Chat(_));
         self.offset = moved(self.offset, rows, visible, total);
@@ -171,10 +181,10 @@ impl Picker {
     }
 
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let page = listed_rows(visible, &self.text).max(1) as isize;
+        let page = self.search.listed(visible).max(1) as isize;
         match key.code {
-            KeyCode::Esc if self.text.is_empty() => return Command::Back,
-            KeyCode::Esc => self.narrow(|picker| picker.text.clear()),
+            KeyCode::Esc if self.search.is_empty() => return Command::Back,
+            KeyCode::Esc => self.narrow(|picker| picker.search.clear()),
             KeyCode::Up => self.step(-1),
             KeyCode::Down => self.step(1),
             KeyCode::PageUp => self.scroll(-page, visible),
@@ -183,7 +193,7 @@ impl Picker {
                 if let Some(entry) = self.chosen() {
                     return Command::Do(Action::OpenChat(entry.id.clone()));
                 }
-                let name = self.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let name = self.search.text().split_whitespace().collect::<Vec<_>>().join(" ");
                 if !name.is_empty() {
                     return Command::Do(Action::CreateChat(Some(name)));
                 }
@@ -193,13 +203,12 @@ impl Picker {
                     self.mode = Mode::Popup(Box::new(actions()));
                 }
             }
-            KeyCode::Backspace => self.narrow(|picker| {
-                picker.text.pop();
-            }),
-            KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                self.narrow(|picker| picker.text.push(c));
+            _ => {
+                let was = self.chosen().map(|entry| entry.id.clone());
+                if self.search.handle_key(key) == Some(true) {
+                    self.place(was);
+                }
             }
-            _ => {}
         }
         Command::None
     }
@@ -210,7 +219,7 @@ impl Picker {
 
     pub fn footer(&self) -> Footer {
         Footer::keys(match &self.mode {
-            Mode::Rows if self.text.is_empty() => "enter: open, tab: actions, esc: close".to_owned(),
+            Mode::Rows if self.search.is_empty() => "enter: open, tab: actions, esc: close".to_owned(),
             Mode::Rows => {
                 let enter = if self.chosen().is_some() { "open" } else { "create" };
                 format!("enter: {enter}, esc: clear")
@@ -257,15 +266,15 @@ impl Picker {
             self.mode = Mode::Details(draw_lines(buffer, window, &lines, offset));
             return;
         }
-        let list = draw_search(buffer, window, &self.text);
+        let list = self.search.draw(buffer, window);
         let visible = usize::from(list.height);
-        let rows = listed(&self.open, &self.disk, &self.text);
+        let rows = listed(&self.open, &self.disk, self.search.text());
         let text = usize::from(box_columns(list, rows.len()).saturating_sub(MARKER_WIDTH));
         if rows.is_empty() {
-            let why = if self.text.is_empty() {
+            let why = if self.search.is_empty() {
                 "(no known chats)".to_owned()
             } else {
-                format!("(nothing here says \"{}\" — enter creates it, esc clears it)", self.text)
+                format!("(nothing here says \"{}\" — enter creates it, esc clears it)", self.search.text())
             };
             draw_empty(buffer, list, &why);
             return;

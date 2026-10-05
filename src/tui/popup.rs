@@ -69,7 +69,7 @@ impl Popup {
 
     pub fn paste(&mut self, text: &str) {
         if let Some(field) = &mut self.field {
-            field.edit(EditKind::Other, |editor| editor.insert_str(&text.replace(['\r', '\n'], " ")));
+            paste_line(field, text);
         }
     }
 
@@ -176,21 +176,37 @@ fn cut(mut rows: Vec<String>, kept: usize, columns: usize) -> Vec<String> {
     rows
 }
 
-fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {
+pub fn paste_line(field: &mut Composer, text: &str) {
+    field.edit(EditKind::Other, |editor| editor.insert_str(&text.replace(['\r', '\n'], " ")));
+}
+
+pub fn field_key(field: &mut Composer, key: KeyEvent) -> Outcome {
     let plain = key.modifiers.is_empty();
-    let control = key.modifiers == KeyModifiers::CONTROL;
     match key.code {
-        KeyCode::Enter if plain => return Outcome::Gave(field.text().to_owned()),
-        KeyCode::Esc if plain => return Outcome::Back,
-        KeyCode::Tab | KeyCode::BackTab => {}
-        KeyCode::Char('u') if control => field.undo(),
-        KeyCode::Char('r') if control => field.redo(),
-        _ if inserted(&key) == Some('\n') => {}
+        KeyCode::Enter if plain => Outcome::Gave(field.text().to_owned()),
+        KeyCode::Esc if plain => Outcome::Back,
         _ => {
-            field.handle_key(key);
+            field_edit(field, key);
+            Outcome::None
         }
     }
-    Outcome::None
+}
+
+pub fn field_edit(field: &mut Composer, key: KeyEvent) -> bool {
+    let control = key.modifiers == KeyModifiers::CONTROL;
+    match key.code {
+        KeyCode::Tab | KeyCode::BackTab => false,
+        KeyCode::Char('u') if control => {
+            field.undo();
+            true
+        }
+        KeyCode::Char('r') if control => {
+            field.redo();
+            true
+        }
+        _ if inserted(&key) == Some('\n') => false,
+        _ => field.handle_key(key),
+    }
 }
 
 fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usize) -> usize {

@@ -634,7 +634,7 @@ fn the_model_and_model_provider_rows_list_in_place() {
     type_text(&mut app, "AUTO");
     assert_eq!(list_labels(&mut app), ["Auto Router"], "typing narrows");
     assert_eq!(footer(&mut app), "enter: set, esc: clear");
-    assert_eq!(search_row(&mut app), ("🔍 AUTO".to_owned(), true), "the search atop the rows pane");
+    assert_eq!(search_row(&mut app, 120), "🔍 AUTO|", "the search atop the rows pane");
     let shown = picker_box(&mut app).1;
     assert!(
         shown[0].starts_with("  Appearance    │🔍 AUTO") && shown[1].contains("│❯ Auto Router"),

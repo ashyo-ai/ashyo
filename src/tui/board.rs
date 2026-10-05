@@ -3,7 +3,7 @@ use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime;
 use ashyo::view::{Control, EntryAction, ListEntry};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
@@ -17,7 +17,8 @@ use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
-use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, draw_search, fitted, follow_row, listed_rows, nearest_row};
+use super::scroll::{LIST_CHROME, MARKER_WIDTH, draw_list, fitted, follow_row, nearest_row};
+use super::search::Search;
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
 use super::theme::{P, band, bold, fg};
 
@@ -231,7 +232,7 @@ pub struct List {
     pub field: Field,
     pub choosing: Choosing,
     pub choices: Vec<Choice>,
-    pub text: String,
+    pub search: Search,
     pub cursor: usize,
     pub offset: usize,
     pub loading: Option<u64>,
@@ -239,7 +240,7 @@ pub struct List {
 
 impl List {
     fn new(field: Field, choosing: Choosing, choices: Vec<Choice>, cursor: usize) -> List {
-        List { field, choosing, choices, text: String::new(), cursor, offset: 0, loading: None }
+        List { field, choosing, choices, search: Search::default(), cursor, offset: 0, loading: None }
     }
 
     fn options(field: Field) -> List {
@@ -335,7 +336,7 @@ impl List {
         if self.choosing != Choosing::Models {
             return self.choices.iter().collect();
         }
-        let text = self.text.trim().to_lowercase();
+        let text = self.search.text().trim().to_lowercase();
         (self.choices.iter())
             .filter(|choice| {
                 choice.label.to_lowercase().contains(&text) || choice.description.to_lowercase().contains(&text)
@@ -567,8 +568,8 @@ impl<C: Content> Board<C> {
             | runtime::Answer::LoggedOut
             | runtime::Answer::Worked(_) => return Ok(()),
         };
-        if !list.text.is_empty() {
-            filled.text = list.text;
+        if !list.search.is_empty() {
+            filled.search = list.search;
             filled.cursor = 0;
         }
         self.mode = Mode::List(filled);
@@ -628,13 +629,12 @@ impl<C: Content> Board<C> {
     }
 
     pub fn paste(&mut self, text: &str) {
-        let line = text.replace(['\r', '\n'], " ");
         let pastes = self.takes_text();
         match &mut self.mode {
             Mode::Edit(editor) if pastes => editor.insert_str(text),
             Mode::Name { popup, .. } => popup.paste(text),
             Mode::List(list) if list.choosing == Choosing::Models => {
-                list.text.push_str(&line);
+                list.search.paste(text);
                 list.cursor = 0;
                 list.offset = 0;
             }
@@ -947,7 +947,7 @@ impl<C: Content> Board<C> {
     }
 
     fn list_key(&mut self, key: KeyEvent, mut list: List, visible: usize) -> Command {
-        let visible = listed_rows(visible, &list.text).max(1);
+        let visible = list.search.listed(visible).max(1);
         let shown = list.shown().len();
         let narrows = list.choosing == Choosing::Models;
         match key.code {
@@ -969,19 +969,13 @@ impl<C: Content> Board<C> {
                 }
                 return choose(list.field, choice);
             }
-            KeyCode::Esc if narrows && !list.text.is_empty() => {
-                list.text.clear();
+            KeyCode::Esc if narrows && !list.search.is_empty() => {
+                list.search.clear();
                 list.cursor = 0;
                 list.offset = 0;
             }
             KeyCode::Esc => return Command::None,
-            KeyCode::Backspace if narrows => {
-                list.text.pop();
-                list.cursor = 0;
-                list.offset = 0;
-            }
-            KeyCode::Char(c) if narrows && (key.modifiers - KeyModifiers::SHIFT).is_empty() => {
-                list.text.push(c);
+            _ if narrows && list.search.handle_key(key) == Some(true) => {
                 list.cursor = 0;
                 list.offset = 0;
             }
@@ -1067,7 +1061,7 @@ impl<C: Content> Board<C> {
             }
             Mode::List(list) => match list.choosing {
                 _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
-                Choosing::Models if !list.text.is_empty() => "enter: set, esc: clear",
+                Choosing::Models if !list.search.is_empty() => "enter: set, esc: clear",
                 Choosing::Models => "enter: set, esc: back",
                 Choosing::Providers => "enter: add, esc: back",
                 Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
@@ -1146,8 +1140,8 @@ impl<C: Content> Board<C> {
         for y in window.y..window.y + lists {
             buffer[(divider, y)].set_symbol("│").set_style(fg(P.border));
         }
-        let right = match &self.mode {
-            Mode::List(list) => draw_search(buffer, right, &list.text),
+        let right = match &mut self.mode {
+            Mode::List(list) => list.search.draw(buffer, right),
             _ => right,
         };
         let visible = usize::from(right.height);

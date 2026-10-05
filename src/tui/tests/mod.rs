@@ -531,16 +531,29 @@ fn footer(app: &mut App) -> String {
     footer_rows(app).last().cloned().unwrap_or_default()
 }
 
-fn search_row(app: &mut App) -> (String, bool) {
-    let buffer = draw(app, 120, 30);
+fn search_row(app: &mut App, columns: u16) -> String {
+    let buffer = draw(app, columns, 30);
     let window = app.box_content().0;
-    let (x, y) = (window.y..window.bottom())
+    let (from, y) = (window.y..window.bottom())
         .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
         .find(|&(x, y)| buffer[(x, y)].symbol() == "🔍")
         .expect("a search row");
-    let text = cells(&buffer, y, x, window.right()).trim_end().to_owned();
-    let cursor = buffer[(x + width(&text) as u16, y)].modifier.contains(Modifier::REVERSED);
-    (text, cursor)
+    let (mut shown, mut selected) = (String::new(), false);
+    for x in (from..window.right()).filter(|&x| x == from || width(buffer[(x - 1, y)].symbol()) < 2) {
+        let cell = &buffer[(x, y)];
+        if (cell.bg == P.selection) != selected {
+            selected = !selected;
+            shown.push(if selected { '{' } else { '}' });
+        }
+        if cell.modifier.contains(Modifier::REVERSED) {
+            shown.push('|');
+        }
+        shown.push_str(cell.symbol());
+    }
+    if selected {
+        shown.push('}');
+    }
+    shown.trim_end().to_owned()
 }
 
 fn note_row(app: &mut App) -> String {

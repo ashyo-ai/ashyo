@@ -532,7 +532,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(picker_rows(&mut app), ["Garden tea", "─", "Tea party", "Tea party"], "narrowed ignoring case");
     assert_eq!(picker(&mut app).chosen().unwrap().label, "Garden tea", "the highlight stays on its chat");
     assert_eq!(footer(&mut app), "enter: open, esc: clear");
-    assert_eq!(search_row(&mut app), ("🔍 tea".to_owned(), true), "the search, the cursor after it");
+    assert_eq!(search_row(&mut app, 120), "🔍 tea|", "the search, the cursor after it");
     assert_eq!(
         picker_box(&mut app).1[1..3],
         ["❯ Garden tea".to_owned(), format!("  {}", "─".repeat(82))],
@@ -546,7 +546,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Backspace, KeyCode::Backspace]);
     assert_eq!(picker_rows(&mut app).len(), 4, "backspace widens");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(picker(&mut app).text.is_empty() && picker_rows(&mut app).len() == 7, "esc clears the text first");
+    assert!(picker(&mut app).search.is_empty() && picker_rows(&mut app).len() == 7, "esc clears the text first");
     assert_eq!(picker_box(&mut app).1[0], "  User / Assistant", "and the search row goes");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "then closes");
@@ -565,7 +565,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
-    assert_eq!(picker(&mut app).text, "", "the menu owns the keys");
+    assert_eq!(picker(&mut app).search.text(), "", "the menu owns the keys");
     let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
     app.handle_input(Event::Mouse(MouseEvent {
         kind: MouseEventKind::ScrollDown,

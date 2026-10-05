@@ -15,9 +15,8 @@ use super::app::{Action, Command};
 use super::format::{clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
-use super::scroll::{
-    MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_search, draw_window, follow_row, listed_rows, moved,
-};
+use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
+use super::search::Search;
 use super::tabs;
 use super::theme::{P, fg};
 
@@ -114,7 +113,7 @@ struct Lineage {
     order: Vec<usize>,
 }
 
-struct Search {
+struct Pending {
     request: Option<u64>,
     was: Option<String>,
 }
@@ -122,7 +121,7 @@ struct Search {
 pub struct Tree {
     tree: Arc<TreeView>,
     pub view: View,
-    pub search: String,
+    pub search: Search,
     expanded: HashSet<String>,
     rows: Vec<TreeRow>,
     lowered: Arc<OnceLock<Vec<String>>>,
@@ -131,7 +130,7 @@ pub struct Tree {
     pub offset: usize,
     popup: Option<Popup>,
     drawn: Option<(Shape, Vec<Line<'static>>)>,
-    searching: Option<Search>,
+    searching: Option<Pending>,
     #[cfg(test)]
     pub hold: Arc<std::sync::Mutex<()>>,
 }
@@ -143,7 +142,7 @@ impl Tree {
         let mut this = Tree {
             view: tree.kind.into(),
             tree: Arc::new(tree),
-            search: String::new(),
+            search: Search::default(),
             expanded: HashSet::new(),
             rows: Vec::new(),
             lowered: Arc::default(),
@@ -260,7 +259,7 @@ impl Tree {
         }
         let shows = |node: usize| self.view == View::All || on_path[node];
         let exact = |word: &str| word.chars().any(char::is_uppercase);
-        let typed = self.search.split_whitespace().map(|word| (word, exact(word)));
+        let typed = self.search.text().split_whitespace().map(|word| (word, exact(word)));
         let words: Vec<(String, bool)> =
             typed.map(|(word, exact)| (if exact { word.to_owned() } else { lower(word) }, exact)).collect();
         let searching = !words.is_empty();
@@ -322,12 +321,12 @@ impl Tree {
             None => self.rows.get(self.cursor).map(|row| self.key(row.node)),
         };
         change(self);
-        if self.search.trim().is_empty() {
+        if self.search.text().trim().is_empty() {
             self.rows = self.laid();
             return self.place(was);
         }
         self.rows = Vec::new();
-        self.searching = Some(Search { request: None, was });
+        self.searching = Some(Pending { request: None, was });
     }
 
     pub fn job(&self) -> Option<impl FnOnce() -> Box<dyn Any + Send> + Send + 'static> {
@@ -444,7 +443,7 @@ impl Tree {
     }
 
     fn listed(&self, visible: usize) -> usize {
-        listed_rows(visible.saturating_sub(1), &self.search)
+        self.search.listed(visible.saturating_sub(1))
     }
 
     fn show(&mut self, view: View) -> Command {
@@ -470,13 +469,8 @@ impl Tree {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
-        let typed = match key.code {
-            KeyCode::Char(c) if (key.modifiers - KeyModifiers::SHIFT).is_empty() => Some(c),
-            _ => None,
-        };
         let control = |c: char| key.code == KeyCode::Char(c) && key.modifiers == KeyModifiers::CONTROL;
         let chosen = self.rows.get(self.cursor).cloned();
-        let listed = self.listed(visible);
         if self.popup.is_some() {
             return self.label_key(key, chosen);
         }
@@ -499,15 +493,29 @@ impl Tree {
                     return Command::Do(Action::ForkChat(turn.to_owned()));
                 }
             }
-            KeyCode::Backspace => self.narrow(|this| {
-                this.search.pop();
-            }),
+            KeyCode::Enter => match chosen {
+                Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
+                Some(row) => return Command::Do(Action::SwitchLeaf(self.id(row.node).map(str::to_owned))),
+                None => {}
+            },
+            _ => match self.search.handle_key(key) {
+                Some(true) => self.narrow(|_| {}),
+                Some(false) => {}
+                None => self.row_key(key.code, chosen, visible),
+            },
+        }
+        Command::None
+    }
+
+    fn row_key(&mut self, code: KeyCode, chosen: Option<TreeRow>, visible: usize) {
+        let listed = self.listed(visible);
+        match code {
             KeyCode::Up => self.step(-1),
             KeyCode::Down => self.step(1),
             KeyCode::Left | KeyCode::Right => {
-                let shows = key.code == KeyCode::Right;
+                let shows = code == KeyCode::Right;
                 let Some(row) = chosen.filter(|row| row.fold == if shows { Fold::Closed } else { Fold::Open }) else {
-                    return Command::None;
+                    return;
                 };
                 let key = self.key(row.node);
                 self.narrow(|this| {
@@ -528,18 +536,8 @@ impl Tree {
             }
             KeyCode::PageUp => self.scroll(-(listed.max(1) as isize), visible),
             KeyCode::PageDown => self.scroll(listed.max(1) as isize, visible),
-            KeyCode::Enter => match chosen {
-                Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
-                Some(row) => return Command::Do(Action::SwitchLeaf(self.id(row.node).map(str::to_owned))),
-                None => {}
-            },
-            _ => {
-                if let Some(c) = typed {
-                    self.narrow(|this| this.search.push(c));
-                }
-            }
+            _ => {}
         }
-        Command::None
     }
 
     fn label_key(&mut self, key: KeyEvent, chosen: Option<TreeRow>) -> Command {
@@ -621,7 +619,7 @@ impl Tree {
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         let (bar, window) = tabs::split(window);
         tabs::draw(buffer, bar, &TABS, self.view.index());
-        let list = draw_search(buffer, window, &self.search);
+        let list = self.search.draw(buffer, window);
         if self.searching() {
             draw_empty(buffer, list, SEARCHING);
             return;
@@ -630,7 +628,7 @@ impl Tree {
         let total = self.rows.len();
         let text = usize::from(box_columns(list, total).saturating_sub(MARKER_WIDTH));
         if total == 0 {
-            draw_empty(buffer, list, &format!("(nothing here says \"{}\" — esc clears it)", self.search));
+            draw_empty(buffer, list, &format!("(nothing here says \"{}\" — esc clears it)", self.search.text()));
             return;
         }
         self.cursor = self.cursor.min(total - 1);

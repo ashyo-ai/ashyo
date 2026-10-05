@@ -223,7 +223,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
         "clearing the search brings the tree back, its fork folded, the highlight kept"
     );
     type_text(&mut app, "again");
-    assert_eq!(search_row(&mut app), ("🔍 again".to_owned(), true), "the search, the cursor after it");
+    assert_eq!(search_row(&mut app, 120), "🔍 again|", "the search, the cursor after it");
     assert_eq!(
         tree_box(&mut app).1,
         ["🔍 again", "❯   assistant: second answer again"],
@@ -575,6 +575,21 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     press(&mut app, &[KeyCode::Esc]);
 
     let held = hold.lock().unwrap();
+    type_text(&mut app, "xfirst");
+    press(&mut app, &[KeyCode::Home, KeyCode::Delete]);
+    assert_eq!(tree_box(&mut app).1, ["🔍 first", "  (searching…)"], "an edit at the start searches again");
+    drop(held);
+    landed(&mut app);
+    assert_eq!(
+        tree_box(&mut app).1[1..],
+        ["❯   user: first question", "    assistant: first answer"],
+        "only the edited search lands"
+    );
+    press(&mut app, &[KeyCode::Right]);
+    assert!(!tree(&mut app).searching() && search_row(&mut app, 120) == "🔍 f|irst", "a move searches nothing");
+    press(&mut app, &[KeyCode::Esc, KeyCode::End]);
+
+    let held = hold.lock().unwrap();
     type_text(&mut app, "first");
     press(&mut app, &[KeyCode::Esc]);
     assert!(!tree(&mut app).searching(), "esc ends the search at once");
@@ -700,7 +715,7 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert!(app.boxes.is_empty(), "the second closes");
     command(&mut app, "/tree");
     let opened = tree(&mut app);
-    assert_eq!((opened.view, opened.search.as_str()), (TreeView::ActiveBranch, ""), "the view it closed on");
+    assert_eq!((opened.view, opened.search.text()), (TreeView::ActiveBranch, ""), "the view it closed on");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/close");
     open_chat(&mut app, &id);

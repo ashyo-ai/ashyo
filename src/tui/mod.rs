@@ -17,6 +17,7 @@ mod markdown;
 mod picker;
 mod popup;
 mod scroll;
+mod search;
 mod settings;
 mod status;
 mod tabs;

@@ -61,12 +61,16 @@ pub fn entries(enhanced: bool, inspector: bool) -> Vec<(String, String)> {
             "fork the path through the highlighted turn into a chat of its own and carry on in it; the original is left where it was",
         ),
         entry(
-            "left / right (tree open)",
+            "left / right (tree open, no search)",
             "on a ▶ / ▼ row, show / hide the branches that split there; nothing on other rows",
         ),
         entry(
-            "home / end (tree open)",
+            "home / end (tree open, no search)",
             "move the turn tree's highlight to its first / last row",
+        ),
+        entry(
+            "left / right, home / end, delete (a search with text)",
+            "move the cursor within the search or delete at it, a character at a time, or a word with ctrl or alt; shift selects; the rows still move with up / down and page up / page down",
         ),
         entry("ctrl+s", "open chat picker"),
         entry(

@@ -251,20 +251,6 @@ pub fn truncate(text: &str, width: usize) -> String {
     out
 }
 
-pub fn truncate_start(text: &str, width: usize) -> String {
-    if self::width(text) <= width {
-        return text.to_owned();
-    }
-    let mut taken = 0;
-    let start = (clusters(text).rev())
-        .find(|&(_, cluster_width)| {
-            taken += cluster_width;
-            taken + 1 > width
-        })
-        .map_or(0, |(cluster, _)| cluster.end);
-    if width > 0 { format!("…{}", &text[start..]) } else { text[start..].to_owned() }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
