@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use log::{Level, debug, log_enabled};
 
-use crate::chat::{Chat, Error, Message, Result};
+use crate::chat::{Chat, Error, Message, Result, Turn};
 use crate::config::Config;
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 
@@ -374,7 +374,7 @@ impl Estimator<'_> {
 
     pub fn freeze_prompt_snapshot(
         &self,
-        chat: &Chat,
+        (chat, draft): (&Chat, Option<&Turn>),
         config: &Config,
         parity: &ParityDeltas,
         request_type: RequestType,
@@ -388,7 +388,7 @@ impl Estimator<'_> {
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs, parity)?;
         let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, skipped_turn)?;
-        self.plan_prompt_snapshot(&mut snapshot, &Transcript::new(chat, skipped_turn), overflow_retry)?;
+        self.plan_prompt_snapshot(&mut snapshot, &Transcript::new(chat, skipped_turn, draft), overflow_retry)?;
         Ok(snapshot)
     }
 }

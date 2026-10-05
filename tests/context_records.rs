@@ -50,7 +50,7 @@ fn planned(
 ) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, skipped_turn).unwrap();
-    let transcript = Transcript::new(chat, skipped_turn);
+    let transcript = Transcript::new(chat, skipped_turn, None);
     estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
     snapshot
 }

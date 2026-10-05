@@ -73,7 +73,7 @@ fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str
 }
 
 fn classify(kind: CandidateKind) -> (Category, Origin, Eviction) {
-    let presentation = item(kind).presentation(None);
+    let presentation = item(kind).presentation(None, None);
     (presentation.category, presentation.origin, presentation.eviction)
 }
 
@@ -97,7 +97,7 @@ fn each_kind_has_its_category_origin_and_eviction() {
         assert_eq!(classify(kind), expected, "{kind:?}");
         assert_eq!(kind.is_evictable(), expected.2 == Overflow, "{kind:?} evictable as its eviction says");
     }
-    assert_eq!(item(CandidateKind::UserFillerMessage).presentation(None).header, "User Filler Message");
+    assert_eq!(item(CandidateKind::UserFillerMessage).presentation(None, None).header, "User Filler Message");
 }
 
 #[test]
@@ -107,16 +107,16 @@ fn a_chat_message_header_shows_its_turn_ordinal_and_participant() {
     add_user_turn(&mut chat, "Hello.");
     let turn = tail_turn_id(&chat);
     let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
-    assert_eq!(item.presentation(Some(&chat)).header, "Turn 1 · Alice");
-    assert_eq!(item.presentation(None).header, "Turn · Alice");
+    assert_eq!(item.presentation(Some(&chat), None).header, "Turn 1 · Alice");
+    assert_eq!(item.presentation(None, None).header, "Turn · Alice");
 }
 
 #[test]
 fn an_example_message_header_shows_its_participant() {
     let named = item_with(CandidateKind::CharacterExampleMessages, Some("User"), None);
     let anonymous = item(CandidateKind::CharacterExampleMessages);
-    assert_eq!(named.header(None), "Character · Example Messages · User");
-    assert_eq!(anonymous.header(None), "Character · Example Messages");
+    assert_eq!(named.header(None, None), "Character · Example Messages · User");
+    assert_eq!(anonymous.header(None, None), "Character · Example Messages");
 }
 
 #[test]
@@ -334,7 +334,8 @@ fn collected_items_present_their_eviction_header_and_origin() {
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let candidates = candidates(&chat, &config);
-    let present = |kind| candidates.iter().find(|candidate| candidate.kind == kind).unwrap().presentation(Some(&chat));
+    let present =
+        |kind| candidates.iter().find(|candidate| candidate.kind == kind).unwrap().presentation(Some(&chat), None);
     let example = present(CandidateKind::CharacterExampleMessages);
     let message = present(CandidateKind::ChatMessage);
     assert_eq!(example.eviction, Eviction::Overflow);
@@ -1050,7 +1051,7 @@ fn plan_snapshot(
     overflow_retry: bool,
 ) -> ashyo::chat::Result<Snapshot> {
     estimator(provider).freeze_prompt_snapshot(
-        chat,
+        (chat, None),
         config,
         &ParityDeltas::default(),
         request_type,

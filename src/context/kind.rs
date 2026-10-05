@@ -1,6 +1,6 @@
 use strum::{EnumProperty, IntoStaticStr};
 
-use crate::chat::Chat;
+use crate::chat::{Chat, Turn};
 use crate::prompt::{Candidate, CandidateKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, IntoStaticStr)]
@@ -62,12 +62,15 @@ impl Fact {
         }
     }
 
-    fn resolve(self, item: &Candidate, chat: Option<&Chat>) -> Option<String> {
+    fn resolve(self, item: &Candidate, chat: Option<&Chat>, draft: Option<&Turn>) -> Option<String> {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
             Fact::Ordinal => {
                 let parent = item.parent_id.as_deref()?;
-                let index = chat?.turn_position(parent).ok()?;
+                let index = match draft.filter(|draft| draft.id == parent) {
+                    Some(draft) => chat?.index_under(draft.parent.as_deref()),
+                    None => chat?.turn_position(parent).ok()?,
+                };
                 Some((index + 1).to_string())
             }
             Fact::Participant => item.participant.clone(),
@@ -204,11 +207,11 @@ pub struct Presentation {
 }
 
 impl Candidate {
-    pub fn header(&self, chat: Option<&Chat>) -> String {
+    pub fn header(&self, chat: Option<&Chat>, draft: Option<&Turn>) -> String {
         let header = find_kind(self.kind).map_or(LABEL_HEADER, |(_, entry)| entry.header);
         let mut out = String::new();
         for fact in header {
-            if let Some(value) = fact.resolve(self, chat) {
+            if let Some(value) = fact.resolve(self, chat, draft) {
                 out.push_str(fact.separator());
                 out.push_str(&value);
             }
@@ -216,13 +219,13 @@ impl Candidate {
         out
     }
 
-    pub fn presentation(&self, chat: Option<&Chat>) -> Presentation {
+    pub fn presentation(&self, chat: Option<&Chat>, draft: Option<&Turn>) -> Presentation {
         let category = category_entry(self.kind);
         Presentation {
             category: category.category,
             origin: category.origin,
             eviction: if self.kind.is_evictable() { Eviction::Overflow } else { Eviction::Never },
-            header: self.header(chat),
+            header: self.header(chat, draft),
         }
     }
 }

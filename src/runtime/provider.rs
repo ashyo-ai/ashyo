@@ -175,8 +175,14 @@ impl<'a> Connection<'a> {
     ) -> Result<Snapshot> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        let snapshot =
-            estimator.freeze_prompt_snapshot(chat, &self.config, &parity, request_type, source_turn, overflow_retry)?;
+        let snapshot = estimator.freeze_prompt_snapshot(
+            (chat, None),
+            &self.config,
+            &parity,
+            request_type,
+            source_turn,
+            overflow_retry,
+        )?;
         Ok(snapshot)
     }
 

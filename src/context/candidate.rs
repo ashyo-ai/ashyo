@@ -220,8 +220,8 @@ pub struct Transcript<'a> {
 }
 
 impl<'a> Transcript<'a> {
-    pub fn new(chat: &'a Chat, skipped_turn: Option<&str>) -> Transcript<'a> {
-        let entries = (chat.path().into_iter())
+    pub fn new(chat: &'a Chat, skipped_turn: Option<&str>, draft: Option<&'a Turn>) -> Transcript<'a> {
+        let entries = (chat.path().into_iter().chain(draft))
             .filter(|turn| turn.enabled && skipped_turn != Some(turn.id.as_str()))
             .filter_map(|turn| Some((turn, turn.active()?)))
             .collect();

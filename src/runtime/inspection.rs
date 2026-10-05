@@ -23,31 +23,34 @@ impl Connection<'_> {
     fn inspect_prompt(
         &self,
         chat: Chat,
+        draft: Option<&Turn>,
         request_type: RequestType,
         source_turn: Option<&str>,
     ) -> Result<ItemizedPrompt> {
-        let snapshot = self.freeze_prompt_snapshot(&chat, request_type, source_turn, false);
+        let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
-        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, &estimator));
+        let snapshot =
+            estimator.freeze_prompt_snapshot((&chat, draft), &self.config, &parity, request_type, source_turn, false);
+        let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft, &estimator));
         drop(chat);
         self.stamp_counted();
-        itemized
+        Ok(itemized?)
     }
 }
 
 impl Runtime {
     pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<ItemizedPrompt> {
-        let (mut chat, config) = {
+        let (chat, config) = {
             let mut shared = self.lock();
             let config = shared.config.clone();
             (Runtime::streamable_chat(&mut shared, chat_id)?.clone(), config)
         };
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
-        if !content.is_empty() {
-            let message = HumanMessage::new(&chat, content);
-            chat.register_turn(Turn::new(Message::Human(message)));
-        }
-        Connection::new(self, &chat, &config)?.inspect_prompt(chat, RequestType::Completion, None)
+        let draft = (!content.is_empty()).then(|| Turn {
+            parent: chat.leaf().map(str::to_owned),
+            ..Turn::new(Message::Human(HumanMessage::new(&chat, content)))
+        });
+        Connection::new(self, &chat, &config)?.inspect_prompt(chat, draft.as_ref(), RequestType::Completion, None)
     }
 
     pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
@@ -57,7 +60,7 @@ impl Runtime {
             let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?.inspect_prompt(chat, RequestType::CompletionSwipe, Some(turn_id))
+        Connection::new(self, &chat, &config)?.inspect_prompt(chat, None, RequestType::CompletionSwipe, Some(turn_id))
     }
 
     pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
@@ -68,7 +71,7 @@ impl Runtime {
             chat.check_continuable(&config, turn, message)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?.inspect_prompt(chat, RequestType::CompletionContinue, None)
+        Connection::new(self, &chat, &config)?.inspect_prompt(chat, None, RequestType::CompletionContinue, None)
     }
 
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {

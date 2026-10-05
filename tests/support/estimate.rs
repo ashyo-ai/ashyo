@@ -32,7 +32,7 @@ pub fn estimator(provider: &dyn ProviderCounts) -> Estimator<'_> {
 pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
     let mut snapshot = Snapshot::frame(chat, config, inputs, None, request_type, skipped_turn).unwrap();
-    let transcript = Transcript::new(chat, skipped_turn);
+    let transcript = Transcript::new(chat, skipped_turn, None);
     let mut candidates = snapshot.plan.candidates;
     candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
     snapshot.plan = Plan::new(candidates);
