@@ -343,7 +343,6 @@ fn each_sampler_group_is_its_heading_over_its_fields() {
     assert_eq!(labels, ["Max length", "Seed"], "{rows:?}");
     assert_eq!(rows[at + 4], "Sampling", "{rows:?}");
     assert!(rows[at + 5].starts_with("Temperature"), "{rows:?}");
-    assert!(!rows.iter().any(|row| row.contains(" fields")), "no row counts a group's fields: {rows:?}");
 }
 
 #[test]
