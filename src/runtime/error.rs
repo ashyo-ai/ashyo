@@ -6,8 +6,8 @@ use crate::{auth, chat, config, transport, view};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("{}: {source}", .path.display())]
-    Io { path: PathBuf, source: io::Error },
+    #[error("{}: {error}", .path.display())]
+    Io { path: PathBuf, error: io::Error },
     #[error("{0}")]
     Config(config::Error),
     #[error("{0}")]

@@ -362,6 +362,29 @@ fn a_stream_event_that_is_not_json_fails_to_decode() {
 }
 
 #[test]
+fn an_error_that_names_its_cause_chains_it_once() {
+    let denied = || std::io::Error::from(ErrorKind::PermissionDenied);
+    let invalid = || serde_json::from_str::<Value>("{oops").unwrap_err();
+    let path = || "/path".into();
+    let errors: [(&(dyn std::error::Error + 'static), &str); 5] = [
+        (&ashyo::runtime::Error::Io { path: path(), error: denied() }, "/path: permission denied"),
+        (&ashyo::auth::Error::Io { path: path(), error: denied() }, "/path: permission denied"),
+        (
+            &ashyo::auth::Error::Parse { path: path(), error: invalid() },
+            "/path: key must be a string at line 1 column 2",
+        ),
+        (&ashyo::config::Error::Io { path: path(), error: denied() }, "config file /path: permission denied"),
+        (
+            &ashyo::config::Error::Parse(invalid()),
+            "config file is not valid JSON: key must be a string at line 1 column 2",
+        ),
+    ];
+    for (error, text) in errors {
+        assert_eq!(Chain(error).to_string(), text);
+    }
+}
+
+#[test]
 fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
     let runtime = runtime("stream-cut-off", None);
     let (port, _requests) = serve(|stream| {

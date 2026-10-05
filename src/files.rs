@@ -77,7 +77,7 @@ macro_rules! from_file_error {
     ($($error:ty),+) => {
         $(impl From<FileError> for $error {
             fn from(FileError { path, source }: FileError) -> Self {
-                Self::Io { path, source }
+                Self::Io { path, error: source }
             }
         })+
     };

@@ -12,10 +12,10 @@ pub enum Field {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("config file {}: {source}", .path.display())]
-    Io { path: PathBuf, source: io::Error },
+    #[error("config file {}: {error}", .path.display())]
+    Io { path: PathBuf, error: io::Error },
     #[error("config file is not valid JSON: {0}")]
-    Parse(#[source] serde_json::Error),
+    Parse(serde_json::Error),
     #[error("neither XDG_CONFIG_HOME nor HOME is set")]
     NoConfigDir,
     #[error("invalid value for config field at {path}")]

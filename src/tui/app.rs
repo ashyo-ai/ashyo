@@ -953,7 +953,7 @@ impl App {
                 if !std::path::Path::new(&path).is_file() {
                     return Err(Failure::refusal(format!("No card file at {path}.")));
                 }
-                let body = std::fs::read(&path).map_err(|source| runtime::Error::Io { path: path.into(), source })?;
+                let body = std::fs::read(&path).map_err(|error| runtime::Error::Io { path: path.into(), error })?;
                 let name = runtime.import_character_card(&body)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {

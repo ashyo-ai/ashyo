@@ -133,7 +133,7 @@ impl Store {
         let Some(text) = read_optional(path)? else {
             return Ok(Sidecar::default());
         };
-        let value = serde_json::from_str(&text).map_err(|source| Error::Parse { path: path.to_owned(), source })?;
+        let value = serde_json::from_str(&text).map_err(|error| Error::Parse { path: path.to_owned(), error })?;
         envelope(value, path)
     }
 

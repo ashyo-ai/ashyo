@@ -148,7 +148,7 @@ fn strings(object: &Object<'_>, key: &str, valid: impl Fn(&str) -> bool) -> Resu
 }
 
 fn parse_json(text: &str, path: &str) -> Result<Value> {
-    serde_json::from_str(text).map_err(|source| Error::Parse { path: path.to_owned(), source })
+    serde_json::from_str(text).map_err(|error| Error::Parse { path: path.to_owned(), error })
 }
 
 fn meta(value: &Value) -> Result<Meta> {

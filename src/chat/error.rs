@@ -6,16 +6,16 @@ use crate::config::{self, Kind, Refusal};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("chat file {}: {source}", .path.display())]
-    Io { path: PathBuf, source: io::Error },
+    #[error("chat file {}: {error}", .path.display())]
+    Io { path: PathBuf, error: io::Error },
     #[error("{} is not a chat: no meta.json", .dir.display())]
     NotAChat { dir: PathBuf },
     #[error("missing chat file {}", .path.display())]
     MissingFile { path: PathBuf },
     #[error("neither XDG_DATA_HOME nor HOME is set")]
     NoDataDir,
-    #[error("{path} is not valid JSON: {source}")]
-    Parse { path: String, source: serde_json::Error },
+    #[error("{path} is not valid JSON: {error}")]
+    Parse { path: String, error: serde_json::Error },
     #[error("invalid value for chat field at {path}")]
     InvalidValue { path: String, reason: Refusal },
     #[error("missing required chat key at {path}")]

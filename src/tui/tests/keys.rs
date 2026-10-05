@@ -786,7 +786,7 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     let Some(Surface::Inspector(inspector)) = app.boxes.last() else { panic!("the inspector opens") };
     let request = inspector.loading.unwrap();
     let source = std::io::Error::other("the disk is gone");
-    app.handle_event(StreamEvent::Refused { request, error: Error::Io { path: "inspection".into(), source } });
+    app.handle_event(StreamEvent::Refused { request, error: Error::Io { path: "inspection".into(), error: source } });
     failed(&mut app, "an inspection", "inspection: the disk is gone");
     command(&mut app, "/inspector");
     on_openrouter(&mut app, "test/model-1");
