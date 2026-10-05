@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -649,6 +649,7 @@ pub struct Chat {
     revised: u64,
     reshaped: u64,
     changes: Vec<(u64, Change)>,
+    applied: Cell<u64>,
     numbered: usize,
     places: HashMap<String, usize>,
 }
@@ -695,6 +696,7 @@ impl Chat {
             revised: 0,
             reshaped: 0,
             changes: Vec::new(),
+            applied: Cell::new(0),
             numbered: 0,
             places: HashMap::new(),
         };
@@ -840,6 +842,8 @@ impl Chat {
     }
 
     fn change(&mut self, change: Change) {
+        let applied = self.changes.partition_point(|&(revision, _)| revision <= self.applied.get());
+        self.changes.drain(..applied);
         self.revised += 1;
         self.changes.push((self.revised, change));
         if self.changes.len() > CHANGES {
@@ -1261,7 +1265,9 @@ impl Chat {
         let column = self.column(look.ui);
         if blocks.basis.as_ref() != Some(&basis) {
             if !blocks.basis.as_ref().is_some_and(|old| old.resized(&basis)) {
-                return Some(self.blocks(look));
+                let blocks = self.blocks(look);
+                self.applied.set(blocks.revised);
+                return Some(blocks);
             }
             self.rescale(blocks, look, column);
             blocks.basis = Some(basis);
@@ -1356,6 +1362,7 @@ impl Chat {
             self.fill(blocks, from, number, look);
         }
         (blocks.revised, blocks.live, blocks.edit) = (self.revised, live, edit);
+        self.applied.set(self.revised);
     }
 
     pub fn blocks(&self, look: &Look) -> Blocks {

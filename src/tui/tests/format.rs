@@ -879,6 +879,26 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
 }
 
 #[test]
+fn only_changes_no_frame_applied_fill_the_log_to_a_whole_relayout() {
+    let (mut app, _events) = start("virtual-log");
+    long_chat(&mut app, 200);
+    draw(&mut app, 80, 24);
+    let tail = turn_id(&app, "Turn 199 ");
+    let laid = |app: &mut App, toggles: usize| {
+        let before = chat::LAID_BLOCKS.with(Cell::get);
+        for _ in 0..toggles {
+            app.perform(Action::ToggleTurn(tail.clone()));
+        }
+        draw(app, 80, 24);
+        chat::LAID_BLOCKS.with(Cell::get) - before
+    };
+    for n in 0..70 {
+        assert_eq!(laid(&mut app, 1), 1, "toggle {n} with a frame after it");
+    }
+    assert_eq!(laid(&mut app, 65), 200, "a burst past the cap with no frame between lays the whole transcript out");
+}
+
+#[test]
 fn the_window_holds_its_rows_through_height_changes_above_it() {
     let (mut app, _events) = start("virtual-anchor");
     let id = app.runtime.create_chat(None);
