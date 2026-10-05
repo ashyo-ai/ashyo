@@ -450,16 +450,19 @@ fn a_parent_must_name_another_turn_without_a_cycle() {
 
 #[test]
 fn a_written_label_must_be_one_a_turn_can_hold() {
-    for label in [json!(""), json!(" padded"), json!("two\nlines"), json!("é".repeat(LABEL_LIMIT + 1)), json!(null)] {
+    let refused = ["", " padded", "two\nlines", &"x".repeat(LABEL_LIMIT + 1), &"日".repeat(LABEL_LIMIT / 2 + 1)];
+    for label in refused.map(|label| json!(label)).into_iter().chain([json!(null)]) {
         let (error, path) = messages_error(|values| {
             values[1]["label"] = label.clone();
         });
         assert!(matches!(error, Error::InvalidValue { .. }), "{label}");
         assert_eq!(path, "messages[1].label", "{label}");
     }
-    let mut values = messages_values();
-    values[1]["label"] = json!("é".repeat(LABEL_LIMIT));
-    assert!(parse_messages(&messages_text(&values)).is_ok());
+    for label in ["x".repeat(LABEL_LIMIT), "日".repeat(LABEL_LIMIT / 2), "e\u{301}".repeat(LABEL_LIMIT)] {
+        let mut values = messages_values();
+        values[1]["label"] = json!(label);
+        assert!(parse_messages(&messages_text(&values)).is_ok(), "{label}");
+    }
 }
 
 #[test]

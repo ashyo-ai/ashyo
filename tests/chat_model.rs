@@ -594,9 +594,9 @@ fn a_label_must_be_one_line_within_48_characters() {
         assert!(matches!(error, Error::LabelRequired));
         assert_eq!(error.to_string(), "Label must not be empty.");
     }
-    let error = chat.label_turn("a", &"é".repeat(49)).unwrap_err();
-    assert!(matches!(error, Error::LabelTooLong { length: 49 }));
-    assert_eq!(error.to_string(), "Label is 49 characters; at most 48 are allowed.");
+    let error = chat.label_turn("a", &"日".repeat(25)).unwrap_err();
+    assert!(matches!(error, Error::LabelTooLong { length: 50 }));
+    assert_eq!(error.to_string(), "Label is 50 characters; at most 48 are allowed.");
     for text in ["two\nlines", "a\tb", "bell\u{7}"] {
         let error = chat.label_turn("a", text).unwrap_err();
         assert!(matches!(error, Error::LabelNotOneLine { .. }), "{text:?}");

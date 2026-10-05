@@ -13,7 +13,7 @@ use super::{
 use crate::config::{Config, Protocol, builtin};
 use crate::context::{ItemIndex, Snapshot, hash_context_content};
 use crate::prompt::apply_context_formatting;
-use crate::text::{WHITESPACE, trim_whitespace};
+use crate::text::{WHITESPACE, trim_whitespace, width};
 use crate::transport::Request;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -143,7 +143,7 @@ fn check_label(label: &str) -> Result<()> {
     if label.is_empty() {
         return Err(Error::LabelRequired);
     }
-    let length = label.chars().count();
+    let length = width(label);
     if length > LABEL_LIMIT {
         return Err(Error::LabelTooLong { length });
     }

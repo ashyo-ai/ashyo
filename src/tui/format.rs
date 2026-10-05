@@ -2,6 +2,7 @@ use std::ops::Range;
 use std::sync::OnceLock;
 
 use ashyo::chat::Timestamp;
+pub use ashyo::text::width;
 use icu_calendar::{Date, Gregorian};
 use icu_datetime::FixedCalendarDateTimeFormatter;
 use icu_datetime::fieldsets::YMD;
@@ -10,7 +11,6 @@ use icu_locale_core::Locale;
 use jiff::tz::TimeZone;
 use ratatui::text::Span;
 use unicode_segmentation::UnicodeSegmentation;
-use unicode_width::UnicodeWidthStr;
 
 type DateFormatter = FixedCalendarDateTimeFormatter<Gregorian, YMD>;
 
@@ -130,10 +130,6 @@ pub fn count(count: usize, noun: &str) -> String {
 
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
     (wrap_ranges(text, width).into_iter()).map(|range| text[range].to_owned()).collect()
-}
-
-pub fn width(text: &str) -> usize {
-    UnicodeWidthStr::width(text)
 }
 
 pub fn spans_width(spans: &[Span]) -> usize {
