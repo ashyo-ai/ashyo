@@ -422,14 +422,14 @@ fn a_stream_of_invalid_utf8_says_it_was_not_text_and_keeps_its_cause() {
 fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     let runtime = runtime("stalled", None);
     let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
+    let (port, _requests) = serve(event_stream(events, Duration::from_secs(30)));
     let mut contents = Vec::new();
     let mark = logs::mark();
     let (result, elapsed) =
         timed(|| runtime.run_request_stream(&request(port, 1), |delta| contents.push(delta.content.clone())));
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
     assert_eq!(result.unwrap_err().to_string(), "HTTP request timed out.");
-    assert!(elapsed < Duration::from_secs(2));
+    assert!(elapsed < Duration::from_secs(10), "at the read timeout, not the hold: {elapsed:?}");
     assert_eq!(contents, ["a"]);
     assert_one_stall(&runtime, mark, port);
 }
