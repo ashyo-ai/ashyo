@@ -18,7 +18,6 @@ impl Runtime {
         if shared.merging.iter().any(|merging| merging == id) {
             return;
         }
-        shared.merging.push(id.to_owned());
         let chat_id = id.to_owned();
         let merged = id.to_owned();
         self.spawn_worker(
@@ -35,6 +34,7 @@ impl Runtime {
                 shared.publish(StreamEvent::Merged { chat_id: merged });
             },
         );
+        shared.merging.push(id.to_owned());
     }
 
     fn merge(&self, id: &str) -> Result<()> {

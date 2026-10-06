@@ -449,8 +449,8 @@ impl Runtime {
     }
 
     fn start_sweep(&self, shared: &mut Shared, closed: Chat) {
-        shared.sweeping.push(closed.id.clone());
-        let swept = closed.id.clone();
+        let id = closed.id.clone();
+        let swept = id.clone();
         self.spawn_worker(
             "sweep",
             move |runtime| {
@@ -462,6 +462,7 @@ impl Runtime {
             },
             move |runtime, _| runtime.lock().sweeping.retain(|sweeping| *sweeping != swept),
         );
+        shared.sweeping.push(id);
     }
 
     pub fn wait_for_sweeps(&self) {
