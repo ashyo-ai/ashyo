@@ -423,7 +423,10 @@ fn the_key_help_lists_every_binding_and_every_command() {
         row("tab / enter / esc (unsaved changes)"),
         "switching a preset holding unsaved changes asks first in a menu at the row: discard and switch, save then switch, and cancel"
     );
-    assert!(row("pageup / pagedown").contains("the prompt inspector or prompt itemization box"));
+    assert!(
+        row("pageup / pagedown")
+            .contains("the prompt inspector or prompt itemization box, the turn tree or chat picker,")
+    );
     assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
     assert_eq!(
         row("up / down (editing a number)"),
