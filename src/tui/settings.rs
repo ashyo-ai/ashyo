@@ -84,6 +84,7 @@ pub struct Settings {
     pub ui: Vec<(&'static AppearanceField, ItemValue)>,
     pub endpoint: Option<String>,
     pub verdict: Option<Result<(), String>>,
+    pub judged: Option<Status>,
     pub testing: Option<u64>,
     pub logging_in: Option<PendingLogin>,
     pub login_note: Option<String>,
@@ -142,6 +143,7 @@ impl Board<Settings> {
             ui,
             endpoint,
             verdict: None,
+            judged: None,
             testing: None,
             logging_in: None,
             login_note: None,
@@ -162,7 +164,7 @@ impl Board<Settings> {
         content.descriptions = descriptions;
         content.ui = ui;
         content.endpoint = endpoint;
-        content.transport = runtime.transport_status();
+        content.observe(runtime.transport_status());
         if !content.offered(self.category) {
             self.highlight(1);
         } else {
@@ -172,9 +174,7 @@ impl Board<Settings> {
     }
 
     pub fn tick(&mut self, runtime: &Runtime) {
-        let transport = runtime.transport_status();
-        if transport != self.content.transport {
-            self.content.transport = transport;
+        if self.content.observe(runtime.transport_status()) {
             self.rebuild();
         }
     }
@@ -396,6 +396,29 @@ impl Settings {
         self.changes(kind) > 0
     }
 
+    pub fn judge(&mut self, verdict: Result<(), String>) {
+        self.judged = self.status();
+        self.verdict = Some(verdict);
+    }
+
+    fn observe(&mut self, transport: TransportStatus) -> bool {
+        let changed = transport != self.transport;
+        self.transport = transport;
+        if self.verdict.is_some() && self.status() != self.judged {
+            self.verdict = None;
+            return true;
+        }
+        changed
+    }
+
+    fn status(&self) -> Option<Status> {
+        self.report().map(|endpoint| endpoint.status)
+    }
+
+    fn report(&self) -> Option<&EndpointReport> {
+        (self.transport.endpoints.iter()).find(|endpoint| Some(&endpoint.label) == self.endpoint.as_ref())
+    }
+
     fn route_overridden(&self) -> (bool, bool) {
         let s = &self.settings;
         let preset = (s.connection_presets.iter()).find(|preset| Some(&preset.name) == s.connection_preset.as_ref());
@@ -480,13 +503,11 @@ impl Settings {
             }
             sections.push(Section::new(group.title, rows));
         }
-        let endpoint =
-            (self.transport.endpoints.iter()).find(|endpoint| Some(&endpoint.label) == self.endpoint.as_ref());
         let (connected, color) = match (&self.verdict, self.testing) {
             (_, Some(_)) => ("Connecting".to_owned(), P.warning),
             (Some(Ok(())), None) => ("Connected".to_owned(), P.success),
             (Some(Err(reason)), None) => (format!("Disconnected — {reason}"), P.error),
-            (None, None) => reading(endpoint),
+            (None, None) => reading(self.report()),
         };
         let runs = self.testing.is_none().then_some(Action::TestConnection);
         sections.push(Section::new("Test", vec![Row::info("Connection", connected).color(color).runs(runs)]));

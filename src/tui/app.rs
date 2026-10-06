@@ -1519,7 +1519,7 @@ impl App {
                     && settings.content.testing == Some(request)
                 {
                     settings.content.testing = None;
-                    settings.content.verdict = Some(answer.as_ref().map(|_| ()).map_err(ToString::to_string));
+                    settings.content.judge(answer.as_ref().map(|_| ()).map_err(ToString::to_string));
                     settings.rebuild();
                 }
             }

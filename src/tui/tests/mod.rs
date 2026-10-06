@@ -1,5 +1,6 @@
 use std::cell::Cell;
 use std::fs;
+use std::net::TcpListener;
 use std::panic;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -904,7 +905,10 @@ fn serve(status: u16, body: String) -> u16 {
 }
 
 fn serve_paths(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    serve_on(TcpListener::bind("127.0.0.1:0").unwrap(), answer)
+}
+
+fn serve_on(listener: TcpListener, answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
     let port = listener.local_addr().unwrap().port();
     let answer = Arc::new(answer);
     std::thread::spawn(move || {

@@ -548,8 +548,8 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
         (format!("Disconnected — {}", Error::ApiKeyRequired), Some(P.error)),
         "in the error role"
     );
-    settings(&mut app).content.verdict = Some(Ok(()));
-    app.refresh();
+    settings(&mut app).content.judge(Ok(()));
+    settings(&mut app).rebuild();
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
         ("Connected".to_owned(), Some(P.success)),
@@ -822,17 +822,20 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "no endpoint");
-    let port = port::closed_port();
+    let (port, socket) = port::closed_socket();
     on_koboldcpp(&mut app, port);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Disconnected — not yet checked", "never contacted");
     let label = format!("127.0.0.1:{port}");
     let _ = app.runtime.claim_endpoint(&format!("http://{label}/"), ashyo::runtime::Gate::Immediate);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while value_of(&mut app, "Connection", 0).0 != "Disconnected — connection refused" {
-        assert!(Instant::now() < deadline, "the refusal never arrived");
-        std::thread::sleep(Duration::from_millis(2));
-        app.tick();
-    }
+    let ticks_to = |app: &mut App, read: &str, why: &str| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while value_of(app, "Connection", 0).0 != read {
+            assert!(Instant::now() < deadline, "{why}");
+            std::thread::sleep(Duration::from_millis(2));
+            app.tick();
+        }
+    };
+    ticks_to(&mut app, "Disconnected — connection refused", "the refusal never arrived");
     assert_eq!(color_of(&mut app, "Connection"), Some(P.error));
     let rows = &settings(&mut app).rows;
     assert_eq!(rows.last().unwrap().label, "Connection", "the category ends at the Test row");
@@ -847,6 +850,35 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
             (read.to_owned(), Some(color))
         );
     }
+    let test = |app: &mut App| {
+        select_row(app, "Connection", 0);
+        press(app, &[KeyCode::Enter]);
+        settle(app);
+        (value_of(app, "Connection", 0).0, color_of(app, "Connection"))
+    };
+    let refused = ashyo::transport::Error::EndpointRefused { label, message: Some("connection refused".to_owned()) };
+    assert_eq!(test(&mut app), (format!("Disconnected — {refused}"), Some(P.error)), "the failed test's verdict");
+    serve_on(port::listen(socket), |path| {
+        if path.is_empty() { (200, String::new()) } else { (401, r#"{"message":"invalid API key"}"#.to_owned()) }
+    });
+    ticks_to(&mut app, "Connected", "the probe never connected");
+    assert_eq!(
+        (settings(&mut app).content.verdict.clone(), color_of(&mut app, "Connection")),
+        (None, Some(P.success)),
+        "the verdict yielded to the endpoint's change"
+    );
+    assert_eq!(test(&mut app), ("Disconnected — invalid API key".to_owned(), Some(P.error)));
+    assert_eq!(settings(&mut app).content.judged, Some(Status::Connected), "the status recorded beside it");
+    let other = format!("http://127.0.0.1:{}/", port::closed_port());
+    let _ = app.runtime.claim_endpoint(&other, ashyo::runtime::Gate::Immediate);
+    app.tick();
+    assert_eq!(
+        (value_of(&mut app, "Connection", 0).0, settings(&mut app).content.transport.endpoints.len()),
+        ("Disconnected — invalid API key".to_owned(), 2),
+        "another endpoint's change leaves the verdict over an unchanged status"
+    );
+    app.perform(Action::Set(Target::Connection("context_size_auto_update"), json!(true)));
+    assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected", "a settings change clears it");
 }
 
 #[test]
