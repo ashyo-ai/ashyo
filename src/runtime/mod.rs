@@ -464,6 +464,12 @@ impl Runtime {
         );
     }
 
+    pub fn wait_for_sweeps(&self) {
+        while !self.lock().sweeping.is_empty() {
+            thread::sleep(SWEEP_POLL);
+        }
+    }
+
     fn save(&self, shared: &mut Shared, id: &str) -> Result<()> {
         let chat = shared.registered_chats.get_mut(id).ok_or(Error::ChatNotLoaded)?;
         if catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)? {

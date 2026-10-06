@@ -121,6 +121,26 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
 }
 
 #[test]
+fn a_wait_for_sweeps_returns_once_a_held_sweep_finishes() {
+    let runtime = Arc::new(test_runtime("sweep", "wait"));
+    runtime.wait_for_sweeps();
+    runtime.lock().sweeping.push("held".to_owned());
+    let waiter = {
+        let runtime = Arc::clone(&runtime);
+        thread::spawn(move || runtime.wait_for_sweeps())
+    };
+    thread::sleep(Duration::from_millis(50));
+    assert!(!waiter.is_finished(), "the wait holds while a sweep runs");
+    runtime.lock().sweeping.clear();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !waiter.is_finished() {
+        assert!(Instant::now() < deadline, "the wait never ended after the sweep");
+        thread::sleep(Duration::from_millis(2));
+    }
+    waiter.join().unwrap();
+}
+
+#[test]
 fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     let runtime: Arc<OnceLock<Runtime>> = Arc::default();
     let chat_id: Arc<OnceLock<String>> = Arc::default();
