@@ -1405,14 +1405,26 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let sections: Vec<&str> = rows(&mut app).iter().map(|row| row.section.label()).collect();
     assert_eq!(sections[..2], ["Lore (early)", "System prompt"]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "the highlight follows the row");
+    let edited = |app: &mut App| match board_mode(app) {
+        BoardMode::Edit(editor) => editor.text().to_owned(),
+        _ => panic!("the row's multi-line editor is open"),
+    };
+    let before = rows(&mut app)[1].clone();
     run_act(&mut app, "Edit prefix");
-    assert_eq!((asked(&app).0, field_text(&app)), (Some("Prefix".to_owned()), Some(String::new())));
-    backs_to_menu(&mut app, "Edit prefix");
-    type_text(&mut app, "S: ");
+    assert_eq!(edited(&mut app), "", "the row's prefix, in the multi-line editor");
+    type_text(&mut app, "S:");
+    chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Enter]);
     assert!(on_rows(&mut app));
-    assert_eq!(rows(&mut app)[1].prefix, "S: ");
-    assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt · S: "));
+    let saved = ContextRow { prefix: "S:\n".to_owned(), ..before };
+    assert_eq!(rows(&mut app)[1], saved, "the prefix with its newline, and nothing else on the row");
+    assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt · S:\n"));
+    run_act(&mut app, "Edit prefix");
+    assert_eq!(edited(&mut app), "S:\n", "prefilled with the row's prefix");
+    ctrl(&mut app, 'a');
+    app.handle_input(Event::Paste("{{user}}'s persona:\n".to_owned()));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(rows(&mut app)[1].prefix, "{{user}}'s persona:\n", "a pasted newline is kept");
     press(&mut app, &[KeyCode::Up]);
     assert_eq!(footer(&mut app), "tab: actions, esc: close");
     press(&mut app, &[KeyCode::Enter]);

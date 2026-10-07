@@ -184,7 +184,6 @@ pub enum Ask {
     New(&'static str),
     Import,
     Account,
-    Prefix,
 }
 
 impl Ask {
@@ -195,7 +194,6 @@ impl Ask {
             Ask::New(singular) => format!("New {}", singular.to_lowercase()),
             Ask::Import => "Import card".to_owned(),
             Ask::Account => "Account".to_owned(),
-            Ask::Prefix => "Prefix".to_owned(),
         }
     }
 }
@@ -414,6 +412,7 @@ pub struct Board<C> {
     follow: bool,
     pub mode: Mode,
     pub refusal: Option<String>,
+    edited: &'static str,
 }
 
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
@@ -495,6 +494,7 @@ impl<C: Content> Board<C> {
             follow: true,
             mode: Mode::Rows,
             refusal: None,
+            edited: "text",
         };
         this.rebuild();
         this.cursor = this.first();
@@ -556,9 +556,14 @@ impl<C: Content> Board<C> {
         Some(Action::Set(field.target.clone(), Value::Array(list)))
     }
 
-    pub fn edit(&mut self, text: String) {
+    fn edit(&mut self, text: String) {
         self.mode = Mode::Edit(Editor::new(text));
         self.follow = true;
+    }
+
+    pub fn edit_entry(&mut self, key: &'static str, text: String) {
+        self.edited = key;
+        self.edit(text);
     }
 
     pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
@@ -779,14 +784,10 @@ impl<C: Content> Board<C> {
                 self.follow = true;
                 return Command::Do(action);
             }
-            EntryAction::EditPrefix => {
-                if let Some(text) = text("prefix") {
-                    self.ask_name(Ask::Prefix, text, back);
-                }
-            }
-            EntryAction::EditText => {
-                if let Some(text) = text("text") {
-                    self.edit(text);
+            EntryAction::EditPrefix | EntryAction::EditText => {
+                let key = if action == EntryAction::EditPrefix { "prefix" } else { "text" };
+                if let Some(text) = text(key) {
+                    self.edit_entry(key, text);
                 }
             }
             EntryAction::Delete => self.ask_delete(back),
@@ -901,9 +902,6 @@ impl<C: Content> Board<C> {
                 self.back(back);
                 return Command::None;
             }
-            Outcome::Gave(text) if ask == Ask::Prefix => {
-                self.set_entry(|list, index| list[index]["prefix"] = Value::String(text))
-            }
             Outcome::Gave(text) => {
                 let given = text.trim().to_owned();
                 if given.is_empty() && ask == Ask::Import {
@@ -1017,7 +1015,7 @@ impl<C: Content> Board<C> {
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() && self.entry().is_some() => {
                 let text = editor.text().to_owned();
-                let set = self.set_entry(|list, index| list[index]["text"] = Value::String(text));
+                let set = self.set_entry(|list, index| list[index][self.edited] = Value::String(text));
                 self.mode = Mode::Edit(editor);
                 return set.map_or(Command::None, Command::Do);
             }

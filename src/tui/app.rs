@@ -14,7 +14,7 @@ use ashyo::view::{ChatView, TreeView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
 
-use super::board::{Ask, Board, Choosing, Mode};
+use super::board::{Board, Choosing, Mode};
 use super::chat::{Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
@@ -776,12 +776,12 @@ impl App {
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
-                self.answered(|mode| matches!(mode, Mode::Edit(_) | Mode::Name { ask: Ask::Prefix, .. }));
+                self.answered(|mode| matches!(mode, Mode::Edit(_)));
             }
             Action::AddEntry(target, value) => {
                 self.set(target, value)?;
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.edit(String::new());
+                    library.edit_entry("text", String::new());
                 }
             }
             Action::Reset(target) => self.reset(target)?,

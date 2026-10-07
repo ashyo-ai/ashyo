@@ -173,7 +173,7 @@ impl Content for Library {
                 Some(Action::RenamePreset(kind, name, text))
             }
             Ask::Import => Some(Action::ImportCard(text)),
-            Ask::SaveAs | Ask::Account | Ask::Prefix => None,
+            Ask::SaveAs | Ask::Account => None,
         }
     }
 

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, TreeViewKind, Turn};
-use ashyo::config::{Backend, ColorScheme, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{Backend, ColorScheme, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
