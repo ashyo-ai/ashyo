@@ -496,7 +496,7 @@ impl Runtime {
             shared.registered_chats.get(id).is_some_and(|chat| chat.streaming)
         };
         if streaming {
-            self.stop_streaming(id)?;
+            self.stop_running(id)?;
         }
         let mut shared = self.lock();
         deletable(&shared)?;

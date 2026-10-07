@@ -205,3 +205,32 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     let names = runtime.lock().providers.model_provider_names.clone();
     assert_eq!(names, HashMap::from([("chutes".to_owned(), "Chutes".to_owned())]));
 }
+
+#[test]
+fn a_delete_carries_on_when_the_reply_it_meant_to_stop_has_ended() {
+    let runtime = Arc::new(test_runtime("delete", "stream-ended"));
+    for _ in 0..10 {
+        let id = runtime.create_chat(None);
+        runtime.rename_chat(&id, "Tea").unwrap();
+        runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
+        let held = runtime.lock();
+        let deleter = {
+            let (runtime, id) = (Arc::clone(&runtime), id.clone());
+            thread::spawn(move || runtime.delete_chat(&id))
+        };
+        thread::sleep(Duration::from_millis(1));
+        drop(held);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while runtime.state.shared.try_lock().is_ok() && Instant::now() < deadline {}
+        loop {
+            if let Ok(mut shared) = runtime.state.shared.try_lock() {
+                if let Some(chat) = shared.registered_chats.get_mut(&id) {
+                    chat.streaming = false;
+                }
+                break;
+            }
+        }
+        deleter.join().unwrap().unwrap();
+        assert!(!runtime.paths.chats_dir.join(&id).exists());
+    }
+}
