@@ -78,7 +78,7 @@ mod tests {
     use crate::config::Kind;
     use crate::context::hash_context_content;
     use crate::runtime::merge::MERGE_DELAY;
-    use crate::runtime::{Direction, StreamEvent, test_runtime};
+    use crate::runtime::{Direction, Error, StreamEvent, test_runtime};
     use crate::settings_patch;
 
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -318,6 +318,24 @@ mod tests {
         assert!(!runtime.close_chat(&id).unwrap(), "nothing to merge");
         assert_eq!((fs::read(&meta).unwrap(), fs::metadata(&meta).unwrap().modified().unwrap()), written);
         assert!(!dir.join("journal.jsonl").exists(), "nothing changed, nothing written");
+    }
+
+    #[test]
+    fn a_finished_merges_callback_leaves_a_merge_started_after_it() {
+        let runtime = runtime("journal-merge-finished");
+        let events = runtime.stream_events();
+        let id = "again".to_owned();
+        runtime.lock().merging.push(id.clone());
+        runtime.merged(id.clone(), Some(Ok(())));
+        assert_eq!(next_merge(&events), id);
+        assert_eq!(runtime.merging(), std::slice::from_ref(&id), "the finished merge removed its own entry already");
+        runtime.merged(id.clone(), Some(Err(Error::ChatNotFound)));
+        assert_eq!(next_merge(&events), id);
+        assert!(runtime.merging().is_empty(), "a failed merge leaves through its callback");
+        runtime.lock().merging.push(id.clone());
+        runtime.merged(id.clone(), None);
+        assert_eq!(next_merge(&events), id);
+        assert!(runtime.merging().is_empty(), "a panicked merge leaves through its callback");
     }
 
     #[test]

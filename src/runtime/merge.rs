@@ -23,18 +23,20 @@ impl Runtime {
         self.spawn_worker(
             "merge",
             move |runtime| runtime.merge(&chat_id),
-            move |runtime, done| {
-                match done {
-                    Some(Ok(())) => {}
-                    Some(Err(failure)) => error!("Could not merge chat {merged}'s journal: {}", Chain(&failure)),
-                    None => {}
-                }
-                let mut shared = runtime.lock();
-                shared.merging.retain(|merging| *merging != merged);
-                shared.publish(StreamEvent::Merged { chat_id: merged });
-            },
+            move |runtime, done| runtime.merged(merged, done),
         );
         shared.merging.push(id.to_owned());
+    }
+
+    pub(super) fn merged(&self, id: String, done: Option<Result<()>>) {
+        if let Some(Err(failure)) = &done {
+            error!("Could not merge chat {id}'s journal: {}", Chain(failure));
+        }
+        let mut shared = self.lock();
+        if !matches!(done, Some(Ok(()))) {
+            shared.merging.retain(|merging| *merging != id);
+        }
+        shared.publish(StreamEvent::Merged { chat_id: id });
     }
 
     fn merge(&self, id: &str) -> Result<()> {
