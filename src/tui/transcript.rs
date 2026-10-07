@@ -319,11 +319,22 @@ impl App {
 
     pub fn place_window(&mut self, offset: usize) {
         let visible = usize::from(self.layout.transcript);
+        let mut blocks = std::mem::take(&mut self.transcript.blocks);
+        if let (Some(chat), Some((mut at, row))) = (&self.chat, blocks.locate(offset)) {
+            let look = self.look();
+            let mut covered = built(chat, &mut blocks, at, &look).rows.len().saturating_sub(row);
+            while covered < visible && at + 1 < blocks.len() {
+                at += 1;
+                covered += built(chat, &mut blocks, at, &look).rows.len();
+            }
+            blocks.settle();
+        }
+        let last = blocks.total().saturating_sub(visible);
         let view = &mut self.transcript;
-        let last = view.blocks.total().saturating_sub(visible);
         view.top = offset.min(last);
         view.pinned = view.top >= last;
-        view.anchor = (view.blocks.locate(view.top)).map(|(at, row)| (view.blocks.list()[at].key.clone(), row));
+        view.anchor = blocks.locate(view.top).map(|(at, row)| (blocks.list()[at].key.clone(), row));
+        view.blocks = blocks;
     }
 
     pub fn jump_message(&mut self, delta: isize) {

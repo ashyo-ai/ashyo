@@ -715,8 +715,12 @@ fn a_frame_renders_and_wraps_only_the_blocks_it_shows() {
     assert_eq!(costs(&mut app, 80, 24), (9, 3), "three paragraphs of each of the three blocks under the window");
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "the same window again");
     to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('g')]);
-    assert_eq!(costs(&mut app, 80, 24), (9, 3), "the top's three");
+    let wraps = chat::WRAPPED_BODIES.with(Cell::get);
+    let rendered = blocks_rendered(|| {
+        press(&mut app, &[KeyCode::Char('g')]);
+        draw(&mut app, 80, 24);
+    });
+    assert_eq!((rendered, chat::WRAPPED_BODIES.with(Cell::get) - wraps), (9, 3), "the top's three, built at the key");
     assert_eq!(costs(&mut app, 80, 24), (0, 0));
 }
 

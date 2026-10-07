@@ -1483,6 +1483,33 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
 }
 
 #[test]
+fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
+    let (mut app, _events) = start("search-estimated-tail");
+    let id = app.runtime.create_chat(None);
+    for n in 0..8 {
+        add_user_turn(&app, &id, &format!("message {n}"));
+    }
+    add_user_turn(&app, &id, &"吾輩は猫である。名前はまだ無い。".repeat(9));
+    add_user_turn(&app, &id, &"祇園精舎の鐘の声、諸行無常の響きあり。".repeat(45));
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('g')]);
+    draw(&mut app, 100, 24);
+    find(&mut app, "名前");
+    let buffer = draw(&mut app, 100, 24);
+    assert!(text_row(&buffer, 0).contains("名前"), "the match's row at the top:\n{}", rows(&buffer).join("\n"));
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    app.ui.render_markdown = !app.ui.render_markdown;
+    draw(&mut app, 100, 24);
+    for _ in 0..8 {
+        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    }
+    let buffer = draw(&mut app, 100, 24);
+    assert!(text_row(&buffer, 0).contains("#9 User"), "the mark's header at the top:\n{}", rows(&buffer).join("\n"));
+}
+
+#[test]
 fn n_steps_through_current_matches_after_an_edit_or_delete() {
     let (mut app, _events) = start("search-current");
     let id = app.runtime.create_chat(None);
