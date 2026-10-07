@@ -465,6 +465,7 @@ impl Tree {
             }
             KeyCode::Enter => match chosen {
                 Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
+                Some(row) if row.node == self.leaf() => return Command::Back,
                 Some(row) => return Command::Do(Action::SwitchLeaf(self.id(row.node).map(str::to_owned))),
                 None => {}
             },

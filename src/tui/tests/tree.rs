@@ -636,7 +636,7 @@ fn a_search_finds_its_words_in_order_and_a_capital_only_as_typed() {
 }
 
 #[test]
-fn the_tree_opens_and_closes_by_command_esc_and_switch() {
+fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
     let (mut app, _events) = start("tree-ways");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty(), "no chat, no tree");
@@ -661,6 +661,20 @@ fn the_tree_opens_and_closes_by_command_esc_and_switch() {
     assert_eq!((opened.view, opened.search.text()), (TreeViewKind::ActiveBranch, ""), "the view it closed on");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS);
+    press(&mut app, &[KeyCode::Esc]);
+    set_live(&mut app, Generate::Send(String::new()));
+    mark(&mut app, 0);
+    draw(&mut app, 80, 12);
+    mouse(&mut app, MouseEventKind::ScrollUp, 5, 2);
+    let top = app.transcript.top;
+    assert!(!app.transcript.pinned && top > 0);
+    command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.boxes.is_empty(), "a switch closes");
+    assert!(app.boxes.is_empty(), "enter on the leaf closes");
+    let live = shown_chat(&app).live.as_ref().unwrap();
+    assert_eq!(
+        (live.switched, shown_chat(&app).mark, app.transcript.top, app.transcript.pinned),
+        (false, Some(0), top, false),
+        "and nothing else: no switch, the reply still live, the mark and the window where they were"
+    );
 }
