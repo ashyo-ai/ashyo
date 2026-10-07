@@ -1,6 +1,6 @@
 use std::fs;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -68,8 +68,8 @@ fn koboldcpp_stream(tokens: &[&str]) -> Vec<String> {
     chunks
 }
 
-fn koboldcpp(generate: impl Fn() -> Answer + Send + Sync + 'static) -> (u16, Receiver<(String, String)>) {
-    serve(move |path, body| match path {
+fn koboldcpp_answer(path: &str, body: &str) -> Option<Answer> {
+    Some(match path {
         "/api/v1/model" => Answer::Body(200, r#"{"result":"koboldcpp/stub-model"}"#.to_owned()),
         "/api/extra/tokencount" => {
             let body: Value = serde_json::from_str(body).unwrap();
@@ -78,8 +78,12 @@ fn koboldcpp(generate: impl Fn() -> Answer + Send + Sync + 'static) -> (u16, Rec
         }
         "/api/extra/abort" => Answer::Body(200, r#"{"success":true}"#.to_owned()),
         "/api/extra/true_max_context_length" => Answer::Body(200, r#"{"value":13312}"#.to_owned()),
-        _ => generate(),
+        _ => return None,
     })
+}
+
+fn koboldcpp(generate: impl Fn() -> Answer + Send + Sync + 'static) -> (u16, Receiver<(String, String)>) {
+    serve(move |path, body| koboldcpp_answer(path, body).unwrap_or_else(&generate))
 }
 
 fn koboldcpp_tokens(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
@@ -903,11 +907,13 @@ fn spawn(runtime: &Arc<Runtime>, generation: Generation) -> (Receiver<StreamEven
     (events, worker)
 }
 
+fn held_stream(tokens: &[&str]) -> Answer {
+    let chunks = tokens.iter().map(|token| (Duration::ZERO, format!("data: {}\n\n", json!({"token": token}))));
+    Answer::Events(chunks.collect(), Duration::from_secs(5))
+}
+
 fn koboldcpp_holding(tokens: &'static [&'static str]) -> (u16, Receiver<(String, String)>) {
-    koboldcpp(move || {
-        let chunks = tokens.iter().map(|token| (Duration::ZERO, format!("data: {}\n\n", json!({"token": token}))));
-        Answer::Events(chunks.collect(), Duration::from_secs(5))
-    })
+    koboldcpp(move || held_stream(tokens))
 }
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -959,6 +965,7 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
     let message = tail_model_message(&runtime, &id);
     assert_eq!(*message.content, "Partial reply.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
+    assert_eq!((message.completion_tokens, message.content_tokens), (15, Some(14)), "a stopped reply is counted");
     assert!(read_record(name, &id, &message.id).is_some());
     assert_idle(&runtime, &id);
     assert!(asked_to_abort(&requests));
@@ -1190,6 +1197,39 @@ fn shutting_down_ends_a_stream_or_a_gathering_send_quietly() {
         assert_eq!(reports, Vec::<String>::new(), "{name}");
     }
     assert!(!paths(&requests).iter().any(|path| path == "/api/extra/abort"));
+}
+
+#[test]
+fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend_at_once() {
+    let runtime = Arc::new(runtime("stopped-count-shutdown"));
+    stage(&runtime, json!({}));
+    let dead = Arc::new(AtomicBool::new(false));
+    let (hung, hangs) = mpsc::channel();
+    let dying = Arc::clone(&dead);
+    let (port, _requests) = serve(move |path, body| {
+        if path == "/api/extra/tokencount" && dying.load(Ordering::SeqCst) {
+            let _ = hung.send(());
+            thread::sleep(Duration::from_secs(60));
+        }
+        koboldcpp_answer(path, body).unwrap_or_else(|| held_stream(&["Partial reply."]))
+    });
+    let id = koboldcpp_chat(&runtime, port);
+    let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
+    until_delta(&events);
+    dead.store(true, Ordering::SeqCst);
+    runtime.stop_streaming(&id).unwrap();
+    hangs.recv_timeout(WAIT).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    assert!(!worker.is_finished(), "the stop alone leaves the count waiting on the backend");
+    let stopped = std::time::Instant::now();
+    runtime.stop();
+    worker.join().unwrap();
+    assert!(stopped.elapsed() < Duration::from_secs(3), "{:?}", stopped.elapsed());
+    let received: Vec<StreamEvent> = events.try_iter().collect();
+    assert!(matches!(outcome(&received), StreamEvent::Stopped { .. }), "{received:?}");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!((message.content.as_str(), message.content_tokens), ("Partial reply.", None));
+    assert_idle(&runtime, &id);
 }
 
 #[test]

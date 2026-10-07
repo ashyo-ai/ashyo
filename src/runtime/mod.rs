@@ -156,7 +156,7 @@ impl State {
 
 pub struct Runtime {
     paths: Paths,
-    running: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     state: Arc<State>,
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
@@ -195,7 +195,7 @@ struct Teardown<'a>(&'a AtomicBool);
 
 impl Drop for Teardown<'_> {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        self.0.store(true, Ordering::SeqCst);
     }
 }
 
@@ -223,7 +223,7 @@ impl Runtime {
         );
         Ok(Runtime {
             paths,
-            running: Arc::new(AtomicBool::new(true)),
+            stopped: Arc::new(AtomicBool::new(false)),
             state: Arc::new(State {
                 shared: Mutex::new(Shared {
                     config,
@@ -251,8 +251,8 @@ impl Runtime {
     }
 
     pub fn run(&self) {
-        let _teardown = Teardown(&self.running);
-        while self.running.load(Ordering::SeqCst) {
+        let _teardown = Teardown(&self.stopped);
+        while !self.stopped.load(Ordering::SeqCst) {
             for task in tasks::TASKS {
                 tasks::run_task(self, task);
             }
@@ -263,7 +263,7 @@ impl Runtime {
     pub fn stop(&self) -> bool {
         self.lock().endpoints.close();
         self.state.endpoint_changed.notify_all();
-        let was_running = self.running.swap(false, Ordering::SeqCst);
+        let was_running = !self.stopped.swap(true, Ordering::SeqCst);
         if was_running {
             info!("Stopped the runtime");
         }
@@ -862,7 +862,7 @@ impl Runtime {
     fn handle(&self) -> Runtime {
         Runtime {
             paths: self.paths.clone(),
-            running: Arc::clone(&self.running),
+            stopped: Arc::clone(&self.stopped),
             state: Arc::clone(&self.state),
             auth: Arc::clone(&self.auth),
             agent: self.agent.clone(),

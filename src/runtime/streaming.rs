@@ -633,7 +633,7 @@ impl<'a> Connection<'a> {
         if let Some(model) = self.adapter().provider_model(self)? {
             message.model = Some(model);
         }
-        stop_calls_on_this_thread(None);
+        stop_calls_on_this_thread(Some(Arc::clone(&self.runtime.stopped)));
         {
             let mut shared = self.runtime.lock();
             let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
