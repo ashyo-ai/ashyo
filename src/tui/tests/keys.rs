@@ -117,6 +117,14 @@ fn a_search_is_edited_at_its_cursor_in_the_tree_the_picker_and_a_settings_list()
         press(&mut app, &[KeyCode::Esc]);
         type_text(&mut app, word);
         assert_eq!(unmarked(&mut app), edited, "{surface}: as typing it narrows");
+        press(&mut app, &[KeyCode::Esc]);
+        app.read_clipboard = Box::new(move || Ok(word.to_owned()));
+        ctrl(&mut app, 'v');
+        assert_eq!(unmarked(&mut app), edited, "{surface}: ctrl+v lands the tool's text and narrows as typing would");
+        app.handle_input(Event::Paste("\n".to_owned()));
+        assert_eq!(search_row(&mut app, 120), format!("🔍 {word} |"), "{surface}: a terminal paste, a newline a space");
+        assert_eq!(unmarked(&mut app), edited, "{surface}: narrowed as typing it would");
+        press(&mut app, &[KeyCode::Backspace]);
         press(&mut app, &[KeyCode::Up; 50]);
         press(&mut app, &[KeyCode::Left]);
         let held = format!("🔍 {}|{}", &word[..word.len() - 1], &word[word.len() - 1..]);

@@ -402,12 +402,13 @@ impl Tree {
     }
 
     pub fn takes_text(&self) -> bool {
-        self.popup.as_ref().is_some_and(Popup::takes_text)
+        self.popup.as_ref().is_none_or(Popup::takes_text)
     }
 
     pub fn paste(&mut self, text: &str) {
-        if let Some(popup) = &mut self.popup {
-            popup.paste(text);
+        match &mut self.popup {
+            Some(popup) => popup.paste(text),
+            None => self.narrow(|this| this.search.paste(text)),
         }
     }
 

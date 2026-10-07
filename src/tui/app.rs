@@ -1276,7 +1276,7 @@ impl App {
         self.lay_down();
     }
 
-    fn start_searches(&mut self) {
+    pub fn start_searches(&mut self) {
         let mut started = None;
         for surface in &mut self.boxes {
             if let Surface::Tree(tree) = surface

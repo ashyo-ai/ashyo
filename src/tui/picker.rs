@@ -124,6 +124,16 @@ impl Picker {
         }
     }
 
+    pub fn takes_text(&self) -> bool {
+        self.mode == Mode::Rows
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if self.takes_text() {
+            self.narrow(|picker| picker.search.paste(text));
+        }
+    }
+
     pub fn scroll(&mut self, rows: isize, visible: usize) {
         if self.popup().is_some() {
             return;
