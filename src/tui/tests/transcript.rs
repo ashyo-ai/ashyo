@@ -147,6 +147,17 @@ fn a_drag_selection_copies_unwrapped_and_a_click_clears_it() {
     assert_eq!((composer(&app), app.output.last()), ("cut out", Some(&clipboard::copy(" this"))));
     ctrl(&mut app, 'u');
     assert_eq!(composer(&app), "cut this out", "a cut is a step");
+    press(&mut app, &[KeyCode::End]);
+    chord(&mut app, KeyCode::Left, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+    assert_eq!(app.composer.editor.selected_text(), Some("out"));
+    let copies = app.output.len();
+    ctrl(&mut app, 's');
+    ctrl(&mut app, 'c');
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty() && app.output.len() == copies, "the picker's ctrl+c copies nothing, esc closes it");
+    assert_eq!(app.composer.editor.selected_text(), Some("out"), "the selection waits behind the box");
+    ctrl(&mut app, 'c');
+    assert_eq!(app.output.last(), Some(&clipboard::copy("out")));
 }
 
 #[test]

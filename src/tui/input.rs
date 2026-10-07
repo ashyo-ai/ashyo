@@ -232,7 +232,10 @@ impl App {
     }
 
     pub fn has_selection(&self) -> bool {
-        self.selection.on || self.composer.editor.selection().is_some() || self.box_text().is_some()
+        if !self.boxes.is_empty() {
+            return self.box_text().is_some();
+        }
+        self.selection.on || self.composer.editor.selection().is_some()
     }
 
     fn box_text(&self) -> Option<&str> {
@@ -243,8 +246,8 @@ impl App {
     }
 
     pub fn selected_text(&self) -> Option<String> {
-        if let Some(text) = self.box_text() {
-            return Some(text.to_owned());
+        if !self.boxes.is_empty() {
+            return self.box_text().map(str::to_owned);
         }
         if self.selection.on {
             return Some(self.transcript_text());
@@ -306,10 +309,13 @@ impl App {
     }
 
     fn clear_selection(&mut self) {
-        self.selection = Selection::default();
-        self.composer.editor.clear_selection();
-        if let Some(Surface::Itemization(itemization)) = self.boxes.last_mut() {
-            itemization.clear();
+        match self.boxes.last_mut() {
+            Some(Surface::Itemization(itemization)) => itemization.clear(),
+            Some(_) => {}
+            None => {
+                self.selection = Selection::default();
+                self.composer.editor.clear_selection();
+            }
         }
     }
 
@@ -328,7 +334,7 @@ impl App {
             self.copy();
             return true;
         }
-        if control(key, 'x') && self.focus == Focus::Composer {
+        if control(key, 'x') && self.focus == Focus::Composer && self.boxes.is_empty() {
             if let Some(text) = self.composer.editor.selected_text().map(str::to_owned) {
                 self.output.push(clipboard::copy(&text));
                 self.composer.edit(EditKind::Other, |editor| {
