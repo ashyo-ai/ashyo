@@ -471,6 +471,11 @@ impl Runtime {
         }
     }
 
+    pub fn saving(&self) -> Vec<String> {
+        let shared = self.lock();
+        shared.merging.iter().chain(&shared.sweeping).cloned().collect()
+    }
+
     fn save(&self, shared: &mut Shared, id: &str) -> Result<()> {
         let chat = shared.registered_chats.get_mut(id).ok_or(Error::ChatNotLoaded)?;
         if catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)? {
@@ -484,11 +489,17 @@ impl Runtime {
         if !dir.is_dir() {
             return Err(Error::ChatNotFound);
         }
-        let streaming = (self.lock().registered_chats.get(id)).is_some_and(|chat| chat.streaming);
+        let deletable = |shared: &Shared| if shared.closing(id) { Err(Error::ChatSaving) } else { Ok(()) };
+        let streaming = {
+            let shared = self.lock();
+            deletable(&shared)?;
+            shared.registered_chats.get(id).is_some_and(|chat| chat.streaming)
+        };
         if streaming {
             self.stop_streaming(id)?;
         }
         let mut shared = self.lock();
+        deletable(&shared)?;
         shared.registered_chats.remove(id);
         shared.catalog.remove(id);
         shared.journals.remove(id);

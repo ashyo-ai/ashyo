@@ -40,6 +40,8 @@ pub enum Error {
     NotStreaming,
     #[error("Cannot close chat while streaming is in progress.")]
     ClosingWhileStreaming,
+    #[error("Chat is still saving.")]
+    ChatSaving,
     #[error("The {0} panicked.")]
     Panicked(&'static str),
     #[error("Done, but {} chat(s) still name the old {noun}: {}.", .chats.len(), .chats.join(", "))]
@@ -109,7 +111,8 @@ impl Error {
             | Error::ModelPickerUnavailable(_)
             | Error::ModelProvidersUnavailable(_)
             | Error::NotStreaming
-            | Error::ClosingWhileStreaming => true,
+            | Error::ClosingWhileStreaming
+            | Error::ChatSaving => true,
             Error::Io { .. }
             | Error::ChatNotFound
             | Error::ChatNotLoaded

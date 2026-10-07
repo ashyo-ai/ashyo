@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{self, truncate, wrap_words};
+use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{
@@ -32,6 +32,8 @@ const DELETE: usize = 1;
 
 const ACTIONS: [&str; 2] = ["Details", "Delete"];
 
+const SAVING: &str = "Saving…";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Rows,
@@ -42,6 +44,7 @@ pub enum Mode {
 pub struct Picker {
     pub open: Vec<Entry>,
     pub disk: Vec<Entry>,
+    pub saving: Vec<String>,
     pub search: Search,
     pub cursor: usize,
     pub offset: usize,
@@ -50,6 +53,12 @@ pub struct Picker {
 
 fn actions() -> Popup {
     Popup::menu(ACTIONS.map(str::to_owned).to_vec())
+}
+
+fn noted(label: &str, note: &str, columns: usize) -> Line<'static> {
+    let label = truncate(label, columns.saturating_sub(width(note) + 1));
+    let gap = columns.saturating_sub(width(&label) + width(note));
+    Line::from(vec![Span::raw(label), Span::raw(" ".repeat(gap)), Span::styled(note.to_owned(), fg(P.muted))])
 }
 
 fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> {
@@ -67,6 +76,7 @@ impl Picker {
         let mut picker = Picker {
             open: Vec::new(),
             disk: Vec::new(),
+            saving: Vec::new(),
             search: Search::default(),
             cursor: 0,
             offset: 0,
@@ -293,6 +303,7 @@ impl Picker {
         let lines: Vec<Line> = (rows.iter())
             .map(|row| match row {
                 Row::Rule => Line::styled("─".repeat(text), fg(P.border)),
+                Row::Chat(entry) if self.saving.contains(&entry.id) => noted(&entry.label, SAVING, text),
                 Row::Chat(entry) => Line::raw(truncate(&entry.label, text)),
             })
             .collect();

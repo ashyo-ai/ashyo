@@ -240,6 +240,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert!(app.opening.is_empty() && shown_chat(&app).id == id, "a parked chat opens at once");
 
     let gone = saved_chat(&app, "Gone");
+    app.runtime.wait_for_sweeps();
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone));
     opened(&mut app);
@@ -259,6 +260,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(held(&app, &twice), 1, "never two chats for one id");
 
     let doomed = saved_chat(&app, "Doomed");
+    app.runtime.wait_for_sweeps();
     app.perform(Action::OpenChat(doomed.clone()));
     app.perform(Action::DeleteChat(doomed.clone()));
     assert!(app.opening.is_empty() && shown_chat(&app).id == twice, "the delete forgets the open");
@@ -270,6 +272,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     command(&mut app, "/chat temp");
     let temporary = shown_chat(&app).id.clone();
     let gone = saved_chat(&app, "Gone too");
+    app.runtime.wait_for_sweeps();
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone.clone()));
     assert!(app.chat.is_none(), "the temporary chat steps aside");
@@ -495,6 +498,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     add_user_turn(&app, &id, "Shall we  have\ntea?");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();
+    app.runtime.wait_for_sweeps();
     ctrl(&mut app, 's');
     assert_eq!(
         picker_rows(&mut app),
@@ -629,6 +633,39 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
         command(&mut app, "/close");
     }
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "the last close opens it");
+
+    let held = saved_chat(&app, "Held");
+    open_chat(&mut app, &held);
+    add_user_turn(&app, &held, "Hello.");
+    let messages = app.runtime.catalog_entry(&held).unwrap().path.join("messages.jsonl");
+    let written = fs::read_to_string(&messages).unwrap();
+    fs::remove_file(&messages).unwrap();
+    assert!(std::process::Command::new("mkfifo").arg(&messages).status().unwrap().success());
+    command(&mut app, "/close");
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.runtime.merging() == [held.clone()]);
+    app.tick();
+    let buffer = draw(&mut app, 120, 30);
+    let window = app.box_content().0;
+    let y = row_of(&buffer, "Held");
+    assert_eq!(
+        cells(&buffer, y, window.x, window.right()),
+        format!("❯ Held{}Saving…", " ".repeat(71)),
+        "its merge still writing, the row is noted saving"
+    );
+    assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    assert_eq!(failure(&mut app).as_deref(), Some(SAVING), "a delete is refused");
+    assert_eq!(picker_rows(&mut app)[0], "Held", "and the row stays");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(app.boxes.is_empty() && app.chat.is_none() && !app.opening.is_empty(), "an open still starts");
+    let mut pipe = fs::OpenOptions::new().write(true).open(&messages).unwrap();
+    std::io::Write::write_all(&mut pipe, written.as_bytes()).unwrap();
+    drop(pipe);
+    opened(&mut app);
+    assert!(shown_chat(&app).id == held && transcript(&app) == ["Hello."], "and lands once the merge is done");
+    ctrl(&mut app, 's');
+    app.tick();
+    assert_hides(&mut app, "Saving…");
     let _ = book;
 }
 

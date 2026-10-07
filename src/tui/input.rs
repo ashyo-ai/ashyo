@@ -22,6 +22,8 @@ pub const NO_CHAT: &str = "no chat is open; press ctrl+s to pick a chat";
 
 pub const OPENING: &str = "the chat is still opening";
 
+pub const SAVING: &str = "the chat is still saving; try again in a moment";
+
 fn control(key: &KeyEvent, c: char) -> bool {
     key.code == KeyCode::Char(c)
         && key.modifiers.contains(KeyModifiers::CONTROL)

@@ -540,8 +540,10 @@ impl App {
 
     pub fn tick(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        if let Some(Surface::Settings(settings)) = self.boxes.last_mut() {
-            settings.tick(&runtime);
+        match self.boxes.last_mut() {
+            Some(Surface::Settings(settings)) => settings.tick(&runtime),
+            Some(Surface::Picker(picker)) => picker.saving = runtime.saving(),
+            _ => {}
         }
     }
 
@@ -641,7 +643,10 @@ impl App {
                 }
             }
             Action::DeleteChat(id) => {
-                runtime.delete_chat(&id)?;
+                runtime.delete_chat(&id).map_err(|error| match error {
+                    runtime::Error::ChatSaving => Failure::refusal(super::input::SAVING),
+                    error => error.into(),
+                })?;
                 self.parked.retain(|(chat, _)| chat.id != id);
                 if self.opening.iter().any(|(opening, _)| *opening == id) {
                     self.opening.retain(|(opening, _)| *opening != id);

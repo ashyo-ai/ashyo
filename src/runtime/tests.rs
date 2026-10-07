@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, json};
 
 use super::{Error, Runtime, StreamEvent, test_runtime};
+use crate::chat::Bundle;
 use crate::provider::openrouter;
 use crate::settings_patch;
 
@@ -138,6 +139,37 @@ fn a_wait_for_sweeps_returns_once_a_held_sweep_finishes() {
         thread::sleep(Duration::from_millis(2));
     }
     waiter.join().unwrap();
+}
+
+#[test]
+fn a_delete_refuses_while_the_chats_merge_or_sweep_runs() {
+    let runtime = test_runtime("delete", "saving");
+    let id = runtime.create_chat(None);
+    runtime.rename_chat(&id, "Tea").unwrap();
+    let dir = runtime.paths.chats_dir.join(&id);
+    let bundle = Bundle::read(&dir).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    runtime.lock().generation_stops.insert(id.clone(), Arc::clone(&stop));
+    runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
+    for merging in [true, false] {
+        {
+            let mut shared = runtime.lock();
+            let held = if merging { &mut shared.merging } else { &mut shared.sweeping };
+            held.push(id.clone());
+        }
+        assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatSaving)), "merging {merging}");
+        assert!(runtime.with_chat(&id, |_| ()).is_ok(), "merging {merging}: still registered");
+        assert!(runtime.catalog_entry(&id).is_some(), "merging {merging}: still cataloged");
+        assert_eq!(Bundle::read(&dir).unwrap(), bundle, "merging {merging}: the directory is untouched");
+        assert!(!stop.load(Ordering::SeqCst), "merging {merging}: the reply streams on");
+        let mut shared = runtime.lock();
+        shared.merging.clear();
+        shared.sweeping.clear();
+    }
+    runtime.delete_chat(&id).unwrap();
+    assert!(stop.load(Ordering::SeqCst), "deleted, the reply is stopped");
+    assert!(!dir.exists() && runtime.catalog_entry(&id).is_none());
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
