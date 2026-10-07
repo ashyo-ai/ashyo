@@ -447,7 +447,7 @@ fn the_tree_lays_out_once_a_change_and_draws_only_its_window() {
 #[test]
 fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let (mut app, _events) = start("tree-searching");
-    let (id, turns) = forked_chat(&mut app);
+    let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let landed = |app: &mut App| {
         wait_until(app, |app| !matches!(app.boxes.last(), Some(Surface::Tree(tree)) if tree.searching()))
@@ -511,6 +511,10 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     assert!(!tree(&mut app).searching() && search_row(&mut app, 120) == "🔍 f|irst", "a move searches nothing");
     press(&mut app, &[KeyCode::Esc, KeyCode::End]);
 
+    let (mut app, _events) = start("tree-searching-cleared");
+    let (id, _) = forked_chat(&mut app);
+    command(&mut app, "/tree");
+    let hold = Arc::clone(&tree(&mut app).hold);
     let held = hold.lock().unwrap();
     type_text(&mut app, "first");
     press(&mut app, &[KeyCode::Esc]);
@@ -518,7 +522,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     assert_eq!(tree_box(&mut app).1, TREE_ROWS, "and brings the tree back");
     let dropped = DROPPED_SEARCHES.with(Cell::get);
     drop(held);
-    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) > dropped);
+    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) == dropped + 5);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS, "cleared, its result arrives and is dropped");
 
     let held = hold.lock().unwrap();
@@ -562,13 +566,17 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     assert_eq!(tree_box(&mut app).1[1..], ["❯   [kept] user: fourth question"], "the turn the popup was opened on");
     press(&mut app, &[KeyCode::Esc]);
 
+    let (mut app, _events) = start("tree-searching-closed");
+    let (_, turns) = forked_chat(&mut app);
+    command(&mut app, "/tree");
+    let hold = Arc::clone(&tree(&mut app).hold);
     let held = hold.lock().unwrap();
     type_text(&mut app, "first");
     app.perform(Action::SwitchLeaf(Some(turns[6].clone())));
     assert!(app.boxes.is_empty(), "the tree closed while it searched");
     let dropped = DROPPED_SEARCHES.with(Cell::get);
     drop(held);
-    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) > dropped);
+    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) == dropped + 5);
     assert!(app.boxes.is_empty(), "its result arrives and is dropped");
     command(&mut app, "/tree");
     assert!(tree(&mut app).search.is_empty() && !tree(&mut app).searching(), "nothing carried into the next tree");
