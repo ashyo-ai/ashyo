@@ -32,8 +32,8 @@ pub enum Error {
     NameRequired,
     #[error("Label must not be empty.")]
     LabelRequired,
-    #[error("Label is {length} characters; at most {LABEL_LIMIT} are allowed.")]
-    LabelTooLong { length: usize },
+    #[error("Label is {width} columns wide; at most {LABEL_LIMIT} are allowed.")]
+    LabelTooLong { width: usize },
     #[error("Label {label:?} must be one line without control characters.")]
     LabelNotOneLine { label: String },
     #[error("{0}")]

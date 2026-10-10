@@ -147,9 +147,9 @@ fn check_label(label: &str) -> Result<()> {
     if label.is_empty() {
         return Err(Error::LabelRequired);
     }
-    let length = width(label);
-    if length > LABEL_LIMIT {
-        return Err(Error::LabelTooLong { length });
+    let columns = width(label);
+    if columns > LABEL_LIMIT {
+        return Err(Error::LabelTooLong { width: columns });
     }
     if !one_line(label) {
         return Err(Error::LabelNotOneLine { label: label.to_owned() });
