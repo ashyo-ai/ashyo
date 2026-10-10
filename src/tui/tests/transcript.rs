@@ -319,10 +319,12 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     ctrl(&mut app, 'v');
     assert_eq!(field_text(&app).as_deref(), Some("my card.png"), "the name field takes the paste, a newline a space");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc, KeyCode::Esc]);
-    command(&mut app, "/keys");
+    let prompt = Some(synthetic_prompt());
+    let itemization = context::Itemization { status: ItemizationStatus::Recorded, prompt, moved: false };
+    app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     app.handle_input(Event::Paste("lost".to_owned()));
     press(&mut app, &[KeyCode::Esc]);
-    assert!(!composer(&app).contains("lost"), "nothing lands while a box is up");
+    assert!(app.boxes.is_empty() && !composer(&app).contains("lost"), "a box that takes no text swallows the paste");
 }
 
 #[test]
@@ -1022,11 +1024,11 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
 #[test]
 fn the_history_lists_each_text_once_newest_first_with_ages() {
     let (mut app, _events) = start("history");
-    send_all(&mut app, &["hello", "/keys"]);
+    send_all(&mut app, &["hello", "/chat"]);
     press(&mut app, &[KeyCode::Esc]);
     send_all(&mut app, &["  hello  ", "/nope", "   "]);
     let held: Vec<&str> = app.history.iter().map(|entry| entry.text.as_str()).collect();
-    assert_eq!(held, ["/nope", "hello", "/keys"], "one per text, trimmed, blanks skipped");
+    assert_eq!(held, ["/nope", "hello", "/chat"], "one per text, trimmed, blanks skipped");
     let age = |seconds: i64| super::completion::entry_age(ago(&app, seconds), app.wall_now());
     assert_eq!(
         [age(0), age(9), age(10), age(59), age(60), age(3599), age(3600), age(86_399), age(86_400), age(365 * 86_400)],

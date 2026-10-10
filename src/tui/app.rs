@@ -29,7 +29,6 @@ use super::transcript::Kept;
 use super::tree::Tree;
 
 pub enum Surface {
-    Keys(usize),
     Settings(Box<Board<Settings>>),
     Library(Box<Board<Library>>),
     Inspector(Inspector),
@@ -278,7 +277,6 @@ pub struct App {
     pub read_clipboard: Box<dyn Fn() -> Result<String, String>>,
     pub capture: Option<Capture>,
     pub output: Vec<String>,
-    pub keyboard_enhanced: bool,
     pub size: (u16, u16),
     pub layout: super::frame::Layout,
 }
@@ -366,7 +364,6 @@ impl App {
             read_clipboard: Box::new(super::clipboard::read_tool),
             capture: None,
             output: Vec::new(),
-            keyboard_enhanced: false,
             size: (80, 24),
             layout: super::frame::Layout::default(),
         };
@@ -514,7 +511,7 @@ impl App {
                     }),
                     None => Ok(()),
                 },
-                Surface::Keys(_) | Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
+                Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
             };
             if let Err(e) = result {
                 failure.get_or_insert(e);

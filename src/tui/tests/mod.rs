@@ -47,7 +47,6 @@ use super::format::{self, width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION, box_areas};
 use super::input::{NO_CHAT, OPENING, SAVING};
 use super::inspector::{FITTED_PROMPTS, Inspector, Itemization, View as ItemizationView};
-use super::keyshelp;
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::markdown::{Flags, Rendering};
 use super::picker::{Mode, Row};

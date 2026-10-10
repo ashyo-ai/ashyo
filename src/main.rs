@@ -57,7 +57,6 @@ fn main() -> ExitCode {
     logging::install_panic_hook();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
-        app.keyboard_enhanced = enhanced;
         let result = tui::run(&mut screen, &mut app);
         (result, app.shutdown())
     }));

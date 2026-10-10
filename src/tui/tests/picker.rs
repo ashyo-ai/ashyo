@@ -5,8 +5,11 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     let (mut app, _events) = start("box");
     app.ui.color_scheme = ColorScheme::AshyoDark;
     let accent = palette(ColorScheme::AshyoDark).border_accent;
-    command(&mut app, "/keys");
-    assert!(matches!(app.boxes.last(), Some(Surface::Keys(0))));
+    for n in 0..20 {
+        saved_chat(&app, &format!("Chat {n}"));
+    }
+    command(&mut app, "/chat");
+    assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
     let buffer = draw(&mut app, 80, 24);
     let (border, title, window) = box_areas(buffer.area);
     assert_eq!((border.x, border.y, border.width, border.height), (11, 3, 58, 18));
@@ -15,16 +18,16 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
     assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
     assert_eq!((title.x, title.y, window.y), (13, 4, 6));
-    assert_eq!(cells(&buffer, 4, 11, 69), format!("│ Keys{}│", " ".repeat(51)), "the title is the box's name");
+    assert_eq!(cells(&buffer, 4, 11, 69), format!("│ Chats{}│", " ".repeat(50)), "the title is the box's name");
     assert!(buffer[(13, 4)].modifier.contains(Modifier::BOLD));
     assert_eq!(cells(&buffer, 5, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
     assert!((11..69).all(|x| fg_at(&buffer, x, 5) == accent), "in the border's color");
-    assert!(row(&buffer, 6).contains("enter"));
+    assert!(row(&buffer, 6).contains("Chat "));
     let (content, below) = app.box_content();
     assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
     assert_eq!(
         [cells(&buffer, below.y, window.x, window.right()), cells(&buffer, below.y + 1, window.x, window.right())],
-        ["─".repeat(54), format!("↑↓ scroll, esc: close{}", " ".repeat(33))],
+        ["─".repeat(54), format!("enter: open, tab: actions, esc: close{}", " ".repeat(17))],
         "a two-row footer: its rule and its keys"
     );
     assert_eq!((fg_at(&buffer, window.x, below.y), fg_at(&buffer, window.x, below.y + 1)), (P.border, P.muted));
@@ -36,17 +39,16 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     );
     click(&mut app, 1, 1);
     assert!(!app.boxes.is_empty(), "a click outside the box does nothing");
+    let buffer = draw(&mut app, 200, 200);
+    let (border, title, window) = box_areas(buffer.area);
+    assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats");
+    let bar = window.right() - 1;
+    assert!((window.y..window.bottom()).all(|y| buffer[(bar, y)].symbol() != "█"), "no bar when it fits");
     type_text(&mut app, "q");
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
-    assert!(!app.quit, "the box owns every key");
-    let buffer = draw(&mut app, 200, 200);
-    let (border, title, window) = box_areas(buffer.area);
-    assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Keys");
-    let below = app.box_content().1;
-    assert_eq!(cells(&buffer, below.y + 1, below.x, below.right()).trim_end(), "esc: close");
-    assert_eq!(buffer[(window.right() - 1, window.y)].symbol(), " ", "no bar or scroll hint when it fits");
-    press(&mut app, &[KeyCode::Esc]);
+    assert!(!app.quit && composer(&app).is_empty(), "the box owns every key");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(app.boxes.is_empty());
 }
 
@@ -760,7 +762,6 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     for (open, fits, reaches) in [
         ("/settings", (200, 80), true),
         ("/chat", (200, 80), true),
-        ("/keys", (200, 200), false),
         ("/tree", (200, 80), true),
         ("itemization", (200, 80), false),
     ] {

@@ -31,7 +31,6 @@ pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
 pub const INSPECTOR: &str = "/inspector";
-pub const KEYS: &str = "/keys";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
 pub const QUIT: &str = "/quit";
@@ -57,7 +56,6 @@ pub const COMMANDS: &[Command] = &[
     Command::bare(CLOSE, "Close this chat"),
     Command::bare(DELETE, "Delete messages"),
     Command::bare(INSPECTOR, INSPECTOR_OFF),
-    Command::bare(KEYS, "Show keyboard shortcuts"),
     Command::bare(SETTINGS, "Open the settings menu"),
     Command::bare(LIBRARY, "Open the library"),
     Command::bare(QUIT, "Exit the application"),
@@ -72,13 +70,6 @@ pub fn description(command: &Command, inspector: bool) -> &'static str {
 
 pub fn lookup<'a>(commands: &'a [Command], name: &str) -> Option<&'a Command> {
     commands.iter().find(|command| command.name == name)
-}
-
-pub fn label(command: &Command) -> String {
-    match command.argument {
-        Some(argument) => format!("{} {argument}", command.name),
-        None => command.name.to_owned(),
-    }
 }
 
 pub fn argument_hint(commands: &[Command], text: &str) -> Option<String> {

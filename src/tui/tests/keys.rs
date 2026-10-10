@@ -249,9 +249,10 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     let open = app.dock.as_ref().unwrap();
     assert_eq!((open.offset, open.cursor), (3, 3), "the dock scrolls, bringing the highlight");
     press(&mut app, &[KeyCode::Esc]);
-    command(&mut app, "/keys");
+    command(&mut app, "/chat");
+    draw(&mut app, 80, 24);
     mouse(&mut app, MouseEventKind::ScrollDown, 0, 0);
-    assert!(matches!(app.boxes.last(), Some(Surface::Keys(3))), "a box scrolls wherever the pointer is");
+    assert_eq!((picker(&mut app).offset, picker(&mut app).cursor), (3, 3), "a box scrolls wherever the pointer is");
 }
 
 #[test]
@@ -313,7 +314,6 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
             "/close",
             "/delete",
             "/inspector",
-            "/keys",
             "/library",
             "/model",
             "/new",
@@ -335,7 +335,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
     press(&mut app, &[KeyCode::Down; 13]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 11, "the highlight stops at the end");
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 10, "the highlight stops at the end");
     type_text(&mut app, "s");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
@@ -344,9 +344,9 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     assert!(app.dock.is_none() && composer(&app) == "/settings", "esc closes and keeps the text");
     press(&mut app, &[KeyCode::Backspace]);
     assert_eq!(names(&app), ["/settings"], "an edit derives the dock again");
-    replace(&mut app, "/k");
+    replace(&mut app, "/t");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Keys(0))) && composer(&app).is_empty(), "enter runs the command");
+    assert!(matches!(app.boxes.last(), Some(Surface::Tree(_))) && composer(&app).is_empty(), "enter runs the command");
     press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "/nope");
     assert!(app.dock.is_none());
@@ -389,85 +389,7 @@ fn a_commands_argument_hint_follows_its_name() {
     assert_eq!(argument_hint(&table, "  /rename ").as_deref(), Some("<title>"));
     assert_eq!(argument_hint(&table, "/rename"), None);
     assert_eq!(argument_hint(&table, "/rename x"), None);
-    assert_eq!(argument_hint(COMMANDS, "/keys "), None);
-}
-
-#[test]
-fn the_key_help_lists_every_binding_and_every_command() {
-    let (mut app, _events) = start("keys");
-    let shown = |app: &mut App| -> String {
-        command(app, "/keys");
-        let mut shown = Vec::new();
-        for _ in 0..40 {
-            shown.extend(box_at(app, 200, 40).1);
-            press(app, &[KeyCode::PageDown]);
-        }
-        press(app, &[KeyCode::Esc]);
-        shown.join("\n")
-    };
-    let text = shown(&mut app);
-    for command in COMMANDS {
-        assert!(text.contains(command.name), "{} not listed", command.name);
-        assert!(text.contains(command.description), "{}:\n{text}", command.description);
-    }
-    for (keys, _) in keyshelp::entries(true, false) {
-        assert!(text.contains(&keys), "{keys:?} not listed:\n{text}");
-    }
-    let entries = keyshelp::entries(true, false);
-    let row = |keys: &str| entries.iter().find(|(k, _)| k == keys).map(|(_, d)| d.clone()).unwrap_or_default();
-    assert_eq!(
-        row("tab (picker open)"),
-        "open the highlighted chat's actions in a menu at its row: details and delete; delete asks first"
-    );
-    assert_eq!(
-        row("tab (settings open)"),
-        "open the highlighted row's actions in a menu at the row: a preset's save, save as, rename, and delete, the samplers' reset all and neutralize, a changed value's reset, a model provider's removal; save as and rename ask for the name in the menu's place, delete asks first"
-    );
-    assert_eq!(
-        row("tab (library open)"),
-        "open the item row's actions in a menu at the row: new, import card on the characters, rename, and delete, and a model provider's removal on its field; new and rename ask for the name and import card for the card's path in the menu's place, delete asks first"
-    );
-    assert_eq!(
-        row("tab / enter / esc (unsaved changes)"),
-        "switching a preset holding unsaved changes asks first in a menu at the row: discard and switch, save then switch, and cancel"
-    );
-    assert!(
-        row("pageup / pagedown")
-            .contains("the prompt inspector or prompt itemization box, the turn tree or chat picker,")
-    );
-    assert!(row("enter (settings open)").contains("not yet listed; the connection's Test row runs the test; any"));
-    assert_eq!(
-        row("up / down (editing a number)"),
-        "step the number by its step size, within its limits; enter saves, esc puts it back"
-    );
-    assert_eq!(
-        row("tab (transcript focused)"),
-        "open the marked message's actions in a menu at its header: enable or disable, delete, move up or down, edit, edit reasoning, itemization, and on the last reply delete swipe and continue"
-    );
-    assert_eq!(row("up / down (menu open)"), "move the highlight between the menu's items");
-    assert_eq!(
-        row("esc"),
-        "close the search, take down a selection, dismiss a refused command's message, dismiss the completion dock, close a box, leave the selecting of messages, otherwise stop the generation, or with nothing to stop and an empty composer open the turn tree"
-    );
-    let at = |keys: &str| entries.iter().position(|(k, _)| k == keys);
-    assert_eq!(at("ctrl+a (prompt as sent)"), at("tab / shift+tab (prompt itemization)").map(|at| at + 1));
-    assert_eq!(at("up / down (editing a number)"), at("enter (settings open)").map(|at| at + 1));
-    assert_eq!(
-        row("tab / enter / esc (menu open)"),
-        "highlight the next item / choose the highlighted one / go back: from a question to its menu, from a menu to what opened it; a delete asks first, keep or delete"
-    );
-    assert!(!text.contains("Inspector: on"));
-    new_chat(&mut app);
-    command(&mut app, "/inspector");
-    let text = shown(&mut app);
-    assert!(
-        text.lines().any(|row| row.contains("/inspector") && row.contains("Inspector: on")),
-        "the help reads the inspector's state"
-    );
-    assert_eq!(keyshelp::entries(false, false).len(), keyshelp::entries(true, false).len());
-    assert!(keyshelp::entries(false, false)[1].1.contains("does not distinguish"));
-    assert!(!keyshelp::entries(true, false)[1].1.contains("does not distinguish"));
-    assert_eq!(keyshelp::lines(30, true, false)[..2], ["enter", "  send composer message"]);
+    assert_eq!(argument_hint(COMMANDS, "/new "), None);
 }
 
 #[test]
@@ -526,13 +448,13 @@ fn esc_closes_one_thing_a_press_in_order() {
     let (mut app, _events) = start("esc");
     chat_with_turns(&mut app, 1);
     draw(&mut app, 80, 24);
-    type_text(&mut app, "/keys");
+    type_text(&mut app, "/tree");
     chord(&mut app, KeyCode::Left, KeyModifiers::SHIFT);
     assert!(app.dock.is_some() && app.composer.editor.selection().is_some());
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.composer.editor.selection().is_none() && app.dock.is_some(), "a selection first");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(app.dock.is_none() && composer(&app) == "/keys", "then the dock");
+    assert!(app.dock.is_none() && composer(&app) == "/tree", "then the dock");
     press(&mut app, &[KeyCode::Enter]);
     set_live(&mut app, Generate::Send(String::new()));
     press(&mut app, &[KeyCode::Esc]);
@@ -670,7 +592,6 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         ("/close now", "usage: /close"),
         ("/chat nope", "usage: /chat [temp]"),
         ("/quit now", "usage: /quit"),
-        ("/keys x", "usage: /keys"),
         ("/settings x", "usage: /settings"),
         ("/library x", "usage: /library"),
     ] {

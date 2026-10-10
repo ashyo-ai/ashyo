@@ -11,7 +11,6 @@ mod format;
 mod frame;
 mod input;
 mod inspector;
-mod keyshelp;
 mod library;
 mod markdown;
 mod picker;

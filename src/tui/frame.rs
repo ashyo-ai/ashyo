@@ -14,10 +14,10 @@ use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
 use super::format::{spans_width, truncate, width, wrap_words};
-use super::scroll::{draw_lines, draw_list, fitted, follow_row, scrollbar};
+use super::scroll::{draw_lines, draw_list, follow_row, scrollbar};
+use super::status;
 use super::theme::{self, P, band, bold, fg};
 use super::transcript::{Point, Spot, matches};
-use super::{keyshelp, status};
 
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
@@ -567,18 +567,8 @@ impl App {
         draw_list(buffer, area, &lines, dock.offset, Some(dock.cursor), Some(band()), false);
     }
 
-    fn key_lines(&self, content: Rect) -> Vec<String> {
-        let inspector = self.chat.as_ref().is_some_and(|chat| chat.inspector);
-        fitted(content, |width| keyshelp::lines(width, self.keyboard_enhanced, inspector), Vec::len)
-    }
-
-    fn box_footer(&self, window: Rect) -> Option<Footer> {
+    fn box_footer(&self) -> Option<Footer> {
         Some(match self.boxes.last()? {
-            Surface::Keys(_) => {
-                let (content, _) = box_window(&Footer::keys(""), window);
-                let scrolls = self.key_lines(content).len() > usize::from(content.height);
-                Footer::keys(if scrolls { "↑↓ scroll, esc: close" } else { "esc: close" })
-            }
             Surface::Settings(settings) => settings.footer(),
             Surface::Library(library) => library.footer(),
             Surface::Inspector(inspector) => inspector.footer(),
@@ -590,7 +580,7 @@ impl App {
 
     pub fn box_content(&self) -> (Rect, Rect) {
         let window = box_areas(self.frame_area()).2;
-        match self.box_footer(window) {
+        match self.box_footer() {
             Some(footer) => box_window(&footer, window),
             None => (window, Rect { y: window.bottom(), height: 0, ..window }),
         }
@@ -599,11 +589,10 @@ impl App {
     fn render_box(&mut self, frame: &mut Frame) {
         let screen = frame.area();
         let (border, title, window) = box_areas(screen);
-        let Some(footer) = self.box_footer(window) else {
+        let Some(footer) = self.box_footer() else {
             return;
         };
         let (content, below) = box_window(&footer, window);
-        let keys = matches!(self.boxes.last(), Some(Surface::Keys(_))).then(|| self.key_lines(content));
         let Some(surface) = self.boxes.last_mut() else {
             return;
         };
@@ -616,11 +605,6 @@ impl App {
         put(frame.buffer_mut(), border.x, border.y + 2, &line, border.width);
         let buffer = frame.buffer_mut();
         let name = match surface {
-            Surface::Keys(offset) => {
-                let lines: Vec<Line> = keys.iter().flatten().map(|line| Line::raw(line.as_str())).collect();
-                *offset = draw_lines(buffer, content, &lines, *offset);
-                "Keys"
-            }
             Surface::Settings(settings) => {
                 settings.render(buffer, content);
                 settings.name()

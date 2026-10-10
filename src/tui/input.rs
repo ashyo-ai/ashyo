@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Input, Listing, Selection, Surface};
 use super::chat::Rows;
 use super::clipboard;
-use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, KEYS, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
+use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
 use super::completion::{Dock, Source};
 use super::editor::EditKind;
 use super::field::Target;
@@ -358,26 +358,6 @@ impl App {
     fn box_key(&mut self, key: KeyEvent) {
         let visible = usize::from(self.box_content().0.height);
         let command = match self.boxes.last_mut() {
-            Some(Surface::Keys(offset)) => match key.code {
-                KeyCode::Esc => Command::Back,
-                KeyCode::Up => {
-                    *offset = offset.saturating_sub(1);
-                    Command::None
-                }
-                KeyCode::Down => {
-                    *offset += 1;
-                    Command::None
-                }
-                KeyCode::PageUp => {
-                    *offset = offset.saturating_sub(visible.max(1));
-                    Command::None
-                }
-                KeyCode::PageDown => {
-                    *offset += visible.max(1);
-                    Command::None
-                }
-                _ => Command::None,
-            },
             Some(Surface::Settings(settings)) => settings.handle_key(key, visible),
             Some(Surface::Library(library)) => library.handle_key(key, visible),
             Some(Surface::Inspector(inspector)) => inspector.handle_key(key, visible),
@@ -781,13 +761,12 @@ impl App {
                 RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE if !open => {
                     self.refuse_command(Failure::refusal(NO_CHAT));
                 }
-                KEYS if text == KEYS => self.boxes.push(Surface::Keys(0)),
                 TREE if argument.is_empty() => self.open_tree(),
                 TREE => self.refuse_command(usage(TREE)),
                 QUIT if text == QUIT => self.request_quit(),
                 SETTINGS if text == SETTINGS => self.command(Action::OpenSettings),
                 LIBRARY if text == LIBRARY => self.command(Action::OpenLibrary),
-                KEYS | QUIT | SETTINGS | LIBRARY => self.refuse_command(usage(name)),
+                QUIT | SETTINGS | LIBRARY => self.refuse_command(usage(name)),
                 CHAT if argument.is_empty() => self.open_picker(),
                 CHAT if argument == TEMP => self.command(Action::CreateTemporaryChat),
                 CHAT => self.refuse_command(usage("/chat [temp]")),
@@ -853,7 +832,6 @@ impl App {
         let visible = usize::from(window.height);
         if let Some(surface) = self.boxes.last_mut() {
             match surface {
-                Surface::Keys(offset) => *offset = offset.saturating_add_signed(rows),
                 Surface::Settings(settings) => settings.wheel(x, y, rows, window),
                 Surface::Library(library) => library.wheel(x, y, rows, window),
                 Surface::Picker(picker) => picker.scroll(rows, visible),
