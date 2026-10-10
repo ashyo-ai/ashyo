@@ -4,6 +4,30 @@ use std::mem;
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
+use ashyo::runtime::Runtime;
+
+pub fn offline(runtime: Runtime) -> Runtime {
+    let port = closed_port();
+    let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
+    for mut provider in remote {
+        provider.address = "127.0.0.1".to_owned();
+        provider.port = Some(port.into());
+        provider.ssl = false;
+        for endpoint in provider.endpoints.iter_mut().filter(|endpoint| endpoint.host.is_some()) {
+            endpoint.host = Some(format!("127.0.0.1:{port}"));
+        }
+        runtime.set_provider(provider);
+    }
+    for provider in runtime.config().providers {
+        for endpoint in &provider.endpoints {
+            let url = provider.url(&provider.field("address"), &provider.field("port"), endpoint);
+            let host = url.split_once("://").map_or("", |(_, rest)| rest.split([':', '/']).next().unwrap_or(""));
+            assert_eq!(host, "127.0.0.1", "{} reaches past the loopback at {url}", provider.key.name());
+        }
+    }
+    runtime
+}
+
 pub fn closed_port() -> u16 {
     let (port, socket) = closed_socket();
     mem::forget(socket);

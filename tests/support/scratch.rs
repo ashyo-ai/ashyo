@@ -54,21 +54,6 @@ pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
     runtime.list_chats().into_iter().find(|entry| entry.meta.id == id)
 }
 
-pub fn offline(runtime: Runtime) -> Runtime {
-    let port = crate::port::closed_port();
-    let remote = runtime.config().providers.into_iter().filter(|provider| provider.address != "127.0.0.1");
-    for mut provider in remote {
-        provider.address = "127.0.0.1".to_owned();
-        provider.port = Some(port.into());
-        provider.ssl = false;
-        for endpoint in provider.endpoints.iter_mut().filter(|endpoint| endpoint.host.is_some()) {
-            endpoint.host = Some(format!("127.0.0.1:{port}"));
-        }
-        runtime.set_provider(provider);
-    }
-    runtime
-}
-
 #[track_caller]
 pub fn prepared(name: &str) -> (Paths, Runtime) {
     let paths = paths(name);

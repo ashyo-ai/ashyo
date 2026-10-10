@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::bundle;
 use crate::json;
+use crate::port;
 use crate::scratch;
 
 use bundle::ts;
@@ -768,7 +769,7 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
     use ashyo::provider::openrouter;
     use ashyo::runtime::Runtime;
     let (paths, runtime) = scratch::prepared("held-key");
-    let runtime = scratch::offline(runtime);
+    let runtime = port::offline(runtime);
     let credential = json!({"type": "api_key", "api_key": "other"});
     runtime.set_credential(openrouter::KEY, "Tea", credential).unwrap();
     let ids = ["c0ffee00-0000-4000-8000-000000000001", "c0ffee00-0000-4000-8000-000000000002"];
@@ -795,7 +796,7 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
     let state = |id: &str| fs::read_to_string(paths.chats_dir.join(id).join("state.json")).unwrap();
     assert!(state(&ids[0]).contains("api_key"), "the load writes no bundle");
     drop(runtime);
-    let runtime = scratch::offline(scratch::prepare(paths.clone()));
+    let runtime = port::offline(scratch::prepare(paths.clone()));
     check(&runtime);
     for id in ids.iter().chain([&unnamed]) {
         assert!(runtime.open_chat(id).unwrap().time_modified > meta().time_modified);
@@ -803,5 +804,5 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
         assert!(!state(id).contains("api_key"), "the next save drops the key");
     }
     drop(runtime);
-    check(&scratch::offline(scratch::prepare(paths)));
+    check(&port::offline(scratch::prepare(paths)));
 }
