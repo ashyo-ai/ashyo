@@ -139,6 +139,10 @@ impl MessageIds {
 
 pub const LABEL_LIMIT: usize = 48;
 
+fn one_line(label: &str) -> bool {
+    !label.is_empty() && !label.chars().any(char::is_control)
+}
+
 fn check_label(label: &str) -> Result<()> {
     if label.is_empty() {
         return Err(Error::LabelRequired);
@@ -147,14 +151,14 @@ fn check_label(label: &str) -> Result<()> {
     if length > LABEL_LIMIT {
         return Err(Error::LabelTooLong { length });
     }
-    if label.chars().any(char::is_control) {
+    if !one_line(label) {
         return Err(Error::LabelNotOneLine { label: label.to_owned() });
     }
     Ok(())
 }
 
 pub(super) fn valid_label(label: &str) -> bool {
-    label.trim() == label && check_label(label).is_ok()
+    label.trim() == label && one_line(label)
 }
 
 pub fn collapse_extra_whitespace(text: &str) -> String {

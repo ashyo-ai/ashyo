@@ -449,19 +449,18 @@ fn a_parent_must_name_another_turn_without_a_cycle() {
 }
 
 #[test]
-fn a_written_label_must_be_one_a_turn_can_hold() {
-    let refused = ["", " padded", "two\nlines", &"x".repeat(LABEL_LIMIT + 1), &"日".repeat(LABEL_LIMIT / 2 + 1)];
-    for label in refused.map(|label| json!(label)).into_iter().chain([json!(null)]) {
+fn a_written_label_must_be_one_trimmed_line_whatever_its_width() {
+    for label in [json!(""), json!(" padded"), json!("two\nlines"), json!(null)] {
         let (error, path) = messages_error(|values| {
             values[1]["label"] = label.clone();
         });
         assert!(matches!(error, Error::InvalidValue { .. }), "{label}");
         assert_eq!(path, "messages[1].label", "{label}");
     }
-    for label in ["x".repeat(LABEL_LIMIT), "日".repeat(LABEL_LIMIT / 2), "e\u{301}".repeat(LABEL_LIMIT)] {
+    for label in ["x".repeat(LABEL_LIMIT + 1), "日".repeat(LABEL_LIMIT / 2 + 1)] {
         let mut values = messages_values();
         values[1]["label"] = json!(label);
-        assert!(parse_messages(&messages_text(&values)).is_ok(), "{label}");
+        assert!(parse_messages(&messages_text(&values)).is_ok(), "saved under an older limit: {label}");
     }
 }
 
