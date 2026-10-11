@@ -421,7 +421,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
 }
 
 #[test]
-fn a_box_popup_opens_under_its_row_or_above_it_near_the_window_s_bottom() {
+fn a_box_popup_opens_under_its_row() {
     let (mut app, _events) = start("box-popup");
     new_chat(&mut app);
     open_settings(&mut app, Category::Participants);
