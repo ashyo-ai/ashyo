@@ -1,4 +1,4 @@
-use std::io::{self, BufRead};
+use std::io::BufRead;
 
 use serde_json::Value;
 
@@ -25,15 +25,16 @@ pub struct Delta {
     pub provider: Option<String>,
 }
 
-pub(crate) fn read_event(reader: &mut impl BufRead) -> io::Result<Option<String>> {
+pub(crate) fn read_event(reader: &mut impl BufRead) -> Result<Option<String>> {
     let mut data: Vec<String> = Vec::new();
-    let mut line = String::new();
+    let mut line = Vec::new();
     loop {
         line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        if reader.read_until(b'\n', &mut line).map_err(Error::Read)? == 0 {
             break;
         }
-        let line = line.strip_suffix('\n').unwrap_or(&line);
+        let line = std::str::from_utf8(&line).map_err(Error::NotText)?;
+        let line = line.strip_suffix('\n').unwrap_or(line);
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.is_empty() {
             if !data.is_empty() {
@@ -99,4 +100,34 @@ pub(crate) fn decode(event: Option<&str>) -> Result<Event> {
             value(usage, "completion_tokens_details").map_or(0, |details| count(details, "reasoning_tokens"));
     }
     Ok(Event::Delta(delta))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+    use crate::report::Chain;
+
+    #[test]
+    fn a_read_error_cuts_the_stream_off_and_only_bytes_that_are_not_utf8_are_not_text() {
+        struct Broken;
+        impl io::Read for Broken {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(io::ErrorKind::InvalidData, "received fatal alert: BadRecordMac"))
+            }
+        }
+        let cut_off = read_event(&mut io::BufReader::new(Broken)).unwrap_err();
+        assert!(matches!(&cut_off, Error::Read(source) if source.kind() == io::ErrorKind::InvalidData), "{cut_off:?}");
+        assert_eq!(
+            Chain(&cut_off).to_string(),
+            "The response was cut off.; caused by: received fatal alert: BadRecordMac"
+        );
+        let not_text = read_event(&mut &b"data: \xff\xfe\n\n"[..]).unwrap_err();
+        assert!(matches!(not_text, Error::NotText(_)), "{not_text:?}");
+        assert_eq!(
+            Chain(&not_text).to_string(),
+            "The response was not valid text.; caused by: invalid utf-8 sequence of 1 bytes from index 6"
+        );
+    }
 }

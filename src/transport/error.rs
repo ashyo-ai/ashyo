@@ -19,7 +19,7 @@ pub enum Error {
     #[error("The response was cut off.")]
     Read(#[source] io::Error),
     #[error("The response was not valid text.")]
-    NotText(#[source] io::Error),
+    NotText(#[source] std::str::Utf8Error),
     #[error("Error: {0}")]
     Stream(String),
     #[error("The request was cancelled.")]

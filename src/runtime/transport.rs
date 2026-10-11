@@ -288,16 +288,12 @@ impl Runtime {
             let event = match event {
                 None => return Ok(()),
                 Some(Ok(event)) => event,
-                Some(Err(source)) if timed_out(&source) => {
+                Some(Err(Error::Read(source))) if timed_out(&source) => {
                     return Err(self.stall(&claim, request.read_timeout));
                 }
-                Some(Err(source)) => {
+                Some(Err(error)) => {
                     self.note_failure(&claim);
-                    return Err(if source.kind() == io::ErrorKind::InvalidData {
-                        Error::NotText(source)
-                    } else {
-                        Error::Read(source)
-                    });
+                    return Err(error);
                 }
             };
             trace!("{} sent event {event:?}", claim.label);

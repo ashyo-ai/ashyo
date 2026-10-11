@@ -404,21 +404,6 @@ fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
 }
 
 #[test]
-fn a_stream_of_invalid_utf8_says_it_was_not_text_and_keeps_its_cause() {
-    let runtime = runtime("stream-not-text", None);
-    let (port, _requests) = serve(|stream| {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(b"data: \xff\xfe\n\n").unwrap();
-        stream.flush().unwrap();
-    });
-    let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
-    assert!(matches!(&error, Error::NotText(source) if source.kind() == std::io::ErrorKind::InvalidData), "{error:?}");
-    let source = std::error::Error::source(&error).unwrap();
-    assert_eq!(Chain(&error).to_string(), format!("The response was not valid text.; caused by: {source}"));
-}
-
-#[test]
 fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
     let runtime = runtime("stalled", None);
     let events = "data: {\"token\":\"a\"}\n\n";
