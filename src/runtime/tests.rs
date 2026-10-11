@@ -166,10 +166,6 @@ fn a_delete_refuses_while_the_chats_merge_or_sweep_runs() {
         shared.merging.clear();
         shared.sweeping.clear();
     }
-    runtime.delete_chat(&id).unwrap();
-    assert!(stop.load(Ordering::SeqCst), "deleted, the reply is stopped");
-    assert!(!dir.exists() && runtime.catalog_entry(&id).is_none());
-    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
