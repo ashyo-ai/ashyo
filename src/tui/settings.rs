@@ -401,10 +401,17 @@ impl Settings {
         self.verdict = Some(verdict);
     }
 
-    fn observe(&mut self, transport: TransportStatus) -> bool {
+    pub fn observe(&mut self, transport: TransportStatus) -> bool {
         let changed = transport != self.transport;
         self.transport = transport;
-        if self.verdict.is_some() && self.status() != self.judged {
+        let status = self.status();
+        if status == Some(Status::Probing) {
+            return changed;
+        }
+        if self.judged == Some(Status::Probing) {
+            self.judged = status;
+        }
+        if self.verdict.is_some() && status != self.judged {
             self.verdict = None;
             return true;
         }

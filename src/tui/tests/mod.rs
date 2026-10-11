@@ -19,7 +19,7 @@ use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent, Worked};
 use ashyo::settings_patch;
-use ashyo::transport::{EndpointReport, Request, Status};
+use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};
 use ashyo::view::{ContextUsage, Control, Number, TurnView};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::Terminal;

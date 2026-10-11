@@ -882,6 +882,34 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
 }
 
 #[test]
+fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
+    let (mut app, _events) = start("settings-verdict-settles");
+    new_chat(&mut app);
+    on_koboldcpp(&mut app, port::closed_port());
+    open_settings(&mut app, Category::Connection);
+    let label = settings(&mut app).content.endpoint.clone().expect("an endpoint");
+    let report = |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None };
+    let observe = |app: &mut App, endpoints: Vec<EndpointReport>| {
+        settings(app).content.observe(TransportStatus { endpoints });
+        settings(app).content.verdict.is_some()
+    };
+    let own = |status| vec![report(&label, status)];
+    observe(&mut app, own(Status::Refused));
+    settings(&mut app).content.judge(Err("connection refused".to_owned()));
+    assert_eq!(settings(&mut app).content.judged, Some(Status::Refused), "the status is recorded beside the verdict");
+    assert!(observe(&mut app, own(Status::Probing)), "a probe leaves the verdict");
+    assert!(observe(&mut app, own(Status::Refused)), "and so does the refusal it settles back into");
+    let elsewhere = vec![report(&label, Status::Refused), report("127.0.0.1:1", Status::Connected)];
+    assert!(observe(&mut app, elsewhere), "another endpoint's change leaves it");
+    assert!(!observe(&mut app, own(Status::Connected)), "a settled change takes it");
+    observe(&mut app, own(Status::Probing));
+    settings(&mut app).content.judge(Err("no answer".to_owned()));
+    assert!(observe(&mut app, own(Status::Connected)), "a test judged mid-probe stands wherever the probe settles");
+    assert_eq!(settings(&mut app).content.judged, Some(Status::Connected), "and is judged against that from then on");
+    assert!(!observe(&mut app, own(Status::Unverified)), "until it changes");
+}
+
+#[test]
 fn the_settings_and_library_boxes_lay_out_sections_alike() {
     let (mut app, _events) = start("tabbed-box-sections");
     let id = new_chat(&mut app);
