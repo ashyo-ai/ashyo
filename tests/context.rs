@@ -1279,16 +1279,6 @@ fn an_overflow_retry_evicts_one_margin_deeper() {
     assert!(!retry.plan.rejected.is_empty());
 }
 
-fn example_chat(config: &mut Config, block: &str, short: i64) -> Chat {
-    let mut chat = chat(config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
-    set_character(&mut chat, config, "example_messages", json!([block]));
-    populate_long_transcript(&mut chat, 4);
-    set_max_tokens(&mut chat, config, Kind::TextCompletions, 1024);
-    let total = estimate_total(&chat, config);
-    set_context_size(&mut chat, config, total + 1024 - short);
-    chat
-}
-
 fn character_config() -> Config {
     config(json!([{"section": "system_prompt"}, {"section": "character"}]))
 }
@@ -1296,13 +1286,15 @@ fn character_config() -> Config {
 #[test]
 fn example_messages_drop_before_messages() {
     let mut config = character_config();
-    let chat = example_chat(
-        &mut config,
-        "User: Any rooms left?\nAssistant: One, upstairs, with a window over the pass. It \
-         creaks in the wind, but the stove is good and the blankets are thick. Take it before \
-         the caravan arrives and the common room fills with wet coats and louder voices.",
-        20,
-    );
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    let block = "User: Any rooms left?\nAssistant: One, upstairs, with a window over the pass. It \
+                 creaks in the wind, but the stove is good and the blankets are thick. Take it before \
+                 the caravan arrives and the common room fills with wet coats and louder voices.";
+    set_character(&mut chat, &config, "example_messages", json!([block]));
+    populate_long_transcript(&mut chat, 4);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let total = estimate_total(&chat, &config);
+    set_context_size(&mut chat, &config, total + 1024 - 20);
     let snapshot = plan(&chat, &config, &NoCounts);
     let kinds = selected_kinds(&snapshot);
     assert!(!kinds.contains(&CandidateKind::CharacterExampleMessages));
@@ -1315,14 +1307,6 @@ fn example_messages_drop_before_messages() {
     };
     assert_eq!(run.count, 2);
     assert_eq!(run.first_source_id.as_deref(), Some("Assistant"));
-    assert!(row_item_estimates_current(&snapshot));
-}
-
-#[test]
-fn messages_follow_once_examples_are_gone() {
-    let mut config = character_config();
-    let chat = example_chat(&mut config, "User: Hello?  Assistant: Come in out of the rain.", 100);
-    let snapshot = plan(&chat, &config, &NoCounts);
     assert!(row_item_estimates_current(&snapshot));
 }
 
@@ -1363,6 +1347,7 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     ];
     assert_eq!(snapshot.plan.rejected, rejected);
     assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(1011)));
+    assert!(row_item_estimates_current(&snapshot));
 }
 
 struct StampedCounts {
