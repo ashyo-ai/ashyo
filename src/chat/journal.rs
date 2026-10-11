@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::write::turn_to_string;
 use super::{Chat, Error, Result, Turn};
 use crate::config::Refusal;
-use crate::files::{io_error, read_optional, write_atomic};
+use crate::files::{io_error, write_atomic};
 
 pub(super) const MESSAGES: &str = "messages.jsonl";
 const JOURNAL: &str = "journal.jsonl";
@@ -113,12 +113,35 @@ fn keyed(line: &str) -> Option<(bool, Cow<'_, str>)> {
     Some((keyed.kind == "deleted", keyed.id))
 }
 
-fn whole_lines(journal: &str) -> &str {
-    &journal[..journal.rfind('\n').map_or(0, |end| end + 1)]
+fn whole_length(bytes: &[u8]) -> usize {
+    bytes.iter().rposition(|&byte| byte == b'\n').map_or(0, |end| end + 1)
+}
+
+fn whole_length_in(file: &mut File, mut end: u64) -> io::Result<u64> {
+    let mut chunk = [0; 4096];
+    while end > 0 {
+        let start = end.saturating_sub(chunk.len() as u64);
+        let chunk = &mut chunk[..(end - start) as usize];
+        file.seek(SeekFrom::Start(start))?;
+        file.read_exact(chunk)?;
+        match whole_length(chunk) {
+            0 => end = start,
+            whole => return Ok(start + whole as u64),
+        }
+    }
+    Ok(0)
+}
+
+fn or_absent<T>(path: &Path, result: io::Result<T>, absent: T) -> Result<T> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(absent),
+        Err(source) => Err(io_error(path)(source).into()),
+    }
 }
 
 pub(super) fn replay<'a>(messages: &'a str, journal: &'a str) -> Result<Vec<&'a str>> {
-    let ops = whole_lines(journal)
+    let ops = journal
         .lines()
         .enumerate()
         .map(|(index, line)| {
@@ -156,39 +179,37 @@ pub(super) fn replay<'a>(messages: &'a str, journal: &'a str) -> Result<Vec<&'a 
 }
 
 pub(super) fn read_journal(dir: &Path) -> Result<String> {
-    Ok(read_optional(&dir.join(JOURNAL))?.unwrap_or_default())
+    let path = dir.join(JOURNAL);
+    let read = || -> io::Result<String> {
+        let mut bytes = fs::read(&path)?;
+        bytes.truncate(whole_length(&bytes));
+        String::from_utf8(bytes).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    };
+    or_absent(&path, read(), String::new())
 }
 
 pub(crate) fn journal_length(dir: &Path) -> Result<u64> {
     let path = dir.join(JOURNAL);
-    match fs::metadata(&path) {
-        Ok(metadata) => Ok(metadata.len()),
-        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(0),
-        Err(source) => Err(io_error(&path)(source).into()),
-    }
-}
-
-pub(super) fn repair_journal(dir: &Path) -> Result<()> {
-    let path = dir.join(JOURNAL);
-    let Some(journal) = read_optional(&path)? else {
-        return Ok(());
+    let scan = || -> io::Result<u64> {
+        let mut file = File::open(&path)?;
+        let end = file.metadata()?.len();
+        whole_length_in(&mut file, end)
     };
-    let whole = whole_lines(&journal);
-    if whole.len() < journal.len() {
-        let file = OpenOptions::new().write(true).open(&path).map_err(io_error(&path))?;
-        file.set_len(whole.len() as u64).map_err(io_error(&path))?;
-    }
-    Ok(())
+    or_absent(&path, scan(), 0)
 }
 
 fn append_journal(dir: &Path, text: &str) -> Result<()> {
     let path = dir.join(JOURNAL);
-    let mut file = OpenOptions::new().append(true).create(true).open(&path).map_err(io_error(&path))?;
-    let length = file.metadata().map_err(io_error(&path))?.len();
-    if let Err(source) = file.write_all(text.as_bytes()) {
-        let _ = file.set_len(length);
-        return Err(io_error(&path)(source).into());
-    }
+    let append = || -> io::Result<()> {
+        let mut file = OpenOptions::new().read(true).append(true).create(true).open(&path)?;
+        let end = file.metadata()?.len();
+        let whole = whole_length_in(&mut file, end)?;
+        if whole < end {
+            file.set_len(whole)?;
+        }
+        file.write_all(text.as_bytes())
+    };
+    append().map_err(io_error(&path))?;
     Ok(())
 }
 
@@ -221,13 +242,9 @@ pub(crate) fn commit_merge(dir: &Path, merged: &Path, length: u64) -> Result<()>
     let journal = read_journal(dir)?;
     let length = usize::try_from(length).unwrap_or(usize::MAX);
     match journal.get(length..) {
-        Some(rest) if !rest.is_empty() => write_atomic(&path, rest)?,
-        _ => match fs::remove_file(&path) {
-            Err(source) if source.kind() != io::ErrorKind::NotFound => return Err(io_error(&path)(source).into()),
-            _ => {}
-        },
+        Some(rest) if !rest.is_empty() => Ok(write_atomic(&path, rest)?),
+        _ => or_absent(&path, fs::remove_file(&path), ()),
     }
-    Ok(())
 }
 
 pub(crate) fn discard_merge(merged: &Path) {
@@ -316,4 +333,28 @@ impl Chat {
 fn push_turn(text: &mut String, turn: &Turn) {
     text.push_str(&turn_to_string(turn));
     text.push('\n');
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::journal_length;
+
+    #[test]
+    fn a_journal_s_length_counts_only_its_whole_lines() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/journal-length");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(journal_length(&dir).unwrap(), 0, "no journal");
+        let path = dir.join("journal.jsonl");
+        let torn = "x".repeat(5000);
+        fs::write(&path, &torn).unwrap();
+        assert_eq!(journal_length(&dir).unwrap(), 0, "a torn line longer than one read");
+        fs::write(&path, format!("ab\n{torn}")).unwrap();
+        assert_eq!(journal_length(&dir).unwrap(), 3, "up to the newline before it");
+        fs::write(&path, "ab\ncd\n").unwrap();
+        assert_eq!(journal_length(&dir).unwrap(), 6);
+    }
 }

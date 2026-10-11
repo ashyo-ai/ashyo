@@ -257,18 +257,27 @@ fn a_journal_replays_over_the_messages_by_its_last_word() {
         messages_to_string(std::slice::from_ref(&first)),
     ]
     .concat();
-    let torn = format!("{whole}{{\"kind\":\"turn\",\"id\":\"t3\",\"lab");
-    fs::write(dir.join("journal.jsonl"), &torn).unwrap();
+    let journal = dir.join("journal.jsonl");
+    let torn = [whole.as_bytes(), br#"{"kind":"turn","id":"t3","label":"caf"#, &[0xC3]].concat();
+    fs::write(&journal, &torn).unwrap();
     let expected = vec![labelled("twice"), fourth, new, first];
     assert_eq!(
         Bundle::read(&dir).unwrap().turns,
         expected,
-        "the last line wins, a marker deletes, the torn line is dropped"
+        "the last line wins, a marker deletes, the line torn inside a character is dropped"
     );
-    assert_eq!(fs::read_to_string(dir.join("journal.jsonl")).unwrap(), torn, "reading changes nothing");
-    let chat = ashyo::chat::Chat::load(&dir, &ashyo::config::Config::default()).unwrap();
+    let mut chat = ashyo::chat::Chat::load(&dir, &ashyo::config::Config::default()).unwrap();
     assert_eq!(*chat.turns, expected);
-    assert_eq!(fs::read_to_string(dir.join("journal.jsonl")).unwrap(), whole, "an open cuts the torn line away");
+    assert_eq!(fs::read(&journal).unwrap(), torn, "reading and opening change nothing");
+    chat.label_turn("t1", "thrice").unwrap();
+    assert!(chat.save(&dir).unwrap(), "journaled");
+    let appended = messages_to_string(std::slice::from_ref(chat.find_turn("t1").unwrap()));
+    assert_eq!(
+        fs::read_to_string(&journal).unwrap(),
+        format!("{whole}{appended}"),
+        "a save cuts the torn line away first"
+    );
+    assert_eq!(Bundle::read(&dir).unwrap().turns, *chat.turns);
 }
 
 #[test]

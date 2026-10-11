@@ -7,7 +7,6 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::domain::collapse_extra_whitespace;
-use super::journal::repair_journal;
 use super::settings::KINDS;
 use super::{
     Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved, meta_to_string, parse_meta, parse_state,
@@ -211,7 +210,6 @@ impl Chat {
 
     pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
         let mut chat = Chat::from_bundle(Bundle::read(dir)?);
-        repair_journal(dir)?;
         chat.normalize_state(dir, config)?;
         let store = Store::new(dir);
         sweep_chat_context_records(&store, &chat)?;
