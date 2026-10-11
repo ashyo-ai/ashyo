@@ -3,7 +3,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, TreeViewKind, Turn,
+    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, TreeViewKind, Turn, Unsaved,
     messages_to_string, state_to_string,
 };
 use ashyo::config::Config;
@@ -578,23 +578,18 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
     assert_eq!(chat.find_turn("y").unwrap().label.as_deref(), Some("checkpoint"));
     assert!(chat.find_turn("y").unwrap().time_modified.is_some());
     assert!(chat.time_modified.is_some());
+    chat.unsaved = Unsaved::default();
+    chat.time_saved = chat.time_modified;
+    let saved = chat.clone();
+    chat.label_turn("y", "  checkpoint \t").unwrap();
+    assert_eq!(chat, saved, "its own label changes nothing");
+    assert!(!chat.unsaved(), "nothing to journal");
     chat.label_turn("y", "the fork").unwrap();
     assert_eq!(chat.find_turn("y").unwrap().label.as_deref(), Some("the fork"));
     let limit = "é".repeat(48);
     chat.label_turn("a", &limit).unwrap();
     assert_eq!(chat.find_turn("a").unwrap().label, Some(limit));
     assert!(matches!(chat.label_turn("zz", "x"), Err(Error::TurnNotFound)));
-}
-
-#[test]
-fn relabeling_a_turn_with_its_own_label_changes_nothing() {
-    let mut labeled = turn("a", vec![user("a-m")], 0);
-    labeled.label = Some("checkpoint".to_owned());
-    let mut chat = chat(vec![labeled]);
-    let before = chat.clone();
-    chat.label_turn("a", "  checkpoint \t").unwrap();
-    assert_eq!(chat, before);
-    assert!(!chat.unsaved(), "nothing to journal");
 }
 
 #[test]
