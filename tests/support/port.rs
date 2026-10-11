@@ -1,8 +1,8 @@
 #![allow(dead_code)]
 
 use std::mem;
-use std::net::{Ipv4Addr, TcpListener};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::net::Ipv4Addr;
+use std::os::fd::{FromRawFd, OwnedFd};
 
 use ashyo::runtime::Runtime;
 
@@ -34,7 +34,7 @@ pub fn closed_port() -> u16 {
     port
 }
 
-pub fn closed_socket() -> (u16, OwnedFd) {
+fn closed_socket() -> (u16, OwnedFd) {
     let mut address = libc::sockaddr_in {
         sin_family: libc::AF_INET as libc::sa_family_t,
         sin_port: 0,
@@ -50,9 +50,4 @@ pub fn closed_socket() -> (u16, OwnedFd) {
         OwnedFd::from_raw_fd(socket)
     };
     (u16::from_be(address.sin_port), socket)
-}
-
-pub fn listen(socket: OwnedFd) -> TcpListener {
-    assert_eq!(unsafe { libc::listen(socket.as_raw_fd(), 128) }, 0);
-    TcpListener::from(socket)
 }

@@ -168,7 +168,6 @@ impl Runtime {
         }
         let start = now_ms();
         let entry = shared.endpoints.ensure(self.weak_state(), &host, port);
-        entry.endpoint.touch(start);
         let claim = Claim { host, port, id: entry.id, label: entry.endpoint.label().to_owned() };
         let mut last = entry.endpoint.clone();
         loop {
@@ -194,18 +193,8 @@ impl Runtime {
     }
 
     pub fn transport_status(&self) -> TransportStatus {
-        let now = now_ms();
-        let mut shared = self.lock();
-        let mut endpoints: Vec<_> = shared
-            .endpoints
-            .entries
-            .values_mut()
-            .map(|entry| {
-                let token = entry.endpoint.poll(now);
-                entry.order(token);
-                entry.endpoint.report()
-            })
-            .collect();
+        let shared = self.lock();
+        let mut endpoints: Vec<_> = shared.endpoints.entries.values().map(|entry| entry.endpoint.report()).collect();
         endpoints.sort_by(|a, b| a.label.cmp(&b.label));
         TransportStatus { endpoints }
     }

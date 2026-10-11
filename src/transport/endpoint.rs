@@ -19,8 +19,6 @@ pub(crate) const GATED_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) const WAIT_INTERVAL: Duration = Duration::from_millis(100);
 
-const POLL_INTEREST: u64 = 600_000;
-
 pub(crate) fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_millis() as u64)
 }
@@ -132,7 +130,6 @@ pub struct Endpoint {
     next_probe_at: Option<u64>,
     last_result_at: Option<u64>,
     last_connected_at: Option<u64>,
-    last_used_at: Option<u64>,
 }
 
 impl Endpoint {
@@ -146,7 +143,6 @@ impl Endpoint {
             next_probe_at: None,
             last_result_at: None,
             last_connected_at: None,
-            last_used_at: None,
         }
     }
 
@@ -264,10 +260,6 @@ impl Endpoint {
         }
     }
 
-    pub(crate) fn touch(&mut self, now: u64) {
-        self.last_used_at = Some(now);
-    }
-
     pub(crate) fn record_success(&mut self, now: u64) {
         self.connect(now);
     }
@@ -284,12 +276,6 @@ impl Endpoint {
         self.set_status(Status::Unverified);
         self.cause_message = Some(format!("no data for {seconds} second{plural}; the request was aborted"));
         self.last_result_at = Some(now);
-    }
-
-    pub(crate) fn poll(&mut self, now: u64) -> Option<u64> {
-        let interested = self.last_used_at.is_some_and(|used| now.saturating_sub(used) <= POLL_INTEREST);
-        let idle = !matches!(self.status, Status::Connected | Status::Probing);
-        if idle && interested { self.ensure_probe_scheduled(now, false) } else { None }
     }
 
     pub fn report(&self) -> EndpointReport {
