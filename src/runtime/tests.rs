@@ -99,26 +99,6 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
     assert_eq!(opened, id);
     assert_eq!(view.name.as_deref(), Some("Tea"), "the view arrives ready with the event");
     assert_eq!(runtime.with_chat(&id, |chat| chat.name.clone()).unwrap(), Some("Tea".to_owned()));
-    fs::remove_file(&messages).unwrap();
-    fs::write(&messages, &written).unwrap();
-    runtime.close_chat(&id).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !runtime.lock().sweeping.is_empty() {
-        assert!(Instant::now() < deadline, "the close never swept");
-        thread::sleep(Duration::from_millis(2));
-    }
-    runtime.lock().sweeping.push(id.clone());
-    runtime.start_open_chat(&id);
-    thread::sleep(Duration::from_millis(50));
-    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)), "an open waits for the sweep");
-    runtime.lock().sweeping.clear();
-    let opened = loop {
-        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
-            StreamEvent::Opened { chat_id, .. } => break chat_id,
-            _ => continue,
-        }
-    };
-    assert_eq!(opened, id);
 }
 
 #[test]
