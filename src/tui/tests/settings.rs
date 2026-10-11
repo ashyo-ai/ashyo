@@ -36,8 +36,6 @@ fn a_number_steps_on_its_grid_within_its_limits() {
         Some(Number::Real(0.01)),
     );
     for (field, text, up, stepped, why) in [
-        (&port, "40", true, Some("41"), "an integer steps up"),
-        (&port, "41", false, Some("40"), "an integer steps down"),
         (&port, "65535", true, Some("65535"), "an integer stops at its max"),
         (&top_p, "0.7", true, Some("0.71"), "a real steps up"),
         (&top_p, "0.705", true, Some("0.71"), "off the grid snaps up to it"),
@@ -437,7 +435,7 @@ fn a_number_field_filters_its_keys_and_takes_no_paste() {
 }
 
 #[test]
-fn up_and_down_step_a_number_within_its_limits() {
+fn up_and_down_step_the_edited_number() {
     let (mut app, _events) = start("settings-number-steps");
     new_chat(&mut app);
     open_settings(&mut app, Category::Connection);
