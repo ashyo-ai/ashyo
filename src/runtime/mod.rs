@@ -332,7 +332,7 @@ impl Runtime {
     pub fn discard_temporary_chat(&self, id: &str) -> Result<()> {
         let streaming = (self.lock().temporary_chat.as_ref()).is_some_and(|chat| chat.id == id && chat.streaming);
         if streaming {
-            self.stop_streaming(id)?;
+            self.stop_running(id)?;
         }
         let mut shared = self.lock();
         if shared.temporary_chat.is_none() {
