@@ -8,6 +8,8 @@ use super::value::normalize;
 
 pub(crate) type Allow<'a> = &'a dyn Fn(&str) -> bool;
 
+pub(crate) const DISPLAY_NAME: &str = "display_name";
+
 pub(crate) trait Node: Serialize + DeserializeOwned + Default + Clone + PartialEq {
     const REQUIRED: &'static [&'static str] = &[];
 
@@ -103,6 +105,9 @@ pub(crate) fn load_fields<T: Node>(object: &Map<String, Value>, base: Option<&T>
             merged.insert(key.clone(), T::load_field(key, value, path)?);
         }
     }
+    if base.is_none() && merged.contains_key(DISPLAY_NAME) && !object.contains_key(DISPLAY_NAME) {
+        merged.insert(DISPLAY_NAME.to_owned(), merged["name"].clone());
+    }
     match serde_json::from_value::<T>(Value::Object(merged.clone())) {
         Ok(node) => {
             match base.is_none().then(|| T::REQUIRED.iter().find(|key| !object.contains_key(**key))).flatten() {
@@ -196,10 +201,14 @@ pub(crate) trait Item: Node {
     fn name(&self) -> &str;
 
     fn set_name(&mut self, name: String);
+
+    fn display_name_mut(&mut self) -> Option<&mut String> {
+        None
+    }
 }
 
 macro_rules! item {
-    ($($type:ty),* $(,)?) => {
+    ($($type:ty $(: $display:ident)?),* $(,)?) => {
         $(
             impl Item for $type {
                 fn name(&self) -> &str {
@@ -209,6 +218,10 @@ macro_rules! item {
                 fn set_name(&mut self, name: String) {
                     self.name = name;
                 }
+
+                $(fn display_name_mut(&mut self) -> Option<&mut String> {
+                    Some(&mut self.$display)
+                })?
             }
         )*
     };
@@ -221,8 +234,8 @@ item!(
     super::schema::ContextTemplate,
     super::schema::InstructTemplate,
     super::schema::SystemPrompt,
-    super::schema::Persona,
-    super::schema::Character,
+    super::schema::Persona: display_name,
+    super::schema::Character: display_name,
 );
 
 pub(crate) trait Shipped: Item {

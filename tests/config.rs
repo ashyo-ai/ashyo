@@ -3,12 +3,13 @@ use std::os::unix::fs::PermissionsExt;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate,
-    MessageTimingDisplay, Persona, Protocol, ReadingFormat, ReasoningDisplay, StopSequence, Ui, builtin,
+    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
+    MessageTimingDisplay, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, StopSequence, Ui, builtin,
 };
 use ashyo::provider::koboldcpp;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
+use crate::json::map;
 use crate::scratch;
 
 fn load(value: Value) -> Result<Config, Error> {
@@ -313,7 +314,11 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
     let mut config = Config::default();
     let copy = InstructTemplate { name: "My ChatML".to_owned(), ..chatml(&mut config).clone() };
     config.instruct_templates.push(copy);
-    config.personas.push(Persona { name: "Ada".to_owned(), description: String::new() });
+    config.personas.push(Persona {
+        name: "Ada".to_owned(),
+        display_name: "Ada".to_owned(),
+        description: String::new(),
+    });
     let saved = config.to_value();
     assert_eq!(saved["personas"], json!([{"name": "Ada", "description": ""}]));
     assert_eq!(
@@ -354,6 +359,43 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
         json!([{"name": "New", "provider": "koboldcpp", "protocol": "text_completions"}]),
         "a preset built in code, its required keys alone"
     );
+}
+
+#[test]
+fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
+    let config = load(json!({
+        "personas": [{"name": "Ada", "description": ""}],
+        "characters": [{"name": "Nyx", "display_name": "Night", "description": ""}]
+    }))
+    .unwrap();
+    assert_eq!(
+        config.personas.iter().map(|persona| persona.display_name.as_str()).collect::<Vec<_>>(),
+        ["Ada", "User"]
+    );
+    let saved = config.to_value();
+    assert_eq!(saved["characters"], json!([{"name": "Nyx", "display_name": "Night", "description": ""}]));
+    let (error, path) = error_path(json!({"personas": [{"name": "Ada", "display_name": " ", "description": ""}]}));
+    assert!(matches!(error, Error::InvalidValue { reason: Refusal::Required, .. }), "{error:?}");
+    assert_eq!(path, "config.personas[0].display_name");
+}
+
+#[test]
+fn the_display_name_follows_the_library_name_while_the_two_match() {
+    let display = |config: &Config, name: &str| {
+        config.personas.iter().find(|persona| persona.name == name).unwrap().display_name.clone()
+    };
+    let mut config = Config::default();
+    config.update_item(Kind::Persona, "User", &map(json!({"display_name": "Mike"}))).unwrap();
+    config.create_item(Kind::Persona, None, "Ada", &Map::new()).unwrap();
+    assert_eq!(display(&config, "Ada"), "Ada", "a new item's display name is its name");
+    config.rename_item(Kind::Persona, "Ada", "Bea").unwrap();
+    assert_eq!(display(&config, "Bea"), "Bea");
+    config.create_item(Kind::Persona, Some("Bea"), "Cat", &Map::new()).unwrap();
+    assert_eq!(display(&config, "Cat"), "Cat", "a copy of an item whose names match");
+    config.create_item(Kind::Persona, Some("User"), "Dot", &Map::new()).unwrap();
+    assert_eq!(display(&config, "Dot"), "Mike", "a copy of an item whose names differ");
+    config.rename_item(Kind::Persona, "Dot", "Eve").unwrap();
+    assert_eq!(display(&config, "Eve"), "Mike");
 }
 
 #[test]

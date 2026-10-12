@@ -86,7 +86,11 @@ pub(crate) struct HeldKeys {
 
 pub(crate) const API_KEY: &str = "api_key";
 
-fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
+pub(super) fn check_preset_keys(
+    object: &Map<String, Value>,
+    path: &str,
+    admits: impl Fn(&str, &Provider) -> bool,
+) -> Result<()> {
     for key in ["name", "provider", "protocol"] {
         if !object.contains_key(key) {
             return Err(Error::MissingKey { path: field_path(path, key) });
@@ -94,7 +98,11 @@ fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()
     }
     let key: ProviderKey = decode(&object["provider"], path, "provider")?;
     let provider = builtin::provider(key);
-    check_keys(object, path, |key| key == API_KEY || ConnectionPreset::persists(key, &provider))
+    check_keys(object, path, |key| admits(key, &provider))
+}
+
+fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
+    check_preset_keys(object, path, |key, provider| key == API_KEY || ConnectionPreset::persists(key, provider))
 }
 
 fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset>, Vec<HeldKey>)> {

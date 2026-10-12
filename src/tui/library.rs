@@ -53,6 +53,13 @@ impl Board<Library> {
             self.cursor = 0;
         }
     }
+
+    pub fn reveal(&mut self, kind: Kind, name: String) {
+        if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
+            self.highlight(index);
+            self.show(kind, name);
+        }
+    }
 }
 
 impl Library {
@@ -136,15 +143,8 @@ impl Content for Library {
 
     fn actions(&self, row: &Row) -> Vec<Act> {
         match (row.kind, &row.field) {
-            (Some(kind), Some(_)) => {
-                let mut acts = vec![Act::New];
-                if kind == Kind::Character {
-                    acts.push(Act::ImportCard);
-                }
-                acts.extend([Act::Rename, Act::Delete]);
-                acts
-            }
-            (Some(_), None) => vec![Act::New],
+            (Some(_), Some(_)) => vec![Act::New, Act::Import, Act::Export, Act::Rename, Act::Delete],
+            (Some(_), None) => vec![Act::New, Act::Import],
             (None, Some(field)) => [account_actions(row), removals(field)].concat(),
             (None, None) => Vec::new(),
         }
@@ -154,7 +154,11 @@ impl Content for Library {
         let name = |ask, text| Some(Run::Name(ask, text));
         match act {
             Act::New => name(Ask::New(self.singular(row.kind?)), String::new()),
-            Act::ImportCard => Some(Run::Do(Action::OpenFiles(Pick::Card))),
+            Act::Import => Some(Run::Do(Action::OpenFiles(Pick::Import))),
+            Act::Export => {
+                let (kind, name) = naming(row)?;
+                Some(Run::Do(Action::OpenFiles(Pick::Export(kind, name))))
+            }
             Act::Rename => name(Ask::Rename, naming(row)?.1),
             Act::Delete => Some(Run::Delete),
             Act::RenameAccount | Act::DeleteAccount => account_run(row, &act),

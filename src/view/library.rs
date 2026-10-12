@@ -105,8 +105,9 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             field("trim_spaces", "Trim spaces", Boolean),
             field("trim_incomplete_sentences", "Trim incomplete sentences", Boolean),
         ],
-        Kind::Persona => vec![field("description", "Description", TextArea)],
+        Kind::Persona => vec![field("display_name", "Name", Text), field("description", "Description", TextArea)],
         Kind::Character => vec![
+            field("display_name", "Name", Text),
             field("description", "Description", TextArea),
             field("personality", "Personality", TextArea),
             field("scenario", "Scenario", TextArea),

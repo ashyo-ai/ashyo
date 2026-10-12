@@ -48,6 +48,16 @@ pub enum Error {
     CardNotObject,
     #[error("The character card has no name.")]
     CardWithoutName,
+    #[error("Not a valid item file.")]
+    NotItemFile,
+    #[error("Unknown item kind \"{kind}\".")]
+    UnknownItemKind { kind: String },
+    #[error("Unsupported item file version {version}.")]
+    UnsupportedVersion { version: String },
+    #[error("Unknown key \"{key}\" in this {kind}.")]
+    UnknownItemKey { kind: Kind, key: String },
+    #[error("Missing key \"{key}\" in this {kind}.")]
+    MissingItemKey { kind: Kind, key: String },
 }
 
 impl Error {
@@ -77,7 +87,12 @@ impl Error {
             | Error::PngCardUndecodable
             | Error::NotCardData
             | Error::CardNotObject
-            | Error::CardWithoutName => true,
+            | Error::CardWithoutName
+            | Error::NotItemFile
+            | Error::UnknownItemKind { .. }
+            | Error::UnsupportedVersion { .. }
+            | Error::UnknownItemKey { .. }
+            | Error::MissingItemKey { .. } => true,
             Error::Io { .. }
             | Error::Parse(_)
             | Error::NoConfigDir
@@ -106,7 +121,12 @@ impl Error {
             | Error::PngCardUndecodable
             | Error::NotCardData
             | Error::CardNotObject
-            | Error::CardWithoutName => None,
+            | Error::CardWithoutName
+            | Error::NotItemFile
+            | Error::UnknownItemKind { .. }
+            | Error::UnsupportedVersion { .. }
+            | Error::UnknownItemKey { .. }
+            | Error::MissingItemKey { .. } => None,
         }
     }
 }

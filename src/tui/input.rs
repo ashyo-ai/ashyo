@@ -579,6 +579,7 @@ impl App {
             Some(Surface::Library(library)) => library.takes_text(),
             Some(Surface::Picker(picker)) => picker.takes_text(),
             Some(Surface::Tree(tree)) => tree.takes_text(),
+            Some(Surface::Files(files)) => files.takes_text(),
             _ => false,
         }
     }
@@ -595,6 +596,7 @@ impl App {
                 tree.paste(text);
                 return self.start_searches();
             }
+            Some(Surface::Files(files)) => return files.paste(text),
             Some(_) => return,
             None => {}
         }

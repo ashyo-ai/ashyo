@@ -714,7 +714,7 @@ mod tests {
     use crate::chat::HumanMessage;
 
     fn said(chat: &Chat, parent: Option<&str>) -> Turn {
-        let turn = Turn::new(Message::Human(HumanMessage::new(chat, "Hi.".to_owned())));
+        let turn = Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hi.".to_owned())));
         Turn { parent: parent.map(str::to_owned), ..turn }
     }
 
@@ -771,8 +771,11 @@ mod tests {
         for _ in 0..4 {
             chat.register_turn(said(&chat, None));
         }
-        chat.append_message(&chat.turns[1].id.clone(), Message::Human(HumanMessage::new(&chat, "Hey.".to_owned())))
-            .unwrap();
+        chat.append_message(
+            &chat.turns[1].id.clone(),
+            Message::Human(HumanMessage::new(&chat, &Config::default(), "Hey.".to_owned())),
+        )
+        .unwrap();
         chat.unsaved = Unsaved::default();
         let id = |turn: usize, message: usize| chat.turns[turn].alternates[message].id().to_owned();
         let hi = hash_context_content("Hi.");

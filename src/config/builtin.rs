@@ -251,12 +251,13 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
 }
 
 pub fn personas() -> Vec<Persona> {
-    vec![Persona { name: s(DEFAULT_PERSONA), description: s("A curious human.") }]
+    vec![Persona { name: s(DEFAULT_PERSONA), display_name: s(DEFAULT_PERSONA), description: s("A curious human.") }]
 }
 
 pub fn characters() -> Vec<Character> {
     vec![Character {
         name: s(DEFAULT_CHARACTER),
+        display_name: s(DEFAULT_CHARACTER),
         description: s("The assistant gives helpful, detailed, and polite answers to the human's questions."),
         personality: String::new(),
         scenario: String::new(),

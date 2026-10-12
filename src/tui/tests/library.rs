@@ -127,7 +127,7 @@ fn the_item_row_s_actions_open_in_a_popup() {
     let (mut app, _events) = start("library-toolbar");
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
-    assert_eq!(acts(&mut app), ["New", "Rename", "Delete"], "no Import card but on the characters");
+    assert_eq!(acts(&mut app), ["New", "Import", "Export", "Rename", "Delete"]);
     run_act(&mut app, "New");
     assert_eq!((asked(&app).0, field_text(&app)), (Some("New persona".to_owned()), Some(String::new())));
     assert_eq!(footer(&mut app), "enter: save, esc: back");
@@ -145,13 +145,15 @@ fn the_item_row_s_actions_open_in_a_popup() {
     type_text(&mut app, "Robert");
     press(&mut app, &[KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Robert");
+    set_field(&mut app, "Name", 0, " ");
+    assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED));
+    press(&mut app, &[KeyCode::Esc]);
+    select_row(&mut app, "Persona", 0);
     run_act(&mut app, "Delete");
     asks_delete(&mut app, DELETE_ITEM, Some("Robert"));
     assert_ne!(note_row(&mut app), "Robert", "the line lives in the popup");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) != "Robert", "the first item shown");
-    highlight_kind(&mut app, Kind::Character);
-    assert_eq!(acts(&mut app), ["New", "Import card", "Rename", "Delete"]);
 }
 
 #[test]
@@ -167,7 +169,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
         [heading, &empty, "", &format!("❯ {NEW_ITEM}")],
         "New item in the heading column, after a blank line"
     );
-    assert_eq!(acts(&mut app), ["New"]);
+    assert_eq!(acts(&mut app), ["New", "Import"]);
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(asked(&app).0.as_deref(), Some("New sampler preset"), "enter runs the only action");
     press(&mut app, &[KeyCode::Esc]);

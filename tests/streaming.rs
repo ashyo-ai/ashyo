@@ -6,7 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use ashyo::chat::{Bundle, Chat, Message, ModelMessage, Role, Turn};
-use ashyo::config::Kind;
+use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType, Store, hash_context_content};
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Connection, Direction, Error, Generation, Runtime, StreamEvent};
@@ -732,7 +732,7 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     let id = koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     let message_id = add_turn(&runtime, &id, |chat| {
-        let mut message = ModelMessage::new(chat);
+        let mut message = ModelMessage::new(chat, &Config::default());
         message.content = "  Some.  \n".to_owned().into();
         message.content_duration = 5.0;
         message.completion_tokens = 7;

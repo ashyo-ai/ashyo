@@ -481,7 +481,7 @@ fn selecting_a_character_seeds_an_empty_chat_with_its_greetings() {
         assert_eq!(message.role, chat::Role::Assistant);
         assert_eq!(message.participant, "Nyx");
     }
-    let greeting = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    let greeting = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
     assert_eq!((greeting.role, greeting.participant.as_str()), (chat::Role::User, "Ada"));
 }
 
@@ -510,7 +510,7 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
     add_nyx(&mut config);
 
     let mut chat = Chat::new(None);
-    let hello = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
     chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
@@ -606,7 +606,7 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
     add_hoot(&mut config);
     let mut chat = Chat::new(None);
     update(&mut chat, &mut config, select_nyx()).unwrap();
-    let hello = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
     chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
     let before = chat.turns.clone();
     update(&mut chat, &mut config, select("Hoot")).unwrap();
@@ -622,7 +622,7 @@ fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
     add_nyx(&mut config);
     let mut chat = Chat::new(None);
     update(&mut chat, &mut config, select_nyx()).unwrap();
-    let hello = chat::HumanMessage::new(&chat, "Hello.".to_owned());
+    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
     chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
     let before = chat.turns.clone();
     config.update_item(Kind::Character, "Nyx", &map(json!({"greetings": ["Welcome back."]}))).unwrap();

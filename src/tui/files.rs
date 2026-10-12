@@ -2,6 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ashyo::config::Kind;
 use ashyo::runtime::{self, Answer, DialogState, Runtime, Worked};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -10,51 +11,100 @@ use ratatui::text::Line;
 use ratatui_explorer::{File, FileExplorer, FileExplorerBuilder};
 
 use super::app::{Action, Command, Failure};
-use super::board::LOADING;
+use super::board::{LOADING, NAME_REQUIRED};
 use super::format::{clusters, truncate, width};
 use super::frame::Footer;
+use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
 use super::theme::{P, band, bold, fg};
 
-pub const KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
+pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
+
+pub const EXPORT_KEYS: &str =
+    "enter: open or name, ctrl+s: save here, backspace: parent, alt+h: hidden files, esc: back";
+
+pub const FILE_NAME: &str = "File name";
+
+pub const NO_SLASH: &str = "A file name cannot hold \"/\".";
+
+pub const NO_DOTS: &str = "A file name cannot be \".\" or \"..\".";
 
 const PARENT: &str = "../";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+const REPLACE: usize = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
-    Card,
+    Import,
+    Export(Kind, String),
 }
 
 impl Pick {
-    fn title(self) -> &'static str {
+    fn title(&self) -> &'static str {
         match self {
-            Pick::Card => "Import card",
+            Pick::Import => "Import",
+            Pick::Export(..) => "Export",
         }
     }
 
-    fn lists(self, file: &File) -> bool {
-        let extension = file.path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
-        file.is_dir
-            || match self {
-                Pick::Card => ["json", "png"].iter().any(|listed| extension.eq_ignore_ascii_case(listed)),
-            }
+    pub fn extensions(&self) -> &'static [&'static str] {
+        match self {
+            Pick::Import => &["json", "png"],
+            Pick::Export(..) => &["json"],
+        }
     }
+}
+
+fn lists(extensions: &[&str], file: &File) -> bool {
+    let extension = file.path.extension().and_then(|extension| extension.to_str()).unwrap_or_default();
+    file.is_dir || extensions.iter().any(|listed| extension.eq_ignore_ascii_case(listed))
+}
+
+pub enum Asking {
+    Name(Popup),
+    Replace(Popup, PathBuf),
+}
+
+impl Asking {
+    fn popup(&mut self) -> &mut Popup {
+        match self {
+            Asking::Name(popup) | Asking::Replace(popup, _) => popup,
+        }
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn suggested(name: &str) -> String {
+    format!("{}.json", name.replace(['/', '\0'], "_"))
+}
+
+fn naming(name: String) -> Asking {
+    Asking::Name(Popup::field(FILE_NAME, name))
 }
 
 pub struct Listed(Result<FileExplorer, (PathBuf, io::Error)>);
 
 pub struct Read(pub Result<Vec<u8>, Failure>);
 
+pub enum Saved {
+    Written(PathBuf),
+    Exists(PathBuf),
+    Failed(PathBuf, String),
+}
+
 pub fn list(
     dir: PathBuf,
     fallback: Option<PathBuf>,
     hidden: bool,
-    pick: Pick,
+    extensions: &'static [&'static str],
 ) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
     move |_| {
         let build = |dir: PathBuf| {
             (FileExplorerBuilder::default().working_dir(&dir).show_hidden(hidden))
-                .filter_map(move |file| pick.lists(&file).then_some(file))
+                .filter_map(move |file| lists(extensions, &file).then_some(file))
                 .build()
                 .map_err(|error| (dir, error))
         };
@@ -71,9 +121,29 @@ pub fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> +
         let body = if path.is_file() {
             fs::read(&path).map_err(|error| runtime::Error::Io { path, error }.into())
         } else {
-            Err(Failure::refusal(format!("No card file at {}.", path.display())))
+            Err(Failure::refusal(format!("No file at {}.", path.display())))
         };
         Ok(Answer::Worked(Worked(Box::new(Read(body)))))
+    }
+}
+
+pub fn save(
+    kind: Kind,
+    name: String,
+    path: PathBuf,
+    replace: bool,
+) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
+    move |runtime| {
+        let saved = if !replace && fs::symlink_metadata(&path).is_ok_and(|entry| !entry.is_dir()) {
+            Saved::Exists(path)
+        } else {
+            match runtime.export_item(kind, &name, &path) {
+                Ok(()) => Saved::Written(path),
+                Err(runtime::Error::Io { error, .. }) => Saved::Failed(path, error.to_string()),
+                Err(error) => return Err(error),
+            }
+        };
+        Ok(Answer::Worked(Worked(Box::new(saved))))
     }
 }
 
@@ -104,12 +174,13 @@ pub struct Files {
     pub loading: Option<u64>,
     pub note: Option<String>,
     pub offset: usize,
+    pub asking: Option<Asking>,
     wanted: Option<PathBuf>,
 }
 
 impl Files {
     pub fn new(pick: Pick, state: DialogState, request: u64) -> Files {
-        Files { pick, state, explorer: None, loading: Some(request), note: None, offset: 0, wanted: None }
+        Files { pick, state, explorer: None, loading: Some(request), note: None, offset: 0, asking: None, wanted: None }
     }
 
     pub fn awaits(&self, request: u64) -> bool {
@@ -154,7 +225,91 @@ impl Files {
         }
     }
 
+    pub fn saved(&mut self, saved: Saved) -> Option<PathBuf> {
+        match saved {
+            Saved::Written(path) => return Some(path),
+            Saved::Exists(path) => {
+                let question = format!("Replace {}?", file_name(&path));
+                let popup = Popup::choice(question, None, vec!["Keep".to_owned(), "Replace".to_owned()]);
+                self.asking = Some(Asking::Replace(popup, path));
+            }
+            Saved::Failed(path, reason) => {
+                self.asking = None;
+                self.note = Some(format!("Cannot write {}: {reason}.", path.display()));
+            }
+        }
+        None
+    }
+
+    pub fn takes_text(&self) -> bool {
+        matches!(self.asking, Some(Asking::Name(_)))
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        if let Some(Asking::Name(popup)) = &mut self.asking {
+            popup.paste(text);
+        }
+    }
+
+    fn chosen(&mut self, path: PathBuf) -> Command {
+        match self.pick {
+            Pick::Import => Command::Do(Action::Pick(path)),
+            Pick::Export(..) => {
+                self.asking = Some(naming(file_name(&path)));
+                Command::None
+            }
+        }
+    }
+
+    fn asking_key(&mut self, key: KeyEvent, asking: Asking) -> Command {
+        if self.loading.is_some() && key.code != KeyCode::Esc {
+            self.asking = Some(asking);
+            return Command::None;
+        }
+        match asking {
+            Asking::Name(mut popup) => {
+                let command = match popup.handle_key(key) {
+                    Outcome::Back => return Command::None,
+                    Outcome::Gave(name) if name.trim().is_empty() => {
+                        popup.error = Some(NAME_REQUIRED.to_owned());
+                        Command::None
+                    }
+                    Outcome::Gave(name) if name.contains('/') => {
+                        popup.error = Some(NO_SLASH.to_owned());
+                        Command::None
+                    }
+                    Outcome::Gave(name) if name == "." || name == ".." => {
+                        popup.error = Some(NO_DOTS.to_owned());
+                        Command::None
+                    }
+                    Outcome::Gave(name) => (self.explorer.as_ref())
+                        .map_or(Command::None, |explorer| Command::Do(Action::Save(explorer.cwd().join(name), false))),
+                    Outcome::None | Outcome::Chose(_) => Command::None,
+                };
+                self.asking = Some(Asking::Name(popup));
+                command
+            }
+            Asking::Replace(mut popup, path) => match popup.handle_key(key) {
+                Outcome::Chose(REPLACE) => {
+                    self.asking = Some(Asking::Replace(popup, path.clone()));
+                    Command::Do(Action::Save(path, true))
+                }
+                Outcome::Chose(_) | Outcome::Back => {
+                    self.asking = Some(naming(file_name(&path)));
+                    Command::None
+                }
+                Outcome::None | Outcome::Gave(_) => {
+                    self.asking = Some(Asking::Replace(popup, path));
+                    Command::None
+                }
+            },
+        }
+    }
+
     pub fn scroll(&mut self, rows: isize, visible: usize) {
+        if self.asking.is_some() {
+            return;
+        }
         let Some(explorer) = self.explorer.as_mut().filter(|_| self.loading.is_none()) else {
             return;
         };
@@ -168,6 +323,9 @@ impl Files {
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         self.note = None;
+        if let Some(asking) = self.asking.take() {
+            return self.asking_key(key, asking);
+        }
         if key.code == KeyCode::Esc {
             return Command::Back;
         }
@@ -187,9 +345,14 @@ impl Files {
             KeyCode::Enter | KeyCode::Right => match highlighted {
                 Some(file) if file.name == PARENT => return self.parent(cwd),
                 Some(file) if file.is_dir => return self.browse(file.path, self.state.hidden, None),
-                Some(file) if key.code == KeyCode::Enter => return Command::Do(Action::Pick(file.path)),
+                Some(file) if key.code == KeyCode::Enter => return self.chosen(file.path),
                 _ => {}
             },
+            KeyCode::Char('s') if key.modifiers == KeyModifiers::CONTROL => {
+                if let Pick::Export(_, name) = &self.pick {
+                    self.asking = Some(naming(suggested(name)));
+                }
+            }
             KeyCode::Left | KeyCode::Backspace => return self.parent(cwd),
             KeyCode::Char('h') if key.modifiers == KeyModifiers::ALT => {
                 return self.browse(cwd, !self.state.hidden, highlighted.map(|file| file.path));
@@ -205,24 +368,36 @@ impl Files {
 
     pub fn footer(&self) -> Footer {
         let note = self.note.as_ref().map(|note| Line::styled(note.clone(), fg(P.error)));
-        Footer { note, keys: KEYS.to_owned() }
+        let keys = match (&self.asking, &self.pick) {
+            (Some(Asking::Name(popup) | Asking::Replace(popup, _)), _) => popup.keys(),
+            (None, Pick::Import) => IMPORT_KEYS,
+            (None, Pick::Export(..)) => EXPORT_KEYS,
+        };
+        Footer { note, keys: keys.to_owned() }
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        let row = self.render_listing(buffer, window);
+        if let Some(asking) = &mut self.asking {
+            asking.popup().draw(buffer, window, (window.x + MARKER_WIDTH, row));
+        }
+    }
+
+    fn render_listing(&mut self, buffer: &mut Buffer, window: Rect) -> u16 {
         let top = Rect { height: window.height.min(1), ..window };
         let list = Rect { y: top.bottom(), height: window.height - top.height, ..window };
         let Some(explorer) = &self.explorer else {
             if self.loading.is_some() {
                 draw_empty(buffer, list, LOADING);
             }
-            return;
+            return top.y;
         };
         let columns = top.width.saturating_sub(MARKER_WIDTH);
         let path = heading(&explorer.cwd().display().to_string(), usize::from(columns));
         buffer.set_line(top.x + MARKER_WIDTH, top.y, &Line::styled(path, bold(P.text)), columns);
-        if self.loading.is_some() {
+        if self.loading.is_some() && self.asking.is_none() {
             draw_empty(buffer, list, LOADING);
-            return;
+            return top.y;
         }
         let (files, at, visible) = (explorer.files(), explorer.selected_idx(), usize::from(list.height));
         let total = files.len();
@@ -232,6 +407,8 @@ impl Files {
         let lines: Vec<Line> = shown.iter().map(|file| Line::raw(truncate(&file.name, text))).collect();
         let cursor = (at < total).then_some(at);
         draw_window(buffer, list, (&lines, total), self.offset, cursor, Some(band()), true);
+        let row = cursor.and_then(|at| at.checked_sub(self.offset)).filter(|&row| row < visible);
+        row.map_or(top.y, |row| list.y + row as u16)
     }
 }
 
@@ -245,5 +422,10 @@ mod tests {
         assert_eq!(heading("/home/ada/cards/fantasy", 16), "…/cards/fantasy");
         assert_eq!(heading("/home/ada/cards/fantasy", 9), "…/fantasy");
         assert_eq!(heading("/home/ada/cards/fantasy", 6), "…ntasy", "a name too long alone keeps its end");
+    }
+
+    #[test]
+    fn a_suggested_file_name_replaces_what_a_file_name_cannot_hold() {
+        assert_eq!(suggested("a/b\0c"), "a_b_c.json");
     }
 }

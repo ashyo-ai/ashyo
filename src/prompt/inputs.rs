@@ -116,8 +116,8 @@ impl Inputs {
             chat_start: context.chat_start.clone(),
             squash_system_messages: context.squash_system_messages,
             prompt_post_processing: if text { PromptPostProcessing::None } else { context.prompt_post_processing },
-            persona: chat.persona(config)?.name.clone(),
-            character: chat.character(config)?.name.clone(),
+            persona: chat.state.speaker(config, Kind::Persona),
+            character: chat.state.speaker(config, Kind::Character),
         })
     }
 }

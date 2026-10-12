@@ -1,5 +1,7 @@
 use serde_json::{Map, Value, json};
 
+use super::item::free_name;
+use super::node::DISPLAY_NAME;
 use super::{Config, Error, Kind, Result};
 use crate::text::trim_whitespace;
 
@@ -9,7 +11,7 @@ const PNG_CARD_KEYWORDS: [&str; 2] = ["ccv3", "chara"];
 
 const EXAMPLE_MARKER: &str = "<START>";
 
-fn is_png(body: &[u8]) -> bool {
+pub(super) fn is_png(body: &[u8]) -> bool {
     body.len() > PNG_SIGNATURE.len() && body.starts_with(&PNG_SIGNATURE)
 }
 
@@ -169,7 +171,9 @@ fn read_card(body: &[u8]) -> Result<(String, Map<String, Value>)> {
 
 impl Config {
     pub fn import_character_card(&mut self, body: &[u8]) -> Result<String> {
-        let (name, values) = read_card(body)?;
-        self.create_item(Kind::Character, None, &name, &values)
+        let (name, mut values) = read_card(body)?;
+        values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
+        let free = free_name(&self.characters, &name);
+        self.create_item(Kind::Character, None, &free, &values)
     }
 }

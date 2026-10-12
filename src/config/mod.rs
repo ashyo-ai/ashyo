@@ -4,6 +4,7 @@ mod defaults;
 mod error;
 mod helpers;
 mod item;
+mod item_file;
 mod load;
 pub(crate) mod node;
 mod refusal;

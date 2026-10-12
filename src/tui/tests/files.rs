@@ -1,7 +1,7 @@
 use ashyo::runtime::DialogState;
 
 use super::super::board::LOADING;
-use super::super::files::{Files, KEYS};
+use super::super::files::{EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
 use super::*;
 
 fn files(app: &mut App) -> &mut Files {
@@ -30,7 +30,7 @@ fn cards_in(app: &App, directory: &str) -> PathBuf {
 fn import_card(app: &mut App) {
     command(app, "/library");
     highlight_kind(app, Kind::Character);
-    run_act(app, "Import card");
+    run_act(app, "Import");
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
         [&heading, "  ../", "❯ gone/", "  sub/", "  Nova.JSON", "  bad.json"],
         "directories, then .json and .png in any case, the first entry below ../ highlighted"
     );
-    assert_eq!((box_title(&mut app), footer(&mut app)), ("Import card".to_owned(), KEYS.to_owned()));
+    assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
     fs::remove_dir(cards.join("gone")).unwrap();
     press(&mut app, &[KeyCode::Enter]);
     let gone = format!("Cannot open {}: No such file or directory (os error 2).", cards.join("gone").display());
@@ -110,8 +110,101 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
     settle(&mut app);
     assert!(on_rows(&mut app) && shown(&mut app) == "Nova", "the dialog closed on the imported card");
+    let preset = json!({"version": 0, "kind": "chat_completions_sampler_preset", "name": "Warm", "temperature": 1.5});
+    fs::write(cards.join("warm.json"), preset.to_string()).unwrap();
+    run_act(&mut app, "Import");
+    settle(&mut app);
+    press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+    settle(&mut app);
+    let library = library(&mut app);
+    let kind = library.content.kinds[library.category].key;
+    assert_eq!((kind, shown(&mut app)), (Kind::ChatCompletions, "Warm".to_owned()), "its kind, the item shown");
+    assert!(on_rows(&mut app));
     fs::remove_dir_all(&cards).unwrap();
-    run_act(&mut app, "Import card");
+    run_act(&mut app, "Import");
     let home = super::super::files::home();
     assert_eq!(listing(&mut app)[0], format!("  {}", home.display()), "home when the start cannot be listed");
+}
+
+fn exports_in(app: &App, directory: &str) -> PathBuf {
+    let exports = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(directory).join("exports");
+    fs::create_dir_all(exports.join("old")).unwrap();
+    fs::write(exports.join("notes.txt"), "").unwrap();
+    fs::write(exports.join("card.png"), "").unwrap();
+    app.runtime.save_file_dialog(&DialogState { directory: Some(exports.clone()), hidden: false }).unwrap();
+    exports
+}
+
+fn export_ada(app: &mut App) {
+    command(app, "/library");
+    highlight_kind(app, Kind::Persona);
+    library(app).show(Kind::Persona, "Ada".to_owned());
+    app.refresh();
+    run_act(app, "Export");
+    settle(app);
+}
+
+#[test]
+fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
+    let (mut app, _events) = start("file-export");
+    let exports = exports_in(&app, "file-export");
+    export_ada(&mut app);
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/"], "directories and .json files alone");
+    assert_eq!((box_title(&mut app), files(&mut app).footer().keys), ("Export".to_owned(), EXPORT_KEYS.to_owned()));
+    press(&mut app, &[KeyCode::Right]);
+    settle(&mut app);
+    ctrl(&mut app, 's');
+    assert_eq!((asked(&app).0, field_text(&app)), (Some(FILE_NAME.to_owned()), Some("Ada.json".to_owned())));
+    assert_eq!(footer(&mut app), "enter: save, esc: back");
+    erase(&mut app);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(refused(&mut app).as_deref(), Some(NAME_REQUIRED));
+    type_text(&mut app, "a/b");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(refused(&mut app).as_deref(), Some(NO_SLASH));
+    replace(&mut app, "..");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(refused(&mut app).as_deref(), Some(NO_DOTS));
+    replace(&mut app, "Ada.json");
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    let file = exports.join("old/Ada.json");
+    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))), "the dialog closed");
+    assert_eq!(app.notice, Some(Report::Notice(format!("Exported to {}.", file.display()))));
+    let exported = |app: &App| app.runtime.config().export_item(Kind::Persona, "Ada").unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), exported(&app));
+    assert_eq!(app.runtime.file_dialog().directory, Some(exports.join("old")), "the save moved the start");
+    set_field(&mut app, "Description", 0, "Changed.");
+    let before = fs::read_to_string(&file).unwrap();
+    select_row(&mut app, "Persona", 0);
+    run_act(&mut app, "Export");
+    settle(&mut app);
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ Ada.json"]);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(field_text(&app).as_deref(), Some("Ada.json"), "enter names the file picked");
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    let replacing = (Some("Replace Ada.json?".to_owned()), None, vec!["Keep".to_owned(), "Replace".to_owned()]);
+    assert_eq!((asked(&app), highlighted(&app).as_deref()), (replacing, Some("Keep")));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(field_text(&app).as_deref(), Some("Ada.json"), "keep goes back to the name");
+    assert_eq!(fs::read_to_string(&file).unwrap(), before, "kept");
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    settle(&mut app);
+    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))));
+    assert_eq!(fs::read_to_string(&file).unwrap(), exported(&app), "replaced");
+    run_act(&mut app, "Export");
+    settle(&mut app);
+    fs::create_dir(exports.join("old/ Dir")).unwrap();
+    ctrl(&mut app, 's');
+    replace(&mut app, " Dir");
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    let directory = format!("Cannot write {}: Is a directory (os error 21).", exports.join("old/ Dir").display());
+    assert_eq!(files(&mut app).note.as_deref(), Some(directory.as_str()), "the name as typed, no file to replace");
+    assert!(popup(&app).is_none(), "the popup closed");
+    assert!(note_row(&mut app).starts_with("Cannot write"), "on the note line");
+    assert_eq!(box_title(&mut app), "Export");
 }

@@ -4,18 +4,19 @@ use uuid::Uuid;
 
 use super::container;
 use super::{Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
+use crate::config::{Config, Kind};
 
-fn participant(chat: &Chat, role: Role) -> String {
-    let participants = &chat.state.participants;
-    match role {
-        Role::User => participants.persona.preset.clone(),
-        Role::Assistant => participants.character.preset.clone(),
-    }
+fn participant(chat: &Chat, config: &Config, role: Role) -> String {
+    let kind = match role {
+        Role::User => Kind::Persona,
+        Role::Assistant => Kind::Character,
+    };
+    chat.state.speaker(config, kind)
 }
 
 impl HumanMessage {
-    pub fn new(chat: &Chat, content: String) -> HumanMessage {
-        HumanMessage::with_participant(Role::User, participant(chat, Role::User), content)
+    pub fn new(chat: &Chat, config: &Config, content: String) -> HumanMessage {
+        HumanMessage::with_participant(Role::User, participant(chat, config, Role::User), content)
     }
 
     pub fn with_participant(role: Role, participant: String, content: String) -> HumanMessage {
@@ -38,15 +39,15 @@ impl HumanMessage {
 }
 
 impl ModelMessage {
-    pub fn new(chat: &Chat) -> ModelMessage {
-        ModelMessage::with_role(chat, Role::Assistant)
+    pub fn new(chat: &Chat, config: &Config) -> ModelMessage {
+        ModelMessage::with_role(chat, config, Role::Assistant)
     }
 
-    pub fn with_role(chat: &Chat, role: Role) -> ModelMessage {
+    pub fn with_role(chat: &Chat, config: &Config, role: Role) -> ModelMessage {
         ModelMessage {
             id: Uuid::new_v4().to_string(),
             role,
-            participant: participant(chat, role),
+            participant: participant(chat, config, role),
             time_created: Timestamp::now(),
             time_modified: None,
             content: Arc::default(),

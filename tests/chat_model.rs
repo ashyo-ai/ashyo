@@ -118,9 +118,9 @@ fn constructors_stamp_the_selected_persona_and_character() {
     chat.state.participants.persona.preset = "Ada".to_owned();
     chat.state.participants.character.preset = "Aria".to_owned();
 
-    let human = HumanMessage::new(&chat, "Hello.".to_owned());
+    let human = HumanMessage::new(&chat, &Config::default(), "Hello.".to_owned());
     assert!(uuid_shape(&human.id), "{} is not a v4 uuid", human.id);
-    assert_ne!(human.id, HumanMessage::new(&chat, String::new()).id);
+    assert_ne!(human.id, HumanMessage::new(&chat, &Config::default(), String::new()).id);
     assert_eq!(human.role, Role::User);
     assert_eq!(human.participant, "Ada");
     assert_eq!(*human.content, "Hello.");
@@ -128,7 +128,7 @@ fn constructors_stamp_the_selected_persona_and_character() {
     assert_eq!(human.content_tokens, None);
     assert_eq!(human.content_hash, None);
 
-    let model = ModelMessage::new(&chat);
+    let model = ModelMessage::new(&chat, &Config::default());
     assert!(uuid_shape(&model.id), "{} is not a v4 uuid", model.id);
     assert_eq!(model.role, Role::Assistant);
     assert_eq!(model.participant, "Aria");
@@ -155,13 +155,13 @@ fn a_human_message_can_speak_as_another_participant() {
     assert_eq!(greeting.participant, "Nyx");
     assert_eq!(*greeting.content, "Hi.");
     assert_eq!(greeting.time_modified, None);
-    assert_eq!(HumanMessage::new(&chat, String::new()).participant, "Ada");
+    assert_eq!(HumanMessage::new(&chat, &Config::default(), String::new()).participant, "Ada");
 }
 
 #[test]
 fn a_new_turn_holds_its_message_active() {
     let chat = Chat::new(None);
-    let message = Message::Human(HumanMessage::new(&chat, "Hello.".to_owned()));
+    let message = Message::Human(HumanMessage::new(&chat, &Config::default(), "Hello.".to_owned()));
     let turn = Turn::new(message.clone());
     assert!(uuid_shape(&turn.id), "{} is not a v4 uuid", turn.id);
     assert_ne!(turn.id, Turn::new(message.clone()).id);
@@ -231,7 +231,7 @@ fn cycling_a_turn_without_alternates_changes_nothing() {
 #[test]
 fn append_message_activates_it() {
     let mut chat = chat_of(&["a"]);
-    let message = ModelMessage::new(&chat);
+    let message = ModelMessage::new(&chat, &Config::default());
     let id = message.id.clone();
     chat.append_message("a", Message::Model(message)).unwrap();
     let turn = &chat.turns[0];

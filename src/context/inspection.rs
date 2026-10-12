@@ -150,14 +150,14 @@ mod tests {
             for index in 0..40 {
                 let text = format!("Message {index} tells a long story about the old lighthouse keeper.");
                 let message = match index % 2 {
-                    0 => Message::Human(HumanMessage::new(&chat, text)),
-                    _ => Message::Model(ModelMessage { content: Arc::new(text), ..ModelMessage::new(&chat) }),
+                    0 => Message::Human(HumanMessage::new(&chat, &config, text)),
+                    _ => Message::Model(ModelMessage { content: Arc::new(text), ..ModelMessage::new(&chat, &config) }),
                 };
                 chat.register_turn(Turn::new(message));
             }
             let draft = Turn {
                 parent: chat.leaf().map(str::to_owned),
-                ..Turn::new(Message::Human(HumanMessage::new(&chat, "And then?".to_owned())))
+                ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, "And then?".to_owned())))
             };
             let mut registered = chat.clone();
             registered.register_turn(draft.clone());

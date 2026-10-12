@@ -30,6 +30,7 @@ mod chat_model;
 mod config;
 mod context;
 mod context_records;
+mod item_file;
 mod prompt;
 mod provider;
 mod runtime;

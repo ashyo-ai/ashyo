@@ -815,13 +815,13 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
         let id = app.runtime.create_chat(None);
         add_long_turns(&app, &id, 0..count);
         let tail = add_turn(&app, &id, |chat| {
-            let mut message = ModelMessage::new(chat);
+            let mut message = ModelMessage::new(chat, &Config::default());
             message.content = "Swiped.".to_owned().into();
             Message::Model(message)
         });
         app.runtime
             .with_chat(&id, |chat| {
-                let message = Message::Model(ModelMessage::new(chat));
+                let message = Message::Model(ModelMessage::new(chat, &Config::default()));
                 Arc::make_mut(&mut chat.turns).iter_mut().find(|turn| turn.id == tail.id).unwrap().append_item(message);
             })
             .unwrap();

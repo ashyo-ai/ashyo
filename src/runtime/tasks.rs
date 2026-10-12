@@ -75,7 +75,7 @@ mod tests {
 
     use super::*;
     use crate::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, TreeViewKind, Turn};
-    use crate::config::Kind;
+    use crate::config::{Config, Kind};
     use crate::context::hash_context_content;
     use crate::runtime::merge::MERGE_DELAY;
     use crate::runtime::{Direction, Error, StreamEvent, test_runtime};
@@ -148,11 +148,12 @@ mod tests {
         runtime
             .with_chat(id, |chat| {
                 let messages = messages.iter().map(|message| {
-                    let mut model = ModelMessage::new(chat);
+                    let mut model = ModelMessage::new(chat, &Config::default());
                     model.id = (*message).to_owned();
                     Message::Model(model)
                 });
-                let mut made = Turn::new(Message::Human(HumanMessage::new(chat, "Hello.".to_owned())));
+                let mut made =
+                    Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hello.".to_owned())));
                 made.id = turn.to_owned();
                 made.alternates = messages.collect();
                 match parent {
@@ -210,7 +211,7 @@ mod tests {
         runtime.edit_reasoning(&id, "b1", "Hmm.").unwrap();
         check("an edited reasoning");
         let alternate = |chat: &mut Chat| {
-            let mut model = ModelMessage::new(chat);
+            let mut model = ModelMessage::new(chat, &Config::default());
             model.id = "b2".to_owned();
             chat.append_message("b", Message::Model(model)).unwrap();
         };

@@ -31,21 +31,36 @@ pub(crate) fn write_atomic(path: &Path, text: &str) -> Result<(), FileError> {
     finish(result, &temp, path)
 }
 
-pub(crate) fn write_atomic_with_mode(path: &Path, text: &str, mode: u32) -> Result<(), FileError> {
+const TEMP_NAME_BYTES: usize = 128;
+
+fn create_temp(path: &Path, mode: u32) -> Result<(fs::File, PathBuf), FileError> {
     static WRITES: AtomicU64 = AtomicU64::new(0);
     let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let (mut file, temp) = loop {
+    let name = &name[..name.floor_char_boundary(TEMP_NAME_BYTES)];
+    loop {
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |since| since.as_nanos());
         let count = WRITES.fetch_add(1, Ordering::Relaxed);
         let unique = format!(".{name}-{}-{count}-{nanos}.tmp", process::id());
         let temp = dir.map_or_else(|| PathBuf::from(&unique), |dir| dir.join(&unique));
         match OpenOptions::new().write(true).create_new(true).mode(mode).open(&temp) {
-            Ok(file) => break (file, temp),
+            Ok(file) => return Ok((file, temp)),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(io_error(path)(error)),
         }
-    };
+    }
+}
+
+pub(crate) fn write_atomic_unique(path: &Path, text: &str) -> Result<(), FileError> {
+    let (mut file, temp) = create_temp(path, 0o666)?;
+    let result =
+        (file.write_all(text.as_bytes())).and_then(|()| file.sync_all()).and_then(|()| fs::rename(&temp, path));
+    finish(result, &temp, path)
+}
+
+pub(crate) fn write_atomic_with_mode(path: &Path, text: &str, mode: u32) -> Result<(), FileError> {
+    let dir = path.parent().filter(|dir| !dir.as_os_str().is_empty());
+    let (mut file, temp) = create_temp(path, mode)?;
     let result = (|| {
         file.set_permissions(Permissions::from_mode(mode))?;
         file.write_all(text.as_bytes())?;

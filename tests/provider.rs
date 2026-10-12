@@ -683,7 +683,7 @@ fn openrouter_reasoning_is_not_counted_twice() {
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
-    let mut message = ModelMessage::new(&chat);
+    let mut message = ModelMessage::new(&chat, &Config::default());
     message.content = "OK.".to_owned().into();
     message.completion_tokens = 142;
     message.reasoning_tokens = 30;
@@ -707,7 +707,7 @@ fn openrouter_usage_teaches_the_prompt_shapes_margin() {
     snapshot.measured_count = Some(Estimate::measured(100, Method::Tokenizer));
     snapshot.backend_count = Some(112);
     let chat = runtime.open_chat(&id).unwrap();
-    let mut message = ModelMessage::new(&chat);
+    let mut message = ModelMessage::new(&chat, &Config::default());
     finalize(&adapter, &mut message, 0, &snapshot);
     assert_eq!(freeze(&runtime, &id).budget.unwrap().margin, 12);
 }
@@ -720,7 +720,7 @@ fn openrouter_usage_calibrates_the_envelope() {
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
-    let mut message = ModelMessage::new(&chat);
+    let mut message = ModelMessage::new(&chat, &Config::default());
     let mut sample = |snapshot: &mut Snapshot, overhead: i64| {
         let items = estimated_candidates(snapshot);
         snapshot.backend_count = Some(items + overhead);
@@ -748,7 +748,7 @@ fn sample_alpha_envelope(runtime: &Runtime) {
     let id = openrouter_chat(runtime, Some("Be brief."), json!({"model": LLAMA}));
     add_user_turn(runtime, &id, "Hello there.");
     let chat = runtime.open_chat(&id).unwrap();
-    let mut message = ModelMessage::new(&chat);
+    let mut message = ModelMessage::new(&chat, &Config::default());
     let sample = |message: &mut ModelMessage, overhead: i64| {
         let mut snapshot = freeze(runtime, &id);
         let items = estimated_candidates(&snapshot);
@@ -826,7 +826,7 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
-    let mut message = ModelMessage::new(&chat);
+    let mut message = ModelMessage::new(&chat, &Config::default());
     message.content = "Hi.".to_owned().into();
     message.reasoning = "Greet.".to_owned();
     let connection = runtime.connection(&id).unwrap();
@@ -1762,7 +1762,7 @@ fn codex_usage_calibrates_the_envelope_and_drops_reasoning() {
     assert_eq!(freeze(&runtime, &id).budget.unwrap().margin, 500);
     let adapter = runtime.connection(&id).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
-    let mut message = ModelMessage::new(&chat);
+    let mut message = ModelMessage::new(&chat, &Config::default());
     let mut sample = |snapshot: &mut Snapshot, overhead: i64| {
         let items = estimated_candidates(snapshot);
         snapshot.backend_count = Some(items + overhead);

@@ -1286,7 +1286,7 @@ fn a_cards_text_starts_at_its_roles_column() {
         "#9 the highest"
     );
     let reply = add_turn(&app, &id, |chat| {
-        let mut message = ModelMessage::new(chat);
+        let mut message = ModelMessage::new(chat, &Config::default());
         message.content = "Here's a story.".to_owned().into();
         message.reasoning = "Hmm.".to_owned();
         message.content_duration = 1.5;
@@ -1406,7 +1406,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     let id = app.runtime.create_chat(None);
     add_long_turns(&app, &id, 0..198);
     let figured = add_turn(&app, &id, |chat| {
-        let mut message = ModelMessage::new(chat);
+        let mut message = ModelMessage::new(chat, &Config::default());
         message.content = "Answer.".to_owned().into();
         message.reasoning = "Pondering deeply.".to_owned();
         message.provider = Some("koboldcpp".to_owned());

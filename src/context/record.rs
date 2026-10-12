@@ -434,13 +434,13 @@ mod tests {
         let provider = Some(ProviderKey::all().next());
         chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
             .unwrap();
-        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, "Hello there.".to_owned()))));
+        chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Hello there.".to_owned()))));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let budget = Some(Budget::new(1300, 1024, 0));
         let mut snapshot = Snapshot::frame(&chat, &config, inputs, budget, RequestType::Completion, None).unwrap();
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
-        let message = ModelMessage::new(&chat);
+        let message = ModelMessage::new(&chat, &config);
         let id = message.id.clone();
         chat.register_turn(Turn::new(Message::Model(message)));
         persist_context_record(&store, &mut chat, &id, &snapshot).unwrap();

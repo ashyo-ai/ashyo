@@ -310,6 +310,41 @@ fn freezing_takes_the_selected_templates_and_participants() {
 }
 
 #[test]
+fn a_participant_s_display_name_speaks_for_it_wherever_its_name_did() {
+    let mut config = config();
+    let rows = json!([{"section": "persona", "prefix": "About {{user}}: "}]);
+    stage_context(&mut config, json!({"rows": rows, "names_as_stop_strings": true}));
+    for (name, description) in [("Ada (work)", "Busy."), ("Ada (home)", "Calm.")] {
+        let values = map(json!({"display_name": "Ada", "description": description}));
+        config.create_item(Kind::Persona, None, name, &values).unwrap();
+    }
+    let values =
+        map(json!({"display_name": "Nyx", "description": "Her.", "greetings": ["{{char}} waves at {{user}}."]}));
+    config.create_item(Kind::Character, None, "Nyx (2)", &values).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    set_instruct_value(&chat, &mut config, "include_names", json!("past_participants"));
+    let select =
+        |persona: &str| settings_patch!(persona: Some(persona.to_owned()), character: Some("Nyx (2)".to_owned()));
+    chat.update_settings(&mut config, &select("Ada (work)")).unwrap();
+    transcript::add_turn(&mut chat, |chat| {
+        chat::Message::Human(chat::HumanMessage::new(chat, &config, "Hi.".to_owned()))
+    });
+    transcript::add_turn(&mut chat, |chat| {
+        let mut message = chat::HumanMessage::new(chat, &config, "Hello.".to_owned());
+        message.participant = "Bea".to_owned();
+        chat::Message::Human(message)
+    });
+    chat.update_settings(&mut config, &select("Ada (home)")).unwrap();
+    let speakers: Vec<&str> = chat.path().iter().map(|turn| turn.active().unwrap().participant()).collect();
+    assert_eq!(speakers, ["Nyx", "Ada", "Bea"], "each message recorded the display name it was spoken under");
+    let inputs = Inputs::freeze(&chat, &config).unwrap();
+    assert_eq!((inputs.persona.as_str(), inputs.character.as_str()), ("Ada", "Nyx"));
+    assert_eq!(chat.text_completions_stop_sequences(&config).unwrap(), ["User:", "Assistant:", "System:", "\nAda:"]);
+    let expected = "About Ada: Calm.Assistant:\nNyx waves at Ada.\n\nUser:\nHi.\n\nUser:\nBea: Hello.\n\nAssistant:\n";
+    assert_eq!(render(&chat, &config, false), expected, "the same display name is one speaker for past participants");
+}
+
+#[test]
 fn frozen_inputs_ignore_later_changes() {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));

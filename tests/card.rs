@@ -223,18 +223,19 @@ fn a_nameless_card_is_an_error() {
 }
 
 #[test]
-fn a_card_whose_name_is_taken_is_an_error() {
+fn a_card_whose_name_is_taken_gets_a_suffix_and_keeps_its_display_name() {
     let (mut config, _) = import(&fixture("v2.json"));
-    let error = config.import_character_card(&fixture("v2.json")).unwrap_err();
-    assert!(matches!(error, Error::NameTaken { .. }));
-    assert_eq!(error.to_string(), "Name already exists.");
+    assert_eq!(character(&config, "Nyx").display_name, "Nyx", "both names from the card");
+    assert_eq!(config.import_character_card(&fixture("v2.json")).unwrap(), "Nyx (2)");
+    assert_eq!(config.import_character_card(&fixture("v2.json")).unwrap(), "Nyx (3)");
+    assert_eq!(character(&config, "Nyx (3)").display_name, "Nyx");
 }
 
 #[test]
 fn the_runtime_saves_an_imported_character_in_the_config() {
     let (paths, runtime) = scratch::prepared("import");
-    let name = runtime.import_character_card(&png_card(&[("chara", &fixture("v2.json"))])).unwrap();
-    assert_eq!(name, "Nyx");
+    let imported = runtime.import_item(&png_card(&[("chara", &fixture("v2.json"))])).unwrap();
+    assert_eq!(imported, (Kind::Character, "Nyx".to_owned()));
     let (expected, _) = import(&fixture("v2.json"));
     assert_eq!(runtime.config(), expected);
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
@@ -243,7 +244,7 @@ fn the_runtime_saves_an_imported_character_in_the_config() {
 #[test]
 fn a_failed_runtime_import_changes_nothing() {
     let (paths, runtime) = scratch::prepared("failed");
-    let error = runtime.import_character_card(br#"{"description":"x"}"#).unwrap_err();
+    let error = runtime.import_item(br#"{"description":"x"}"#).unwrap_err();
     assert!(matches!(error, runtime::Error::Config(Error::CardWithoutName)));
     assert_eq!(runtime.config(), Config::default());
     assert!(!paths.config_file.exists());
@@ -252,7 +253,7 @@ fn a_failed_runtime_import_changes_nothing() {
 #[test]
 fn a_library_save_round_trips_the_greetings() {
     let (paths, runtime) = scratch::prepared("save-greetings");
-    let name = runtime.import_character_card(&fixture("v2.json")).unwrap();
+    let (_, name) = runtime.import_item(&fixture("v2.json")).unwrap();
     let values = serde_json::json!({"greetings": ["Well met."]});
     let saved =
         runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();

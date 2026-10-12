@@ -48,7 +48,7 @@ impl Runtime {
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
         let draft = (!content.is_empty()).then(|| Turn {
             parent: chat.leaf().map(str::to_owned),
-            ..Turn::new(Message::Human(HumanMessage::new(&chat, content)))
+            ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, content)))
         });
         Connection::new(self, &chat, &config)?.inspect_prompt(chat, draft.as_ref(), RequestType::Completion, None)
     }

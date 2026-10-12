@@ -202,7 +202,7 @@ impl Runtime {
         let sent = if content.is_empty() {
             None
         } else {
-            let message = HumanMessage::new(chat, content);
+            let message = HumanMessage::new(chat, &config, content);
             let id = message.id.clone();
             let turn = Turn::new(Message::Human(message));
             let turn_id = turn.id.clone();
@@ -399,7 +399,7 @@ impl<'a> Connection<'a> {
                     self.count_sent_message(chat_id, &message_id);
                 }
                 let prepared = self.prepare_stream_message(chat_id, RequestType::Completion, None)?;
-                let message = ModelMessage::new(&prepared.connection.chat);
+                let message = ModelMessage::new(&prepared.connection.chat, &prepared.connection.config);
                 let mut turn = Turn::new(Message::Model(message.clone()));
                 turn.parent = prepared.connection.chat.leaf().map(str::to_owned);
                 self.stream_message(chat_id, prepared, message, Target::New(turn), None);
@@ -417,7 +417,7 @@ impl<'a> Connection<'a> {
                 }
                 let request_type = RequestType::CompletionSwipe;
                 let prepared = self.prepare_stream_message(chat_id, request_type, Some(&turn_id))?;
-                let message = ModelMessage::with_role(&prepared.connection.chat, role);
+                let message = ModelMessage::with_role(&prepared.connection.chat, &prepared.connection.config, role);
                 let target = Target::Swipe(turn_id.clone());
                 self.stream_message(chat_id, prepared, message, target, Some(&turn_id));
             }

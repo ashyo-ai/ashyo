@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, TreeViewKind, Turn};
-use ashyo::config::{Backend, ColorScheme, ContextRow, Kind, PromptPostProcessing, Protocol};
+use ashyo::config::{Backend, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
     Overview, OverviewCategory, OverviewChild, OverviewKey, Plan, Presentation, PromptBudget, RequestType, Snapshot,
@@ -43,6 +43,7 @@ use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, a
 use super::completion::{self, Source};
 use super::editor::Editor;
 use super::field::{Field, Target};
+use super::files::Asking;
 use super::format::{self, width, wrap, wrap_ranges};
 use super::frame::{Layout, QUIT_QUESTION, box_areas};
 use super::input::{NO_CHAT, OPENING, SAVING};
@@ -609,12 +610,12 @@ fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Mes
 }
 
 fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
-    add_turn(app, id, |chat| Message::Human(HumanMessage::new(chat, content.to_owned())))
+    add_turn(app, id, |chat| Message::Human(HumanMessage::new(chat, &Config::default(), content.to_owned())))
 }
 
 fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnView {
     add_turn(app, id, |chat| {
-        let mut message = ModelMessage::new(chat);
+        let mut message = ModelMessage::new(chat, &Config::default());
         message.content = content.to_owned().into();
         message.reasoning = reasoning.to_owned();
         Message::Model(message)
@@ -678,6 +679,10 @@ fn popup(app: &App) -> Option<&Popup> {
         Some(Surface::Library(library)) => library.popup(),
         Some(Surface::Picker(picker)) => picker.popup(),
         Some(Surface::Tree(tree)) => tree.popup(),
+        Some(Surface::Files(files)) => match &files.asking {
+            Some(Asking::Name(popup) | Asking::Replace(popup, _)) => Some(popup),
+            None => None,
+        },
         _ => app.menu.as_ref().map(|menu| &menu.popup),
     }
 }
@@ -1202,7 +1207,7 @@ fn queued() -> ashyo::chat::Timestamp {
 
 fn add_figured_turn(app: &App, id: &str, figures: Figures) {
     add_turn(app, id, |chat| {
-        let mut message = ModelMessage::new(chat);
+        let mut message = ModelMessage::new(chat, &Config::default());
         message.content = "Answer.".to_owned().into();
         message.provider = Some("koboldcpp".to_owned());
         message.model = Some("m".to_owned());

@@ -1,11 +1,12 @@
 #![allow(dead_code)]
 
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Turn};
+use ashyo::config::Config;
 
 pub const SYSTEM_PROMPT: &str = "You are a concise, imaginative storyteller.\nKeep replies under three sentences.";
 
 pub fn model_message(chat: &Chat, content: &str) -> ModelMessage {
-    let mut message = ModelMessage::new(chat);
+    let mut message = ModelMessage::new(chat, &Config::default());
     message.content = content.to_owned().into();
     message
 }
@@ -18,7 +19,7 @@ pub fn add_turn(chat: &mut Chat, message: impl FnOnce(&Chat) -> Message) -> Stri
 }
 
 pub fn add_user_turn(chat: &mut Chat, content: &str) -> String {
-    add_turn(chat, |chat| Message::Human(HumanMessage::new(chat, content.to_owned())))
+    add_turn(chat, |chat| Message::Human(HumanMessage::new(chat, &Config::default(), content.to_owned())))
 }
 
 pub fn add_model_turn(chat: &mut Chat, content: &str) -> String {
@@ -44,7 +45,7 @@ pub fn populate_greeting_first_transcript(chat: &mut Chat) {
 
 pub fn populate_past_participant_transcript(chat: &mut Chat) {
     add_turn(chat, |chat| {
-        let mut message = HumanMessage::new(chat, "The road forks ahead.".to_owned());
+        let mut message = HumanMessage::new(chat, &Config::default(), "The road forks ahead.".to_owned());
         message.participant = "Wanderer".to_owned();
         Message::Human(message)
     });

@@ -2,7 +2,7 @@ use log::debug;
 use serde_json::{Map, Value};
 
 use super::{Chat, Error, HumanMessage, Message, Overrides, Result, Role, State, Turn};
-use crate::config::node::Item;
+use crate::config::node::{DISPLAY_NAME, Item};
 use crate::config::value as v;
 use crate::config::{
     self, Character, Config, ContextTemplate, EndpointIntent, InstructTemplate, Kind, Persona, Protocol, Provider,
@@ -507,6 +507,12 @@ impl State {
         self.current(&config.characters, Kind::Character)
     }
 
+    pub fn speaker(&self, config: &Config, kind: Kind) -> String {
+        let name = self.selection(kind).unwrap_or_default();
+        let display = (config.item_exists(kind, name)).then(|| self.value(config, kind, DISPLAY_NAME).ok()).flatten();
+        display.as_ref().and_then(Value::as_str).unwrap_or(name).to_owned()
+    }
+
     pub(crate) fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
         if let Some(tokens) = &patch.global_banned_tokens {
             config.sampler_globals.banned_tokens = tokens.clone();
@@ -626,8 +632,7 @@ impl Chat {
         }
         let context = self.context_template(config)?;
         if context.names_as_stop_strings {
-            let persona = self.persona(config)?;
-            collect_stop(&mut strings, &format!("\n{}:", persona.name));
+            collect_stop(&mut strings, &format!("\n{}:", state.speaker(config, Kind::Persona)));
         }
         if context.separators_as_stop_strings {
             for separator in [&context.chat_start, &context.example_separator] {
@@ -671,13 +676,14 @@ impl Chat {
 
     pub(crate) fn insert_selected_character_greetings(&mut self, config: &Config) -> Result<()> {
         let character = self.character(config)?;
-        let persona = &self.persona(config)?.name;
+        let persona = self.state.speaker(config, Kind::Persona);
+        let speaker = self.state.speaker(config, Kind::Character);
         let template = self.context_template(config)?;
         let seeded = character.greetings.iter().filter(|greeting| greeting.enabled && !is_blank(&greeting.text));
         let mut messages = seeded.map(|greeting| {
-            let text = expand_participant_names(&greeting.text, persona, &character.name);
+            let text = expand_participant_names(&greeting.text, &persona, &speaker);
             let content = apply_context_formatting(template, &text, false);
-            Message::Human(HumanMessage::with_participant(Role::Assistant, character.name.clone(), content))
+            Message::Human(HumanMessage::with_participant(Role::Assistant, speaker.clone(), content))
         });
         let Some(first) = messages.next() else {
             return Ok(());

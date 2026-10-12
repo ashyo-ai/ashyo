@@ -4,7 +4,7 @@ use std::path::Path;
 use log::info;
 use serde_json::{Map, Value};
 
-use super::node::{Item, Shipped, allow_all, save_node};
+use super::node::{DISPLAY_NAME, Item, Shipped, allow_all, save_node};
 use super::schema::*;
 use super::{Config, Result, builtin, defaults};
 use crate::files::{io_error, write_atomic};
@@ -14,7 +14,10 @@ fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
         .iter()
         .filter_map(|item| {
             let base = builtins.iter().find(|builtin| builtin.name() == item.name());
-            let object = save_node(item, base, &allow_all);
+            let mut object = save_node(item, base, &allow_all);
+            if object.get(DISPLAY_NAME) == object.get("name") {
+                object.remove(DISPLAY_NAME);
+            }
             (base.is_none() || object.len() > 1).then_some(Value::Object(object))
         })
         .collect()

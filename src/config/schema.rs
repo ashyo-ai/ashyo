@@ -4,9 +4,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
 
-use super::node::{Node, as_array, field_path, fields, is_known, load_node, load_vec, nodes, sparse_elements};
+use super::node::{
+    DISPLAY_NAME, Node, as_array, field_path, fields, invalid, is_known, load_node, load_vec, nodes, sparse_elements,
+};
+use super::refusal::Refusal;
 use super::value as v;
 use crate::provider::ProviderKey;
+use crate::text::is_blank;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -567,7 +571,25 @@ pub struct SystemPrompt {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Persona {
     pub name: String,
+    pub display_name: String,
     pub description: String,
+}
+
+impl Node for Persona {
+    const REQUIRED: &'static [&'static str] = &["name", "description"];
+
+    fn load_field(key: &str, value: &Value, path: &str) -> super::Result<Value> {
+        load_display_name(key, value, path)
+    }
+}
+
+fn load_display_name(key: &str, value: &Value, path: &str) -> super::Result<Value> {
+    match value {
+        Value::String(text) if key == DISPLAY_NAME && is_blank(text) => {
+            Err(invalid(field_path(path, key), Refusal::Required))
+        }
+        _ => Ok(value.clone()),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -585,6 +607,7 @@ impl Default for Greeting {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Character {
     pub name: String,
+    pub display_name: String,
     pub description: String,
     pub personality: String,
     pub scenario: String,
@@ -597,7 +620,7 @@ impl Node for Character {
 
     fn load_field(key: &str, value: &Value, path: &str) -> super::Result<Value> {
         if key != "greetings" {
-            return Ok(value.clone());
+            return load_display_name(key, value, path);
         }
         let path = field_path(path, key);
         let greetings = (as_array(value, &path)?.iter().enumerate())
@@ -622,7 +645,6 @@ nodes! {
     ContextRow ["section"];
     InstructTemplate ["name"];
     SystemPrompt ["name"];
-    Persona ["name", "description"];
     Greeting ["text"];
 }
 

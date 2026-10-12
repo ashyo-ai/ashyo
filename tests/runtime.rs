@@ -214,11 +214,11 @@ fn the_chat_lifecycle_creates_saves_reopens_and_deletes() {
 
     runtime
         .with_chat(&id, |chat| {
-            let message = HumanMessage::new(chat, "Hello.".to_owned());
+            let message = HumanMessage::new(chat, &Config::default(), "Hello.".to_owned());
             let turn = Turn::new(Message::Human(message));
             let turn_id = turn.id.clone();
             chat.register_turn(turn);
-            let reply = ModelMessage::new(chat);
+            let reply = ModelMessage::new(chat, &Config::default());
             chat.append_message(&turn_id, Message::Model(reply)).unwrap();
         })
         .unwrap();
@@ -466,7 +466,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     runtime
         .with_chat(&id, |chat| {
             chat.register_turn(user_turn("a", &["a1", "a2", "a3"]));
-            let mut model = ModelMessage::new(chat);
+            let mut model = ModelMessage::new(chat, &Config::default());
             model.id = "b1".to_owned();
             model.reasoning = "Hmm.".to_owned();
             chat.register_turn(Turn::new(Message::Model(model)));
@@ -559,7 +559,7 @@ fn connect(runtime: &Runtime, id: &str) {
 fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
     runtime
         .with_chat(id, |chat| {
-            let message = HumanMessage::new(chat, content.to_owned());
+            let message = HumanMessage::new(chat, &Config::default(), content.to_owned());
             chat.register_turn(Turn::new(Message::Human(message)));
         })
         .unwrap();
@@ -568,7 +568,7 @@ fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
 fn add_reply(runtime: &Runtime, id: &str, content: &str) -> String {
     runtime
         .with_chat(id, |chat| {
-            let mut message = ModelMessage::new(chat);
+            let mut message = ModelMessage::new(chat, &Config::default());
             message.content = content.to_owned().into();
             let message_id = message.id.clone();
             chat.register_turn(Turn::new(Message::Model(message)));

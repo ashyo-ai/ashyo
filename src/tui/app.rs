@@ -21,7 +21,7 @@ use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::files::{self, Files, Listed, Pick, Read};
+use super::files::{self, Files, Listed, Pick, Read, Saved};
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
@@ -176,6 +176,7 @@ pub enum Action {
     OpenFiles(Pick),
     Browse(PathBuf, bool),
     Pick(PathBuf),
+    Save(PathBuf, bool),
     AddEntry(Target, Value),
 }
 
@@ -962,13 +963,13 @@ impl App {
                     Some(dir) => (dir, Some(files::home())),
                     None => (files::home(), None),
                 };
-                let request =
-                    runtime.start_request("directory listing", files::list(dir, fallback, state.hidden, pick));
+                let listing = files::list(dir, fallback, state.hidden, pick.extensions());
+                let request = runtime.start_request("directory listing", listing);
                 self.boxes.push(Surface::Files(Box::new(Files::new(pick, state, request))));
             }
             Action::Browse(dir, hidden) => {
                 if let Some(Surface::Files(files)) = self.boxes.last_mut() {
-                    let listing = files::list(dir, None, hidden, files.pick);
+                    let listing = files::list(dir, None, hidden, files.pick.extensions());
                     files.loading = Some(runtime.start_request("directory listing", listing));
                 }
             }
@@ -978,6 +979,17 @@ impl App {
                 };
                 files.state.directory = path.parent().map(Path::to_owned);
                 files.loading = Some(runtime.start_request("file read", files::read(path)));
+                runtime.save_file_dialog(&files.state)?;
+            }
+            Action::Save(path, replace) => {
+                let Some(Surface::Files(files)) = self.boxes.last_mut() else {
+                    return Ok(());
+                };
+                let Pick::Export(kind, name) = files.pick.clone() else {
+                    return Ok(());
+                };
+                files.state.directory = path.parent().map(Path::to_owned);
+                files.loading = Some(runtime.start_request("item export", files::save(kind, name, path, replace)));
                 runtime.save_file_dialog(&files.state)?;
             }
         }
@@ -1588,17 +1600,25 @@ impl App {
             }
             Err(worked) => worked,
         };
+        let worked = match worked.downcast::<Saved>() {
+            Ok(saved) => {
+                if let Some(path) = files.saved(*saved) {
+                    self.boxes.remove(at);
+                    self.refresh();
+                    self.show(Report::Notice(format!("Exported to {}.", path.display())));
+                }
+                return;
+            }
+            Err(worked) => worked,
+        };
         let Ok(read) = worked.downcast::<Read>() else {
             return;
         };
-        let imported = match files.pick {
-            Pick::Card => read.0.and_then(|body| self.runtime.import_character_card(&body).map_err(Failure::from)),
-        };
-        match imported {
-            Ok(name) => {
+        match read.0.and_then(|body| self.runtime.import_item(&body).map_err(Failure::from)) {
+            Ok((kind, name)) => {
                 self.boxes.remove(at);
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.show(Kind::Character, name);
+                    library.reveal(kind, name);
                 }
                 self.refresh();
             }

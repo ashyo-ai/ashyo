@@ -37,7 +37,11 @@ pub(crate) fn field_label(field: &Field) -> Option<String> {
     };
     let sampler = |protocol| sampler::sampler_field(protocol, key).map(|field| field.label);
     match kind {
-        Kind::Connection => connection::field_label(key).map(str::to_owned),
+        Kind::Connection => match key {
+            "provider" => Some("Provider".to_owned()),
+            "protocol" => Some("Protocol".to_owned()),
+            _ => connection::field_label(key).map(str::to_owned),
+        },
         Kind::ChatCompletions => sampler(Protocol::ChatCompletions),
         Kind::TextCompletions => sampler(Protocol::TextCompletions),
         _ => {

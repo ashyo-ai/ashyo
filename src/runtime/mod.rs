@@ -32,7 +32,7 @@ use crate::auth;
 use crate::chat::{self, Chat, SettingsPatch, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
-use crate::files::io_error;
+use crate::files::{io_error, write_atomic_unique};
 use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
@@ -805,10 +805,17 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn import_character_card(&self, body: &[u8]) -> Result<String> {
-        let name = self.change_config(|config| config.import_character_card(body))?;
-        info!("Created library item {:?} {name:?} from a character card", Kind::Character);
-        Ok(name)
+    pub fn import_item(&self, body: &[u8]) -> Result<(Kind, String)> {
+        let (kind, name) = self.change_config(|config| config.import_item(body))?;
+        info!("Imported library item {kind:?} {name:?}");
+        Ok((kind, name))
+    }
+
+    pub fn export_item(&self, kind: Kind, name: &str, path: &Path) -> Result<()> {
+        let text = self.lock().config.export_item(kind, name)?;
+        write_atomic_unique(path, &text)?;
+        info!("Exported library item {kind:?} {name:?} to {}", path.display());
+        Ok(())
     }
 
     pub fn update_ui(&self, values: &Map<String, Value>) -> Result<()> {

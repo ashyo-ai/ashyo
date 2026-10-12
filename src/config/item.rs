@@ -1,27 +1,33 @@
 use serde_json::{Map, Value};
-use strum::EnumProperty;
+use strum::{EnumProperty, IntoEnumIterator};
 
-use super::node::{self, Item, Node, default_fields, fields, sort_by_name};
+use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, EnumProperty)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::Display, EnumProperty, strum::EnumIter)]
 pub enum Kind {
-    #[strum(serialize = "connection preset", props(path = "config.connection_presets"))]
+    #[strum(serialize = "connection preset", props(path = "config.connection_presets", file = "connection_preset"))]
     Connection,
-    #[strum(serialize = "chat-completions sampler preset", props(path = "config.sampler_presets.chat_completions"))]
+    #[strum(
+        serialize = "chat-completions sampler preset",
+        props(path = "config.sampler_presets.chat_completions", file = "chat_completions_sampler_preset")
+    )]
     ChatCompletions,
-    #[strum(serialize = "text-completions sampler preset", props(path = "config.sampler_presets.text_completions"))]
+    #[strum(
+        serialize = "text-completions sampler preset",
+        props(path = "config.sampler_presets.text_completions", file = "text_completions_sampler_preset")
+    )]
     TextCompletions,
-    #[strum(serialize = "system prompt", props(path = "config.system_prompts"))]
+    #[strum(serialize = "system prompt", props(path = "config.system_prompts", file = "system_prompt"))]
     SystemPrompt,
-    #[strum(serialize = "context template", props(path = "config.context_templates"))]
+    #[strum(serialize = "context template", props(path = "config.context_templates", file = "context_template"))]
     ContextTemplate,
-    #[strum(serialize = "instruct template", props(path = "config.instruct_templates"))]
+    #[strum(serialize = "instruct template", props(path = "config.instruct_templates", file = "instruct_template"))]
     InstructTemplate,
-    #[strum(serialize = "persona", props(path = "config.personas"))]
+    #[strum(serialize = "persona", props(path = "config.personas", file = "persona"))]
     Persona,
-    #[strum(serialize = "character", props(path = "config.characters"))]
+    #[strum(serialize = "character", props(path = "config.characters", file = "character"))]
     Character,
 }
 
@@ -60,6 +66,14 @@ impl Kind {
 
     fn path(self) -> &'static str {
         self.get_str("path").expect("every kind has a config path")
+    }
+
+    pub fn file_kind(self) -> &'static str {
+        self.get_str("file").expect("every kind has an item file name")
+    }
+
+    pub fn from_file_kind(name: &str) -> Option<Kind> {
+        Kind::iter().find(|kind| kind.file_kind() == name)
     }
 }
 
@@ -108,11 +122,13 @@ macro_rules! with_items {
     };
 }
 
+pub(super) use with_items;
+
 fn position<T: Item>(items: &[T], name: &str) -> Option<usize> {
     items.iter().position(|item| item.name() == name)
 }
 
-fn index_of<T: Item>(items: &[T], kind: Kind, name: &str) -> Result<usize> {
+pub(super) fn index_of<T: Item>(items: &[T], kind: Kind, name: &str) -> Result<usize> {
     position(items, name).ok_or_else(|| Error::unknown_item(kind, name))
 }
 
@@ -177,6 +193,14 @@ fn decode_values<T: Node>(
         .collect()
 }
 
+pub(super) fn free_name<T: Item>(items: &[T], name: &str) -> String {
+    let taken = |name: &str| position(items, name).is_some();
+    if !taken(name) {
+        return name.to_owned();
+    }
+    (2..).map(|count| format!("{name} ({count})")).find(|name| !taken(name)).expect("a suffix is free")
+}
+
 fn create<T: Item>(
     items: &mut Vec<T>,
     kind: Kind,
@@ -201,6 +225,11 @@ fn rename<T: Item>(items: &mut [T], kind: Kind, name: &str, new_name: &str) -> R
     let new_name = validate_name(items, new_name, Some(index))?;
     if new_name != name && kind.is_builtin(name) {
         return Err(Error::RenameBuiltin { kind, name: name.to_owned() });
+    }
+    if let Some(display) = items[index].display_name_mut()
+        && display == name
+    {
+        display.clone_from(&new_name);
     }
     items[index].set_name(new_name.clone());
     sort_by_name(items);
@@ -261,14 +290,17 @@ impl Config {
         name: &str,
         values: &Map<String, Value>,
     ) -> Result<String> {
-        let fields = self.current_fields(kind, source)?;
+        let mut fields = self.current_fields(kind, source)?;
+        if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
+            fields.remove(DISPLAY_NAME);
+        }
         let provider = self.preset_provider(kind, source);
         let name = with_items!(self, kind, &mut items => create(items, kind, fields, name, values, kind.path()))?;
         self.drop_foreign_account(kind, &name, provider, values);
         Ok(name)
     }
 
-    fn preset_provider(&self, kind: Kind, name: Option<&str>) -> Option<ProviderKey> {
+    pub(super) fn preset_provider(&self, kind: Kind, name: Option<&str>) -> Option<ProviderKey> {
         let name = name.filter(|_| kind == Kind::Connection)?;
         let preset = self.connection_presets.iter().find(|p| p.name == name)?;
         Some(preset.provider)
