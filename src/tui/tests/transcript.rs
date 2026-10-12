@@ -1263,6 +1263,22 @@ fn the_timing_lines_are_drawn_under_the_header() {
 }
 
 #[test]
+fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
+    let (mut app, _events) = start("system-message");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Hello.");
+    add_turn(&app, &id, |_| Message::Human(HumanMessage::system("The storm passes.".to_owned())));
+    open_chat(&mut app, &id);
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "#2 System");
+    let x = column_of(&row(&buffer, y), "System");
+    assert_eq!((buffer[(x, y)].fg, buffer[(x, y)].modifier.contains(Modifier::BOLD)), (P.text, true));
+    command(&mut app, "/tree");
+    assert_eq!(tree_box(&mut app).1[2], "❯   system: The storm passes.");
+    assert_eq!(tree_colors(&mut app)[2], (P.text, false));
+}
+
+#[test]
 fn a_cards_text_starts_at_its_roles_column() {
     let (mut app, events) = start("card-column");
     app.ui.show_message_timestamps = false;

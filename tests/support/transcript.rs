@@ -26,6 +26,10 @@ pub fn add_model_turn(chat: &mut Chat, content: &str) -> String {
     add_turn(chat, |chat| Message::Model(model_message(chat, content)))
 }
 
+pub fn add_system_turn(chat: &mut Chat, content: &str) -> String {
+    add_turn(chat, |_| Message::Human(HumanMessage::system(content.to_owned())))
+}
+
 pub fn tail_turn_id(chat: &Chat) -> String {
     chat.turns.last().unwrap().id.clone()
 }

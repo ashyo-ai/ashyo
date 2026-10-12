@@ -31,8 +31,8 @@ use estimate::{NoCounts, estimate_every_item, estimator, full_snapshot};
 use json::map;
 use scratch::vocabularies;
 use transcript::{
-    SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript, populate_long_transcript,
-    populate_standard_transcript, tail_turn_id,
+    SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
+    populate_long_transcript, populate_standard_transcript, tail_turn_id,
 };
 
 const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
@@ -1167,10 +1167,13 @@ fn eviction_drops_the_oldest_first() {
 #[test]
 fn eviction_pins_the_system_prompt_and_the_last_user_message() {
     let mut config = baseline_config();
-    let chat = long_chat(&mut config, Some(1030));
+    let mut chat = long_chat(&mut config, Some(1030));
     let snapshot = plan(&chat, &config, &NoCounts);
     assert_eq!(selected_kinds(&snapshot), [CandidateKind::SystemPrompt, CandidateKind::ChatMessage]);
     assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION]);
+    add_system_turn(&mut chat, "Night falls.");
+    let contents = selected_contents(&plan(&chat, &config, &NoCounts));
+    assert_eq!(contents, [SYSTEM_PROMPT, LAST_QUESTION], "a system message is evicted, even the newest");
 }
 
 #[test]

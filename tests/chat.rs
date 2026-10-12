@@ -363,6 +363,14 @@ const MESSAGES_TEXT: &str = concat!(
 );
 
 #[test]
+fn a_system_message_is_written_and_read_under_the_system_role() {
+    let turns = vec![turn(true, Some(0), vec![human(Role::System, "System", "The storm passes.")])];
+    let text = messages_to_string(&turns);
+    assert!(text.contains(r#""role":"system","participant":"System","#), "{text}");
+    assert_eq!(parse_messages(&text).unwrap(), turns);
+}
+
+#[test]
 fn files_have_the_exact_wire_text() {
     let dir = scratch::dir("wire");
     let bundle = Bundle { meta: meta(), state: state(), turns: small_turns() };
@@ -700,12 +708,6 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
             &|v| (v[1]["active_message"], v[1]["alternates"]) = (json!(0), json!([])),
             InvalidValue,
             "messages[1].active_message",
-        ),
-        (
-            Messages,
-            &|v| v[0]["alternates"][0]["role"] = json!("system"),
-            InvalidValue,
-            "messages[0].alternates[0].role",
         ),
         (
             Messages,

@@ -27,6 +27,7 @@ impl From<chat::Role> for Role {
         match role {
             chat::Role::User => Role::User,
             chat::Role::Assistant => Role::Assistant,
+            chat::Role::System => Role::System,
         }
     }
 }

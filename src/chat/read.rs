@@ -241,6 +241,7 @@ fn role(value: &Value) -> Option<Role> {
     match value.as_str()? {
         "user" => Some(Role::User),
         "assistant" => Some(Role::Assistant),
+        "system" => Some(Role::System),
         _ => None,
     }
 }

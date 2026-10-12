@@ -151,7 +151,10 @@ pub struct Turn {
 pub enum Role {
     User,
     Assistant,
+    System,
 }
+
+pub const SYSTEM_NAME: &str = "System";
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {

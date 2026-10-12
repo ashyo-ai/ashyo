@@ -560,12 +560,14 @@ impl Tree {
         let color = match self.role(row.node) {
             Some(Role::User) if row.on_path => P.user,
             Some(Role::Assistant) if row.on_path => P.assistant,
+            Some(Role::System) if row.on_path => P.system,
             _ => P.muted,
         };
         let name = match (row.node, self.role(row.node)) {
             (ROOT, _) => ROOT_LABEL,
             (_, Some(Role::User)) => "user",
             (_, Some(Role::Assistant)) => "assistant",
+            (_, Some(Role::System)) => "system",
             (node, None) => self.id(node).unwrap_or_default(),
         };
         let mut spans = vec![Span::styled(format!("{} ", row.fold.glyph()), fg(color))];

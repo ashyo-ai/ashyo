@@ -21,6 +21,19 @@ fn join(previous: &mut ChatMessage, content: &str) {
     previous.content.push_str(content);
 }
 
+fn squash(messages: impl IntoIterator<Item = (bool, ChatMessage)>) -> Vec<ChatMessage> {
+    let mut squashed: Vec<ChatMessage> = Vec::new();
+    let mut previous_squashable = false;
+    for (squash, message) in messages {
+        match squashed.last_mut() {
+            Some(previous) if squash && previous_squashable => join(previous, &message.content),
+            _ => squashed.push(message),
+        }
+        previous_squashable = squash;
+    }
+    squashed
+}
+
 fn merge_consecutive(messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
     let mut merged: Vec<ChatMessage> = Vec::new();
     for message in messages {
@@ -73,24 +86,21 @@ impl Inputs {
         chat_completions_content(&self.row_units(items), index, item)
     }
 
-    pub fn count_elided_messages(&self, bounded: impl IntoIterator<Item = Role>) -> usize {
-        let mut roles = bounded.into_iter();
-        let Some(first) = roles.next() else {
-            return 0;
-        };
-        let (mut previous, mut count, mut changes) = (first, 0_usize, 0);
-        for role in roles {
-            count += 1;
-            changes += usize::from(role != previous);
-            previous = role;
-        }
-        match self.prompt_post_processing {
-            PromptPostProcessing::None => count.saturating_sub(1),
-            PromptPostProcessing::SingleUser => 0,
-            PromptPostProcessing::MergeConsecutive
-            | PromptPostProcessing::SemiStrict
-            | PromptPostProcessing::Strict => changes - usize::from(first != previous),
-        }
+    fn squashes(&self, role: Role, kind: CandidateKind) -> bool {
+        self.squash_system_messages && role == Role::System && kind != CandidateKind::CharacterExampleMessages
+    }
+
+    fn count_messages(&self, lead: &[Candidate], roles: impl Iterator<Item = Role>) -> usize {
+        let lead = lead.iter().map(|item| (item.role, item.kind));
+        let items = lead.chain(roles.map(|role| (role, CandidateKind::ChatMessage)));
+        let messages = squash(items.map(|(role, kind)| (self.squashes(role, kind), message(role, ""))));
+        self.post_process(messages).len()
+    }
+
+    pub fn count_elided_messages(&self, lead: &[Candidate], bounded: impl IntoIterator<Item = Role>) -> usize {
+        let roles: Vec<Role> = bounded.into_iter().collect();
+        let ends = roles.first().into_iter().chain(roles.last()).copied();
+        self.count_messages(lead, roles.iter().copied()).saturating_sub(self.count_messages(lead, ends))
     }
 
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
@@ -111,20 +121,10 @@ impl Inputs {
 
     pub fn build_chat_completions_messages(&self, selected: &[Candidate]) -> Vec<ChatMessage> {
         let units = self.row_units(selected);
-        let mut messages: Vec<ChatMessage> = Vec::new();
-        let mut previous_squashable = false;
-        for (index, item) in selected.iter().enumerate() {
-            let content = chat_completions_content(&units, index, item);
-            let squash = self.squash_system_messages
-                && item.role == Role::System
-                && item.kind != CandidateKind::CharacterExampleMessages;
-            match messages.last_mut() {
-                Some(previous) if squash && previous_squashable => join(previous, &content),
-                _ => messages.push(message(item.role, content)),
-            }
-            previous_squashable = squash;
-        }
-        let messages = self.post_process(messages);
+        let messages = selected.iter().enumerate().map(|(index, item)| {
+            (self.squashes(item.role, item.kind), message(item.role, chat_completions_content(&units, index, item)))
+        });
+        let messages = self.post_process(squash(messages));
         trace!("Rendered the chat-completions messages: {messages:?}");
         messages
     }

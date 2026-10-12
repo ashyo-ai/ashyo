@@ -113,7 +113,7 @@ fn register_turn_appends_it() {
 }
 
 #[test]
-fn constructors_stamp_the_selected_persona_and_character() {
+fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_name() {
     let mut chat = Chat::new(None);
     chat.state.participants.persona.preset = "Ada".to_owned();
     chat.state.participants.character.preset = "Aria".to_owned();
@@ -143,6 +143,12 @@ fn constructors_stamp_the_selected_persona_and_character() {
     assert_eq!(model.duration(), 0.0);
     assert_eq!(model.reply_received_time, None);
     assert_eq!(model.finish_reason, None);
+
+    let system = HumanMessage::system("The storm passes.".to_owned());
+    assert!(uuid_shape(&system.id), "{} is not a v4 uuid", system.id);
+    assert_eq!((system.role, system.participant.as_str()), (Role::System, "System"));
+    assert_eq!(*system.content, "The storm passes.");
+    assert_eq!(ModelMessage::with_role(&chat, &Config::default(), Role::System).participant, "System");
 }
 
 #[test]

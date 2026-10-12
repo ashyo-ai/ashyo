@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
-use ashyo::context::RequestType;
-use ashyo::prompt::{Candidate, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting};
+use ashyo::context::{Collector, RequestType};
+use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -18,8 +18,8 @@ use chats::{chat, stage_context};
 use estimate::full_snapshot;
 use json::map;
 use transcript::{
-    SYSTEM_PROMPT, add_model_turn, add_user_turn, populate_greeting_first_transcript, populate_long_transcript,
-    populate_past_participant_transcript, populate_standard_transcript,
+    SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
+    populate_long_transcript, populate_past_participant_transcript, populate_standard_transcript,
 };
 
 fn config() -> Config {
@@ -166,6 +166,17 @@ fn a_single_user_message_is_followed_by_the_generation_prefix() {
         },
         false,
     );
+}
+
+#[test]
+fn a_system_message_takes_the_system_sequences_without_a_name() {
+    let mut config = config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    set_instruct_value(&chat, &mut config, "include_names", json!("always"));
+    add_user_turn(&mut chat, "Hello.");
+    add_system_turn(&mut chat, "The storm passes.");
+    let prompt = render(&chat, &config, false);
+    assert!(prompt.contains("User:\nUser: Hello.\n\nSystem:\nThe storm passes.\n\n"), "{prompt}");
 }
 
 #[test]
@@ -568,6 +579,36 @@ fn single_user_collapses_everything_into_one_user_message() {
     );
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     assert!(inputs.build_chat_completions_messages(&[]).is_empty());
+}
+
+#[test]
+fn a_system_message_is_sent_in_place_and_counted_when_elided_as_it_would_be_sent() {
+    let mut config = config();
+    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    add_user_turn(&mut chat, "Hello.");
+    add_system_turn(&mut chat, "The storm passes.");
+    add_system_turn(&mut chat, "Night falls.");
+    add_model_turn(&mut chat, "Welcome, traveler.");
+    let messages = build_messages(&chat, &config);
+    assert_eq!(roles(&messages), [Role::System, Role::User, Role::System, Role::Assistant]);
+    assert_eq!(messages[2].content, "The storm passes.\n\nNight falls.");
+
+    let item = |kind, role| Candidate::new(kind, role, String::new(), 0, Collector::Transcript);
+    let example = CandidateKind::CharacterExampleMessages;
+    let lead =
+        [item(CandidateKind::SystemPrompt, Role::System), item(example, Role::User), item(example, Role::Assistant)];
+    let elided = |config: &Config, lead: &[Candidate], roles: &[Role]| {
+        Inputs::freeze(&chat, config).unwrap().count_elided_messages(lead, roles.iter().copied())
+    };
+    let (system, user, assistant) = (Role::System, Role::User, Role::Assistant);
+    assert_eq!(elided(&config, &lead[..1], &[user, system, system, assistant]), 1, "the squashed pair");
+    stage_context(&mut config, json!({"prompt_post_processing": "semi_strict"}));
+    assert_eq!(elided(&config, &lead[..1], &[user, system, assistant]), 0, "merged into the user message");
+    assert_eq!(
+        elided(&config, &lead, &[system, assistant, user, assistant, user]),
+        4,
+        "after the examples the opening system message turns user, and the kept user message merges into it"
+    );
 }
 
 #[test]

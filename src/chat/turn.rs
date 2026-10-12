@@ -3,20 +3,24 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::container;
-use super::{Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
+use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Timestamp, Turn};
 use crate::config::{Config, Kind};
 
 fn participant(chat: &Chat, config: &Config, role: Role) -> String {
-    let kind = match role {
-        Role::User => Kind::Persona,
-        Role::Assistant => Kind::Character,
-    };
-    chat.state.speaker(config, kind)
+    match role {
+        Role::User => chat.state.speaker(config, Kind::Persona),
+        Role::Assistant => chat.state.speaker(config, Kind::Character),
+        Role::System => SYSTEM_NAME.to_owned(),
+    }
 }
 
 impl HumanMessage {
     pub fn new(chat: &Chat, config: &Config, content: String) -> HumanMessage {
         HumanMessage::with_participant(Role::User, participant(chat, config, Role::User), content)
+    }
+
+    pub fn system(content: String) -> HumanMessage {
+        HumanMessage::with_participant(Role::System, SYSTEM_NAME.to_owned(), content)
     }
 
     pub fn with_participant(role: Role, participant: String, content: String) -> HumanMessage {

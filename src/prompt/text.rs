@@ -2,6 +2,7 @@ use log::trace;
 
 use super::format::expand_participant_names;
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
+use crate::chat::SYSTEM_NAME;
 use crate::config::{ContextSection, IncludeNames};
 use crate::text::{WHITESPACE, trim_whitespace};
 
@@ -93,7 +94,7 @@ impl Inputs {
             None => match role {
                 Role::User => &self.persona,
                 Role::Assistant => &self.character,
-                Role::System => "System",
+                Role::System => SYSTEM_NAME,
             },
         }
     }

@@ -1727,6 +1727,7 @@ impl Chat {
         let role_style = match message.role {
             Role::User => bold(P.user),
             Role::Assistant => bold(P.assistant),
+            Role::System => bold(P.system),
         };
         let mut header = vec![];
         if let Some(selecting) = &self.selecting {

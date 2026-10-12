@@ -164,7 +164,7 @@ impl Estimator<'_> {
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
         if window.first > 1 {
             let bounded = (0..=window.first).map(|index| Role::from(transcript.message(index).role()));
-            let messages = snapshot.inputs.count_elided_messages(bounded);
+            let messages = snapshot.inputs.count_elided_messages(&snapshot.plan.candidates[..window.fixed], bounded);
             snapshot.plan.elided = Elided { items: window.first - 1, messages };
         }
         window
