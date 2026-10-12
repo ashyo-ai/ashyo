@@ -125,7 +125,6 @@ fn a_list_reads_the_same_in_every_row_and_note() {
 #[test]
 fn the_item_row_s_actions_open_in_a_popup() {
     let (mut app, _events) = start("library-toolbar");
-    errors_naming("");
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Persona);
     assert_eq!(acts(&mut app), ["New", "Rename", "Delete"], "no Import card but on the characters");
@@ -153,28 +152,6 @@ fn the_item_row_s_actions_open_in_a_popup() {
     assert!(failure(&mut app).is_none() && shown(&mut app) != "Robert", "the first item shown");
     highlight_kind(&mut app, Kind::Character);
     assert_eq!(acts(&mut app), ["New", "Import card", "Rename", "Delete"]);
-    run_act(&mut app, "Import card");
-    assert_eq!(asked(&app), (Some("Import card".to_owned()), Some(CARD_PATH.to_owned()), Vec::new()));
-    assert_eq!(footer(&mut app), "enter: give, esc: back");
-    press(&mut app, &[KeyCode::Char(' '), KeyCode::Enter]);
-    assert_eq!((failure(&mut app), field_text(&app)), (None, Some(" ".to_owned())), "an empty path does nothing");
-    erase(&mut app);
-    let card = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/library-toolbar/card.json");
-    let directory = card.parent().unwrap().to_str().unwrap().to_owned();
-    for path in ["/nonexistent/card.png", &directory] {
-        type_text(&mut app, path);
-        press(&mut app, &[KeyCode::Enter]);
-        let refusal = format!("No card file at {path}.");
-        assert_eq!(refused(&mut app), Some(refusal.clone()), "a path naming no file is the user's to fix");
-        assert_eq!(errors_naming(&refusal), 0, "a refusal is not logged");
-        assert_eq!(field_text(&app).as_deref(), Some(path), "the field stays open with its text");
-        erase(&mut app);
-    }
-    fs::write(&card, r#"{"name": "Nova", "description": "A star."}"#).unwrap();
-    type_text(&mut app, card.to_str().unwrap());
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(take_report(&mut app), None, "no success is reported");
-    assert!(on_rows(&mut app) && shown(&mut app) == "Nova", "the imported card shown");
 }
 
 #[test]

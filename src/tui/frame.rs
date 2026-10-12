@@ -575,6 +575,7 @@ impl App {
             Surface::Itemization(itemization) => itemization.footer(),
             Surface::Picker(picker) => picker.footer(),
             Surface::Tree(tree) => tree.footer(),
+            Surface::Files(files) => files.footer(),
         })
     }
 
@@ -628,6 +629,10 @@ impl App {
             Surface::Tree(tree) => {
                 tree.render(buffer, content);
                 tree.name()
+            }
+            Surface::Files(files) => {
+                files.render(buffer, content);
+                files.name()
             }
         };
         draw_footer(buffer, &footer, below);

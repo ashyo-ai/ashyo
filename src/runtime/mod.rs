@@ -1,5 +1,6 @@
 mod accounts;
 mod catalog;
+mod dialog;
 mod error;
 mod generation;
 mod history;
@@ -37,6 +38,7 @@ use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
+pub use dialog::DialogState;
 pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use provider::{Connection, endpoint_label};

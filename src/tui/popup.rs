@@ -53,10 +53,10 @@ impl Popup {
         Popup { cursor: KEEP, ..Popup::choice(title, detail, items) }
     }
 
-    pub fn field(title: impl Into<String>, detail: Option<String>, text: impl Into<String>) -> Popup {
+    pub fn field(title: impl Into<String>, text: impl Into<String>) -> Popup {
         let mut field = Composer::default();
         field.editor = Editor::new(text);
-        Popup { field: Some(field), ..Popup::choice(title, detail, Vec::new()) }
+        Popup { field: Some(field), ..Popup::choice(title, None, Vec::new()) }
     }
 
     pub fn takes_text(&self) -> bool {

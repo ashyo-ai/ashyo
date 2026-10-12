@@ -7,6 +7,7 @@ mod completion;
 mod composer;
 mod editor;
 mod field;
+mod files;
 mod format;
 mod frame;
 mod input;

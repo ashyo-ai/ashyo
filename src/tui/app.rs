@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::thread::{self, JoinHandle};
@@ -20,6 +21,7 @@ use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
+use super::files::{self, Files, Listed, Pick, Read};
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
@@ -35,6 +37,7 @@ pub enum Surface {
     Itemization(Box<Itemization>),
     Picker(Picker),
     Tree(Box<Tree>),
+    Files(Box<Files>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,7 +173,9 @@ pub enum Action {
     Neutralize,
     OpenLibrary,
     NewItem(Kind, String),
-    ImportCard(String),
+    OpenFiles(Pick),
+    Browse(PathBuf, bool),
+    Pick(PathBuf),
     AddEntry(Target, Value),
 }
 
@@ -511,7 +516,7 @@ impl App {
                     }),
                     None => Ok(()),
                 },
-                Surface::Inspector(_) | Surface::Itemization(_) => Ok(()),
+                Surface::Inspector(_) | Surface::Itemization(_) | Surface::Files(_) => Ok(()),
             };
             if let Err(e) = result {
                 failure.get_or_insert(e);
@@ -951,16 +956,29 @@ impl App {
                     library.show(kind, name);
                 }
             }
-            Action::ImportCard(path) => {
-                if !std::path::Path::new(&path).is_file() {
-                    return Err(Failure::refusal(format!("No card file at {path}.")));
+            Action::OpenFiles(pick) => {
+                let state = runtime.file_dialog();
+                let (dir, fallback) = match state.directory.clone() {
+                    Some(dir) => (dir, Some(files::home())),
+                    None => (files::home(), None),
+                };
+                let request =
+                    runtime.start_request("directory listing", files::list(dir, fallback, state.hidden, pick));
+                self.boxes.push(Surface::Files(Box::new(Files::new(pick, state, request))));
+            }
+            Action::Browse(dir, hidden) => {
+                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
+                    let listing = files::list(dir, None, hidden, files.pick);
+                    files.loading = Some(runtime.start_request("directory listing", listing));
                 }
-                let body = std::fs::read(&path).map_err(|error| runtime::Error::Io { path: path.into(), error })?;
-                let name = runtime.import_character_card(&body)?;
-                self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.show(Kind::Character, name);
-                }
+            }
+            Action::Pick(path) => {
+                let Some(Surface::Files(files)) = self.boxes.last_mut() else {
+                    return Ok(());
+                };
+                files.state.directory = path.parent().map(Path::to_owned);
+                files.loading = Some(runtime.start_request("file read", files::read(path)));
+                runtime.save_file_dialog(&files.state)?;
             }
         }
         Ok(())
@@ -1444,6 +1462,11 @@ impl App {
                 return tree.answered(found);
             }
         }
+        let browsing =
+            (self.boxes.iter()).position(|surface| matches!(surface, Surface::Files(files) if files.awaits(request)));
+        if let Some(at) = browsing {
+            return self.browsed(at, answer);
+        }
         if let Ok(Answer::Worked(_)) = answer {
             #[cfg(test)]
             DROPPED_SEARCHES.with(|count| count.set(count.get() + 1));
@@ -1539,6 +1562,52 @@ impl App {
         }
         if let Some(Err(e)) = answered {
             self.fail(e.into());
+        }
+    }
+
+    fn browsed(&mut self, at: usize, answer: runtime::Result<Answer>) {
+        let Surface::Files(files) = &mut self.boxes[at] else {
+            return;
+        };
+        files.loading = None;
+        let worked = match answer {
+            Ok(Answer::Worked(Worked(worked))) => worked,
+            Ok(_) => return,
+            Err(e) => return self.fail(e.into()),
+        };
+        let worked = match worked.downcast::<Listed>() {
+            Ok(listed) => {
+                let hidden = files.state.hidden;
+                files.listed(*listed);
+                if files.state.hidden != hidden
+                    && let Err(e) = self.runtime.save_file_dialog(&files.state)
+                {
+                    self.fail(e.into());
+                }
+                return;
+            }
+            Err(worked) => worked,
+        };
+        let Ok(read) = worked.downcast::<Read>() else {
+            return;
+        };
+        let imported = match files.pick {
+            Pick::Card => read.0.and_then(|body| self.runtime.import_character_card(&body).map_err(Failure::from)),
+        };
+        match imported {
+            Ok(name) => {
+                self.boxes.remove(at);
+                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
+                    library.show(Kind::Character, name);
+                }
+                self.refresh();
+            }
+            Err(failure) if failure.refusal => {
+                if let Surface::Files(files) = &mut self.boxes[at] {
+                    files.note = Some(failure.text);
+                }
+            }
+            Err(failure) => self.fail(failure),
         }
     }
 

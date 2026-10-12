@@ -28,8 +28,6 @@ pub const LOADING: &str = "Loading...";
 
 pub const NAME_REQUIRED: &str = "Name is required.";
 
-pub const CARD_PATH: &str = "Path to a .json or .png file.";
-
 pub const DELETE_ENTRY: &str = "Delete this entry?";
 
 const INDENT: &str = "  ";
@@ -182,7 +180,6 @@ pub enum Ask {
     SaveAs,
     Rename,
     New(&'static str),
-    Import,
     Account,
 }
 
@@ -192,7 +189,6 @@ impl Ask {
             Ask::SaveAs => "Save as".to_owned(),
             Ask::Rename => "Rename".to_owned(),
             Ask::New(singular) => format!("New {}", singular.to_lowercase()),
-            Ask::Import => "Import card".to_owned(),
             Ask::Account => "Account".to_owned(),
         }
     }
@@ -851,8 +847,7 @@ impl<C: Content> Board<C> {
     }
 
     fn ask_name(&mut self, ask: Ask, text: String, back: Option<usize>) {
-        let detail = (ask == Ask::Import).then(|| CARD_PATH.to_owned());
-        self.mode = Mode::Name { ask, popup: Popup::field(ask.title(), detail, text), back };
+        self.mode = Mode::Name { ask, popup: Popup::field(ask.title(), text), back };
     }
 
     fn ask_delete(&mut self, back: Option<usize>) {
@@ -904,9 +899,7 @@ impl<C: Content> Board<C> {
             }
             Outcome::Gave(text) => {
                 let given = text.trim().to_owned();
-                if given.is_empty() && ask == Ask::Import {
-                    None
-                } else if given.is_empty() {
+                if given.is_empty() {
                     Some(Action::Fail(Failure::refusal(NAME_REQUIRED)))
                 } else {
                     self.content.named(row, ask, given)
@@ -1077,7 +1070,6 @@ impl<C: Content> Board<C> {
                     "← →: switch pane, esc: close"
                 }
             }
-            Mode::Name { ask: Ask::Import, .. } => "enter: give, esc: back",
             Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
                 popup.keys()
             }

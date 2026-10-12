@@ -364,6 +364,7 @@ impl App {
             Some(Surface::Itemization(itemization)) => itemization.handle_key(key, visible),
             Some(Surface::Picker(picker)) => picker.handle_key(key, visible),
             Some(Surface::Tree(tree)) => tree.handle_key(key, visible),
+            Some(Surface::Files(files)) => files.handle_key(key, visible),
             None => Command::None,
         };
         self.run(command);
@@ -836,6 +837,7 @@ impl App {
                 Surface::Library(library) => library.wheel(x, y, rows, window),
                 Surface::Picker(picker) => picker.scroll(rows, visible),
                 Surface::Tree(tree) => tree.scroll(rows, visible),
+                Surface::Files(files) => files.scroll(rows, visible),
                 _ => {
                     let code = if rows < 0 { KeyCode::Up } else { KeyCode::Down };
                     for _ in 0..rows.unsigned_abs() {

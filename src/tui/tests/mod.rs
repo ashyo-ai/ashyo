@@ -34,8 +34,8 @@ use super::app::{
     VIEWED_TREES,
 };
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, CARD_PATH, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
-    LOG_IN_DEVICE, LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER, LOG_IN_DEVICE,
+    LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
@@ -317,6 +317,7 @@ fn awaiting(app: &App) -> bool {
             matches!(&library.mode, BoardMode::List(list) if list.loading.is_some())
         }
         Surface::Inspector(inspector) => inspector.loading.is_some(),
+        Surface::Files(files) => files.loading.is_some(),
         _ => false,
     });
     picker || boxes
@@ -1437,6 +1438,7 @@ fn each_test_stages_its_own_runtime_directory() {
     assert!(shared.is_empty(), "tests sharing a runtime directory race on it: {shared:?}");
 }
 
+mod files;
 #[path = "format.rs"]
 mod formats;
 mod inspector;

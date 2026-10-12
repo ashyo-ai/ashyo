@@ -313,7 +313,7 @@ fn the_clipboard_pastes_from_the_tool_or_the_terminal() {
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
-    run_act(&mut app, "Import card");
+    run_act(&mut app, "New");
     app.handle_input(Event::Paste("my\ncard".to_owned()));
     app.read_clipboard = Box::new(|| Ok(".png".to_owned()));
     ctrl(&mut app, 'v');

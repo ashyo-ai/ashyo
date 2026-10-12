@@ -456,7 +456,7 @@ impl Tree {
                 if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
                     let label = self.label_of(node).unwrap_or_default().to_owned();
                     self.labeling = self.key(node);
-                    self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", None, label) });
+                    self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", label) });
                 }
             }
             _ if control('f') => {

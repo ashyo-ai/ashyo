@@ -9,6 +9,7 @@ use super::board::{
     Act, Ask, Board, Content, Run, account_actions, account_deletion, account_named, account_run, removal, removals,
 };
 use super::field::{self, Field, Row, Section, Target, limits};
+use super::files::Pick;
 use super::theme::P;
 
 pub const DELETE_ITEM: &str = "Delete this item?";
@@ -153,7 +154,7 @@ impl Content for Library {
         let name = |ask, text| Some(Run::Name(ask, text));
         match act {
             Act::New => name(Ask::New(self.singular(row.kind?)), String::new()),
-            Act::ImportCard => name(Ask::Import, String::new()),
+            Act::ImportCard => Some(Run::Do(Action::OpenFiles(Pick::Card))),
             Act::Rename => name(Ask::Rename, naming(row)?.1),
             Act::Delete => Some(Run::Delete),
             Act::RenameAccount | Act::DeleteAccount => account_run(row, &act),
@@ -172,7 +173,6 @@ impl Content for Library {
                 let (kind, name) = naming(row)?;
                 Some(Action::RenamePreset(kind, name, text))
             }
-            Ask::Import => Some(Action::ImportCard(text)),
             Ask::SaveAs | Ask::Account => None,
         }
     }
