@@ -42,6 +42,8 @@ pub enum Error {
     ClosingWhileStreaming,
     #[error("Chat is still saving.")]
     ChatSaving,
+    #[error("Not a transcript Ashyo can read.")]
+    NotATranscript,
     #[error("The {0} panicked.")]
     Panicked(&'static str),
     #[error("Done, but {} chat(s) still name the old {noun}: {}.", .chats.len(), .chats.join(", "))]
@@ -112,7 +114,8 @@ impl Error {
             | Error::ModelProvidersUnavailable(_)
             | Error::NotStreaming
             | Error::ClosingWhileStreaming
-            | Error::ChatSaving => true,
+            | Error::ChatSaving
+            | Error::NotATranscript => true,
             Error::Io { .. }
             | Error::ChatNotFound
             | Error::ChatNotLoaded

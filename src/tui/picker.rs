@@ -1,10 +1,12 @@
 use ashyo::runtime::CatalogEntry;
+use ashyo::transcript::{Format, Include, Part};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
+use super::files::ChatExport;
 use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
@@ -27,17 +29,29 @@ pub enum Row<'a> {
     Rule,
 }
 
-const DETAILS: usize = 0;
-const DELETE: usize = 1;
+const DETAILS: &str = "Details";
+pub const IMPORT: &str = "Import…";
+pub const EXPORT: &str = "Export…";
+const DELETE: &str = "Delete";
 
-const ACTIONS: [&str; 2] = ["Details", "Delete"];
+pub const EXPORT_AS: &str = "Export as";
+pub const INCLUDE: &str = "Include";
+pub const CONTINUE: &str = "Continue";
 
 const SAVING: &str = "Saving…";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Menu,
+    Delete,
+    Format(Include),
+    Include(Format, Include),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Rows,
-    Popup(Box<Popup>),
+    Popup(Box<Popup>, Step),
     Details(usize),
 }
 
@@ -51,8 +65,21 @@ pub struct Picker {
     pub mode: Mode,
 }
 
-fn actions() -> Popup {
-    Popup::menu(ACTIONS.map(str::to_owned).to_vec())
+fn on(mut popup: Popup, item: &str, step: Step) -> Mode {
+    popup.cursor = popup.items.iter().position(|shown| shown == item).unwrap_or(0);
+    Mode::Popup(Box::new(popup), step)
+}
+
+fn formats(format: Format, include: Include) -> Mode {
+    let labels = Format::ALL.iter().map(|format| format.label().to_owned()).collect();
+    on(Popup::choice(EXPORT_AS, None, labels), format.label(), Step::Format(include))
+}
+
+fn includes(format: Format, include: Include, cursor: usize) -> Mode {
+    let checked = |part: Part| format!("{} {}", if include.has(part) { "[x]" } else { "[ ]" }, part.label());
+    let mut items: Vec<String> = format.parts().iter().map(|&part| checked(part)).collect();
+    items.push(CONTINUE.to_owned());
+    Mode::Popup(Box::new(Popup { cursor, ..Popup::choice(INCLUDE, None, items) }), Step::Include(format, include))
 }
 
 fn noted(label: &str, note: &str, columns: usize) -> Line<'static> {
@@ -87,13 +114,27 @@ impl Picker {
     }
 
     pub fn refresh(&mut self, open: Vec<Entry>, disk: Vec<Entry>) {
-        self.narrow(|picker| {
-            picker.open = open;
-            picker.disk = disk;
-        });
-        if self.chosen().is_none() && self.mode != Mode::Rows {
+        let was = self.chosen().map(|entry| entry.id.clone());
+        (self.open, self.disk) = (open, disk);
+        self.place(was.clone());
+        if self.chosen().map(|entry| &entry.id) != was.as_ref() {
             self.mode = Mode::Rows;
         }
+    }
+
+    pub fn highlight(&mut self, id: &str) {
+        self.search.clear();
+        self.place(Some(id.to_owned()));
+    }
+
+    pub fn ask_format(&mut self, include: Include) {
+        self.mode = formats(Format::PlainText, include);
+    }
+
+    fn menu(&self) -> Popup {
+        let saved = self.chosen().is_some_and(|entry| entry.entry.is_some());
+        let items: &[&str] = if saved { &[DETAILS, IMPORT, EXPORT, DELETE] } else { &[IMPORT] };
+        Popup::menu(items.iter().map(|&item| item.to_owned()).collect())
     }
 
     pub fn rows(&self) -> Vec<Row<'_>> {
@@ -129,8 +170,8 @@ impl Picker {
 
     pub fn popup(&self) -> Option<&Popup> {
         match &self.mode {
-            Mode::Popup(popup) => Some(popup.as_ref()),
-            _ => None,
+            Mode::Popup(popup, _) => Some(popup),
+            Mode::Rows | Mode::Details(_) => None,
         }
     }
 
@@ -164,38 +205,87 @@ impl Picker {
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let toggle = key.code == KeyCode::Char('s') && key.modifiers == KeyModifiers::CONTROL;
         match &mut self.mode {
-            Mode::Rows | Mode::Details(_) if toggle => return Command::Back,
-            Mode::Rows => return self.rows_key(key, visible),
-            Mode::Popup(popup) => {
-                let menu = popup.title.is_none();
-                match (popup.handle_key(key), menu) {
-                    (Outcome::Chose(DETAILS), true) => self.mode = Mode::Details(0),
-                    (Outcome::Chose(_), true) => {
-                        let label = self.chosen().map_or("", |entry| entry.label.as_str());
-                        self.mode = Mode::Popup(Box::new(Popup::confirm(format!("Delete {label}?"), None)));
-                    }
-                    (Outcome::Chose(popup::DELETE), false) => return self.delete(),
-                    (Outcome::Back, false) => self.mode = Mode::Popup(Box::new(Popup { cursor: DELETE, ..actions() })),
-                    (Outcome::Chose(_) | Outcome::Back, _) => self.mode = Mode::Rows,
-                    (Outcome::None | Outcome::Gave(_), _) => {}
+            Mode::Rows | Mode::Details(_) if toggle => Command::Back,
+            Mode::Rows => self.rows_key(key, visible),
+            Mode::Popup(popup, step) => {
+                let step = *step;
+                match popup.handle_key(key) {
+                    Outcome::Chose(at) => return self.chose(at, step),
+                    Outcome::Back => self.back(step),
+                    Outcome::None | Outcome::Gave(_) => {}
+                }
+                Command::None
+            }
+            Mode::Details(_) => {
+                match key.code {
+                    KeyCode::Esc => self.mode = Mode::Rows,
+                    KeyCode::Up => self.scroll(-1, visible),
+                    KeyCode::Down => self.scroll(1, visible),
+                    KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
+                    KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
+                    _ => {}
+                }
+                Command::None
+            }
+        }
+    }
+
+    fn back(&mut self, step: Step) {
+        self.mode = match step {
+            Step::Menu => Mode::Rows,
+            Step::Delete => on(self.menu(), DELETE, Step::Menu),
+            Step::Format(_) => on(self.menu(), EXPORT, Step::Menu),
+            Step::Include(format, include) => formats(format, include),
+        };
+    }
+
+    fn chose(&mut self, at: usize, step: Step) -> Command {
+        let Mode::Popup(popup, _) = std::mem::replace(&mut self.mode, Mode::Rows) else {
+            return Command::None;
+        };
+        match step {
+            Step::Menu => match popup.items[at].as_str() {
+                DETAILS => self.mode = Mode::Details(0),
+                IMPORT => return Command::Do(Action::ImportTranscript),
+                EXPORT => return Command::Do(Action::StartExport),
+                _ => {
+                    let label = self.chosen().map_or("", |entry| entry.label.as_str());
+                    let question = Popup::confirm(format!("Delete {label}?"), None);
+                    self.mode = Mode::Popup(Box::new(question), Step::Delete);
+                }
+            },
+            Step::Delete if at == popup::DELETE => {
+                if let Some(entry) = self.chosen() {
+                    return Command::Do(Action::DeleteChat(entry.id.clone()));
                 }
             }
-            Mode::Details(_) => match key.code {
-                KeyCode::Esc => self.mode = Mode::Rows,
-                KeyCode::Up => self.scroll(-1, visible),
-                KeyCode::Down => self.scroll(1, visible),
-                KeyCode::PageUp => self.scroll(-(visible.max(1) as isize), visible),
-                KeyCode::PageDown => self.scroll(visible.max(1) as isize, visible),
-                _ => {}
+            Step::Delete => {}
+            Step::Format(include) => {
+                let format = Format::ALL[at];
+                if format.parts().is_empty() {
+                    return self.export(format, Include::default());
+                }
+                self.mode = includes(format, include, 0);
+            }
+            Step::Include(format, mut include) => match format.parts().get(at) {
+                Some(&part) => {
+                    include.set(part, !include.has(part));
+                    self.mode = includes(format, include, at);
+                }
+                None => return self.export(format, include),
             },
         }
         Command::None
     }
 
-    fn delete(&mut self) -> Command {
-        self.mode = Mode::Rows;
+    fn export(&self, format: Format, include: Include) -> Command {
         match self.chosen() {
-            Some(entry) => Command::Do(Action::DeleteChat(entry.id.clone())),
+            Some(entry) => Command::Do(Action::ExportTranscript(ChatExport {
+                chat: entry.id.clone(),
+                label: entry.label.clone(),
+                format,
+                include,
+            })),
             None => Command::None,
         }
     }
@@ -218,11 +308,7 @@ impl Picker {
                     return Command::Do(Action::CreateChat(Some(name)));
                 }
             }
-            KeyCode::Tab if key.modifiers.is_empty() => {
-                if self.chosen().is_some_and(|entry| entry.entry.is_some()) {
-                    self.mode = Mode::Popup(Box::new(actions()));
-                }
-            }
+            KeyCode::Tab if key.modifiers.is_empty() => self.mode = Mode::Popup(Box::new(self.menu()), Step::Menu),
             _ => {
                 let was = self.chosen().map(|entry| entry.id.clone());
                 if self.search.handle_key(key) == Some(true) {
@@ -244,8 +330,8 @@ impl Picker {
                 let enter = if self.chosen().is_some() { "open" } else { "create" };
                 format!("enter: {enter}, esc: clear")
             }
-            Mode::Popup(popup) => popup.keys().to_owned(),
             Mode::Details(_) => "esc: back".to_owned(),
+            Mode::Popup(popup, _) => popup.keys().to_owned(),
         })
     }
 
@@ -297,6 +383,9 @@ impl Picker {
                 format!("(nothing here says \"{}\" — enter creates it, esc clears it)", self.search.text())
             };
             draw_empty(buffer, list, &why);
+            if let Mode::Popup(popup, _) = &mut self.mode {
+                popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y));
+            }
             return;
         }
         self.offset = follow_row(self.offset, self.cursor, visible, rows.len());
@@ -310,7 +399,7 @@ impl Picker {
         let chosen = matches!(rows.get(self.cursor), Some(Row::Chat(_))).then_some(self.cursor);
         draw_list(buffer, list, &lines, self.offset, chosen, Some(band()), true);
         let row = self.cursor.checked_sub(self.offset).filter(|&row| row < visible);
-        if let (Mode::Popup(popup), Some(row)) = (&mut self.mode, row) {
+        if let (Mode::Popup(popup, _), Some(row)) = (&mut self.mode, row) {
             popup.draw(buffer, window, (list.x + MARKER_WIDTH, list.y + row as u16));
         }
     }

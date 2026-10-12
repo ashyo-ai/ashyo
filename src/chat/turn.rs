@@ -6,7 +6,7 @@ use super::container;
 use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Timestamp, Turn};
 use crate::config::{Config, Kind};
 
-fn participant(chat: &Chat, config: &Config, role: Role) -> String {
+pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
     match role {
         Role::User => chat.state.speaker(config, Kind::Persona),
         Role::Assistant => chat.state.speaker(config, Kind::Character),

@@ -15,6 +15,20 @@ impl Timestamp {
         let timestamp = Timestamp(text.parse().ok()?);
         (timestamp.to_string() == text).then_some(timestamp)
     }
+
+    pub(crate) fn from_iso(text: &str) -> Option<Timestamp> {
+        let microseconds = text.parse::<jiff::Timestamp>().ok()?.as_microsecond();
+        jiff::Timestamp::from_microsecond(microseconds).ok().map(Timestamp)
+    }
+
+    pub(crate) fn later_by(self, seconds: f64) -> Option<Timestamp> {
+        let microseconds = self.0.as_microsecond().checked_add((seconds * 1_000_000.0).round() as i64)?;
+        jiff::Timestamp::from_microsecond(microseconds).ok().map(Timestamp)
+    }
+
+    pub(crate) fn milliseconds_since(self, earlier: Timestamp) -> u64 {
+        u64::try_from((self.0.as_microsecond() - earlier.0.as_microsecond()) / 1000).unwrap_or(0)
+    }
 }
 
 impl fmt::Display for Timestamp {

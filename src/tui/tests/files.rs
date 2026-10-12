@@ -1,7 +1,9 @@
 use ashyo::runtime::DialogState;
+use ashyo::transcript::{self, Format, Include};
 
 use super::super::board::LOADING;
 use super::super::files::{EXPORT_KEYS, FILE_NAME, Files, IMPORT_KEYS, NO_DOTS, NO_SLASH};
+use super::super::picker::{CONTINUE, EXPORT_AS, INCLUDE};
 use super::*;
 
 fn files(app: &mut App) -> &mut Files {
@@ -207,4 +209,133 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     assert!(popup(&app).is_none(), "the popup closed");
     assert!(note_row(&mut app).starts_with("Cannot write"), "on the note line");
     assert_eq!(box_title(&mut app), "Export");
+}
+
+fn named(items: &[&str]) -> Vec<String> {
+    items.iter().map(|&item| item.to_owned()).collect()
+}
+
+#[test]
+fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
+    let (mut app, _events) = start("transcript-export");
+    let exports = exports_in(&app, "transcript-export");
+    fs::write(exports.join("chat.jsonl"), "").unwrap();
+    fs::write(exports.join("data.json"), "").unwrap();
+    let id = app.runtime.create_chat(None);
+    add_model_turn(&app, &id, "Tea?", "They like tea.");
+    app.runtime.rename_chat(&id, "Tea party").unwrap();
+    app.runtime.close_chat(&id).unwrap();
+    ctrl(&mut app, 's');
+    run_act(&mut app, EXPORT);
+    let formats = named(&["Plain text", "Markdown", "ShareGPT", "SillyTavern JSONL"]);
+    assert_eq!(asked(&app), (Some(EXPORT_AS.to_owned()), None, formats));
+    backs_to_menu(&mut app, EXPORT);
+    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
+    let parts = ["Disabled messages", "Reasoning", "Metadata", "Swipes", "Diagnostics"];
+    let mut rows: Vec<String> = parts.iter().map(|part| format!("[ ] {part}")).collect();
+    rows.push(CONTINUE.to_owned());
+    assert_eq!(asked(&app), (Some(INCLUDE.to_owned()), None, rows.clone()), "every part, all off at first");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    rows[1] = "[x] Reasoning".to_owned();
+    assert_eq!(
+        (popup(&app).unwrap().items.clone(), highlighted(&app)),
+        (rows.clone(), Some(rows[1].clone())),
+        "enter toggles"
+    );
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(
+        (popup(&app).unwrap().title.clone(), highlighted(&app)),
+        (Some(EXPORT_AS.to_owned()), Some("SillyTavern JSONL".to_owned()))
+    );
+    press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(box_title(&mut app), "Export");
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  chat.jsonl"], "the format's extension alone");
+    let ui = app.runtime.config().ui;
+    let kept = (ui.export_disabled_messages, ui.export_reasoning, ui.export_metadata, ui.export_swipes);
+    assert_eq!((kept, ui.export_diagnostics), ((false, true, false, false), false), "the choice kept");
+    ctrl(&mut app, 's');
+    assert_eq!(field_text(&app).as_deref(), Some("Tea party.jsonl"));
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    let file = exports.join("Tea party.jsonl");
+    assert!(matches!(app.boxes.last(), Some(Surface::Picker(picker)) if picker.mode == Mode::Rows));
+    let chat = app.runtime.open_chat(&id).unwrap();
+    let written =
+        transcript::export(&chat, "Tea party", Format::SillyTavern, Include::from_ui(&app.runtime.config().ui));
+    assert!(written.contains("They like tea."));
+    assert_eq!(fs::read_to_string(&file).unwrap(), written);
+    run_act(&mut app, EXPORT);
+    press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
+    assert_eq!(popup(&app).unwrap().items, rows, "the next export starts from the last choice");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Enter]);
+    let only = named(&["[ ] Disabled messages", CONTINUE]);
+    assert_eq!(popup(&app).unwrap().items, only, "ShareGPT offers disabled messages alone");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ old/", "  notes.txt"], "plain text skips the parts");
+}
+
+#[test]
+fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
+    let (mut app, _events) = launch("transcript-import");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/transcript-import/transcripts");
+    fs::create_dir_all(&dir).unwrap();
+    let conversation = |values: &[&str]| {
+        let entries: Vec<Value> = values.iter().map(|value| json!({"from": "human", "value": value})).collect();
+        json!({"conversations": entries})
+    };
+    fs::write(dir.join("bad.json"), "{}").unwrap();
+    fs::write(dir.join("notes.txt"), "").unwrap();
+    fs::write(dir.join("one.json"), conversation(&["Hi."]).to_string()).unwrap();
+    let tea =
+        [json!({"chat_metadata": {}}), json!({"name": "Mike", "is_user": true, "mes": "Tea?"}), json!({"mes": "Yes."})];
+    fs::write(dir.join("tea.jsonl"), tea.map(|line| line.to_string()).join("\n")).unwrap();
+    fs::write(dir.join("two.json"), json!([conversation(&["A."]), conversation(&["B."])]).to_string()).unwrap();
+    app.runtime.save_file_dialog(&DialogState { directory: Some(dir.clone()), hidden: false }).unwrap();
+    press(&mut app, &[KeyCode::Tab]);
+    assert_eq!(asked(&app), (None, None, named(&[IMPORT])), "an empty list offers an import");
+    assert!(picker_box(&mut app).1.iter().any(|row| row.contains("❯ Import…")), "drawn over the empty list");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(listing(&mut app)[1..], ["  ../", "❯ bad.json", "  one.json", "  tea.jsonl", "  two.json"]);
+    assert_eq!((box_title(&mut app), footer(&mut app)), ("Import".to_owned(), IMPORT_KEYS.to_owned()));
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(files(&mut app).note.as_deref(), Some("Not a transcript Ashyo can read."), "the dialog stays open");
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(app.notice.take(), Some(Report::Notice("Imported 2 messages.".to_owned())));
+    assert_eq!(picker(&mut app).chosen().unwrap().label, "tea", "the new chat highlighted");
+    run_act(&mut app, IMPORT);
+    settle(&mut app);
+    press(&mut app, &[KeyCode::End, KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(app.notice.take(), Some(Report::Notice("Imported 2 chats.".to_owned())));
+    assert_eq!(picker(&mut app).chosen().unwrap().label, "two 1", "the first of several highlighted");
+    type_text(&mut app, "tea");
+    run_act(&mut app, IMPORT);
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    settle(&mut app);
+    assert_eq!(app.notice.take(), Some(Report::Notice("Imported 1 message.".to_owned())));
+    assert!(picker(&mut app).search.is_empty() && picker(&mut app).chosen().unwrap().label == "one", "past a search");
+    assert!(app.chat.is_none(), "nothing opens");
+    fs::write(dir.join("zed.json"), conversation(&["Late."]).to_string()).unwrap();
+    run_act(&mut app, IMPORT);
+    settle(&mut app);
+    press(&mut app, &[KeyCode::End, KeyCode::Enter, KeyCode::Esc]);
+    assert!(matches!(app.boxes.last(), Some(Surface::Files(_))), "the dialog waits out the import's writing");
+    settle(&mut app);
+    assert_eq!(app.notice.take(), Some(Report::Notice("Imported 1 message.".to_owned())));
+    assert_eq!(picker(&mut app).chosen().unwrap().label, "zed", "and then lands on the import");
+    press(&mut app, &[KeyCode::Esc]);
+    new_chat(&mut app);
+    set_live(&mut app, Generate::Send("Hi.".to_owned()));
+    ctrl(&mut app, 's');
+    for act in [IMPORT, EXPORT] {
+        run_act(&mut app, act);
+        assert_eq!(failure(&mut app).as_deref(), Some("Streaming in progress."), "{act} while a reply streams");
+        assert!(matches!(app.boxes.last(), Some(Surface::Picker(picker)) if picker.mode == Mode::Rows));
+        press(&mut app, &[KeyCode::Down]);
+    }
 }

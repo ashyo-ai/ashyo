@@ -3,7 +3,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ashyo::config::Kind;
-use ashyo::runtime::{self, Answer, DialogState, Runtime, Worked};
+use ashyo::runtime::{self, Answer, DialogState, Imported, Runtime, Worked};
+use ashyo::transcript::{Format, Include};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -34,23 +35,55 @@ const PARENT: &str = "../";
 const REPLACE: usize = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatExport {
+    pub chat: String,
+    pub label: String,
+    pub format: Format,
+    pub include: Include,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
     Import,
     Export(Kind, String),
+    ImportTranscript,
+    ExportTranscript(ChatExport),
 }
 
 impl Pick {
     fn title(&self) -> &'static str {
-        match self {
-            Pick::Import => "Import",
-            Pick::Export(..) => "Export",
-        }
+        if self.exports() { "Export" } else { "Import" }
+    }
+
+    fn exports(&self) -> bool {
+        matches!(self, Pick::Export(..) | Pick::ExportTranscript(_))
     }
 
     pub fn extensions(&self) -> &'static [&'static str] {
         match self {
             Pick::Import => &["json", "png"],
             Pick::Export(..) => &["json"],
+            Pick::ImportTranscript => &["jsonl", "json"],
+            Pick::ExportTranscript(transcript) => transcript.format.extensions(),
+        }
+    }
+
+    fn suggested(&self) -> Option<String> {
+        let (name, extension) = match self {
+            Pick::Export(_, name) => (name, "json"),
+            Pick::ExportTranscript(transcript) => (&transcript.label, transcript.format.extensions()[0]),
+            Pick::Import | Pick::ImportTranscript => return None,
+        };
+        Some(format!("{}.{extension}", name.replace(['/', '\0'], "_")))
+    }
+
+    fn write(&self, runtime: &Runtime, path: &Path) -> runtime::Result<()> {
+        match self {
+            Pick::Export(kind, name) => runtime.export_item(*kind, name, path),
+            Pick::ExportTranscript(ChatExport { chat, label, format, include }) => {
+                runtime.export_transcript(chat, label, *format, *include, path)
+            }
+            Pick::Import | Pick::ImportTranscript => Ok(()),
         }
     }
 }
@@ -77,10 +110,6 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-fn suggested(name: &str) -> String {
-    format!("{}.json", name.replace(['/', '\0'], "_"))
-}
-
 fn naming(name: String) -> Asking {
     Asking::Name(Popup::field(FILE_NAME, name))
 }
@@ -88,6 +117,8 @@ fn naming(name: String) -> Asking {
 pub struct Listed(Result<FileExplorer, (PathBuf, io::Error)>);
 
 pub struct Read(pub Result<Vec<u8>, Failure>);
+
+pub struct Transcribed(pub Result<Imported, Failure>);
 
 pub enum Saved {
     Written(PathBuf),
@@ -116,20 +147,28 @@ pub fn list(
     }
 }
 
+fn body(path: &Path) -> Result<Vec<u8>, Failure> {
+    if path.is_file() {
+        fs::read(path).map_err(|error| runtime::Error::Io { path: path.to_owned(), error }.into())
+    } else {
+        Err(Failure::refusal(format!("No file at {}.", path.display())))
+    }
+}
+
 pub fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
-    move |_| {
-        let body = if path.is_file() {
-            fs::read(&path).map_err(|error| runtime::Error::Io { path, error }.into())
-        } else {
-            Err(Failure::refusal(format!("No file at {}.", path.display())))
-        };
-        Ok(Answer::Worked(Worked(Box::new(Read(body)))))
+    move |_| Ok(Answer::Worked(Worked(Box::new(Read(body(&path))))))
+}
+
+pub fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
+    move |runtime| {
+        let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
+        let imported = body(&path).and_then(|body| runtime.import_transcript(&name, &body).map_err(Failure::from));
+        Ok(Answer::Worked(Worked(Box::new(Transcribed(imported)))))
     }
 }
 
 pub fn save(
-    kind: Kind,
-    name: String,
+    pick: Pick,
     path: PathBuf,
     replace: bool,
 ) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
@@ -137,7 +176,7 @@ pub fn save(
         let saved = if !replace && fs::symlink_metadata(&path).is_ok_and(|entry| !entry.is_dir()) {
             Saved::Exists(path)
         } else {
-            match runtime.export_item(kind, &name, &path) {
+            match pick.write(runtime, &path) {
                 Ok(()) => Saved::Written(path),
                 Err(runtime::Error::Io { error, .. }) => Saved::Failed(path, error.to_string()),
                 Err(error) => return Err(error),
@@ -175,12 +214,23 @@ pub struct Files {
     pub note: Option<String>,
     pub offset: usize,
     pub asking: Option<Asking>,
+    pub writing: bool,
     wanted: Option<PathBuf>,
 }
 
 impl Files {
     pub fn new(pick: Pick, state: DialogState, request: u64) -> Files {
-        Files { pick, state, explorer: None, loading: Some(request), note: None, offset: 0, asking: None, wanted: None }
+        Files {
+            pick,
+            state,
+            explorer: None,
+            loading: Some(request),
+            note: None,
+            offset: 0,
+            asking: None,
+            writing: false,
+            wanted: None,
+        }
     }
 
     pub fn awaits(&self, request: u64) -> bool {
@@ -252,13 +302,11 @@ impl Files {
     }
 
     fn chosen(&mut self, path: PathBuf) -> Command {
-        match self.pick {
-            Pick::Import => Command::Do(Action::Pick(path)),
-            Pick::Export(..) => {
-                self.asking = Some(naming(file_name(&path)));
-                Command::None
-            }
+        if !self.pick.exports() {
+            return Command::Do(Action::Pick(path));
         }
+        self.asking = Some(naming(file_name(&path)));
+        Command::None
     }
 
     fn asking_key(&mut self, key: KeyEvent, asking: Asking) -> Command {
@@ -322,6 +370,9 @@ impl Files {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
+        if self.writing {
+            return Command::None;
+        }
         self.note = None;
         if let Some(asking) = self.asking.take() {
             return self.asking_key(key, asking);
@@ -349,8 +400,8 @@ impl Files {
                 _ => {}
             },
             KeyCode::Char('s') if key.modifiers == KeyModifiers::CONTROL => {
-                if let Pick::Export(_, name) = &self.pick {
-                    self.asking = Some(naming(suggested(name)));
+                if let Some(name) = self.pick.suggested() {
+                    self.asking = Some(naming(name));
                 }
             }
             KeyCode::Left | KeyCode::Backspace => return self.parent(cwd),
@@ -368,10 +419,10 @@ impl Files {
 
     pub fn footer(&self) -> Footer {
         let note = self.note.as_ref().map(|note| Line::styled(note.clone(), fg(P.error)));
-        let keys = match (&self.asking, &self.pick) {
-            (Some(Asking::Name(popup) | Asking::Replace(popup, _)), _) => popup.keys(),
-            (None, Pick::Import) => IMPORT_KEYS,
-            (None, Pick::Export(..)) => EXPORT_KEYS,
+        let keys = match &self.asking {
+            Some(Asking::Name(popup) | Asking::Replace(popup, _)) => popup.keys(),
+            None if self.pick.exports() => EXPORT_KEYS,
+            None => IMPORT_KEYS,
         };
         Footer { note, keys: keys.to_owned() }
     }
@@ -426,6 +477,6 @@ mod tests {
 
     #[test]
     fn a_suggested_file_name_replaces_what_a_file_name_cannot_hold() {
-        assert_eq!(suggested("a/b\0c"), "a_b_c.json");
+        assert_eq!(Pick::Export(Kind::Persona, "a/b\0c".to_owned()).suggested().as_deref(), Some("a_b_c.json"));
     }
 }

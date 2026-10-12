@@ -69,6 +69,11 @@ fn the_ui_preferences_defaults() {
         ui,
         Ui {
             color_scheme: ColorScheme::AshyoDark,
+            export_diagnostics: false,
+            export_disabled_messages: false,
+            export_metadata: false,
+            export_reasoning: false,
+            export_swipes: false,
             highlight_code_syntax: true,
             highlight_dialogue: true,
             message_timing_display: MessageTimingDisplay::Hidden,

@@ -560,15 +560,16 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
 
     ctrl(&mut app, 's');
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(picker(&mut app).mode, Mode::Rows, "a chat never saved has no actions");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    assert_eq!(asked(&app), (None, None, vec![IMPORT.to_owned()]), "a chat never saved offers only an import");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).chosen().unwrap().id, id, "past the rule");
     press(&mut app, &[KeyCode::Tab]);
-    assert_eq!(asked(&app), (None, None, vec!["Details".to_owned(), "Delete".to_owned()]), "tab opens a menu");
+    let acts = ["Details", IMPORT, EXPORT, "Delete"].map(str::to_owned).to_vec();
+    assert_eq!(asked(&app), (None, None, acts), "tab opens a menu");
     assert_eq!(picker_box(&mut app).0, "Chats", "the title reads the box's name alone");
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
-    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
     assert_eq!(picker(&mut app).search.text(), "", "the menu owns the keys");
     let (cursor, offset) = (picker(&mut app).cursor, picker(&mut app).offset);
     app.handle_input(Event::Mouse(MouseEvent {
@@ -604,14 +605,15 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
         picker(&mut app).mode == Mode::Rows && picker(&mut app).chosen().unwrap().id == id,
         "esc returns to the rows"
     );
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter]);
+    run_act(&mut app, "Delete");
     asks_delete(&mut app, "Delete Tea party?", None);
     backs_to_menu(&mut app, "Delete");
     press(&mut app, &[KeyCode::Enter]);
     assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 7, "enter on keep keeps it");
     press(&mut app, &[KeyCode::Tab, KeyCode::Esc]);
     assert_eq!(picker(&mut app).mode, Mode::Rows, "esc closes the menu");
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert!(picker(&mut app).mode == Mode::Rows && picker_rows(&mut app).len() == 6, "enter on delete deletes it");
     press(&mut app, &[KeyCode::Esc]);
     command(&mut app, "/close");
@@ -626,7 +628,9 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
             && app.runtime.list_chats().iter().find(|entry| entry.meta.id == doomed).unwrap().meta.turn_count == 0,
         "an open chat's details are its own, ahead of its last save"
     );
-    press(&mut app, &[KeyCode::Esc, KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Esc]);
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(shown_chat(&app).id, shown, "the shown chat deleted, the one shown before it is shown");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "the picker stays up");
     assert!(app.parked.iter().all(|(chat, _)| chat.id != doomed));
@@ -655,7 +659,8 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
         "its merge still writing, the row is noted saving"
     );
     assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
-    press(&mut app, &[KeyCode::Tab, KeyCode::Tab, KeyCode::Enter, KeyCode::Tab, KeyCode::Enter]);
+    run_act(&mut app, "Delete");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(failure(&mut app).as_deref(), Some(SAVING), "a delete is refused");
     assert_eq!(picker_rows(&mut app)[0], "Held", "and the row stays");
     press(&mut app, &[KeyCode::Enter]);

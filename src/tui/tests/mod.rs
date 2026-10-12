@@ -50,7 +50,7 @@ use super::input::{NO_CHAT, OPENING, SAVING};
 use super::inspector::{FITTED_PROMPTS, Inspector, Itemization, View as ItemizationView};
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
 use super::markdown::{Flags, Rendering};
-use super::picker::{Mode, Row};
+use super::picker::{EXPORT, IMPORT, Mode, Row};
 use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};

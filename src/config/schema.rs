@@ -165,6 +165,11 @@ fn s(text: &str) -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ui {
     pub color_scheme: ColorScheme,
+    pub export_diagnostics: bool,
+    pub export_disabled_messages: bool,
+    pub export_metadata: bool,
+    pub export_reasoning: bool,
+    pub export_swipes: bool,
     pub highlight_code_syntax: bool,
     pub highlight_dialogue: bool,
     pub message_timing_display: MessageTimingDisplay,
@@ -181,6 +186,11 @@ impl Default for Ui {
     fn default() -> Self {
         Ui {
             color_scheme: ColorScheme::AshyoDark,
+            export_diagnostics: false,
+            export_disabled_messages: false,
+            export_metadata: false,
+            export_reasoning: false,
+            export_swipes: false,
             highlight_code_syntax: true,
             highlight_dialogue: true,
             message_timing_display: MessageTimingDisplay::Hidden,

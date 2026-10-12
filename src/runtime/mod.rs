@@ -12,6 +12,7 @@ mod streaming;
 mod tasks;
 #[cfg(test)]
 mod tests;
+mod transcript;
 mod transport;
 mod view;
 mod worker;
@@ -43,6 +44,7 @@ pub use error::{Error, Result};
 pub use history::{Entry as HistoryEntry, History, LIMIT as HISTORY_LIMIT};
 pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
+pub use transcript::Imported;
 pub use transport::{Claim, Gate, Response};
 pub use worker::{Answer, Notify, Worked};
 

@@ -11,6 +11,7 @@ use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
 use ashyo::settings_patch;
+use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TreeView, TurnView};
 use log::error;
 use serde_json::{Map, Value};
@@ -21,7 +22,7 @@ use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::files::{self, Files, Listed, Pick, Read, Saved};
+use super::files::{self, ChatExport, Files, Listed, Pick, Read, Saved, Transcribed};
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
@@ -178,6 +179,9 @@ pub enum Action {
     Pick(PathBuf),
     Save(PathBuf, bool),
     AddEntry(Target, Value),
+    ImportTranscript,
+    StartExport,
+    ExportTranscript(ChatExport),
 }
 
 pub enum Command {
@@ -978,22 +982,52 @@ impl App {
                     return Ok(());
                 };
                 files.state.directory = path.parent().map(Path::to_owned);
-                files.loading = Some(runtime.start_request("file read", files::read(path)));
+                files.writing = files.pick == Pick::ImportTranscript;
+                files.loading = Some(match files.pick {
+                    Pick::ImportTranscript => {
+                        runtime.start_request("transcript import", files::import_transcript(path))
+                    }
+                    _ => runtime.start_request("file read", files::read(path)),
+                });
                 runtime.save_file_dialog(&files.state)?;
             }
             Action::Save(path, replace) => {
                 let Some(Surface::Files(files)) = self.boxes.last_mut() else {
                     return Ok(());
                 };
-                let Pick::Export(kind, name) = files.pick.clone() else {
-                    return Ok(());
-                };
                 files.state.directory = path.parent().map(Path::to_owned);
-                files.loading = Some(runtime.start_request("item export", files::save(kind, name, path, replace)));
+                let save = files::save(files.pick.clone(), path, replace);
+                files.loading = Some(runtime.start_request("export", save));
                 runtime.save_file_dialog(&files.state)?;
+            }
+            Action::ImportTranscript => {
+                self.refuse_streaming()?;
+                return self.act(Action::OpenFiles(Pick::ImportTranscript));
+            }
+            Action::StartExport => {
+                self.refuse_streaming()?;
+                let include = Include::from_ui(&self.ui);
+                if let Some(Surface::Picker(picker)) = self.boxes.last_mut() {
+                    picker.ask_format(include);
+                }
+            }
+            Action::ExportTranscript(transcript) => {
+                let parts = transcript.format.parts();
+                if !parts.is_empty() {
+                    runtime.update_ui(&transcript.include.ui_values(parts))?;
+                    self.ui = runtime.config().ui;
+                }
+                return self.act(Action::OpenFiles(Pick::ExportTranscript(transcript)));
             }
         }
         Ok(())
+    }
+
+    fn refuse_streaming(&self) -> Outcome {
+        match self.streaming() {
+            true => Err(runtime::Error::from(ashyo::chat::Error::StreamingInProgress).into()),
+            false => Ok(()),
+        }
     }
 
     fn start_opening(&mut self, id: String) {
@@ -1581,7 +1615,7 @@ impl App {
         let Surface::Files(files) = &mut self.boxes[at] else {
             return;
         };
-        files.loading = None;
+        (files.loading, files.writing) = (None, false);
         let worked = match answer {
             Ok(Answer::Worked(Worked(worked))) => worked,
             Ok(_) => return,
@@ -1611,6 +1645,10 @@ impl App {
             }
             Err(worked) => worked,
         };
+        let worked = match worked.downcast::<Transcribed>() {
+            Ok(transcribed) => return self.transcribed(at, transcribed.0),
+            Err(worked) => worked,
+        };
         let Ok(read) = worked.downcast::<Read>() else {
             return;
         };
@@ -1622,13 +1660,33 @@ impl App {
                 }
                 self.refresh();
             }
-            Err(failure) if failure.refusal => {
-                if let Surface::Files(files) = &mut self.boxes[at] {
-                    files.note = Some(failure.text);
-                }
-            }
-            Err(failure) => self.fail(failure),
+            Err(failure) => self.refused(at, failure),
         }
+    }
+
+    fn refused(&mut self, at: usize, failure: Failure) {
+        match &mut self.boxes[at] {
+            Surface::Files(files) if failure.refusal => files.note = Some(failure.text),
+            _ => self.fail(failure),
+        }
+    }
+
+    fn transcribed(&mut self, at: usize, imported: Result<runtime::Imported, Failure>) {
+        let imported = match imported {
+            Ok(imported) => imported,
+            Err(failure) => return self.refused(at, failure),
+        };
+        self.boxes.remove(at);
+        self.refresh();
+        if let (Some(Surface::Picker(picker)), Some(first)) = (self.boxes.last_mut(), imported.chats.first()) {
+            picker.highlight(first);
+        }
+        let notice = match (imported.chats.len(), imported.messages) {
+            (1, 1) => "Imported 1 message.".to_owned(),
+            (1, messages) => format!("Imported {messages} messages."),
+            (chats, _) => format!("Imported {chats} chats."),
+        };
+        self.show(Report::Notice(notice));
     }
 
     fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
