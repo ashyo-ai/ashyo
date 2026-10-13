@@ -693,7 +693,7 @@ impl App {
         let (_, column) = self.composer.editor.place(width, self.composer.editor.cursor());
         let at = self.composer.editor.position(width, row.min(total - 1), column);
         let text = self.composer.text().to_owned();
-        self.composer.editor.set(text, at);
+        self.composer.edit(EditKind::Other, |editor| editor.set(text, at));
         self.composer_offset = target;
     }
 
@@ -920,7 +920,7 @@ impl App {
             let top = layout.composer_top() + 1;
             if (top..top + layout.body).contains(&y) {
                 let at = self.composer_byte(x, y);
-                self.composer.editor.begin_selection(at);
+                self.composer.edit(EditKind::Other, |editor| editor.begin_selection(at));
                 self.drag = Some(Drag::Composer);
             }
         }
@@ -930,7 +930,7 @@ impl App {
         match self.drag {
             Some(Drag::Composer) => {
                 let at = self.composer_byte(x, y);
-                self.composer.editor.extend_selection(at);
+                self.composer.edit(EditKind::Other, |editor| editor.extend_selection(at));
             }
             Some(Drag::Transcript) => {
                 let bottom = self.layout.transcript;

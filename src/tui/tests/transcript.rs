@@ -98,6 +98,13 @@ fn the_composer_edits_undoes_and_redoes_as_gos() {
     type_text(&mut app, "X");
     ctrl(&mut app, 'u');
     assert_eq!((composer(&app), app.composer.editor.cursor()), ("abc", 2), "the cursor goes back too");
+    replace(&mut app, "xyz");
+    draw(&mut app, 40, 20);
+    let line = app.layout.composer_top() + 1;
+    click(&mut app, 2, line);
+    type_text(&mut app, "Y");
+    ctrl(&mut app, 'u');
+    assert_eq!(composer(&app), "xyz", "a click ends the step as an arrow does");
     replace(&mut app, "/settings/sub/");
     chord(&mut app, KeyCode::Backspace, KeyModifiers::CONTROL);
     assert_eq!(composer(&app), "/settings/", "a word delete stops at the slash");
