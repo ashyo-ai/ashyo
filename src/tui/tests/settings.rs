@@ -331,6 +331,11 @@ fn each_control_edits_its_value_in_its_row() {
     type_text(&mut app, "two");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Banned tokens/strings", 0).0, "one, two", "a list, one entry a line");
+    press(&mut app, &[KeyCode::Enter]);
+    ctrl(&mut app, 'a');
+    app.handle_input(Event::Paste("three\rfour\r\nfive".to_owned()));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(value_of(&mut app, "Banned tokens/strings", 0).0, "three, four, five", "a pasted break of any kind");
     set_field(&mut app, "Logit bias", 0, "{\"1\":");
     let refusal = refused(&mut app).unwrap();
     assert!(refusal.starts_with("Invalid JSON: "), "{refusal}");

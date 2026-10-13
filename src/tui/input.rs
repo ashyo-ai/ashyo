@@ -10,7 +10,7 @@ use super::chat::Rows;
 use super::clipboard;
 use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
 use super::completion::{Dock, Source};
-use super::editor::EditKind;
+use super::editor::{EditKind, line_breaks};
 use super::field::Target;
 use super::format::clusters;
 use super::markdown::Fenced;
@@ -607,7 +607,7 @@ impl App {
         if self.quit_prompt.is_some() || self.menu.is_some() {
             return;
         }
-        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let text = line_breaks(text);
         self.set_focus(Focus::Composer);
         self.composer.edit(EditKind::Other, |editor| editor.insert_str(&text));
         self.derive_dock();

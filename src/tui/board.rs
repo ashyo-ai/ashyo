@@ -12,7 +12,7 @@ use strum::IntoStaticStr;
 
 use super::app::{Action, Command, Failure};
 use super::completion::{CURRENT_MODEL, LOADING_MODELS, MODEL_ROWS, NO_MODELS};
-use super::editor::{Editor, inserted};
+use super::editor::{Editor, inserted, line_breaks};
 use super::field::{self, Field, Row, Section, Target};
 use super::format::{self, width};
 use super::frame::Footer;
@@ -656,7 +656,7 @@ impl<C: Content> Board<C> {
     pub fn paste(&mut self, text: &str) {
         let pastes = self.takes_text();
         match &mut self.mode {
-            Mode::Edit(editor) if pastes => editor.insert_str(text),
+            Mode::Edit(editor) if pastes => editor.insert_str(&line_breaks(text)),
             Mode::Name { popup, .. } => popup.paste(text),
             Mode::List(list) if list.choosing == Choosing::Models => {
                 list.search.paste(text);
