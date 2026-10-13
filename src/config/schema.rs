@@ -43,6 +43,12 @@ pub enum ContextSection {
     LoreLate,
 }
 
+impl ContextSection {
+    pub fn is_lore(self) -> bool {
+        matches!(self, ContextSection::LoreEarly | ContextSection::LoreLate)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EndpointIntent {
@@ -507,6 +513,12 @@ impl Default for ContextRow {
     }
 }
 
+impl ContextRow {
+    pub fn is_on(&self) -> bool {
+        self.enabled || self.section.is_lore()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContextTemplate {
     pub name: String,
@@ -656,6 +668,8 @@ pub struct Character {
     pub scenario: String,
     pub example_messages: Vec<String>,
     pub greetings: Vec<Greeting>,
+    #[serde(deserialize_with = "v::optional_string")]
+    pub lore_book: Option<String>,
 }
 
 impl Node for Character {
@@ -676,6 +690,76 @@ impl Node for Character {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LorePosition {
+    BeforeChar,
+    AfterChar,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoreEntry {
+    pub comment: String,
+    pub keys: Vec<String>,
+    pub secondary_keys: Vec<String>,
+    pub selective: bool,
+    pub constant: bool,
+    pub case_sensitive: bool,
+    pub enabled: bool,
+    pub insertion_order: i64,
+    pub priority: Option<i64>,
+    pub position: LorePosition,
+    pub content: String,
+}
+
+impl Default for LoreEntry {
+    fn default() -> Self {
+        LoreEntry {
+            comment: String::new(),
+            keys: Vec::new(),
+            secondary_keys: Vec::new(),
+            selective: false,
+            constant: false,
+            case_sensitive: false,
+            enabled: true,
+            insertion_order: 100,
+            priority: None,
+            position: LorePosition::BeforeChar,
+            content: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LoreBook {
+    pub name: String,
+    #[serde(deserialize_with = "v::non_negative_integer")]
+    pub scan_depth: i64,
+    pub entries: Vec<LoreEntry>,
+}
+
+impl Default for LoreBook {
+    fn default() -> Self {
+        LoreBook { name: String::new(), scan_depth: 2, entries: Vec::new() }
+    }
+}
+
+impl Node for LoreBook {
+    const REQUIRED: &'static [&'static str] = &["name"];
+
+    fn load_field(key: &str, value: &Value, path: &str) -> super::Result<Value> {
+        if key != "entries" {
+            return Ok(value.clone());
+        }
+        let entries = load_vec::<LoreEntry>(value, &field_path(path, key))?;
+        Ok(Value::Array(entries.iter().map(|entry| Value::Object(fields(entry))).collect()))
+    }
+
+    fn write_field(key: &str, value: Value) -> Value {
+        if key == "entries" { sparse_elements::<LoreEntry>(value) } else { value }
+    }
+}
+
 nodes! {
     Ui;
     Backend;
@@ -689,6 +773,7 @@ nodes! {
     InstructTemplate ["name"];
     SystemPrompt ["name"];
     Greeting ["text"];
+    LoreEntry;
 }
 
 const SELF_HOSTED_FIELDS: &[&str] = &["address", "port"];

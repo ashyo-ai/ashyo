@@ -263,5 +263,6 @@ pub fn characters() -> Vec<Character> {
         scenario: String::new(),
         example_messages: Vec::new(),
         greetings: Vec::new(),
+        lore_book: None,
     }]
 }

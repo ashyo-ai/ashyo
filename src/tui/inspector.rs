@@ -512,6 +512,9 @@ fn overview(prompt: &ItemizedPrompt, width: usize) -> Vec<Line<'static>> {
         let label = format!("{} ({})", run.kind.label(), run.count);
         lines.push(row(&label, format!("{} tokens", thousands(run.estimate_sum as f64))));
         lines.push(Line::styled(format!("  {}", run.strategy.label()), fg(P.muted)));
+        for entry in &run.entries {
+            lines.push(row(&format!("  {}", entry.header), format!("{} tokens", thousands(entry.estimate as f64))));
+        }
     }
     lines
 }

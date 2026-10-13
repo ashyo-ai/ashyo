@@ -16,6 +16,7 @@ path = "tests/main.rs"
 [dependencies]
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 crossterm = { version = "0.29.0", default-features = false, features = ["bracketed-paste", "events"] }
+fancy-regex = { version = "0.16.2", default-features = false, features = ["perf", "std", "unicode"] }
 fern = { version = "0.7.1", default-features = false }
 icu_calendar = { version = "2.3.0", default-features = false }
 icu_datetime = { version = "2.3.0", default-features = false, features = ["compiled_data"] }

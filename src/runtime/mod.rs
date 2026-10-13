@@ -821,6 +821,12 @@ impl Runtime {
         Ok(())
     }
 
+    pub fn update_lore_entry(&self, book: &str, index: usize, values: &Map<String, Value>) -> Result<()> {
+        self.change_config(|config| config.update_lore_entry(book, index, values))?;
+        info!("Updated entry {index} of lore book {book:?}");
+        Ok(())
+    }
+
     pub fn import_item(&self, body: &[u8]) -> Result<(Kind, String)> {
         let (kind, name) = self.change_config(|config| config.import_item(body))?;
         info!("Imported library item {kind:?} {name:?}");

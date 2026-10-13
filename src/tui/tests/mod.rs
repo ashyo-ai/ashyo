@@ -776,7 +776,16 @@ fn synthetic_prompt() -> ItemizedPrompt {
         character: String::new(),
     };
     let mut snapshot = Snapshot::from_plan(Plan::new(Vec::new()), inputs, None, RequestType::Completion, None);
-    snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }];
+    let dragons = context::EvictedEntry { header: "Lore (early) · Dragons".to_owned(), estimate: 120 };
+    let lore = EvictionRun {
+        kind: context::RejectionKind::EvictedLore,
+        count: 1,
+        estimate_sum: 120,
+        strategy: context::EvictionStrategy::Priority,
+        entries: vec![dragons],
+        ..EvictionRun::default()
+    };
+    snapshot.plan.rejected = vec![EvictionRun { count: 2, estimate_sum: 1500, ..EvictionRun::default() }, lore];
     let category = |key, total, count, children| OverviewCategory { key, total, count: Some(count), children };
     ItemizedPrompt {
         snapshot,
@@ -841,10 +850,11 @@ fn highlight_kind(app: &mut App, kind: Kind) {
         library.content.kinds[library.category].key
     };
     press(app, &[KeyCode::Left]);
-    for _ in 0..8 {
+    let count = library(app).content.kinds.len();
+    for _ in 0..count {
         press(app, &[KeyCode::Up]);
     }
-    for _ in 0..8 {
+    for _ in 0..count {
         if highlighted(app) == kind {
             break;
         }

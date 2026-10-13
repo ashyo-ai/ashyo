@@ -5,6 +5,7 @@ use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
     MessageTimingDisplay, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, StopSequence, Ui, builtin,
+    join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use serde_json::{Map, Value, json};
@@ -755,4 +756,79 @@ fn a_presets_api_key_becomes_an_account_its_preset_names() {
     assert_eq!(saved["connection_presets"][1]["account"], "Clash-2");
     drop(runtime);
     check(&scratch::prepare(paths));
+}
+
+#[test]
+fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
+    let book = json!({"name": "World", "entries": [{"keys": ["mill"], "content": "It burned."}, {}]});
+    let nyx = json!({"name": "Nyx", "description": "A courier.", "lore_book": "World"});
+    let value = json!({"version": 0, "characters": [nyx], "lore_books": [book]});
+    assert_eq!(round_trip(value.clone()), value);
+    let config = load(value).unwrap();
+    let world = config.lore_book("World").unwrap();
+    assert_eq!((world.scan_depth, world.entries[1].insertion_order, world.entries[1].enabled), (2, 100, true));
+    let (error, path) = error_path(json!({"characters": [nyx], "lore_books": [{"name": "Other"}]}));
+    assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
+    assert_eq!(path, "config.characters[0].lore_book", "a character naming a missing book is refused");
+    let (_, path) = error_path(json!({"lore_books": [{"name": "World", "scan_depth": -1}]}));
+    assert_eq!(path, "config.lore_books[0].scan_depth");
+}
+
+#[test]
+fn a_book_s_characters_follow_its_rename_and_lose_it_at_its_deletion() {
+    let mut config = Config::default();
+    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
+    let error = config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "Other"}))).unwrap_err();
+    assert_eq!(error.to_string(), "No lore book is named \"Other\".");
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.create_item(Kind::Character, Some("Assistant"), "Nyx", &Map::new()).unwrap();
+    let books = |config: &Config| -> Vec<Option<String>> {
+        config.characters.iter().map(|character| character.lore_book.clone()).collect()
+    };
+    config.rename_item(Kind::LoreBook, "World", "Realm").unwrap();
+    assert_eq!(books(&config), [Some("Realm".to_owned()), Some("Realm".to_owned())], "several share a book");
+    config.delete_item(Kind::LoreBook, "Realm").unwrap();
+    assert_eq!(books(&config), [None, None]);
+}
+
+#[test]
+fn a_chat_cannot_override_its_character_s_book() {
+    let mut config = Config::default();
+    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
+    let mut chat = Chat::new(None);
+    let error = chat.set_setting(&config, Kind::Character, "lore_book", &json!("World")).unwrap_err();
+    assert_eq!(error.to_string(), "Cannot override config key \"lore_book\".");
+    let defaults = json!({"participants": {"character": {"overrides": {"lore_book": "World"}}}});
+    let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
+    let (_, path) = error_path(value);
+    assert_eq!(path, "config.defaults.participants.character.overrides.lore_book");
+}
+
+#[test]
+fn an_entry_edit_changes_that_entry_and_refuses_a_bad_value_by_its_label() {
+    let mut config = Config::default();
+    let entries = json!([{"content": "One."}, {"content": "Two."}]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_lore_entry("World", 1, &map(json!({"keys": ["mill"], "priority": 4}))).unwrap();
+    let world = config.lore_book("World").unwrap();
+    assert_eq!((world.entries[1].keys.clone(), world.entries[1].priority), (vec!["mill".to_owned()], Some(4)));
+    assert_eq!(world.entries[0].content, "One.");
+    let refusal = |config: &mut Config, index: usize, values: Value| {
+        let error = config.update_lore_entry("World", index, &map(values)).unwrap_err();
+        ashyo::runtime::Error::from(error).to_string()
+    };
+    assert_eq!(refusal(&mut config, 0, json!({"priority": "high"})), "Priority must be an integer.");
+    assert_eq!(
+        refusal(&mut config, 0, json!({"position": "middle"})),
+        "Position must be one of: before_char, after_char."
+    );
+    assert_eq!(refusal(&mut config, 2, json!({"priority": 1})), "This lore book has no entry 3.");
+}
+
+#[test]
+fn keys_split_at_commas_outside_a_regular_expression() {
+    assert_eq!(split_keys(" mill, old road ,,  "), ["mill", "old road"]);
+    assert_eq!(split_keys("/a{1,3}/i, b, /x,y/"), ["/a{1,3}/i", "b", "/x,y/"]);
+    assert_eq!(split_keys("/path/x, y"), ["/path/x", "y"], "a slash pair followed by text is no expression");
+    assert_eq!(join_keys(split_keys("/a{1,3}/i, b").iter().map(String::as_str)), "/a{1,3}/i, b");
 }

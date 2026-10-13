@@ -13,7 +13,7 @@ use ashyo::context::{
     measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
     update_chat_connection_context_size,
 };
-use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Role};
 use ashyo::provider::koboldcpp;
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::settings_patch;
@@ -93,6 +93,8 @@ fn each_kind_has_its_category_origin_and_eviction() {
         (CandidateKind::ChatMessage, (ChatHistory, history, Overflow)),
         (CandidateKind::UserFillerMessage, (Injections, template, Never)),
         (CandidateKind::SysgenPrompt, (Injections, template, Never)),
+        (CandidateKind::LoreEarly, (Injections, Origin::LoreBook, Overflow)),
+        (CandidateKind::LoreLate, (Injections, Origin::LoreBook, Overflow)),
     ];
     for (kind, expected) in cases {
         assert_eq!(classify(kind), expected, "{kind:?}");
@@ -119,6 +121,16 @@ fn an_example_message_header_shows_its_participant() {
     let anonymous = item(CandidateKind::CharacterExampleMessages);
     assert_eq!(named.header(None, None), "Character · Example Messages · User");
     assert_eq!(anonymous.header(None, None), "Character · Example Messages");
+}
+
+#[test]
+fn a_lore_item_header_shows_its_entry_label() {
+    let lore = |label: &str| Lore { entry: 0, label: label.to_owned() };
+    let named = Candidate { lore: Some(lore("Dragons")), ..item(CandidateKind::LoreLate) };
+    let unlabelled = Candidate { lore: Some(lore("")), ..item(CandidateKind::LoreEarly) };
+    assert_eq!(named.header(None, None), "Lore (late) · Dragons");
+    assert_eq!(unlabelled.header(None, None), "Lore (early)");
+    assert_eq!(Origin::LoreBook.label(), "Lore book");
 }
 
 #[test]
@@ -1334,7 +1346,7 @@ fn budget_run(
     strategy: EvictionStrategy,
 ) -> EvictionRun {
     let (kind, policy) = (RejectionKind::EvictedRange, EvictionPolicy::Budget);
-    EvictionRun { kind, first_source_id, last_source_id, count, estimate_sum, policy, strategy }
+    EvictionRun { kind, first_source_id, last_source_id, count, estimate_sum, policy, strategy, entries: Vec::new() }
 }
 
 #[test]
@@ -1361,6 +1373,96 @@ fn a_long_chat_keeps_the_newest_that_fit_and_records_each_run() {
     assert_eq!(snapshot.plan.rejected, rejected);
     assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (2, Some(1011)));
     assert!(row_item_estimates_current(&snapshot));
+}
+
+#[test]
+fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
+    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    let entry = |comment: &str, priority: Value| {
+        let content = format!("{comment} remembers the old mill and the long road beyond the village.");
+        json!({"comment": comment, "constant": true, "priority": priority, "content": content})
+    };
+    let mut matched = entry("Tied", Value::Null);
+    matched["constant"] = json!(false);
+    matched["keys"] = json!(["quiet village"]);
+    let entries = json!([entry("Highest", json!(5)), matched, entry("Tied too", json!(0)), entry("Lowest", json!(-1))]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, 4);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let total = estimate_total(&chat, &config);
+    let order = ["Lowest", "Tied too", "Tied", "Highest"].map(|label| format!("Lore (early) · {label}"));
+    let (mut history_evicted_alone, mut history_drained, mut most_dropped) = (false, false, 0);
+    for size in (1024..=total + 1024).rev() {
+        set_context_size(&mut chat, &config, size);
+        let snapshot = plan(&chat, &config, &NoCounts);
+        let kinds = selected_kinds(&snapshot);
+        let messages = kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count();
+        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
+            assert!(most_dropped == 0, "no entry comes back as the budget shrinks, at {size}");
+            history_evicted_alone |= messages < 9;
+            history_drained |= messages == 1;
+            assert_eq!(kinds.iter().filter(|kind| kind.is_lore()).count(), 4, "eviction leaves the window, at {size}");
+            continue;
+        };
+        assert!(history_drained, "every message but the pinned one goes before the first entry, at {size}");
+        let headers: Vec<&str> = run.entries.iter().map(|entry| entry.header.as_str()).collect();
+        assert_eq!(headers, order[..headers.len()], "a prefix of the drop order at {size}");
+        assert_eq!((run.count, run.strategy), (headers.len(), EvictionStrategy::Priority));
+        assert_eq!(run.estimate_sum, run.entries.iter().map(|entry| entry.estimate).sum::<i64>());
+        most_dropped = most_dropped.max(headers.len());
+    }
+    assert!(history_evicted_alone, "the oldest messages go while every entry stays");
+    assert_eq!(most_dropped, 4, "constant entries drop like the rest");
+}
+
+#[test]
+fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() {
+    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    let huge = "The old mill turns its wheel through every season of the long valley year. ".repeat(40);
+    let entries = json!([
+        {"comment": "Huge", "constant": true, "enabled": false, "content": huge},
+        {"comment": "Small", "constant": true, "priority": 1, "content": "The mill burned."}
+    ]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, 4);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let fitting = estimate_total(&chat, &config);
+    set_context_size(&mut chat, &config, fitting + 1024);
+    config.update_lore_entry("World", 0, &map(json!({"enabled": true}))).unwrap();
+    let snapshot = plan(&chat, &config, &NoCounts);
+    let kinds = selected_kinds(&snapshot);
+    assert_eq!(kinds.iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count(), 9, "every message kept");
+    assert_eq!(kinds.iter().filter(|kind| kind.is_lore()).count(), 1, "the small entry kept");
+    let [run] = snapshot.plan.rejected.as_slice() else {
+        panic!("one run expected: {:?}", snapshot.plan.rejected);
+    };
+    let headers: Vec<&str> = run.entries.iter().map(|entry| entry.header.as_str()).collect();
+    assert_eq!(headers, ["Lore (early) · Huge"]);
+}
+
+#[test]
+fn a_long_chat_completions_history_leaves_room_for_lore_that_fits() {
+    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    let entry =
+        |comment: &str| json!({"comment": comment, "constant": true, "content": format!("{comment} keeps the mill.")});
+    let entries = json!([entry("One"), entry("Two"), entry("Three"), entry("Four")]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
+    populate_long_transcript(&mut chat, 300);
+    set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);
+    set_context_size(&mut chat, &config, 3952);
+    let snapshot = plan(&chat, &config, &NoCounts);
+    assert_eq!(
+        selected_kinds(&snapshot).iter().filter(|kind| kind.is_lore()).count(),
+        4,
+        "{:?}",
+        snapshot.plan.rejected
+    );
 }
 
 struct StampedCounts {

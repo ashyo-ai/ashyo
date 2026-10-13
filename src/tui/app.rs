@@ -798,9 +798,15 @@ impl App {
                 self.answered(|mode| matches!(mode, Mode::Edit(_) | Mode::Text(_)));
             }
             Action::AddEntry(target, value) => {
+                let lore = matches!(target, Target::Item(Kind::LoreBook, ..));
+                let added = value.as_array().map_or(0, Vec::len).saturating_sub(1);
                 self.set(target, value)?;
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.open_text(Some("text"), String::new());
+                    if lore {
+                        library.open_entry(added);
+                    } else {
+                        library.open_text(Some("text"), String::new());
+                    }
                 }
             }
             Action::Reset(target) => self.reset(target)?,
@@ -1280,6 +1286,10 @@ impl App {
                 self.runtime.save_library_object(kind, Some(&name), &name, &one(&key, value))?;
                 return Ok(());
             }
+            Target::LoreEntry(book, index, key) => {
+                self.runtime.update_lore_entry(&book, index, &one(key, value))?;
+                return Ok(());
+            }
             Target::Credential(..) | Target::Login(..) => return Ok(()),
             Target::Ui(key) => {
                 self.runtime.update_ui(&one(key, value))?;
@@ -1747,6 +1757,7 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
         Kind::Character => {
             settings_patch!(character: Some(name.ok_or(Failure::refusal("A character is always selected."))?))
         }
+        Kind::LoreBook => return Err(Failure::refusal("A chat uses its character's lore book.")),
     })
 }
 

@@ -9,8 +9,9 @@ use super::node::{
 use super::refusal::Refusal;
 use super::schema::*;
 use super::value::normalize_optional_string;
-use super::{Config, Error, Result, VERSION, builtin, defaults};
+use super::{Config, Error, LORE_BOOK, Result, VERSION, builtin, defaults};
 use crate::files::read_optional;
+use crate::text::is_blank;
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
@@ -24,6 +25,7 @@ const TOP_LEVEL_KEYS: &[&str] = &[
     "system_prompts",
     "personas",
     "characters",
+    "lore_books",
     "defaults",
 ];
 
@@ -136,6 +138,16 @@ fn shipped<T: Shipped>(root: &Map<String, Value>) -> Result<Vec<T>> {
     items(root.get(T::KEY), &path, T::builtins(), no_check)
 }
 
+fn characters(root: &Map<String, Value>, books: &[LoreBook]) -> Result<Vec<Character>> {
+    let path = field_path("config", Character::KEY);
+    items(root.get(Character::KEY), &path, Character::builtins(), |object, path| match object.get(LORE_BOOK) {
+        Some(Value::String(name)) if !is_blank(name) && !books.iter().any(|book| book.name == *name) => {
+            Err(invalid(field_path(path, LORE_BOOK), Refusal::WrongType))
+        }
+        _ => Ok(()),
+    })
+}
+
 fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
     const PATH: &str = "config.sampler_presets";
     let empty = Map::new();
@@ -186,6 +198,7 @@ impl Config {
         let (connection_presets, presets) = connection_presets(root)?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
         let sampler_presets = sampler_presets(root)?;
+        let lore_books = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
         let mut config = Config {
             version,
             ui,
@@ -199,7 +212,8 @@ impl Config {
             instruct_templates: shipped(root)?,
             system_prompts: shipped(root)?,
             personas: shipped(root)?,
-            characters: shipped(root)?,
+            characters: characters(root, &lore_books)?,
+            lore_books,
             defaults: Default::default(),
         };
         let (defaults, key) = defaults::load(root, &config)?;

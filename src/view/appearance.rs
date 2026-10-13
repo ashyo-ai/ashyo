@@ -112,7 +112,12 @@ pub fn appearance_values(ui: &Map<String, Value>) -> Vec<(&'static AppearanceFie
             let value = ui.get(field.key).cloned().unwrap_or(Value::Null);
             (
                 field,
-                ItemValue { display: display(&value, field.control, field.options, &[]), value, entries: Vec::new() },
+                ItemValue {
+                    display: display(&value, field.control, field.options, &[]),
+                    value,
+                    entries: Vec::new(),
+                    choices: None,
+                },
             )
         })
         .collect()

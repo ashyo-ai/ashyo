@@ -6,6 +6,7 @@ mod helpers;
 mod item;
 mod item_file;
 mod load;
+mod lore;
 pub(crate) mod node;
 mod refusal;
 mod save;
@@ -21,6 +22,8 @@ pub use error::{Error, Field, Result};
 pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
 pub(crate) use load::{API_KEY, HeldKey, HeldKeys};
+pub(crate) use lore::REGEX_FLAGS;
+pub use lore::{LORE_BOOK, join_keys, split_keys};
 pub use refusal::{Number, Refusal};
 pub use schema::*;
 
@@ -43,6 +46,7 @@ pub struct Config {
     pub system_prompts: Vec<SystemPrompt>,
     pub personas: Vec<Persona>,
     pub characters: Vec<Character>,
+    pub lore_books: Vec<LoreBook>,
     pub defaults: State,
 }
 
@@ -62,6 +66,7 @@ impl Default for Config {
             system_prompts: sorted_builtins(),
             personas: sorted_builtins(),
             characters: sorted_builtins(),
+            lore_books: Vec::new(),
             defaults: State::default(),
         }
     }

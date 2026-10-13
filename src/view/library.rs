@@ -5,11 +5,15 @@ use super::connection::{self, ConnectionFields, LibraryValue};
 use super::field::{Control, EntryAction, LabeledOption, ListEntry, NamedOption, Valued, display, valued};
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
-use crate::config::node::load_vec;
+use crate::config::node::{fields, load_vec};
 use crate::config::value as v;
-use crate::config::{Config, ContextRow, ContextSection, Greeting, Kind, Protocol, Provider, ProviderKey};
+use crate::config::{
+    Config, ContextRow, ContextSection, Greeting, Kind, LORE_BOOK, LoreEntry, Number, Protocol, Provider, ProviderKey,
+};
 
 pub const NEW_EXAMPLE: &str = "New example";
+
+pub const NEW_ENTRY: &str = "New entry";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryKind {
@@ -29,6 +33,7 @@ pub fn library_kinds() -> Vec<LibraryKind> {
         kind(Kind::InstructTemplate, "Instruct templates", "Instruct template"),
         kind(Kind::Persona, "Personas", "Persona"),
         kind(Kind::Character, "Characters", "Character"),
+        kind(Kind::LoreBook, "Lore books", "Lore book"),
     ]
 }
 
@@ -38,7 +43,7 @@ impl ContextSection {
     }
 
     pub fn locked(self) -> bool {
-        matches!(self, ContextSection::LoreEarly | ContextSection::LoreLate)
+        self.is_lore()
     }
 }
 
@@ -50,6 +55,7 @@ pub struct LibraryField<V> {
     pub text_only: bool,
     pub chat_only: bool,
     pub options: &'static [LabeledOption],
+    pub min: Option<Number>,
     pub value: V,
 }
 
@@ -58,10 +64,11 @@ pub struct ItemValue {
     pub value: Value,
     pub display: String,
     pub entries: Vec<ListEntry>,
+    pub choices: Option<Vec<String>>,
 }
 
 fn field(key: &'static str, label: &'static str, control: Control) -> LibraryField<()> {
-    LibraryField { key, label, control, text_only: false, chat_only: false, options: &[], value: () }
+    LibraryField { key, label, control, text_only: false, chat_only: false, options: &[], min: None, value: () }
 }
 
 fn text_only(field: LibraryField<()>) -> LibraryField<()> {
@@ -86,6 +93,9 @@ const PROMPT_POST_PROCESSING: &[LabeledOption] = &[
 
 const INCLUDE_NAMES: &[LabeledOption] =
     &[option("always", "Always"), option("never", "Never"), option("past_participants", "Past participants")];
+
+const LORE_POSITIONS: &[LabeledOption] =
+    &[option("before_char", "Before character"), option("after_char", "After character")];
 
 pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     use Control::{Boolean, Enum, Text, TextArea};
@@ -115,6 +125,11 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
             field("scenario", "Scenario", TextArea),
             field("greetings", "Greetings", Control::CheckboxList),
             field("example_messages", "Example messages", Control::TextList),
+            field(LORE_BOOK, "Lore book", Enum),
+        ],
+        Kind::LoreBook => vec![
+            LibraryField { min: Some(Number::Integer(0)), ..field("scan_depth", "Scan depth", Control::Number) },
+            field("entries", "Entries", Control::CheckboxList),
         ],
         Kind::InstructTemplate => vec![
             field("sequences_as_stop_strings", "Sequences as stop strings", Boolean),
@@ -139,17 +154,46 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
     }
 }
 
-valued! { LibraryField { key, label, control, text_only, chat_only, options } }
+pub(super) fn lore_entry_spec() -> Vec<LibraryField<()>> {
+    use Control::{Boolean, Enum, Keys, Number, Text, TextArea};
+    vec![
+        field("comment", "Comment", Text),
+        field("keys", "Keys", Keys),
+        field("secondary_keys", "Secondary keys", Keys),
+        field("selective", "Selective", Boolean),
+        field("constant", "Constant", Boolean),
+        field("case_sensitive", "Case-sensitive", Boolean),
+        field("enabled", "Enabled", Boolean),
+        field("insertion_order", "Insertion order", Number),
+        field("priority", "Priority", Number),
+        LibraryField { options: LORE_POSITIONS, ..field("position", "Position", Enum) },
+        field("content", "Content", TextArea),
+    ]
+}
 
-pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
+valued! { LibraryField { key, label, control, text_only, chat_only, options, min } }
+
+pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
     let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
     let (value, entries) = match (field.control, field.key) {
         (Control::CheckboxList, "rows") => context_row_entries(&value),
+        (Control::CheckboxList, "entries") => lore_entries(&value),
         (Control::CheckboxList, _) => greeting_entries(&value),
         (Control::TextList, _) => example_entries(&value),
         _ => (value, Vec::new()),
     };
-    ItemValue { display: display(&value, field.control, field.options, &[]), value, entries }
+    let choices = (field.key == LORE_BOOK).then(|| config.item_names(Kind::LoreBook));
+    ItemValue { display: display(&value, field.control, field.options, &[]), value, entries, choices }
+}
+
+pub fn lore_entry_fields(entry: &Value) -> Vec<LibraryField<ItemValue>> {
+    (lore_entry_spec().into_iter())
+        .map(|field| {
+            let value = entry.get(field.key).cloned().unwrap_or(Value::Null);
+            let display = display(&value, field.control, field.options, &[]);
+            field.with_value(ItemValue { value, display, entries: Vec::new(), choices: None })
+        })
+        .collect()
 }
 
 fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
@@ -166,14 +210,35 @@ fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
             let mut actions: Vec<EntryAction> =
                 moves.into_iter().filter(|(offered, _)| *offered).map(|(_, act)| act).collect();
             actions.push(EntryAction::EditPrefix);
-            let entry = ListEntry::new(Some(index), text, format!("{label} prefix"), actions).checked(row.enabled);
+            let entry = ListEntry::new(Some(index), text, format!("{label} prefix"), actions).checked(row.is_on());
             ListEntry { locked: row.section.locked(), ..entry }
         })
         .collect();
     let value = (rows.iter())
-        .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.enabled}))
+        .map(|row| json!({"section": row.section, "prefix": row.prefix, "enabled": row.is_on()}))
         .collect();
     (value, entries)
+}
+
+fn lore_entries(value: &Value) -> (Value, Vec<ListEntry>) {
+    let entries: Vec<LoreEntry> = load_vec(value, "entries").unwrap_or_else(|error| {
+        warn!("Showing no lore entries: they do not load: {error}");
+        Vec::new()
+    });
+    let last = entries.len().saturating_sub(1);
+    let title = |index: usize| format!("Entry {}", index + 1);
+    let mut rows: Vec<ListEntry> = (entries.iter().enumerate())
+        .map(|(index, entry)| {
+            let moves = [(index > 0, EntryAction::MoveUp), (index < last, EntryAction::MoveDown)];
+            let mut actions = vec![EntryAction::Edit];
+            actions.extend(moves.into_iter().filter(|(offered, _)| *offered).map(|(_, act)| act));
+            actions.push(EntryAction::Delete);
+            ListEntry::new(Some(index), entry.label(), title(index), actions).checked(entry.enabled)
+        })
+        .collect();
+    rows.push(ListEntry::new(None, NEW_ENTRY.to_owned(), title(entries.len()), Vec::new()));
+    let value = entries.iter().map(|entry| Value::Object(fields(entry))).collect();
+    (value, rows)
 }
 
 fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
@@ -297,7 +362,7 @@ pub(crate) fn library_item(
             fields: library_fields(kind)
                 .into_iter()
                 .map(|field| {
-                    let value = item_value(&fields, &field);
+                    let value = item_value(config, &fields, &field);
                     field.with_value(value)
                 })
                 .collect(),

@@ -1,3 +1,4 @@
+use ashyo::config::{LoreEntry, LorePosition};
 use ashyo::view::NEW_EXAMPLE;
 
 use super::*;
@@ -9,7 +10,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "Library");
     let kinds: Vec<&str> =
-        (rows.iter().take(8)).map(|row| row.split('│').next().unwrap().trim_start_matches('❯').trim()).collect();
+        (rows.iter().take(9)).map(|row| row.split('│').next().unwrap().trim_start_matches('❯').trim()).collect();
     assert_eq!(
         kinds,
         [
@@ -21,6 +22,7 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
             "Instruct templates",
             "Personas",
             "Characters",
+            "Lore books",
         ],
         "the kinds in order"
     );
@@ -267,6 +269,73 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(examples(&mut app), [whole, ""], "the add row adds a blank example");
     assert_eq!((box_title(&mut app), written(&mut app).text()), ("Example 2".to_owned(), ""), "its text open");
+}
+
+#[test]
+fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
+    let (mut app, _events) = start("lore-board");
+    let entries = json!({"entries": [{"comment": "The mill", "keys": ["mill"]}]});
+    app.runtime.save_library_object(Kind::LoreBook, None, "World", entries.as_object().unwrap()).unwrap();
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::LoreBook);
+    let entries = |app: &mut App| app.runtime.config().lore_book("World").unwrap().entries.clone();
+    select_row(&mut app, "Entries", 0);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert!(!entries(&mut app)[0].enabled, "enter flips the entry's checkbox");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(entries(&mut app)[1], LoreEntry::default(), "a new entry with the new-entry values");
+    assert_eq!(library(&mut app).rows[0].label, "Entry 2", "its board open");
+    assert_eq!(library(&mut app).current().unwrap().label, "Comment", "on its first field");
+    assert_eq!(footer(&mut app), "enter: change, esc: back");
+    set_field(&mut app, "Comment", 0, "Dragons");
+    set_field(&mut app, "Keys", 0, "dragon, /wyrms?/i");
+    set_field(&mut app, "Priority", 0, "7");
+    select_row(&mut app, "Constant", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    pick(&mut app, "Position", 0, "After character");
+    write_field(&mut app, "Content", 0, "Dragons nest on the ridge.");
+    let dragons = LoreEntry {
+        comment: "Dragons".to_owned(),
+        keys: vec!["dragon".to_owned(), "/wyrms?/i".to_owned()],
+        constant: true,
+        priority: Some(7),
+        position: LorePosition::AfterChar,
+        content: "Dragons nest on the ridge.".to_owned(),
+        ..LoreEntry::default()
+    };
+    assert_eq!(entries(&mut app)[1], dragons);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(entry_text(&mut app).as_deref(), Some("Dragons"), "esc goes back to the book, on the entry's row");
+    assert_eq!(footer(&mut app), "enter: change, tab: actions, esc: close");
+    run_act(&mut app, "Move up");
+    assert_eq!(entries(&mut app)[0], dragons);
+    run_act(&mut app, "Edit");
+    assert_eq!(value_of(&mut app, "Comment", 0).0, "Dragons", "the moved entry's board");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+}
+
+#[test]
+fn a_character_s_lore_book_is_chosen_from_the_books() {
+    let (mut app, _events) = start("character-book");
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Character);
+    select_row(&mut app, "Lore book", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["None"], "a list with no book in it");
+    press(&mut app, &[KeyCode::Esc]);
+    app.runtime.save_library_object(Kind::LoreBook, None, "World", &Map::new()).unwrap();
+    app.refresh();
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(list_labels(&mut app), ["None", "World"]);
+    choose(&mut app, "World");
+    let book = |app: &mut App| {
+        let config = app.runtime.config();
+        config.characters.iter().find(|character| character.name == shown(app)).unwrap().lore_book.clone()
+    };
+    assert_eq!(book(&mut app).as_deref(), Some("World"));
+    pick(&mut app, "Lore book", 0, "None");
+    assert_eq!(book(&mut app), None);
 }
 
 #[test]

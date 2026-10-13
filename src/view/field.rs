@@ -12,6 +12,7 @@ pub enum Control {
     CheckboxList,
     Enum,
     Json,
+    Keys,
     Login,
     ModelPicker,
     ModelProviderPicker,
@@ -26,6 +27,7 @@ pub enum Control {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
 pub enum EntryAction {
+    Edit,
     #[strum(serialize = "Move up")]
     MoveUp,
     #[strum(serialize = "Move down")]

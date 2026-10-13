@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use strum::IntoStaticStr;
 
+use super::lore::{activate_lore, collect_lore_candidates};
 use crate::chat::{self, Chat, Message, Result, Turn};
 use crate::config::{Config, ContextSection, ContextTemplate, Kind};
 use crate::prompt::{
@@ -37,6 +38,8 @@ pub enum Collector {
     ConnectionTest,
     #[strum(serialize = "/sysgen prompt")]
     Sysgen,
+    #[strum(serialize = "Lore book")]
+    LoreBook,
 }
 
 impl Collector {
@@ -45,17 +48,29 @@ impl Collector {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Trigger {
     #[default]
-    #[strum(serialize = "Always included")]
     Always,
+    Constant,
+    Matched {
+        key: String,
+    },
+    MatchedWith {
+        key: String,
+        secondary: String,
+    },
 }
 
 impl Trigger {
-    pub fn label(&self) -> &'static str {
-        self.into()
+    pub fn label(&self) -> String {
+        match self {
+            Trigger::Always => "Always included".to_owned(),
+            Trigger::Constant => "Constant".to_owned(),
+            Trigger::Matched { key } => format!("Matched “{key}”"),
+            Trigger::MatchedWith { key, secondary } => format!("Matched “{key}” and “{secondary}”"),
+        }
     }
 }
 
@@ -171,10 +186,13 @@ fn collect_context_row_candidates(
     chat: &Chat,
     config: &Config,
     inputs: &Inputs,
+    transcript: &Transcript,
 ) -> Result<()> {
     let template = chat.context_template(config)?;
+    let book = chat.character(config)?.lore_book.as_deref().and_then(|name| config.lore_book(name));
+    let lore = book.map(|book| activate_lore(book, transcript, inputs));
     let mut seen = Vec::new();
-    for row in inputs.rows.iter().filter(|row| row.enabled) {
+    for row in inputs.rows.iter().filter(|row| row.is_on()) {
         if seen.contains(&row.section) {
             continue;
         }
@@ -211,7 +229,12 @@ fn collect_context_row_candidates(
             ContextSection::Scenario => {
                 collect(CandidateKind::Scenario, Collector::Scenario, Kind::Character, "scenario")?
             }
-            ContextSection::SystemPrompt | ContextSection::LoreEarly | ContextSection::LoreLate => {}
+            ContextSection::LoreEarly | ContextSection::LoreLate => {
+                if let Some(lore) = &lore {
+                    collect_lore_candidates(candidates, template, lore, row.section);
+                }
+            }
+            ContextSection::SystemPrompt => {}
         }
     }
     Ok(())
@@ -293,9 +316,14 @@ pub(crate) fn collect_sysgen_candidate(
     Ok(Candidate::new(CandidateKind::SysgenPrompt, Role::System, content, CHAT_MESSAGE_PRIORITY, Collector::Sysgen))
 }
 
-pub(crate) fn collect_fixed_candidates(chat: &Chat, config: &Config, inputs: &Inputs) -> Result<Vec<Candidate>> {
+pub(crate) fn collect_fixed_candidates(
+    chat: &Chat,
+    config: &Config,
+    inputs: &Inputs,
+    transcript: &Transcript,
+) -> Result<Vec<Candidate>> {
     let mut candidates = Vec::new();
     collect_system_prompt_candidate(&mut candidates, chat, config)?;
-    collect_context_row_candidates(&mut candidates, chat, config, inputs)?;
+    collect_context_row_candidates(&mut candidates, chat, config, inputs, transcript)?;
     Ok(candidates)
 }

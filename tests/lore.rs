@@ -1,0 +1,157 @@
+use std::sync::Arc;
+
+use ashyo::chat::{Chat, HumanMessage, Message, Turn};
+use ashyo::config::{Config, Kind};
+use ashyo::context::{ParityDeltas, RequestType, Snapshot};
+use ashyo::prompt::{Candidate, Inputs, Role};
+use ashyo::provider::{koboldcpp, openrouter};
+use serde_json::{Value, json};
+
+use crate::chats;
+use crate::estimate;
+use crate::json;
+use crate::transcript;
+
+use chats::{chat, stage_context};
+use estimate::{NoCounts, estimator, full_snapshot};
+use json::map;
+use transcript::{add_model_turn, add_user_turn, tail_turn_id};
+
+fn book_config(scan_depth: i64, entries: Value) -> Config {
+    let rows = json!([
+        {"section": "system_prompt"},
+        {"section": "lore_early", "prefix": "Lore: "},
+        {"section": "character"},
+        {"section": "lore_late", "prefix": "Late: "}
+    ]);
+    let mut config = chats::config(rows);
+    let book = json!({"scan_depth": scan_depth, "entries": entries});
+    config.create_item(Kind::LoreBook, None, "World", &map(book)).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config
+}
+
+fn lore(snapshot: &Snapshot) -> Vec<(String, String)> {
+    let items = snapshot.plan.candidates.iter().filter(|item| item.kind.is_lore());
+    items.map(|item| (item.content.clone(), item.provenance.trigger.label())).collect()
+}
+
+fn fired(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn: Option<&str>) -> Vec<String> {
+    lore(&full_snapshot(chat, config, request_type, skipped_turn)).into_iter().map(|(content, _)| content).collect()
+}
+
+fn keyed(content: &str, keys: &[&str]) -> Value {
+    json!({"keys": keys, "content": content})
+}
+
+#[test]
+fn keys_match_as_sillytavern_s_defaults_do() {
+    let entries = json!([
+        keyed("Part of a word.", &["cat"]),
+        keyed("A word of its own.", &["keeper"]),
+        keyed("Several words anywhere.", &["old mill"]),
+        {"keys": ["river"], "case_sensitive": true, "content": "Case-sensitive."},
+        keyed("A regular expression.", &["/riv(er)?\\b/i"]),
+        keyed("A name and its message.", &["{{user}}: The"]),
+        {"keys": ["mill"], "selective": true, "secondary_keys": ["dragon", "river"], "content": "Both keys."},
+        {"keys": ["mill"], "selective": true, "secondary_keys": ["dragon"], "content": "No secondary."},
+        {"keys": ["mill"], "selective": true, "secondary_keys": [], "content": "Not selective."},
+        {"constant": true, "content": "Always."},
+        {"constant": true, "enabled": false, "content": "Disabled."},
+        keyed("A slash left unescaped.", &["/a/b/"])
+    ]);
+    let mut config = book_config(2, entries);
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "The Old Mill stands by the RIVER, where a catalog-keeper waits.");
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let fired = |content: &str, trigger: &str| (content.to_owned(), trigger.to_owned());
+    assert_eq!(
+        lore(&snapshot),
+        [
+            fired("A word of its own.", "Matched “keeper”"),
+            fired("Several words anywhere.", "Matched “old mill”"),
+            fired("A regular expression.", "Matched “/riv(er)?\\b/i”"),
+            fired("A name and its message.", "Matched “{{user}}: The”"),
+            fired("Both keys.", "Matched “mill” and “river”"),
+            fired("Not selective.", "Matched “mill”"),
+            fired("Always.", "Constant"),
+        ]
+    );
+}
+
+#[test]
+fn the_scan_window_is_the_last_messages_the_prompt_is_built_from() {
+    let mut config = book_config(2, json!([keyed("Dragons.", &["dragon"]), {"constant": true, "content": "Always."}]));
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "A dragon circles the tower.");
+    add_model_turn(&mut chat, "It lands on the wall.");
+    add_user_turn(&mut chat, "Then?");
+    let completion = RequestType::Completion;
+    assert_eq!(fired(&chat, &config, completion, None), ["Always."], "the oldest message is past the window");
+    Arc::make_mut(&mut chat.turns)[1].enabled = false;
+    assert_eq!(fired(&chat, &config, completion, None), ["Dragons.", "Always."], "a disabled turn is skipped");
+    Arc::make_mut(&mut chat.turns)[1].enabled = true;
+    add_model_turn(&mut chat, "The dragon roars.");
+    let tail = tail_turn_id(&chat);
+    assert_eq!(fired(&chat, &config, RequestType::CompletionContinue, None), ["Dragons.", "Always."]);
+    let swipe = RequestType::CompletionSwipe;
+    assert_eq!(fired(&chat, &config, swipe, Some(&tail)), ["Always."], "the message swiped is not scanned");
+    let draft = Turn {
+        parent: chat.leaf().map(str::to_owned),
+        ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Is the dragon gone?".to_owned())))
+    };
+    Arc::make_mut(&mut chat.turns).pop();
+    let planned = estimator(&NoCounts)
+        .freeze_prompt_snapshot((&chat, Some(&draft), None), &config, &ParityDeltas::default(), completion, None, false)
+        .unwrap();
+    assert_eq!(lore(&planned).len(), 2, "the new user message is scanned");
+    config.update_item(Kind::LoreBook, "World", &map(json!({"scan_depth": 0}))).unwrap();
+    assert_eq!(fired(&chat, &config, completion, None), ["Always."], "a depth of 0 fires only constants");
+}
+
+fn rendered_book() -> Value {
+    json!([
+        {"constant": true, "insertion_order": 200, "content": "Second, about {{char}}."},
+        {"constant": true, "insertion_order": 100, "content": "First."},
+        {"constant": true, "insertion_order": 200, "content": "Third."},
+        {"constant": true, "insertion_order": 50, "position": "after_char", "content": "Late."},
+        {"constant": true, "insertion_order": 10, "content": ""}
+    ])
+}
+
+#[test]
+fn entries_render_under_their_row_in_order_with_the_prefix_once() {
+    let mut config = book_config(2, rendered_book());
+    let rows = json!([
+        {"section": "lore_early", "prefix": "Lore: ", "enabled": false},
+        {"section": "lore_late", "prefix": "Late: ", "enabled": false}
+    ]);
+    stage_context(&mut config, json!({"rows": rows}));
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.candidates, RequestType::Completion);
+    let expected = "Lore: First.\nSecond, about Assistant.\nThird.\nLate: Late.User:\nHello.\n\nAssistant:\n";
+    assert_eq!(prompt.as_deref(), Some(expected), "the Lore rows render although the template turns them off");
+}
+
+fn messages(config: &Config, chat: &Chat) -> Vec<(Role, String)> {
+    let candidates: Vec<Candidate> = full_snapshot(chat, config, RequestType::Completion, None).plan.candidates;
+    let messages = Inputs::freeze(chat, config).unwrap().build_chat_completions_messages(&candidates);
+    messages.into_iter().map(|message| (message.role, message.content)).collect()
+}
+
+#[test]
+fn chat_completions_sends_each_entry_as_a_system_message() {
+    let mut config = book_config(2, rendered_book());
+    stage_context(&mut config, json!({"rows": [{"section": "lore_early", "prefix": "Lore: "}]}));
+    let mut chat = chat(&mut config, openrouter::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let system = |content: &str| (Role::System, content.to_owned());
+    let user = (Role::User, "Hello.".to_owned());
+    let squashed = [system("Lore: First.\n\nSecond, about Assistant.\n\nThird."), user.clone()];
+    assert_eq!(messages(&config, &chat), squashed);
+    stage_context(&mut config, json!({"squash_system_messages": false}));
+    let apart = [system("Lore: First."), system("Second, about Assistant."), system("Third."), user];
+    assert_eq!(messages(&config, &chat), apart);
+}

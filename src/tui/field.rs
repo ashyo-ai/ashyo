@@ -1,4 +1,4 @@
-use ashyo::config::{Kind, ProviderKey};
+use ashyo::config::{Kind, ProviderKey, join_keys, split_keys};
 use ashyo::view::{Control, LabeledOption, ListEntry, NamedOption, Number, SamplerField};
 use ratatui::style::Color;
 use serde::Serialize;
@@ -17,6 +17,7 @@ pub enum Target {
     SystemPrompt,
     Participant(Kind, &'static str),
     Item(Kind, String, String),
+    LoreEntry(String, usize, &'static str),
     Shown(Kind),
     Ui(&'static str),
     Credential(ProviderKey, String),
@@ -117,6 +118,7 @@ impl Field {
         match &self.value {
             Value::Null => String::new(),
             Value::String(text) => text.clone(),
+            Value::Array(keys) if self.control == Control::Keys => join_keys(keys.iter().filter_map(Value::as_str)),
             Value::Array(items) if lines(self.control) => items
                 .iter()
                 .map(|item| match item {
@@ -146,6 +148,7 @@ impl Field {
             control if lines(control) => {
                 Ok(Value::from(text.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>()))
             }
+            Control::Keys => Ok(Value::from(split_keys(text))),
             Control::Json | Control::Orderable => {
                 serde_json::from_str(text).map_err(|error| format!("Invalid JSON: {error}."))
             }

@@ -6,7 +6,7 @@ use crate::chat::{Chat, Result, Timestamp};
 use crate::config::Config;
 use crate::prompt::{Candidate, Inputs, Role};
 
-use super::{Budget, Estimate, EvictionRun, collect_fixed_candidates};
+use super::{Budget, Estimate, EvictionRun, Transcript, collect_fixed_candidates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -84,14 +84,14 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn frame(
-        chat: &Chat,
+        (chat, transcript): (&Chat, &Transcript),
         config: &Config,
         inputs: Inputs,
         budget: Option<Budget>,
         request_type: RequestType,
         skipped_turn: Option<&str>,
     ) -> Result<Snapshot> {
-        let candidates = collect_fixed_candidates(chat, config, &inputs)?;
+        let candidates = collect_fixed_candidates(chat, config, &inputs, transcript)?;
         Ok(Snapshot::from_plan(Plan::new(candidates), inputs, budget, request_type, skipped_turn))
     }
 

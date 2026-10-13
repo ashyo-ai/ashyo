@@ -58,6 +58,8 @@ pub enum Error {
     UnknownItemKey { kind: Kind, key: String },
     #[error("Missing key \"{key}\" in this {kind}.")]
     MissingItemKey { kind: Kind, key: String },
+    #[error("This lore book has no entry {}.", .index + 1)]
+    UnknownLoreEntry { index: usize },
 }
 
 impl Error {
@@ -92,7 +94,8 @@ impl Error {
             | Error::UnknownItemKind { .. }
             | Error::UnsupportedVersion { .. }
             | Error::UnknownItemKey { .. }
-            | Error::MissingItemKey { .. } => true,
+            | Error::MissingItemKey { .. }
+            | Error::UnknownLoreEntry { .. } => true,
             Error::Io { .. }
             | Error::Parse(_)
             | Error::NoConfigDir
@@ -126,7 +129,8 @@ impl Error {
             | Error::UnknownItemKind { .. }
             | Error::UnsupportedVersion { .. }
             | Error::UnknownItemKey { .. }
-            | Error::MissingItemKey { .. } => None,
+            | Error::MissingItemKey { .. }
+            | Error::UnknownLoreEntry { .. } => None,
         }
     }
 }

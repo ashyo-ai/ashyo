@@ -32,6 +32,8 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
     config.create_item(Kind::ChatCompletions, None, "Warm", &map(json!({"temperature": 1.5}))).unwrap();
     config.create_item(Kind::TextCompletions, None, "Cold", &map(json!({"top_k": 5}))).unwrap();
     config.update_item(Kind::Persona, "User", &map(json!({"display_name": "Mike"}))).unwrap();
+    let world = json!({"scan_depth": 3, "entries": [{"keys": ["mill"], "priority": 2, "content": "It burned."}]});
+    config.create_item(Kind::LoreBook, None, "World", &map(world)).unwrap();
     let items = [
         (Kind::Connection, "Local"),
         (Kind::ChatCompletions, "Warm"),
@@ -41,6 +43,7 @@ fn every_kind_exports_its_full_fields_and_imports_back_under_a_free_name() {
         (Kind::InstructTemplate, "ChatML"),
         (Kind::Persona, "User"),
         (Kind::Character, "Assistant"),
+        (Kind::LoreBook, "World"),
     ];
     for (kind, name) in items {
         let text = config.export_item(kind, name).unwrap();
@@ -129,6 +132,20 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
     import(&mut config, json!({"kind": "context_template", "name": "Bare"})).unwrap();
     let bare = config.context_templates.iter().find(|template| template.name == "Bare").unwrap();
     assert!(bare.rows.is_empty(), "the type's default, not the built-in's");
+}
+
+#[test]
+fn a_character_s_book_travels_by_name_and_a_name_no_book_has_is_cleared() {
+    let mut config = Config::default();
+    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
+    let file = |book: &str| json!({"kind": "character", "name": "Nyx", "description": "", "lore_book": book});
+    let book = |config: &Config, name: &str| {
+        config.characters.iter().find(|character| character.name == name).unwrap().lore_book.clone()
+    };
+    import(&mut config, file("World")).unwrap();
+    assert_eq!(book(&config, "Nyx"), Some("World".to_owned()));
+    import(&mut config, file("Elsewhere")).unwrap();
+    assert_eq!(book(&config, "Nyx (2)"), None, "the character arrives without a book");
 }
 
 #[test]

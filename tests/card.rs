@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::PathBuf;
 
-use ashyo::config::{Character, Config, Error, Greeting, Kind};
+use ashyo::config::{Character, Config, Error, Greeting, Kind, LoreEntry, LorePosition};
 use ashyo::runtime::{self};
+use serde_json::{Map, Value, json};
 
+use crate::json::map;
 use crate::scratch;
 
 fn fixture(name: &str) -> Vec<u8> {
@@ -229,6 +231,74 @@ fn a_card_whose_name_is_taken_gets_a_suffix_and_keeps_its_display_name() {
     assert_eq!(config.import_character_card(&fixture("v2.json")).unwrap(), "Nyx (2)");
     assert_eq!(config.import_character_card(&fixture("v2.json")).unwrap(), "Nyx (3)");
     assert_eq!(character(&config, "Nyx (3)").display_name, "Nyx");
+}
+
+fn entry(keys: &[&str], insertion_order: i64, position: LorePosition, content: &str) -> LoreEntry {
+    LoreEntry { keys: strings(keys), insertion_order, position, content: content.to_owned(), ..LoreEntry::default() }
+}
+
+#[test]
+fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
+    let body = json!({"spec": "chara_card_v2", "data": {"name": "Nyx", "character_book": {
+    "name": "Border lore", "description": "Dropped.", "scan_depth": 4, "token_budget": 512,
+    "recursive_scanning": true, "extensions": {"x": 1},
+    "entries": [
+        {"keys": ["pass", "ridge"], "content": "Snow closes the pass.\r\nAlways.", "extensions": {},
+         "enabled": false, "insertion_order": 10, "case_sensitive": true, "priority": 3, "id": 7,
+         "comment": "Passes", "selective": true, "secondary_keys": ["snow"], "constant": true,
+         "position": "before_char"}
+    ]}}});
+    let (config, name) = import(body.to_string().as_bytes());
+    assert_eq!(character(&config, &name).lore_book.as_deref(), Some("Border lore"));
+    let book = config.lore_book("Border lore").unwrap();
+    assert_eq!(book.scan_depth, 4);
+    let passes = LoreEntry {
+        comment: "Passes".to_owned(),
+        secondary_keys: strings(&["snow"]),
+        selective: true,
+        constant: true,
+        case_sensitive: true,
+        enabled: false,
+        priority: Some(3),
+        ..entry(&["pass", "ridge"], 10, LorePosition::BeforeChar, "Snow closes the pass.\nAlways.")
+    };
+    assert_eq!(book.entries, [passes]);
+}
+
+#[test]
+fn a_card_s_book_is_read_as_leniently_as_the_rest_of_the_card() {
+    let body = json!({"name": "Zed", "character_book": {"scan_depth": "3", "entries": [
+        {"keys": ["a", 5, null, "b"], "content": 7, "comment": [], "enabled": "yes", "insertion_order": "15",
+         "priority": "high", "position": "middle", "selective": "true", "secondary_keys": "c"},
+        {},
+        "not an entry",
+        {"priority": 2.6, "insertion_order": -4.0}
+    ]}});
+    let (config, _) = import(body.to_string().as_bytes());
+    let book = config.lore_book("Zed").unwrap();
+    assert_eq!(book.scan_depth, 3, "a number written as text");
+    let blank = entry(&[], 100, LorePosition::AfterChar, "");
+    let wrong = LoreEntry { insertion_order: 15, ..entry(&["a", "b"], 100, LorePosition::AfterChar, "") };
+    let real = LoreEntry { priority: Some(3), ..entry(&[], -4, LorePosition::AfterChar, "") };
+    assert_eq!(book.entries, [wrong, blank, real], "each wrong or missing field at its new-entry value");
+}
+
+#[test]
+fn a_card_s_book_is_named_after_its_character_unless_it_has_a_name_and_takes_a_free_name() {
+    let card = |book: Value| json!({"name": "Nyx", "character_book": book}).to_string();
+    let entries = json!([{"keys": ["inn"], "content": "One room."}]);
+    let mut config = Config::default();
+    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    let empty = card(json!({"name": "Lore", "entries": [], "scan_depth": 4}));
+    assert_eq!(config.import_character_card(empty.as_bytes()).unwrap(), "Nyx");
+    assert_eq!(config.item_names(Kind::LoreBook), ["World"], "a book with no entries creates no item");
+    assert_eq!(character(&config, "Nyx").lore_book, None, "nor takes the default character's book");
+    for (book, name) in [(json!({"name": " ", "entries": entries}), "Nyx"), (json!({"entries": entries}), "Nyx (2)")] {
+        let imported = config.import_character_card(card(book).as_bytes()).unwrap();
+        assert_eq!(character(&config, &imported).lore_book.as_deref(), Some(name));
+    }
+    assert_eq!(config.item_names(Kind::LoreBook), ["Nyx", "Nyx (2)", "World"]);
 }
 
 #[test]

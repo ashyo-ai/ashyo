@@ -236,6 +236,7 @@ item!(
     super::schema::SystemPrompt,
     super::schema::Persona: display_name,
     super::schema::Character: display_name,
+    super::schema::LoreBook,
 );
 
 pub(crate) trait Shipped: Item {

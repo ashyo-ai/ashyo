@@ -1,6 +1,8 @@
 use ashyo::config::{Kind, ProviderKey};
 use ashyo::runtime::{self, Runtime};
-use ashyo::view::{Control, LibraryItem, LibraryKind, library_kinds};
+use ashyo::view::{
+    Control, ItemValue, LibraryField, LibraryItem, LibraryKind, Number, library_kinds, lore_entry_fields,
+};
 use ratatui::text::Line;
 use serde_json::{Value, json};
 
@@ -24,6 +26,8 @@ pub struct Library {
     pub names: Vec<Vec<String>>,
     pub shown: Vec<Option<String>>,
     items: Vec<Vec<Section>>,
+    entries: Vec<Value>,
+    entry: Option<usize>,
 }
 
 impl Board<Library> {
@@ -36,6 +40,8 @@ impl Board<Library> {
             names: vec![Vec::new(); count],
             shown: vec![None; count],
             items: vec![Vec::new(); count],
+            entries: Vec::new(),
+            entry: None,
         };
         let _ = library.load(runtime);
         Board::new(library)
@@ -50,6 +56,7 @@ impl Board<Library> {
     pub fn show(&mut self, kind: Kind, name: String) {
         if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
             self.content.shown[index] = Some(name);
+            self.content.entry = None;
             self.cursor = 0;
         }
     }
@@ -67,6 +74,7 @@ impl Library {
         let config = runtime.config();
         let mut failure = None;
         self.provider = None;
+        self.entries = Vec::new();
         for (index, kind) in self.kinds.iter().enumerate() {
             let names = config.item_names(kind.key);
             let shown =
@@ -75,8 +83,14 @@ impl Library {
                 None => Vec::new(),
                 Some(name) => match runtime.library_item(kind.key, Some(name), None, None) {
                     Ok(item) => {
-                        if let LibraryItem::Connection(item) = &item {
-                            self.provider = item.connection_provider;
+                        match &item {
+                            LibraryItem::Connection(item) => self.provider = item.connection_provider,
+                            LibraryItem::Fields(item) if kind.key == Kind::LoreBook => {
+                                let entries = item.fields.iter().find(|field| field.key == "entries");
+                                let entries = entries.and_then(|field| field.value.value.as_array());
+                                self.entries = entries.cloned().unwrap_or_default();
+                            }
+                            _ => {}
                         }
                         item_sections(kind.key, name, &item)
                     }
@@ -89,6 +103,7 @@ impl Library {
             self.names[index] = names;
             self.shown[index] = shown;
         }
+        self.entry = self.entry.filter(|&index| index < self.entries.len());
         failure.map_or(Ok(()), Err)
     }
 
@@ -118,6 +133,12 @@ impl Content for Library {
 
     fn sections(&self, index: usize) -> Vec<Section> {
         let kind = &self.kinds[index];
+        if kind.key == Kind::LoreBook
+            && let (Some(name), Some(entry)) = (&self.shown[index], self.entry)
+            && let Some(value) = self.entries.get(entry)
+        {
+            return entry_sections(name, entry, value);
+        }
         let Some(name) = &self.shown[index] else {
             return vec![
                 Section::top(vec![
@@ -192,6 +213,42 @@ impl Content for Library {
     fn provider(&self) -> Option<ProviderKey> {
         self.provider
     }
+
+    fn open(&mut self, index: usize) {
+        self.entry = Some(index);
+    }
+
+    fn opened(&self) -> Option<usize> {
+        self.entry
+    }
+
+    fn back(&mut self) -> Option<usize> {
+        self.entry.take()
+    }
+}
+
+fn number_field(field: Field, min: Option<Number>) -> (Field, Option<String>) {
+    let step = Some(Number::Integer(1));
+    (field.integer(true, min, None, step), limits(min, None, step))
+}
+
+fn field_rows(target: Target, field: &LibraryField<ItemValue>) -> Vec<Row> {
+    let options = match &field.value.choices {
+        None => field::choices(field.options),
+        Some(choices) => {
+            let names = choices.iter().map(|name| (Value::String(name.clone()), name.clone()));
+            [(Value::Null, "None".to_owned())].into_iter().chain(names).collect()
+        }
+    };
+    let edit = Field::new(target, field.control, field.value.value.clone()).options(options);
+    let (edit, note) = if field.control == Control::Number { number_field(edit, field.min) } else { (edit, None) };
+    Row::field(field.label, field.value.display.clone(), edit).note_if(note).with_entries(&field.value.entries)
+}
+
+fn entry_sections(book: &str, index: usize, entry: &Value) -> Vec<Section> {
+    let fields = lore_entry_fields(entry);
+    let rows = fields.iter().flat_map(|field| field_rows(Target::LoreEntry(book.to_owned(), index, field.key), field));
+    vec![Section::new(format!("Entry {}", index + 1), rows.collect())]
 }
 
 fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
@@ -199,15 +256,8 @@ fn item_sections(kind: Kind, name: &str, item: &LibraryItem) -> Vec<Section> {
     let mut sections = Vec::new();
     match item {
         LibraryItem::Fields(item) => {
-            let mut rows = Vec::new();
-            for field in &item.fields {
-                let edit = Field::new(target(field.key), field.control, field.value.value.clone())
-                    .options(field::choices(field.options));
-                rows.extend(
-                    Row::field(field.label, field.value.display.clone(), edit).with_entries(&field.value.entries),
-                );
-            }
-            sections.push(Section::top(rows));
+            let rows = item.fields.iter().flat_map(|field| field_rows(target(field.key), field));
+            sections.push(Section::top(rows.collect()));
         }
         LibraryItem::Samplers(item) => {
             let fields = &item.fields.sampler_fields;

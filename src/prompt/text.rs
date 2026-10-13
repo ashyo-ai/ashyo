@@ -7,10 +7,9 @@ use crate::config::{ContextSection, IncludeNames};
 use crate::context::RequestType;
 use crate::text::{WHITESPACE, trim_whitespace};
 
-pub(super) struct RowUnit {
+pub(super) struct RowUnit<'a> {
     pub index: usize,
-    pub prefix: String,
-    pub content: String,
+    pub prefix: &'a str,
 }
 
 fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
@@ -19,7 +18,8 @@ fn section_kinds(section: ContextSection) -> &'static [CandidateKind] {
         ContextSection::Persona => &[CandidateKind::Persona],
         ContextSection::Character => &[CandidateKind::CharacterDescription, CandidateKind::CharacterPersonality],
         ContextSection::Scenario => &[CandidateKind::Scenario],
-        ContextSection::LoreEarly | ContextSection::LoreLate => &[],
+        ContextSection::LoreEarly => &[CandidateKind::LoreEarly],
+        ContextSection::LoreLate => &[CandidateKind::LoreLate],
     }
 }
 
@@ -49,44 +49,43 @@ impl Inputs {
         expand_participant_names(text, &self.persona, &self.character)
     }
 
-    pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit> {
+    pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit<'_>> {
+        let found: Vec<(usize, CandidateKind)> = (items.iter().enumerate())
+            .filter(|(_, item)| item.kind.is_context_row())
+            .map(|(at, item)| (at, item.kind))
+            .collect();
         let mut units = Vec::new();
         let mut seen = Vec::new();
-        for row in self.rows.iter().filter(|row| row.enabled) {
+        for row in self.rows.iter().filter(|row| row.is_on()) {
             if seen.contains(&row.section) {
                 continue;
             }
             seen.push(row.section);
-            let mut first = true;
+            let mut prefix = row.prefix.as_str();
             for &kind in section_kinds(row.section) {
-                if let Some(index) = items.iter().position(|item| item.kind == kind) {
-                    let prefix = if first { row.prefix.as_str() } else { "" };
-                    units.push(RowUnit {
-                        index,
-                        prefix: self.expand_row_text(prefix),
-                        content: self.expand_row_text(&items[index].content),
-                    });
-                    first = false;
+                for &(index, _) in found.iter().filter(|(_, found)| *found == kind) {
+                    units.push(RowUnit { index, prefix });
+                    prefix = "";
                 }
             }
         }
         units
     }
 
+    pub(super) fn render_row_unit(&self, items: &[Candidate], unit: &RowUnit) -> String {
+        format!("{}{}", self.expand_row_text(unit.prefix), self.expand_row_text(&items[unit.index].content))
+    }
+
     fn render_rows(&self, items: &[Candidate]) -> String {
-        self.row_units(items)
-            .iter()
-            .map(|unit| format!("{}{}", unit.prefix, unit.content))
-            .collect::<Vec<_>>()
-            .join("\n")
+        let units = self.row_units(items);
+        units.iter().map(|unit| self.render_row_unit(items, unit)).collect::<Vec<_>>().join("\n")
     }
 
     pub fn render_context_row_item(&self, items: &[Candidate], index: usize) -> Option<String> {
         let units = self.row_units(items);
         let position = units.iter().position(|unit| unit.index == index)?;
-        let unit = &units[position];
         let newline = if position + 1 < units.len() { "\n" } else { "" };
-        Some(format!("{}{}{newline}", unit.prefix, unit.content))
+        Some(format!("{}{newline}", self.render_row_unit(items, &units[position])))
     }
 
     fn speaker_name<'a>(&'a self, role: Role, item: Option<Speech<'a>>) -> &'a str {

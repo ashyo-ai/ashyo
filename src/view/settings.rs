@@ -82,7 +82,7 @@ impl ChatSettings {
         let template_fields = |kind: Kind, template: Map<String, Value>| -> Vec<LibraryField<ItemValue>> {
             (library::library_fields(kind).into_iter())
                 .map(|field| {
-                    let value = library::item_value(&template, &field);
+                    let value = library::item_value(config, &template, &field);
                     field.with_value(value)
                 })
                 .collect()
@@ -125,6 +125,7 @@ impl ChatSettings {
                 display: display(&banned_tokens, Control::BannedTokens, &[], &[]),
                 value: banned_tokens,
                 entries: Vec::new(),
+                choices: None,
             },
             persona: state.persona(config)?.name.clone(),
             character: state.character(config)?.name.clone(),

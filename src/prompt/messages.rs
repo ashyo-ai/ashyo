@@ -70,9 +70,10 @@ fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessa
     messages
 }
 
-fn chat_completions_content(units: &[RowUnit], index: usize, item: &Candidate) -> String {
+fn chat_completions_content(inputs: &Inputs, units: &[RowUnit], items: &[Candidate], index: usize) -> String {
+    let item = &items[index];
     match units.iter().find(|unit| unit.index == index) {
-        Some(unit) if item.kind.is_context_row() => format!("{}{}", unit.prefix, unit.content),
+        Some(unit) if item.kind.is_context_row() => inputs.render_row_unit(items, unit),
         _ => item.content.clone(),
     }
 }
@@ -83,7 +84,7 @@ impl Inputs {
         if !item.kind.is_context_row() {
             return item.content.clone();
         }
-        chat_completions_content(&self.row_units(items), index, item)
+        chat_completions_content(self, &self.row_units(items), items, index)
     }
 
     fn squashes(&self, role: Role, kind: CandidateKind) -> bool {
@@ -122,7 +123,10 @@ impl Inputs {
     pub fn build_chat_completions_messages(&self, selected: &[Candidate]) -> Vec<ChatMessage> {
         let units = self.row_units(selected);
         let messages = selected.iter().enumerate().map(|(index, item)| {
-            (self.squashes(item.role, item.kind), message(item.role, chat_completions_content(&units, index, item)))
+            (
+                self.squashes(item.role, item.kind),
+                message(item.role, chat_completions_content(self, &units, selected, index)),
+            )
         });
         let messages = self.post_process(squash(messages));
         trace!("Rendered the chat-completions messages: {messages:?}");

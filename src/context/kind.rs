@@ -24,6 +24,8 @@ pub enum Origin {
     ContextTemplate,
     #[strum(serialize = "Chat history")]
     ChatHistory,
+    #[strum(serialize = "Lore book")]
+    LoreBook,
 }
 
 impl Origin {
@@ -51,6 +53,7 @@ enum Fact {
     Label,
     Ordinal,
     Participant,
+    Entry,
 }
 
 impl Fact {
@@ -58,7 +61,7 @@ impl Fact {
         match self {
             Fact::Label => "",
             Fact::Ordinal => " ",
-            Fact::Participant => " · ",
+            Fact::Participant | Fact::Entry => " · ",
         }
     }
 
@@ -74,6 +77,7 @@ impl Fact {
                 Some((index + 1).to_string())
             }
             Fact::Participant => item.participant.clone(),
+            Fact::Entry => item.lore.as_ref().map(|lore| lore.label.clone()).filter(|label| !label.is_empty()),
         }
     }
 }
@@ -82,6 +86,7 @@ struct KindEntry {
     kind: CandidateKind,
     evictable: bool,
     header: &'static [Fact],
+    origin: Option<Origin>,
 }
 
 struct CategoryEntry {
@@ -96,7 +101,11 @@ struct CategoryEntry {
 const LABEL_HEADER: &[Fact] = &[Fact::Label];
 
 const fn kind(kind: CandidateKind) -> KindEntry {
-    KindEntry { kind, evictable: false, header: LABEL_HEADER }
+    KindEntry { kind, evictable: false, header: LABEL_HEADER, origin: None }
+}
+
+const fn lore(kind: CandidateKind) -> KindEntry {
+    KindEntry { kind, evictable: true, header: &[Fact::Label, Fact::Entry], origin: Some(Origin::LoreBook) }
 }
 
 const CATEGORIES: &[CategoryEntry] = &[
@@ -121,9 +130,12 @@ const CATEGORIES: &[CategoryEntry] = &[
                 kind: CandidateKind::CharacterExampleMessages,
                 evictable: true,
                 header: &[Fact::Label, Fact::Participant],
+                origin: None,
             },
             kind(CandidateKind::Scenario),
             kind(CandidateKind::Persona),
+            lore(CandidateKind::LoreEarly),
+            lore(CandidateKind::LoreLate),
         ],
     },
     CategoryEntry {
@@ -136,6 +148,7 @@ const CATEGORIES: &[CategoryEntry] = &[
             kind: CandidateKind::ChatMessage,
             evictable: true,
             header: &[Fact::Label, Fact::Ordinal, Fact::Participant],
+            origin: None,
         }],
     },
 ];
@@ -221,9 +234,10 @@ impl Candidate {
 
     pub fn presentation(&self, chat: Option<&Chat>, draft: Option<&Turn>) -> Presentation {
         let category = category_entry(self.kind);
+        let origin = find_kind(self.kind).and_then(|(_, entry)| entry.origin);
         Presentation {
             category: category.category,
-            origin: category.origin,
+            origin: origin.unwrap_or(category.origin),
             eviction: if self.kind.is_evictable() { Eviction::Overflow } else { Eviction::Never },
             header: self.header(chat, draft),
         }

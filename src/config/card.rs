@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
-use super::{Config, Error, Kind, Result};
+use super::{Config, Error, Kind, LORE_BOOK, Result};
 use crate::text::trim_whitespace;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -145,7 +145,65 @@ fn greetings(content: &Map<String, Value>) -> Vec<Value> {
         .collect()
 }
 
-fn read_card(body: &[u8]) -> Result<(String, Map<String, Value>)> {
+fn number(value: Option<&Value>) -> Option<i64> {
+    let real = match value? {
+        Value::Number(number) => return number.as_i64().or_else(|| number.as_f64().map(|real| real.round() as i64)),
+        Value::String(text) => trim_whitespace(text).parse::<f64>().ok()?,
+        _ => return None,
+    };
+    real.is_finite().then(|| real.round() as i64)
+}
+
+fn flag(entry: &Map<String, Value>, key: &str, default: bool) -> bool {
+    entry.get(key).and_then(Value::as_bool).unwrap_or(default)
+}
+
+fn texts(entry: &Map<String, Value>, key: &str) -> Vec<Value> {
+    let keys = entry.get(key).and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    keys.iter().filter(|key| key.is_string()).cloned().collect()
+}
+
+fn lore_entry(entry: &Map<String, Value>) -> Value {
+    let position = match entry.get("position").and_then(Value::as_str) {
+        Some("before_char") => "before_char",
+        _ => "after_char",
+    };
+    json!({
+        "comment": field(entry, "comment"),
+        "keys": texts(entry, "keys"),
+        "secondary_keys": texts(entry, "secondary_keys"),
+        "selective": flag(entry, "selective", false),
+        "constant": flag(entry, "constant", false),
+        "case_sensitive": flag(entry, "case_sensitive", false),
+        "enabled": flag(entry, "enabled", true),
+        "insertion_order": number(entry.get("insertion_order")).unwrap_or(100),
+        "priority": number(entry.get("priority")),
+        "position": position,
+        "content": field(entry, "content"),
+    })
+}
+
+fn lore_book(content: &Map<String, Value>, character: &str) -> Option<(String, Map<String, Value>)> {
+    let book = content.get("character_book")?.as_object()?;
+    let entries = book.get("entries").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let entries: Vec<Value> = entries.iter().filter_map(Value::as_object).map(lore_entry).collect();
+    if entries.is_empty() {
+        return None;
+    }
+    let name = match trim_whitespace(&field(book, "name")) {
+        "" => character.to_owned(),
+        name => name.to_owned(),
+    };
+    let scan_depth = number(book.get("scan_depth")).filter(|depth| *depth >= 0).unwrap_or(2);
+    let mut values = Map::new();
+    values.insert("scan_depth".to_owned(), Value::from(scan_depth));
+    values.insert("entries".to_owned(), Value::Array(entries));
+    Some((name, values))
+}
+
+type Card = (String, Map<String, Value>, Option<(String, Map<String, Value>)>);
+
+fn read_card(body: &[u8]) -> Result<Card> {
     let text = resolve_payload(body)?;
     let card = match serde_json::from_str(&text) {
         Ok(Value::Object(card)) => card,
@@ -166,13 +224,22 @@ fn read_card(body: &[u8]) -> Result<(String, Map<String, Value>)> {
     let examples = example_blocks(&field(content, "mes_example"));
     values.insert("example_messages".to_owned(), Value::Array(examples));
     values.insert("greetings".to_owned(), Value::Array(greetings(content)));
-    Ok((name, values))
+    let book = lore_book(content, &name);
+    Ok((name, values, book))
 }
 
 impl Config {
     pub fn import_character_card(&mut self, body: &[u8]) -> Result<String> {
-        let (name, mut values) = read_card(body)?;
+        let (name, mut values, book) = read_card(body)?;
         values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
+        let book = match book {
+            Some((book, book_values)) => {
+                let free = free_name(&self.lore_books, &book);
+                Value::String(self.create_item(Kind::LoreBook, None, &free, &book_values)?)
+            }
+            None => Value::Null,
+        };
+        values.insert(LORE_BOOK.to_owned(), book);
         let free = free_name(&self.characters, &name);
         self.create_item(Kind::Character, None, &free, &values)
     }

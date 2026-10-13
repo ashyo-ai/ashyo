@@ -76,6 +76,7 @@ fn selection_path(kind: Kind) -> &'static str {
         Kind::InstructTemplate => "prompt.instruct_template",
         Kind::Persona => "participants.persona",
         Kind::Character => "participants.character",
+        Kind::LoreBook => "lore_book",
     }
 }
 
@@ -128,6 +129,7 @@ impl State {
             Kind::InstructTemplate => self.prompt.instruct_template.preset.as_deref(),
             Kind::Persona => Some(&self.participants.persona.preset),
             Kind::Character => Some(&self.participants.character.preset),
+            Kind::LoreBook => None,
         }
     }
 
@@ -143,6 +145,7 @@ impl State {
             Kind::InstructTemplate => self.prompt.instruct_template.preset = name,
             Kind::Persona => self.participants.persona.preset = participant(name),
             Kind::Character => self.participants.character.preset = participant(name),
+            Kind::LoreBook => {}
         }
     }
 
@@ -152,7 +155,7 @@ impl State {
             Kind::ChatCompletions => Some(&self.samplers.chat_completions.overrides),
             Kind::TextCompletions => Some(&self.samplers.text_completions.overrides),
             Kind::SystemPrompt => Some(&self.prompt.system_prompt.overrides),
-            Kind::ContextTemplate | Kind::InstructTemplate => None,
+            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => None,
             Kind::Persona => Some(&self.participants.persona.overrides),
             Kind::Character => Some(&self.participants.character.overrides),
         }
@@ -164,7 +167,7 @@ impl State {
             Kind::ChatCompletions => Ok(&mut self.samplers.chat_completions.overrides),
             Kind::TextCompletions => Ok(&mut self.samplers.text_completions.overrides),
             Kind::SystemPrompt => Ok(&mut self.prompt.system_prompt.overrides),
-            Kind::ContextTemplate | Kind::InstructTemplate => Err(Error::NoOverrides { kind }),
+            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => Err(Error::NoOverrides { kind }),
             Kind::Persona => Ok(&mut self.participants.persona.overrides),
             Kind::Character => Ok(&mut self.participants.character.overrides),
         }

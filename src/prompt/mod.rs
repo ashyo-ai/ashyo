@@ -47,6 +47,10 @@ pub enum CandidateKind {
     Scenario,
     #[strum(serialize = "Character · Example Messages", props(overview = "Example messages"))]
     CharacterExampleMessages,
+    #[strum(serialize = "Lore (early)", props(overview = "Lore (early)"))]
+    LoreEarly,
+    #[strum(serialize = "Lore (late)", props(overview = "Lore (late)"))]
+    LoreLate,
     #[strum(serialize = "Turn", props(overview = "Chat Message"))]
     ChatMessage,
     #[strum(serialize = "User Filler Message", props(overview = "User Filler Message"))]
@@ -64,8 +68,20 @@ impl CandidateKind {
                 | CandidateKind::CharacterDescription
                 | CandidateKind::CharacterPersonality
                 | CandidateKind::Scenario
+                | CandidateKind::LoreEarly
+                | CandidateKind::LoreLate
         )
     }
+
+    pub fn is_lore(self) -> bool {
+        matches!(self, CandidateKind::LoreEarly | CandidateKind::LoreLate)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Lore {
+    pub entry: usize,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +94,7 @@ pub struct Candidate {
     pub content: String,
     pub priority: i32,
     pub source_message: Option<chat::Message>,
+    pub lore: Option<Lore>,
     pub estimate: Estimate,
     pub provenance: Provenance,
 }
@@ -93,6 +110,7 @@ impl Candidate {
             content,
             priority,
             source_message: None,
+            lore: None,
             estimate: Estimate::default(),
             provenance: Provenance::new(collector),
         }

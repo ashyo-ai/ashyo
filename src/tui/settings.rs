@@ -371,6 +371,7 @@ impl Settings {
             Kind::InstructTemplate => Some(s.instruct_template.clone()),
             Kind::Persona => Some(s.persona.clone()),
             Kind::Character => Some(s.character.clone()),
+            Kind::LoreBook => None,
         }
     }
 
@@ -386,7 +387,7 @@ impl Settings {
                 (s.samplers.sampler_fields.iter()).filter(|field| field.value.overridden).count()
             }
             Kind::SystemPrompt => usize::from(s.system_prompt.is_some()),
-            Kind::ContextTemplate | Kind::InstructTemplate => 0,
+            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => 0,
             Kind::Persona => usize::from(self.descriptions[0].overridden),
             Kind::Character => usize::from(self.descriptions[1].overridden),
         }

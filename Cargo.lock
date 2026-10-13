@@ -58,6 +58,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
  "crossterm",
+ "fancy-regex 0.16.2",
  "fern",
  "icu_calendar",
  "icu_datetime",

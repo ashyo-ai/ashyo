@@ -76,6 +76,16 @@ pub trait Content {
     fn deletion(&self, row: &Row) -> Option<(String, Option<String>, Action)>;
 
     fn provider(&self) -> Option<ProviderKey>;
+
+    fn open(&mut self, _index: usize) {}
+
+    fn opened(&self) -> Option<usize> {
+        None
+    }
+
+    fn back(&mut self) -> Option<usize> {
+        None
+    }
 }
 
 pub enum Run {
@@ -542,6 +552,7 @@ impl<C: Content> Board<C> {
     }
 
     pub fn highlight(&mut self, index: usize) {
+        self.content.back();
         self.category = index;
         self.cursor = 0;
         self.offset = 0;
@@ -762,8 +773,28 @@ impl<C: Content> Board<C> {
         command
     }
 
+    pub fn open_entry(&mut self, index: usize) {
+        self.content.open(index);
+        self.cursor = 0;
+        self.offset = 0;
+        self.follow = true;
+        self.rebuild();
+    }
+
+    fn close_entry(&mut self) -> bool {
+        let Some(index) = self.content.back() else {
+            return false;
+        };
+        self.rebuild();
+        let row = self.rows.iter().position(|row| row.entry.as_ref().is_some_and(|entry| entry.index == Some(index)));
+        self.cursor = row.unwrap_or_else(|| self.first());
+        self.follow = true;
+        true
+    }
+
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match key.code {
+            KeyCode::Esc if self.close_entry() => {}
             KeyCode::Esc => return Command::Back,
             KeyCode::Left => self.on_rows = false,
             KeyCode::Right => self.on_rows = true,
@@ -827,8 +858,11 @@ impl<C: Content> Board<C> {
         };
         if entry.index.is_none() {
             let mut list = field.value.as_array().cloned().unwrap_or_default();
-            let blank =
-                if field.control == Control::TextList { json!("") } else { json!({"text": "", "enabled": true}) };
+            let blank = match (&field.target, field.control) {
+                (Target::Item(Kind::LoreBook, ..), _) => json!({}),
+                (_, Control::TextList) => json!(""),
+                _ => json!({"text": "", "enabled": true}),
+            };
             list.push(blank);
             return Command::Do(Action::AddEntry(field.target.clone(), Value::Array(list)));
         }
@@ -856,6 +890,11 @@ impl<C: Content> Board<C> {
             Some(value.as_str().unwrap_or_default().to_owned())
         };
         match action {
+            EntryAction::Edit => {
+                if let Some(index) = self.entry().and_then(|(entry, _)| entry.index) {
+                    self.open_entry(index);
+                }
+            }
             EntryAction::MoveUp | EntryAction::MoveDown => {
                 let up = action == EntryAction::MoveUp;
                 let moved = self.set_entry(|list, index| {
@@ -1175,19 +1214,21 @@ impl<C: Content> Board<C> {
     pub fn footer(&self) -> Footer {
         let keys = match &self.mode {
             Mode::Rows => {
-                if !self.on_rows {
-                    "← →: switch pane, esc: close"
+                let keys = if !self.on_rows {
+                    "← →: switch pane"
                 } else if self.entry().is_some_and(|(entry, _)| entry.locked) {
-                    "tab: actions, esc: close"
+                    "tab: actions"
                 } else if !self.actions().is_empty() {
-                    "enter: change, tab: actions, esc: close"
+                    "enter: change, tab: actions"
                 } else if (self.field()).is_some_and(|field| !lists(field.control) || self.entry().is_some())
                     || self.current().is_some_and(|row| row.runs.is_some())
                 {
-                    "enter: change, esc: close"
+                    "enter: change"
                 } else {
-                    "← →: switch pane, esc: close"
-                }
+                    "← →: switch pane"
+                };
+                let escape = if self.content.opened().is_some() { "back" } else { "close" };
+                return Footer { note: self.note(), keys: format!("{keys}, esc: {escape}") };
             }
             Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
                 popup.keys()

@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 use strum::{EnumProperty, IntoEnumIterator};
 
+use super::lore::LORE_BOOK;
 use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
@@ -29,6 +30,8 @@ pub enum Kind {
     Persona,
     #[strum(serialize = "character", props(path = "config.characters", file = "character"))]
     Character,
+    #[strum(serialize = "lore book", props(path = "config.lore_books", file = "lore_book"))]
+    LoreBook,
 }
 
 impl Kind {
@@ -41,7 +44,7 @@ impl Kind {
 
     pub fn default_name(self) -> Option<&'static str> {
         match self {
-            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => None,
+            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions | Kind::LoreBook => None,
             Kind::SystemPrompt => Some(builtin::DEFAULT_SYSTEM_PROMPT),
             Kind::ContextTemplate => Some(builtin::DEFAULT_CONTEXT_TEMPLATE),
             Kind::InstructTemplate => Some(builtin::DEFAULT_INSTRUCT_TEMPLATE),
@@ -55,7 +58,7 @@ impl Kind {
             items.iter().any(|item| item.name() == name)
         }
         match self {
-            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => false,
+            Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions | Kind::LoreBook => false,
             Kind::SystemPrompt => named(builtin::system_prompts(), name),
             Kind::ContextTemplate => named(builtin::context_templates(), name),
             Kind::InstructTemplate => named(builtin::instruct_templates(), name),
@@ -64,7 +67,7 @@ impl Kind {
         }
     }
 
-    fn path(self) -> &'static str {
+    pub(super) fn path(self) -> &'static str {
         self.get_str("path").expect("every kind has a config path")
     }
 
@@ -118,6 +121,10 @@ macro_rules! with_items {
                 let $items = &$($mut)? $config.characters;
                 $body
             }
+            Kind::LoreBook => {
+                let $items = &$($mut)? $config.lore_books;
+                $body
+            }
         }
     };
 }
@@ -166,6 +173,13 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
     }
 }
 
+fn check_overridable(kind: Kind, key: &str) -> Result<()> {
+    if kind == Kind::Character && key == LORE_BOOK {
+        return Err(Error::NotOverridable { key: key.to_owned() });
+    }
+    Ok(())
+}
+
 fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Result<String> {
     let name = trim_whitespace(name);
     if name.is_empty() {
@@ -178,7 +192,7 @@ fn validate_name<T: Item>(items: &[T], name: &str, allowed: Option<usize>) -> Re
     Ok(name.to_owned())
 }
 
-fn decode_values<T: Node>(
+pub(super) fn decode_values<T: Node>(
     items: &[T],
     kind: Kind,
     values: &Map<String, Value>,
@@ -276,10 +290,12 @@ impl Config {
     }
 
     pub(crate) fn decode_field(&self, kind: Kind, key: &str, value: &Value, path: &str) -> Result<Value> {
+        check_overridable(kind, key)?;
         with_items!(self, kind, &items => decode_field(items, key, value, path))
     }
 
     pub(crate) fn check_field(&self, kind: Kind, key: &str, path: &str) -> Result<()> {
+        check_overridable(kind, key)?;
         with_items!(self, kind, &items => check_field(items, key, path))
     }
 
@@ -290,6 +306,7 @@ impl Config {
         name: &str,
         values: &Map<String, Value>,
     ) -> Result<String> {
+        self.check_lore_book(kind, values)?;
         let mut fields = self.current_fields(kind, source)?;
         if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
             fields.remove(DISPLAY_NAME);
@@ -324,10 +341,15 @@ impl Config {
     }
 
     pub fn rename_item(&mut self, kind: Kind, name: &str, new_name: &str) -> Result<String> {
-        with_items!(self, kind, &mut items => rename(items, kind, name, new_name))
+        let renamed = with_items!(self, kind, &mut items => rename(items, kind, name, new_name))?;
+        if kind == Kind::LoreBook {
+            self.repoint_lore_book(name, Some(&renamed));
+        }
+        Ok(renamed)
     }
 
     pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
+        self.check_lore_book(kind, values)?;
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
         self.drop_foreign_account(kind, name, provider, values);
@@ -335,6 +357,10 @@ impl Config {
     }
 
     pub fn delete_item(&mut self, kind: Kind, name: &str) -> Result<()> {
-        with_items!(self, kind, &mut items => delete(items, kind, name))
+        with_items!(self, kind, &mut items => delete(items, kind, name))?;
+        if kind == Kind::LoreBook {
+            self.repoint_lore_book(name, None);
+        }
+        Ok(())
     }
 }

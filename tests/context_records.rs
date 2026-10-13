@@ -49,8 +49,9 @@ fn planned(
     budget: Option<Budget>,
 ) -> Snapshot {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, skipped_turn).unwrap();
     let transcript = Transcript::new(chat, skipped_turn, None);
+    let mut snapshot =
+        Snapshot::frame((chat, &transcript), config, inputs, budget, request_type, skipped_turn).unwrap();
     estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
     snapshot
 }
@@ -1398,6 +1399,41 @@ fn a_priority_eviction_round_trips_through_the_record() {
     assert_eq!(rejected.len(), 1);
     assert_eq!(rejected[0].strategy, EvictionStrategy::Priority);
     assert_eq!(rejected[0].strategy.label(), "Evicted by priority to fit the context budget.");
+}
+
+#[test]
+fn lore_items_and_their_evictions_round_trip_through_the_record() {
+    let (_, store) = scratch("record-lore");
+    let mut config = config();
+    let rows = json!([{"section": "system_prompt"}, {"section": "lore_late"}]);
+    config.update_item(Kind::ContextTemplate, "Default", &map(json!({"rows": rows}))).unwrap();
+    let road = "The road beyond the village climbs past the quarry, the shrine and the burned watchtower.";
+    let entries = json!([
+        {"comment": "Mill", "keys": ["mill"], "priority": 1, "position": "after_char", "content": "It burned."},
+        {"comment": "Road", "constant": true, "position": "after_char", "content": road}
+    ]);
+    config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
+    add_user_turn(&mut chat, "Tell me about the mill.");
+    let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
+    let budget = Budget::new(total + 1024 - 5, 1024, 0);
+    let (message, snapshot) = generate_priced(&store, &config, &mut chat, "A reply.", &NoCounts, Some(budget));
+    let record = read_record(&store, &message);
+    let lore = record_items(&store, &record).into_iter().find(|item| item["kind"] == "lore_late").unwrap();
+    assert_eq!(lore["lore"], json!({"entry": 0, "label": "Mill"}));
+    assert_eq!(lore["provenance"], json!({"collector": "lore_book", "trigger": {"kind": "matched", "key": "mill"}}));
+    let estimate = snapshot.plan.rejected[0].entries[0].estimate;
+    assert_eq!(
+        record["rejected"][0]["entries"],
+        json!([{"header": "Lore (late) · Road", "estimate": estimate}]),
+        "{record}"
+    );
+    let prompt = itemized(&store, &chat, &message);
+    let item = prompt.items.iter().find(|item| item.candidate.kind == CandidateKind::LoreLate).unwrap();
+    assert_eq!(item.presentation.header, "Lore (late) · Mill");
+    assert_eq!(item.candidate.provenance.trigger.label(), "Matched “mill”");
+    assert_eq!(prompt.snapshot.plan.rejected, snapshot.plan.rejected);
 }
 
 struct PromptCounter(usize);

@@ -6,9 +6,9 @@ use ashyo::runtime::{Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
-    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NEW_EXAMPLE,
-    NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display,
-    library_kinds,
+    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NEW_ENTRY,
+    NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields,
+    display, library_kinds, lore_entry_fields,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -244,6 +244,11 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
     assert_eq!(rows.value.value, json!([{"section": "character", "prefix": "C: ", "enabled": true}]));
     let character = entry(Some(0), Some(true), ("Character · C: ", "Character prefix"), false, &[EditPrefix]);
     assert_eq!(rows.value.entries, [character]);
+    let lore_off = json!({"rows": [{"section": "lore_early", "enabled": false}, {"section": "persona"}]});
+    runtime.save_library_object(Kind::ContextTemplate, Some("Story"), "Story", &map(lore_off)).unwrap();
+    let rows = find(&fields_item(&runtime, Kind::ContextTemplate, Some("Story")).fields, "rows").clone();
+    let checkboxes: Vec<&str> = rows.value.entries.iter().map(|entry| entry.checkbox.as_str()).collect();
+    assert_eq!((rows.value.display.as_str(), checkboxes), ("2 of 2 enabled", vec!["[x]", "[x]"]), "a Lore row is on");
     let shipped = fields_item(&runtime, Kind::ContextTemplate, None);
     let rows = &find(&shipped.fields, "rows").value.entries;
     assert_eq!(rows.len(), 6);
@@ -282,6 +287,58 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
 }
 
 #[test]
+fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
+    use EntryAction::{Delete, Edit, MoveDown, MoveUp};
+    let (_, runtime) = runtime("lore-book");
+    let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
+    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
+    let book = fields_item(&runtime, Kind::LoreBook, Some("World"));
+    assert_eq!(keys(&book.fields), ["scan_depth", "entries"]);
+    let depth = find(&book.fields, "scan_depth");
+    assert_eq!(
+        (depth.label, depth.control, depth.min, depth.value.display.as_str()),
+        ("Scan depth", Control::Number, Some(Number::Integer(0)), "2")
+    );
+    let list = find(&book.fields, "entries");
+    assert_eq!((list.label, list.value.display.as_str()), ("Entries", "1 of 2 enabled"));
+    let rows: Vec<(Option<usize>, &str, &str, &[EntryAction])> = (list.value.entries.iter())
+        .map(|entry| (entry.index, entry.checkbox.as_str(), entry.text.as_str(), entry.actions.as_slice()))
+        .collect();
+    let first: &[EntryAction] = &[Edit, MoveDown, Delete];
+    let last: &[EntryAction] = &[Edit, MoveUp, Delete];
+    assert_eq!(
+        rows,
+        [(Some(0), "[x]", "The mill", first), (Some(1), "[ ]", "road, /x,y/", last), (None, "", NEW_ENTRY, &[][..])],
+        "the comment, or the keys when there is none"
+    );
+    let entry = lore_entry_fields(&list.value.value[1]);
+    let labels: Vec<(&str, Control)> = entry.iter().map(|field| (field.label, field.control)).collect();
+    assert_eq!(
+        labels,
+        [
+            ("Comment", Control::Text),
+            ("Keys", Control::Keys),
+            ("Secondary keys", Control::Keys),
+            ("Selective", Control::Boolean),
+            ("Constant", Control::Boolean),
+            ("Case-sensitive", Control::Boolean),
+            ("Enabled", Control::Boolean),
+            ("Insertion order", Control::Number),
+            ("Priority", Control::Number),
+            ("Position", Control::Enum),
+            ("Content", Control::TextArea),
+        ]
+    );
+    let shown: Vec<&str> = entry.iter().map(|field| field.value.display.as_str()).collect();
+    assert_eq!(
+        shown,
+        ["None", "road, /x,y/", "None", "[ ]", "[ ]", "[ ]", "[ ]", "100", "None", "Before character", "None"]
+    );
+    let options: Vec<&str> = find(&entry, "position").options.iter().map(|option| option.label).collect();
+    assert_eq!(options, ["Before character", "After character"]);
+}
+
+#[test]
 fn the_library_kinds_name_their_items() {
     let kinds: Vec<(Kind, &str, &str)> =
         library_kinds().iter().map(|kind| (kind.key, kind.label, kind.singular)).collect();
@@ -296,6 +353,7 @@ fn the_library_kinds_name_their_items() {
             (Kind::InstructTemplate, "Instruct templates", "Instruct template"),
             (Kind::Persona, "Personas", "Persona"),
             (Kind::Character, "Characters", "Character"),
+            (Kind::LoreBook, "Lore books", "Lore book"),
         ]
     );
 }
@@ -531,7 +589,8 @@ fn chat_settings_list_the_choices() {
             text_only: true,
             chat_only: false,
             options: &[],
-            value: ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new() },
+            min: None,
+            value: ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None },
         }
     );
     assert_eq!(

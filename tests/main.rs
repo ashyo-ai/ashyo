@@ -31,6 +31,7 @@ mod config;
 mod context;
 mod context_records;
 mod item_file;
+mod lore;
 mod prompt;
 mod provider;
 mod runtime;

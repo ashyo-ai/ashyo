@@ -11,6 +11,8 @@ pub enum RejectionKind {
     #[default]
     #[strum(serialize = "Evicted messages")]
     EvictedRange,
+    #[strum(serialize = "Evicted lore entries")]
+    EvictedLore,
 }
 
 impl RejectionKind {
@@ -43,6 +45,12 @@ impl EvictionStrategy {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct EvictedEntry {
+    pub header: String,
+    pub estimate: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EvictionRun {
     pub kind: RejectionKind,
@@ -52,6 +60,8 @@ pub struct EvictionRun {
     pub estimate_sum: i64,
     pub policy: EvictionPolicy,
     pub strategy: EvictionStrategy,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<EvictedEntry>,
 }
 
 impl EvictionRun {
@@ -65,6 +75,18 @@ impl EvictionRun {
             estimate_sum: sum_context_estimates(&estimates),
             policy,
             strategy,
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn lore(items: &[&Candidate]) -> EvictionRun {
+        let entries = (items.iter())
+            .map(|item| EvictedEntry { header: item.header(None, None), estimate: item.estimate.value.unwrap_or(0) })
+            .collect();
+        EvictionRun {
+            kind: RejectionKind::EvictedLore,
+            entries,
+            ..EvictionRun::new(items, EvictionPolicy::Budget, EvictionStrategy::Priority)
         }
     }
 }

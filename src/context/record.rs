@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 
 use crate::chat::{Chat, MessageIds, Result, Timestamp};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
-use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Role};
 
 use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot, Store, hash_context_content};
 
@@ -102,6 +102,8 @@ struct ItemEntry {
     #[serde(default)]
     content_hash: String,
     provenance: Provenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lore: Option<Lore>,
     #[serde(default)]
     estimate: Estimate,
 }
@@ -117,6 +119,7 @@ impl ItemEntry {
             priority: item.priority,
             content_hash,
             provenance: item.provenance.clone(),
+            lore: item.lore.clone(),
             estimate: item.estimate,
         }
     }
@@ -359,6 +362,7 @@ fn decode_context_item(store: &Store, chat: &Chat, entry: ItemEntry) -> Result<C
         source_id: entry.source_id,
         participant: entry.participant,
         parent_id: entry.parent_id,
+        lore: entry.lore,
         estimate: entry.estimate,
         provenance: entry.provenance,
         ..Candidate::new(entry.kind, entry.role, content, entry.priority, collector)
@@ -422,7 +426,7 @@ mod tests {
     use super::*;
     use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
     use crate::config::Config;
-    use crate::context::{EvictionPolicy, EvictionStrategy, Method};
+    use crate::context::{EvictionPolicy, EvictionStrategy, Method, Transcript};
 
     #[test]
     fn the_stores_documents_round_trip_through_their_types() {
@@ -437,7 +441,9 @@ mod tests {
         chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, "Hello there.".to_owned()))));
         let inputs = Inputs::freeze(&chat, &config).unwrap();
         let budget = Some(Budget::new(1300, 1024, 0));
-        let mut snapshot = Snapshot::frame(&chat, &config, inputs, budget, RequestType::Completion, None).unwrap();
+        let transcript = Transcript::new(&chat, None, None);
+        let mut snapshot =
+            Snapshot::frame((&chat, &transcript), &config, inputs, budget, RequestType::Completion, None).unwrap();
         snapshot.plan.rejected = vec![EvictionRun::new(&[], EvictionPolicy::Budget, EvictionStrategy::Priority)];
         snapshot.measured_count = Some(Estimate::measured(42, Method::TokenCount));
         let message = ModelMessage::new(&chat, &config);

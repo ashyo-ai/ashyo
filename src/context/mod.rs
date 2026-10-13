@@ -7,6 +7,7 @@ mod eviction;
 mod gc;
 mod inspection;
 mod kind;
+mod lore;
 mod planner;
 mod record;
 mod snapshot;
@@ -28,7 +29,7 @@ pub use estimator::{
     Estimator, Overhead, Overview, OverviewCategory, OverviewChild, OverviewKey, PromptEstimate, ProviderCounts,
     build_prompt_overview, measure_context_row_item_weight,
 };
-pub use eviction::{EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
+pub use eviction::{EvictedEntry, EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
 pub use gc::{sweep_chat_context_records, sweep_chat_context_store};
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
