@@ -355,6 +355,32 @@ fn a_send_with_nothing_to_send_replies_to_the_transcript() {
 }
 
 #[test]
+fn a_sysgen_replies_as_the_system_to_a_prompt_it_does_not_keep() {
+    let name = "sysgen";
+    let runtime = runtime(name);
+    stage(&runtime, json!({}));
+    let (port, requests) = koboldcpp_tokens(&["The storm ", "passes."]);
+    let id = koboldcpp_chat(&runtime, port);
+    add_user_turn(&runtime, &id, "Hello.");
+    let events = run(&runtime, runtime.prepare_chat_sysgen(&id, "Describe the {{char}}.").unwrap());
+    assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
+    let body = requests.try_iter().find(|(path, _)| path == "/api/extra/generate/stream").unwrap().1;
+    let prompt = serde_json::from_str::<Value>(&body).unwrap()["prompt"].as_str().unwrap().to_owned();
+    assert!(prompt.contains("System:\nDescribe the Assistant.\n\n"), "{prompt}");
+    let chat = chat(&runtime, &id);
+    assert_eq!(chat.item_count(), 2, "the prompt is not kept");
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(
+        (message.role, message.participant.as_str(), message.content.as_str()),
+        (Role::System, "System", "The storm passes.")
+    );
+    assert_eq!(read_record(name, &id, &message.id).unwrap()["request_type"], "sysgen");
+    let snapshot = itemize(&runtime, &id, &message.id).prompt.unwrap().snapshot;
+    assert_eq!(snapshot.request_type.label(), "/sysgen");
+    assert_eq!(snapshot.plan.candidates.last().unwrap().content, "Describe the Assistant.");
+}
+
+#[test]
 fn a_send_needs_a_provider() {
     let runtime = runtime("send-no-provider");
     let id = runtime.create_chat(None);
@@ -1466,7 +1492,8 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     let id = codex_chat(&runtime);
     let margin = |runtime: &Runtime| {
         let connection = runtime.connection(&id).unwrap();
-        let snapshot = connection.freeze_prompt_snapshot(&chat(runtime, &id), RequestType::Completion, None, false);
+        let snapshot =
+            connection.freeze_prompt_snapshot(&chat(runtime, &id), RequestType::Completion, None, None, false);
         let snapshot = snapshot.unwrap();
         snapshot.budget.unwrap().margin
     };

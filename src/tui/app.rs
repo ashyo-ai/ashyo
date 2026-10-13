@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ashyo::auth::Method;
-use ashyo::chat::{SettingsPatch, Timestamp, TreeViewKind};
+use ashyo::chat::{Role, SettingsPatch, Timestamp, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
@@ -88,6 +88,7 @@ pub enum Focus {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Generate {
     Send(String),
+    Sysgen(String),
     Swipe(String),
     Continue(String),
 }
@@ -132,6 +133,7 @@ pub enum Action {
     RenameChat(String),
     DeleteChat(String),
     CloseChat,
+    AddMessage(Role, String),
     Generate(Generate),
     Inspect(Generate),
     Stop,
@@ -674,6 +676,10 @@ impl App {
                 self.chat = None;
                 self.show_next();
             }
+            Action::AddMessage(role, content) => {
+                let turn = runtime.add_message(&self.chat_id()?, role, &content)?;
+                self.put(turn);
+            }
             Action::Generate(generate) => {
                 self.generate(generate)?;
                 if matches!(self.boxes.last(), Some(Surface::Inspector(_))) {
@@ -686,6 +692,7 @@ impl App {
                 let request = runtime.start_request("prompt inspection", move |runtime| {
                     match &inspected {
                         Generate::Send(content) => runtime.inspect_chat_send(&id, content),
+                        Generate::Sysgen(prompt) => runtime.inspect_chat_sysgen(&id, prompt),
                         Generate::Swipe(turn) => runtime.inspect_chat_swipe(&id, turn),
                         Generate::Continue(turn) => runtime.inspect_chat_continue(&id, turn),
                     }
@@ -1315,6 +1322,7 @@ impl App {
         let runtime = &self.runtime;
         let generation = match &generate {
             Generate::Send(content) => runtime.prepare_chat_send(&id, content),
+            Generate::Sysgen(prompt) => runtime.prepare_chat_sysgen(&id, prompt),
             Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, turn),
             Generate::Continue(turn) => runtime.prepare_chat_continue(&id, turn),
         }?;

@@ -92,12 +92,14 @@ fn each_kind_has_its_category_origin_and_eviction() {
         (CandidateKind::CharacterExampleMessages, (Injections, template, Overflow)),
         (CandidateKind::ChatMessage, (ChatHistory, history, Overflow)),
         (CandidateKind::UserFillerMessage, (Injections, template, Never)),
+        (CandidateKind::SysgenPrompt, (Injections, template, Never)),
     ];
     for (kind, expected) in cases {
         assert_eq!(classify(kind), expected, "{kind:?}");
         assert_eq!(kind.is_evictable(), expected.2 == Overflow, "{kind:?} evictable as its eviction says");
     }
     assert_eq!(item(CandidateKind::UserFillerMessage).presentation(None, None).header, "User Filler Message");
+    assert_eq!(item(CandidateKind::SysgenPrompt).presentation(None, None).header, "/sysgen prompt");
 }
 
 #[test]
@@ -362,7 +364,7 @@ fn an_imported_card_renders_through_the_character_rows() {
     chat.update_settings(&mut config, &patch).unwrap();
     add_user_turn(&mut chat, "Hello.");
     let inputs = Inputs::freeze(&chat, &config).unwrap();
-    let prompt = inputs.render_text_completions_prompt(&candidates(&chat, &config), false).unwrap();
+    let prompt = inputs.render_text_completions_prompt(&candidates(&chat, &config), RequestType::Completion).unwrap();
     for present in [
         "About Nyx:",
         "A night-courier who knows every mountain pass. Nyx rides at dusk.",
@@ -405,7 +407,7 @@ fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight 
     let item_weight = items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
     let story_string = instruct.render_story_string(inputs, &selected);
     let messages = instruct.render_messages(inputs, &items, false);
-    let prefix = instruct.render_generation_prefix(inputs);
+    let prefix = instruct.render_generation_prefix(inputs, Role::Assistant);
     item_weight
         + row_weight
         + (measure_token_weight(&story_string) - row_weight)
@@ -417,8 +419,8 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
     let estimator = estimator(&NoCounts);
     let mut snapshot = snapshot(chat, config, request_type);
     estimate_every_item(&estimator, &mut snapshot);
-    let continuing = request_type == RequestType::CompletionContinue;
-    let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), continuing).unwrap();
+    let rendered =
+        snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), request_type).unwrap();
     let estimate = estimator.build_prompt_estimate(&snapshot);
     let drift = (estimate.total - estimate_token_weight(measure_token_weight(&rendered)).value.unwrap()).abs();
     let nodes = (snapshot.plan.selected.len() + estimate.overhead.len()) as i64;
@@ -427,7 +429,8 @@ fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapsh
 
 fn check_partition(chat: &Chat, config: &Config, label: &str) {
     let (snapshot, drift, nodes) = reconcile(chat, config, RequestType::Completion);
-    let rendered = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), false).unwrap();
+    let rendered =
+        snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type).unwrap();
     assert_eq!(measure_prompt_partition(&snapshot), measure_token_weight(&rendered), "{label}");
     assert!(drift <= nodes, "{label}: drift {drift} over {nodes} entries");
 }
@@ -1051,7 +1054,7 @@ fn plan_snapshot(
     overflow_retry: bool,
 ) -> ashyo::chat::Result<Snapshot> {
     estimator(provider).freeze_prompt_snapshot(
-        (chat, None),
+        (chat, None, None),
         config,
         &ParityDeltas::default(),
         request_type,
@@ -1083,8 +1086,8 @@ struct DenseCounts(i64);
 
 impl ProviderCounts for DenseCounts {
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let continuing = snapshot.request_type == RequestType::CompletionContinue;
-        let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), continuing)?;
+        let prompt =
+            snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)?;
         let characters = prompt.chars().count() as i64;
         Some((-(-characters).div_euclid(self.0), Method::TokenCount))
     }
@@ -1174,6 +1177,13 @@ fn eviction_pins_the_system_prompt_and_the_last_user_message() {
     add_system_turn(&mut chat, "Night falls.");
     let contents = selected_contents(&plan(&chat, &config, &NoCounts));
     assert_eq!(contents, [SYSTEM_PROMPT, LAST_QUESTION], "a system message is evicted, even the newest");
+    stage_context(&mut config, json!({"normalize_whitespace": true, "trim_spaces": true}));
+    let planned = (&chat, None, Some("Describe {{char}}'s night.\n\n\n\nBriefly.  "));
+    let snapshot = estimator(&NoCounts)
+        .freeze_prompt_snapshot(planned, &config, &ParityDeltas::default(), RequestType::Sysgen, None, false)
+        .unwrap();
+    let sysgen = "Describe Assistant's night.\n\nBriefly.";
+    assert_eq!(selected_contents(&snapshot), [SYSTEM_PROMPT, LAST_QUESTION, sysgen], "the /sysgen prompt, last");
 }
 
 #[test]

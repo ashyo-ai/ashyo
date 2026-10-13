@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Turn};
+use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{
     ItemIndex, ItemizationStatus, RequestType, Store, index_context_item_log, persist_context_record,
@@ -460,6 +460,31 @@ fn editing_a_message_formats_it_without_saving() {
 }
 
 #[test]
+fn an_added_message_takes_its_role_and_the_formatting_without_saving() {
+    let (paths, runtime) = scratch::prepared("add-message");
+    let id = runtime.create_chat(None);
+    let (config, state) = (runtime.config(), runtime.open_chat(&id).unwrap().state);
+    let cases = [
+        (Role::User, "  Hello.\n", state.speaker(&config, Kind::Persona), "Hello."),
+        (Role::Assistant, "{{user}} waves.", state.speaker(&config, Kind::Character), "{{user}} waves."),
+        (Role::System, "Night falls.", "System".to_owned(), "Night falls."),
+    ];
+    for (role, text, participant, content) in cases {
+        let turn = runtime.add_message(&id, role, text).unwrap();
+        assert_eq!(turn, runtime.turn_view(&id, &turn.id).unwrap());
+        let message = turn.message.unwrap();
+        assert_eq!((message.role, message.participant, message.content), (role, participant, content.to_owned()));
+        assert!(!message.generated && message.content_tokens.is_none(), "{role:?}: written, counted later");
+    }
+    assert!(!paths.chats_dir.join(&id).exists());
+    runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
+    let before = runtime.open_chat(&id).unwrap();
+    let error = runtime.add_message(&id, Role::User, "More.").unwrap_err();
+    assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
+    assert_eq!(runtime.open_chat(&id).unwrap(), before, "refused, nothing changes");
+}
+
+#[test]
 fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let (paths, runtime) = scratch::prepared("turn-operations");
     let id = runtime.create_chat(None);
@@ -545,6 +570,9 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     assert_eq!(change.removed, Some(seeded.id));
     assert_eq!(change.seeded, None);
     assert!(runtime.open_chat(&id).unwrap().turns.is_empty());
+    let said = runtime.add_message(&id, Role::Assistant, "Hi.").unwrap();
+    let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
+    assert_eq!(change.removed, Some(said.id), "a message sent as the character alone counts as greetings");
 }
 
 const STALE_RECORD_ID: &str = "00000000-0000-4000-8000-0000000000cc";

@@ -7,8 +7,8 @@ use crate::tokenizer::{Vocabularies, Vocabulary};
 use log::warn;
 
 use super::{
-    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, RequestType, Snapshot, TokenWeight,
-    collect_context_item_groups, estimate_token_weight, measure_token_weight, sum_context_estimates,
+    CHAT_MESSAGE_OVERHEAD_TOKENS, Category, Estimate, Method, Snapshot, TokenWeight, collect_context_item_groups,
+    estimate_token_weight, measure_token_weight, sum_context_estimates,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -167,10 +167,10 @@ impl Estimator<'_> {
             let tokens = (messages.len() + snapshot.plan.elided.messages) as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
             return vec![(Overhead::MessageEnvelope, Estimate::estimated(tokens, Method::FixedOverhead))];
         };
-        let continuing = snapshot.request_type == RequestType::CompletionContinue;
+        let speaker = snapshot.request_type.speaker();
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
         let story_string = instruct.render_story_string(inputs, &selected);
-        let messages = instruct.render_messages(inputs, &items, continuing);
+        let messages = instruct.render_messages(inputs, &items, speaker.is_none());
         let item_weight: TokenWeight =
             items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
         let row_weight: TokenWeight = (0..selected.len())
@@ -181,8 +181,8 @@ impl Estimator<'_> {
             (Overhead::StoryString, estimate_token_weight(measure_token_weight(&story_string) - row_weight)),
             (Overhead::FillerMessage, estimate_token_weight(measure_token_weight(&messages) - item_weight)),
         ];
-        if !continuing {
-            let prefix = instruct.render_generation_prefix(inputs);
+        if let Some(speaker) = speaker {
+            let prefix = instruct.render_generation_prefix(inputs, speaker);
             overhead.push((Overhead::GenerationPrefix, estimate_token_weight(measure_token_weight(&prefix))));
         }
         overhead

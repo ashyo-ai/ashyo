@@ -30,10 +30,11 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, SettingsPatch, TreeViewKind, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::files::{io_error, write_atomic_unique};
+use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
@@ -663,6 +664,19 @@ impl Runtime {
         self.save(shared, &id)?;
         info!("Forked chat {chat_id} at turn {turn_id} into chat {id}");
         Ok(id)
+    }
+
+    pub fn add_message(&self, chat_id: &str, role: Role, content: &str) -> Result<TurnView> {
+        let mut shared = self.lock();
+        let config = shared.config.clone();
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        chat.check_streamable()?;
+        let content = apply_context_formatting(chat.context_template(&config)?, content, false);
+        let message = HumanMessage::with_participant(role, chat::participant(chat, &config, role), content);
+        let turn = Turn::new(Message::Human(message));
+        let turn_id = turn.id.clone();
+        chat.register_turn(turn);
+        Ok(view_turn(chat, &turn_id)?)
     }
 
     pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<TurnView> {

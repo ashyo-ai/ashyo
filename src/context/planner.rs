@@ -8,7 +8,7 @@ use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 
 use super::{
     Budget, Collector, Elided, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, ParityDeltas,
-    RejectionKind, RequestType, Snapshot, Transcript, freeze_context_budget,
+    RejectionKind, RequestType, Snapshot, Transcript, collect_sysgen_candidate, freeze_context_budget,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -53,7 +53,7 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
     let pinned = find_last_chat_message(candidates, Role::User);
     let continued = match snapshot.request_type {
         RequestType::CompletionContinue => find_last_chat_message(candidates, Role::Assistant),
-        RequestType::Completion | RequestType::CompletionSwipe => None,
+        RequestType::Completion | RequestType::CompletionSwipe | RequestType::Sysgen => None,
     };
     let mut droppable: Vec<usize> = (0..candidates.len())
         .filter(|&index| candidates[index].kind.is_evictable() && Some(index) != pinned && Some(index) != continued)
@@ -141,7 +141,7 @@ impl Estimator<'_> {
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
     }
 
-    fn open_transcript(&self, snapshot: &mut Snapshot, transcript: &Transcript) -> Window {
+    fn open_transcript(&self, snapshot: &mut Snapshot, transcript: &Transcript, prompt: Option<Candidate>) -> Window {
         let fixed = snapshot.plan.candidates.len();
         for position in 0..fixed {
             snapshot.plan.candidates[position].estimate =
@@ -150,7 +150,7 @@ impl Estimator<'_> {
         let count = transcript.len();
         let continued = match snapshot.request_type {
             RequestType::CompletionContinue => transcript.last_with_role(crate::chat::Role::Assistant),
-            RequestType::Completion | RequestType::CompletionSwipe => None,
+            RequestType::Completion | RequestType::CompletionSwipe | RequestType::Sysgen => None,
         };
         let pinned = [transcript.last_with_role(crate::chat::Role::User), continued];
         let mut window = Window { fixed, first: count.max(1), pinned };
@@ -161,6 +161,12 @@ impl Estimator<'_> {
         }
         let newest = pinned.into_iter().flatten().chain([count.saturating_sub(1)]).min().unwrap_or(0);
         self.reveal_transcript(snapshot, transcript, &mut window, if snapshot.budget.is_some() { newest } else { 1 });
+        if let Some(prompt) = prompt {
+            let candidates = &mut snapshot.plan.candidates;
+            candidates.push(prompt);
+            let at = candidates.len() - 1;
+            candidates[at].estimate = self.estimate_item(&snapshot.inputs, candidates, at);
+        }
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
         if window.first > 1 {
             let bounded = (0..=window.first).map(|index| Role::from(transcript.message(index).role()));
@@ -338,9 +344,10 @@ impl Estimator<'_> {
         &self,
         snapshot: &mut Snapshot,
         transcript: &Transcript,
+        prompt: Option<Candidate>,
         overflow_retry: bool,
     ) -> Result<()> {
-        let mut window = self.open_transcript(snapshot, transcript);
+        let mut window = self.open_transcript(snapshot, transcript, prompt);
         let Some(budget) = snapshot.budget else {
             self.measure_prompt_snapshot(snapshot);
             debug!(
@@ -374,7 +381,7 @@ impl Estimator<'_> {
 
     pub fn freeze_prompt_snapshot(
         &self,
-        (chat, draft): (&Chat, Option<&Turn>),
+        (chat, draft, prompt): (&Chat, Option<&Turn>, Option<&str>),
         config: &Config,
         parity: &ParityDeltas,
         request_type: RequestType,
@@ -383,12 +390,14 @@ impl Estimator<'_> {
     ) -> Result<Snapshot> {
         let skipped_turn = match request_type {
             RequestType::CompletionSwipe => source_turn,
-            RequestType::Completion | RequestType::CompletionContinue => None,
+            RequestType::Completion | RequestType::CompletionContinue | RequestType::Sysgen => None,
         };
         let inputs = Inputs::freeze(chat, config)?;
         let budget = freeze_context_budget(chat, config, &inputs, parity)?;
+        let prompt = prompt.map(|prompt| collect_sysgen_candidate(chat, config, &inputs, prompt)).transpose()?;
         let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, skipped_turn)?;
-        self.plan_prompt_snapshot(&mut snapshot, &Transcript::new(chat, skipped_turn, draft), overflow_retry)?;
+        let transcript = Transcript::new(chat, skipped_turn, draft);
+        self.plan_prompt_snapshot(&mut snapshot, &transcript, prompt, overflow_retry)?;
         Ok(snapshot)
     }
 }

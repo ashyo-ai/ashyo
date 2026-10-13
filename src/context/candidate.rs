@@ -35,6 +35,8 @@ pub enum Collector {
     Transcript,
     #[strum(serialize = "Connection test")]
     ConnectionTest,
+    #[strum(serialize = "/sysgen prompt")]
+    Sysgen,
 }
 
 impl Collector {
@@ -278,6 +280,17 @@ pub(crate) fn collect_system_prompt_candidate(
         &system_prompt,
     );
     Ok(())
+}
+
+pub(crate) fn collect_sysgen_candidate(
+    chat: &Chat,
+    config: &Config,
+    inputs: &Inputs,
+    prompt: &str,
+) -> Result<Candidate> {
+    let expanded = expand_participant_names(prompt, &inputs.persona, &inputs.character);
+    let content = apply_context_formatting(chat.context_template(config)?, &expanded, false);
+    Ok(Candidate::new(CandidateKind::SysgenPrompt, Role::System, content, CHAT_MESSAGE_PRIORITY, Collector::Sysgen))
 }
 
 pub(crate) fn collect_fixed_candidates(chat: &Chat, config: &Config, inputs: &Inputs) -> Result<Vec<Candidate>> {

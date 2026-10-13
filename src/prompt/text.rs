@@ -4,6 +4,7 @@ use super::format::expand_participant_names;
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::chat::SYSTEM_NAME;
 use crate::config::{ContextSection, IncludeNames};
+use crate::context::RequestType;
 use crate::text::{WHITESPACE, trim_whitespace};
 
 pub(super) struct RowUnit {
@@ -225,6 +226,10 @@ impl InstructValues {
         let mut chat_message_seen = false;
         let mut previous_example_parent: Option<&str> = None;
         for (index, item) in items.iter().enumerate() {
+            if item.kind == CandidateKind::SysgenPrompt && !chat_message_seen {
+                chat_message_seen = true;
+                self.write_filler_message(out, inputs);
+            }
             if item.kind == CandidateKind::CharacterExampleMessages {
                 if !inputs.example_separator.is_empty() && item.parent_id.as_deref() != previous_example_parent {
                     out.push_str(&inputs.example_separator);
@@ -250,8 +255,8 @@ impl InstructValues {
         }
     }
 
-    fn write_generation_prefix(&self, out: &mut String, inputs: &Inputs) {
-        let name = inputs.speaker_name(Role::Assistant, None);
+    fn write_generation_prefix(&self, out: &mut String, inputs: &Inputs, speaker: Role) {
+        let name = inputs.speaker_name(speaker, None);
         let sequence = if self.turn_end_assistant_prefix.is_empty() {
             &self.assistant_prefix
         } else {
@@ -299,21 +304,22 @@ impl InstructValues {
         out
     }
 
-    pub fn render_generation_prefix(&self, inputs: &Inputs) -> String {
+    pub fn render_generation_prefix(&self, inputs: &Inputs, speaker: Role) -> String {
         let mut out = String::new();
-        self.write_generation_prefix(&mut out, inputs);
+        self.write_generation_prefix(&mut out, inputs, speaker);
         out
     }
 }
 
 impl Inputs {
-    pub fn render_text_completions_prompt(&self, selected: &[Candidate], continuing: bool) -> Option<String> {
+    pub fn render_text_completions_prompt(&self, selected: &[Candidate], request_type: RequestType) -> Option<String> {
         let instruct = self.instruct.as_ref()?;
         let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
         let mut out = instruct.render_story_string(self, selected);
-        instruct.write_messages(&mut out, self, &items, continuing);
-        if !continuing {
-            instruct.write_generation_prefix(&mut out, self);
+        let speaker = request_type.speaker();
+        instruct.write_messages(&mut out, self, &items, speaker.is_none());
+        if let Some(speaker) = speaker {
+            instruct.write_generation_prefix(&mut out, self, speaker);
         }
         trace!("Rendered the text-completions prompt: {out}");
         Some(out)

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, Result, Timestamp};
 use crate::config::Config;
-use crate::prompt::{Candidate, Inputs};
+use crate::prompt::{Candidate, Inputs, Role};
 
 use super::{Budget, Estimate, EvictionRun, collect_fixed_candidates};
 
@@ -17,11 +17,21 @@ pub enum RequestType {
     CompletionSwipe,
     #[strum(serialize = "Completion Continue")]
     CompletionContinue,
+    #[strum(serialize = "/sysgen")]
+    Sysgen,
 }
 
 impl RequestType {
     pub fn label(self) -> &'static str {
         self.into()
+    }
+
+    pub fn speaker(self) -> Option<Role> {
+        match self {
+            RequestType::Completion | RequestType::CompletionSwipe => Some(Role::Assistant),
+            RequestType::Sysgen => Some(Role::System),
+            RequestType::CompletionContinue => None,
+        }
     }
 }
 

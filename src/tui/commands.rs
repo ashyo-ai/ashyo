@@ -18,6 +18,10 @@ impl Command {
         Command { name, argument: None, kind: Kind::None, description }
     }
 
+    const fn text(name: &'static str, argument: &'static str, description: &'static str) -> Command {
+        Command { name, argument: Some(argument), kind: Kind::Text, description }
+    }
+
     pub fn takes_argument(&self) -> bool {
         self.kind != Kind::None
     }
@@ -34,6 +38,10 @@ pub const INSPECTOR: &str = "/inspector";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
 pub const QUIT: &str = "/quit";
+pub const SEND: &str = "/send";
+pub const SENDAS: &str = "/sendas";
+pub const SYS: &str = "/sys";
+pub const SYSGEN: &str = "/sysgen";
 
 pub const TEMP: &str = "temp";
 
@@ -44,7 +52,7 @@ pub const COMMANDS: &[Command] = &[
         kind: Kind::Text,
         description: "Open the model picker, or switch straight to one model for later turns",
     },
-    Command { name: RENAME, argument: Some("<title>"), kind: Kind::Text, description: "Rename the chat" },
+    Command::text(RENAME, "<title>", "Rename the chat"),
     Command::bare(NEW, "Start a new chat, leaving this one as it is"),
     Command::bare(TREE, "Open the turn tree"),
     Command {
@@ -55,6 +63,10 @@ pub const COMMANDS: &[Command] = &[
     },
     Command::bare(CLOSE, "Close this chat"),
     Command::bare(DELETE, "Delete messages"),
+    Command::text(SEND, "<text>", "Add a user message, without generating"),
+    Command::text(SENDAS, "<text>", "Add a message as the character, without generating"),
+    Command::text(SYS, "<text>", "Add a system message, without generating"),
+    Command::text(SYSGEN, "<prompt>", "Generate a system message from a prompt"),
     Command::bare(INSPECTOR, INSPECTOR_OFF),
     Command::bare(SETTINGS, "Open the settings menu"),
     Command::bare(LIBRARY, "Open the library"),

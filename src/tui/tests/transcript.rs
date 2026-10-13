@@ -1286,6 +1286,45 @@ fn a_system_message_shows_its_name_and_tree_role_in_the_text_colour() {
 }
 
 #[test]
+fn the_message_commands_add_a_message_under_their_role() {
+    use ashyo::chat::Role;
+    let (mut app, _events) = start("message-commands");
+    let id = app.runtime.create_chat(None);
+    open_chat(&mut app, &id);
+    for (text, usage) in [("/send", "usage: /send <text>"), ("/sysgen   ", "usage: /sysgen <prompt>")] {
+        command(&mut app, text);
+        assert_eq!(refused(&mut app).as_deref(), Some(usage));
+    }
+    command(&mut app, "/send   Hello.  ");
+    command(&mut app, "/sendas Hi.");
+    app.focus = Focus::Composer;
+    app.handle_input(Event::Paste("/sys Night\nfalls.".to_owned()));
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(refused(&mut app), None);
+    let added: Vec<(Role, &str)> = (shown_chat(&app).view.turns.iter())
+        .map(|turn| turn.message.as_ref().unwrap())
+        .map(|message| (message.role, message.content.as_str()))
+        .collect();
+    let expected = [(Role::User, "Hello."), (Role::Assistant, "Hi."), (Role::System, "Night\nfalls.")];
+    assert_eq!(added, expected, "the argument spans lines");
+    let reply = add_turn(&app, &id, |chat| {
+        let mut message = ModelMessage::with_role(chat, &Config::default(), Role::System);
+        message.content = "The storm passes.".to_owned().into();
+        Message::Model(message)
+    });
+    shown_chat_mut(&mut app).put(reply);
+    mark(&mut app, 3);
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Edit", "Edit reasoning", "Itemization"]);
+    set_live(&mut app, Generate::Sysgen(String::new()));
+    let buffer = draw(&mut app, 80, 30);
+    let y = row_of(&buffer, "#5 System");
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "System"), y), P.system, "the reply streams as the system");
+    command(&mut app, "/send More.");
+    assert_eq!(refused(&mut app).as_deref(), Some("Streaming in progress."));
+    assert_eq!(shown_chat(&app).view.turns.len(), 4);
+}
+
+#[test]
 fn a_cards_text_starts_at_its_roles_column() {
     let (mut app, events) = start("card-column");
     app.ui.show_message_timestamps = false;

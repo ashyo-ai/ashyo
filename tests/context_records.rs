@@ -51,7 +51,7 @@ fn planned(
     let inputs = Inputs::freeze(chat, config).unwrap();
     let mut snapshot = Snapshot::frame(chat, config, inputs, budget, request_type, skipped_turn).unwrap();
     let transcript = Transcript::new(chat, skipped_turn, None);
-    estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, false).unwrap();
+    estimator(provider).plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
     snapshot
 }
 
@@ -1404,7 +1404,8 @@ struct PromptCounter(usize);
 
 impl ProviderCounts for PromptCounter {
     fn count_prompt(&self, snapshot: &Snapshot) -> Option<(i64, Method)> {
-        let prompt = snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), false)?;
+        let prompt =
+            snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)?;
         let count = prompt.chars().count().div_ceil(self.0) as i64;
         Some((count, Method::TokenCount))
     }

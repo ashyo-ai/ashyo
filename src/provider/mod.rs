@@ -13,8 +13,7 @@ use crate::auth::Method as LoginMethod;
 use crate::chat::{self, Chat, ModelMessage};
 use crate::config::{Config, EndpointIntent, Protocol, Provider, ProviderEndpoint, request_sampler_value};
 use crate::context::{
-    COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, RequestType, Snapshot,
-    sum_tokenized_context_items,
+    COLD_START_ESTIMATOR_MARGIN, Estimate, Fit, Method, Overhead, Ratio, Snapshot, sum_tokenized_context_items,
 };
 use crate::json::{non_empty, value};
 use crate::prompt::{Candidate, Inputs, Role};
@@ -248,8 +247,10 @@ fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
 }
 
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
-    let continuing = snapshot.request_type == RequestType::CompletionContinue;
-    snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), continuing).unwrap_or_default()
+    snapshot
+        .inputs
+        .render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type)
+        .unwrap_or_default()
 }
 
 pub(crate) fn select_tokenizer_vocabulary(

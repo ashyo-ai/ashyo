@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -141,9 +142,18 @@ fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<Tu
     Ok(TurnView::new(&turn, index))
 }
 
+struct Prompt(String);
+
+impl fmt::Debug for Prompt {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
+
 #[derive(Debug)]
 enum Intent {
     Send { sent: Option<String> },
+    Sysgen { prompt: Prompt },
     Swipe { message_id: String },
     Continue { message_id: String },
 }
@@ -214,6 +224,12 @@ impl Runtime {
             id
         });
         Runtime::claim_generation(&mut shared, chat_id, Intent::Send { sent })
+    }
+
+    pub fn prepare_chat_sysgen(&self, chat_id: &str, prompt: &str) -> Result<Generation> {
+        let mut shared = self.lock();
+        Runtime::streamable_chat(&mut shared, chat_id)?;
+        Runtime::claim_generation(&mut shared, chat_id, Intent::Sysgen { prompt: Prompt(prompt.to_owned()) })
     }
 
     fn claim_generation(shared: &mut Shared, chat_id: &str, intent: Intent) -> Result<Generation> {
@@ -398,11 +414,10 @@ impl<'a> Connection<'a> {
                 if let Some(message_id) = sent {
                     self.count_sent_message(chat_id, &message_id);
                 }
-                let prepared = self.prepare_stream_message(chat_id, RequestType::Completion, None)?;
-                let message = ModelMessage::new(&prepared.connection.chat, &prepared.connection.config);
-                let mut turn = Turn::new(Message::Model(message.clone()));
-                turn.parent = prepared.connection.chat.leaf().map(str::to_owned);
-                self.stream_message(chat_id, prepared, message, Target::New(turn), None);
+                self.stream_reply(chat_id, RequestType::Completion, None, Role::Assistant)?;
+            }
+            Intent::Sysgen { prompt } => {
+                self.stream_reply(chat_id, RequestType::Sysgen, Some(&prompt.0), Role::System)?
             }
             Intent::Swipe { message_id } => {
                 let (turn_id, role, swipeable) = self.swiped(chat_id, &message_id)?;
@@ -416,7 +431,7 @@ impl<'a> Connection<'a> {
                     return Ok(());
                 }
                 let request_type = RequestType::CompletionSwipe;
-                let prepared = self.prepare_stream_message(chat_id, request_type, Some(&turn_id))?;
+                let prepared = self.prepare_stream_message(chat_id, request_type, Some(&turn_id), None)?;
                 let message = ModelMessage::with_role(&prepared.connection.chat, &prepared.connection.config, role);
                 let target = Target::Swipe(turn_id.clone());
                 self.stream_message(chat_id, prepared, message, target, Some(&turn_id));
@@ -424,11 +439,20 @@ impl<'a> Connection<'a> {
             Intent::Continue { message_id } => {
                 let (turn_id, message) = self.trim_continued(chat_id, &message_id)?;
                 let request_type = RequestType::CompletionContinue;
-                let mut prepared = self.prepare_stream_message(chat_id, request_type, None)?;
+                let mut prepared = self.prepare_stream_message(chat_id, request_type, None, None)?;
                 prepared.state.seed(&message);
                 self.stream_message(chat_id, prepared, message, Target::Continue(turn_id), None);
             }
         }
+        Ok(())
+    }
+
+    fn stream_reply(&self, chat_id: &str, request_type: RequestType, prompt: Option<&str>, role: Role) -> Result<()> {
+        let prepared = self.prepare_stream_message(chat_id, request_type, None, prompt)?;
+        let message = ModelMessage::with_role(&prepared.connection.chat, &prepared.connection.config, role);
+        let mut turn = Turn::new(Message::Model(message.clone()));
+        turn.parent = prepared.connection.chat.leaf().map(str::to_owned);
+        self.stream_message(chat_id, prepared, message, Target::New(turn), None);
         Ok(())
     }
 
@@ -526,12 +550,13 @@ impl<'a> Connection<'a> {
         chat_id: &str,
         request_type: RequestType,
         source_turn: Option<&str>,
+        prompt: Option<&str>,
     ) -> Result<Prepared<'a>> {
         self.adapter().headers(self)?;
         self.ensure_context_size(chat_id)?;
         let (chat, connection) = self.refreshed(chat_id)?;
         connection.ensure_model_provider_names();
-        let built = connection.build_provider_request(&chat, request_type, source_turn, false);
+        let built = connection.build_provider_request(&chat, request_type, source_turn, prompt, false);
         drop(chat);
         connection.stamp_counted();
         let (mut request, snapshot) = built?;

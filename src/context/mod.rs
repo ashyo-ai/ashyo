@@ -19,7 +19,7 @@ pub use budget::{
 };
 pub use calibration::{Calibration, Envelope, Fit, Ratio, Sample, sum_tokenized_context_items};
 pub use candidate::{Collector, Provenance, Transcript, Trigger};
-pub(crate) use candidate::{collect_fixed_candidates, collect_system_prompt_candidate};
+pub(crate) use candidate::{collect_fixed_candidates, collect_sysgen_candidate, collect_system_prompt_candidate};
 pub use estimate::{
     CHAT_MESSAGE_OVERHEAD_TOKENS, Estimate, Method, TokenWeight, Unit, estimate_token_weight, measure_token_weight,
     sum_context_estimates,

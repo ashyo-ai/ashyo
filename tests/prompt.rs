@@ -54,7 +54,8 @@ fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
 
 fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
     let inputs = Inputs::freeze(chat, config).unwrap();
-    inputs.render_text_completions_prompt(&candidates(chat, config), continuing).unwrap()
+    let request_type = if continuing { RequestType::CompletionContinue } else { RequestType::Completion };
+    inputs.render_text_completions_prompt(&candidates(chat, config), request_type).unwrap()
 }
 
 const TEMPLATES: &[(&str, &str)] = &[
@@ -177,6 +178,27 @@ fn a_system_message_takes_the_system_sequences_without_a_name() {
     add_system_turn(&mut chat, "The storm passes.");
     let prompt = render(&chat, &config, false);
     assert!(prompt.contains("User:\nUser: Hello.\n\nSystem:\nThe storm passes.\n\n"), "{prompt}");
+}
+
+#[test]
+fn a_sysgen_prompt_follows_the_history_and_the_reply_opens_as_the_system() {
+    let mut config = config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    set_instruct_value(&chat, &mut config, "include_names", json!("always"));
+    set_instruct_value(&chat, &mut config, "user_filler_message", json!("Begin."));
+    let prompt =
+        Candidate::new(CandidateKind::SysgenPrompt, Role::System, "Set the scene.".to_owned(), 0, Collector::Sysgen);
+    let render = |chat: &Chat| {
+        let mut items = candidates(chat, &config);
+        items.push(prompt.clone());
+        Inputs::freeze(chat, &config).unwrap().render_text_completions_prompt(&items, RequestType::Sysgen).unwrap()
+    };
+    let tail = "System:\nSet the scene.\n\nAssistant:\nSystem: ";
+    let empty = render(&chat);
+    assert!(empty.ends_with(&format!("User:\nUser: Begin.\n\n{tail}")), "the filler ends the empty history: {empty}");
+    add_user_turn(&mut chat, "Hello.");
+    let after = render(&chat);
+    assert!(after.ends_with(&format!("User:\nUser: Hello.\n\n{tail}")), "{after}");
 }
 
 #[test]
@@ -317,7 +339,7 @@ fn freezing_takes_the_selected_templates_and_participants() {
     assert_eq!(inputs.protocol, Protocol::ChatCompletions);
     assert_eq!(inputs.instruct, None);
     assert_eq!(inputs.prompt_post_processing, PromptPostProcessing::Strict);
-    assert_eq!(inputs.render_text_completions_prompt(&[], false), None);
+    assert_eq!(inputs.render_text_completions_prompt(&[], RequestType::Completion), None);
 }
 
 #[test]
@@ -364,7 +386,7 @@ fn frozen_inputs_ignore_later_changes() {
     let selected = candidates(&chat, &config);
     set_instruct_value(&chat, &mut config, "user_prefix", json!("Human:\n"));
     stage_context(&mut config, json!({"rows": []}));
-    let rendered = inputs.render_text_completions_prompt(&selected, false).unwrap();
+    let rendered = inputs.render_text_completions_prompt(&selected, RequestType::Completion).unwrap();
     assert_eq!(rendered, golden("raw-role-labels.baseline"));
     assert_ne!(render(&chat, &config, false), rendered);
 }

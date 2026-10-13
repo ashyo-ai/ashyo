@@ -171,12 +171,13 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         request_type: RequestType,
         source_turn: Option<&str>,
+        prompt: Option<&str>,
         overflow_retry: bool,
     ) -> Result<Snapshot> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
         let snapshot = estimator.freeze_prompt_snapshot(
-            (chat, None),
+            (chat, None, prompt),
             &self.config,
             &parity,
             request_type,
@@ -197,9 +198,10 @@ impl<'a> Connection<'a> {
         chat: &Chat,
         request_type: RequestType,
         source_turn: Option<&str>,
+        prompt: Option<&str>,
         overflow_retry: bool,
     ) -> Result<(Request, Snapshot)> {
-        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, overflow_retry)?;
+        let snapshot = self.freeze_prompt_snapshot(chat, request_type, source_turn, prompt, overflow_retry)?;
         let request = self.request(self.adapter().encode_request(&snapshot))?;
         Ok((request, snapshot))
     }
@@ -219,8 +221,11 @@ impl<'a> Connection<'a> {
                 Ok(Some((request, retry)))
             }
             Recovery::Replan if !replanned => {
+                let prompt = (snapshot.plan.candidates.iter())
+                    .find(|item| item.kind == CandidateKind::SysgenPrompt)
+                    .map(|item| item.content.as_str());
                 let (request, mut retry) =
-                    self.build_provider_request(chat, snapshot.request_type, source_turn, true)?;
+                    self.build_provider_request(chat, snapshot.request_type, source_turn, prompt, true)?;
                 retry.overflow_retry = Some(error.to_string());
                 retry.resent = snapshot.resent;
                 Ok(Some((request, retry)))

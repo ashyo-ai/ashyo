@@ -164,7 +164,7 @@ mod tests {
             let itemize = |chat: &Chat, draft: Option<&Turn>| {
                 let parity = ParityDeltas::default();
                 let snapshot = estimator.freeze_prompt_snapshot(
-                    (chat, draft),
+                    (chat, draft, None),
                     &config,
                     &parity,
                     RequestType::Completion,

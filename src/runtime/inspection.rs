@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::chat::{Chat, HumanMessage, Message, Timestamp, Turn};
+use crate::config::Config;
 use crate::context::{
     self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
     build_prompt_overview, decode_context_record, effective_context_size,
@@ -22,15 +23,15 @@ impl ProviderCounts for Recorded<'_> {
 impl Connection<'_> {
     fn inspect_prompt(
         &self,
-        chat: Chat,
-        draft: Option<&Turn>,
+        (chat, draft, prompt): (Chat, Option<&Turn>, Option<&str>),
         request_type: RequestType,
         source_turn: Option<&str>,
     ) -> Result<ItemizedPrompt> {
         let parity = self.runtime.providers(|state| state.parity.clone());
         let estimator = Estimator { provider: self, vocabularies: &self.runtime.vocabularies };
+        let planned = (&chat, draft, prompt);
         let snapshot =
-            estimator.freeze_prompt_snapshot((&chat, draft), &self.config, &parity, request_type, source_turn, false);
+            estimator.freeze_prompt_snapshot(planned, &self.config, &parity, request_type, source_turn, false);
         let itemized = snapshot.map(|snapshot| ItemizedPrompt::new(&snapshot, &chat, draft, &estimator));
         drop(chat);
         self.stamp_counted();
@@ -39,18 +40,26 @@ impl Connection<'_> {
 }
 
 impl Runtime {
+    fn streamable_copy(&self, chat_id: &str) -> Result<(Chat, Config)> {
+        let mut shared = self.lock();
+        let config = shared.config.clone();
+        Ok((Runtime::streamable_chat(&mut shared, chat_id)?.clone(), config))
+    }
+
     pub fn inspect_chat_send(&self, chat_id: &str, content: &str) -> Result<ItemizedPrompt> {
-        let (chat, config) = {
-            let mut shared = self.lock();
-            let config = shared.config.clone();
-            (Runtime::streamable_chat(&mut shared, chat_id)?.clone(), config)
-        };
+        let (chat, config) = self.streamable_copy(chat_id)?;
         let content = apply_context_formatting(chat.context_template(&config)?, content, false);
         let draft = (!content.is_empty()).then(|| Turn {
             parent: chat.leaf().map(str::to_owned),
             ..Turn::new(Message::Human(HumanMessage::new(&chat, &config, content)))
         });
-        Connection::new(self, &chat, &config)?.inspect_prompt(chat, draft.as_ref(), RequestType::Completion, None)
+        let connection = Connection::new(self, &chat, &config)?;
+        connection.inspect_prompt((chat, draft.as_ref(), None), RequestType::Completion, None)
+    }
+
+    pub fn inspect_chat_sysgen(&self, chat_id: &str, prompt: &str) -> Result<ItemizedPrompt> {
+        let (chat, config) = self.streamable_copy(chat_id)?;
+        Connection::new(self, &chat, &config)?.inspect_prompt((chat, None, Some(prompt)), RequestType::Sysgen, None)
     }
 
     pub fn inspect_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
@@ -60,7 +69,8 @@ impl Runtime {
             let (chat, _, _) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?.inspect_prompt(chat, None, RequestType::CompletionSwipe, Some(turn_id))
+        let connection = Connection::new(self, &chat, &config)?;
+        connection.inspect_prompt((chat, None, None), RequestType::CompletionSwipe, Some(turn_id))
     }
 
     pub fn inspect_chat_continue(&self, chat_id: &str, turn_id: &str) -> Result<ItemizedPrompt> {
@@ -71,7 +81,7 @@ impl Runtime {
             chat.check_continuable(&config, turn, message)?;
             (chat.clone(), config)
         };
-        Connection::new(self, &chat, &config)?.inspect_prompt(chat, None, RequestType::CompletionContinue, None)
+        Connection::new(self, &chat, &config)?.inspect_prompt((chat, None, None), RequestType::CompletionContinue, None)
     }
 
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {

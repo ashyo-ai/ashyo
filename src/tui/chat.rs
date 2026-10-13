@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ashyo::chat::{Role, Timestamp};
+use ashyo::chat::{Role, SYSTEM_NAME, Timestamp};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::runtime::{self, Direction, Runtime};
 use ashyo::view::{ChatSettings, ChatView, ContextUsage, MessageView, ModelView, TurnView};
@@ -790,7 +790,7 @@ impl Chat {
     pub fn note(&mut self, report: Report) {
         let turns = self.turns();
         let after = match self.live.as_ref().map(|live| &live.generate) {
-            Some(Generate::Send(_)) => turns.len() + 1,
+            Some(Generate::Send(_) | Generate::Sysgen(_)) => turns.len() + 1,
             Some(Generate::Swipe(id) | Generate::Continue(id)) => self.place(id).map_or(turns.len(), |at| at + 1),
             None => turns.len(),
         };
@@ -809,7 +809,7 @@ impl Chat {
     }
 
     fn sending(&self) -> bool {
-        self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_)))
+        self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_) | Generate::Sysgen(_)))
     }
 
     pub fn put(&mut self, turn: TurnView) {
@@ -1005,7 +1005,7 @@ impl Chat {
         if message.model.is_some() {
             actions.push(MessageAction::EditReasoning);
         }
-        if message.role == Role::Assistant {
+        if message.role == Role::Assistant || message.generated {
             actions.push(MessageAction::Itemization);
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
@@ -1174,13 +1174,13 @@ impl Chat {
     fn streams(&self, turn: &str) -> bool {
         self.live.as_ref().is_some_and(|live| match &live.generate {
             Generate::Swipe(id) | Generate::Continue(id) => id == turn,
-            Generate::Send(_) => false,
+            Generate::Send(_) | Generate::Sysgen(_) => false,
         })
     }
 
     fn sent_reasoning(&self) -> Option<usize> {
         let live = self.live.as_ref();
-        let sending = live.filter(|live| matches!(live.generate, Generate::Send(_)) && live.turn.is_some());
+        let sending = live.filter(|live| self.sending() && live.turn.is_some());
         sending.filter(|live| !live.reasoning.is_empty()).map(|_| self.turns().len())
     }
 
@@ -1274,6 +1274,7 @@ impl Chat {
         self.live.as_ref().map(|live| {
             let generate = match &live.generate {
                 Generate::Send(_) => Generate::Send(String::new()),
+                Generate::Sysgen(_) => Generate::Sysgen(String::new()),
                 streamed => streamed.clone(),
             };
             (generate, live.turn.is_some(), live.reasoning.is_empty())
@@ -1344,7 +1345,7 @@ impl Chat {
         if blocks.live != live {
             for (generate, _, _) in [&blocks.live, &live].into_iter().flatten() {
                 cut(match generate {
-                    Generate::Send(_) => len,
+                    Generate::Send(_) | Generate::Sysgen(_) => len,
                     Generate::Swipe(id) | Generate::Continue(id) => self.place(id).unwrap_or(len),
                 });
             }
@@ -1556,7 +1557,10 @@ impl Chat {
         }
         let mut header = Vec::new();
         header.extend(self.index(look.ui, block.number, column));
-        header.push(Span::styled(self.character.clone(), bold(P.assistant)));
+        header.push(match live.generate {
+            Generate::Sysgen(_) => Span::styled(SYSTEM_NAME, bold(P.system)),
+            _ => Span::styled(self.character.clone(), bold(P.assistant)),
+        });
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };

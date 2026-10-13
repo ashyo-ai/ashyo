@@ -319,7 +319,11 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
             "/new",
             "/quit",
             "/rename",
+            "/send",
+            "/sendas",
             "/settings",
+            "/sys",
+            "/sysgen",
             "/tree"
         ]
     );
@@ -334,9 +338,9 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
         "the highlight's chevron and band, and a row's description muted"
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
-    press(&mut app, &[KeyCode::Down; 13]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 10, "the highlight stops at the end");
-    type_text(&mut app, "s");
+    press(&mut app, &[KeyCode::Down; 17]);
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 14, "the highlight stops at the end");
+    type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
     assert_eq!((composer(&app), names(&app)), ("/settings", vec!["/settings".to_owned()]), "tab completes");
@@ -581,7 +585,8 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start("chat-commands");
-    for text in ["/rename", "/close", "/model", "/delete", "/inspector", "/tree"] {
+    for text in ["/rename", "/close", "/model", "/delete", "/inspector", "/tree", "/send", "/sendas", "/sys", "/sysgen"]
+    {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }

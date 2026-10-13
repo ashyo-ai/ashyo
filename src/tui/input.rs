@@ -1,14 +1,20 @@
 use std::time::Duration;
 
-use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
+use ashyo::chat::{self, Role};
+use ashyo::runtime::{self, HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use serde_json::Value;
 
-use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Input, Listing, Selection, Surface};
+use super::app::{
+    Action, App, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection, Surface,
+};
 use super::chat::Rows;
 use super::clipboard;
-use super::commands::{CHAT, CLOSE, DELETE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SETTINGS, TEMP, TREE};
+use super::commands::{
+    CHAT, CLOSE, COMMANDS, DELETE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS, SETTINGS, SYS, SYSGEN,
+    TEMP, TREE, lookup,
+};
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, line_breaks};
 use super::field::Target;
@@ -84,7 +90,7 @@ fn needs_chat(text: &str) -> bool {
         return !text.is_empty();
     }
     let name = text.split_whitespace().next().unwrap_or_default();
-    matches!(name, RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE)
+    matches!(name, RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE | SEND | SENDAS | SYS | SYSGEN)
 }
 
 fn slash_segment(before: &str) -> Option<usize> {
@@ -762,9 +768,7 @@ impl App {
                 None => (false, false),
             };
             return match name {
-                RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE if !open => {
-                    self.refuse_command(Failure::refusal(NO_CHAT));
-                }
+                _ if !open && needs_chat(&text) => self.refuse_command(Failure::refusal(NO_CHAT)),
                 TREE if argument.is_empty() => self.open_tree(),
                 TREE => self.refuse_command(usage(TREE)),
                 QUIT if text == QUIT => self.request_quit(),
@@ -795,6 +799,22 @@ impl App {
                 }
                 INSPECTOR => self.refuse_command(usage(INSPECTOR)),
                 RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
+                SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => {
+                    let hint = lookup(COMMANDS, name).and_then(|command| command.argument).unwrap_or_default();
+                    self.refuse_command(usage(&format!("{name} {hint}")));
+                }
+                SEND | SENDAS | SYS | SYSGEN if self.live().is_some() => {
+                    self.refuse_command(runtime::Error::from(chat::Error::StreamingInProgress).into());
+                }
+                SEND => self.command(Action::AddMessage(Role::User, argument.to_owned())),
+                SENDAS => self.command(Action::AddMessage(Role::Assistant, argument.to_owned())),
+                SYS => self.command(Action::AddMessage(Role::System, argument.to_owned())),
+                SYSGEN => {
+                    let sysgen = Generate::Sysgen(argument.to_owned());
+                    if let Some(Command::Do(action)) = self.chat.as_ref().map(|chat| chat.generate(sysgen)) {
+                        self.command(action);
+                    }
+                }
                 _ => self.refuse_command(Failure::refusal(format!("unknown command {name}"))),
             };
         }

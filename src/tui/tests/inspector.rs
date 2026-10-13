@@ -11,9 +11,10 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
     type_text(&mut app, "/insp");
     assert_eq!(app.dock.as_ref().unwrap().rows[0].description, "Inspector: on");
 
-    for path in ["send", "swipe", "continue"] {
+    for path in ["send", "sysgen", "swipe", "continue"] {
         let (mut app, _events) = match path {
             "send" => start("inspector-send"),
+            "sysgen" => start("inspector-sysgen"),
             "swipe" => start("inspector-swipe"),
             _ => start("inspector-continue"),
         };
@@ -28,6 +29,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         command(&mut app, "/inspector");
         let generate = match path {
             "send" => Generate::Send("Hi".to_owned()),
+            "sysgen" => Generate::Sysgen("Set the scene.".to_owned()),
             "swipe" => Generate::Swipe(tail.id.clone()),
             _ => Generate::Continue(tail.id.clone()),
         };
@@ -39,6 +41,7 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
                 }
                 press(app, &[KeyCode::Enter]);
             }
+            "sysgen" => command(app, "/sysgen Set the scene."),
             "swipe" => {
                 app.focus = Focus::Transcript;
                 press(app, &[KeyCode::Right]);
@@ -54,6 +57,9 @@ fn the_inspector_shows_each_generation_before_it_sends_it() {
         let rule = "─".repeat(usize::from(app.box_content().1.width));
         assert_eq!(footer_rows(&mut app), [rule, "enter: send, esc: cancel".to_owned()], "the rule and the keys");
         assert!(window.iter().any(|row| row.contains("Go on.")), "{window:?}");
+        if path == "sysgen" {
+            assert!(window.iter().any(|row| row.contains("Set the scene.")), "{window:?}");
+        }
         press(&mut app, &[KeyCode::Down, KeyCode::Esc]);
         assert!(app.boxes.is_empty() && app.live().is_none(), "esc cancels");
         if path == "send" {
