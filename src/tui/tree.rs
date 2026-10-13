@@ -12,7 +12,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::app::{Action, Command};
-use super::format::{clusters, spans_width, width};
+use super::format::{self, clusters, spans_width, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
@@ -551,7 +551,25 @@ impl Tree {
         } else {
             "enter: switch, esc: clear".to_owned()
         };
-        Footer::keys(self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()))
+        let note = self.rows.get(self.cursor).map(|row| Line::raw(self.note(row.node)));
+        Footer { note, keys: self.popup.as_ref().map_or(keys, |popup| popup.keys().to_owned()) }
+    }
+
+    fn note(&self, node: usize) -> String {
+        let Some(turn) = node.checked_sub(1).map(|i| &self.tree.turns[i]) else {
+            return format!("Chat created {}", format::time(self.tree.time_created));
+        };
+        let mut parts = vec![format!("Created {}", format::time(turn.time_created))];
+        if let Some(edited) = turn.time_modified {
+            parts.push(format!("edited {}", format::time(edited)));
+        }
+        if turn.message_count > 1 {
+            parts.push(format!("swipe {}/{}", turn.active_message.map_or(0, |at| at + 1), turn.message_count));
+        }
+        if let (Some(provider), Some(model)) = (&turn.provider, &turn.model) {
+            parts.push(format!("{provider} · {model}"));
+        }
+        parts.join(" · ")
     }
 
     fn row_line(&self, row: &TreeRow, columns: usize) -> Vec<Span<'static>> {

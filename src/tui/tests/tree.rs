@@ -145,7 +145,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     let (title, (window, below)) = (box_areas(buffer.area).1, app.box_content());
     let row = |y: u16| cells(&buffer, y, title.x, title.right()).trim_end().to_owned();
     assert_eq!(
-        [row(title.y), row(window.y), row(window.y + 1), row(below.y + 1)],
+        [row(title.y), row(window.y), row(window.y + 1), row(below.bottom() - 1)],
         ["Turn tree", " All   Active bra…", "🔍 … answer again", "enter: switch, es…"],
         "a narrow box cuts the tabs, the search from the left beneath them, and the keys; its title stays the name"
     );
@@ -211,6 +211,53 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert!(app.boxes.is_empty(), "esc with nothing typed closes");
     press(&mut app, &[KeyCode::Esc, KeyCode::Home, KeyCode::Enter]);
     assert!(app.boxes.is_empty() && transcript(&app).is_empty(), "the chat row starts over; no greetings, no path");
+}
+
+#[test]
+fn the_footer_notes_the_highlighted_row_s_times_swipes_and_model() {
+    let (mut app, _events) = start("tree-note");
+    let id = app.runtime.create_chat(None);
+    let at = |text: &str| ashyo::chat::Timestamp(format!("2026-10-02T{text}Z").parse().unwrap());
+    add_turn(&app, &id, |chat| {
+        let mut message = HumanMessage::new(chat, &Config::default(), "question".to_owned());
+        (message.time_created, message.time_modified) = (at("03:24:07"), Some(at("04:00:00")));
+        Message::Human(message)
+    });
+    let added = app.runtime.with_chat(&id, |chat| {
+        let reply = |created: &str, model: Option<&str>| {
+            let mut message = ModelMessage::new(chat, &Config::default());
+            (message.time_created, message.provider) = (at(created), Some("KoboldCPP".to_owned()));
+            message.model = model.map(str::to_owned);
+            Message::Model(message)
+        };
+        let mut swiped = Turn::new(reply("05:00:00", Some("tiny")));
+        swiped.append_item(reply("06:00:00", Some("tiny")));
+        for turn in [swiped, Turn::new(reply("07:00:00", None))] {
+            chat.register_turn(turn);
+        }
+        chat.time_created
+    });
+    open_chat(&mut app, &id);
+    command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::Home]);
+    let mut notes = Vec::new();
+    for _ in 0..4 {
+        notes.push(note_row(&mut app));
+        press(&mut app, &[KeyCode::Down]);
+    }
+    let time = |text: &str| format::time(at(text));
+    assert_eq!(
+        notes,
+        [
+            format!("Chat created {}", format::time(added.unwrap())),
+            format!("Created {} · edited {}", time("03:24:07"), time("04:00:00")),
+            format!("Created {} · swipe 2/2 · KoboldCPP · tiny", time("06:00:00")),
+            format!("Created {}", time("07:00:00")),
+        ],
+        "the chat's creation, then the shown message's times, swipe and model, the model only beside its provider"
+    );
+    type_text(&mut app, "zzz");
+    assert_eq!(footer_rows(&mut app).len(), 2, "no row, no note");
 }
 
 #[test]
@@ -295,7 +342,7 @@ fn a_move_past_a_shared_turn_reads_back_its_copies() {
 #[test]
 fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let (mut app, _events) = start("tree-label");
-    forked_chat(&mut app);
+    let (id, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home]);
     ctrl(&mut app, 'l');
@@ -359,16 +406,22 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let shown = |from: u16, to: u16| -> Vec<String> {
         (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
     };
+    let created = app.runtime.turn_view(&id, &turns[6]).unwrap().message.unwrap().time_created;
     assert_eq!(
         shown(below.y, below.bottom()),
-        ["─".repeat(usize::from(below.width)), "enter: save, esc: back".to_owned()],
-        "a popup on the last row never covers the footer"
+        [
+            "─".repeat(usize::from(below.width)),
+            format!("Created {}", format::time(created)),
+            "enter: save, esc: back".to_owned()
+        ],
+        "a popup on the last row never covers the footer, its row's note kept"
     );
+    assert_eq!(fg_at(&buffer, below.x, below.y + 1), P.text, "the note in plain text");
     assert_eq!(
         (shown(content.y, content.bottom()).iter())
             .filter_map(|row| row.trim_start().chars().next())
             .collect::<String>(),
-        "Ac╭│╰❯",
+        "A╭│╰❯",
         "it opens above its row, beneath the tab bar"
     );
     let buffer = draw(&mut app, 60, 16);

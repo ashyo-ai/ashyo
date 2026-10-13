@@ -680,6 +680,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     let mut empty = turn("t0", vec![human("m0", "unused")]);
     empty.alternates.clear();
     empty.active_message = None;
+    empty.time_created = ts("2026-08-02T10:05:00.000000Z");
     let turns = vec![
         turn("t1", vec![human("m1", "Hello,\n\n  there.")]),
         turn("t2", vec![Message::Model(model("m2", "Hi.")), Message::Model(model("m3", "Hey."))]),
@@ -736,6 +737,12 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     assert!(shared.unwrap(), "each turn's text its active message's own, not a copy");
     assert_eq!(tree.turns[0].role, Some(Role::User));
     assert_eq!(tree.turns[4].role, None, "a turn without messages");
+    let bare = &tree.turns[4];
+    assert_eq!(
+        (bare.time_created, bare.time_modified, bare.message_count, bare.provider.as_deref()),
+        (ts("2026-08-02T10:05:00.000000Z"), None, 0, None),
+        "a turn without messages has the turn's own creation"
+    );
     assert_eq!(
         rows(&fork),
         (

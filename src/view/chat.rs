@@ -17,6 +17,7 @@ pub struct TreeView {
     pub turns: Vec<TreeTurnView>,
     pub leaf: Option<String>,
     pub kind: TreeViewKind,
+    pub time_created: Timestamp,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +27,12 @@ pub struct TreeTurnView {
     pub role: Option<Role>,
     pub content: Arc<String>,
     pub label: Option<String>,
+    pub time_created: Timestamp,
+    pub time_modified: Option<Timestamp>,
+    pub active_message: Option<usize>,
+    pub message_count: usize,
+    pub provider: Option<String>,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,15 +167,31 @@ impl TreeView {
         let turns = (chat.turns.iter())
             .map(|turn| {
                 let message = turn.active();
+                let times = message.map(|message| authored!(message, m => (m.time_created, m.time_modified)));
+                let (provider, model) = match message {
+                    Some(Message::Model(message)) => (message.provider.clone(), message.model.clone()),
+                    _ => (None, None),
+                };
                 TreeTurnView {
                     id: turn.id.clone(),
                     parent: turn.parent.clone(),
                     role: message.map(Message::role),
                     content: message.map(|message| authored!(message, m => Arc::clone(&m.content))).unwrap_or_default(),
                     label: turn.label.clone(),
+                    time_created: times.map_or(turn.time_created, |(created, _)| created),
+                    time_modified: times.and_then(|(_, modified)| modified),
+                    active_message: turn.active_message,
+                    message_count: turn.item_count(),
+                    provider,
+                    model,
                 }
             })
             .collect();
-        TreeView { turns, leaf: chat.leaf().map(str::to_owned), kind: chat.state.tree_view }
+        TreeView {
+            turns,
+            leaf: chat.leaf().map(str::to_owned),
+            kind: chat.state.tree_view,
+            time_created: chat.time_created,
+        }
     }
 }
