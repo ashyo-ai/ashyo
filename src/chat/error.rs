@@ -12,6 +12,12 @@ pub enum Error {
     NotAChat { dir: PathBuf },
     #[error("missing chat file {}", .path.display())]
     MissingFile { path: PathBuf },
+    #[error("chat database {}: {error}", .path.display())]
+    Database { path: PathBuf, error: rusqlite::Error },
+    #[error("chat database {} records no format version", .path.display())]
+    Unversioned { path: PathBuf },
+    #[error("chat {} has format version {version}, newer than the {known} this app reads", .path.display())]
+    NewerFormat { path: PathBuf, version: usize, known: usize },
     #[error("neither XDG_DATA_HOME nor HOME is set")]
     NoDataDir,
     #[error("{path} is not valid JSON: {error}")]
@@ -95,6 +101,9 @@ impl Error {
             Error::Io { .. }
             | Error::NotAChat { .. }
             | Error::MissingFile { .. }
+            | Error::Database { .. }
+            | Error::Unversioned { .. }
+            | Error::NewerFormat { .. }
             | Error::NoDataDir
             | Error::Parse { .. }
             | Error::InvalidValue { .. }
@@ -115,6 +124,9 @@ impl Error {
             Error::Io { .. }
             | Error::NotAChat { .. }
             | Error::MissingFile { .. }
+            | Error::Database { .. }
+            | Error::Unversioned { .. }
+            | Error::NewerFormat { .. }
             | Error::NoDataDir
             | Error::Parse { .. }
             | Error::TurnNotFound

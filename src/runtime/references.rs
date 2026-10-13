@@ -155,11 +155,13 @@ impl Runtime {
         let config = config.clone();
         drop(guard);
         for (id, label) in closed {
-            let dir = chats_dir.join(&id);
-            match chat::rewrite_state(&dir, |state| referent.apply(&op, state, &config)) {
+            let rewritten = self
+                .migrate_chat(&id)
+                .and_then(|path| Ok(chat::rewrite_state(&path, |state| referent.apply(&op, state, &config))?));
+            match rewritten {
                 Ok(true) => written.push(id),
                 Ok(false) => {}
-                Err(failure) => fail(&id, label, failure.into()),
+                Err(failure) => fail(&id, label, failure),
             }
         }
         let mut shared = self.lock();

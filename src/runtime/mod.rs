@@ -6,6 +6,7 @@ mod generation;
 mod history;
 mod inspection;
 mod merge;
+mod migration;
 mod provider;
 mod references;
 mod streaming;
@@ -107,6 +108,7 @@ struct Shared {
     journals: HashMap<String, Instant>,
     merging: Vec<String>,
     sweeping: Vec<String>,
+    migrating: Vec<String>,
 }
 
 impl Shared {
@@ -138,7 +140,7 @@ impl Shared {
     }
 
     fn closing(&self, id: &str) -> bool {
-        self.sweeping.iter().chain(&self.merging).any(|closing| closing == id)
+        self.sweeping.iter().chain(&self.merging).chain(&self.migrating).any(|closing| closing == id)
     }
 
     fn publish(&self, event: StreamEvent) {
@@ -166,6 +168,7 @@ pub struct Runtime {
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
+    steps: &'static [chat::Step],
 }
 
 fn create_dir(dir: &Path) -> Result<()> {
@@ -246,12 +249,14 @@ impl Runtime {
                     journals: HashMap::new(),
                     merging: Vec::new(),
                     sweeping: Vec::new(),
+                    migrating: Vec::new(),
                 }),
                 endpoint_changed: Condvar::new(),
             }),
             auth,
             agent: crate::transport::agent(),
             vocabularies,
+            steps: chat::STEPS,
         })
     }
 
@@ -382,14 +387,15 @@ impl Runtime {
         while self.lock().closing(id) {
             thread::sleep(SWEEP_POLL);
         }
+        let path = self.migrate_chat(id)?;
         let chats_dir = &self.paths.chats_dir;
         let config = self.lock().config.clone();
-        let mut chat = match Chat::load(&chats_dir.join(id), &config) {
+        let mut chat = match Chat::load(&path, &config) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
         accounts::adopt_chat_key(&self.auth, &mut chat, &config)?;
-        let journaled = chat::journal_length(&chats_dir.join(id))? > 0;
+        let journaled = chat::journal_length(&path)? > 0;
         chat.prompt_total = self.recorded_prompt_total(&chat)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
         {
@@ -400,7 +406,7 @@ impl Runtime {
                 self.normalize_if_open(id)?;
                 return reopened(self);
             }
-            if !chats_dir.join(id).is_dir() {
+            if !path.exists() {
                 return Err(Error::ChatNotFound);
             }
             catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
@@ -478,7 +484,7 @@ impl Runtime {
 
     pub fn saving(&self) -> Vec<String> {
         let shared = self.lock();
-        shared.merging.iter().chain(&shared.sweeping).cloned().collect()
+        shared.merging.iter().chain(&shared.sweeping).chain(&shared.migrating).cloned().collect()
     }
 
     fn save(&self, shared: &mut Shared, id: &str) -> Result<()> {
@@ -909,6 +915,7 @@ impl Runtime {
             auth: Arc::clone(&self.auth),
             agent: self.agent.clone(),
             vocabularies: Arc::clone(&self.vocabularies),
+            steps: self.steps,
         }
     }
 

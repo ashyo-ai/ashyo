@@ -7,6 +7,7 @@ use log::{info, warn};
 
 use crate::chat::{self, Chat, Meta, Timestamp};
 use crate::files::io_error;
+use crate::report::Chain;
 
 use super::Result;
 
@@ -60,9 +61,21 @@ pub(super) fn catalog_chats(chats_dir: &Path, catalog: &mut Catalog) -> Result<(
         };
         if path.join("meta.json").is_file() {
             catalog_chat(chats_dir, catalog, id)?;
+        } else if path.extension().is_some_and(|extension| extension == "db") {
+            skip_database(&path, id);
         }
     }
     Ok(())
+}
+
+fn skip_database(path: &Path, name: &str) {
+    match chat::version(path) {
+        Ok(version) if version > chat::VERSION => {
+            warn!("Skipped chat {name}: format version {version} is newer than this app reads.");
+        }
+        Ok(_) => {}
+        Err(failure) => warn!("Skipped chat {name}: {}", Chain(&failure)),
+    }
 }
 
 pub(super) fn save_chat(chats_dir: &Path, catalog: &mut Catalog, chat: &mut Chat) -> Result<bool> {

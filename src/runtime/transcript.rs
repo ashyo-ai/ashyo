@@ -37,7 +37,7 @@ impl Runtime {
         while self.lock().closing(id) {
             thread::sleep(SWEEP_POLL);
         }
-        match Bundle::read(&self.paths.chats_dir.join(id)) {
+        match Bundle::read(&self.migrate_chat(id)?) {
             Err(chat::Error::NotAChat { .. }) => Err(Error::ChatNotFound),
             bundle => Ok(Chat::from_bundle(bundle?)),
         }

@@ -115,13 +115,23 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     write(&paths, &bundle("bad-shape", None));
     fs::write(paths.chats_dir.join("bad-shape").join("meta.json"), r#"{"kind":"meta"}"#).unwrap();
     fs::write(paths.chats_dir.join("meta.json"), "{}").unwrap();
+    let newer = paths.chats_dir.join("newer.db");
+    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 1).unwrap();
+    let newer_bytes = fs::read(&newer).unwrap();
+    fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
 
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
-    for id in ["not-json", "bad-shape"] {
-        let skipped = format!("Skipped chat {id}: metadata file has invalid JSON.");
+    let skipped = [
+        "not-json: metadata file has invalid JSON.",
+        "bad-shape: metadata file has invalid JSON.",
+        "newer.db: format version 1 is newer than this app reads.",
+    ];
+    for skipped in skipped.map(|reason| format!("Skipped chat {reason}")) {
         assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     }
+    assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
+    assert_eq!(fs::read(&newer).unwrap(), newer_bytes, "a newer chat is left untouched");
     let mut ids: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     ids.sort_unstable();
     assert_eq!(ids, ["a", "b"]);

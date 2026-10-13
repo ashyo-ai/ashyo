@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -10,9 +11,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, json};
 
 use super::{Error, Runtime, StreamEvent, test_runtime};
-use crate::chat::Bundle;
+use crate::chat::{self, Bundle};
+use crate::config::Kind;
 use crate::provider::openrouter;
 use crate::settings_patch;
+use crate::transcript::{Format, Include};
 
 const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 
@@ -180,4 +183,101 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     let names = runtime.lock().providers.model_provider_names.clone();
     assert_eq!(names, HashMap::from([("chutes".to_owned(), "Chutes".to_owned())]));
+}
+
+static ENTERED: AtomicBool = AtomicBool::new(false);
+static RELEASED: AtomicBool = AtomicBool::new(false);
+
+fn gated(dir: &Path) -> chat::Result<PathBuf> {
+    ENTERED.store(true, Ordering::SeqCst);
+    while !RELEASED.load(Ordering::SeqCst) {
+        thread::sleep(Duration::from_millis(2));
+    }
+    Ok(dir.to_owned())
+}
+
+#[test]
+fn a_migration_starts_once_no_chat_streams_runs_to_its_end_and_counts_as_saving() {
+    let mut runtime = test_runtime("migrate", "stream-wait");
+    runtime.steps = &[gated];
+    let id = runtime.create_chat(None);
+    runtime.rename_chat(&id, "Tea").unwrap();
+    runtime.close_chat(&id).unwrap();
+    runtime.wait_for_sweeps();
+    let other = runtime.create_chat(None);
+    let stream = |on: bool| runtime.with_chat(&other, |chat| chat.streaming = on).unwrap();
+    stream(true);
+    let events = runtime.stream_events();
+    runtime.start_open_chat(&id);
+    thread::sleep(Duration::from_millis(250));
+    assert!(!ENTERED.load(Ordering::SeqCst), "no migration starts while a chat streams");
+    assert!(runtime.saving().is_empty(), "waiting to start is not saving");
+    stream(false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ENTERED.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the migration never started after the stream");
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(runtime.saving(), std::slice::from_ref(&id));
+    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatSaving)), "a migrating chat is not deleted");
+    stream(true);
+    RELEASED.store(true, Ordering::SeqCst);
+    let opened = loop {
+        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
+            StreamEvent::Opened { chat_id, .. } => break chat_id,
+            StreamEvent::OpenFailed { error, .. } => panic!("the open failed: {error}"),
+            _ => continue,
+        }
+    };
+    assert_eq!(opened, id, "a stream begun meanwhile leaves the migration to finish");
+    assert!(runtime.saving().is_empty());
+}
+
+fn refused(dir: &Path) -> chat::Result<PathBuf> {
+    Err(chat::Error::MissingFile { path: dir.join("refused") })
+}
+
+static MOVES: AtomicUsize = AtomicUsize::new(0);
+
+fn to_database(dir: &Path) -> chat::Result<PathBuf> {
+    MOVES.fetch_add(1, Ordering::SeqCst);
+    let file = dir.with_extension("db");
+    rusqlite::Connection::open(&file).unwrap().pragma_update(None, "user_version", 1).unwrap();
+    Ok(file)
+}
+
+#[test]
+fn a_migrated_chat_is_found_where_its_migration_moved_it() {
+    let mut runtime = test_runtime("migrate", "moved");
+    runtime.steps = &[to_database, refused];
+    let id = runtime.create_chat(None);
+    runtime.rename_chat(&id, "Tea").unwrap();
+    runtime.close_chat(&id).unwrap();
+    runtime.wait_for_sweeps();
+    let file = runtime.paths.chats_dir.join(&id).with_extension("db");
+    assert!(runtime.migrate_chat(&id).is_err(), "the second step fails");
+    assert_eq!(runtime.catalog_entry(&id).unwrap().path, file, "where the first step left it");
+    runtime.steps = &[to_database];
+    assert_eq!(runtime.migrate_chat(&id).unwrap(), file, "a later migration finds it current");
+    assert_eq!(MOVES.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn an_export_and_a_rename_reaching_a_closed_chat_migrate_it_first() {
+    let mut runtime = test_runtime("migrate", "first");
+    runtime.steps = &[refused];
+    runtime.save_library_object(Kind::Persona, None, "Ada", &Map::new()).unwrap();
+    let id = runtime.create_chat(None);
+    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
+    runtime.close_chat(&id).unwrap();
+    runtime.wait_for_sweeps();
+    let dir = runtime.paths.chats_dir.join(&id);
+    let bundle = Bundle::read(&dir).unwrap();
+    let path = runtime.paths.data_dir().join("Tea.txt");
+    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &path);
+    assert!(matches!(exported, Err(Error::Chat(chat::Error::MissingFile { .. }))), "{exported:?}");
+    assert!(!path.exists(), "nothing exported from an unmigrated chat");
+    let renamed = runtime.rename_preset(Kind::Persona, "Ada", "Eve");
+    assert!(matches!(renamed, Err(Error::PropagationIncomplete { .. })), "{renamed:?}");
+    assert_eq!(Bundle::read(&dir).unwrap(), bundle, "the unmigrated chat still names Ada");
 }
