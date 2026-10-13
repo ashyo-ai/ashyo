@@ -996,6 +996,7 @@ impl App {
                     return Ok(());
                 };
                 files.state.directory = path.parent().map(Path::to_owned);
+                files.writing = true;
                 let save = files::save(files.pick.clone(), path, replace);
                 files.loading = Some(runtime.start_request("export", save));
                 runtime.save_file_dialog(&files.state)?;

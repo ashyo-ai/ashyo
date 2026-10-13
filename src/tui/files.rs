@@ -310,10 +310,6 @@ impl Files {
     }
 
     fn asking_key(&mut self, key: KeyEvent, asking: Asking) -> Command {
-        if self.loading.is_some() && key.code != KeyCode::Esc {
-            self.asking = Some(asking);
-            return Command::None;
-        }
         match asking {
             Asking::Name(mut popup) => {
                 let command = match popup.handle_key(key) {

@@ -168,7 +168,8 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some(NO_DOTS));
     replace(&mut app, "Ada.json");
-    press(&mut app, &[KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Enter, KeyCode::Esc, KeyCode::Esc]);
+    assert!(matches!(app.boxes.last(), Some(Surface::Files(_))), "the dialog stays while the export writes");
     settle(&mut app);
     let file = exports.join("old/Ada.json");
     assert!(matches!(app.boxes.last(), Some(Surface::Library(_))), "the dialog closed");
