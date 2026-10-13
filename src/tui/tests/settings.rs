@@ -775,6 +775,8 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
         labels,
         [
             "Theme colors",
+            "Chat sort criteria",
+            "Sort chats ascending",
             "Reading format",
             "Show message timestamps",
             "Show message indices",

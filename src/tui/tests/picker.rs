@@ -18,7 +18,11 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
     assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
     assert_eq!((title.x, title.y, window.y), (13, 4, 6));
-    assert_eq!(cells(&buffer, 4, 11, 69), format!("│ Chats{}│", " ".repeat(50)), "the title is the box's name");
+    assert_eq!(
+        cells(&buffer, 4, 11, 69),
+        format!("│ Chats — Modified ↓{}│", " ".repeat(37)),
+        "the title is the box's name"
+    );
     assert!(buffer[(13, 4)].modifier.contains(Modifier::BOLD));
     assert_eq!(cells(&buffer, 5, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
     assert!((11..69).all(|x| fg_at(&buffer, x, 5) == accent), "in the border's color");
@@ -41,7 +45,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     assert!(!app.boxes.is_empty(), "a click outside the box does nothing");
     let buffer = draw(&mut app, 200, 200);
     let (border, title, window) = box_areas(buffer.area);
-    assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats");
+    assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats — Modified ↓");
     let bar = window.right() - 1;
     assert!((window.y..window.bottom()).all(|y| buffer[(bar, y)].symbol() != "█"), "no bar when it fits");
     type_text(&mut app, "q");
@@ -508,7 +512,10 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
         "newest modified first"
     );
     let (title, rows) = picker_box(&mut app);
-    assert_eq!((title.as_str(), footer(&mut app).as_str()), ("Chats", "enter: open, tab: actions, esc: close"));
+    assert_eq!(
+        (title.as_str(), footer(&mut app).as_str()),
+        ("Chats — Modified ↓", "enter: open, tab: actions, esc: close")
+    );
     assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.chat.is_none(), "the picker goes down at once, the chat still opening");
@@ -566,7 +573,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Tab]);
     let acts = ["Details", IMPORT, EXPORT, "Delete"].map(str::to_owned).to_vec();
     assert_eq!(asked(&app), (None, None, acts), "tab opens a menu");
-    assert_eq!(picker_box(&mut app).0, "Chats", "the title reads the box's name alone");
+    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "the title reads the box's name and sort alone");
     assert_eq!(footer(&mut app), "↑↓: move, enter: choose, esc: back", "the menu's keys");
     type_text(&mut app, "x");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Down]);
@@ -674,6 +681,37 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     app.tick();
     assert_hides(&mut app, "Saving…");
     let _ = book;
+}
+
+#[test]
+fn ctrl_o_and_ctrl_t_sort_the_chats_below_the_rule_and_save_the_choice() {
+    let (mut app, _events) = start("picker-sort");
+    for name in ["beta", "Alpha", "gamma"] {
+        saved_chat(&app, name);
+    }
+    new_chat(&mut app);
+    ctrl(&mut app, 's');
+    assert_eq!(picker_rows(&mut app), ["User / Assistant", "─", "gamma", "Alpha", "beta"]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
+    for sort in ["Turns", "Duration", "Size", "Name"] {
+        ctrl(&mut app, 'o');
+        assert_eq!(picker_box(&mut app).0, format!("Chats — {sort} ↓"));
+    }
+    ctrl(&mut app, 't');
+    assert_eq!(picker_box(&mut app).0, "Chats — Name ↑");
+    assert_eq!(picker_rows(&mut app), ["User / Assistant", "─", "Alpha", "beta", "gamma"], "the open chat stays first");
+    assert_eq!(picker(&mut app).chosen().unwrap().label, "Alpha", "the highlight stays on its chat");
+    assert!(app.ui.chat_sort_by == ChatSortBy::DisplayName && app.ui.chat_sort_ascending, "saved");
+    type_text(&mut app, "a");
+    for key in ['o', 'o', 't'] {
+        ctrl(&mut app, key);
+    }
+    assert_eq!(picker_box(&mut app).0, "Chats — Modified ↓", "wrapped, even with a search typed");
+    assert_eq!(picker_rows(&mut app), ["User / Assistant", "─", "gamma", "Alpha", "beta"]);
+    assert_eq!(picker(&mut app).search.text(), "a", "the search keeps its text");
+    press(&mut app, &[KeyCode::Tab]);
+    ctrl(&mut app, 'o');
+    assert_eq!(app.ui.chat_sort_by, ChatSortBy::TimeModified, "the keys sort only the list");
 }
 
 #[test]

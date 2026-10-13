@@ -65,7 +65,8 @@ impl Runtime {
     }
 
     pub fn list_chats(&self) -> Vec<CatalogEntry> {
-        view::list_chats(&self.lock().catalog)
+        let shared = self.lock();
+        view::list_chats(&shared.catalog, &shared.config.ui)
     }
 
     pub fn library_item(

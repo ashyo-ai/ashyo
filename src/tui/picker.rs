@@ -1,11 +1,14 @@
+use ashyo::config::{ChatSortBy, Ui};
 use ashyo::runtime::CatalogEntry;
 use ashyo::transcript::{Format, Include, Part};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
+use serde_json::{Value, json};
 
 use super::app::{Action, Command};
+use super::field::Target;
 use super::files::ChatExport;
 use super::format::{self, truncate, width, wrap_words};
 use super::frame::Footer;
@@ -40,6 +43,9 @@ pub const CONTINUE: &str = "Continue";
 
 const SAVING: &str = "Saving…";
 
+const SORT_BY: &str = "chat_sort_by";
+const ASCENDING: &str = "chat_sort_ascending";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Menu,
@@ -63,6 +69,8 @@ pub struct Picker {
     pub cursor: usize,
     pub offset: usize,
     pub mode: Mode,
+    pub sort_by: ChatSortBy,
+    pub ascending: bool,
 }
 
 fn on(mut popup: Popup, item: &str, step: Step) -> Mode {
@@ -99,7 +107,7 @@ fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> 
 }
 
 impl Picker {
-    pub fn new(open: Vec<Entry>, disk: Vec<Entry>) -> Picker {
+    pub fn new(open: Vec<Entry>, disk: Vec<Entry>, ui: &Ui) -> Picker {
         let mut picker = Picker {
             open: Vec::new(),
             disk: Vec::new(),
@@ -108,14 +116,17 @@ impl Picker {
             cursor: 0,
             offset: 0,
             mode: Mode::Rows,
+            sort_by: ui.chat_sort_by,
+            ascending: ui.chat_sort_ascending,
         };
-        picker.refresh(open, disk);
+        picker.refresh(open, disk, ui);
         picker
     }
 
-    pub fn refresh(&mut self, open: Vec<Entry>, disk: Vec<Entry>) {
+    pub fn refresh(&mut self, open: Vec<Entry>, disk: Vec<Entry>, ui: &Ui) {
         let was = self.chosen().map(|entry| entry.id.clone());
         (self.open, self.disk) = (open, disk);
+        (self.sort_by, self.ascending) = (ui.chat_sort_by, ui.chat_sort_ascending);
         self.place(was.clone());
         if self.chosen().map(|entry| &entry.id) != was.as_ref() {
             self.mode = Mode::Rows;
@@ -292,7 +303,14 @@ impl Picker {
 
     fn rows_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         let page = self.search.listed(visible).max(1) as isize;
+        let chord = key.modifiers == KeyModifiers::CONTROL;
         match key.code {
+            KeyCode::Char('o') if chord => {
+                return Command::Do(Action::Set(Target::Ui(SORT_BY), json!(self.sort_by.next())));
+            }
+            KeyCode::Char('t') if chord => {
+                return Command::Do(Action::Set(Target::Ui(ASCENDING), Value::Bool(!self.ascending)));
+            }
             KeyCode::Esc if self.search.is_empty() => return Command::Back,
             KeyCode::Esc => self.narrow(|picker| picker.search.clear()),
             KeyCode::Up => self.step(-1),
@@ -319,8 +337,9 @@ impl Picker {
         Command::None
     }
 
-    pub fn name(&self) -> &'static str {
-        "Chats"
+    pub fn name(&self) -> String {
+        let arrow = if self.ascending { '↑' } else { '↓' };
+        format!("Chats — {} {arrow}", <&str>::from(self.sort_by))
     }
 
     pub fn footer(&self) -> Footer {

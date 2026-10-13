@@ -3,7 +3,7 @@ use std::os::unix::fs::PermissionsExt;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
-    ChatCompletionsPreset, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
+    ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
     MessageTimingDisplay, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, StopSequence, Ui, builtin,
 };
 use ashyo::provider::koboldcpp;
@@ -68,6 +68,8 @@ fn the_ui_preferences_defaults() {
     assert_eq!(
         ui,
         Ui {
+            chat_sort_ascending: false,
+            chat_sort_by: ChatSortBy::TimeModified,
             color_scheme: ColorScheme::AshyoDark,
             export_diagnostics: false,
             export_disabled_messages: false,
@@ -152,6 +154,8 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     let every = json!({
         "version": 0,
         "ui": {
+            "chat_sort_ascending": true,
+            "chat_sort_by": "file_size",
             "color_scheme": "violet_mist",
             "highlight_code_syntax": false,
             "highlight_dialogue": false,
@@ -166,6 +170,7 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
         }
     });
     let config = load(every.clone()).unwrap();
+    assert_eq!(config.ui.chat_sort_by, ChatSortBy::FileSize);
     assert_eq!(config.ui.color_scheme, ColorScheme::VioletMist);
     assert_eq!(config.ui.reasoning_display, ReasoningDisplay::LastExpanded);
     assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);

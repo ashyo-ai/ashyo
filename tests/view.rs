@@ -323,6 +323,12 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
         fields,
         [
             ("color_scheme", Enum, schemes),
+            (
+                "chat_sort_by",
+                Enum,
+                vec!["display_name", "time_created", "time_modified", "turn_count", "duration", "file_size"],
+            ),
+            ("chat_sort_ascending", Boolean, vec![]),
             ("reading_format", Enum, vec!["full_width", "narrow", "classic", "accessible", "fast"]),
             ("show_message_timestamps", Boolean, vec![]),
             ("show_message_indices", Boolean, vec![]),
@@ -813,21 +819,41 @@ fn a_human_message_hides_its_edited_content_count() {
 }
 
 #[test]
-fn the_chat_list_puts_the_latest_change_first() {
+fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
     let (paths, runtime) = runtime("chat-list");
     drop(runtime);
-    let mut first = bundle("a", Vec::new());
-    first.meta.time_modified = Some(ts("2026-08-05T10:00:00.000000Z"));
-    let second = bundle("b", Vec::new());
-    let mut third = bundle("c", Vec::new());
-    third.meta.time_created = ts("2026-08-03T10:00:00.000000Z");
-    let fourth = bundle("d", Vec::new());
-    for bundle in [&fourth, &third, &second, &first] {
-        write(&paths, bundle);
+    let chats = [
+        ("a", "Cherry", 1, 50, 100),
+        ("b", "apple", 3, 10, 400),
+        ("c", "banana", 0, 40, 300),
+        ("d", "Apple", 2, 30, 200),
+    ];
+    for (id, name, turns, duration, excerpt) in chats {
+        let mut chat = bundle(id, Vec::new());
+        chat.meta.name = Some(name.to_owned());
+        (chat.meta.turn_count, chat.meta.duration) = (turns, duration);
+        chat.meta.last_message_excerpt = "x".repeat(excerpt);
+        match id {
+            "a" => chat.meta.time_modified = Some(ts("2026-08-05T10:00:00.000000Z")),
+            "c" => chat.meta.time_created = ts("2026-08-03T10:00:00.000000Z"),
+            _ => {}
+        }
+        write(&paths, &chat);
     }
     let runtime = scratch::prepare(paths);
-    let listed: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
-    assert_eq!(listed, ["a", "c", "b", "d"]);
+    let listed = || -> Vec<String> { runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect() };
+    assert_eq!(listed(), ["a", "c", "b", "d"], "by default the latest change first, else the creation");
+    for (by, ascending, order) in [
+        ("time_modified", true, ["b", "d", "c", "a"]),
+        ("display_name", true, ["b", "d", "c", "a"]),
+        ("time_created", false, ["c", "a", "b", "d"]),
+        ("turn_count", false, ["b", "d", "a", "c"]),
+        ("duration", true, ["b", "d", "c", "a"]),
+        ("file_size", false, ["b", "c", "d", "a"]),
+    ] {
+        runtime.update_ui(&map(json!({"chat_sort_by": by, "chat_sort_ascending": ascending}))).unwrap();
+        assert_eq!(listed(), order, "{by}, ascending {ascending}");
+    }
 }
 
 #[test]

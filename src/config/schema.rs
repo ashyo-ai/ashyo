@@ -151,6 +151,35 @@ impl ReadingFormat {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatSortBy {
+    #[strum(serialize = "Name")]
+    DisplayName,
+    #[strum(serialize = "Created")]
+    TimeCreated,
+    #[strum(serialize = "Modified")]
+    TimeModified,
+    #[strum(serialize = "Turns")]
+    TurnCount,
+    Duration,
+    #[strum(serialize = "Size")]
+    FileSize,
+}
+
+impl ChatSortBy {
+    pub fn next(self) -> ChatSortBy {
+        match self {
+            ChatSortBy::DisplayName => ChatSortBy::TimeCreated,
+            ChatSortBy::TimeCreated => ChatSortBy::TimeModified,
+            ChatSortBy::TimeModified => ChatSortBy::TurnCount,
+            ChatSortBy::TurnCount => ChatSortBy::Duration,
+            ChatSortBy::Duration => ChatSortBy::FileSize,
+            ChatSortBy::FileSize => ChatSortBy::DisplayName,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum StopSequence {
@@ -164,6 +193,8 @@ fn s(text: &str) -> String {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Ui {
+    pub chat_sort_ascending: bool,
+    pub chat_sort_by: ChatSortBy,
     pub color_scheme: ColorScheme,
     pub export_diagnostics: bool,
     pub export_disabled_messages: bool,
@@ -185,6 +216,8 @@ pub struct Ui {
 impl Default for Ui {
     fn default() -> Self {
         Ui {
+            chat_sort_ascending: false,
+            chat_sort_by: ChatSortBy::TimeModified,
             color_scheme: ColorScheme::AshyoDark,
             export_diagnostics: false,
             export_disabled_messages: false,

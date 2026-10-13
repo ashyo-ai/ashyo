@@ -605,6 +605,7 @@ impl App {
         let line = Line::styled(format!("├{}┤", "─".repeat(inner)), fg(P.border_accent));
         put(frame.buffer_mut(), border.x, border.y + 2, &line, border.width);
         let buffer = frame.buffer_mut();
+        let picker_name;
         let name = match surface {
             Surface::Settings(settings) => {
                 settings.render(buffer, content);
@@ -624,7 +625,8 @@ impl App {
             }
             Surface::Picker(picker) => {
                 picker.render(buffer, content);
-                picker.name()
+                picker_name = picker.name();
+                picker_name.as_str()
             }
             Surface::Tree(tree) => {
                 tree.render(buffer, content);

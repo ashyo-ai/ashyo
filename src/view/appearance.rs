@@ -48,6 +48,20 @@ const APPEARANCE_FIELDS: &[AppearanceField] = &[
         ],
     ),
     choice(
+        "chat_sort_by",
+        "Chat sort criteria",
+        "Choose the default ordering for the chat picker.",
+        &[
+            option("display_name", "Name"),
+            option("time_created", "Created"),
+            option("time_modified", "Modified"),
+            option("turn_count", "Turns"),
+            option("duration", "Duration"),
+            option("file_size", "Size"),
+        ],
+    ),
+    boolean("chat_sort_ascending", "Sort chats ascending", "Choose the default sort direction for the chat picker."),
+    choice(
         "reading_format",
         "Reading format",
         "Center the transcript at a line length from typography and accessibility standards.",

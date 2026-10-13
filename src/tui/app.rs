@@ -448,7 +448,7 @@ impl App {
 
     pub fn open_picker(&mut self) {
         let (open, disk) = self.picker_entries();
-        self.boxes.push(Surface::Picker(Picker::new(open, disk)));
+        self.boxes.push(Surface::Picker(Picker::new(open, disk, &self.ui)));
     }
 
     pub fn open_tree(&mut self) {
@@ -509,7 +509,7 @@ impl App {
                 Surface::Library(library) => library.refresh(&runtime),
                 Surface::Picker(picker) => {
                     if let Some((open, disk)) = entries.clone() {
-                        picker.refresh(open, disk);
+                        picker.refresh(open, disk, &self.ui);
                     }
                     Ok(())
                 }
