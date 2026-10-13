@@ -9,6 +9,8 @@ use crate::config::node::load_vec;
 use crate::config::value as v;
 use crate::config::{Config, ContextRow, ContextSection, Greeting, Kind, Protocol, Provider, ProviderKey};
 
+pub const NEW_EXAMPLE: &str = "New example";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryKind {
     pub key: Kind,
@@ -140,14 +142,13 @@ pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
 valued! { LibraryField { key, label, control, text_only, chat_only, options } }
 
 pub(super) fn item_value(fields: &Map<String, Value>, field: &LibraryField<()>) -> ItemValue {
-    let mut value = fields.get(field.key).cloned().unwrap_or(Value::Null);
-    let mut entries = Vec::new();
-    if field.control == Control::CheckboxList {
-        (value, entries) = match field.key {
-            "rows" => context_row_entries(&value),
-            _ => greeting_entries(&value),
-        };
-    }
+    let value = fields.get(field.key).cloned().unwrap_or(Value::Null);
+    let (value, entries) = match (field.control, field.key) {
+        (Control::CheckboxList, "rows") => context_row_entries(&value),
+        (Control::CheckboxList, _) => greeting_entries(&value),
+        (Control::TextList, _) => example_entries(&value),
+        _ => (value, Vec::new()),
+    };
     ItemValue { display: display(&value, field.control, field.options, &[]), value, entries }
 }
 
@@ -165,7 +166,8 @@ fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
             let mut actions: Vec<EntryAction> =
                 moves.into_iter().filter(|(offered, _)| *offered).map(|(_, act)| act).collect();
             actions.push(EntryAction::EditPrefix);
-            ListEntry { locked: row.section.locked(), ..ListEntry::new(Some(index), row.enabled, text, actions) }
+            let entry = ListEntry::new(Some(index), text, format!("{label} prefix"), actions).checked(row.enabled);
+            ListEntry { locked: row.section.locked(), ..entry }
         })
         .collect();
     let value = (rows.iter())
@@ -180,13 +182,30 @@ fn greeting_entries(value: &Value) -> (Value, Vec<ListEntry>) {
         Vec::new()
     });
     let actions = vec![EntryAction::EditText, EntryAction::Delete];
+    let title = |index: usize| format!("Greeting {}", index + 1);
     let mut entries: Vec<ListEntry> = (greetings.iter().enumerate())
-        .map(|(index, greeting)| ListEntry::new(Some(index), greeting.enabled, greeting.text.clone(), actions.clone()))
+        .map(|(index, greeting)| {
+            ListEntry::new(Some(index), greeting.text.clone(), title(index), actions.clone()).checked(greeting.enabled)
+        })
         .collect();
-    entries.push(ListEntry::new(None, false, String::new(), Vec::new()));
+    entries.push(ListEntry::new(None, String::new(), title(greetings.len()), Vec::new()).checked(false));
     let value =
         (greetings.iter()).map(|greeting| json!({"text": greeting.text, "enabled": greeting.enabled})).collect();
     (value, entries)
+}
+
+fn example_entries(value: &Value) -> (Value, Vec<ListEntry>) {
+    let examples: Vec<String> = serde_json::from_value(value.clone()).unwrap_or_else(|error| {
+        warn!("Showing no example messages: they do not load: {error}");
+        Vec::new()
+    });
+    let actions = vec![EntryAction::EditText, EntryAction::Delete];
+    let title = |index: usize| format!("Example {}", index + 1);
+    let mut entries: Vec<ListEntry> = (examples.iter().enumerate())
+        .map(|(index, example)| ListEntry::new(Some(index), example.clone(), title(index), actions.clone()))
+        .collect();
+    entries.push(ListEntry::new(None, NEW_EXAMPLE.to_owned(), title(examples.len()), Vec::new()));
+    (json!(examples), entries)
 }
 
 #[derive(Debug, Clone, PartialEq)]

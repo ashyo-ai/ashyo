@@ -55,6 +55,7 @@ use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
 use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
+use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{self, P, palette};
 use super::tree::{DRAWN_ROWS, LAID_TREES, LOWERED_TEXTS, Tree};
 
@@ -423,6 +424,20 @@ fn set_field(app: &mut App, label: &str, nth: usize, text: &str) {
     press(app, &[KeyCode::Enter]);
     replace(app, text);
     press(app, &[KeyCode::Enter]);
+}
+
+fn write_field(app: &mut App, label: &str, nth: usize, text: &str) {
+    select_row(app, label, nth);
+    press(app, &[KeyCode::Enter]);
+    replace(app, text);
+    ctrl(app, 's');
+}
+
+fn written(app: &mut App) -> &mut TextEditor {
+    match board_mode(app) {
+        BoardMode::Text(text) => text,
+        _ => panic!("the text editor is open"),
+    }
 }
 
 fn pick(app: &mut App, label: &str, nth: usize, choice: &str) {
@@ -1453,5 +1468,6 @@ mod picker;
 #[path = "../../../tests/support/port.rs"]
 mod port;
 mod settings;
+mod text_editor;
 mod transcript;
 mod tree;

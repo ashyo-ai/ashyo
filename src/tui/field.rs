@@ -155,7 +155,7 @@ impl Field {
 }
 
 fn lines(control: Control) -> bool {
-    matches!(control, Control::TextList | Control::BannedTokens | Control::MultiSelect | Control::ModelProviderPicker)
+    matches!(control, Control::BannedTokens | Control::MultiSelect | Control::ModelProviderPicker)
 }
 
 #[derive(Debug, Clone, PartialEq)]

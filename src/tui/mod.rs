@@ -24,6 +24,7 @@ mod tabs;
 pub mod terminal;
 #[cfg(test)]
 mod tests;
+mod text_editor;
 mod theme;
 mod transcript;
 mod tree;

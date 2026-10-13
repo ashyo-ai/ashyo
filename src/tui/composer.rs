@@ -1,6 +1,7 @@
 use crossterm::event::KeyEvent;
 
 use super::editor::{EditKind, Editor};
+use super::scroll::moved;
 
 const HISTORY_LIMIT: usize = 500;
 
@@ -55,6 +56,20 @@ impl Composer {
         let before = self.state();
         edit(&mut self.editor);
         self.record(before, kind);
+    }
+
+    pub fn scroll(&mut self, offset: usize, rows: isize, visible: usize, width: usize) -> usize {
+        let editor = &self.editor;
+        let total = editor.rows(width);
+        let target = moved(offset, rows, visible, total);
+        if target == offset {
+            return offset;
+        }
+        let row = if rows > 0 { target + visible - 1 } else { target };
+        let (_, column) = editor.place(width, editor.cursor());
+        let at = editor.position(width, row.min(total - 1), column);
+        self.edit(EditKind::Other, |editor| editor.go(at, false));
+        target
     }
 
     pub fn take(&mut self) -> String {

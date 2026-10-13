@@ -788,12 +788,12 @@ impl App {
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
-                self.answered(|mode| matches!(mode, Mode::Edit(_)));
+                self.answered(|mode| matches!(mode, Mode::Edit(_) | Mode::Text(_)));
             }
             Action::AddEntry(target, value) => {
                 self.set(target, value)?;
                 if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.edit_entry("text", String::new());
+                    library.open_text(Some("text"), String::new());
                 }
             }
             Action::Reset(target) => self.reset(target)?,

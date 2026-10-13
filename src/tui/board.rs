@@ -20,6 +20,7 @@ use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
 use super::search::Search;
 use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
+use super::text_editor::{TextEditor, Typed};
 use super::theme::{P, band, bold, fg};
 
 pub const NOTHING_TO_ADD: &str = "Nothing left to add.";
@@ -396,6 +397,7 @@ pub enum Mode {
     Switch { kind: Kind, name: Option<String>, answers: Vec<Answer>, popup: Popup },
     List(List),
     Edit(Editor),
+    Text(Box<TextEditor>),
 }
 
 pub struct Board<C> {
@@ -410,7 +412,6 @@ pub struct Board<C> {
     follow: bool,
     pub mode: Mode,
     pub refusal: Option<String>,
-    edited: &'static str,
 }
 
 fn lay_out(sections: Vec<Section>) -> (Vec<Row>, Vec<bool>) {
@@ -442,18 +443,49 @@ fn name_spans(row: &Row, name: String) -> Vec<Span<'static>> {
     }
 }
 
+fn lists(control: Control) -> bool {
+    matches!(control, Control::CheckboxList | Control::TextList)
+}
+
+fn put(item: &mut Value, key: &str, text: String) {
+    match item {
+        Value::String(held) => *held = text,
+        item => item[key] = Value::String(text),
+    }
+}
+
+fn text_title(row: &Row, field: &Field) -> String {
+    let described = match &field.target {
+        Target::Participant(kind, "description") => Some(*kind),
+        Target::Item(kind, _, key) if key == "description" => Some(*kind),
+        _ => None,
+    };
+    match described {
+        Some(Kind::Persona) => "Persona description".to_owned(),
+        Some(Kind::Character) => "Character description".to_owned(),
+        _ => row.label.clone(),
+    }
+}
+
 fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     #[cfg(test)]
     LINED_ROWS.with(|count| count.set(count.get() + 1));
     if let Some(entry) = &row.entry {
         let text = entry.text.lines().collect::<Vec<_>>().join(" ");
         let name = row_name(row, nested);
-        let line = format::truncate(&format!("{name} {text}"), columns);
+        let gap = if entry.checkbox.is_empty() { "" } else { " " };
+        let line = format::truncate(&format!("{name}{gap}{text}"), columns);
+        let end = line.floor_char_boundary(name.len());
+        if entry.index.is_none() && !text.is_empty() {
+            return Line::from(vec![
+                Span::raw(line[..end].to_owned()),
+                Span::styled(line[end..].to_owned(), fg(P.muted)),
+            ]);
+        }
         if !entry.locked {
             return Line::raw(line);
         }
         let lead = line.floor_char_boundary(name.len() - entry.checkbox.len());
-        let end = line.floor_char_boundary(name.len());
         return Line::from(vec![
             Span::raw(line[..lead].to_owned()),
             Span::styled(line[lead..end].to_owned(), fg(P.muted)),
@@ -492,7 +524,6 @@ impl<C: Content> Board<C> {
             follow: true,
             mode: Mode::Rows,
             refusal: None,
-            edited: "text",
         };
         this.rebuild();
         this.cursor = this.first();
@@ -559,9 +590,47 @@ impl<C: Content> Board<C> {
         self.follow = true;
     }
 
-    pub fn edit_entry(&mut self, key: &'static str, text: String) {
-        self.edited = key;
-        self.edit(text);
+    pub fn open_text(&mut self, key: Option<&'static str>, text: String) {
+        let title = match self.current() {
+            Some(Row { entry: Some(entry), .. }) => entry.title.clone(),
+            Some(row) => row.field.as_ref().map_or_else(|| row.label.clone(), |field| text_title(row, field)),
+            None => return,
+        };
+        self.mode = Mode::Text(Box::new(TextEditor::new(title, key, text)));
+    }
+
+    fn text_editor(&mut self) -> Option<&mut TextEditor> {
+        match &mut self.mode {
+            Mode::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    pub fn selected_text(&self) -> Option<&str> {
+        match &self.mode {
+            Mode::Text(text) => text.selected_text(),
+            _ => None,
+        }
+    }
+
+    pub fn clear_selection(&mut self) {
+        if let Some(text) = self.text_editor() {
+            text.clear_selection();
+        }
+    }
+
+    pub fn cut(&mut self) -> Option<String> {
+        self.text_editor()?.cut()
+    }
+
+    pub fn click(&mut self, x: u16, y: u16) -> bool {
+        self.text_editor().is_some_and(|text| text.click(x, y))
+    }
+
+    pub fn drag(&mut self, x: u16, y: u16) {
+        if let Some(text) = self.text_editor() {
+            text.drag(x, y);
+        }
     }
 
     pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
@@ -618,6 +687,7 @@ impl<C: Content> Board<C> {
             Mode::Act(popup) | Mode::Name { popup, .. } | Mode::Delete { popup, .. } | Mode::Switch { popup, .. } => {
                 Some(popup)
             }
+            Mode::Text(text) => text.asking.as_ref(),
             _ => None,
         }
     }
@@ -632,12 +702,12 @@ impl<C: Content> Board<C> {
     }
 
     pub fn takes_input(&self) -> bool {
-        matches!(self.mode, Mode::Edit(_) | Mode::Name { .. })
+        matches!(self.mode, Mode::Edit(_) | Mode::Name { .. } | Mode::Text(_))
     }
 
     pub fn refuse(&mut self, text: &str) -> bool {
         match &mut self.mode {
-            Mode::Edit(_) => self.refusal = Some(text.to_owned()),
+            Mode::Edit(_) | Mode::Text(_) => self.refusal = Some(text.to_owned()),
             Mode::Name { popup, .. } => popup.error = Some(text.to_owned()),
             _ => return false,
         }
@@ -649,6 +719,7 @@ impl<C: Content> Board<C> {
             Mode::Edit(_) => self.field().is_some_and(Field::pastes),
             Mode::Name { popup, .. } => popup.takes_text(),
             Mode::List(list) => list.choosing == Choosing::Models,
+            Mode::Text(text) => text.asking.is_none(),
             _ => false,
         }
     }
@@ -657,6 +728,7 @@ impl<C: Content> Board<C> {
         let pastes = self.takes_text();
         match &mut self.mode {
             Mode::Edit(editor) if pastes => editor.insert_str(&line_breaks(text)),
+            Mode::Text(written) if pastes => written.paste(text),
             Mode::Name { popup, .. } => popup.paste(text),
             Mode::List(list) if list.choosing == Choosing::Models => {
                 list.search.paste(text);
@@ -677,9 +749,14 @@ impl<C: Content> Board<C> {
             Mode::Switch { kind, name, answers, popup } => self.switch_key(key, kind, name, answers, popup),
             Mode::List(list) => self.list_key(key, list, visible),
             Mode::Edit(editor) => self.edit_key(key, editor),
+            Mode::Text(text) => self.text_key(key, text, visible),
         };
-        let submits = key.modifiers.is_empty() && matches!(key.code, KeyCode::Enter | KeyCode::Esc);
-        if submits || !matches!(self.mode, Mode::Edit(_)) {
+        let submits = key.modifiers.is_empty()
+            && match self.mode {
+                Mode::Text(_) => key.code == KeyCode::Esc,
+                _ => matches!(key.code, KeyCode::Enter | KeyCode::Esc),
+            };
+        if submits || !matches!(self.mode, Mode::Edit(_) | Mode::Text(_)) {
             self.refusal = None;
         }
         command
@@ -732,6 +809,9 @@ impl<C: Content> Board<C> {
         if !(window.y..window.bottom()).contains(&y) {
             return;
         }
+        if let Some(text) = self.text_editor() {
+            return text.scroll(rows);
+        }
         let categories = x < window.x + self.category_width(window.width);
         let offset = match &mut self.mode {
             _ if categories => &mut self.category_offset,
@@ -741,14 +821,22 @@ impl<C: Content> Board<C> {
         *offset = offset.saturating_add_signed(rows);
     }
 
-    fn change_entry(&self) -> Command {
+    fn change_entry(&mut self) -> Command {
         let Some((entry, field)) = self.entry() else {
             return Command::None;
         };
         if entry.index.is_none() {
             let mut list = field.value.as_array().cloned().unwrap_or_default();
-            list.push(json!({"text": "", "enabled": true}));
+            let blank =
+                if field.control == Control::TextList { json!("") } else { json!({"text": "", "enabled": true}) };
+            list.push(blank);
             return Command::Do(Action::AddEntry(field.target.clone(), Value::Array(list)));
+        }
+        if entry.checkbox.is_empty() {
+            return match entry.actions.first() {
+                Some(&action) => self.run_entry(action, None),
+                None => Command::None,
+            };
         }
         if entry.locked {
             return Command::None;
@@ -763,7 +851,8 @@ impl<C: Content> Board<C> {
     fn run_entry(&mut self, action: EntryAction, back: Option<usize>) -> Command {
         let text = |key: &str| {
             let (entry, field) = self.entry()?;
-            let value = field.value.get(entry.index?)?.get(key)?;
+            let item = field.value.get(entry.index?)?;
+            let value = if item.is_string() { item } else { item.get(key)? };
             Some(value.as_str().unwrap_or_default().to_owned())
         };
         match action {
@@ -785,7 +874,7 @@ impl<C: Content> Board<C> {
             EntryAction::EditPrefix | EntryAction::EditText => {
                 let key = if action == EntryAction::EditPrefix { "prefix" } else { "text" };
                 if let Some(text) = text(key) {
-                    self.edit_entry(key, text);
+                    self.open_text(Some(key), text);
                 }
             }
             EntryAction::Delete => self.ask_delete(back),
@@ -811,7 +900,7 @@ impl<C: Content> Board<C> {
                 let flipped = !field.value.as_bool().unwrap_or(false);
                 Command::Do(Action::Set(field.target, Value::Bool(flipped)))
             }
-            Control::CheckboxList => Command::None,
+            control if lists(control) => Command::None,
             Control::ModelPicker => Command::Do(Action::PickModel(field.target)),
             Control::ModelProviderPicker => Command::Do(Action::PickModelProvider(Box::new(field))),
             Control::Account => match self.content.provider() {
@@ -826,6 +915,10 @@ impl<C: Content> Board<C> {
             _ if field.picks() => {
                 self.mode = Mode::List(List::options(field));
                 self.follow = true;
+                Command::None
+            }
+            Control::TextArea => {
+                self.open_text(None, field.text());
                 Command::None
             }
             _ => {
@@ -1003,17 +1096,39 @@ impl<C: Content> Board<C> {
         Command::None
     }
 
+    fn text_key(&mut self, key: KeyEvent, mut text: Box<TextEditor>, visible: usize) -> Command {
+        let command = match text.handle_key(key, visible) {
+            Typed::Close => return Command::None,
+            Typed::Save => {
+                self.refusal = None;
+                self.save(&text)
+            }
+            Typed::None => Command::None,
+        };
+        self.mode = Mode::Text(text);
+        command
+    }
+
+    fn save(&self, text: &TextEditor) -> Command {
+        let written = text.text().to_owned();
+        if let Some(key) = text.key {
+            let set = self.set_entry(|list, index| put(&mut list[index], key, written));
+            return set.map_or(Command::None, Command::Do);
+        }
+        let Some(field) = self.field() else {
+            return Command::None;
+        };
+        Command::Do(match field.parse(&written) {
+            Ok(value) => Action::Set(field.target.clone(), value),
+            Err(reason) => Action::Fail(Failure::refusal(reason)),
+        })
+    }
+
     fn edit_key(&mut self, key: KeyEvent, mut editor: Editor) -> Command {
         let Some(field) = self.field().cloned() else {
             return Command::None;
         };
         match key.code {
-            KeyCode::Enter if key.modifiers.is_empty() && self.entry().is_some() => {
-                let text = editor.text().to_owned();
-                let set = self.set_entry(|list, index| list[index][self.edited] = Value::String(text));
-                self.mode = Mode::Edit(editor);
-                return set.map_or(Command::None, Command::Do);
-            }
             KeyCode::Enter if key.modifiers.is_empty() => {
                 let text = editor.text().to_owned();
                 self.mode = Mode::Edit(editor);
@@ -1050,8 +1165,11 @@ impl<C: Content> Board<C> {
         wanted.clamp(LIST_CHROME + 1, (columns / 2).max(LIST_CHROME + 1))
     }
 
-    pub fn name(&self) -> &'static str {
-        C::NAME
+    pub fn name(&self) -> &str {
+        match &self.mode {
+            Mode::Text(text) => &text.title,
+            _ => C::NAME,
+        }
     }
 
     pub fn footer(&self) -> Footer {
@@ -1063,8 +1181,7 @@ impl<C: Content> Board<C> {
                     "tab: actions, esc: close"
                 } else if !self.actions().is_empty() {
                     "enter: change, tab: actions, esc: close"
-                } else if (self.field())
-                    .is_some_and(|field| field.control != Control::CheckboxList || self.entry().is_some())
+                } else if (self.field()).is_some_and(|field| !lists(field.control) || self.entry().is_some())
                     || self.current().is_some_and(|row| row.runs.is_some())
                 {
                     "enter: change, esc: close"
@@ -1083,6 +1200,7 @@ impl<C: Content> Board<C> {
                 Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
             },
             Mode::Edit(_) => "enter: save, esc: cancel",
+            Mode::Text(text) => text.keys(),
         };
         Footer { note: self.note(), keys: keys.to_owned() }
     }
@@ -1112,8 +1230,7 @@ impl<C: Content> Board<C> {
                 continue;
             };
             let name = row_name(row, nested);
-            let gap = if row.entry.is_some() { 1 } else { 2 };
-            let inline = width(&name) + gap;
+            let inline = width(&name) + 2;
             let (x, below) = if columns >= inline + 8 { (inline, false) } else { (4, true) };
             let field_width = columns.saturating_sub(x).max(1);
             editor.set_width(field_width);
@@ -1123,7 +1240,7 @@ impl<C: Content> Board<C> {
             }
             followed = lines.len() + shown.cursor_row(field_width);
             for (r, range) in shown.layout(field_width).into_iter().enumerate() {
-                let lead = if r == 0 && !below { format!("{name}{}", " ".repeat(gap)) } else { " ".repeat(x) };
+                let lead = if r == 0 && !below { format!("{name}  ") } else { " ".repeat(x) };
                 let mut line = shown.row(range, true);
                 line.spans.insert(0, Span::raw(lead));
                 lines.push(line);
@@ -1133,6 +1250,9 @@ impl<C: Content> Board<C> {
     }
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
+        if let Some(text) = self.text_editor() {
+            return text.render(buffer, window);
+        }
         let lists = window.height;
         let category_width = self.category_width(window.width);
         let categories = Rect::new(window.x, window.y, category_width, lists);

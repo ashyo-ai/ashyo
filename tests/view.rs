@@ -6,8 +6,9 @@ use ashyo::runtime::{Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
-    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NamedOption,
-    Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display, library_kinds,
+    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, ModelView, NEW_EXAMPLE,
+    NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display,
+    library_kinds,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -225,28 +226,35 @@ fn every_control_displays_a_value_as_its_one_text() {
 }
 
 #[test]
-fn each_checkbox_entry_hands_its_text_flag_and_actions() {
+fn each_list_entry_hands_its_text_flag_title_and_actions() {
     use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp};
-    let entry = |index, enabled: bool, text: &str, locked, actions: &[EntryAction]| ListEntry {
-        index,
-        checkbox: if enabled { "[x]" } else { "[ ]" }.to_owned(),
-        text: text.to_owned(),
-        locked,
-        actions: actions.to_vec(),
-    };
+    let entry =
+        |index, enabled: Option<bool>, (text, title): (&str, &str), locked, actions: &[EntryAction]| ListEntry {
+            index,
+            checkbox: enabled.map_or("", |enabled| if enabled { "[x]" } else { "[ ]" }).to_owned(),
+            text: text.to_owned(),
+            title: title.to_owned(),
+            locked,
+            actions: actions.to_vec(),
+        };
     let (_, runtime) = runtime("checkbox-lists");
     let item = fields_item(&runtime, Kind::ContextTemplate, Some("Story"));
     let rows = find(&item.fields, "rows");
     assert_eq!((rows.control, rows.value.display.as_str()), (Control::CheckboxList, "1 of 1 enabled"));
     assert_eq!(rows.value.value, json!([{"section": "character", "prefix": "C: ", "enabled": true}]));
-    assert_eq!(rows.value.entries, [entry(Some(0), true, "Character · C: ", false, &[EditPrefix])]);
+    let character = entry(Some(0), Some(true), ("Character · C: ", "Character prefix"), false, &[EditPrefix]);
+    assert_eq!(rows.value.entries, [character]);
     let shipped = fields_item(&runtime, Kind::ContextTemplate, None);
     let rows = &find(&shipped.fields, "rows").value.entries;
     assert_eq!(rows.len(), 6);
-    assert_eq!(rows[0], entry(Some(0), true, "System prompt", false, &[MoveDown, EditPrefix]));
-    assert_eq!(rows[1], entry(Some(1), true, "Lore (early)", true, &[MoveUp, MoveDown, EditPrefix]));
+    let system = ("System prompt", "System prompt prefix");
+    assert_eq!(rows[0], entry(Some(0), Some(true), system, false, &[MoveDown, EditPrefix]));
+    let lore = ("Lore (early)", "Lore (early) prefix");
+    assert_eq!(rows[1], entry(Some(1), Some(true), lore, true, &[MoveUp, MoveDown, EditPrefix]));
     assert_eq!(rows[5].actions, [MoveUp, EditPrefix]);
 
+    let examples = json!({"example_messages": ["A: One.\nB: Two.", "Three."]});
+    runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", examples.as_object().unwrap()).unwrap();
     let item = fields_item(&runtime, Kind::Character, Some("Aria"));
     let greetings = find(&item.fields, "greetings");
     assert_eq!((greetings.control, greetings.value.display.as_str()), (Control::CheckboxList, "1 of 2 enabled"));
@@ -254,10 +262,22 @@ fn each_checkbox_entry_hands_its_text_flag_and_actions() {
     assert_eq!(
         greetings.value.entries,
         [
-            entry(Some(0), true, "Hi.", false, &[EditText, Delete]),
-            entry(Some(1), false, "Hello.", false, &[EditText, Delete]),
-            entry(None, false, "", false, &[]),
+            entry(Some(0), Some(true), ("Hi.", "Greeting 1"), false, &[EditText, Delete]),
+            entry(Some(1), Some(false), ("Hello.", "Greeting 2"), false, &[EditText, Delete]),
+            entry(None, Some(false), ("", "Greeting 3"), false, &[]),
         ]
+    );
+    let examples = find(&item.fields, "example_messages");
+    assert_eq!((examples.control, examples.value.display.as_str()), (Control::TextList, "2 entries"));
+    assert_eq!(examples.value.value, json!(["A: One.\nB: Two.", "Three."]), "each example whole");
+    assert_eq!(
+        examples.value.entries,
+        [
+            entry(Some(0), None, ("A: One.\nB: Two.", "Example 1"), false, &[EditText, Delete]),
+            entry(Some(1), None, ("Three.", "Example 2"), false, &[EditText, Delete]),
+            entry(None, None, (NEW_EXAMPLE, "Example 3"), false, &[]),
+        ],
+        "no checkbox, as examples have no flag"
     );
 }
 

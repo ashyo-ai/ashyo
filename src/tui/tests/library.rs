@@ -1,3 +1,5 @@
+use ashyo::view::NEW_EXAMPLE;
+
 use super::*;
 
 #[test]
@@ -208,7 +210,7 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     assert_eq!(greetings(&mut app), [greeting("Hi.", false), greeting("Hello.", true)]);
     run_act(&mut app, "Edit text");
     replace(&mut app, "Howdy.");
-    press(&mut app, &[KeyCode::Enter]);
+    ctrl(&mut app, 's');
     assert!(on_rows(&mut app));
     assert_eq!(greetings(&mut app)[0], greeting("Howdy.", false));
     run_act(&mut app, "Delete");
@@ -223,19 +225,62 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     assert_eq!(footer(&mut app), "enter: change, esc: close");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("", true)], "a blank enabled greeting");
-    assert!(matches!(board_mode(&mut app), BoardMode::Edit(_)), "its text open");
+    assert_eq!(written(&mut app).text(), "", "its text open");
     app.handle_input(Event::Paste("Wel".to_owned()));
     type_text(&mut app, "come.");
-    press(&mut app, &[KeyCode::Enter]);
+    ctrl(&mut app, 's');
     assert_eq!(greetings(&mut app), [greeting("Hello.", true), greeting("Welcome.", true)]);
+}
+
+#[test]
+fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
+    let (mut app, _events) = start("example-entries");
+    let examples = json!({"example_messages": ["A: One.\nB: Two."]});
+    app.runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", examples.as_object().unwrap()).unwrap();
+    command(&mut app, "/library");
+    highlight_kind(&mut app, Kind::Character);
+    library(&mut app).show(Kind::Character, "Aria".to_owned());
+    app.refresh();
+    let drawn = drawn_rows(&mut app);
+    let at = drawn.iter().position(|row| row.contains("Example messages ")).unwrap();
+    assert_eq!(drawn[at + 1..at + 3], ["    A: One. B: Two.", &format!("    {NEW_EXAMPLE}")], "{}", drawn.join("\n"));
+    let buffer = draw(&mut app, 120, 30);
+    let y = row_of(&buffer, NEW_EXAMPLE);
+    assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), NEW_EXAMPLE), y), P.muted, "the add row reads muted");
+    let examples = |app: &mut App| {
+        let config = app.runtime.config();
+        config.characters.iter().find(|character| character.name == "Aria").unwrap().example_messages.clone()
+    };
+    select_row(&mut app, "Example messages", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(on_rows(&mut app), "the list's own row opens nothing");
+    assert_eq!(footer(&mut app), "← →: switch pane, esc: close");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(footer(&mut app), "enter: change, tab: actions, esc: close");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!((box_title(&mut app), written(&mut app).text()), ("Example 1".to_owned(), "A: One.\nB: Two."));
+    press(&mut app, &[KeyCode::Enter]);
+    type_text(&mut app, "C: Three.");
+    ctrl(&mut app, 's');
+    let whole = "A: One.\nB: Two.\nC: Three.";
+    assert_eq!(examples(&mut app), [whole], "a multi-line example saved whole");
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    assert_eq!(examples(&mut app), [whole, ""], "the add row adds a blank example");
+    assert_eq!((box_title(&mut app), written(&mut app).text()), ("Example 2".to_owned(), ""), "its text open");
 }
 
 #[test]
 fn only_the_parent_of_checkbox_rows_carries_their_field() {
     use super::super::field::Row;
     use ashyo::view::ListEntry;
-    let entry =
-        ListEntry { index: None, checkbox: String::new(), text: String::new(), locked: false, actions: Vec::new() };
+    let entry = ListEntry {
+        index: None,
+        checkbox: String::new(),
+        text: String::new(),
+        title: String::new(),
+        locked: false,
+        actions: Vec::new(),
+    };
     let field = Field::new(Target::GlobalBans, Control::TextList, json!(["Hi."]));
     let rows = Row::field("Greetings", "", field.clone()).with_entries(&[entry.clone(), entry]);
     assert_eq!(rows.into_iter().map(|row| row.field).collect::<Vec<_>>(), [Some(field), None, None]);

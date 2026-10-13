@@ -15,7 +15,8 @@ pub use chat::{
 pub use connection::{ChatValue, ConnectionField, ConnectionFields, LibraryValue};
 pub use field::{Control, EntryAction, Group, LabeledOption, ListEntry, NamedOption, display};
 pub use library::{
-    ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind, LibrarySamplers, library_kinds,
+    ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind, LibrarySamplers, NEW_EXAMPLE,
+    library_kinds,
 };
 pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
 pub use settings::{

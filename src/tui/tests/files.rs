@@ -177,7 +177,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     let exported = |app: &App| app.runtime.config().export_item(Kind::Persona, "Ada").unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), exported(&app));
     assert_eq!(app.runtime.file_dialog().directory, Some(exports.join("old")), "the save moved the start");
-    set_field(&mut app, "Description", 0, "Changed.");
+    write_field(&mut app, "Description", 0, "Changed.");
     let before = fs::read_to_string(&file).unwrap();
     select_row(&mut app, "Persona", 0);
     run_act(&mut app, "Export");

@@ -243,6 +243,8 @@ impl App {
     fn box_text(&self) -> Option<&str> {
         match self.boxes.last() {
             Some(Surface::Itemization(itemization)) => itemization.selected_text(),
+            Some(Surface::Settings(settings)) => settings.selected_text(),
+            Some(Surface::Library(library)) => library.selected_text(),
             _ => None,
         }
     }
@@ -313,6 +315,8 @@ impl App {
     fn clear_selection(&mut self) {
         match self.boxes.last_mut() {
             Some(Surface::Itemization(itemization)) => itemization.clear(),
+            Some(Surface::Settings(settings)) => settings.clear_selection(),
+            Some(Surface::Library(library)) => library.clear_selection(),
             Some(_) => {}
             None => {
                 self.selection = Selection::default();
@@ -334,6 +338,15 @@ impl App {
         }
         if control(key, 'c') || control(key, 'C') {
             self.copy();
+            return true;
+        }
+        let cut = match self.boxes.last_mut() {
+            Some(Surface::Settings(settings)) if control(key, 'x') => settings.cut(),
+            Some(Surface::Library(library)) if control(key, 'x') => library.cut(),
+            _ => None,
+        };
+        if let Some(text) = cut {
+            self.output.push(clipboard::copy(&text));
             return true;
         }
         if control(key, 'x') && self.focus == Focus::Composer && self.boxes.is_empty() {
@@ -681,20 +694,8 @@ impl App {
     }
 
     fn scroll_composer(&mut self, rows: isize) {
-        let width = self.text_width();
-        let visible = usize::from(self.layout.body);
-        let total = self.composer.editor.rows(width);
-        let offset = self.composer_offset;
-        let target = moved(offset, rows, visible, total);
-        if target == offset {
-            return;
-        }
-        let row = if rows > 0 { target + visible - 1 } else { target };
-        let (_, column) = self.composer.editor.place(width, self.composer.editor.cursor());
-        let at = self.composer.editor.position(width, row.min(total - 1), column);
-        let text = self.composer.text().to_owned();
-        self.composer.edit(EditKind::Other, |editor| editor.set(text, at));
-        self.composer_offset = target;
+        let (width, visible) = (self.text_width(), usize::from(self.layout.body));
+        self.composer_offset = self.composer.scroll(self.composer_offset, rows, visible, width);
     }
 
     fn composer_key(&mut self, key: KeyEvent) {
@@ -899,6 +900,14 @@ impl App {
                     if tab_row { itemization.click_tab(x, window) } else { Command::None }
                 }
                 Surface::Tree(tree) if tab_row => tree.click_tab(x, window),
+                Surface::Settings(settings) => {
+                    self.drag = settings.click(x, y).then_some(Drag::Box);
+                    Command::None
+                }
+                Surface::Library(library) => {
+                    self.drag = library.click(x, y).then_some(Drag::Box);
+                    Command::None
+                }
                 _ => Command::None,
             };
             return self.run(command);
@@ -945,8 +954,11 @@ impl App {
             }
             Some(Drag::Box) => {
                 let window = self.box_content().0;
-                if let Some(Surface::Itemization(itemization)) = self.boxes.last_mut() {
-                    itemization.extend_to(x, y, window);
+                match self.boxes.last_mut() {
+                    Some(Surface::Itemization(itemization)) => itemization.extend_to(x, y, window),
+                    Some(Surface::Settings(settings)) => settings.drag(x, y),
+                    Some(Surface::Library(library)) => library.drag(x, y),
+                    _ => {}
                 }
             }
             None => {}

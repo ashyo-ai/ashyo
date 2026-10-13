@@ -48,14 +48,18 @@ pub struct ListEntry {
     pub index: Option<usize>,
     pub checkbox: String,
     pub text: String,
+    pub title: String,
     pub locked: bool,
     pub actions: Vec<EntryAction>,
 }
 
 impl ListEntry {
-    pub(super) fn new(index: Option<usize>, enabled: bool, text: String, actions: Vec<EntryAction>) -> ListEntry {
-        let checkbox = display(&Value::Bool(enabled), Control::Boolean, &[], &[]);
-        ListEntry { index, checkbox, text, locked: false, actions }
+    pub(super) fn new(index: Option<usize>, text: String, title: String, actions: Vec<EntryAction>) -> ListEntry {
+        ListEntry { index, checkbox: String::new(), text, title, locked: false, actions }
+    }
+
+    pub(super) fn checked(self, enabled: bool) -> ListEntry {
+        ListEntry { checkbox: display(&Value::Bool(enabled), Control::Boolean, &[], &[]), ..self }
     }
 }
 

@@ -172,25 +172,25 @@ impl Editor {
         at
     }
 
-    fn vertical(&self, down: bool) -> usize {
+    pub fn vertical(&self, down: bool, step: usize) -> usize {
         let width = self.width.unwrap_or(usize::MAX);
         let (row, column) = self.place(width, self.cursor);
         let rows = self.rows(width);
         match (down, row) {
             (false, 0) => 0,
-            (false, row) => self.position(width, row - 1, column),
+            (false, row) => self.position(width, row.saturating_sub(step), column),
             (true, row) if row + 1 >= rows => self.text.len(),
-            (true, row) => self.position(width, row + 1, column),
+            (true, row) => self.position(width, (row + step).min(rows - 1), column),
         }
     }
 
-    fn line_bounds(&self) -> (usize, usize) {
+    pub fn line_bounds(&self) -> (usize, usize) {
         let start = self.text[..self.cursor].rfind('\n').map_or(0, |i| i + 1);
         let end = self.text[self.cursor..].find('\n').map_or(self.text.len(), |i| self.cursor + i);
         (start, end)
     }
 
-    fn go(&mut self, to: usize, select: bool) {
+    pub fn go(&mut self, to: usize, select: bool) {
         if select {
             self.anchor.get_or_insert(self.cursor);
         } else {
@@ -251,8 +251,8 @@ impl Editor {
                 let to = if word { self.word_forward(self.cursor) } else { self.next_boundary(self.cursor) };
                 self.go(to, shift);
             }
-            KeyCode::Up if !word => self.go(self.vertical(false), shift),
-            KeyCode::Down if !word => self.go(self.vertical(true), shift),
+            KeyCode::Up if !word => self.go(self.vertical(false, 1), shift),
+            KeyCode::Down if !word => self.go(self.vertical(true, 1), shift),
             KeyCode::Home if !word && !shift => self.go(self.line_bounds().0, false),
             KeyCode::End if !word && !shift => self.go(self.line_bounds().1, false),
             _ => return None,

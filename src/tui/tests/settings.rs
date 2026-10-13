@@ -342,18 +342,6 @@ fn each_control_edits_its_value_in_its_row() {
     replace(&mut app, "{\"1\": -1}");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(failure(&mut app), None, "JSON");
-    open_category(&mut app, Category::Prompt);
-    select_row(&mut app, "System prompt", 0);
-    press(&mut app, &[KeyCode::Enter]);
-    replace(&mut app, "Be terse.");
-    chord(&mut app, KeyCode::Char('j'), KeyModifiers::CONTROL);
-    type_text(&mut app, "Be kind.");
-    let (_, rows) = picker_box(&mut app);
-    let at = (rows.iter().position(|row| row.contains("System prompt  Be terse.")))
-        .unwrap_or_else(|| panic!("no field:\n{}", rows.join("\n")));
-    assert!(rows[at + 1].contains("Be kind."), "the field grows for a line more");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(settings(&mut app).content.settings.system_prompt.as_deref(), Some("Be terse.\nBe kind."));
     open_category(&mut app, Category::Connection);
     pick(&mut app, "Provider", 0, "OpenRouter");
     assert_eq!(value_of(&mut app, "Protocol", 0).0, "Chat Completions", "the provider's protocol follows");
@@ -470,7 +458,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     chat_with_greetings(&mut app);
     open_settings(&mut app, Category::Participants);
     assert_eq!(value_of(&mut app, "Preset", 1).0, "Aria");
-    set_field(&mut app, "Description", 1, "Her, today.");
+    write_field(&mut app, "Description", 1, "Her, today.");
     assert_eq!(value_of(&mut app, "Description", 1), ("Her, today.".to_owned(), true));
     assert_shows(&mut app, "Preset: Her.");
     select_row(&mut app, "Preset", 1);
@@ -484,7 +472,7 @@ fn the_participant_and_prompt_rows_offer_their_actions() {
     open_category(&mut app, Category::Prompt);
     assert_shows(&mut app, "Context template");
     assert_hides(&mut app, "Instruct template");
-    set_field(&mut app, "System prompt", 0, "Be terse.");
+    write_field(&mut app, "System prompt", 0, "Be terse.");
     assert_shows(&mut app, "1 unsaved change.");
     run_act(&mut app, "Reset");
     assert_hides(&mut app, "Be terse.");
@@ -697,7 +685,7 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     new_chat(&mut app);
     open_settings(&mut app, Category::Prompt);
     let edit = |app: &mut App, text: &str| {
-        set_field(app, "System prompt", 0, text);
+        write_field(app, "System prompt", 0, text);
         select_row(app, "Preset", 0);
     };
     let selected = value_of(&mut app, "Preset", 0).0;
@@ -1416,27 +1404,19 @@ fn the_context_rows_are_checkboxes_edited_in_place() {
     let sections: Vec<&str> = rows(&mut app).iter().map(|row| row.section.label()).collect();
     assert_eq!(sections[..2], ["Lore (early)", "System prompt"]);
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt"), "the highlight follows the row");
-    let edited = |app: &mut App| match board_mode(app) {
-        BoardMode::Edit(editor) => editor.text().to_owned(),
-        _ => panic!("the row's multi-line editor is open"),
-    };
     let before = rows(&mut app)[1].clone();
     run_act(&mut app, "Edit prefix");
-    assert_eq!(edited(&mut app), "", "the row's prefix, in the multi-line editor");
+    assert_eq!(written(&mut app).text(), "", "the row's prefix, in the text editor");
     type_text(&mut app, "S:");
-    chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Enter]);
+    ctrl(&mut app, 's');
     assert!(on_rows(&mut app));
     let saved = ContextRow { prefix: "S:\n".to_owned(), ..before };
     assert_eq!(rows(&mut app)[1], saved, "the prefix with its newline, and nothing else on the row");
     assert_eq!(entry_text(&mut app).as_deref(), Some("System prompt · S:\n"));
     run_act(&mut app, "Edit prefix");
-    assert_eq!(edited(&mut app), "S:\n", "prefilled with the row's prefix");
-    ctrl(&mut app, 'a');
-    app.handle_input(Event::Paste("{{user}}'s persona:\n".to_owned()));
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(rows(&mut app)[1].prefix, "{{user}}'s persona:\n", "a pasted newline is kept");
-    press(&mut app, &[KeyCode::Up]);
+    assert_eq!(written(&mut app).text(), "S:\n", "prefilled with the row's prefix");
+    press(&mut app, &[KeyCode::Esc, KeyCode::Up]);
     assert_eq!(footer(&mut app), "tab: actions, esc: close");
     press(&mut app, &[KeyCode::Enter]);
     assert!(rows(&mut app)[0].enabled, "a locked row's flag stays");

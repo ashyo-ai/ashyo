@@ -157,7 +157,7 @@ impl Popup {
         let list = Rect::new(left, area.y + 1 + detail as u16, inner as u16, shown as u16);
         lines(error, errors, list.bottom(), P.error);
         if let Some(field) = &mut self.field {
-            self.offset = draw_field(buffer, list, field, self.offset);
+            self.offset = draw_field(buffer, list, field, self.offset).0;
             return;
         }
         let text = usize::from(box_columns(list, count).saturating_sub(MARKER_WIDTH));
@@ -209,7 +209,7 @@ pub fn field_edit(field: &mut Composer, key: KeyEvent) -> bool {
     }
 }
 
-fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usize) -> usize {
+pub fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usize) -> (usize, usize) {
     let visible = usize::from(area.height);
     let total = field.editor.rows(usize::from(area.width));
     let columns = usize::from(box_columns(area, total)).max(1);
@@ -221,5 +221,5 @@ fn draw_field(buffer: &mut Buffer, area: Rect, field: &mut Composer, offset: usi
         buffer.set_line(area.x, area.y + i as u16, &editor.row(range.clone(), true), columns as u16 + 1);
     }
     scrollbar(buffer, area, offset, rows.len());
-    offset
+    (offset, columns)
 }
