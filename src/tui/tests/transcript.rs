@@ -562,6 +562,26 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
 }
 
 #[test]
+fn a_click_marks_its_message_and_ends_a_range() {
+    let (mut app, _events) = start("click-mark");
+    chat_with_turns(&mut app, 30);
+    let at = |app: &mut App, text: &str| row_of(&draw(app, 80, 24), text);
+    let y = at(&mut app, "message 27");
+    click(&mut app, 6, y);
+    let chat = shown_chat(&app);
+    assert_eq!(
+        (app.focus, chat.anchor, chat.marked()),
+        (Focus::Transcript, None, Some(27)),
+        "a click marks its message"
+    );
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    let y = at(&mut app, "message 29");
+    click(&mut app, 6, y);
+    let chat = shown_chat(&app);
+    assert_eq!((chat.anchor, chat.marked()), (None, Some(29)), "a click ends a range on the one message");
+}
+
+#[test]
 fn shift_selects_a_range_that_every_movement_key_extends() {
     let (mut app, _events) = start("range");
     chat_with_turns(&mut app, 30);
@@ -614,6 +634,7 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     let y = row_of(&draw(&mut app, 80, 24), "message 29");
     drag(&mut app, (6, y), (10, y));
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     press(&mut app, &[KeyCode::Esc]);
     assert!(!app.selection.on && shown_chat(&app).anchor.is_some(), "esc clears a text selection first");
     press(&mut app, &[KeyCode::Esc]);

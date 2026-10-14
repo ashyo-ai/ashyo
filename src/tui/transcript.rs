@@ -411,6 +411,23 @@ impl App {
         }
     }
 
+    pub fn mark_at(&mut self, y: u16) {
+        let blocks = &self.transcript.blocks;
+        let row = self.transcript.top + usize::from(y);
+        let Some((at, _)) = blocks.locate(row).filter(|_| row < blocks.total()) else {
+            return;
+        };
+        let block = &blocks.list()[at];
+        let (Key::Turn(_), Some(chat)) = (&block.key, &mut self.chat) else {
+            return;
+        };
+        if chat.edit.is_some() {
+            return;
+        }
+        chat.anchor = None;
+        chat.mark = Some(block.at);
+    }
+
     fn reveal(&mut self, mark: usize) {
         if let Some(chat) = &mut self.chat {
             chat.mark = Some(mark);

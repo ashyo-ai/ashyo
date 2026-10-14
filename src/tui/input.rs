@@ -970,6 +970,7 @@ impl App {
             let cell = (self.chat.is_some() && y < layout.transcript).then(|| self.transcript_cell(x, y));
             self.set_focus(Focus::Transcript);
             if let Some(cell) = cell {
+                self.mark_at(y);
                 self.selection = Selection { anchor: cell.clone(), head: cell, on: false };
                 self.drag = Some(Drag::Transcript);
             }
