@@ -14,10 +14,10 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     let (border, title, window) = app.box_areas();
     assert_eq!(
         (border.x, border.y, border.width, border.height),
-        (11, 1, 58, 17),
-        "a row above, two below to the notice row"
+        (11, 1, 58, 18),
+        "a row above, and the notice row below"
     );
-    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 17)].symbol()), ("╭", "╮", "╰"));
+    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 18)].symbol()), ("╭", "╮", "╰"));
     assert_eq!(fg_at(&buffer, 11, 1), accent);
     assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
     assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");

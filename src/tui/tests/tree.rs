@@ -401,7 +401,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         (shown(content.y, content.bottom()).iter())
             .filter_map(|row| row.trim_start().chars().next())
             .collect::<String>(),
-        "A╭│╰❯",
+        "Ac╭│╰❯",
         "it opens above its row, beneath the tab bar"
     );
     let buffer = draw(&mut app, 60, 19);

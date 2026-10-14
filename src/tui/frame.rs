@@ -110,7 +110,7 @@ pub fn box_areas(screen: Rect, notice: u16) -> (Rect, Rect, Rect) {
     let w = screen.width;
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
     let x = w.saturating_sub(width) / 2;
-    let border = Rect::new(x + 1, 1, width.saturating_sub(2), notice.saturating_sub(2)).intersection(screen);
+    let border = Rect::new(x + 1, 1, width.saturating_sub(2), notice.saturating_sub(1)).intersection(screen);
     let content =
         Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
     let title = Rect { height: 1, ..content };
