@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use super::app::{App, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Key, Look, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
+use super::format;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
 
@@ -70,7 +71,7 @@ pub type Point = (usize, usize, usize);
 pub struct Shown {
     chat: String,
     revised: u64,
-    mark: Option<usize>,
+    mark: Option<(usize, usize)>,
     open: Option<bool>,
     notes: usize,
     blocks: u64,
@@ -85,6 +86,11 @@ pub struct Shown {
 }
 
 pub type Kept = (Shown, Vec<(Spot, Row)>);
+
+fn turn_above(blocks: &Blocks, block: usize) -> Option<usize> {
+    let list = blocks.list();
+    (0..=block).rev().find(|&at| matches!(list[at].key, Key::Turn(_)))
+}
 
 fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
     let rows = chat.block_rows(&blocks.list()[at], look);
@@ -187,7 +193,7 @@ impl App {
         Some(Shown {
             chat: chat.id.clone(),
             revised: chat.revised(),
-            mark: chat.marked(),
+            mark: chat.selection(),
             open: chat.open,
             notes: chat.notes.len(),
             blocks: view.blocks.version(),
@@ -335,45 +341,95 @@ impl App {
         view.blocks = blocks;
     }
 
+    fn step_from(&self, delta: isize) -> usize {
+        let (top, visible) = (self.transcript.top, usize::from(self.layout.transcript));
+        let blocks = &self.transcript.blocks;
+        let shown = |at: usize| {
+            let start = blocks.start(at);
+            start < top + visible && start + blocks.height(at) - 1 > top
+        };
+        let marked = self.chat.as_ref().and_then(Chat::marked);
+        if let Some(marked) = marked.filter(|&marked| blocks.turn(marked).is_some_and(shown)) {
+            return marked;
+        }
+        let (above, _) = blocks.locate(top).unwrap_or_default();
+        let at = turn_above(blocks, above);
+        at.map_or(0, |at| blocks.list()[at].at + usize::from(delta < 0 && blocks.start(at) < top))
+    }
+
+    fn last_turn(&self) -> Option<usize> {
+        self.chat.as_ref()?.turns().len().checked_sub(1)
+    }
+
     fn jump_message(&mut self, delta: isize) {
         self.lay_out_transcript();
-        let top = self.transcript.top;
-        let visible = usize::from(self.layout.transcript);
+        let from = self.step_from(delta);
+        let (Some(last), Some(chat)) = (self.last_turn(), &mut self.chat) else {
+            return;
+        };
+        let next = from.saturating_add_signed(delta).min(last);
+        chat.mark = Some(next);
         let blocks = &self.transcript.blocks;
-        let Some(chat) = &mut self.chat else {
-            return;
-        };
-        let Some((marked, at)) = chat.marked().and_then(|marked| Some((marked, blocks.turn(marked)?))) else {
-            return;
-        };
-        let start = blocks.start(at);
-        let from = if start < top + visible && start + blocks.height(at) - 1 > top {
-            marked
-        } else {
-            let (above, _) = blocks.locate(top).unwrap_or_default();
-            let list = blocks.list();
-            let anchor = (0..=above).rev().find(|&at| matches!(list[at].key, Key::Turn(_)));
-            anchor.map_or(0, |at| list[at].at + usize::from(delta < 0 && blocks.start(at) < top))
-        };
-        let next = from.saturating_add_signed(delta).min(chat.turns().len() - 1);
-        chat.set_mark(next);
         if let Some(start) = blocks.turn(next).map(|at| blocks.start(at)) {
             self.place_window(start);
         }
+    }
+
+    fn select(&mut self, delta: isize) {
+        self.lay_out_transcript();
+        let from = self.step_from(delta);
+        let (Some(last), Some(chat)) = (self.last_turn(), &mut self.chat) else {
+            return;
+        };
+        let (anchor, from) = match (chat.anchor, chat.marked()) {
+            (Some(anchor), Some(mark)) => (anchor, mark),
+            _ => (from.min(last), from),
+        };
+        chat.anchor = Some(anchor);
+        self.reveal(from.saturating_add_signed(delta).min(last));
+    }
+
+    pub fn page_mark(&mut self, up: bool) {
+        self.lay_out_transcript();
+        let visible = usize::from(self.layout.transcript);
+        let blocks = &self.transcript.blocks;
+        let (Some(last), Some(mark)) = (self.last_turn(), self.chat.as_ref().and_then(Chat::marked)) else {
+            return;
+        };
+        let Some(start) = blocks.turn(mark).map(|at| blocks.start(at)) else {
+            return;
+        };
+        let row = if up { start.saturating_sub(visible) } else { start + visible };
+        let held = blocks.locate(row).and_then(|(at, _)| turn_above(blocks, at)).map_or(0, |at| blocks.list()[at].at);
+        self.reveal(if up { held.min(mark.saturating_sub(1)) } else { held.max(mark + 1).min(last) });
+    }
+
+    fn extend_to(&mut self, first: bool) {
+        self.lay_out_transcript();
+        if let Some(last) = self.last_turn() {
+            self.reveal(if first { 0 } else { last });
+        }
+    }
+
+    fn reveal(&mut self, mark: usize) {
+        if let Some(chat) = &mut self.chat {
+            chat.mark = Some(mark);
+        }
+        self.follow(usize::from(self.layout.transcript));
     }
 
     pub fn jump_end(&mut self, first: bool) {
         let Some(chat) = &mut self.chat else {
             return;
         };
-        chat.mark = None;
-        if first {
-            chat.set_mark(0);
-            self.lay_out_transcript();
-            self.place_window(0);
-        } else {
-            self.transcript.pinned = true;
+        match (chat.anchor, &chat.edit) {
+            (Some(_), None) => return self.extend_to(first),
+            (None, _) if chat.mark.is_some() => {
+                chat.mark = chat.turns().len().checked_sub(1).map(|last| if first { 0 } else { last });
+            }
+            _ => {}
         }
+        self.scroll_end(first);
     }
 
     fn scroll_end(&mut self, top: bool) {
@@ -392,12 +448,17 @@ impl App {
         if !plain(&key) {
             return;
         }
-        let (live, loading) = (chat.busy(), chat.view.loading.is_some());
+        let (live, loading, ranging) = (chat.busy(), chat.view.loading.is_some(), chat.anchor.is_some());
+        let bare = key.modifiers.is_empty();
         let command = match key.code {
-            KeyCode::Up if key.modifiers.is_empty() => return self.jump_message(-1),
-            KeyCode::Down if key.modifiers.is_empty() => return self.jump_message(1),
-            KeyCode::Home => return self.scroll_end(true),
-            KeyCode::End => return self.scroll_end(false),
+            KeyCode::Up | KeyCode::Down if key.modifiers == KeyModifiers::SHIFT || (bare && ranging) => {
+                return self.select(if key.code == KeyCode::Up { -1 } else { 1 });
+            }
+            KeyCode::Up if bare => return self.jump_message(-1),
+            KeyCode::Down if bare => return self.jump_message(1),
+            KeyCode::Home | KeyCode::End if bare && ranging => return self.extend_to(key.code == KeyCode::Home),
+            KeyCode::Home if bare => return self.scroll_end(true),
+            KeyCode::End if bare => return self.scroll_end(false),
             KeyCode::Char('/' | 'n' | 'N') if loading => return,
             KeyCode::Char('/') => {
                 self.search = Some(Editor::default());
@@ -456,19 +517,19 @@ impl App {
         self.place_match();
     }
 
-    pub fn docked_actions(&self, turn: &str) -> Vec<MessageAction> {
-        (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.actions(turn))
+    pub fn docked_actions(&self, turns: &[String]) -> Vec<MessageAction> {
+        (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.actions(turns))
     }
 
-    fn action_labels(&self, turn: &str) -> Vec<String> {
-        self.docked_actions(turn).iter().map(|action| action.label().to_owned()).collect()
+    fn action_labels(&self, turns: &[String]) -> Vec<String> {
+        self.docked_actions(turns).iter().map(|action| action.label().to_owned()).collect()
     }
 
     pub fn relist_menu(&mut self) {
-        let Some(turn) = self.menu.as_ref().map(|menu| menu.turn.clone()) else {
+        let Some(turns) = self.menu.as_ref().map(|menu| menu.turns.clone()) else {
             return;
         };
-        let labels = self.action_labels(&turn);
+        let labels = self.action_labels(&turns);
         match &mut self.menu {
             _ if labels.is_empty() => self.menu = None,
             Some(menu) if menu.pending.is_none() => {
@@ -489,26 +550,30 @@ impl App {
         }
     }
 
+    fn selected(&self) -> Vec<String> {
+        self.chat.as_ref().map_or_else(Vec::new, Chat::selected)
+    }
+
     fn open_actions(&mut self) {
-        let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked_turn()).map(|turn| turn.id.clone()) else {
-            return;
-        };
-        let labels = self.action_labels(&turn);
+        let turns = self.selected();
+        let labels = self.action_labels(&turns);
         if !labels.is_empty() {
-            self.menu = Some(MessageMenu { turn, popup: Popup::menu(labels), pending: None });
+            self.menu = Some(MessageMenu { turns, popup: Popup::menu(labels), pending: None });
         }
     }
 
     fn delete_marked(&mut self) {
-        if let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked_turn()).map(|turn| turn.id.clone()) {
-            self.confirm_deletion(&turn, MessageAction::Delete, None);
-        }
+        self.confirm_deletion(self.selected(), MessageAction::Delete, None);
     }
 
-    fn confirm_deletion(&mut self, turn: &str, action: MessageAction, back: Option<usize>) {
-        if let Some(deletion) = self.chat.as_ref().and_then(|chat| chat.deletion(turn, action)) {
-            let popup = Popup::confirm("Delete?", None);
-            self.menu = Some(MessageMenu { turn: turn.to_owned(), popup, pending: Some((deletion, back)) });
+    fn confirm_deletion(&mut self, turns: Vec<String>, action: MessageAction, back: Option<usize>) {
+        if let Some(deletion) = self.chat.as_ref().and_then(|chat| chat.deletion(&turns, action)) {
+            let title = match turns.len() {
+                1 => "Delete?".to_owned(),
+                count => format!("Delete {}?", format::count(count, "message")),
+            };
+            let popup = Popup::confirm(title, None);
+            self.menu = Some(MessageMenu { turns, popup, pending: Some((deletion, back)) });
         }
     }
 
@@ -519,11 +584,11 @@ impl App {
         match (menu.popup.handle_key(key), menu.pending.take()) {
             (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
             (Outcome::Back, Some((_, Some(back)))) => {
-                let turn = menu.turn.clone();
-                let labels = self.action_labels(&turn);
+                let turns = menu.turns.clone();
+                let labels = self.action_labels(&turns);
                 let cursor = back.min(labels.len().saturating_sub(1));
                 let popup = Popup { cursor, ..Popup::menu(labels) };
-                self.menu = (!popup.items.is_empty()).then_some(MessageMenu { turn, popup, pending: None });
+                self.menu = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
             }
             (Outcome::Chose(popup::DELETE), Some((action, _))) => {
                 self.menu = None;
@@ -531,23 +596,23 @@ impl App {
             }
             (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => self.menu = None,
             (Outcome::Chose(index), None) => {
-                let turn = menu.turn.clone();
-                match self.docked_actions(&turn).get(index) {
-                    Some(&action) => self.run_action(&turn, action, index),
+                let turns = menu.turns.clone();
+                match self.docked_actions(&turns).get(index) {
+                    Some(&action) => self.run_action(turns, action, index),
                     None => self.menu = None,
                 }
             }
         }
     }
 
-    fn run_action(&mut self, turn: &str, action: MessageAction, index: usize) {
+    fn run_action(&mut self, turns: Vec<String>, action: MessageAction, index: usize) {
         if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
-            return self.confirm_deletion(turn, action, Some(index));
+            return self.confirm_deletion(turns, action, Some(index));
         }
         let Some(chat) = &mut self.chat else {
             return;
         };
-        let command = chat.act(turn, action);
+        let command = chat.act(&turns, action);
         self.menu = None;
         if matches!(action, MessageAction::Edit | MessageAction::EditReasoning) {
             self.set_focus(Focus::Transcript);

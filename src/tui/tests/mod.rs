@@ -690,7 +690,8 @@ fn fg_at(buffer: &Buffer, x: u16, y: u16) -> Color {
 }
 
 fn mark(app: &mut App, index: usize) {
-    shown_chat_mut(app).set_mark(index);
+    app.set_focus(Focus::Transcript);
+    shown_chat_mut(app).mark = Some(index);
 }
 
 fn popup(app: &App) -> Option<&Popup> {
@@ -712,7 +713,7 @@ fn highlighted(app: &App) -> Option<String> {
 }
 
 fn offered(app: &mut App) -> Vec<String> {
-    app.focus = Focus::Transcript;
+    app.set_focus(Focus::Transcript);
     press(app, &[KeyCode::Tab]);
     let items = popup(app).map(|popup| popup.items.clone()).unwrap_or_default();
     press(app, &[KeyCode::Esc]);
@@ -720,7 +721,7 @@ fn offered(app: &mut App) -> Vec<String> {
 }
 
 fn act(app: &mut App, label: &str) {
-    app.focus = Focus::Transcript;
+    app.set_focus(Focus::Transcript);
     press(app, &[KeyCode::Tab]);
     for _ in 0..12 {
         if highlighted(app).as_deref() == Some(label) {

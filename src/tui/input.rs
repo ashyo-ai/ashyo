@@ -638,6 +638,12 @@ impl App {
     }
 
     pub fn set_focus(&mut self, focus: Focus) {
+        if focus != self.focus
+            && ![focus, self.focus].contains(&Focus::Prompt)
+            && let Some(chat) = &mut self.chat
+        {
+            chat.reset_mark(focus == Focus::Transcript);
+        }
         self.focus = focus;
     }
 
@@ -646,6 +652,10 @@ impl App {
     }
 
     fn escape(&mut self) {
+        if let Some(chat) = self.chat.as_mut().filter(|chat| chat.anchor.is_some()) {
+            chat.anchor = None;
+            return;
+        }
         if self.live().is_some() {
             return self.perform(Action::Stop);
         }
@@ -676,6 +686,11 @@ impl App {
         match self.focus {
             Focus::Composer if self.composer_overflows() => {
                 self.scroll_composer(rows(self.layout.body));
+            }
+            Focus::Transcript
+                if self.chat.as_ref().is_some_and(|chat| chat.anchor.is_some() && chat.edit.is_none()) =>
+            {
+                self.page_mark(up);
             }
             _ => self.scroll_transcript(rows(self.layout.transcript)),
         }

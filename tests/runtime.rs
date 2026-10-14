@@ -537,11 +537,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert_eq!(right, runtime.turn_view(&id, &a).unwrap());
     assert_eq!(right.message.unwrap().id, a1);
 
-    let toggled = runtime.toggle_turn(&id, &a).unwrap();
-    assert_eq!(toggled, runtime.turn_view(&id, &a).unwrap());
-    assert!(!toggled.enabled);
-    assert!(runtime.toggle_turn(&id, &a).unwrap().enabled);
-    runtime.toggle_turn(&id, &a).unwrap();
+    runtime.set_turns_enabled(&id, std::slice::from_ref(&a), false).unwrap();
     let b = runtime.open_chat(&id).unwrap().turns[1].id.clone();
     let before = runtime.open_chat(&id).unwrap().turns[0].clone();
     let disabled = runtime.set_turns_enabled(&id, &[a.clone(), b.clone()], false).unwrap();
@@ -553,7 +549,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert_eq!(runtime.set_turns_enabled(&id, &[a.clone(), b], true).unwrap().len(), 2);
     let twice = runtime.set_turns_enabled(&id, &[a.clone(), a.clone()], false).unwrap();
     assert!(twice.len() == 1 && !runtime.turn_view(&id, &a).unwrap().enabled, "a turn listed twice set once");
-    runtime.toggle_turn(&id, &a).unwrap();
+    runtime.set_turns_enabled(&id, std::slice::from_ref(&a), true).unwrap();
 
     let edited = runtime.edit_reasoning(&id, &b1, "Thought it through.").unwrap();
     assert_eq!(edited.id, runtime.open_chat(&id).unwrap().turns[1].id);
@@ -565,11 +561,8 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let chat = runtime.open_chat(&id).unwrap();
     assert!(chat.time_modified > chat.time_saved, "left for the writer");
 
-    for error in
-        [runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err(), runtime.toggle_turn(&id, "zz").unwrap_err()]
-    {
-        assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    }
+    let error = runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err();
+    assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(matches!(runtime.edit_reasoning(&id, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
     assert!(matches!(runtime.swipe_turn("zz", &a, Direction::Right), Err(Error::ChatNotLoaded)));
     let error = runtime.edit_reasoning(&id, &a1, "Why.").unwrap_err();

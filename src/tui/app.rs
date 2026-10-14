@@ -137,12 +137,10 @@ pub enum Action {
     Stop,
     EditMessage(String, String),
     EditReasoning(String, String),
-    ToggleTurn(String),
     SetTurnsEnabled(Vec<String>, bool),
-    DeleteTurn(String),
     DeleteMessage(String),
     DeleteTurns(Vec<String>),
-    MoveTurn(String, usize),
+    MoveTurns(Vec<String>, usize),
     CycleTurn(String, Direction),
     Itemization(String),
     SwitchLeaf(Option<String>),
@@ -212,7 +210,7 @@ impl Transcript {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageMenu {
-    pub turn: String,
+    pub turns: Vec<String>,
     pub popup: Popup,
     pub pending: Option<(Action, Option<usize>)>,
 }
@@ -470,11 +468,12 @@ impl App {
     }
 
     fn reproject(&mut self) -> Outcome {
+        let focused = self.focus == Focus::Transcript;
         let Some(chat) = &mut self.chat else {
             return Ok(());
         };
         chat.reproject(&self.runtime)?;
-        chat.mark = None;
+        chat.reset_mark(focused);
         chat.edit = None;
         self.menu = None;
         self.selection = Selection::default();
@@ -624,10 +623,9 @@ impl App {
             | Action::RestartChat
             | Action::LabelTurn(..)
             | Action::ClearLabel(_)
-            | Action::DeleteTurn(_)
             | Action::DeleteMessage(_)
             | Action::DeleteTurns(_)
-            | Action::MoveTurn(..)
+            | Action::MoveTurns(..)
                 if self.chat.as_ref().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
@@ -717,19 +715,14 @@ impl App {
                 let turn = runtime.edit_reasoning(&self.chat_id()?, &message, &reasoning)?;
                 self.put_edited(turn);
             }
-            Action::ToggleTurn(turn) => {
-                let turn = runtime.toggle_turn(&self.chat_id()?, &turn)?;
-                self.put(turn);
-            }
             Action::SetTurnsEnabled(turns, enabled) => {
                 for turn in runtime.set_turns_enabled(&self.chat_id()?, &turns, enabled)? {
                     self.put(turn);
                 }
             }
-            Action::DeleteTurn(turn) => self.branch(Branching::Delete(vec![turn]))?,
             Action::DeleteMessage(message) => self.branch(Branching::DeleteSwipe(message))?,
             Action::DeleteTurns(turns) => self.branch(Branching::Delete(turns))?,
-            Action::MoveTurn(id, index) => self.branch(Branching::Move(vec![id], index))?,
+            Action::MoveTurns(turns, index) => self.branch(Branching::Move(turns, index))?,
             Action::CycleTurn(turn, direction) => {
                 let turn = runtime.swipe_turn(&self.chat_id()?, &turn, direction)?;
                 self.put(turn);
@@ -1074,10 +1067,10 @@ impl App {
             for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
                 chat::rename(&mut end.key, &renamed);
             }
-            if let Some(menu) = &mut self.menu
-                && let Some(copy) = renamed.get(&menu.turn)
-            {
-                menu.turn.clone_from(copy);
+            for turn in self.menu.iter_mut().flat_map(|menu| &mut menu.turns) {
+                if let Some(copy) = renamed.get(turn) {
+                    turn.clone_from(copy);
+                }
             }
         }
         self.refresh();
@@ -1240,7 +1233,8 @@ impl App {
         self.set_focus(Focus::Composer);
     }
 
-    fn present(&mut self, chat: Chat, transcript: Transcript) {
+    fn present(&mut self, mut chat: Chat, transcript: Transcript) {
+        chat.reset_mark(self.focus == Focus::Transcript);
         self.chat = Some(chat);
         self.transcript = transcript;
         self.refusal = None;

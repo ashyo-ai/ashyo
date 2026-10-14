@@ -1640,7 +1640,7 @@ fn changes_during_a_continue_are_written_once_it_ends() {
         End::Finish,
         Some(|runtime, chat| {
             let (first, held) = (&chat.turns[0], &chat.turns[3]);
-            runtime.toggle_turn(&chat.id, &held.id).unwrap();
+            runtime.set_turns_enabled(&chat.id, std::slice::from_ref(&held.id), false).unwrap();
             runtime.label_turn(&chat.id, &held.id, "held").unwrap();
             runtime.label_turn(&chat.id, &first.id, "first").unwrap();
             runtime.edit_message(&chat.id, first.alternates[0].id(), "Hello again.").unwrap();

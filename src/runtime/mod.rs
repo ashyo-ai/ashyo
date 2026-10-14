@@ -800,13 +800,6 @@ impl Runtime {
         })
     }
 
-    pub fn toggle_turn(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
-        self.change_chat(chat_id, |chat| {
-            chat.toggle_turn(turn_id)?;
-            view_turn(chat, turn_id)
-        })
-    }
-
     pub fn set_turns_enabled(&self, chat_id: &str, turn_ids: &[String], enabled: bool) -> Result<Vec<TurnView>> {
         self.change_chat(chat_id, |chat| {
             for id in turn_ids {

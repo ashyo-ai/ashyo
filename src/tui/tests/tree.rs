@@ -265,11 +265,11 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     let (mut app, _events) = start("tree-switch");
     let (id, turns) = forked_chat(&mut app);
     mark(&mut app, 0);
-    command(&mut app, "/tree");
-    press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes the box");
     assert_eq!(transcript(&app), ["first question", "first answer"], "the path ends at the reply");
-    assert!(shown_chat(&app).mark.is_none() && app.transcript.pinned, "the mark back on the newest");
+    let place = (shown_chat(&app).marked(), app.transcript.pinned);
+    assert_eq!(place, (Some(1), true), "with the transcript focused, the mark on the newest");
     on_koboldcpp(&mut app, serve(500, String::new()));
     command(&mut app, "third question");
     wait_until(&mut app, |app| app.live().is_none());

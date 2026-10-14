@@ -730,14 +730,14 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     let id = long_chat(&mut app, 200);
     to_transcript(&mut app);
     costs(&mut app, 80, 24);
-    app.perform(Action::DeleteTurn(turn_id(&app, "Turn 0 ")));
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 0 ")]));
     settle(&mut app);
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "a delete above the window");
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Turn 199 opens");
     assert!(row(&buffer, y - 2).contains("#199 Assistant"), "renumbered: {}", row(&buffer, y - 2));
     assert_eq!(buffer[(0, y)].symbol(), "┃", "the mark on the newest");
-    app.perform(Action::MoveTurn(turn_id(&app, "Turn 199 "), 197));
+    app.perform(Action::MoveTurns(vec![turn_id(&app, "Turn 199 ")], 197));
     settle(&mut app);
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "a move within the window");
     let buffer = draw(&mut app, 80, 24);
@@ -833,8 +833,8 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
             press(app, &[KeyCode::PageUp]);
             app.composer.take();
         });
-        step(&mut app, "a disable", &|app| app.perform(Action::ToggleTurn(tail.id.clone())));
-        step(&mut app, "an enable", &|app| app.perform(Action::ToggleTurn(tail.id.clone())));
+        step(&mut app, "a disable", &|app| app.perform(Action::SetTurnsEnabled(vec![tail.id.clone()], false)));
+        step(&mut app, "an enable", &|app| app.perform(Action::SetTurnsEnabled(vec![tail.id.clone()], true)));
         step(&mut app, "a swipe", &|app| {
             app.perform(Action::CycleTurn(tail.id.clone(), ashyo::runtime::Direction::Left))
         });
@@ -899,7 +899,8 @@ fn only_changes_no_frame_applied_fill_the_log_to_a_whole_relayout() {
     let laid = |app: &mut App, toggles: usize| {
         let before = chat::LAID_BLOCKS.with(Cell::get);
         for _ in 0..toggles {
-            app.perform(Action::ToggleTurn(tail.clone()));
+            let enabled = shown_chat(app).turns()[199].enabled;
+            app.perform(Action::SetTurnsEnabled(vec![tail.clone()], !enabled));
         }
         draw(app, 80, 24);
         chat::LAID_BLOCKS.with(Cell::get) - before
@@ -961,16 +962,16 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
         text_row(&buffer, row_of(&buffer, "opens")).trim_start_matches(['┃', ' ']).to_owned()
     };
     assert_eq!(top(&mut app), "Turn 30 opens.");
-    app.perform(Action::MoveTurn(turn_id(&app, "Turn 30 "), 31));
+    app.perform(Action::MoveTurns(vec![turn_id(&app, "Turn 30 ")], 31));
     settle(&mut app);
     assert_eq!(top(&mut app), "Turn 30 opens.", "the moved turn carries the window");
-    app.perform(Action::DeleteTurn(turn_id(&app, "Turn 30 ")));
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 30 ")]));
     settle(&mut app);
     assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
     press(&mut app, &[KeyCode::Down; 40]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
-    app.perform(Action::DeleteTurn(turn_id(&app, "Taller 0.")));
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Taller 0.")]));
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Tall 0.")), (0, 1), "the last deleted, the previous");

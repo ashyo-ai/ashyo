@@ -187,14 +187,14 @@ mod tests {
                 .unwrap();
         };
         label(Some("untouched"));
-        runtime.toggle_turn(&chat_id, &id("a")).unwrap();
+        runtime.set_turns_enabled(&chat_id, &[id("a")], false).unwrap();
         runtime.flush();
         let turns = saved(&runtime, &chat_id).turns;
         let turn = |name: &str| turns.iter().find(|turn| turn.id == id(name)).unwrap();
         assert!(!turn("a").enabled && turn("b").label.as_deref() == Some("untouched"), "the toggled turn alone");
         label(None);
         check("a disabled turn");
-        runtime.toggle_turn(&chat_id, &id("a")).unwrap();
+        runtime.set_turns_enabled(&chat_id, &[id("a")], true).unwrap();
         check("an enabled turn");
         runtime.edit_message(&chat_id, &id("a1"), "Edited.").unwrap();
         check("an edit");
@@ -254,7 +254,7 @@ mod tests {
             }
             runtime.flush();
             let before = chat::READ_TURNS.with(std::cell::Cell::get);
-            runtime.toggle_turn(&chat_id, &id(&format!("t{}", count - 1))).unwrap();
+            runtime.set_turns_enabled(&chat_id, &[id(&format!("t{}", count - 1))], false).unwrap();
             runtime.flush();
             chat::READ_TURNS.with(std::cell::Cell::get) - before
         };
@@ -284,7 +284,7 @@ mod tests {
         let chat_id = runtime.create_chat(None);
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         runtime.flush();
-        runtime.toggle_turn(&chat_id, &id("a")).unwrap();
+        runtime.set_turns_enabled(&chat_id, &[id("a")], false).unwrap();
         assert!(runtime.close_chat(&chat_id).unwrap(), "a close leaves the toggle to the writer");
         assert_eq!(runtime.saving(), std::slice::from_ref(&chat_id));
         let loads = || chat::LOADS.load(std::sync::atomic::Ordering::SeqCst);

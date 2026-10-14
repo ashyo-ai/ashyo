@@ -698,6 +698,7 @@ pub struct Chat {
     pub view: ChatView,
     pub character: String,
     pub mark: Option<usize>,
+    pub anchor: Option<usize>,
     pub inspector: bool,
     pub open: Option<bool>,
     pub edit: Option<Edit>,
@@ -747,6 +748,7 @@ impl Chat {
             view,
             character: String::new(),
             mark: None,
+            anchor: None,
             inspector: false,
             open: None,
             edit: None,
@@ -823,6 +825,7 @@ impl Chat {
         let empty = self.view.turns.is_empty();
         self.view.turns.splice(0..0, turns);
         self.mark = self.mark.map(|mark| mark + count);
+        self.anchor = self.anchor.map(|anchor| anchor + count);
         for note in &mut self.notes {
             note.after += count;
         }
@@ -1002,7 +1005,8 @@ impl Chat {
     }
 
     pub fn branched(&mut self, branch: BranchView) -> HashMap<String, String> {
-        let marked = self.marked_turn().map(|turn| turn.id.clone());
+        let id = |at: Option<usize>| at.and_then(|at| self.turns().get(at)).map(|turn| turn.id.clone());
+        let (first, anchor, mark) = (self.selection().map(|(first, _)| first), id(self.anchor), id(self.marked()));
         let from = branch.from.min(self.view.turns.len());
         let mut gone: HashMap<String, TurnView> =
             self.view.turns.split_off(from).into_iter().map(|turn| (turn.id.clone(), turn)).collect();
@@ -1039,8 +1043,13 @@ impl Chat {
             }
         }
         self.reindex();
-        if let Some(at) = marked.and_then(|id| renamed.get(&id)).and_then(|id| self.place(id)) {
-            self.set_mark(at);
+        let place = |id: String| self.place(renamed.get(&id).unwrap_or(&id));
+        match (anchor.map(place), mark.map(place)) {
+            (anchor @ (Some(Some(_)) | None), Some(Some(at))) => {
+                (self.anchor, self.mark) = (anchor.flatten(), Some(at))
+            }
+            (_, Some(None)) | (Some(None), _) => (self.anchor, self.mark) = (None, first),
+            _ => {}
         }
         renamed
     }
@@ -1064,15 +1073,25 @@ impl Chat {
 
     pub fn marked(&self) -> Option<usize> {
         let last = self.turns().len().checked_sub(1)?;
-        Some(self.mark.filter(|&mark| mark < last).unwrap_or(last))
+        self.mark.map(|mark| mark.min(last))
     }
 
-    pub fn marked_turn(&self) -> Option<&TurnView> {
-        self.turns().get(self.marked()?)
+    pub fn reset_mark(&mut self, focused: bool) {
+        self.anchor = None;
+        self.mark = self.turns().len().checked_sub(1).filter(|_| focused);
     }
 
-    pub fn set_mark(&mut self, index: usize) {
-        self.mark = (index + 1 < self.turns().len()).then_some(index);
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let mark = self.marked()?;
+        let anchor = self.anchor.map_or(mark, |anchor| anchor.min(self.turns().len() - 1));
+        Some((anchor.min(mark), anchor.max(mark)))
+    }
+
+    pub fn selected(&self) -> Vec<String> {
+        let Some((first, last)) = self.selection() else {
+            return Vec::new();
+        };
+        self.turns()[first..=last].iter().map(|turn| turn.id.clone()).collect()
     }
 
     pub fn append_delta(
@@ -1126,23 +1145,29 @@ impl Chat {
         }
     }
 
-    pub fn actions(&self, turn_id: &str) -> Vec<MessageAction> {
-        let Some(turn) = self.find(turn_id) else {
+    fn find_all(&self, turns: &[String]) -> Vec<&TurnView> {
+        turns.iter().filter_map(|id| self.find(id)).collect()
+    }
+
+    pub fn actions(&self, turns: &[String]) -> Vec<MessageAction> {
+        let found = self.find_all(turns);
+        let (Some(&turn), Some(last)) = (found.first(), found.last()) else {
             return Vec::new();
         };
-        let itemized =
-            turn.message.as_ref().is_some_and(|message| message.role == Role::Assistant || message.generated);
+        let single = turn.message.as_ref().filter(|_| found.len() == 1);
+        let itemized = single.is_some_and(|message| message.role == Role::Assistant || message.generated);
         if self.busy() {
             return if itemized && self.view.loading.is_none() { vec![MessageAction::Itemization] } else { Vec::new() };
         }
-        let mut actions = vec![MessageAction::Toggle(turn.enabled), MessageAction::Delete];
+        let enabled = found.iter().all(|turn| turn.enabled);
+        let mut actions = vec![MessageAction::Toggle(enabled), MessageAction::Delete];
         if turn.index > 0 {
             actions.push(MessageAction::MoveUp);
         }
-        if turn.index + 1 < self.turns().len() {
+        if last.index + 1 < self.turns().len() {
             actions.push(MessageAction::MoveDown);
         }
-        let Some(message) = &turn.message else {
+        let Some(message) = single else {
             return actions;
         };
         actions.push(MessageAction::Edit);
@@ -1163,16 +1188,18 @@ impl Chat {
         actions
     }
 
-    pub fn act(&mut self, turn_id: &str, action: MessageAction) -> Command {
-        let Some(turn) = self.find(turn_id) else {
+    pub fn act(&mut self, turns: &[String], action: MessageAction) -> Command {
+        let found = self.find_all(turns);
+        let Some(turn) = found.first() else {
             return Command::None;
         };
         let (id, index) = (turn.id.clone(), turn.index);
         let message = turn.message.as_ref().map(|message| message.id.clone());
+        let ids: Vec<String> = found.iter().map(|turn| turn.id.clone()).collect();
         match action {
-            MessageAction::Toggle(_) => Command::Do(Action::ToggleTurn(id)),
-            MessageAction::MoveUp => Command::Do(Action::MoveTurn(id, index.saturating_sub(1))),
-            MessageAction::MoveDown => Command::Do(Action::MoveTurn(id, index + 1)),
+            MessageAction::Toggle(enabled) => Command::Do(Action::SetTurnsEnabled(ids, !enabled)),
+            MessageAction::MoveUp => Command::Do(Action::MoveTurns(ids, index.saturating_sub(1))),
+            MessageAction::MoveDown => Command::Do(Action::MoveTurns(ids, index + 1)),
             MessageAction::Edit => {
                 self.start_edit(&id, false);
                 Command::None
@@ -1190,12 +1217,13 @@ impl Chat {
         }
     }
 
-    pub fn deletion(&self, turn_id: &str, action: MessageAction) -> Option<Action> {
-        let turn = self.find(turn_id)?;
-        match action {
-            MessageAction::Delete => Some(Action::DeleteTurn(turn.id.clone())),
-            MessageAction::DeleteSwipe => {
+    pub fn deletion(&self, turns: &[String], action: MessageAction) -> Option<Action> {
+        match (&self.find_all(turns)[..], action) {
+            ([turn], MessageAction::DeleteSwipe) => {
                 (turn.message.as_ref()).map(|message| Action::DeleteMessage(message.id.clone()))
+            }
+            (found @ [_, ..], MessageAction::Delete) => {
+                Some(Action::DeleteTurns(found.iter().map(|turn| turn.id.clone()).collect()))
             }
             _ => None,
         }
@@ -1645,7 +1673,7 @@ impl Chat {
                 let shown = swiping.and_then(|live| live.turn.as_ref()).unwrap_or(turn);
                 let card = Card { turn: shown, number: block.number, swiping, look, last: block.last, column };
                 self.card(&mut rows, &card);
-                if self.marked() == Some(turn.index) {
+                if self.selection().is_some_and(|(first, last)| (first..=last).contains(&turn.index)) {
                     for row in &mut rows.rows {
                         row.marked = true;
                     }

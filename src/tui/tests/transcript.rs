@@ -505,7 +505,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
 #[test]
 fn the_mark_jumps_between_messages_and_the_window_follows() {
     let (mut app, _events) = start("mark");
-    chat_with_turns(&mut app, 30);
+    let id = chat_with_turns(&mut app, 30);
     let buffer = draw(&mut app, 80, 24);
     assert!((0..app.layout.transcript).all(|y| buffer[(0, y)].symbol() != "┃"), "no mark without focus");
     to_transcript(&mut app);
@@ -526,25 +526,21 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     press(&mut app, &[KeyCode::Up]);
     assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(28), starts[28].min(last)));
     press(&mut app, &[KeyCode::Down]);
-    assert_eq!(shown_chat(&app).mark, None, "the newest is followed");
+    app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "message 30")));
+    assert_eq!(shown_chat(&app).marked(), Some(29), "a mark on the last message stays put as one is appended");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    assert_eq!(shown_chat(&app).marked(), None, "leaving the transcript clears the mark");
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    assert_eq!(
-        (app.focus, shown_chat(&app).marked(), app.transcript.top),
-        (Focus::Composer, Some(0), 0),
-        "from any focus"
-    );
+    assert_eq!((app.focus, app.transcript.top), (Focus::Composer, 0), "from the composer, ctrl+home scrolls");
     to_transcript(&mut app);
+    assert_eq!(shown_chat(&app).marked(), Some(30), "entering the transcript marks the last message");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(2), starts[2]), "its first row at the top");
     assert!(row(&draw(&mut app, 80, 24), 0).contains("#3 User"));
-    for (code, modifiers) in [(KeyCode::Up, KeyModifiers::SHIFT), (KeyCode::Down, KeyModifiers::SHIFT)]
-        .into_iter()
-        .chain([KeyCode::Char('g'), KeyCode::Char('G')].map(|code| (code, KeyModifiers::NONE)))
-    {
-        chord(&mut app, code, modifiers);
+    for code in [KeyCode::Char('g'), KeyCode::Char('G')] {
+        press(&mut app, &[code]);
         let place = (shown_chat(&app).marked(), app.transcript.top, app.transcript.pinned);
-        assert_eq!(place, (Some(2), starts[2], false), "{modifiers:?} {code:?} is unbound");
+        assert_eq!(place, (Some(2), starts[2], false), "{code:?} is unbound");
     }
     for (code, pinned) in [(KeyCode::End, true), (KeyCode::Home, false)] {
         press(&mut app, &[code]);
@@ -562,7 +558,122 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     let marked = shown_chat(&app).marked().unwrap();
     assert!(marked > 20 && app.transcript.top <= top, "off screen, the jump counts from the window's top: {marked}");
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
-    assert!(shown_chat(&app).mark.is_none() && app.transcript.pinned);
+    assert_eq!((shown_chat(&app).marked(), app.transcript.pinned), (Some(30), true));
+}
+
+#[test]
+fn shift_selects_a_range_that_every_movement_key_extends() {
+    let (mut app, _events) = start("range");
+    chat_with_turns(&mut app, 30);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    let place = |app: &App| (shown_chat(app).selection(), app.transcript.top);
+    let first_row = |app: &App, turn: usize| app.transcript.blocks.start(app.transcript.blocks.turn(turn).unwrap());
+    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    let buffer = draw(&mut app, 80, 24);
+    let barred = |text: &str| buffer[(0, row_of(&buffer, text))].symbol() == "┃";
+    assert_eq!(
+        ["#28 User", "message 27", "#29 User", "message 28", "#30 User", "message 29"].map(barred),
+        [false, false, true, true, true, true],
+        "anchored at the mark, the mark one up, each message in the range drawn as the marked one"
+    );
+    let top = app.transcript.top;
+    press(&mut app, &[KeyCode::Up; 3]);
+    assert_eq!(place(&app), (Some((25, 29)), top), "plain up extends it, the window still while the mark is in it");
+    press(&mut app, &[KeyCode::Up; 5]);
+    assert_eq!(place(&app), (Some((20, 29)), first_row(&app, 20)), "and scrolled only as far as the mark's message");
+    press(&mut app, &[KeyCode::PageUp]);
+    assert_eq!(place(&app), (Some((13, 29)), first_row(&app, 13)), "to the message a window's height of rows above");
+    press(&mut app, &[KeyCode::PageDown]);
+    assert_eq!(place(&app), (Some((19, 29)), first_row(&app, 13)), "and below");
+    press(&mut app, &[KeyCode::Down]);
+    let bottom = first_row(&app, 20) + 2 - usize::from(app.layout.transcript);
+    assert_eq!(place(&app), (Some((20, 29)), bottom), "down scrolls the mark's last row to the bottom");
+    press(&mut app, &[KeyCode::Home]);
+    assert_eq!(place(&app), (Some((0, 29)), 0), "home to the first message");
+    for code in [KeyCode::Home, KeyCode::End, KeyCode::PageUp, KeyCode::PageDown] {
+        chord(&mut app, code, KeyModifiers::SHIFT);
+        assert_eq!(place(&app), (Some((0, 29)), 0), "shift+{code:?} is unbound");
+    }
+    set_live(&mut app, Generate::Send(String::new()));
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert_eq!(app.focus, Focus::Prompt);
+    press(&mut app, &[KeyCode::Char('n')]);
+    shown_chat_mut(&mut app).live = None;
+    assert_eq!((app.focus, place(&app)), (Focus::Transcript, (Some((0, 29)), 0)), "the quit prompt keeps the range");
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    let bottom = first_row(&app, 29) + 2 - usize::from(app.layout.transcript);
+    assert_eq!(place(&app), (Some((29, 29)), bottom), "ctrl+end to the last, back on the anchor a range of one");
+    assert!(offered(&mut app).contains(&"Edit".to_owned()), "which acts as single selection");
+    act(&mut app, "Edit");
+    press(&mut app, &[KeyCode::PageUp]);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    assert_eq!(shown_chat(&app).selection(), Some((29, 29)), "while editing, paging and ctrl+home only scroll");
+    press(&mut app, &[KeyCode::Esc]);
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    let y = row_of(&draw(&mut app, 80, 24), "message 29");
+    drag(&mut app, (6, y), (10, y));
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(!app.selection.on && shown_chat(&app).anchor.is_some(), "esc clears a text selection first");
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(shown_chat(&app).anchor.is_none() && app.boxes.is_empty(), "then ends the range and does nothing else");
+    press(&mut app, &[KeyCode::Home]);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(place(&app), (Some((0, 1)), 0), "off screen, anchored where down starts");
+    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
+    to_transcript(&mut app);
+    let chat = shown_chat(&app);
+    assert_eq!((chat.anchor, chat.marked()), (None, Some(29)), "leaving the transcript ends the range");
+    let id = new_chat(&mut app);
+    to_transcript(&mut app);
+    app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "Hello.")));
+    chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Delete]);
+    assert!(app.menu.is_none() && shown_chat(&app).marked().is_none(), "empty on entry, no mark for tab or delete");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(shown_chat(&app).marked(), Some(0), "until down sets one");
+}
+
+#[test]
+fn tab_and_delete_on_a_range_act_on_all_its_messages() {
+    let (mut app, _events) = start("range-actions");
+    let id = chat_with_turns(&mut app, 5);
+    draw(&mut app, 80, 24);
+    mark(&mut app, 1);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Move down"]);
+    let enabled = |app: &App| shown_chat(app).turns().iter().map(|turn| turn.enabled).collect::<Vec<_>>();
+    act(&mut app, "Disable");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(enabled(&app), [true, false, false, true, true]);
+    assert_eq!(offered(&mut app)[0], "Enable", "while any is disabled");
+    act(&mut app, "Enable");
+    assert_eq!(enabled(&app), [true; 5]);
+    act(&mut app, "Move down");
+    settle(&mut app);
+    let moved = ["message 0", "message 4", "message 1", "message 2", "message 3"];
+    assert_eq!((transcript(&app), shown_chat(&app).selection()), (moved.map(String::from).to_vec(), Some((2, 4))));
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up"], "kept selected, at the last");
+    press(&mut app, &[KeyCode::Home]);
+    assert_eq!(offered(&mut app), ["Disable", "Delete", "Move down"], "from the first");
+    act(&mut app, "Delete");
+    asks_delete(&mut app, "Delete 3 messages?", None);
+    press(&mut app, &[KeyCode::Enter, KeyCode::Delete]);
+    asks_delete(&mut app, "Delete 3 messages?", None);
+    press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    settle(&mut app);
+    let chat = shown_chat(&app);
+    assert_eq!(
+        (transcript(&app), chat.anchor, chat.marked()),
+        (vec!["message 2".to_owned(), "message 3".to_owned()], None, Some(0))
+    );
+    app.handle_event(turn_event!(Append, &id, add_model_turn(&app, &id, "Answer.", "")));
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    set_live(&mut app, Generate::Send(String::new()));
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(app.menu.is_none(), "nothing while a reply generates, not even the reply's Itemization");
 }
 
 #[test]
@@ -1450,7 +1561,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
         assert!(buffer[(7, y)].bg == P.selection && buffer[(20, y)].bg != P.selection, "the band on its text");
         assert_eq!(app.selected_text().as_deref(), Some("Turn 99 opens"));
     }
-    app.perform(Action::DeleteTurn(turn_id(&app, "Turn 99 ")));
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 99 ")]));
     settle(&mut app);
     draw(&mut app, 80, 24);
     assert!(!app.selection.on && app.selected_text().is_none(), "its card deleted, the selection goes");
@@ -1475,7 +1586,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     });
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
-    app.perform(Action::ToggleTurn(figured.id));
+    app.perform(Action::SetTurnsEnabled(vec![figured.id], false));
     shown_chat_mut(&mut app).notes.push(super::chat::Note { after: 50, report: Report::Failure("boom".to_owned()) });
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     draw(&mut app, 80, 24);
@@ -1593,7 +1704,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     };
     let deleted = message(&app, "needle 2");
     app.transcript.current = 4;
-    app.perform(Action::DeleteTurn(turn_id(&app, "needle 2")));
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "needle 2")]));
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "needle 4");
@@ -1789,16 +1900,17 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     app.perform(Action::OpenChat(id.clone()));
     assert!(top(&mut app).starts_with("#10 "), "the view where it was");
     assert_eq!(chat::LAID_BLOCKS.with(Cell::get) - laid, 9, "nothing laid again once shown");
-    assert_eq!(shown_chat(&app).marked_turn().map(|turn| turn.index), Some(9), "the mark on its message");
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
     assert!(top(&mut app).starts_with("#1 "), "the first message above it");
     for (above, last) in [(15, "#18 "), (7, "#10 ")] {
         partial(&mut app, above);
+        mark(&mut app, 0);
         assert!(screen(&mut app).contains(last), "a stale count shifts the numbers");
         app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
         let shown = screen(&mut app);
         assert!(shown.contains("#12 ") && !shown.contains("#13 "), "until the whole path is in, from {above}");
+        assert_eq!(shown_chat(&app).marked(), Some(9), "the mark on its message");
     }
 }
 
