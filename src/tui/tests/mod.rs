@@ -694,6 +694,13 @@ fn mark(app: &mut App, index: usize) {
     shown_chat_mut(app).mark = Some(index);
 }
 
+fn mark_at_top(app: &mut App, index: usize) {
+    mark(app, index);
+    app.lay_out_transcript();
+    let blocks = &app.transcript.blocks;
+    app.place_window(blocks.start(blocks.turn(index).unwrap()));
+}
+
 fn popup(app: &App) -> Option<&Popup> {
     match app.boxes.last() {
         Some(Surface::Settings(settings)) => settings.popup(),

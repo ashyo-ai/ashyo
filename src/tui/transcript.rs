@@ -369,9 +369,23 @@ impl App {
         };
         let next = from.saturating_add_signed(delta).min(last);
         chat.mark = Some(next);
-        let blocks = &self.transcript.blocks;
-        if let Some(start) = blocks.turn(next).map(|at| blocks.start(at)) {
-            self.place_window(start);
+        self.bring_into_view(next);
+    }
+
+    fn bring_into_view(&mut self, turn: usize) {
+        let visible = usize::from(self.layout.transcript);
+        let mut blocks = std::mem::take(&mut self.transcript.blocks);
+        let mut span = None;
+        if let (Some(chat), Some(at)) = (&self.chat, blocks.turn(turn)) {
+            let rows = built(chat, &mut blocks, at, &self.look());
+            blocks.settle();
+            let start = blocks.start(at);
+            span = Some((start, start + rows.rows.iter().take_while(|row| row.marked).count()));
+        }
+        self.transcript.blocks = blocks;
+        let top = self.transcript.top;
+        if let Some((start, _)) = span.filter(|&(start, end)| start < top || end > top + visible) {
+            self.place_window(start.saturating_sub(visible / 4));
         }
     }
 

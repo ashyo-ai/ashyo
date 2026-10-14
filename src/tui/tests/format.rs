@@ -919,14 +919,12 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     add_long_turns(&app, &id, 0..200);
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Down; 101]);
+    mark_at_top(&mut app, 101);
     let top = |app: &mut App, width: u16| {
         let buffer = draw(app, width, 24);
         (row_of(&buffer, "Assistant"), row(&buffer, row_of(&buffer, "opens")).contains("Turn 100 opens"))
     };
-    assert_eq!(top(&mut app, 80), (0, true), "the jump puts the card's first row at the top");
+    assert_eq!(top(&mut app, 80), (0, true), "the card's first row at the top");
     ctrl(&mut app, 'o');
     assert_eq!(top(&mut app, 80), (0, true), "every block above opened");
     ctrl(&mut app, 'o');
@@ -953,9 +951,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     }
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
-    to_transcript(&mut app);
-    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Down; 30]);
+    mark_at_top(&mut app, 30);
     let top = |app: &mut App| {
         let buffer = draw(app, 80, 24);
         assert_eq!(row_of(&buffer, "Assistant"), 0, "a card's first row at the top");
@@ -968,7 +964,8 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 30 ")]));
     settle(&mut app);
     assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
-    press(&mut app, &[KeyCode::Down; 40]);
+    let last = shown_chat(&app).turns().len() - 1;
+    mark_at_top(&mut app, last);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "Taller 0.")]));

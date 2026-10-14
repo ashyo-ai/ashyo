@@ -535,12 +535,15 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     to_transcript(&mut app);
     assert_eq!(shown_chat(&app).marked(), Some(30), "entering the transcript marks the last message");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
-    assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(2), starts[2]), "its first row at the top");
-    assert!(row(&draw(&mut app, 80, 24), 0).contains("#3 User"));
+    assert_eq!(
+        (shown_chat(&app).marked(), app.transcript.top),
+        (Some(2), 0),
+        "a message in the window leaves it still"
+    );
     for code in [KeyCode::Char('g'), KeyCode::Char('G')] {
         press(&mut app, &[code]);
         let place = (shown_chat(&app).marked(), app.transcript.top, app.transcript.pinned);
-        assert_eq!(place, (Some(2), starts[2], false), "{code:?} is unbound");
+        assert_eq!(place, (Some(2), 0, false), "{code:?} is unbound");
     }
     for (code, pinned) in [(KeyCode::End, true), (KeyCode::Home, false)] {
         press(&mut app, &[code]);
@@ -551,12 +554,24 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
             "{code:?} scrolls only"
         );
     }
+    let visible = usize::from(app.layout.transcript);
+    press(&mut app, &[KeyCode::Down; 4]);
+    assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(6), 0), "still while each is wholly in it");
+    press(&mut app, &[KeyCode::Down]);
+    assert_eq!(
+        (shown_chat(&app).marked(), app.transcript.top),
+        (Some(7), starts[7] - visible / 4),
+        "one past the bottom lands a quarter down the window, the end of the one before above it"
+    );
     press(&mut app, &[KeyCode::End]);
     draw(&mut app, 80, 24);
-    let top = app.transcript.top;
     press(&mut app, &[KeyCode::Up]);
     let marked = shown_chat(&app).marked().unwrap();
-    assert!(marked > 20 && app.transcript.top <= top, "off screen, the jump counts from the window's top: {marked}");
+    assert_eq!(
+        (marked > 20, app.transcript.top),
+        (true, starts[marked] - visible / 4),
+        "off screen, the jump counts from the window's top: {marked}"
+    );
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
     assert_eq!((shown_chat(&app).marked(), app.transcript.pinned), (Some(30), true));
 }
@@ -710,7 +725,7 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     let blocks = &app.transcript.blocks;
     let turn = |k| blocks.start(blocks.turn(k).unwrap());
     let block = |key| blocks.start(blocks.position(&key).unwrap());
-    let (live, last) = (block(Key::Live), blocks.total() - usize::from(app.layout.transcript));
+    let live = block(Key::Live);
     let cases = [
         (0, turn(20) + 1, -1, 20),
         (0, turn(20) + 1, 1, 21),
@@ -725,13 +740,12 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
         (29, block(Key::Note(0)), 1, 1),
         (0, live, -1, 29),
         (0, live + 1, 1, 29),
-    ]
-    .map(|(marked, top, delta, next)| (marked, top, delta, next, turn(next).min(last)));
-    for (marked, top, delta, next, placed) in cases {
+    ];
+    for (marked, top, delta, next) in cases {
         mark(&mut app, marked);
         app.place_window(top);
         press(&mut app, &[if delta < 0 { KeyCode::Up } else { KeyCode::Down }]);
-        assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(next), placed), "{marked} at {top}, {delta}");
+        assert_eq!(shown_chat(&app).marked(), Some(next), "{marked} at {top}, {delta}");
     }
 }
 
@@ -981,7 +995,8 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     press(&mut app, &[KeyCode::Esc]);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Down]);
-    app.scroll_transcript(1);
+    let blocks = &app.transcript.blocks;
+    app.place_window(blocks.start(blocks.turn(1).unwrap()) + 1);
     press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
@@ -1705,7 +1720,8 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     draw(&mut app, 100, 24);
     press(&mut app, &[KeyCode::Down; 8]);
     let buffer = draw(&mut app, 100, 24);
-    assert!(text_row(&buffer, 0).contains("#9 User"), "the mark's header at the top:\n{}", rows(&buffer).join("\n"));
+    let shown = (0..app.layout.transcript).any(|y| text_row(&buffer, y).contains("#9 User"));
+    assert!(shown, "the mark's header in the window:\n{}", rows(&buffer).join("\n"));
 }
 
 #[test]
