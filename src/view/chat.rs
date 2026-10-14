@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::chat::{Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -61,10 +61,9 @@ pub struct TurnView {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct MessageDeletion {
-    pub id: String,
-    pub deleted: bool,
-    pub turn: Option<TurnView>,
+pub struct BranchView {
+    pub from: usize,
+    pub copies: Vec<(String, TurnView)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -157,6 +156,16 @@ impl TurnView {
             message_count: turn.item_count(),
             message: turn.active().map(MessageView::new),
         }
+    }
+}
+
+impl BranchView {
+    pub(crate) fn new(chat: &Chat, branched: Branched) -> chat::Result<BranchView> {
+        let from = branched.from;
+        let copies = (branched.copies.into_iter().enumerate())
+            .map(|(at, (original, copy))| Ok((original, TurnView::new(chat.find_turn(&copy)?, from + at))))
+            .collect::<chat::Result<_>>()?;
+        Ok(BranchView { from, copies })
     }
 }
 

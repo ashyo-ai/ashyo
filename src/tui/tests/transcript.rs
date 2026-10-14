@@ -718,12 +718,17 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert!(!shown_chat(&app).view.turns[0].enabled, "the transcript patched from the action's return");
     act(&mut app, "Enable");
     assert_hides(&mut app, "· Disabled");
+    let originals: Vec<String> = shown_chat(&app).turns().iter().map(|turn| turn.id.clone()).collect();
     act(&mut app, "Move down");
+    press(&mut app, &[KeyCode::Tab]);
+    assert!(app.menu.is_none() && transcript(&app)[0] == "first", "busy until the move's answer lands");
+    settle(&mut app);
     assert_eq!(
         (transcript(&app), shown_chat(&app).marked()),
         (vec!["second".to_owned(), "first".to_owned(), "Answer.".to_owned()], Some(1)),
         "the mark goes along"
     );
+    assert!(shown_chat(&app).turns().iter().all(|turn| !originals.contains(&turn.id)), "the copies shown");
     mark(&mut app, 0);
     act(&mut app, "Delete");
     asks_delete(&mut app, "Delete?", None);
@@ -738,6 +743,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert!(app.menu.is_none() && transcript(&app).len() == 3, "keep closes it");
     act(&mut app, "Delete");
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
+    settle(&mut app);
     assert_eq!((transcript(&app), app.focus), (vec!["first".to_owned(), "Answer.".to_owned()], Focus::Transcript));
     assert!(app.menu.is_none());
     mark(&mut app, 1);
@@ -774,7 +780,11 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Edit", "Itemization", "Delete swipe"]);
     assert_shows(&mut app, "‹ 1/2 ›");
     act(&mut app, "Delete swipe");
-    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter, KeyCode::Tab]);
+    assert_eq!(popup(&app).unwrap().items, ["Itemization"], "busy until the answer lands");
+    settle(&mut app);
+    assert_eq!(popup(&app).unwrap().items, ["Disable", "Delete", "Edit", "Itemization"], "relisted for the copy");
+    press(&mut app, &[KeyCode::Esc]);
     assert_eq!(transcript(&app), ["Hello."]);
     assert_hides(&mut app, "‹ 1/2 ›");
     assert!(!offered(&mut app).contains(&"Delete swipe".to_owned()));
@@ -960,6 +970,7 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     assert_shows(&mut app, "2 selected.");
     assert_shows(&mut app, "  #3 User");
     press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
     assert!(shown_chat(&app).selecting.is_none());
     assert_eq!(transcript(&app), ["message 0", "message 1", "message 2"]);
     command(&mut app, "/delete");
@@ -984,6 +995,7 @@ fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
     assert_shows(&mut app, "1 selected.");
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
     assert_eq!(transcript(&app), ["message 0", "message 1"], "the same enter once the reply ends");
 }
 
@@ -1460,6 +1472,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
         assert_eq!(app.selected_text().as_deref(), Some("Turn 99 opens"));
     }
     app.perform(Action::DeleteTurn(turn_id(&app, "Turn 99 ")));
+    settle(&mut app);
     draw(&mut app, 80, 24);
     assert!(!app.selection.on && app.selected_text().is_none(), "its card deleted, the selection goes");
 }
@@ -1601,8 +1614,15 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         let turn = shown_chat(app).turns().iter().find(|turn| turn.id == turn_id(app, said)).cloned();
         turn.unwrap().message.unwrap().id
     };
-    let (deleted, edited) = (message(&app, "needle 2"), message(&app, "needle 3"));
+    let deleted = message(&app, "needle 2");
+    app.transcript.current = 4;
     app.perform(Action::DeleteTurn(turn_id(&app, "needle 2")));
+    settle(&mut app);
+    let buffer = draw(&mut app, 80, 24);
+    let y = row_of(&buffer, "needle 4");
+    let x = column_of(&row(&buffer, y), "needle 4");
+    assert_eq!(buffer[(x, y)].bg, P.accent, "the current match stays current on its copy");
+    let edited = message(&app, "needle 3");
     press(&mut app, &[KeyCode::Char('n')]);
     let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(_, message, _)| message == id).count();
     assert_eq!((app.transcript.matches.len(), found(&app, &deleted)), (4, 0), "the deleted message's are gone");

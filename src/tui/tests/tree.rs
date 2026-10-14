@@ -320,29 +320,6 @@ fn the_chat_row_starts_the_chat_over_beside_its_old_tree() {
 }
 
 #[test]
-fn a_move_past_a_shared_turn_reads_back_its_copies() {
-    let (mut app, _events) = start("tree-move-shared");
-    let (_, turns) = forked_chat(&mut app);
-    mark(&mut app, 2);
-    act(&mut app, "Move up");
-    assert_eq!(
-        (transcript(&app), shown_chat(&app).marked()),
-        (
-            vec![
-                "first question".to_owned(),
-                "other question".to_owned(),
-                "first answer".to_owned(),
-                "other answer".to_owned()
-            ],
-            Some(1)
-        ),
-        "the path re-read with its copies, the mark going along"
-    );
-    let shown: Vec<&str> = shown_chat(&app).turns().iter().map(|turn| turn.id.as_str()).collect();
-    assert!(!shown.contains(&turns[1].as_str()) && !shown.contains(&turns[5].as_str()), "the copies' ids: {shown:?}");
-}
-
-#[test]
 fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     let (mut app, _events) = start("tree-label");
     let (id, turns) = forked_chat(&mut app);

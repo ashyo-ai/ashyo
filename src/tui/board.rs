@@ -671,6 +671,7 @@ impl<C: Content> Board<C> {
             | runtime::Answer::Inspection(_)
             | runtime::Answer::LoggedIn
             | runtime::Answer::LoggedOut
+            | runtime::Answer::Branched(_)
             | runtime::Answer::Worked(_) => return Ok(()),
         };
         if !list.search.is_empty() {

@@ -1,5 +1,5 @@
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -57,6 +57,7 @@ pub struct Unloaded {
     pub read: usize,
     pub total: usize,
     seconds: f64,
+    stored: u64,
     personas: Vec<String>,
     characters: Vec<String>,
 }
@@ -72,8 +73,7 @@ pub struct Tally(RefCell<Option<Tallied>>);
 
 #[derive(Debug)]
 struct Tallied {
-    durations: HashMap<String, f64>,
-    seconds: f64,
+    ids: HashSet<String>,
     personas: Named,
     characters: Named,
 }
@@ -142,8 +142,7 @@ impl Named {
 impl Tallied {
     fn new(turns: &[Turn]) -> Tallied {
         let mut tallied = Tallied {
-            durations: HashMap::new(),
-            seconds: 0.0,
+            ids: HashSet::new(),
             personas: Named::new(&[], Role::User),
             characters: Named::new(&[], Role::Assistant),
         };
@@ -152,25 +151,19 @@ impl Tallied {
     }
 
     fn extend(&mut self, turns: &[Turn]) {
-        for turn in turns {
-            let seconds = duration(turn);
-            self.seconds += seconds;
-            self.durations.insert(turn.id.clone(), seconds);
-        }
+        self.ids.extend(turns.iter().map(|turn| turn.id.clone()));
         self.personas.extend(turns);
         self.characters.extend(turns);
     }
 
     fn update(&mut self, chat: &Chat) {
         for id in chat.unsaved.removed() {
-            self.seconds -= self.durations.remove(id).unwrap_or(0.0);
+            self.ids.remove(id);
         }
         for id in chat.unsaved.touched() {
-            let Ok(turn) = chat.standing(id) else {
-                continue;
-            };
-            let now = duration(turn);
-            self.seconds += now - self.durations.insert(id.clone(), now).unwrap_or(0.0);
+            if chat.standing(id).is_ok() {
+                self.ids.insert(id.clone());
+            }
         }
         self.personas.update(chat);
         self.characters.update(chat);
@@ -219,9 +212,14 @@ impl Chat {
             tallied.update(self);
             tallied
         });
-        let tallied = tallied.filter(|tallied| tallied.durations.len() == self.turns.len());
+        let tallied = tallied.filter(|tallied| tallied.ids.len() == self.turns.len());
         self.tally.0.replace(Some(tallied.unwrap_or_else(|| Tallied::new(&self.turns))));
         Ref::map(self.tally.0.borrow(), |tallied| tallied.as_ref().expect("the tally was just made"))
+    }
+
+    fn path_seconds(&self) -> f64 {
+        let held = self.unsaved.held();
+        self.path().into_iter().map(|turn| duration(held.filter(|held| held.id == turn.id).unwrap_or(turn))).sum()
     }
 
     fn standing_excerpt(&self) -> String {
@@ -231,10 +229,11 @@ impl Chat {
 
     pub fn meta(&self) -> Meta {
         let tallied = self.tallied();
+        let seconds = self.path_seconds();
         let (seconds, personas, characters) = match &self.unloaded {
-            None => (tallied.seconds, tallied.personas.names.clone(), tallied.characters.names.clone()),
+            None => (seconds, tallied.personas.names.clone(), tallied.characters.names.clone()),
             Some(unloaded) => (
-                tallied.seconds + unloaded.seconds.max(0.0),
+                seconds + unloaded.seconds.max(0.0),
                 joined(&unloaded.personas, &tallied.personas.names),
                 joined(&unloaded.characters, &tallied.characters.names),
             ),
@@ -283,7 +282,8 @@ impl Chat {
             path: reader.path_read(),
             read: reader.read(),
             total: reader.total,
-            seconds: bundle.meta.duration as f64 - read,
+            seconds: if reader.path_read() { 0.0 } else { bundle.meta.duration as f64 - read },
+            stored: bundle.meta.duration,
             personas: bundle.meta.personas.clone(),
             characters: bundle.meta.characters.clone(),
         };
@@ -309,13 +309,13 @@ impl Chat {
         let Some(unloaded) = &mut self.unloaded else {
             return;
         };
-        unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
         unloaded.read = batch.read;
         if batch.path {
+            unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
             unloaded.above = unloaded.above.saturating_sub(batch.turns.len());
         }
         if batch.path_read {
-            (unloaded.path, unloaded.above) = (true, 0);
+            (unloaded.path, unloaded.above, unloaded.seconds) = (true, 0, 0.0);
         }
         if let Some(tallied) = self.tally.0.get_mut() {
             tallied.extend(&batch.turns);
@@ -333,8 +333,13 @@ impl Chat {
 
     pub(crate) fn land_load(&mut self, finished: Finished) -> Arc<Vec<Turn>> {
         self.revision = Revision::default();
-        (self.placement, self.tally, self.unloaded) = (finished.placement, finished.tally, None);
-        std::mem::replace(&mut self.turns, Arc::new(finished.turns))
+        let stored = self.unloaded.take().map(|unloaded| unloaded.stored);
+        (self.placement, self.tally) = (finished.placement, finished.tally);
+        let read = std::mem::replace(&mut self.turns, Arc::new(finished.turns));
+        if stored.is_some_and(|stored| stored != self.meta().duration) {
+            self.unsaved.change_state();
+        }
+        read
     }
 }
 

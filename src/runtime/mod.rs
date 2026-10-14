@@ -37,7 +37,7 @@ use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
 use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
-use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
+use crate::view::{BranchView, ChatView, GreetingChange, TurnView};
 
 pub use catalog::{Catalog, CatalogEntry};
 pub use dialog::DialogState;
@@ -63,6 +63,13 @@ const BATCH: (usize, usize) = (256, 8192);
 pub enum Direction {
     Left,
     Right,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Branching {
+    Delete(Vec<String>),
+    DeleteSwipe(String),
+    Move(Vec<String>, usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,6 +237,10 @@ fn normalize_open_chat(shared: &mut Shared, id: &str) {
     } else if let Some(chat) = shared.registered_chats.get_mut(id) {
         chat.normalize_state(config);
     }
+}
+
+fn ids(ids: &[String]) -> Vec<&str> {
+    ids.iter().map(String::as_str).collect()
 }
 
 type Opened = (Option<ChatView>, String, Option<(u64, chat::Reader)>);
@@ -689,25 +700,22 @@ impl Runtime {
         Ok(change(chat)?)
     }
 
-    pub fn unregister_turn(&self, chat_id: &str, turn_id: &str) -> Result<Turn> {
+    pub fn branch(&self, chat_id: &str, branching: &Branching) -> Result<BranchView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
-            chat.unregister_turn(turn_id)
+            let branched = match branching {
+                Branching::Delete(turns) => chat.delete_turns(&ids(turns))?,
+                Branching::DeleteSwipe(message) => chat.delete_message(message)?,
+                Branching::Move(turns, index) => chat.move_turns(&ids(turns), *index)?,
+            };
+            BranchView::new(chat, branched)
         })
     }
 
-    pub fn unregister_turns(&self, chat_id: &str, turn_ids: &[&str]) -> Result<Vec<String>> {
-        self.change_chat(chat_id, |chat| {
-            chat.check_streamable()?;
-            Ok(chat.unregister_turns(turn_ids))
-        })
-    }
-
-    pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
-        self.change_chat(chat_id, |chat| {
-            chat.check_streamable()?;
-            let moved = chat.move_turn(turn_id, index)?;
-            view_turn(chat, &moved)
+    pub fn start_branch(&self, chat_id: &str, branching: Branching) -> u64 {
+        let chat_id = chat_id.to_owned();
+        self.start_request("branch", move |runtime| {
+            Ok(Answer::Branched(Box::new(runtime.branch(&chat_id, &branching)?)))
         })
     }
 
@@ -810,16 +818,6 @@ impl Runtime {
         })
     }
 
-    pub fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<MessageDeletion> {
-        self.change_chat(chat_id, |chat| {
-            chat.check_streamable()?;
-            let turn = message_turn(chat, message_id)?;
-            let deleted = chat.delete_message(message_id)?;
-            let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;
-            Ok(MessageDeletion { id: turn, deleted, turn: view })
-        })
-    }
-
     pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<String> {
         self.change_chat(chat_id, |chat| {
             chat.rename(name)?;
@@ -855,14 +853,11 @@ impl Runtime {
 
     pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
-            let only = match chat.turns.as_slice() {
-                [turn] => Some(turn.id.clone()),
-                _ => None,
-            };
-            let empty = chat.turns.is_empty();
+            let only = (chat.item_count() == 1).then(|| chat.leaf().map(str::to_owned)).flatten();
+            let empty = chat.leaf().is_none();
             chat.update_settings(config, patch)?;
-            let removed = only.filter(|id| chat.find_turn(id).is_err());
-            let seeded = (chat.turns.first()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));
+            let removed = only.filter(|id| chat.leaf() != Some(id));
+            let seeded = (chat.tail_turn()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));
             Ok(GreetingChange { removed, seeded })
         })
     }

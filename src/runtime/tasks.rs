@@ -62,7 +62,7 @@ mod tests {
     use crate::config::{Config, Kind};
     use crate::context::hash_context_content;
     use crate::runtime::writer::WRITE_INTERVAL;
-    use crate::runtime::{Direction, StreamEvent, test_runtime};
+    use crate::runtime::{Branching, Direction, StreamEvent, test_runtime};
     use crate::settings_patch;
 
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -209,7 +209,7 @@ mod tests {
         check("a new alternate");
         runtime.swipe_turn(&chat_id, &id("b"), Direction::Left).unwrap();
         check("a swipe");
-        runtime.delete_message(&chat_id, &id("b2")).unwrap();
+        runtime.branch(&chat_id, &Branching::DeleteSwipe(id("b2"))).unwrap();
         check("a deleted alternate");
         runtime.label_turn(&chat_id, &id("a"), "start").unwrap();
         check("a label");
@@ -225,18 +225,10 @@ mod tests {
         check("a token stamp");
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
         add_turn(&runtime, &chat_id, "d", &["d1"], None);
-        runtime.move_turn(&chat_id, &id("d"), 1).unwrap();
-        check("an unbranched move");
-        add_turn(&runtime, &chat_id, "x", &["x1"], Some("d"));
-        runtime.move_turn(&chat_id, &id("b"), 1).unwrap();
-        check("a branched move");
+        add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));
         runtime.switch_leaf(&chat_id, Some(&id("x"))).unwrap();
         runtime.set_tree_view(&chat_id, TreeViewKind::ActiveBranch).unwrap();
         check("a switched leaf and tree view");
-        runtime.unregister_turn(&chat_id, &id("d")).unwrap();
-        check("a deleted turn others hang from");
-        runtime.unregister_turns(&chat_id, &[&id("x"), &id("a")]).unwrap();
-        check("deleted turns");
         runtime.update_chat_settings(&chat_id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
         check("a settings change");
         runtime.restart_chat(&chat_id).unwrap();

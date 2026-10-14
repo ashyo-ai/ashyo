@@ -323,7 +323,9 @@ fn awaiting(app: &App) -> bool {
         Surface::Files(files) => files.loading.is_some(),
         _ => false,
     });
-    picker || boxes
+    let held = app.parked.iter().chain(&app.temporary).map(|(chat, _)| chat);
+    let branching = app.chat.iter().chain(held).any(|chat| chat.pending.is_some());
+    picker || boxes || branching
 }
 
 fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {

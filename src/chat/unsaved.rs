@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ pub struct Unsaved {
     appended: HashSet<String>,
     removed: Vec<String>,
     records: Vec<String>,
-    copies: Vec<(String, String)>,
+    copies: HashMap<String, String>,
     state: bool,
     fresh: bool,
     held: Option<Turn>,
@@ -57,7 +57,11 @@ impl Unsaved {
         self.appended.contains(id)
     }
 
-    pub(super) fn copies(&self) -> &[(String, String)] {
+    pub(super) fn held(&self) -> Option<&Turn> {
+        self.held.as_ref()
+    }
+
+    pub(super) fn copies(&self) -> &HashMap<String, String> {
         &self.copies
     }
 
@@ -83,9 +87,8 @@ impl Unsaved {
         if self.holds_record(original) {
             self.records.push(copy.to_owned());
         }
-        let origin = self.copies.iter().find(|(made, _)| made == original).map_or(original, |(_, origin)| origin);
-        let origin = origin.to_owned();
-        self.copies.push((copy.to_owned(), origin));
+        let origin = self.copies.get(original).map_or(original, String::as_str).to_owned();
+        self.copies.insert(copy.to_owned(), origin);
     }
 
     fn is_empty(&self) -> bool {
@@ -111,8 +114,8 @@ impl Unsaved {
 
     fn restore(&mut self, failed: Unsaved) {
         self.landed(&failed);
-        for (_, origin) in &mut self.copies {
-            if let Some((_, root)) = failed.copies.iter().find(|(made, _)| made == origin) {
+        for origin in self.copies.values_mut() {
+            if let Some(root) = failed.copies.get(origin) {
                 origin.clone_from(root);
             }
         }
@@ -122,7 +125,7 @@ impl Unsaved {
         for id in failed.records {
             self.record(&id);
         }
-        self.copies.splice(0..0, failed.copies);
+        self.copies.extend(failed.copies);
         self.state |= failed.state;
         self.fresh |= failed.fresh;
     }
@@ -134,7 +137,7 @@ pub(crate) struct Commit {
     pub(crate) state: State,
     pub(crate) turns: Arc<Vec<Turn>>,
     pub(crate) unsaved: Unsaved,
-    pub(crate) records: Vec<(String, String, Snapshot)>,
+    pub(crate) records: Vec<(String, String, Arc<Snapshot>)>,
     saved_before: Option<Timestamp>,
 }
 
@@ -169,7 +172,7 @@ impl Chat {
 
     pub fn keep_snapshot(&mut self, message_id: &str, snapshot: Snapshot) {
         self.unsaved.record(message_id);
-        self.prompt_snapshots.insert(message_id.to_owned(), snapshot);
+        self.prompt_snapshots.insert(message_id.to_owned(), Arc::new(snapshot));
     }
 
     pub fn save(&mut self, path: &Path) -> Result<()> {
@@ -195,7 +198,7 @@ impl Chat {
             .filter_map(|id| {
                 let snapshot = self.prompt_snapshots.get(id)?;
                 let turn = self.message_turn(id).ok()?;
-                Some((id.clone(), turn.id.clone(), snapshot.clone()))
+                Some((id.clone(), turn.id.clone(), Arc::clone(snapshot)))
             })
             .collect();
         Commit { meta, state: self.state.clone(), turns: Arc::clone(&self.turns), unsaved, records, saved_before }

@@ -651,13 +651,14 @@ fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
     let mut texts = Texts::load(tx)?;
     let unsaved = &commit.unsaved;
     let mut copied = Vec::new();
+    let mut records = tx.prepare("SELECT record FROM message WHERE id = ?1")?;
     for (copy, origin) in unsaved.copies() {
-        let sql = "SELECT record FROM message WHERE id = ?1";
-        let record = tx.query_row(sql, [&uuid(origin)?[..]], |row| row.get::<_, Option<i64>>(0)).optional()?;
+        let record = records.query_row([&uuid(origin)?[..]], |row| row.get::<_, Option<i64>>(0)).optional()?;
         if let Some(record) = record.flatten() {
             copied.push((uuid(copy)?, record));
         }
     }
+    drop(records);
     let mut rows = Rows::prepare(tx)?;
     let mut seq: i64 =
         if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };

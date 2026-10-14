@@ -1,5 +1,5 @@
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -27,7 +27,7 @@ pub struct Chat {
     pub turns: Arc<Vec<Turn>>,
     pub streaming: bool,
     pub active_request: Option<Arc<Request>>,
-    pub prompt_snapshots: HashMap<String, Snapshot>,
+    pub prompt_snapshots: HashMap<String, Arc<Snapshot>>,
     pub prompt_total: Option<i64>,
     pub opening: u64,
     pub unsaved: Unsaved,
@@ -35,6 +35,12 @@ pub struct Chat {
     pub tally: Tally,
     pub revision: Revision,
     pub unloaded: Option<Unloaded>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Branched {
+    pub from: usize,
+    pub copies: Vec<(String, String)>,
 }
 
 #[derive(Debug, Default)]
@@ -319,11 +325,6 @@ impl Chat {
         Arc::make_mut(&mut self.turns)
     }
 
-    pub(super) fn take_turns(&mut self) -> Arc<Vec<Turn>> {
-        self.revision = Revision::default();
-        std::mem::take(&mut self.turns)
-    }
-
     fn path_indices(&self) -> Vec<usize> {
         self.placed().path.clone()
     }
@@ -432,29 +433,11 @@ impl Chat {
         self.time_modified = Some(Timestamp::now());
     }
 
-    fn take_out_of_path(&mut self, id: &str) -> Result<Turn> {
-        let path = self.path_indices();
-        let position = (path.iter()).position(|&index| self.turns[index].id == id).ok_or(Error::TurnNotFound)?;
-        let index = path[position];
-        let parent = self.turns[index].parent.clone();
-        match path.get(position + 1) {
-            Some(&next) => {
-                self.turns_mut()[next].parent = parent;
-                self.unsaved.change(&self.turns[next].id);
-            }
-            None => self.state.leaf = parent,
-        }
-        let turn = if self.hangs_from(id) { self.turns[index].clone() } else { self.remove_turn(index) };
-        self.displace();
-        self.mark_modified();
-        Ok(turn)
-    }
-
-    fn hangs_from(&self, id: &str) -> bool {
+    pub(super) fn hangs_from(&self, id: &str) -> bool {
         (self.turns.iter()).any(|turn| turn.parent.as_deref() == Some(id))
     }
 
-    fn remove_turn(&mut self, index: usize) -> Turn {
+    pub(super) fn remove_turn(&mut self, index: usize) -> Turn {
         self.displace();
         let turn = self.turns_mut().remove(index);
         self.unsaved.remove(&turn.id);
@@ -484,87 +467,102 @@ impl Chat {
         self.turns_mut().push(turn);
     }
 
-    fn copy_turn(&mut self, index: usize) -> Turn {
-        let original = &self.turns[index];
-        let mut copy = original.copied();
-        copy.mark_moved();
-        for (from, to) in original.alternates.iter().zip(&copy.alternates) {
-            if let Some(snapshot) = self.prompt_snapshots.get(from.id()) {
-                self.prompt_snapshots.insert(to.id().to_owned(), snapshot.clone());
+    fn copy_turn(&mut self, turn: Turn) -> Turn {
+        let sources: Vec<String> = turn.alternates.iter().map(|message| message.id().to_owned()).collect();
+        let copy = turn.copied();
+        for (source, made) in sources.iter().zip(&copy.alternates) {
+            if let Some(snapshot) = self.prompt_snapshots.get(source) {
+                self.prompt_snapshots.insert(made.id().to_owned(), Arc::clone(snapshot));
             }
-            self.unsaved.copy(to.id(), from.id());
+            self.unsaved.copy(made.id(), source);
         }
         copy
     }
 
-    fn swap_down(&mut self, index: usize) {
-        let path = self.path_indices();
-        let (upper, lower) = (path[index], path[index + 1]);
-        let below = path.get(index + 2).copied();
-        let upper_id = self.turns[upper].id.clone();
-        let lower_id = self.turns[lower].id.clone();
-        let below_id = below.map(|below| self.turns[below].id.clone());
-        let branched = self.turns.iter().any(|turn| match turn.parent.as_deref() {
-            Some(parent) if parent == upper_id => turn.id != lower_id,
-            Some(parent) if parent == lower_id => Some(&turn.id) != below_id.as_ref(),
-            _ => false,
-        });
-        if !branched {
-            let turns = self.turns_mut();
-            turns[lower].parent = turns[upper].parent.take();
-            turns[upper].parent = Some(lower_id);
-            match below {
-                Some(below) => turns[below].parent = Some(upper_id),
-                None => self.state.leaf = Some(upper_id),
-            }
-            let turns = self.turns_mut();
-            turns[upper].mark_moved();
-            turns[lower].mark_moved();
-            turns.swap(upper, lower);
-            self.displace();
-            if let Some(below) = below_id {
-                self.unsaved.change(&below);
-            }
-            for turn in &self.turns[upper.min(lower)..] {
-                self.unsaved.remove(&turn.id);
-                self.unsaved.append(&turn.id);
-            }
-            return;
-        }
-        let mut lower_copy = self.copy_turn(lower);
-        let mut upper_copy = self.copy_turn(upper);
-        lower_copy.parent = self.turns[upper].parent.clone();
-        upper_copy.parent = Some(lower_copy.id.clone());
-        match below {
-            Some(below) => {
-                self.turns_mut()[below].parent = Some(upper_copy.id.clone());
-                self.unsaved.change(&self.turns[below].id);
-            }
-            None => self.state.leaf = Some(upper_copy.id.clone()),
-        }
-        self.displace();
-        self.push_turn(lower_copy);
-        self.push_turn(upper_copy);
-        for id in [lower_id, upper_id] {
-            if !self.hangs_from(&id) {
-                let index = self.turn_index(&id).expect("the original is in the chat");
-                self.remove_turn(index);
-            }
-        }
-        self.displace();
+    fn path_positions(&self, path: &[usize], ids: &[&str]) -> Vec<usize> {
+        let ids: HashSet<&str> = ids.iter().copied().collect();
+        (path.iter().enumerate())
+            .filter(|&(_, &index)| ids.contains(self.turns[index].id.as_str()))
+            .map(|(at, _)| at)
+            .collect()
     }
 
-    pub fn move_item(&mut self, from: usize, to: usize) {
-        let length = self.item_count();
-        assert!(from < length && to < length, "move index out of range");
-        if from == to {
-            return;
+    fn branch_off(&mut self, path: &[usize], from: usize, tail: Vec<Turn>) -> Branched {
+        let leaf = from.checked_sub(1).map(|above| self.turns[path[above]].id.clone());
+        let current = self.state.leaf.as_deref();
+        let fresh = |placed: &&mut Placed| placed.count == self.turns.len() && placed.leaf.as_deref() == current;
+        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
+            Some(placed) => {
+                placed.path.truncate(from);
+                placed.leaf.clone_from(&leaf);
+            }
+            None => self.displace(),
         }
-        let swaps: Vec<usize> = if from < to { (from..to).collect() } else { (to..from).rev().collect() };
-        for index in swaps {
-            self.swap_down(index);
+        self.state.leaf = leaf;
+        let mut copies = Vec::with_capacity(tail.len());
+        for turn in tail {
+            let original = turn.id.clone();
+            let mut copy = self.copy_turn(turn);
+            copies.push((original, copy.id.clone()));
+            copy.parent = self.state.leaf.replace(copy.id.clone());
+            self.push_turn(copy);
         }
         self.mark_modified();
+        Branched { from, copies }
+    }
+
+    pub fn delete_turns(&mut self, ids: &[&str]) -> Result<Branched> {
+        let path = self.path_indices();
+        let deleted = self.path_positions(&path, ids);
+        let &from = deleted.first().ok_or(Error::TurnNotFound)?;
+        let kept = (from..path.len()).filter(|at| deleted.binary_search(at).is_err());
+        let tail = kept.map(|at| self.turns[path[at]].clone()).collect();
+        Ok(self.branch_off(&path, from, tail))
+    }
+
+    pub fn delete_message(&mut self, id: &str) -> Result<Branched> {
+        let (index, message) = self.message_position(id)?;
+        let path = self.path_indices();
+        let from = path.iter().position(|&at| at == index).ok_or(Error::TurnNotFound)?;
+        if self.turns[index].item_count() == 1 {
+            let turn = self.turns[index].id.clone();
+            return self.delete_turns(&[&turn]);
+        }
+        let mut tail: Vec<Turn> = path[from..].iter().map(|&at| self.turns[at].clone()).collect();
+        tail[0].delete_item(message);
+        Ok(self.branch_off(&path, from, tail))
+    }
+
+    pub fn move_turns(&mut self, ids: &[&str], index: usize) -> Result<Branched> {
+        let path = self.path_indices();
+        let run = self.path_positions(&path, ids);
+        let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
+            return Err(Error::TurnNotFound);
+        };
+        if run.len() < ids.len() {
+            return Err(Error::TurnNotFound);
+        }
+        let count = run.len();
+        if last + 1 - first != count || index + count > path.len() {
+            return Err(Error::InvalidTurnIndex);
+        }
+        if index == first {
+            return Ok(Branched { from: path.len(), copies: Vec::new() });
+        }
+        let (from, end) = (first.min(index), first.max(index) + count);
+        let mut order: Vec<usize> = (from..path.len()).collect();
+        let moved: Vec<usize> = order.drain(first - from..first - from + count).collect();
+        order.splice(index - from..index - from, moved);
+        let tail = (order.iter().enumerate())
+            .map(|(offset, &at)| {
+                let mut turn = self.turns[path[at]].clone();
+                if from + offset < end {
+                    turn.mark_moved();
+                }
+                turn
+            })
+            .collect();
+        Ok(self.branch_off(&path, from, tail))
     }
 
     pub fn register_turn(&mut self, turn: Turn) {
@@ -579,29 +577,6 @@ impl Chat {
             self.push_turn(turn);
             self.mark_modified();
         }
-    }
-
-    pub fn unregister_turn(&mut self, id: &str) -> Result<Turn> {
-        self.take_out_of_path(id)
-    }
-
-    pub fn unregister_turns(&mut self, ids: &[&str]) -> Vec<String> {
-        let mut deleted = Vec::new();
-        for &id in ids {
-            if self.take_out_of_path(id).is_ok() {
-                deleted.push(id.to_owned());
-            }
-        }
-        deleted
-    }
-
-    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<String> {
-        let from = (self.path().iter()).position(|turn| turn.id == id).ok_or(Error::TurnNotFound)?;
-        if index >= self.item_count() {
-            return Err(Error::InvalidTurnIndex);
-        }
-        self.move_item(from, index);
-        Ok(self.path()[index].id.clone())
     }
 
     pub fn switch_leaf(&mut self, id: Option<&str>) -> Result<()> {
@@ -727,21 +702,6 @@ impl Chat {
         })
     }
 
-    pub fn delete_message(&mut self, id: &str) -> Result<bool> {
-        let (turn, message) = self.message_position(id)?;
-        if self.turns[turn].item_count() == 1 {
-            let id = self.turns[turn].id.clone();
-            self.take_out_of_path(&id)?;
-            Ok(true)
-        } else {
-            self.turns_mut()[turn].delete_item(message);
-            self.unsaved.change(&self.turns[turn].id);
-            self.prompt_snapshots.remove(id);
-            self.mark_modified();
-            Ok(false)
-        }
-    }
-
     pub fn rename(&mut self, name: &str) -> Result<()> {
         let name = collapse_extra_whitespace(name);
         if name.is_empty() {
@@ -842,6 +802,40 @@ mod tests {
         let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
         assert_eq!(read.meta(), meta);
         assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "finished with its tally");
+    }
+
+    #[test]
+    fn a_chat_read_in_parts_counts_its_paths_duration_and_saves_a_stored_one_that_is_off() {
+        let timed = |chat: &Chat, parent: Option<&str>, seconds: f64| {
+            let mut message = crate::chat::ModelMessage::new(chat, &Config::default());
+            message.content_duration = seconds;
+            Turn { parent: parent.map(str::to_owned), ..Turn::new(Message::Model(message)) }
+        };
+        let mut chat = Chat::new(None);
+        for _ in 0..4 {
+            chat.register_turn(timed(&chat, None, 1.0));
+        }
+        let fork = chat.turns[1].id.clone();
+        chat.register_reply(timed(&chat, Some(&fork), 10.0));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/duration");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        chat.save(&path).unwrap();
+        rusqlite::Connection::open(&path).unwrap().execute("UPDATE chat SET duration = 14", []).unwrap();
+        let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+        let mut reader = reader.expect("more to read");
+        assert_eq!(read.meta().duration, 14, "the stored total stands for what is unread");
+        while let Some(batch) = reader.next(2).unwrap() {
+            let path_read = batch.path_read;
+            read.merge(batch);
+            assert!(!path_read || read.meta().duration == 4, "the path's own once it is in");
+        }
+        assert!(!read.unsaved());
+        read.finish_load(&reader).unwrap();
+        assert!(read.unsaved(), "a stored Duration that is off is saved at the next tick");
+        read.save(&path).unwrap();
+        assert!(!Chat::load(&path, &Config::default()).unwrap().unsaved(), "one that is right is not");
     }
 
     #[test]

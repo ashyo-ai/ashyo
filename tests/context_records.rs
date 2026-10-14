@@ -88,14 +88,21 @@ fn generate_swipe(store: &Path, config: &Config, chat: &mut Chat, content: &str)
     id
 }
 
-fn delete_message(chat: &mut Chat, id: &str) {
-    chat.delete_message(id).unwrap();
+fn remove_messages(store: &Path, config: &Config, chat: &mut Chat, ids: &[&str]) {
+    chat.save(store).unwrap();
+    let connection = connection(store);
+    let bytes = |id: &str| Uuid::parse_str(id).unwrap().as_bytes().to_vec();
+    for id in ids {
+        let turn = chat.message_turn(id).unwrap();
+        let (turn, parent) = (bytes(&turn.id), turn.parent.as_deref().map(bytes));
+        connection.execute("UPDATE turn SET parent = ?1 WHERE parent = ?2", params![parent, turn]).unwrap();
+        connection.execute("DELETE FROM message WHERE turn = ?1", [&turn]).unwrap();
+        connection.execute("DELETE FROM turn WHERE id = ?1", [&turn]).unwrap();
+    }
+    *chat = Chat::load(store, config).unwrap();
 }
 
-fn delete_and_sweep(store: &Path, chat: &mut Chat, ids: &[&str]) {
-    for id in ids {
-        delete_message(chat, id);
-    }
+fn sweep(store: &Path, chat: &mut Chat) {
     chat.save(store).unwrap();
     ashyo::chat::sweep(store, &chat.id).unwrap();
 }
@@ -103,7 +110,7 @@ fn delete_and_sweep(store: &Path, chat: &mut Chat, ids: &[&str]) {
 fn orphan_text(store: &Path, chat: &mut Chat, text: &str) -> String {
     let id = add_user_turn(chat, text);
     chat.save(store).unwrap();
-    delete_message(chat, &id);
+    chat.change_message(&id, |message| message.edit(String::new())).unwrap();
     chat.save(store).unwrap();
     hash_context_content(text)
 }
@@ -460,7 +467,8 @@ fn gc_record_collects_deleted_messages() {
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
     assert_eq!(count_texts(&store), 8);
     assert_eq!(count_rows(&store, "record"), 3);
-    delete_and_sweep(&store, &mut chat, &[&second]);
+    remove_messages(&store, &config, &mut chat, &[&second]);
+    sweep(&store, &mut chat);
     assert_eq!(count_rows(&store, "record"), 2);
     assert_eq!(record_ids(&store), sorted(vec![&first, &third]));
 }
@@ -476,7 +484,8 @@ fn gc_blob_scrubs_deleted_message_content() {
     let second = generate(&store, &config, &mut chat, "Once upon a time.");
     add_user_turn(&mut chat, "And then?");
     let third = generate(&store, &config, &mut chat, "The dragon woke.");
-    delete_and_sweep(&store, &mut chat, &[&second]);
+    remove_messages(&store, &config, &mut chat, &[&second]);
+    sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), 7);
     assert_eq!(find_content_blob(&store, "Once upon a time."), None);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
@@ -505,9 +514,10 @@ fn gc_blob_scrubs_superseded_content() {
     let second = generate(&store, &config, &mut chat, "Once upon a time.");
     add_user_turn(&mut chat, "And then?");
     let third = generate(&store, &config, &mut chat, "The dragon woke.");
-    delete_and_sweep(&store, &mut chat, &[&second]);
+    remove_messages(&store, &config, &mut chat, &[&second]);
+    sweep(&store, &mut chat);
     chat.edit_message(&config, &user, "Hello there, friend.").unwrap();
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), 7);
     assert_eq!(find_content_blob(&store, "Hello there."), None);
     assert_eq!(record_items(&store, &read_record(&store, &third)).len(), 6);
@@ -533,7 +543,8 @@ fn gc_compaction_preserves_sparse_seqs() {
     let third = generate(&store, &config, &mut chat, "Third answer.");
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert_eq!(record_ranges(&read_record(&store, &third)), [(1, 1), (5, 5), (3, 3), (6, 8)]);
-    delete_and_sweep(&store, &mut chat, &[&first, &second]);
+    remove_messages(&store, &config, &mut chat, &[&first, &second]);
+    sweep(&store, &mut chat);
     assert_eq!(log_seqs(&store), [1, 3, 5, 6, 7, 8]);
     assert_eq!(count_texts(&store), 6);
     assert!(find_content_blob(&store, "First question.").is_some());
@@ -583,13 +594,13 @@ fn gc_crash_uninterpretable_record_aborts_blob_gc() {
     let texts = count_texts(&store);
     write_record(&store, &first, "{\"version\":0,\"items\":[[1,");
     write_record(&store, &third, "{\"kind\":\"context_record\",\"version\":99}");
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), texts);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4, 5, 6]);
     assert!(text(&store, &orphan).is_some());
     assert_eq!(record_ids(&store), sorted(vec![&second, &third]));
     delete_record(&store, &third);
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
     assert_eq!(log_seqs(&store), [1, 2, 3, 4]);
     assert_eq!(count_texts(&store), 8);
@@ -606,7 +617,7 @@ fn gc_malformed_ranges_abort_blob_gc() {
     let first = generate(&store, &config, &mut chat, "Two.");
     let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
     write_record(&store, &first, "{\"version\":0,\"items\":[[1]]}");
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     assert!(text(&store, &orphan).is_some());
     assert_eq!(log_seqs(&store), [1, 2]);
     assert_eq!(record_ids(&store), [first]);
@@ -621,10 +632,10 @@ fn gc_only_version_zero_is_understood() {
     let first = generate(&store, &config, &mut chat, "Two.");
     let orphan = orphan_text(&store, &mut chat, "Unreferenced.");
     write_record(&store, &first, "{\"version\":1,\"items\":[[1,2]]}");
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     assert!(text(&store, &orphan).is_some());
     write_record(&store, &first, "{\"version\":0,\"items\":[[1,2]]}");
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     assert_eq!(text(&store, &orphan), None);
     assert_eq!(log_seqs(&store), [1, 2]);
 }
@@ -758,8 +769,6 @@ fn itemization_marks_content_whose_blob_is_gone() {
     delete_text(&store, &hash_context_content("Hello there."));
     chat.edit_message(&config, &user, "Hello there, friend.").unwrap();
     assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: superseded by a later edit]");
-    delete_message(&mut chat, &user);
-    assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: message deleted]");
     let prompt = itemized(&store, &chat, &message);
     assert_eq!(prompt.items.len(), 4);
     assert_eq!(prompt.overview.total, estimate_total(&snapshot));
@@ -790,16 +799,13 @@ fn itemization_shows_an_unrecorded_prompt_held_in_memory() {
     let message = model_message(&chat, "Held in memory only.");
     let id = message.id.clone();
     chat.register_turn(Turn::new(Message::Model(message)));
-    chat.prompt_snapshots.insert(id.clone(), snapshot.clone());
+    chat.prompt_snapshots.insert(id.clone(), snapshot.clone().into());
     let itemization = itemize(&store, &chat, &id);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     assert_eq!(itemization.status.label(), "This session only");
     let prompt = itemization.prompt.unwrap();
     assert_eq!(artifact(&prompt), request_prompt(&snapshot));
     assert_eq!(prompt.items.len(), 2);
-    delete_message(&mut chat, &id);
-    assert!(chat.prompt_snapshots.is_empty());
-    assert_eq!(itemize(&store, &chat, &id).status, ItemizationStatus::Unavailable);
 }
 
 #[test]
@@ -833,7 +839,7 @@ fn chat_holding_snapshots(config: &mut Config) -> (Chat, String, [String; 2]) {
     turn.append_item(Message::Model(second));
     chat.register_turn(turn);
     for id in &ids {
-        chat.prompt_snapshots.insert(id.clone(), snapshot.clone());
+        chat.prompt_snapshots.insert(id.clone(), snapshot.clone().into());
     }
     (chat, turn_id, ids)
 }
@@ -845,24 +851,12 @@ fn held(chat: &Chat) -> Vec<String> {
 }
 
 #[test]
-fn a_held_snapshot_leaves_with_its_deleted_message() {
+fn a_held_snapshot_follows_its_message_onto_a_copy() {
     let mut config = config();
     let (mut chat, _, [first, second]) = chat_holding_snapshots(&mut config);
-    delete_message(&mut chat, &first);
-    assert_eq!(held(&chat), std::slice::from_ref(&second));
-    delete_message(&mut chat, &second);
-    assert!(held(&chat).is_empty());
-}
-
-#[test]
-fn held_snapshots_leave_with_their_unregistered_turns() {
-    let mut config = config();
-    let (mut chat, turn_id, _) = chat_holding_snapshots(&mut config);
-    chat.unregister_turn(&turn_id).unwrap();
-    assert!(held(&chat).is_empty());
-    let (mut chat, turn_id, _) = chat_holding_snapshots(&mut config);
-    chat.unregister_turns(&[turn_id.as_str()]);
-    assert!(held(&chat).is_empty());
+    chat.delete_message(&first).unwrap();
+    let copy = chat.tail_turn().unwrap().alternates[0].id().to_owned();
+    assert_eq!(held(&chat), sorted(vec![&first, &second, &copy]), "the original keeps both");
 }
 
 #[test]
@@ -1263,42 +1257,15 @@ fn a_reply_moved_before_its_record_is_written_keeps_the_record_under_its_copy() 
     let store = scratch("record-moved-unwritten");
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    let user = add_user_turn(&mut chat, "Hello there.");
+    add_user_turn(&mut chat, "Hello there.");
     let snapshot = freeze(&chat, &config, RequestType::Completion, None);
     let message = model_message(&chat, "Well met, traveler.");
     let reply = message.id.clone();
     chat.register_turn(Turn::new(Message::Model(message)));
     chat.keep_snapshot(&reply, snapshot);
-    let user_turn = chat.message_turn(&user).unwrap().id.clone();
-    let elsewhere = Message::Model(model_message(&chat, "Elsewhere."));
-    chat.register_reply(Turn { parent: Some(user_turn), ..Turn::new(elsewhere) });
     let reply_turn = chat.message_turn(&reply).unwrap().id.clone();
-    chat.move_turn(&reply_turn, 0).unwrap();
+    chat.move_turns(&[&reply_turn], 0).unwrap();
     let copy = chat.path()[0].alternates[0].id().to_owned();
-    assert!(copy != reply && chat.find_message(&reply).is_err(), "the reply was copied and its original dropped");
-    chat.save(&store).unwrap();
-    let reloaded = Chat::load(&store, &config).unwrap();
-    assert_eq!(itemize(&store, &reloaded, &copy).status, ItemizationStatus::Recorded);
-}
-
-#[test]
-fn a_copy_keeps_its_record_when_its_original_is_deleted_before_the_write() {
-    let store = scratch("record-copy-origin-deleted");
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    add_user_turn(&mut chat, "Hello there.");
-    let first = generate(&store, &config, &mut chat, "Well met, traveler.");
-    generate_swipe(&store, &config, &mut chat, "Greetings, traveler.");
-    let reply_turn = chat.message_turn(&first).unwrap().id.clone();
-    add_user_turn(&mut chat, "Tell me a story.");
-    let elsewhere = Message::Model(model_message(&chat, "Elsewhere."));
-    chat.register_reply(Turn { parent: Some(reply_turn.clone()), ..Turn::new(elsewhere) });
-    chat.save(&store).unwrap();
-    let story = chat.tail_turn().unwrap().id.clone();
-    chat.move_turn(&story, 1).unwrap();
-    let copy = chat.path()[2].alternates[0].id().to_owned();
-    assert!(copy != first && chat.find_turn(&reply_turn).is_ok(), "the reply was copied and its original kept");
-    delete_message(&mut chat, &first);
     chat.save(&store).unwrap();
     let reloaded = Chat::load(&store, &config).unwrap();
     assert_eq!(itemize(&store, &reloaded, &copy).status, ItemizationStatus::Recorded);
@@ -1312,7 +1279,7 @@ fn a_swept_unreadable_record_leaves_its_message_pointing_nowhere() {
     add_user_turn(&mut chat, "One.");
     let first = generate(&store, &config, &mut chat, "Two.");
     write_record(&store, &first, "{}");
-    delete_and_sweep(&store, &mut chat, &[]);
+    sweep(&store, &mut chat);
     add_user_turn(&mut chat, "Three.");
     let second = generate(&store, &config, &mut chat, "Four.");
     assert_eq!(read_record(&store, &second)["message_id"], second.as_str());

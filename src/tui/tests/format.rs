@@ -731,12 +731,14 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     to_transcript(&mut app);
     costs(&mut app, 80, 24);
     app.perform(Action::DeleteTurn(turn_id(&app, "Turn 0 ")));
+    settle(&mut app);
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "a delete above the window");
     let buffer = draw(&mut app, 80, 24);
     let y = row_of(&buffer, "Turn 199 opens");
     assert!(row(&buffer, y - 2).contains("#199 Assistant"), "renumbered: {}", row(&buffer, y - 2));
     assert_eq!(buffer[(0, y)].symbol(), "┃", "the mark on the newest");
     app.perform(Action::MoveTurn(turn_id(&app, "Turn 199 "), 197));
+    settle(&mut app);
     assert_eq!(costs(&mut app, 80, 24), (0, 0), "a move within the window");
     let buffer = draw(&mut app, 80, 24);
     let (moved, passed) = (row_of(&buffer, "Turn 199 opens"), row_of(&buffer, "Turn 198 opens"));
@@ -762,6 +764,7 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     let counters = [&chat::RENUMBERED_TURNS, &chat::COLLECTED_IDS];
     let before = counters.map(|counter| counter.with(Cell::get));
     press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
     let after = counters.map(|counter| counter.with(Cell::get));
     assert_eq!([after[0] - before[0], after[1] - before[1]], [197, 0], "three ticked turns gone in one reindex");
 }
@@ -975,8 +978,10 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     };
     assert_eq!(top(&mut app), "Turn 30 opens.");
     app.perform(Action::MoveTurn(turn_id(&app, "Turn 30 "), 31));
+    settle(&mut app);
     assert_eq!(top(&mut app), "Turn 30 opens.", "the moved turn carries the window");
     app.perform(Action::DeleteTurn(turn_id(&app, "Turn 30 ")));
+    settle(&mut app);
     assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
     for _ in 0..40 {
         chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
@@ -984,6 +989,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
     app.perform(Action::DeleteTurn(turn_id(&app, "Taller 0.")));
+    settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Tall 0.")), (0, 1), "the last deleted, the previous");
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);

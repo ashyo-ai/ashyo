@@ -7,8 +7,8 @@ use std::time::Instant;
 
 use ashyo::chat::{Role, SYSTEM_NAME, Timestamp};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
-use ashyo::runtime::{self, Direction, Runtime};
-use ashyo::view::{ChatSettings, ChatView, ContextUsage, MessageView, ModelView, TurnView};
+use ashyo::runtime::{self, Branching, Direction, Runtime};
+use ashyo::view::{BranchView, ChatSettings, ChatView, ContextUsage, MessageView, ModelView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -508,12 +508,27 @@ impl Blocks {
         }
     }
 
+    pub fn rename(&mut self, renamed: &HashMap<String, String>) {
+        self.touch();
+        for block in &mut self.list {
+            rename(&mut block.key, renamed);
+        }
+    }
+
     pub fn adopt(&mut self, mut next: Blocks) {
         let same = self.heights.iter().zip(&next.heights).take_while(|(old, new)| old == new).count();
         next.starts = std::mem::take(&mut self.starts);
         next.stale = Some(self.stale.map_or(same, |from| from.min(same)));
         *self = next;
         self.settle();
+    }
+}
+
+pub fn rename(key: &mut Key, renamed: &HashMap<String, String>) {
+    if let Key::Turn(id) = key
+        && let Some(copy) = renamed.get(id)
+    {
+        id.clone_from(copy);
     }
 }
 
@@ -608,6 +623,18 @@ fn same(old: &TurnView, new: &TurnView) -> bool {
         && old.message == new.message
 }
 
+fn alike(old: &TurnView, copy: &mut TurnView) -> bool {
+    let name =
+        |turn: &mut TurnView, id: String| turn.message.as_mut().map(|message| std::mem::replace(&mut message.id, id));
+    let original = old.message.as_ref().map_or_else(String::new, |message| message.id.clone());
+    let id = name(copy, original);
+    let alike = same(old, copy);
+    if let Some(id) = id {
+        name(copy, id);
+    }
+    alike
+}
+
 fn field_height(edit: &Edit, width: usize, column: usize) -> usize {
     edit.editor.layout(width.saturating_sub(edit.indent(column)).max(1)).len() + 1
 }
@@ -685,6 +712,7 @@ pub struct Chat {
     pub open: Option<bool>,
     pub selecting: Option<Selecting>,
     pub edit: Option<Edit>,
+    pub pending: Option<(u64, Branching)>,
     pub notes: Vec<Note>,
     pub status: Status,
     pub live: Option<Live>,
@@ -734,6 +762,7 @@ impl Chat {
             open: None,
             selecting: None,
             edit: None,
+            pending: None,
             notes: Vec::new(),
             status: Status::default(),
             live: None,
@@ -822,7 +851,7 @@ impl Chat {
     }
 
     pub fn busy(&self) -> bool {
-        self.live.is_some() || self.view.loading.is_some()
+        self.live.is_some() || self.view.loading.is_some() || self.pending.is_some()
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
@@ -985,6 +1014,50 @@ impl Chat {
             }
         }
         self.reindex();
+    }
+
+    pub fn branched(&mut self, branch: BranchView) -> HashMap<String, String> {
+        let marked = self.marked_turn().map(|turn| turn.id.clone());
+        let from = branch.from.min(self.view.turns.len());
+        let mut gone: HashMap<String, TurnView> =
+            self.view.turns.split_off(from).into_iter().map(|turn| (turn.id.clone(), turn)).collect();
+        if self.edit.as_ref().is_some_and(|edit| gone.contains_key(&edit.turn)) {
+            self.edit = None;
+        }
+        let mut renamed = HashMap::new();
+        for (original, mut copy) in branch.copies {
+            let old = gone.remove(&original);
+            let alike = old.as_ref().is_some_and(|old| alike(old, &mut copy));
+            let said = old.and_then(|old| old.message).map(|message| message.id);
+            let body = said.as_ref().and_then(|said| self.bodies.get_mut().remove(said));
+            let revision = self.revisions.remove(&original);
+            if alike {
+                if let (Some(said), Some(message)) = (said, &copy.message) {
+                    renamed.insert(said, message.id.clone());
+                }
+                if let (Some(body), Some(message)) = (body, &copy.message) {
+                    self.bodies.get_mut().insert(message.id.clone(), body);
+                }
+                if let Some(revision) = revision {
+                    self.revisions.insert(copy.id.clone(), revision);
+                }
+            } else {
+                self.revise(&copy.id);
+            }
+            renamed.insert(original, copy.id.clone());
+            self.view.turns.push(copy);
+        }
+        for (id, turn) in gone {
+            self.revisions.remove(&id);
+            if let Some(message) = turn.message {
+                self.bodies.get_mut().remove(&message.id);
+            }
+        }
+        self.reindex();
+        if let Some(at) = marked.and_then(|id| renamed.get(&id)).and_then(|id| self.place(id)) {
+            self.set_mark(at);
+        }
+        renamed
     }
 
     fn reindex(&mut self) {

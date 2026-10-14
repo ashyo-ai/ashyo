@@ -11,7 +11,9 @@ use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage,
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{ItemizationStatus, RequestType};
 use ashyo::provider::koboldcpp;
-use ashyo::runtime::{Answer, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent};
+use ashyo::runtime::{
+    Answer, Branching, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
+};
 use ashyo::settings_patch;
 use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
@@ -320,7 +322,6 @@ fn operations_that_save_write_the_chat() {
             }
         })
         .unwrap();
-    let turn_ids = |bundle: Bundle| -> Vec<String> { bundle.turns.into_iter().map(|turn| turn.id).collect() };
     let [a, b, c] = ["a", "b", "c"].map(uuid);
 
     assert_eq!(runtime.rename_chat(&id, " Tea  time ").unwrap(), "Tea time");
@@ -328,33 +329,33 @@ fn operations_that_save_write_the_chat() {
     assert_eq!(scratch::listed(&runtime, &id).unwrap().display_name, "Tea time");
     assert!(matches!(runtime.rename_chat(&id, " "), Err(Error::Chat(chat::Error::NameRequired))));
 
-    let moved = runtime.move_turn(&id, &a, 2).unwrap();
-    assert_eq!(moved, runtime.turn_view(&id, &a).unwrap());
-    assert_eq!((&moved.id, moved.index), (&a, 2));
-    assert_eq!(turn_ids(saved(&runtime, &id)), uuids(&["b", "c", "a"]));
-    let error = runtime.move_turn(&id, &a, 3).unwrap_err();
-    assert_eq!(error.to_string(), "Invalid turn index.");
+    let events = runtime.stream_events();
+    let request = runtime.start_branch(&id, Branching::Move(vec![a.clone()], 2));
+    let moved = match next_event(&events) {
+        StreamEvent::Answered { request: answered, answer: Answer::Branched(moved) } if answered == request => moved,
+        event => panic!("not the move's answer: {event:?}"),
+    };
+    let originals: Vec<&String> = moved.copies.iter().map(|(original, _)| original).collect();
+    assert_eq!((moved.from, originals), (0, vec![&b, &c, &a]));
+    let copy = moved.copies[2].1.clone();
+    assert_eq!((copy.index, &copy), (2, &runtime.turn_view(&id, &copy.id).unwrap()));
+    let bundle = saved(&runtime, &id);
+    assert_eq!((bundle.turns.len(), bundle.state.leaf), (6, Some(copy.id.clone())), "beside the path it left");
 
-    let kept = runtime.delete_message(&id, &uuid("a2")).unwrap();
-    assert_eq!((&kept.id, kept.deleted), (&a, false));
-    let turn = kept.turn.unwrap();
-    assert_eq!(turn, runtime.turn_view(&id, &a).unwrap());
-    assert_eq!((turn.index, turn.message_count), (2, 1));
-    assert_eq!(saved(&runtime, &id).turns[2].alternates.len(), 1);
-    let gone = runtime.delete_message(&id, &uuid("a1")).unwrap();
-    assert_eq!((&gone.id, gone.deleted, gone.turn), (&a, true, None));
-    assert_eq!(turn_ids(saved(&runtime, &id)), [b.clone(), c.clone()]);
-    assert!(matches!(runtime.delete_message(&id, &uuid("a1")), Err(Error::Chat(chat::Error::MessageNotFound))));
-
-    assert_eq!(runtime.unregister_turn(&id, &b).unwrap().id, b);
-    assert_eq!(turn_ids(saved(&runtime, &id)), std::slice::from_ref(&c));
+    let swipe = runtime.open_chat(&id).unwrap().tail_turn().unwrap().alternates[1].id().to_owned();
+    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(swipe)).unwrap();
+    assert_eq!((swiped.from, swiped.copies[0].1.message_count), (2, 1));
+    assert_eq!(saved(&runtime, &id).turns.len(), 7);
 
     let before = scratch::listed(&runtime, &id).unwrap();
-    assert!(runtime.unregister_turns(&id, &["zz"]).unwrap().is_empty());
+    let error = runtime.branch(&id, &Branching::Delete(vec!["zz".to_owned()])).unwrap_err();
+    assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert_eq!(scratch::listed(&runtime, &id).unwrap(), before);
-    assert_eq!(runtime.unregister_turns(&id, &[c.as_str(), "zz"]).unwrap(), [c]);
-    assert_eq!(saved(&runtime, &id).meta.turn_count, 0);
+    let path = runtime.chat_view(&id).unwrap().turns.into_iter().map(|turn| turn.id).collect();
+    runtime.branch(&id, &Branching::Delete(path)).unwrap();
+    let bundle = saved(&runtime, &id);
+    assert_eq!((bundle.meta.turn_count, bundle.turns.len()), (0, 7));
 
     let error = runtime.rename_chat("zz", "Tea").unwrap_err();
     assert!(matches!(error, Error::ChatNotLoaded));
@@ -424,11 +425,6 @@ fn a_turn_after_a_switch_shows_on_a_new_branch() {
     let view = runtime.turn_view(&id, &x).unwrap();
     assert_eq!(view.index, 2);
     assert_eq!(runtime.turn_view(&id, &c).unwrap().index, 2, "on its own branch");
-    runtime.unregister_turn(&id, &b).unwrap();
-    assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "x"]));
-    let chat = runtime.open_chat(&id).unwrap();
-    assert_eq!(chat.turns.len(), 4, "b stays for the branch through c");
-    assert_eq!(chat.find_turn(&c).unwrap().parent, Some(b));
 }
 
 #[test]
@@ -730,9 +726,10 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     add_user_turn(&runtime, &id, "Hello.");
     let reply = add_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
-    runtime.move_turn(&id, &runtime.open_chat(&id).unwrap().turns[0].id, 1).unwrap();
     runtime.edit_message(&id, &reply, "Still nothing.").unwrap();
-    assert!(runtime.delete_message(&id, &reply).unwrap().deleted);
+    let first = runtime.open_chat(&id).unwrap().turns[0].id.clone();
+    let moved = runtime.branch(&id, &Branching::Move(vec![first], 1)).unwrap();
+    runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id.clone()])).unwrap();
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Other"));
 
     let registered = runtime.create_chat(None);

@@ -9,7 +9,7 @@ use ashyo::auth::Method;
 use ashyo::chat::{Role, SettingsPatch, Timestamp, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime::{self, Answer, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
+use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
 use ashyo::settings_patch;
 use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TreeView, TurnView};
@@ -17,7 +17,7 @@ use log::error;
 use serde_json::{Map, Value};
 
 use super::board::{Board, Choosing, Mode};
-use super::chat::{Blocks, Chat, Key, Look, Match, Stamp};
+use super::chat::{self, Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
@@ -620,7 +620,14 @@ impl App {
         let runtime = Arc::clone(&self.runtime);
         match action {
             Action::Fail(failure) => return Err(failure),
-            Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
+            Action::SwitchLeaf(_)
+            | Action::RestartChat
+            | Action::LabelTurn(..)
+            | Action::ClearLabel(_)
+            | Action::DeleteTurn(_)
+            | Action::DeleteMessage(_)
+            | Action::DeleteTurns(_)
+            | Action::MoveTurn(..)
                 if self.chat.as_ref().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
@@ -714,42 +721,10 @@ impl App {
                 let turn = runtime.toggle_turn(&self.chat_id()?, &turn)?;
                 self.put(turn);
             }
-            Action::DeleteTurn(turn) => {
-                let turn = runtime.unregister_turn(&self.chat_id()?, &turn)?;
-                if let Some(chat) = &mut self.chat {
-                    chat.remove_all(&[turn.id]);
-                }
-            }
-            Action::DeleteMessage(message) => {
-                let deletion = runtime.delete_message(&self.chat_id()?, &message)?;
-                if let Some(chat) = &mut self.chat {
-                    match deletion.turn {
-                        Some(turn) if !deletion.deleted => chat.put(turn),
-                        _ => chat.remove_all(&[deletion.id]),
-                    }
-                }
-            }
-            Action::DeleteTurns(turns) => {
-                let turns: Vec<&str> = turns.iter().map(String::as_str).collect();
-                let deleted = runtime.unregister_turns(&self.chat_id()?, &turns)?;
-                if let Some(chat) = &mut self.chat {
-                    chat.remove_all(&deleted);
-                    chat.selecting = None;
-                }
-            }
-            Action::MoveTurn(id, index) => {
-                let turn = runtime.move_turn(&self.chat_id()?, &id, index)?;
-                if let Some(chat) = &mut self.chat {
-                    let index = turn.index;
-                    if turn.id == id {
-                        chat.put(turn);
-                    } else {
-                        chat.reproject(&runtime)?;
-                    }
-                    chat.set_mark(index);
-                }
-                self.transcript.follow = true;
-            }
+            Action::DeleteTurn(turn) => self.branch(Branching::Delete(vec![turn]))?,
+            Action::DeleteMessage(message) => self.branch(Branching::DeleteSwipe(message))?,
+            Action::DeleteTurns(turns) => self.branch(Branching::Delete(turns))?,
+            Action::MoveTurn(id, index) => self.branch(Branching::Move(vec![id], index))?,
             Action::CycleTurn(turn, direction) => {
                 let turn = runtime.swipe_turn(&self.chat_id()?, &turn, direction)?;
                 self.put(turn);
@@ -1042,6 +1017,67 @@ impl App {
             }
         }
         Ok(())
+    }
+
+    fn branch(&mut self, branching: Branching) -> Outcome {
+        let id = self.chat_id()?;
+        let request = self.runtime.start_branch(&id, branching.clone());
+        if let Some(chat) = &mut self.chat {
+            chat.pending = Some((request, branching));
+        }
+        Ok(())
+    }
+
+    fn branched(&mut self, request: u64, answer: runtime::Result<Answer>) {
+        let awaits = |chat: &Chat| chat.pending.as_ref().is_some_and(|(awaited, _)| *awaited == request);
+        let shown = self.chat.as_ref().is_some_and(awaits);
+        let mut held = self.parked.iter_mut().chain(&mut self.temporary).map(|(chat, transcript)| (chat, transcript));
+        let found = match self.chat.as_mut().filter(|_| shown) {
+            Some(chat) => Some((chat, &mut self.transcript)),
+            None => held.find(|(chat, _)| awaits(chat)),
+        };
+        let Some((chat, transcript)) = found else {
+            return;
+        };
+        let Some((_, branching)) = chat.pending.take() else {
+            return;
+        };
+        let branch = match answer {
+            Ok(Answer::Branched(branch)) => *branch,
+            Ok(_) => return,
+            Err(error) => {
+                let id = chat.id.clone();
+                return self.report_on(&id, Failure::from(error).shown());
+            }
+        };
+        let renamed = chat.branched(branch);
+        transcript.blocks.rename(&renamed);
+        if let Some((key, _)) = &mut transcript.anchor {
+            chat::rename(key, &renamed);
+        }
+        for (turn, message, _) in &mut transcript.matches {
+            for id in [turn, message] {
+                if let Some(copy) = renamed.get(id) {
+                    id.clone_from(copy);
+                }
+            }
+        }
+        match branching {
+            Branching::Delete(_) => chat.selecting = None,
+            Branching::Move(..) => transcript.follow = true,
+            Branching::DeleteSwipe(_) => {}
+        }
+        if shown {
+            for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
+                chat::rename(&mut end.key, &renamed);
+            }
+            if let Some(menu) = &mut self.menu
+                && let Some(copy) = renamed.get(&menu.turn)
+            {
+                menu.turn.clone_from(copy);
+            }
+        }
+        self.refresh();
     }
 
     fn refuse_streaming(&self) -> Outcome {
@@ -1567,6 +1603,9 @@ impl App {
     }
 
     pub fn answer(&mut self, request: u64, answer: runtime::Result<Answer>) {
+        if self.open_chats().any(|chat| chat.pending.as_ref().is_some_and(|(awaited, _)| *awaited == request)) {
+            return self.branched(request, answer);
+        }
         for surface in &mut self.boxes {
             if let Surface::Tree(tree) = surface
                 && tree.awaits(request)

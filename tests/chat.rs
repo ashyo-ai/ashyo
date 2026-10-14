@@ -890,7 +890,7 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
         query(&path, "SELECT m.id FROM message m JOIN text t ON t.id = m.content WHERE t.dictionary IS NOT NULL");
     for id in compressed {
         let id = uuid::Uuid::from_slice(&id).unwrap().to_string();
-        chat.delete_message(&id).unwrap();
+        chat.change_message(&id, |message| message.edit(String::new())).unwrap();
     }
     chat.save(&path).unwrap();
     let before = fs::metadata(&path).unwrap().len();

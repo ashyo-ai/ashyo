@@ -514,9 +514,6 @@ fn greetings_seed_only_an_empty_chat_on_a_character_selection() {
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
     assert_eq!(contents(chat.tail_turn().unwrap()), ["Hello."]);
-    chat.switch_leaf(None).unwrap();
-    update(&mut chat, &mut config, select_nyx()).unwrap();
-    assert_eq!(chat.turns.len(), 1, "a chat on its root still holds turns");
 
     let mut chat = Chat::new(None);
     let patch = settings_patch!(character: Some("Aria".to_owned()));
@@ -547,7 +544,7 @@ fn reselecting_the_character_seeds_a_chat_emptied_again() {
     let first = chat.tail_turn().unwrap().id.clone();
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
-    chat.unregister_turn(&first).unwrap();
+    chat.delete_turns(&[&first]).unwrap();
     update(&mut chat, &mut config, select_nyx()).unwrap();
     assert_eq!(chat.item_count(), 1);
     let turn = chat.tail_turn().unwrap();
@@ -580,11 +577,6 @@ fn another_character_replaces_a_greeting_only_chat_s_greetings() {
     assert_eq!(chat.leaf(), Some(turn.id.as_str()));
     update(&mut chat, &mut config, select("Hoot")).unwrap();
     assert_eq!(chat.tail_turn().unwrap().id, turn.id);
-
-    chat.switch_leaf(None).unwrap();
-    update(&mut chat, &mut config, select_nyx()).unwrap();
-    assert_eq!(chat.turns.len(), 1);
-    assert_eq!(chat.tail_turn().unwrap().item_count(), 3);
 }
 
 #[test]
@@ -613,6 +605,10 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
     update(&mut chat, &mut config, select("Aria")).unwrap();
     assert_eq!(chat.turns, before);
     assert_eq!(contents(&chat.turns[0])[0], "You made it after all.");
+    chat.switch_leaf(Some(&before[0].id)).unwrap();
+    update(&mut chat, &mut config, select("Hoot")).unwrap();
+    assert_eq!(chat.turns[..2], before[..], "a greeting something hangs from stays");
+    assert_eq!((chat.item_count(), contents(chat.tail_turn().unwrap())), (1, vec!["Hoo."]));
 }
 
 #[test]

@@ -12,6 +12,7 @@ use crate::config::ProviderKey;
 use crate::context::ItemizedPrompt;
 use crate::provider::{Model, ModelProvider};
 use crate::transport;
+use crate::view::BranchView;
 
 use super::tasks::panic_message;
 use super::{Connection, Error, Result, Runtime, StreamEvent};
@@ -24,6 +25,7 @@ pub enum Answer {
     Inspection(Box<ItemizedPrompt>),
     LoggedIn,
     LoggedOut,
+    Branched(Box<BranchView>),
     Worked(Worked),
 }
 

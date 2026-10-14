@@ -647,10 +647,13 @@ impl Chat {
         Ok(strings)
     }
 
-    fn holds_only_greetings(&self) -> bool {
+    fn greeting_path(&self) -> Option<String> {
         let greeting =
             |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
-        self.unloaded.is_none() && matches!(self.turns.as_slice(), [turn] if turn.alternates.iter().all(greeting))
+        match self.path().as_slice() {
+            [turn] if self.unloaded.is_none() && turn.alternates.iter().all(greeting) => Some(turn.id.clone()),
+            _ => None,
+        }
     }
 
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
@@ -658,13 +661,16 @@ impl Chat {
         let character = self.state.participants.character.preset.clone();
         self.state.update_settings(config, patch)?;
         if patch.character.is_some() {
-            if self.state.participants.character.preset != character && self.holds_only_greetings() {
-                for turn in self.take_turns().iter() {
-                    self.unsaved.remove(&turn.id);
-                }
+            if self.state.participants.character.preset != character
+                && let Some(greeting) = self.greeting_path()
+            {
                 self.state.leaf = None;
+                if !self.hangs_from(&greeting) {
+                    let index = self.turn_index(&greeting)?;
+                    self.remove_turn(index);
+                }
             }
-            if self.turns.is_empty() && self.unloaded.is_none() {
+            if self.unloaded.is_none() && self.path().is_empty() {
                 self.insert_selected_character_greetings(config)?;
             }
         }

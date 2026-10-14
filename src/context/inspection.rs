@@ -103,7 +103,7 @@ pub fn read_message_itemization(
         moved: chat.find_message(message_id).is_ok_and(Message::moved),
     };
     let held = match chat.find_message(message_id) {
-        Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id),
+        Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id).map(|snapshot| &**snapshot),
         _ => None,
     };
     if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
@@ -237,15 +237,11 @@ mod tests {
 
     #[test]
     fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
-        let (path, config, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
-        let user_turn = chat.turns[0].id.clone();
-        let elsewhere = Message::Model(ModelMessage::new(&chat, &config));
-        chat.register_reply(Turn { parent: Some(user_turn), ..Turn::new(elsewhere) });
+        let (path, _, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
         let commit = chat.take_commit();
         let reply_turn = chat.message_turn(&reply).unwrap().id.clone();
-        chat.move_turn(&reply_turn, 0).unwrap();
+        chat.move_turns(&[&reply_turn], 0).unwrap();
         let copy = chat.path()[0].alternates[0].id().to_owned();
-        assert!(chat.find_message(&reply).is_err(), "the reply was copied and its original dropped");
         chat.restore_commit(commit);
         chat.save(&path).unwrap();
         assert!(Database::open(&path).unwrap().unwrap().record(&copy).unwrap().is_some());
@@ -253,19 +249,16 @@ mod tests {
 
     #[test]
     fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
-        let (path, config, mut chat, reply) = replied("record-copy-chain", &["Hello there.", "Go on."]);
-        let elsewhere = Message::Model(ModelMessage::new(&chat, &config));
-        chat.register_reply(Turn { parent: Some(chat.turns[1].id.clone()), ..Turn::new(elsewhere) });
+        let (path, _, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
         chat.save(&path).unwrap();
         let moved = |chat: &mut Chat, from: usize, to: usize| {
             let id = chat.path()[from].id.clone();
-            chat.move_turn(&id, to).unwrap();
+            chat.move_turns(&[&id], to).unwrap();
             chat.path()[to].alternates[0].id().to_owned()
         };
-        let first = moved(&mut chat, 2, 1);
+        moved(&mut chat, 2, 1);
         let commit = chat.take_commit();
         let second = moved(&mut chat, 1, 0);
-        assert!(chat.find_message(&first).is_err() && chat.find_message(&reply).is_err(), "copied twice");
         chat.restore_commit(commit);
         chat.save(&path).unwrap();
         assert!(Database::open(&path).unwrap().unwrap().record(&second).unwrap().is_some());

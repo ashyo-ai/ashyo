@@ -148,13 +148,12 @@ impl Turn {
         turn
     }
 
-    pub(super) fn copied(&self) -> Turn {
-        let mut turn = self.clone();
-        turn.id = Uuid::new_v4().to_string();
-        for message in &mut turn.alternates {
+    pub(super) fn copied(mut self) -> Turn {
+        self.id = Uuid::new_v4().to_string();
+        for message in &mut self.alternates {
             authored!(message, message => message.id = Uuid::new_v4().to_string());
         }
-        turn
+        self
     }
 
     pub(super) fn mark_moved(&mut self) {
