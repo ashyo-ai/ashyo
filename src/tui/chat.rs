@@ -354,6 +354,7 @@ pub struct Stamp {
 enum Change {
     Turn(usize),
     Tail(usize),
+    Raise(usize),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -397,6 +398,34 @@ impl Blocks {
             self.heights.push(height);
             self.sizes.push(size);
         }
+    }
+
+    fn raise(&mut self, laid: Vec<(Block, Height, bool)>, last: Option<usize>) {
+        let count = laid.len();
+        self.touch();
+        for block in &mut self.list {
+            if let Key::Turn(_) = block.key {
+                block.at += count;
+            }
+        }
+        for at in &mut self.remeasured {
+            *at += count;
+        }
+        self.last = last;
+        let mut list = Vec::with_capacity(count);
+        let (mut heights, mut sizes) = (Vec::with_capacity(count), Vec::with_capacity(count));
+        for (at, (block, (height, size), remeasured)) in laid.into_iter().enumerate() {
+            if remeasured {
+                self.remeasured.push(at);
+            }
+            list.push(block);
+            heights.push(height);
+            sizes.push(size);
+        }
+        self.list.splice(0..0, list);
+        self.heights.splice(0..0, heights);
+        self.sizes.splice(0..0, sizes);
+        self.unsettle(0);
     }
 
     fn truncate(&mut self, at: usize) {
@@ -659,6 +688,7 @@ pub struct Chat {
     pub notes: Vec<Note>,
     pub status: Status,
     pub live: Option<Live>,
+    misnumbered: bool,
     bodies: RefCell<HashMap<String, [Option<Body>; 2]>>,
     preview: RefCell<[Option<Body>; 2]>,
     revisions: HashMap<String, u64>,
@@ -696,6 +726,7 @@ impl Chat {
     pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
         let mut chat = Chat {
             id,
+            misnumbered: false,
             view,
             character: String::new(),
             mark: None,
@@ -739,6 +770,59 @@ impl Chat {
 
     pub fn name(&self) -> &str {
         self.view.name.as_deref().unwrap_or(&self.status.participants)
+    }
+
+    pub fn sync(&mut self, runtime: &Runtime) {
+        let top = self.turns().first().map(|turn| turn.id.clone());
+        let Some(loaded) = runtime.load_view(&self.id, top.as_deref()) else {
+            return;
+        };
+        self.view.loading = loaded.loading;
+        if !loaded.turns.is_empty() {
+            self.raise(loaded.turns);
+        }
+        if loaded.path && (self.view.above > 0 || self.misnumbered) {
+            (self.view.above, self.misnumbered) = (0, false);
+            self.reshape();
+        }
+    }
+
+    fn raise(&mut self, mut turns: Vec<TurnView>) {
+        let count = turns.len();
+        let numbered = turns.iter().filter(|turn| turn.message.is_some()).count();
+        self.misnumbered |= numbered > self.view.above;
+        self.view.above = self.view.above.saturating_sub(numbered);
+        self.numbered += numbered;
+        for place in self.places.values_mut() {
+            *place += count;
+        }
+        for turn in &mut self.view.turns {
+            turn.index += count;
+        }
+        for (index, turn) in turns.iter_mut().enumerate() {
+            turn.index = index;
+            self.places.insert(turn.id.clone(), index);
+        }
+        let empty = self.view.turns.is_empty();
+        self.view.turns.splice(0..0, turns);
+        self.mark = self.mark.map(|mark| mark + count);
+        for note in &mut self.notes {
+            note.after += count;
+        }
+        for (_, change) in &mut self.changes {
+            if let Change::Turn(at) | Change::Tail(at) = change {
+                *at += count;
+            }
+        }
+        if empty {
+            self.reshape();
+        } else {
+            self.change(Change::Raise(count));
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.live.is_some() || self.view.loading.is_some()
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
@@ -988,8 +1072,13 @@ impl Chat {
         let Some(turn) = self.find(turn_id) else {
             return Vec::new();
         };
-        if self.live.is_some() || self.selecting.is_some() {
+        if self.selecting.is_some() {
             return Vec::new();
+        }
+        let itemized =
+            turn.message.as_ref().is_some_and(|message| message.role == Role::Assistant || message.generated);
+        if self.busy() {
+            return if itemized && self.view.loading.is_none() { vec![MessageAction::Itemization] } else { Vec::new() };
         }
         let mut actions = vec![MessageAction::Toggle(turn.enabled), MessageAction::Delete];
         if turn.index > 0 {
@@ -1005,7 +1094,7 @@ impl Chat {
         if message.model.is_some() {
             actions.push(MessageAction::EditReasoning);
         }
-        if message.role == Role::Assistant || message.generated {
+        if itemized {
             actions.push(MessageAction::Itemization);
         }
         if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
@@ -1146,7 +1235,7 @@ impl Chat {
     }
 
     pub fn composer_key(&self, key: KeyEvent, text: &str) -> Option<Command> {
-        let live = self.live.is_some();
+        let live = self.busy();
         match key.code {
             KeyCode::Enter if key.modifiers.is_empty() => {
                 Some(if live { Command::None } else { self.generate(Generate::Send(text.to_owned())) })
@@ -1294,6 +1383,7 @@ impl Chat {
     }
 
     pub fn arrange(&self, blocks: &mut Blocks, look: &Look) -> Option<Blocks> {
+        self.raise_blocks(blocks, look);
         let basis = self.basis(look);
         let column = self.column(look.ui);
         if blocks.basis.as_ref() != Some(&basis) {
@@ -1313,6 +1403,37 @@ impl Chat {
         }
         blocks.settle();
         None
+    }
+
+    fn raise_blocks(&self, blocks: &mut Blocks, look: &Look) {
+        let raised = |&(revision, change): &(u64, Change)| match change {
+            Change::Raise(count) if revision > blocks.revised => count,
+            _ => 0,
+        };
+        let count: usize = self.changes.iter().map(raised).sum();
+        if count == 0 || blocks.basis.is_none() {
+            return;
+        }
+        let column = self.column(look.ui);
+        let last = blocks.last.map(|at| at + count).or_else(|| (0..count).rev().find(|&at| self.reasoned(at)));
+        let mut number = self.view.above;
+        let laid = (self.turns()[..count].iter().enumerate())
+            .map(|(at, turn)| {
+                #[cfg(test)]
+                LAID_BLOCKS.with(|count| count.set(count.get() + 1));
+                number += usize::from(turn.message.is_some());
+                let block = Block { key: Key::Turn(turn.id.clone()), at, number, last: last == Some(at) };
+                let height = self.height(&block, look, column);
+                let remeasured = self.remeasured(&block.key);
+                (block, height, remeasured)
+            })
+            .collect();
+        blocks.raise(laid, last);
+        if let Some(basis) = &mut blocks.basis {
+            for after in &mut basis.notes {
+                *after += count;
+            }
+        }
     }
 
     fn rescale(&self, blocks: &mut Blocks, look: &Look, column: usize) {
@@ -1340,6 +1461,7 @@ impl Chat {
                 _ if revision <= blocks.revised => {}
                 Change::Turn(at) => touched.push(at),
                 Change::Tail(at) => cut(at),
+                Change::Raise(_) => {}
             }
         }
         if blocks.live != live {
@@ -1390,7 +1512,7 @@ impl Chat {
             }
             let number = (blocks.list[..kept].iter().rev())
                 .find(|block| matches!(block.key, Key::Turn(_)))
-                .map_or(0, |block| block.number);
+                .map_or(self.view.above, |block| block.number);
             blocks.truncate(kept);
             self.fill(blocks, from, number, look);
         }
@@ -1410,7 +1532,7 @@ impl Chat {
             edit: self.edited(),
             ..Blocks::default()
         };
-        self.fill(&mut blocks, 0, 0, look);
+        self.fill(&mut blocks, 0, self.view.above, look);
         blocks
     }
 
@@ -1464,7 +1586,7 @@ impl Chat {
         if !ui.show_message_indices {
             return self.slot();
         }
-        let highest = self.numbered + usize::from(self.sending());
+        let highest = self.view.above + self.numbered + usize::from(self.sending());
         self.slot() + format!("#{highest} ").len()
     }
 

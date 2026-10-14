@@ -2,7 +2,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::chat::{Chat, Database, HumanMessage, Message, Timestamp, Turn};
+use crate::chat::{self, Chat, Database, HumanMessage, Message, Timestamp, Turn};
 use crate::config::Config;
 use crate::context::{
     self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -90,7 +90,11 @@ impl Runtime {
         let (chat, path) = {
             let mut shared = self.lock();
             let temporary = shared.is_temporary(chat_id);
-            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.clone();
+            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+            if chat.unloaded.is_some() {
+                return Err(chat::Error::StillLoading.into());
+            }
+            let chat = chat.clone();
             let path = (!temporary).then(|| self.chat_path(&shared, &chat));
             (chat, path)
         };

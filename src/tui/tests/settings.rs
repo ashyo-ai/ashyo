@@ -60,7 +60,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     assert_eq!(title, "Settings");
     assert!(rows[0].starts_with("❯ Appearance    │  ") && rows[1].starts_with("  Connection    │"), "{rows:?}");
     let buffer = draw(&mut app, 36, 30);
-    let (_, _, window) = box_areas(buffer.area);
+    let (_, _, window) = app.box_areas();
     assert_eq!(
         (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│"),
         Some(window.x + 10),
@@ -78,7 +78,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     );
     let lists = app.box_content().0.height;
     let buffer = draw(&mut app, 120, 30);
-    let (_, _, window) = box_areas(buffer.area);
+    let (_, _, window) = app.box_areas();
     assert_eq!(fg_at(&buffer, window.x + 2, window.y + 2), P.muted, "Samplers inert without a protocol");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(settings_category(&mut app), Category::Prompt, "the highlight steps over the inert Samplers");
@@ -108,7 +108,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     assert_eq!(settings(&mut app).current().unwrap().label, "Connection", "the last row stops");
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     let buffer = draw(&mut app, 80, 24);
-    let (_, _, window) = box_areas(buffer.area);
+    let (_, _, window) = app.box_areas();
     assert!(settings(&mut app).rows.len() + 2 > usize::from(app.box_content().0.height), "the rows overflow");
     let lined = LINED_ROWS.with(Cell::get);
     draw(&mut app, 80, 24);
@@ -141,7 +141,7 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
 fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     let (mut app, _events) = start("settings");
     let refused_in_footer = |app: &mut App, reason: &str| {
-        assert_eq!(refused(app).as_deref(), Some(reason), "not on the status row");
+        assert_eq!(refused(app).as_deref(), Some(reason), "no notice");
         let buffer = draw(app, 120, 30);
         let below = app.box_content().1;
         let note = (below.y..below.bottom())
@@ -510,7 +510,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     set_field(&mut app, "Top P", 0, "0.5");
     let status = format!("{} unsaved changes.", changes + 1);
     let buffer = draw(&mut app, 120, 40);
-    let (_, _, window) = box_areas(buffer.area);
+    let (_, _, window) = app.box_areas();
     let x = (window.x..window.right())
         .find(|&x| cells(&buffer, window.y, x, window.right()).starts_with(&status))
         .unwrap_or_else(|| panic!("{status:?} not on the status row"));
@@ -533,7 +533,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     press(&mut app, &[KeyCode::Tab]);
     assert!(on_rows(&mut app), "tab offers nothing");
     press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(failure(&mut app), None, "nothing on the status row or in the transcript");
+    assert_eq!(failure(&mut app), None, "no notice and no note");
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
         (format!("Disconnected — {}", Error::ApiKeyRequired), Some(P.error)),
@@ -914,7 +914,7 @@ fn the_chosen_tab_keeps_its_band_when_focus_leaves_it() {
     for (key, on_rows) in [(KeyCode::Right, true), (KeyCode::Left, false)] {
         press(&mut app, &[key]);
         let buffer = draw(&mut app, 120, 30);
-        let (_, _, window) = box_areas(buffer.area);
+        let (_, _, window) = app.box_areas();
         let divider = (window.x..window.right()).find(|&x| buffer[(x, window.y)].symbol() == "│").unwrap();
         let tab = &buffer[(window.x, window.y)];
         let tab = (tab.symbol(), tab.bg);
@@ -1094,7 +1094,7 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     );
     let buffer = draw(&mut app, 120, 30);
     assert_eq!(base_of(&buffer), palette(ColorScheme::BlueMist).base, "the next frame is painted in it");
-    let (border, _, _) = box_areas(buffer.area);
+    let (border, _, _) = app.box_areas();
     assert_eq!(buffer[(border.x, border.y)].fg, palette(ColorScheme::BlueMist).border_accent, "the box too");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     draw(&mut app, 120, 30);

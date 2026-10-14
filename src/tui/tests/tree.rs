@@ -142,7 +142,7 @@ fn every_key_of_the_tree_moves_folds_narrows_and_acts() {
     assert_eq!(footer(&mut app), "enter: switch, esc: clear");
     type_text(&mut app, " answer again");
     let buffer = draw(&mut app, 30, 20);
-    let (title, (window, below)) = (box_areas(buffer.area).1, app.box_content());
+    let (title, (window, below)) = (app.box_areas().1, app.box_content());
     let row = |y: u16| cells(&buffer, y, title.x, title.right()).trim_end().to_owned();
     assert_eq!(
         [row(title.y), row(window.y), row(window.y + 1), row(below.bottom() - 1)],
@@ -294,12 +294,15 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     assert_eq!(transcript(&app), ["first question"], "a user turn switched on is left last");
     set_live(&mut app, Generate::Send(String::new()));
     command(&mut app, "/tree");
-    press(&mut app, &[KeyCode::Right, KeyCode::End, KeyCode::Enter]);
-    assert!(shown_chat(&app).live.as_ref().unwrap().switched);
-    let stray = app.runtime.turn_view(&id, &turns[3]).unwrap();
-    app.handle_event(turn_event!(Stopped, &id, stray));
-    assert!(shown_chat(&app).live.is_none());
-    assert_eq!(transcript(&app), ["first question", "first answer", "third question"]);
+    press(&mut app, &[KeyCode::Right, KeyCode::End, KeyCode::Enter, KeyCode::Home, KeyCode::Enter]);
+    ctrl(&mut app, 'l');
+    type_text(&mut app, "kept");
+    press(&mut app, &[KeyCode::Enter]);
+    assert!(matches!(app.boxes[..], [Surface::Tree(_)]), "a switch, a restart and a label do nothing mid-reply");
+    let chat = app.runtime.open_chat(&id).unwrap();
+    assert_eq!(chat.leaf(), Some(turns[0].as_str()));
+    assert!(chat.turns.iter().all(|turn| turn.label.is_none()));
+    assert_eq!(transcript(&app), ["first question"]);
 }
 
 #[test]
@@ -401,7 +404,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
     assert_eq!(tree_box(&mut app).1[1], "❯   user: first question", "blank text clears the label");
     press(&mut app, &[KeyCode::End]);
     ctrl(&mut app, 'l');
-    let buffer = draw(&mut app, 80, 16);
+    let buffer = draw(&mut app, 80, 19);
     let (content, below) = app.box_content();
     let shown = |from: u16, to: u16| -> Vec<String> {
         (from..to).map(|y| cells(&buffer, y, below.x, below.right()).trim_end().to_owned()).collect()
@@ -424,7 +427,7 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
         "A╭│╰❯",
         "it opens above its row, beneath the tab bar"
     );
-    let buffer = draw(&mut app, 60, 16);
+    let buffer = draw(&mut app, 60, 19);
     let content = app.box_content().0;
     assert!(usize::from(content.width) < LABEL_LIMIT, "{content:?}");
     let border = (content.y..content.bottom())
@@ -724,10 +727,9 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "enter on the leaf closes");
-    let live = shown_chat(&app).live.as_ref().unwrap();
     assert_eq!(
-        (live.switched, shown_chat(&app).mark, app.transcript.top, app.transcript.pinned),
-        (false, Some(0), top, false),
+        (shown_chat(&app).live.is_some(), shown_chat(&app).mark, app.transcript.top, app.transcript.pinned),
+        (true, Some(0), top, false),
         "and nothing else: no switch, the reply still live, the mark and the window where they were"
     );
 }

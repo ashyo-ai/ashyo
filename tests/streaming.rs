@@ -1026,7 +1026,7 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
 }
 
 #[test]
-fn switching_the_leaf_ends_the_reply_on_its_own_branch() {
+fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
     let runtime = Arc::new(runtime("switch-streaming"));
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_holding(&["Partial reply."]);
@@ -1036,15 +1036,17 @@ fn switching_the_leaf_ends_the_reply_on_its_own_branch() {
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     until_delta(&events);
     let sent = tail_turn(&runtime, &id).id;
-    runtime.switch_leaf(&id, Some(&earlier)).unwrap();
+    let refused = |result: ashyo::runtime::Result<()>| matches!(result, Err(Error::Chat(e)) if e.is_refusal());
+    assert!(refused(runtime.switch_leaf(&id, Some(&earlier))), "a switch");
+    assert!(refused(runtime.restart_chat(&id)), "a restart");
+    runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
     let received: Vec<StreamEvent> = events.try_iter().collect();
     let reply = turn_of(&received, received.len() - 1, "stopped");
-    assert_eq!(reply.index, 2, "at its place on its own branch");
+    assert_eq!(reply.index, 2);
     let chat = chat(&runtime, &id);
     assert_eq!(chat.find_turn(&reply.id).unwrap().parent, Some(sent));
-    assert_eq!(chat.leaf(), Some(earlier.as_str()), "the leaf where it was switched");
-    assert_eq!(chat.item_count(), 1);
+    assert_eq!(chat.leaf(), Some(reply.id.as_str()), "the reply the leaf");
     assert_idle(&runtime, &id);
 }
 
@@ -1612,9 +1614,9 @@ enum End {
 
 type During = fn(&Runtime, &Chat);
 
-fn stream_to_the_end(continued: bool, end: End, during: Option<(&str, During)>) {
+fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
     let name = match during {
-        Some((case, _)) => format!("stream-held-{case}"),
+        Some(_) => "stream-held".to_owned(),
         None => format!("stream-{continued}-{end:?}"),
     };
     let runtime = Arc::new(runtime(&name));
@@ -1639,7 +1641,7 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<(&str, During)>) 
         spawn_send(&runtime, &id, "Shine on.")
     };
     until_delta(&events);
-    if let Some((_, during)) = during {
+    if let Some(during) = during {
         during(&runtime, &chat(&runtime, &id));
     }
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -1664,19 +1666,15 @@ fn nothing_is_written_while_a_reply_streams_and_all_of_it_after() {
 
 #[test]
 fn changes_during_a_continue_are_written_once_it_ends() {
-    let cases: [(&'static str, During); 3] = [
-        ("touch", |runtime, chat| {
+    stream_to_the_end(
+        true,
+        End::Finish,
+        Some(|runtime, chat| {
             let (first, held) = (&chat.turns[0], &chat.turns[3]);
             runtime.toggle_turn(&chat.id, &held.id).unwrap();
             runtime.label_turn(&chat.id, &held.id, "held").unwrap();
             runtime.label_turn(&chat.id, &first.id, "first").unwrap();
             runtime.edit_message(&chat.id, first.alternates[0].id(), "Hello again.").unwrap();
         }),
-        ("switch", |runtime, chat| runtime.switch_leaf(&chat.id, Some(&chat.turns[1].id)).unwrap()),
-        ("restart", |runtime, chat| runtime.restart_chat(&chat.id).unwrap()),
-    ];
-    let runs = cases.map(|case| thread::spawn(move || stream_to_the_end(true, End::Finish, Some(case))));
-    for run in runs {
-        run.join().unwrap();
-    }
+    );
 }

@@ -241,18 +241,18 @@ fn the_status_line_reads_the_chat_model_and_context() {
 }
 
 #[test]
-fn failures_show_in_the_transcript_or_else_the_status_row() {
+fn failures_show_in_the_transcript_or_else_above_the_composer() {
     let (mut app, _events) = start("reports");
     draw(&mut app, 80, 24);
     ctrl(&mut app, 'p');
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
-        (row(&buffer, 23), fg_at(&buffer, 1, 23)),
-        (format!(" {NO_CHAT}"), P.error),
-        "a refusal, as every refusal is shown"
+        (row(&buffer, 19), fg_at(&buffer, 2, 19), row(&buffer, 23)),
+        (format!("  {NO_CHAT}"), P.error, String::new()),
+        "a refusal above the composer, as every refusal is shown, and nothing on the status row"
     );
     press(&mut app, &[KeyCode::End]);
-    assert_eq!(row(&draw(&mut app, 80, 24), 23), "", "until the next action");
+    assert!(!rows(&draw(&mut app, 80, 24)).contains(&format!("  {NO_CHAT}")), "until the next action");
     new_chat(&mut app);
     assert_shows(&mut app, "No messages yet.");
     type_text(&mut app, "Hello there");
@@ -263,7 +263,7 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
         .find(|&y| row(&buffer, y).starts_with("  error: "))
         .unwrap_or_else(|| panic!("no failure row:\n{}", rows(&buffer).join("\n")));
     assert_eq!(fg_at(&buffer, 2, at), P.error);
-    assert_eq!(row(&buffer, 23), "User / Assistant", "not on the status row");
+    assert_eq!((row(&buffer, 19), row(&buffer, 23).as_str()), (String::new(), "User / Assistant"), "no notice");
     assert_eq!(composer(&app), "Hello there", "a refused send keeps its text");
     open_settings(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
@@ -274,10 +274,9 @@ fn failures_show_in_the_transcript_or_else_the_status_row() {
     app.handle_event(StreamEvent::Failed { chat_id: shown_chat(&app).id.clone(), error: Error::Transport(refused) });
     assert_eq!(note_row(&mut app), "min 1 · max 65535 · step 1", "a network failure is no refusal by the editor");
     let buffer = draw(&mut app, 200, 24);
-    let status = row(&buffer, 23);
-    assert!(status.ends_with(&format!(" {text}")), "{status:?}");
-    assert_eq!(fg_at(&buffer, column_of(&status, &text), 23), P.error);
-    assert_eq!(failure(&mut app), Some(text), "with a box up, on the status row");
+    assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), (format!("  {text}"), P.error), "above the composer");
+    assert!(!row(&buffer, 23).contains(&text), "not on the status row");
+    assert_eq!(failure(&mut app), Some(text), "with a box up, as a notice");
     press(&mut app, &[KeyCode::Esc]);
     assert_eq!(shown_chat(&app).notes.len(), 1, "and not in the transcript");
 }
@@ -748,9 +747,12 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     press(&mut app, &[KeyCode::Tab]);
     set_live(&mut app, Generate::Send(String::new()));
     app.refresh();
-    assert!(app.menu.is_none(), "it closes once the message has no actions");
+    let items = popup(&app).map(|popup| popup.items.clone());
+    assert_eq!(items, Some(vec!["Itemization".to_owned()]), "while a generation streams, Itemization alone");
+    press(&mut app, &[KeyCode::Esc]);
+    mark(&mut app, 0);
     press(&mut app, &[KeyCode::Tab]);
-    assert!(app.menu.is_none(), "none while a generation streams");
+    assert!(app.menu.is_none(), "none on a user message while a generation streams");
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Tab]);
     app.start_selecting();
@@ -1320,8 +1322,8 @@ fn the_message_commands_add_a_message_under_their_role() {
     let y = row_of(&buffer, "#5 System");
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "System"), y), P.system, "the reply streams as the system");
     command(&mut app, "/send More.");
-    assert_eq!(refused(&mut app).as_deref(), Some("Streaming in progress."));
-    assert_eq!(shown_chat(&app).view.turns.len(), 4);
+    assert_eq!(refused(&mut app), None);
+    assert_eq!((composer(&app), shown_chat(&app).view.turns.len()), ("/send More.", 4), "nothing, the text kept");
 }
 
 #[test]
@@ -1768,4 +1770,88 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
     };
     let live = cell(&mut app);
     assert_eq!((live.key.clone(), cell(&mut app)), (super::chat::Key::Live, live), "the live block's row");
+}
+
+#[test]
+fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
+    let (mut app, _events) = start("arriving-above");
+    let id = app.runtime.create_chat(None);
+    for n in 1..=12 {
+        add_user_turn(&app, &id, &format!("message {n}{}", "\nline".repeat(8)));
+    }
+    open_chat(&mut app, &id);
+    let partial = |app: &mut App, above: usize| {
+        let mut view = app.runtime.chat_view(&id).unwrap();
+        view.turns.drain(..view.turns.len() - 3);
+        (view.above, view.loading) = (above, Some((3, 12)));
+        app.chat = Some(chat::Chat::viewed(&app.runtime, id.clone(), view).unwrap());
+        app.transcript = Default::default();
+    };
+    let top = |app: &mut App| row(&draw(app, 80, 24), 0).trim_start().to_owned();
+    partial(&mut app, 9);
+    chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
+    assert!(top(&mut app).starts_with("#10 "), "the topmost loaded message, numbered from the stored count");
+    command(&mut app, "/new");
+    let laid = chat::LAID_BLOCKS.with(Cell::get);
+    app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+    assert_eq!(chat::LAID_BLOCKS.with(Cell::get) - laid, 9, "only the arrived turns laid, as they come while parked");
+    app.perform(Action::OpenChat(id.clone()));
+    assert!(top(&mut app).starts_with("#10 "), "the view where it was");
+    assert_eq!(chat::LAID_BLOCKS.with(Cell::get) - laid, 9, "nothing laid again once shown");
+    assert_eq!(shown_chat(&app).marked_turn().map(|turn| turn.index), Some(9), "the mark on its message");
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Home]);
+    assert!(top(&mut app).starts_with("#1 "), "the first message above it");
+    for (above, last) in [(15, "#18 "), (7, "#10 ")] {
+        partial(&mut app, above);
+        assert!(screen(&mut app).contains(last), "a stale count shifts the numbers");
+        app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+        let shown = screen(&mut app);
+        assert!(shown.contains("#12 ") && !shown.contains("#13 "), "until the whole path is in, from {above}");
+    }
+}
+
+#[test]
+fn a_loading_chat_shows_its_progress_and_takes_no_change() {
+    let (mut app, _events) = start("loading-gates");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "Hello there.");
+    add_model_turn(&app, &id, "Reply.", "");
+    open_chat(&mut app, &id);
+    shown_chat_mut(&mut app).view.loading = Some((3, 12_345));
+    let buffer = draw(&mut app, 80, 24);
+    assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), ("  loading 3/12.3k messages".to_owned(), P.muted));
+    for text in ["Hello", "/tree"] {
+        command(&mut app, text);
+        assert_eq!(composer(&app), text, "{text}: nothing, the text kept");
+        assert!(app.boxes.is_empty() && shown_chat(&app).selecting.is_none() && refused(&mut app).is_none());
+    }
+    clear(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Char('/')]);
+    assert!(app.boxes.is_empty() && app.search.is_none(), "no tree and no search");
+    assert!(offered(&mut app).is_empty(), "no Itemization");
+    ctrl(&mut app, 's');
+    assert_eq!(picker(&mut app).chosen().map(|entry| entry.id.clone()), Some(id.clone()));
+    app.perform(Action::StartExport);
+    assert!(matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "no export");
+    let loading = shown_chat_mut(&mut app).view.loading.take();
+    app.opening.push((id.clone(), String::new()));
+    app.perform(Action::StartExport);
+    assert!(matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "nor while it opens");
+    (app.opening, shown_chat_mut(&mut app).view.loading) = (Vec::new(), loading);
+    press(&mut app, &[KeyCode::Esc]);
+    app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+    assert!(!screen(&mut app).contains("loading"), "the progress gone once the load is in");
+    command(&mut app, "/send Hello");
+    assert_eq!(shown_chat(&app).turns().len(), 3, "and a change goes through");
+    command(&mut app, "/new");
+    app.runtime.close_chat(&id).unwrap();
+    app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+    assert_eq!(failure(&mut app), None, "a load event the closed chat left queued shows nothing");
+    let error = Error::NotLoaded { chat: "Hello".to_owned(), source: Box::new(Error::ChatNotLoaded) };
+    app.handle_event(StreamEvent::LoadFailed { chat_id: id.clone(), error });
+    assert_eq!(app.open_chats_named(&id), 0, "a failed load closes the chat");
+    assert_eq!(failure(&mut app).as_deref(), Some("Could not load Hello: Chat not loaded."));
 }

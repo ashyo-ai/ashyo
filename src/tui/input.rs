@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use ashyo::chat::{self, Role};
-use ashyo::runtime::{self, HISTORY_LIMIT, HistoryEntry};
+use ashyo::chat::Role;
+use ashyo::runtime::{HISTORY_LIMIT, HistoryEntry};
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use serde_json::Value;
@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::app::{
     Action, App, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection, Surface,
 };
-use super::chat::Rows;
+use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
     CHAT, CLOSE, COMMANDS, DELETE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS, SETTINGS, SYS, SYSGEN,
@@ -755,7 +755,10 @@ impl App {
         if self.chat.is_none() && !self.opening.is_empty() && needs_chat(&text) {
             return self.refuse_command(Failure::refusal(OPENING));
         }
-        if text.starts_with('/') || self.live().is_none() {
+        if self.held(&text) {
+            return;
+        }
+        if text.starts_with('/') || !self.chat.as_ref().is_some_and(Chat::busy) {
             self.record_input(&text);
         }
         if text.starts_with('/') {
@@ -803,9 +806,6 @@ impl App {
                     let hint = lookup(COMMANDS, name).and_then(|command| command.argument).unwrap_or_default();
                     self.refuse_command(usage(&format!("{name} {hint}")));
                 }
-                SEND | SENDAS | SYS | SYSGEN if self.live().is_some() => {
-                    self.refuse_command(runtime::Error::from(chat::Error::StreamingInProgress).into());
-                }
                 SEND => self.command(Action::AddMessage(Role::User, argument.to_owned())),
                 SENDAS => self.command(Action::AddMessage(Role::Assistant, argument.to_owned())),
                 SYS => self.command(Action::AddMessage(Role::System, argument.to_owned())),
@@ -826,6 +826,17 @@ impl App {
                 self.refuse_command(Failure::refusal(NO_CHAT));
             }
             None => {}
+        }
+    }
+
+    fn held(&self, text: &str) -> bool {
+        let Some(chat) = &self.chat else {
+            return false;
+        };
+        match text.split_whitespace().next().unwrap_or_default() {
+            SEND | SENDAS | SYS | SYSGEN | DELETE => chat.busy(),
+            TREE => chat.view.loading.is_some(),
+            _ => false,
         }
     }
 

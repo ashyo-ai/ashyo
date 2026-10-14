@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use uuid::Uuid;
 
-use super::load::Tally;
+use super::load::{Tally, Unloaded};
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
     TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
@@ -34,6 +34,7 @@ pub struct Chat {
     pub placement: Placement,
     pub tally: Tally,
     pub revision: Revision,
+    pub unloaded: Option<Unloaded>,
 }
 
 #[derive(Debug, Default)]
@@ -42,10 +43,17 @@ pub struct Placement(RefCell<Option<Arc<Placed>>>);
 #[derive(Debug)]
 struct Placed {
     count: usize,
+    above: usize,
     leaf: Option<String>,
     at: HashMap<String, usize>,
     depths: Vec<usize>,
     path: Vec<usize>,
+}
+
+impl Placement {
+    pub(super) fn new(turns: &[Turn], leaf: Option<&str>) -> Placement {
+        Placement(RefCell::new(Some(Arc::new(Placed::new(turns, leaf, 0)))))
+    }
 }
 
 impl Clone for Placement {
@@ -78,7 +86,7 @@ impl PartialEq for Revision {
 }
 
 impl Placed {
-    fn new(turns: &[Turn], leaf: Option<&str>) -> Placed {
+    fn new(turns: &[Turn], leaf: Option<&str>, above: usize) -> Placed {
         let at: HashMap<String, usize> =
             (turns.iter().enumerate()).map(|(index, turn)| (turn.id.clone(), index)).collect();
         let parent = |index: usize| turns[index].parent.as_deref().and_then(|id| at.get(id)).copied();
@@ -87,10 +95,12 @@ impl Placed {
         for start in 0..turns.len() {
             let mut step = Some(start);
             while let Some(index) = step.filter(|&index| depths[index] == 0) {
+                (depths[index], step) = (usize::MAX, parent(index));
                 chain.push(index);
-                step = parent(index);
             }
-            let base = step.map_or(0, |index| depths[index]);
+            let unread = |index: &usize| turns[*index].parent.is_some().then_some(above);
+            let placed = step.map(|index| depths[index]).filter(|&depth| depth < usize::MAX);
+            let base = placed.unwrap_or_else(|| chain.last().and_then(unread).unwrap_or(0));
             for (above, index) in chain.drain(..).rev().enumerate() {
                 depths[index] = base + above + 1;
             }
@@ -104,7 +114,33 @@ impl Placed {
         path.reverse();
         #[cfg(test)]
         PLACEMENTS.with(|count| count.set(count.get() + 1));
-        Placed { count: turns.len(), leaf: leaf.map(str::to_owned), at, depths, path }
+        Placed { count: turns.len(), above, leaf: leaf.map(str::to_owned), at, depths, path }
+    }
+
+    fn merge(&mut self, turns: &[Turn], path: bool, above: usize) -> bool {
+        let from = self.count;
+        for (offset, turn) in turns.iter().enumerate() {
+            self.at.insert(turn.id.clone(), from + offset);
+        }
+        if path {
+            if self.above != above + turns.len() {
+                return false;
+            }
+            self.depths.extend((1..=turns.len()).map(|depth| above + depth));
+            self.path.splice(0..0, from..from + turns.len());
+        } else {
+            for turn in turns {
+                let parent =
+                    turn.parent.as_deref().map(|id| self.at.get(id).copied().filter(|&at| at < self.depths.len()));
+                match parent {
+                    None => self.depths.push(1),
+                    Some(Some(parent)) => self.depths.push(self.depths[parent] + 1),
+                    Some(None) => return false,
+                }
+            }
+        }
+        (self.count, self.above) = (from + turns.len(), above);
+        true
     }
 
     fn extend(&mut self, turn: &Turn, leads: bool) {
@@ -207,6 +243,7 @@ impl Chat {
             placement: Placement::default(),
             tally: Tally::default(),
             revision: Revision::default(),
+            unloaded: None,
         }
     }
 
@@ -219,7 +256,14 @@ impl Chat {
         if self.streaming {
             return Err(Error::StreamingInProgress);
         }
+        if self.unloaded.is_some() {
+            return Err(Error::StillLoading);
+        }
         Ok(())
+    }
+
+    pub fn above(&self) -> usize {
+        self.unloaded.as_ref().map_or(0, |unloaded| unloaded.above)
     }
 
     pub fn check_continuable(&self, config: &Config, turn: &Turn, message: &Message) -> Result<()> {
@@ -243,14 +287,26 @@ impl Chat {
     }
 
     fn placed(&self) -> Ref<'_, Placed> {
-        let fresh = |placed: &Placed| placed.count == self.turns.len() && placed.leaf.as_deref() == self.leaf();
+        let fresh = |placed: &Placed| {
+            placed.count == self.turns.len() && placed.above == self.above() && placed.leaf.as_deref() == self.leaf()
+        };
         if !self.placement.0.borrow().as_deref().is_some_and(fresh) {
-            self.placement.0.replace(Some(Arc::new(Placed::new(&self.turns, self.leaf()))));
+            self.placement.0.replace(Some(Arc::new(Placed::new(&self.turns, self.leaf(), self.above()))));
         }
         Ref::map(self.placement.0.borrow(), |placed| &**placed.as_ref().expect("the placement was just made"))
     }
 
-    fn displace(&self) {
+    pub(super) fn place_merged(&mut self, from: usize, path: bool) {
+        let (above, count) = (self.above(), self.turns.len());
+        let leaf = self.state.leaf.as_deref();
+        let fresh = |placed: &&mut Placed| placed.count == from && placed.leaf.as_deref() == leaf;
+        let placed = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh);
+        if !placed.is_some_and(|placed| placed.merge(&self.turns[from..count], path, above)) {
+            self.displace();
+        }
+    }
+
+    pub(super) fn displace(&self) {
         self.placement.0.take();
     }
 
@@ -258,7 +314,7 @@ impl Chat {
         self.revision.0
     }
 
-    fn turns_mut(&mut self) -> &mut Vec<Turn> {
+    pub(super) fn turns_mut(&mut self) -> &mut Vec<Turn> {
         self.revision = Revision::default();
         Arc::make_mut(&mut self.turns)
     }
@@ -277,7 +333,7 @@ impl Chat {
     }
 
     pub fn item_count(&self) -> usize {
-        self.placed().path.len()
+        self.placed().path.len() + self.above()
     }
 
     pub(super) fn turn_index(&self, id: &str) -> Result<usize> {
@@ -301,7 +357,13 @@ impl Chat {
     }
 
     pub fn turn_position(&self, id: &str) -> Result<usize> {
-        Ok(self.index_under(self.find_turn(id)?.parent.as_deref()))
+        let index = self.turn_index(id)?;
+        Ok(self.placed().depths[index] - 1)
+    }
+
+    pub(crate) fn loaded_turn(&self, id: &str) -> Option<&Turn> {
+        let index = self.placed().at.get(id).copied()?;
+        Some(&self.turns[index]).filter(|turn| turn.id == id)
     }
 
     fn message_position(&self, id: &str) -> Result<(usize, usize)> {
@@ -746,6 +808,40 @@ mod tests {
         chat.switch_leaf(Some(&first)).unwrap();
         chat.register_turn(said(&chat, None));
         check(&chat, 1, "a stale placement");
+    }
+
+    #[test]
+    fn a_chat_read_in_parts_places_its_turns_as_a_whole_read_does() {
+        let mut chat = Chat::new(None);
+        for _ in 0..6 {
+            chat.register_turn(said(&chat, None));
+        }
+        let fork = chat.turns[2].id.clone();
+        chat.register_reply(said(&chat, Some(&fork)));
+        chat.register_turn(said(&chat, None));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/parts");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        chat.save(&path).unwrap();
+        let whole = Chat::from_bundle(crate::chat::Bundle::open(&path).unwrap());
+        let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+        let mut reader = reader.expect("more to read");
+        let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(&turn.id).unwrap()).collect();
+        assert_eq!((positions(&read), read.item_count()), (vec![5, 6], 7), "the last two turns, numbered");
+        assert_eq!((reader.read(), read.meta().turn_count), (2, 7), "read no further than asked");
+        assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the whole chat");
+        while let Some(batch) = reader.next(2).unwrap() {
+            read.merge(batch);
+            check(&read, 0, "a merged batch extends the placement as a rebuild would place it");
+        }
+        read.finish_load(&reader).unwrap();
+        check(&read, 0, "finished with its turns placed in the file's order");
+        assert_eq!((read.unloaded.is_none(), &*read.turns), (true, &*whole.turns), "in the file's order");
+        let meta = whole.meta();
+        let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
+        assert_eq!(read.meta(), meta);
+        assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "finished with its tally");
     }
 
     #[test]

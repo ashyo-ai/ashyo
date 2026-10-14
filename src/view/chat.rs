@@ -10,6 +10,15 @@ pub struct ChatView {
     pub temporary: bool,
     pub can_continue: bool,
     pub turns: Vec<TurnView>,
+    pub above: usize,
+    pub loading: Option<(usize, usize)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadView {
+    pub turns: Vec<TurnView>,
+    pub path: bool,
+    pub loading: Option<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,14 +160,39 @@ impl TurnView {
     }
 }
 
+fn loading(chat: &Chat) -> Option<(usize, usize)> {
+    chat.unloaded.as_ref().map(|unloaded| (unloaded.read, unloaded.total))
+}
+
 impl ChatView {
     pub(crate) fn new(chat: &Chat, config: &Config, temporary: bool) -> ChatView {
+        let above = chat.above();
+        let path = chat.path().into_iter().enumerate();
         ChatView {
             name: chat.name.clone(),
             temporary,
             can_continue: chat.protocol(config).is_some_and(|protocol| protocol.continues_message()),
-            turns: chat.path().into_iter().enumerate().map(|(index, turn)| TurnView::new(turn, index)).collect(),
+            turns: path.map(|(index, turn)| TurnView::new(turn, above + index)).collect(),
+            above,
+            loading: loading(chat),
         }
+    }
+}
+
+impl LoadView {
+    pub(crate) fn new(chat: &Chat, top: Option<&str>) -> LoadView {
+        let mut turns = Vec::new();
+        let mut step = match top {
+            Some(top) => chat.loaded_turn(top).and_then(|turn| turn.parent.as_deref()),
+            None => chat.leaf(),
+        };
+        while let Some(turn) = step.and_then(|id| chat.loaded_turn(id)) {
+            turns.push(TurnView::new(turn, chat.turn_position(&turn.id).unwrap_or(0)));
+            step = turn.parent.as_deref();
+        }
+        turns.reverse();
+        let path = chat.unloaded.as_ref().is_none_or(|unloaded| unloaded.path);
+        LoadView { turns, path, loading: loading(chat) }
     }
 }
 

@@ -33,7 +33,10 @@ impl Runtime {
     fn chat_to_export(&self, id: &str) -> Result<Chat> {
         let id = self.lock().resolve(id);
         if let Some(chat) = self.lock().open_chat(&id) {
-            return Ok(chat.clone());
+            return match chat.unloaded {
+                Some(_) => Err(chat::Error::StillLoading.into()),
+                None => Ok(chat.clone()),
+            };
         }
         while self.lock().closing(&id) {
             thread::sleep(SAVING_POLL);

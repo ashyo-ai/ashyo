@@ -65,6 +65,8 @@ pub enum Error {
     PromptOverBudget { used: i64, limit: i64 },
     #[error("Streaming in progress.")]
     StreamingInProgress,
+    #[error("The chat is still loading.")]
+    StillLoading,
     #[error("Continuing a message requires a text-completions connection.")]
     ContinueNeedsTextCompletions,
     #[error("Only the newest message can be continued.")]
@@ -91,6 +93,7 @@ impl Error {
             | Error::UnknownContextSize
             | Error::PromptOverBudget { .. }
             | Error::StreamingInProgress
+            | Error::StillLoading
             | Error::ContinueNeedsTextCompletions
             | Error::ContinueNotNewest
             | Error::ContinueNotModel
@@ -140,6 +143,7 @@ impl Error {
             | Error::UnknownContextSize
             | Error::PromptOverBudget { .. }
             | Error::StreamingInProgress
+            | Error::StillLoading
             | Error::ContinueNeedsTextCompletions
             | Error::ContinueNotNewest
             | Error::ContinueNotModel

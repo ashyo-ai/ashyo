@@ -27,7 +27,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use log::info;
+use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
@@ -35,6 +35,7 @@ use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, TreeVi
 use crate::config::{self, Config, Kind};
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
+use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
 
@@ -56,6 +57,7 @@ use writer::Rewrite;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
 const SAVING_POLL: Duration = Duration::from_millis(5);
+const BATCH: (usize, usize) = (256, 8192);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -229,6 +231,8 @@ fn normalize_open_chat(shared: &mut Shared, id: &str) {
         chat.normalize_state(config);
     }
 }
+
+type Opened = (Option<ChatView>, String, Option<(u64, chat::Reader)>);
 
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     Ok(chat.message_turn(message_id)?.id.clone())
@@ -410,32 +414,109 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn start_open_chat(&self, id: &str) {
+    pub fn start_open_chat(&self, id: &str, rows: usize) {
         let opening = id.to_owned();
         let requested = id.to_owned();
         self.spawn_worker(
             "open",
-            move |runtime| runtime.load_chat(&opening, true),
+            move |runtime| runtime.load_chat(&opening, true, rows),
             move |runtime, done| {
-                let event = match done.unwrap_or(Err(Error::Panicked("open"))) {
-                    Ok((view, id)) => {
+                let (event, rest) = match done.unwrap_or(Err(Error::Panicked("open"))) {
+                    Ok((view, id, rest)) => {
                         let view = Box::new(view.expect("an open asked for a view gets one"));
-                        StreamEvent::Opened { chat_id: requested, id, view }
+                        let rest = rest.map(|rest| (id.clone(), rest));
+                        (StreamEvent::Opened { chat_id: requested, id, view }, rest)
                     }
-                    Err(error) => StreamEvent::OpenFailed { chat_id: requested, error },
+                    Err(error) => (StreamEvent::OpenFailed { chat_id: requested, error }, None),
                 };
                 runtime.lock().publish(event);
+                if let Some((id, (opening, reader))) = rest {
+                    runtime.start_load(id, opening, reader);
+                }
             },
         );
     }
 
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
-        let (_, id) = self.load_chat(id, false)?;
+        let (_, id, rest) = self.load_chat(id, false, usize::MAX)?;
+        if let Some((opening, reader)) = rest
+            && let Err(error) = self.load_rest(&id, opening, reader)
+        {
+            return Err(self.fail_load(&id, opening, error).unwrap_or(Error::ChatNotLoaded));
+        }
+        while self.lock().open_chat(&id).is_some_and(|chat| chat.unloaded.is_some()) {
+            thread::sleep(SAVING_POLL);
+        }
         self.lock().open_chat(&id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
-    fn load_chat(&self, id: &str, viewed: bool) -> Result<(Option<ChatView>, String)> {
-        let reopened = |runtime: &Runtime, id: String| Ok((viewed.then(|| runtime.chat_view(&id)).transpose()?, id));
+    fn start_load(&self, id: String, opening: u64, reader: chat::Reader) {
+        let loading = id.clone();
+        self.spawn_worker(
+            "load",
+            move |runtime| runtime.load_rest(&loading, opening, reader),
+            move |runtime, loaded| {
+                let error = match loaded {
+                    Some(Ok(())) => return,
+                    Some(Err(error)) => error,
+                    None => Error::Panicked("load"),
+                };
+                if let Some(error) = runtime.fail_load(&id, opening, error) {
+                    runtime.lock().publish(StreamEvent::LoadFailed { chat_id: id, error });
+                }
+            },
+        );
+    }
+
+    fn load_rest(&self, id: &str, opening: u64, mut reader: chat::Reader) -> Result<()> {
+        let loading = |chat: &&mut Chat| chat.opening == opening && chat.unloaded.is_some();
+        while let Some(batch) = reader.next(reader.read().clamp(BATCH.0, BATCH.1))? {
+            let mut shared = self.lock();
+            let Some(chat) = shared.registered_chats.get_mut(id).filter(loading) else {
+                return Ok(());
+            };
+            chat.merge(batch);
+            shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
+        }
+        loop {
+            let mut shared = self.lock();
+            let snapshot = |chat: &mut Chat| (chat.revision(), Arc::clone(&chat.turns), chat.state.leaf.clone());
+            let Some((revision, read, leaf)) = shared.registered_chats.get_mut(id).filter(loading).map(snapshot) else {
+                return Ok(());
+            };
+            drop(shared);
+            let finished = chat::Finished::new(&reader, read, leaf.as_deref())?;
+            let mut shared = self.lock();
+            let Some(chat) = shared.registered_chats.get_mut(id).filter(loading) else {
+                return Ok(());
+            };
+            if chat.revision() == revision {
+                let read = chat.land_load(finished);
+                shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
+                drop(shared);
+                drop(read);
+                info!("Loaded chat {id}: {} turns", reader.read());
+                return Ok(());
+            }
+        }
+    }
+
+    fn fail_load(&self, id: &str, opening: u64, error: Error) -> Option<Error> {
+        let mut guard = self.lock();
+        let shared = &mut *guard;
+        if !shared.registered_chats.get(id).is_some_and(|chat| chat.opening == opening) {
+            return None;
+        }
+        let chat = shared.registered_chats.remove(id).expect("the chat is open");
+        error!("Could not load chat {id}: {}", Chain(&error));
+        let name = catalog::display_name(&chat.meta());
+        self.put_away(shared, chat);
+        Some(Error::NotLoaded { chat: name, source: Box::new(error) })
+    }
+
+    fn load_chat(&self, id: &str, viewed: bool, rows: usize) -> Result<Opened> {
+        let reopened =
+            |runtime: &Runtime, id: String| Ok((viewed.then(|| runtime.chat_view(&id)).transpose()?, id, None));
         let id = self.lock().resolve(id);
         if self.normalize_if_open(&id) {
             return reopened(self, id);
@@ -457,13 +538,14 @@ impl Runtime {
         };
         let amend =
             |state: &mut chat::State| queued.iter().fold(false, |changed, rewrite| (rewrite.apply)(state) | changed);
-        let mut chat = match Chat::load_amended(&path, &config, amend) {
+        let (mut chat, reader) = match Chat::open(&path, &config, rows, amend) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
         accounts::adopt_chat_key(&self.auth, &mut chat, &config)?;
         chat.prompt_total = self.recorded_prompt_total(&chat, &path)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
+        let opening;
         {
             let mut guard = self.lock();
             let shared = &mut *guard;
@@ -483,11 +565,12 @@ impl Runtime {
             }
             shared.rewrites.retain(|pending| !rewrites.iter().any(|rewrite| rewrite.same(pending)));
             let chat = shared.opening(chat);
+            opening = chat.opening;
             shared.registered_chats.insert(id.clone(), chat);
             info!("Opened chat {id}");
         }
         self.start_connection_metadata_refresh(&id);
-        Ok((view, id))
+        Ok((view, id, reader.map(|reader| (opening, reader))))
     }
 
     fn normalize_if_open(&self, id: &str) -> bool {
@@ -511,21 +594,27 @@ impl Runtime {
             info!("Discarded temporary chat {id}");
             return Ok(false);
         }
-        let Some(mut chat) = shared.registered_chats.remove(id) else {
+        let Some(chat) = shared.registered_chats.remove(id) else {
             return Ok(false);
         };
-        let pending = chat.unwritten() || shared.writing.iter().any(|writing| writing == id);
-        if pending {
-            chat.prompt_total = None;
-            let entry = catalog::entry(chat.meta(), self.chat_path(shared, &chat), shared.catalog.get(id));
-            shared.catalog.insert(id.to_owned(), entry);
-            shared.closed.insert(id.to_owned(), chat);
-        } else {
-            shared.cleanups.push(id.to_owned());
-        }
+        let pending = self.put_away(shared, chat);
         drop(guard);
         info!("Closed chat {id}");
         Ok(pending)
+    }
+
+    fn put_away(&self, shared: &mut Shared, mut chat: Chat) -> bool {
+        let id = chat.id.clone();
+        let pending = chat.unwritten() || shared.writing.contains(&id);
+        if pending {
+            chat.prompt_total = None;
+            let entry = catalog::entry(chat.meta(), self.chat_path(shared, &chat), shared.catalog.get(&id));
+            shared.catalog.insert(id.clone(), entry);
+            shared.closed.insert(id, chat);
+        } else {
+            shared.cleanups.push(id);
+        }
+        pending
     }
 
     pub fn saving(&self) -> Vec<String> {
@@ -623,14 +712,10 @@ impl Runtime {
     }
 
     pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {
-        let streaming = self.with_chat(chat_id, |chat| {
-            turn_id.map(|id| chat.find_turn(id)).transpose()?;
-            Ok::<_, chat::Error>(chat.streaming)
-        })??;
-        if streaming {
-            self.stop_running(chat_id)?;
-        }
-        self.change_chat(chat_id, |chat| chat.switch_leaf(turn_id))
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            chat.switch_leaf(turn_id)
+        })
     }
 
     fn stop_running(&self, chat_id: &str) -> Result<()> {
@@ -641,9 +726,11 @@ impl Runtime {
     }
 
     pub fn restart_chat(&self, chat_id: &str) -> Result<()> {
-        self.stop_running(chat_id)?;
         let config = self.config();
-        self.change_chat(chat_id, |chat| chat.restart(&config))
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            chat.restart(&config)
+        })
     }
 
     pub fn set_tree_view(&self, chat_id: &str, kind: TreeViewKind) -> Result<()> {

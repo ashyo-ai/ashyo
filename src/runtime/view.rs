@@ -1,6 +1,6 @@
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
-use crate::view::{self, ChatSettings, ChatView, LibraryItem, TreeView, TurnView};
+use crate::view::{self, ChatSettings, ChatView, LibraryItem, LoadView, TreeView, TurnView};
 
 use super::{CatalogEntry, Error, Result, Runtime};
 
@@ -15,6 +15,10 @@ impl Runtime {
         let config = shared.config.clone();
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
         Ok(ChatView::new(chat, &config, temporary))
+    }
+
+    pub fn load_view(&self, chat_id: &str, top: Option<&str>) -> Option<LoadView> {
+        self.lock().open_chat(chat_id).map(|chat| LoadView::new(chat, top))
     }
 
     pub fn turn_view(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {

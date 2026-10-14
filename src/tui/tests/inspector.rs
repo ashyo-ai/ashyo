@@ -185,7 +185,6 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
     let itemization = context::Itemization { status, prompt, moved: false };
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     press(&mut app, &[KeyCode::Tab]);
-    let width = usize::from(box_areas(Rect::new(0, 0, 120, 40)).2.width);
     let padded = |rows: &[String], lead: &str, count: &str| {
         let row = rows.iter().find(|row| row.starts_with(lead)).unwrap_or_else(|| panic!("no row {lead:?}"));
         let gap = row.strip_prefix(lead).and_then(|rest| rest.strip_suffix(count));
@@ -196,6 +195,7 @@ fn an_itemization_breakdown_row_right_aligns_its_count() {
         row.chars().count()
     };
     let rows = box_at(&mut app, 120, 40).1;
+    let width = usize::from(app.box_areas().2.width);
     assert_eq!(padded(&rows, "▶ Chat Message Hello there", "4 tokens"), width, "a short preview's count ends the row");
     let long = rows.iter().find(|row| row.starts_with("▶ Chat Message · Turn 3")).unwrap();
     assert!(long.ends_with("… 40 tokens"), "the cut, one space, the count: {long:?}");
@@ -219,7 +219,7 @@ fn a_moved_replys_itemization_notes_its_context_is_from_before_the_move() {
     assert_hides(&mut app, "Moved after it was generated.");
     open(&mut app, true);
     let buffer = draw(&mut app, 160, 50);
-    let (_, _, window) = box_areas(buffer.area);
+    let (_, _, window) = app.box_areas();
     let note = row_of(&buffer, NOTE);
     assert!(row(&buffer, note - 1).contains(ItemizationStatus::Recorded.description()), "under the status description");
     assert_eq!(cells(&buffer, note + 1, window.x, window.right()).trim(), "", "before the blank row");
@@ -237,7 +237,7 @@ fn a_drag_on_a_cluster_in_the_prompt_as_sent_takes_it_whole() {
     app.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     let buffer = draw(&mut app, 60, 24);
-    let window = box_areas(buffer.area).2;
+    let window = app.box_areas().2;
     let y = row_of(&buffer, "a\u{2665}");
     let x = (window.x..window.right()).find(|&x| buffer[(x, y)].symbol().starts_with('\u{2665}')).unwrap();
     assert_eq!(drag_select(&mut app, (x - 1, y), (x + 1, y)), format!("a{heart}"), "its second cell takes it whole");
@@ -257,7 +257,7 @@ fn the_prompt_as_sent_selects_and_copies_exactly() {
     press(&mut app, &[KeyCode::Tab, KeyCode::Tab]);
     ctrl(&mut app, 'a');
     let buffer = draw(&mut app, 60, 24);
-    let window = box_areas(buffer.area).2;
+    let window = app.box_areas().2;
     let (lead, long) = (row_of(&buffer, "  Leading spaces."), row_of(&buffer, "A line long"));
     let band = |buffer: &Buffer, y: u16| {
         let x: Vec<u16> = (0..buffer.area.width).filter(|&x| buffer[(x, y)].bg == selection).collect();
@@ -318,7 +318,7 @@ fn the_prompt_boxes_build_their_rows_only_when_what_they_show_changes() {
         assert_eq!(fits(&mut app, &frame), 1, "{key:?} rebuilds");
     }
     assert_eq!((fits(&mut app, &frame), fits(&mut app, &resize)), (0, 1), "the prompt as sent, then a resize");
-    let window = box_areas(Rect::new(0, 0, 100, 40)).2;
+    let window = app.box_areas().2;
     let (x, y) = (window.x + 2, window.y + 8);
     let mouse = |app: &mut App| {
         click(app, x, y);

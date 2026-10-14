@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::domain::collapse_extra_whitespace;
+use super::database::{Batch, Reader};
+use super::domain::{Placement, Revision, collapse_extra_whitespace};
 use super::settings::KINDS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
 use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
@@ -49,6 +50,23 @@ fn duration(turn: &Turn) -> f64 {
     turn.active().map_or(0.0, Message::duration)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unloaded {
+    pub above: usize,
+    pub path: bool,
+    pub read: usize,
+    pub total: usize,
+    seconds: f64,
+    personas: Vec<String>,
+    characters: Vec<String>,
+}
+
+fn joined(stored: &[String], loaded: &[String]) -> Vec<String> {
+    let mut names = stored.to_vec();
+    names.extend(loaded.iter().filter(|name| !stored.contains(name)).cloned());
+    names
+}
+
 #[derive(Debug, Default)]
 pub struct Tally(RefCell<Option<Tallied>>);
 
@@ -82,17 +100,21 @@ impl PartialEq for Tally {
 impl Named {
     fn new(turns: &[Turn], role: Role) -> Named {
         let mut named = Named { role, names: Vec::new(), firsts: Vec::new() };
+        named.extend(turns);
+        named
+    }
+
+    fn extend(&mut self, turns: &[Turn]) {
         for turn in turns {
             read_turn();
             for message in &turn.alternates {
                 let name = message.participant();
-                if message.role() == role && !named.names.iter().any(|known| known == name) {
-                    named.names.push(name.to_owned());
-                    named.firsts.push(turn.id.clone());
+                if message.role() == self.role && !self.names.iter().any(|known| known == name) {
+                    self.names.push(name.to_owned());
+                    self.firsts.push(turn.id.clone());
                 }
             }
         }
-        named
     }
 
     fn holds(&self, chat: &Chat, id: &str) -> bool {
@@ -119,14 +141,24 @@ impl Named {
 
 impl Tallied {
     fn new(turns: &[Turn]) -> Tallied {
-        let durations: HashMap<String, f64> =
-            turns.iter().inspect(|_| read_turn()).map(|turn| (turn.id.clone(), duration(turn))).collect();
-        Tallied {
-            seconds: turns.iter().filter_map(|turn| durations.get(&turn.id)).sum(),
-            durations,
-            personas: Named::new(turns, Role::User),
-            characters: Named::new(turns, Role::Assistant),
+        let mut tallied = Tallied {
+            durations: HashMap::new(),
+            seconds: 0.0,
+            personas: Named::new(&[], Role::User),
+            characters: Named::new(&[], Role::Assistant),
+        };
+        tallied.extend(turns);
+        tallied
+    }
+
+    fn extend(&mut self, turns: &[Turn]) {
+        for turn in turns {
+            let seconds = duration(turn);
+            self.seconds += seconds;
+            self.durations.insert(turn.id.clone(), seconds);
         }
+        self.personas.extend(turns);
+        self.characters.extend(turns);
     }
 
     fn update(&mut self, chat: &Chat) {
@@ -142,6 +174,23 @@ impl Tallied {
         }
         self.personas.update(chat);
         self.characters.update(chat);
+    }
+}
+
+pub(crate) struct Finished {
+    turns: Vec<Turn>,
+    placement: Placement,
+    tally: Tally,
+}
+
+impl Finished {
+    pub(crate) fn new(reader: &Reader, read: Arc<Vec<Turn>>, leaf: Option<&str>) -> Result<Finished> {
+        reader.finish(&read)?;
+        let mut turns: Vec<(i64, Turn)> = reader.seqs.iter().copied().zip(Arc::unwrap_or_clone(read)).collect();
+        turns.sort_unstable_by_key(|&(seq, _)| seq);
+        let turns: Vec<Turn> = turns.into_iter().map(|(_, turn)| turn).collect();
+        let tally = Tally(RefCell::new(Some(Tallied::new(&turns))));
+        Ok(Finished { placement: Placement::new(&turns, leaf), tally, turns })
     }
 }
 
@@ -182,19 +231,27 @@ impl Chat {
 
     pub fn meta(&self) -> Meta {
         let tallied = self.tallied();
+        let (seconds, personas, characters) = match &self.unloaded {
+            None => (tallied.seconds, tallied.personas.names.clone(), tallied.characters.names.clone()),
+            Some(unloaded) => (
+                tallied.seconds + unloaded.seconds.max(0.0),
+                joined(&unloaded.personas, &tallied.personas.names),
+                joined(&unloaded.characters, &tallied.characters.names),
+            ),
+        };
         Meta {
             id: self.id.clone(),
             name: self.name.clone(),
             time_created: self.time_created,
             time_modified: self.time_modified,
             time_saved: self.time_saved,
-            duration: tallied.seconds.round_ties_even() as u64,
+            duration: seconds.round_ties_even() as u64,
             turn_count: self.item_count() as u64,
             last_message_excerpt: self.standing_excerpt(),
             persona: self.state.participants.persona.preset.clone(),
-            personas: tallied.personas.names.clone(),
+            personas,
             character: self.state.participants.character.preset.clone(),
-            characters: tallied.characters.names.clone(),
+            characters,
         }
     }
 
@@ -203,11 +260,41 @@ impl Chat {
     }
 
     pub fn load(path: &Path, config: &Config) -> Result<Chat> {
-        Chat::load_amended(path, config, |_| false)
+        let (mut chat, reader) = Chat::open(path, config, usize::MAX, |_| false)?;
+        if let Some(mut reader) = reader {
+            while let Some(batch) = reader.next(usize::MAX)? {
+                chat.merge(batch);
+            }
+            chat.finish_load(&reader)?;
+        }
+        Ok(chat)
     }
 
-    pub(crate) fn load_amended(path: &Path, config: &Config, amend: impl FnOnce(&mut State) -> bool) -> Result<Chat> {
-        let mut chat = Chat::from_bundle(Bundle::open(path)?);
+    pub(crate) fn open(
+        path: &Path,
+        config: &Config,
+        rows: usize,
+        amend: impl FnOnce(&mut State) -> bool,
+    ) -> Result<(Chat, Option<Reader>)> {
+        let (bundle, reader) = Reader::open(path, rows)?;
+        let read: f64 = bundle.turns.iter().map(duration).sum();
+        let unloaded = Unloaded {
+            above: if reader.path_read() { 0 } else { (bundle.meta.turn_count as usize).saturating_sub(reader.read()) },
+            path: reader.path_read(),
+            read: reader.read(),
+            total: reader.total,
+            seconds: bundle.meta.duration as f64 - read,
+            personas: bundle.meta.personas.clone(),
+            characters: bundle.meta.characters.clone(),
+        };
+        let mut chat = Chat { unloaded: Some(unloaded), ..Chat::from_bundle(bundle) };
+        let reader = match reader.read() < reader.total {
+            true => Some(reader),
+            false => {
+                chat.finish_load(&reader)?;
+                None
+            }
+        };
         if amend(&mut chat.state) {
             chat.unsaved.change_state();
         }
@@ -215,7 +302,39 @@ impl Chat {
         drop(chat.tallied());
         #[cfg(test)]
         LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Ok(chat)
+        Ok((chat, reader))
+    }
+
+    pub(crate) fn merge(&mut self, batch: Batch) {
+        let Some(unloaded) = &mut self.unloaded else {
+            return;
+        };
+        unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
+        unloaded.read = batch.read;
+        if batch.path {
+            unloaded.above = unloaded.above.saturating_sub(batch.turns.len());
+        }
+        if batch.path_read {
+            (unloaded.path, unloaded.above) = (true, 0);
+        }
+        if let Some(tallied) = self.tally.0.get_mut() {
+            tallied.extend(&batch.turns);
+        }
+        let from = self.turns.len();
+        self.turns_mut().extend(batch.turns);
+        self.place_merged(from, batch.path);
+    }
+
+    pub(crate) fn finish_load(&mut self, reader: &Reader) -> Result<()> {
+        let finished = Finished::new(reader, std::mem::take(&mut self.turns), self.state.leaf.as_deref())?;
+        self.land_load(finished);
+        Ok(())
+    }
+
+    pub(crate) fn land_load(&mut self, finished: Finished) -> Arc<Vec<Turn>> {
+        self.revision = Revision::default();
+        (self.placement, self.tally, self.unloaded) = (finished.placement, finished.tally, None);
+        std::mem::replace(&mut self.turns, Arc::new(finished.turns))
     }
 }
 

@@ -98,6 +98,13 @@ pub enum StreamEvent {
         chat_id: String,
         error: Error,
     },
+    Loaded {
+        chat_id: String,
+    },
+    LoadFailed {
+        chat_id: String,
+        error: Error,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -644,7 +651,9 @@ impl<'a> Connection<'a> {
             | StreamEvent::Flushed { .. }
             | StreamEvent::Rescanned
             | StreamEvent::Opened { .. }
-            | StreamEvent::OpenFailed { .. } => {}
+            | StreamEvent::OpenFailed { .. }
+            | StreamEvent::Loaded { .. }
+            | StreamEvent::LoadFailed { .. } => {}
         }
         Runtime::end_generation(&mut shared, chat_id);
         if let Some(chat) = shared.open_chat(chat_id)

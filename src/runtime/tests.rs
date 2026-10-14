@@ -87,7 +87,7 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
     fs::remove_file(&messages).unwrap();
     assert!(std::process::Command::new("mkfifo").arg(&messages).status().unwrap().success());
     let events = runtime.stream_events();
-    runtime.start_open_chat(&id);
+    runtime.start_open_chat(&id, 24);
     let mut pipe = fs::OpenOptions::new().write(true).open(&messages).unwrap();
     let held = runtime.state.shared.try_lock().expect("the read holds no lock");
     pipe.write_all(written.as_bytes()).unwrap();
@@ -108,6 +108,92 @@ fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
     assert_eq!(opened, id);
     assert_eq!(view.name.as_deref(), Some("Tea"), "the view arrives ready with the event");
     assert_eq!(runtime.with_chat(&id, |chat| chat.name.clone()).unwrap(), Some("Tea".to_owned()));
+}
+
+fn awaited(events: &std::sync::mpsc::Receiver<StreamEvent>, done: impl Fn(&StreamEvent) -> bool) -> StreamEvent {
+    loop {
+        let event = events.recv_timeout(Duration::from_secs(10)).expect("the event arrives");
+        if done(&event) {
+            return event;
+        }
+    }
+}
+
+#[test]
+fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending() {
+    let runtime = test_runtime("open", "in-parts");
+    let events = runtime.stream_events();
+    let values = json!({"description": "Gone soon."});
+    runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
+    let id = runtime.create_chat(None);
+    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ghost".to_owned()))).unwrap();
+    for n in 0..4 {
+        runtime.add_message(&id, chat::Role::User, &format!("Message {n}.")).unwrap();
+    }
+    runtime.flush();
+    runtime.close_chat(&id).unwrap();
+    let path = runtime.catalog_entry(&id).unwrap().path;
+    let whole = Bundle::open(&path).unwrap();
+    let count = whole.turns.len();
+    runtime.start_open_chat(&id, 2);
+    let StreamEvent::Opened { view, .. } = awaited(&events, |event| matches!(event, StreamEvent::Opened { .. })) else {
+        unreachable!()
+    };
+    let indices: Vec<usize> = view.turns.iter().map(|turn| turn.index).collect();
+    assert_eq!(
+        (indices, view.above, view.loading),
+        (vec![count - 2, count - 1], count - 2, Some((2, count))),
+        "the screen's turns first, numbered from the stored path length"
+    );
+    let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();
+    awaited(&events, |event| matches!(event, StreamEvent::Loaded { .. }) && loaded(&runtime));
+    assert_eq!(runtime.with_chat(&id, |chat| chat.to_bundle().turns).unwrap(), whole.turns, "then the rest");
+    runtime.close_chat(&id).unwrap();
+    let (_, _, rest) = runtime.load_chat(&id, false, 1).unwrap();
+    let (opening, reader) = rest.expect("more to read");
+    let exported =
+        runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &path.with_extension("txt"));
+    assert!(matches!(exported, Err(Error::Chat(chat::Error::StillLoading))), "no export until it is in: {exported:?}");
+    let message = runtime.with_chat(&id, |chat| chat.turns[0].alternates[0].id().to_owned()).unwrap();
+    let itemized = runtime.read_message_itemization(&id, &message).map(|_| ());
+    assert!(matches!(itemized, Err(Error::Chat(chat::Error::StillLoading))), "nor Itemization: {itemized:?}");
+    runtime.close_chat(&id).unwrap();
+    runtime.load_rest(&id, opening, reader).unwrap();
+    assert!(runtime.with_chat(&id, |_| ()).is_err(), "a load stops once its chat closes");
+    let (_, _, rest) = runtime.load_chat(&id, false, 1).unwrap();
+    let (opening, reader) = rest.expect("more to read");
+    let opened = thread::scope(|scope| {
+        let opened = scope.spawn(|| runtime.open_chat(&id).unwrap());
+        thread::sleep(Duration::from_millis(50));
+        runtime.load_rest(&id, opening, reader).unwrap();
+        opened.join().unwrap()
+    });
+    assert_eq!(opened.to_bundle().turns, whole.turns, "an open waits for the chat's load to finish");
+    runtime.close_chat(&id).unwrap();
+    runtime.delete_preset(Kind::Persona, "Ghost").unwrap();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.execute("UPDATE turn SET active = 9 WHERE seq = 0", []).unwrap();
+    drop(connection);
+    runtime.start_open_chat(&id, 2);
+    let failed = awaited(&events, |event| matches!(event, StreamEvent::LoadFailed { .. }));
+    assert!(matches!(failed, StreamEvent::LoadFailed { error: Error::NotLoaded { .. }, .. }), "{failed:?}");
+    assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)), "the chat closes");
+    assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona rewrite it took on opening");
+    assert!(runtime.flush().is_empty());
+    assert_ne!(chat::listing(&path).unwrap().persona, "Ghost", "committed");
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.execute("UPDATE turn SET active = 0 WHERE seq = 0", []).unwrap();
+    drop(connection);
+    let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id.clone();
+    runtime.switch_leaf(&id, Some(&fork)).unwrap();
+    runtime.close_chat(&id).unwrap();
+    runtime.flush();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.execute(&format!("UPDATE turn SET parent = id WHERE seq = {}", count - 1), []).unwrap();
+    drop(connection);
+    let opened = runtime.open_chat(&id).map(|chat| chat.id);
+    let cause = |error: &Error| error.to_string().contains("a turn's parent");
+    assert!(matches!(&opened, Err(Error::NotLoaded { source, .. }) if cause(source)), "{opened:?}");
 }
 
 #[test]
@@ -199,7 +285,7 @@ fn a_migration_starts_once_no_chat_streams_runs_to_its_end_and_counts_as_saving(
     let stream = |on: bool| runtime.with_chat(&other, |chat| chat.streaming = on).unwrap();
     stream(true);
     let events = runtime.stream_events();
-    runtime.start_open_chat(&id);
+    runtime.start_open_chat(&id, 24);
     thread::sleep(Duration::from_millis(250));
     assert!(!ENTERED.load(Ordering::SeqCst), "no migration starts while a chat streams");
     assert!(runtime.saving().is_empty(), "waiting to start is not saving");

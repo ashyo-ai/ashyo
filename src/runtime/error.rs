@@ -48,6 +48,8 @@ pub enum Error {
     Panicked(&'static str),
     #[error("Could not save {chat}: {source}")]
     NotSaved { chat: String, source: Box<Error> },
+    #[error("Could not load {chat}: {source}")]
+    NotLoaded { chat: String, source: Box<Error> },
     #[error("{chat} still names the old {noun} {name:?}: {source}")]
     StillNamed { chat: String, noun: String, name: String, source: Box<Error> },
 }
@@ -125,6 +127,7 @@ impl Error {
             | Error::Auth(_)
             | Error::Panicked(_)
             | Error::NotSaved { .. }
+            | Error::NotLoaded { .. }
             | Error::StillNamed { .. } => false,
         }
     }

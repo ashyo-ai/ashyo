@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(runtime.saving(), std::slice::from_ref(&chat_id));
         let loads = || chat::LOADS.load(std::sync::atomic::Ordering::SeqCst);
         let before = loads();
-        runtime.start_open_chat(&chat_id);
+        runtime.start_open_chat(&chat_id, 24);
         thread::sleep(Duration::from_millis(50));
         assert_eq!(loads(), before, "nothing read while the write is pending");
         runtime.flush();

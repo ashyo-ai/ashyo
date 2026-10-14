@@ -104,7 +104,6 @@ pub struct Live {
     pub started: Instant,
     pub turn: Option<TurnView>,
     pub received: bool,
-    pub switched: bool,
 }
 
 impl Live {
@@ -119,7 +118,6 @@ impl Live {
             started,
             turn: None,
             received: false,
-            switched: false,
         }
     }
 }
@@ -455,7 +453,7 @@ impl App {
     }
 
     pub fn open_tree(&mut self) {
-        let Some(chat) = &self.chat else {
+        let Some(chat) = self.chat.as_ref().filter(|chat| chat.view.loading.is_none()) else {
             return;
         };
         let opened = (self.runtime.tree_revision(&chat.id))
@@ -478,9 +476,6 @@ impl App {
         chat.mark = None;
         chat.edit = None;
         chat.selecting = None;
-        if let Some(live) = &mut chat.live {
-            live.switched = true;
-        }
         self.menu = None;
         self.selection = Selection::default();
         self.transcript.anchor = None;
@@ -625,6 +620,8 @@ impl App {
         let runtime = Arc::clone(&self.runtime);
         match action {
             Action::Fail(failure) => return Err(failure),
+            Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
+                if self.chat.as_ref().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
                     self.close_picker();
@@ -1024,7 +1021,14 @@ impl App {
             Action::StartExport => {
                 self.refuse_streaming()?;
                 let include = Include::from_ui(&self.ui);
-                if let Some(Surface::Picker(picker)) = self.boxes.last_mut() {
+                let opening = self.opening.iter().map(|(id, _)| id.clone());
+                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.view.loading.is_some()))
+                    .map(|chat| chat.id.clone())
+                    .chain(opening)
+                    .collect();
+                if let Some(Surface::Picker(picker)) = self.boxes.last_mut()
+                    && !picker.chosen().is_some_and(|entry| loading.contains(&entry.id))
+                {
                     picker.ask_format(include);
                 }
             }
@@ -1063,7 +1067,7 @@ impl App {
         let opening = match picked {
             Some(at) => self.opening.remove(at),
             None => {
-                self.runtime.start_open_chat(&id);
+                self.runtime.start_open_chat(&id, self.transcript_rows());
                 let label = self.chat_label(&id);
                 (id, label)
             }
@@ -1136,7 +1140,7 @@ impl App {
         }
         let newest = self.opening.last().is_some_and(|(id, _)| id == chat_id);
         self.opening.retain(|(id, _)| id != chat_id);
-        let (chat, blocks) = match laid {
+        let (mut chat, blocks) = match laid {
             Ok(laid) => laid,
             Err(failure) => {
                 self.fail(failure);
@@ -1145,12 +1149,38 @@ impl App {
                 return;
             }
         };
+        chat.sync(&self.runtime);
         let transcript = Transcript { blocks, ..Transcript::bottom() };
         if newest && self.chat.is_none() {
             self.show_chat(chat, transcript);
         } else {
             self.parked.insert(0, (chat, transcript));
         }
+        self.refresh();
+    }
+
+    fn lay_parked(&mut self, chat_id: &str) {
+        let (screen, now, ui) = (self.size.0, self.now(), &self.ui);
+        let Some((chat, transcript)) = self.parked.iter_mut().find(|(chat, _)| chat.id == chat_id) else {
+            return;
+        };
+        let column = chat.column(ui) as u16;
+        let (width, page) = (super::frame::width_at(screen, ui, column), super::frame::page_at(screen, ui, column));
+        if let Some(next) = chat.arrange(&mut transcript.blocks, &Look { width, page, focused: false, now, ui }) {
+            transcript.blocks.adopt(next);
+        }
+    }
+
+    fn load_failed(&mut self, chat_id: &str, failure: Failure) {
+        self.opening.retain(|(id, _)| id != chat_id);
+        self.parked.retain(|(chat, _)| chat.id != chat_id);
+        if self.chat.as_ref().is_some_and(|chat| chat.id == chat_id) {
+            self.chat = None;
+            self.show_next();
+        } else {
+            self.unopened();
+        }
+        self.fail(failure);
         self.refresh();
     }
 
@@ -1500,6 +1530,15 @@ impl App {
             }
             StreamEvent::Opened { chat_id, id, view } => self.opened(&chat_id, Ok((id, *view))),
             StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
+            StreamEvent::Loaded { chat_id } => {
+                let runtime = Arc::clone(&self.runtime);
+                if let Some(chat) = self.open_chat_mut(&chat_id) {
+                    chat.sync(&runtime);
+                }
+                self.lay_parked(&chat_id);
+                self.relist_menu();
+            }
+            StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.into()),
             StreamEvent::Saved { .. } => {
                 if !self.saving.is_empty() {
                     let unwritten = self.runtime.unwritten();
@@ -1721,15 +1760,7 @@ impl App {
     }
 
     fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
-        let runtime = Arc::clone(&self.runtime);
-        let Some(chat) = self.open_chat_mut(chat_id) else {
-            return;
-        };
-        if chat.live.as_ref().is_some_and(|live| live.switched) {
-            if let Err(e) = chat.reproject(&runtime) {
-                self.fail(e.into());
-            }
-        } else if let Some(turn) = turn {
+        if let (Some(chat), Some(turn)) = (self.open_chat_mut(chat_id), turn) {
             chat.put(turn);
         }
     }

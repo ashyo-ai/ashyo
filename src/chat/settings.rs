@@ -650,7 +650,7 @@ impl Chat {
     fn holds_only_greetings(&self) -> bool {
         let greeting =
             |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
-        matches!(self.turns.as_slice(), [turn] if turn.alternates.iter().all(greeting))
+        self.unloaded.is_none() && matches!(self.turns.as_slice(), [turn] if turn.alternates.iter().all(greeting))
     }
 
     pub fn update_settings(&mut self, config: &mut Config, patch: &SettingsPatch) -> Result<()> {
@@ -664,7 +664,7 @@ impl Chat {
                 }
                 self.state.leaf = None;
             }
-            if self.turns.is_empty() {
+            if self.turns.is_empty() && self.unloaded.is_none() {
                 self.insert_selected_character_greetings(config)?;
             }
         }

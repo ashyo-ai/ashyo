@@ -45,7 +45,7 @@ use super::editor::Editor;
 use super::field::{Field, Target};
 use super::files::Asking;
 use super::format::{self, width, wrap, wrap_ranges};
-use super::frame::{Layout, QUIT_QUESTION, box_areas};
+use super::frame::{Layout, QUIT_QUESTION};
 use super::input::{NO_CHAT, OPENING, SAVING};
 use super::inspector::{FITTED_PROMPTS, Inspector, Itemization, View as ItemizationView};
 use super::library::{DELETE_ITEM, EMPTY, Library, NEW_ITEM};
@@ -168,7 +168,7 @@ fn picker_box(app: &mut App) -> (String, Vec<String>) {
 
 fn box_at(app: &mut App, width: u16, height: u16) -> (String, Vec<String>) {
     let buffer = draw(app, width, height);
-    let (_, title, _) = box_areas(buffer.area);
+    let (_, title, _) = app.box_areas();
     let window = app.box_content().0;
     let title = cells(&buffer, title.y, title.x, title.right()).trim_end().to_owned();
     let bar = window.right() - 1;
@@ -363,7 +363,7 @@ fn assert_refused(app: &mut App, why: &str) {
 }
 
 fn refused(app: &mut App) -> Option<String> {
-    assert_eq!(take_report(app), None, "a refusal next to its input is not on the status row");
+    assert_eq!(take_report(app), None, "a refusal next to its input is no notice");
     let board = match app.boxes.last() {
         Some(Surface::Settings(settings)) => settings.refusal.clone(),
         Some(Surface::Library(library)) => library.refusal.clone(),
@@ -1149,7 +1149,7 @@ const TREE_ROWS: [&str; 5] = [
 fn tree_colors(app: &mut App) -> Vec<(Color, bool)> {
     let rows = tree_box(app).1;
     let buffer = draw(app, 120, 30);
-    let (_, _, window) = box_areas(buffer.area);
+    let (_, _, window) = app.box_areas();
     (rows.iter().zip(window.y + 1..))
         .map(|(row, y)| {
             let name = row.chars().position(|c| c.is_alphabetic() || c == '[').unwrap() as u16;

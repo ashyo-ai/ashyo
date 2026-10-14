@@ -1,7 +1,6 @@
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::app::Report;
 use super::chat::Chat;
 use super::format::{spans_width, width};
 use super::theme::{P, fg};
@@ -50,13 +49,8 @@ pub fn bar(percent: f64, cells: usize) -> Vec<Span<'static>> {
     spans
 }
 
-pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Line<'static> {
+pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
     let base = fg(P.dim);
-    let suffix = report.map(|report| match report {
-        Report::Failure(message) => Span::styled(format!(" {message}"), fg(P.error)),
-        Report::Notice(message) => Span::styled(format!(" {message}"), fg(P.muted)),
-    });
-    let suffix_width = suffix.as_ref().map_or(0, |span| width(&span.content));
     let mut left: Vec<Vec<Span<'static>>> = Vec::new();
     let mut right = None;
     if let Some(chat) = chat {
@@ -97,21 +91,20 @@ pub fn line(chat: Option<&Chat>, report: Option<&Report>, columns: usize) -> Lin
     let mut spans = joined(&left);
     let left_width = spans_width(&spans);
     let gap = if left.is_empty() { 0 } else { RIGHT_GAP };
-    if right.as_ref().is_some_and(|(_, text)| left_width + gap + width(text) + suffix_width > columns) {
+    if right.as_ref().is_some_and(|(_, text)| left_width + gap + width(text) > columns) {
         right = None;
     }
-    while left.len() > 1 && spans_width(&spans) + suffix_width > columns {
+    while left.len() > 1 && spans_width(&spans) > columns {
         left.remove(1);
         spans = joined(&left);
     }
     if let Some((percent, text)) = right {
         let left_width = spans_width(&spans);
-        let cells = columns.saturating_sub(left_width + width(&text) + gap + suffix_width).min(MAX_BAR_CELLS);
+        let cells = columns.saturating_sub(left_width + width(&text) + gap).min(MAX_BAR_CELLS);
         let tail = [bar(percent, cells), vec![Span::styled(text, base)]].concat();
-        let pad = columns.saturating_sub(left_width + spans_width(&tail) + suffix_width);
+        let pad = columns.saturating_sub(left_width + spans_width(&tail));
         spans.push(Span::styled(" ".repeat(pad.max(gap)), base));
         spans.extend(tail);
     }
-    spans.extend(suffix);
     Line::from(spans).style(Style::new())
 }

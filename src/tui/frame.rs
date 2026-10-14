@@ -9,7 +9,7 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, End, Focus, Surface};
+use super::app::{App, End, Focus, Report, Surface};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
@@ -106,13 +106,11 @@ impl Layout {
     }
 }
 
-pub fn box_areas(screen: Rect) -> (Rect, Rect, Rect) {
-    let (w, h) = (screen.width, screen.height);
+pub fn box_areas(screen: Rect, notice: u16) -> (Rect, Rect, Rect) {
+    let w = screen.width;
     let width = (w * 3 / 4).clamp(24, 24.max(w.saturating_sub(2)));
-    let height = (h * 3 / 4).clamp(6, 6.max(h.saturating_sub(2)));
     let x = w.saturating_sub(width) / 2;
-    let y = h.saturating_sub(height) / 2;
-    let border = Rect::new(x + 1, y, width.saturating_sub(2), height).intersection(screen);
+    let border = Rect::new(x + 1, 1, width.saturating_sub(2), notice.saturating_sub(2)).intersection(screen);
     let content =
         Rect::new(border.x + 2, border.y + 1, border.width.saturating_sub(4), border.height.saturating_sub(2));
     let title = Rect { height: 1, ..content };
@@ -240,12 +238,34 @@ impl App {
         }
     }
 
+    pub fn aside(&self) -> Option<Line<'static>> {
+        let (text, color) = match (&self.refusal, &self.notice) {
+            (Some(refusal), _) => (refusal.clone(), P.error),
+            (None, Some(Report::Failure(message))) => (message.clone(), P.error),
+            (None, Some(Report::Notice(message))) => (message.clone(), P.muted),
+            (None, None) => {
+                let (read, total) = self.chat.as_ref()?.view.loading?;
+                let count = |turns: usize| status::count(turns as i64);
+                (format!("loading {}/{} messages", count(read), count(total)), P.muted)
+            }
+        };
+        Some(Line::styled(truncate(&text, self.text_width()), fg(color)))
+    }
+
+    pub fn transcript_rows(&self) -> usize {
+        usize::from(self.layout_with(0).transcript).max(1)
+    }
+
+    pub fn box_areas(&self) -> (Rect, Rect, Rect) {
+        box_areas(self.frame_area(), self.layout.composer_top().saturating_sub(1))
+    }
+
     fn layout_with(&self, dock: usize) -> Layout {
         let prompt = self.docked_prompt().then(|| {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
-        let refused = self.refusal.is_some();
+        let refused = self.aside().is_some();
         Layout::new(self.size.1, self.live().is_some(), prompt, refused, self.composer_text_rows(), dock)
     }
 
@@ -293,7 +313,7 @@ impl App {
                 line.spans.splice(0..0, [Span::styled("find", fg(P.accent)), Span::raw(" / ")]);
                 line
             }
-            None => status::line(self.chat.as_ref(), self.notice.as_ref(), area.width.into()),
+            None => status::line(self.chat.as_ref(), area.width.into()),
         };
         put(frame.buffer_mut(), 0, self.layout.status_top(), &status, area.width);
         self.render_box(frame);
@@ -481,8 +501,7 @@ impl App {
         let body = usize::from(self.layout.body);
         let text = self.text_width();
         let buffer = frame.buffer_mut();
-        if let Some(refusal) = &self.refusal {
-            let line = Line::styled(truncate(refusal, text), fg(P.error));
+        if let Some(line) = self.aside() {
             put(buffer, COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
         }
         self.rule(buffer, top);
@@ -580,7 +599,7 @@ impl App {
     }
 
     pub fn box_content(&self) -> (Rect, Rect) {
-        let window = box_areas(self.frame_area()).2;
+        let window = self.box_areas().2;
         match self.box_footer() {
             Some(footer) => box_window(&footer, window),
             None => (window, Rect { y: window.bottom(), height: 0, ..window }),
@@ -589,7 +608,7 @@ impl App {
 
     fn render_box(&mut self, frame: &mut Frame) {
         let screen = frame.area();
-        let (border, title, window) = box_areas(screen);
+        let (border, title, window) = self.box_areas();
         let Some(footer) = self.box_footer() else {
             return;
         };

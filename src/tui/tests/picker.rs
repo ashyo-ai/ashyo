@@ -11,22 +11,26 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     command(&mut app, "/chat");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))));
     let buffer = draw(&mut app, 80, 24);
-    let (border, title, window) = box_areas(buffer.area);
-    assert_eq!((border.x, border.y, border.width, border.height), (11, 3, 58, 18));
-    assert_eq!((buffer[(11, 3)].symbol(), buffer[(68, 3)].symbol(), buffer[(11, 20)].symbol()), ("╭", "╮", "╰"));
-    assert_eq!(fg_at(&buffer, 11, 3), accent);
+    let (border, title, window) = app.box_areas();
+    assert_eq!(
+        (border.x, border.y, border.width, border.height),
+        (11, 1, 58, 17),
+        "a row above, two below to the notice row"
+    );
+    assert_eq!((buffer[(11, 1)].symbol(), buffer[(68, 1)].symbol(), buffer[(11, 17)].symbol()), ("╭", "╮", "╰"));
+    assert_eq!(fg_at(&buffer, 11, 1), accent);
     assert_eq!(buffer[(10, 10)].symbol(), " ", "a cell outside the border");
     assert_eq!(buffer[(12, 10)].symbol(), " ", "a cell of padding inside it");
-    assert_eq!((title.x, title.y, window.y), (13, 4, 6));
+    assert_eq!((title.x, title.y, window.y), (13, 2, 4));
     assert_eq!(
-        cells(&buffer, 4, 11, 69),
+        cells(&buffer, 2, 11, 69),
         format!("│ Chats — Modified ↓{}│", " ".repeat(37)),
         "the title is the box's name"
     );
-    assert!(buffer[(13, 4)].modifier.contains(Modifier::BOLD));
-    assert_eq!(cells(&buffer, 5, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
-    assert!((11..69).all(|x| fg_at(&buffer, x, 5) == accent), "in the border's color");
-    assert!(row(&buffer, 6).contains("Chat "));
+    assert!(buffer[(13, 2)].modifier.contains(Modifier::BOLD));
+    assert_eq!(cells(&buffer, 3, 11, 69), format!("├{}┤", "─".repeat(56)), "a titlebar line under the title");
+    assert!((11..69).all(|x| fg_at(&buffer, x, 3) == accent), "in the border's color");
+    assert!(row(&buffer, 4).contains("Chat "));
     let (content, below) = app.box_content();
     assert_eq!((content.bottom(), below.y, below.bottom()), (window.bottom() - 2, content.bottom(), window.bottom()));
     assert_eq!(
@@ -44,7 +48,7 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
     click(&mut app, 1, 1);
     assert!(!app.boxes.is_empty(), "a click outside the box does nothing");
     let buffer = draw(&mut app, 200, 200);
-    let (border, title, window) = box_areas(buffer.area);
+    let (border, title, window) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, border.x, border.right()).trim_end_matches(['│', ' ']), "│ Chats — Modified ↓");
     let bar = window.right() - 1;
     assert!((window.y..window.bottom()).all(|y| buffer[(bar, y)].symbol() != "█"), "no bar when it fits");
@@ -194,7 +198,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert!(held.holding(), "the send returned with the prompt's counts unanswered");
     assert_eq!(held.arrived(), "/api/extra/tokencount");
     let buffer = draw(&mut app, 120, 40);
-    let (_, title, window) = box_areas(buffer.area);
+    let (_, title, window) = app.box_areas();
     assert_eq!(cells(&buffer, title.y, title.x, title.right()).trim_end(), "Prompt inspector");
     assert_eq!(footer(&mut app), "esc: cancel", "no protocol while it loads");
     assert_eq!(cells(&buffer, window.y, window.x, window.right()).trim_end(), "Loading...", "the loading row");
@@ -430,7 +434,7 @@ fn a_box_popup_opens_under_its_row() {
     select_row(&mut app, "Preset", 1);
     press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 30);
-    let window = box_areas(buffer.area).2;
+    let window = app.box_areas().2;
     let marker = (window.y..window.bottom())
         .flat_map(|y| (window.x..window.right()).map(move |x| (x, y)))
         .filter(|&(x, y)| buffer[(x, y)].symbol() == "❯")
@@ -478,7 +482,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     let (mut app, _events) = launch("picker");
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "up at start");
     let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, 23).is_empty() && (0..3).all(|y| row(&buffer, y).is_empty()), "with no chat only messages");
+    assert!(row(&buffer, 23).is_empty() && row(&buffer, 0).is_empty(), "with no chat only messages");
     assert_eq!(picker_box(&mut app).1[0], "  (no known chats)");
     type_text(&mut app, "q");
     assert!(!app.quit, "the box owns the keys");
@@ -783,7 +787,7 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
     open_chat(&mut app, &id);
     let edge = |app: &mut App, (width, height): (u16, u16)| {
         let buffer = draw(app, width, height);
-        let (border, _, window) = box_areas(buffer.area);
+        let (border, _, window) = app.box_areas();
         let at = |x: u16, y: u16| buffer[(x, y)].symbol().to_owned();
         let padding: String = (window.y..window.bottom()).map(|y| at(border.right() - 2, y)).collect();
         let bar = window.right() - 1;
@@ -814,7 +818,7 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         let (padding, bar, gap) = edge(&mut app, fits);
         assert!(padding.trim().is_empty() && bar.is_empty(), "{open}: one blank before the border, no bar");
         assert!(gap == 2 || (!reaches && gap > 2), "{open}: fitting, a full row ends {gap} columns from the border");
-        let (padding, bar, gap) = edge(&mut app, (80, 14));
+        let (padding, bar, gap) = edge(&mut app, (80, 17));
         assert!(padding.trim().is_empty(), "{open}: one blank between the bar and the border");
         assert!(bar.contains('█'), "{open}: the bar is drawn");
         assert!(gap == 4 || (!reaches && gap > 4), "{open}: scrolling, a full row ends {gap} columns from the border");

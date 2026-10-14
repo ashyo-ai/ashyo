@@ -747,43 +747,45 @@ pub fn sweep(path: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn read_bundle(connection: &Connection) -> Done<Bundle> {
-    let (meta, state) = read_chat(connection)?;
-    let mut turns = Vec::new();
-    let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
-    let mut statement = connection
-        .prepare("SELECT id, parent, label, enabled, time_created, time_modified, active FROM turn ORDER BY seq")?;
-    let mut found = statement.query([])?;
-    while let Some(row) = found.next()? {
-        let id: Vec<u8> = row.get(0)?;
-        let parent: Option<Vec<u8>> = row.get(1)?;
-        let active: Option<i64> = row.get(6)?;
-        let active = active.map(|active| usize::try_from(active).map_err(|_| corrupt("an active message")));
-        turns.push(Turn {
-            id: id_text(&id)?,
-            parent: parent.as_deref().map(id_text).transpose()?,
-            label: row.get(2)?,
-            enabled: row.get(3)?,
-            time_created: time(row.get(4)?)?,
-            time_modified: row.get::<_, Option<i64>>(5)?.map(time).transpose()?,
-            active_message: active.transpose()?,
-            alternates: Vec::new(),
-        });
-        at.insert(id, turns.len() - 1);
-    }
-    let mut placed: Vec<Vec<(i64, Message)>> = vec![Vec::new(); turns.len()];
-    let mut decoder = Decoder::default();
-    let mut shared: HashMap<i64, Arc<String>> = HashMap::new();
-    let sql = format!(
+const TURN_COLUMNS: &str = "seq, id, parent, label, enabled, time_created, time_modified, active";
+
+fn read_turn(row: &rusqlite::Row) -> Done<(i64, Vec<u8>, Turn)> {
+    let id: Vec<u8> = row.get(1)?;
+    let parent: Option<Vec<u8>> = row.get(2)?;
+    let active: Option<i64> = row.get(7)?;
+    let active = active.map(|active| usize::try_from(active).map_err(|_| corrupt("an active message")));
+    let turn = Turn {
+        id: id_text(&id)?,
+        parent: parent.as_deref().map(id_text).transpose()?,
+        label: row.get(3)?,
+        enabled: row.get(4)?,
+        time_created: time(row.get(5)?)?,
+        time_modified: row.get::<_, Option<i64>>(6)?.map(time).transpose()?,
+        active_message: active.transpose()?,
+        alternates: Vec::new(),
+    };
+    Ok((row.get(0)?, id, turn))
+}
+
+fn messages_sql(filter: &str) -> String {
+    format!(
         "SELECT {}, c.size, c.dictionary, c.data, r.size, r.dictionary, r.data FROM message m \
-         LEFT JOIN text c ON c.id = m.content LEFT JOIN text r ON r.id = m.reasoning",
+         LEFT JOIN text c ON c.id = m.content LEFT JOIN text r ON r.id = m.reasoning{filter}",
         MESSAGE_COLUMNS.split(", ").map(|column| format!("m.{column}")).collect::<Vec<_>>().join(", ")
-    );
-    let mut statement = connection.prepare(&sql)?;
-    let mut found = statement.query([])?;
-    while let Some(row) = found.next()? {
-        let turn: Vec<u8> = row.get(1)?;
-        let index = *at.get(&turn).ok_or_else(|| corrupt("a message's turn"))?;
+    )
+}
+
+#[derive(Default)]
+struct Messages {
+    decoder: Decoder,
+    shared: HashMap<i64, Arc<String>>,
+    read: usize,
+}
+
+impl Messages {
+    fn read(&mut self, connection: &Connection, row: &rusqlite::Row) -> Done<(i64, Message)> {
+        self.read += 1;
+        let decoder = &mut self.decoder;
         let mut text = |id: Option<i64>, columns: usize| -> Done<Option<String>> {
             if id.is_none() {
                 return Ok(None);
@@ -792,12 +794,12 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
             decoder.text(connection, row.get(columns + 1)?, row.get(columns)?, &data).map(Some)
         };
         let content_id: Option<i64> = row.get(8)?;
-        let content = match content_id.and_then(|id| shared.get(&id)) {
+        let content = match content_id.and_then(|id| self.shared.get(&id)) {
             Some(content) => Arc::clone(content),
             None => {
                 let content = Arc::new(text(content_id, 22)?.unwrap_or_default());
                 if let Some(id) = content_id {
-                    shared.insert(id, Arc::clone(&content));
+                    self.shared.insert(id, Arc::clone(&content));
                 }
                 content
             }
@@ -845,18 +847,45 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
                 moved,
             }),
         };
-        placed[index].push((row.get(2)?, message));
+        Ok((row.get(2)?, message))
     }
-    for (turn, mut messages) in turns.iter_mut().zip(placed) {
-        messages.sort_by_key(|(position, _)| *position);
-        turn.alternates = messages.into_iter().map(|(_, message)| message).collect();
-        let valid = match turn.active_message {
-            None => turn.alternates.is_empty(),
-            Some(active) => active < turn.alternates.len(),
-        };
-        if !valid {
-            return Err(corrupt("an active message"));
-        }
+}
+
+fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()> {
+    messages.sort_by_key(|(position, _)| *position);
+    turn.alternates = messages.into_iter().map(|(_, message)| message).collect();
+    let valid = match turn.active_message {
+        None => turn.alternates.is_empty(),
+        Some(active) => active < turn.alternates.len(),
+    };
+    if !valid {
+        return Err(corrupt("an active message"));
+    }
+    Ok(())
+}
+
+fn read_bundle(connection: &Connection) -> Done<Bundle> {
+    let (meta, state) = read_chat(connection)?;
+    let mut turns = Vec::new();
+    let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut statement = connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn ORDER BY seq"))?;
+    let mut found = statement.query([])?;
+    while let Some(row) = found.next()? {
+        let (_, id, turn) = read_turn(row)?;
+        turns.push(turn);
+        at.insert(id, turns.len() - 1);
+    }
+    let mut placed: Vec<Vec<(i64, Message)>> = vec![Vec::new(); turns.len()];
+    let mut messages = Messages::default();
+    let mut statement = connection.prepare(&messages_sql(""))?;
+    let mut found = statement.query([])?;
+    while let Some(row) = found.next()? {
+        let turn: Vec<u8> = row.get(1)?;
+        let index = *at.get(&turn).ok_or_else(|| corrupt("a message's turn"))?;
+        placed[index].push(messages.read(connection, row)?);
+    }
+    for (turn, messages) in turns.iter_mut().zip(placed) {
+        place_messages(turn, messages)?;
     }
     super::read::check_tree(&turns).map_err(|_| corrupt("a turn's parent"))?;
     if let Some(leaf) = &state.leaf
@@ -879,6 +908,139 @@ impl Bundle {
             Ok(bundle)
         };
         read().map_err(|fault| fault.at(path))
+    }
+}
+
+pub(crate) struct Batch {
+    pub(crate) turns: Vec<Turn>,
+    pub(crate) path: bool,
+    pub(crate) read: usize,
+    pub(crate) path_read: bool,
+}
+
+pub(crate) struct Reader {
+    path: PathBuf,
+    connection: Connection,
+    messages: Messages,
+    next: Option<Vec<u8>>,
+    on_path: HashSet<Vec<u8>>,
+    after: i64,
+    pub(crate) seqs: Vec<i64>,
+    pub(crate) total: usize,
+}
+
+impl Reader {
+    pub(crate) fn open(path: &Path, rows: usize) -> Result<(Bundle, Reader)> {
+        if !path.is_file() {
+            return Err(Error::NotAChat { dir: path.to_owned() });
+        }
+        let open = || -> Done<(Bundle, Reader)> {
+            let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            connection.execute_batch("BEGIN")?;
+            let (meta, state) = read_chat(&connection)?;
+            let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
+            let next = state.leaf.as_deref().map(|leaf| uuid(leaf).map_err(|_| corrupt("the leaf"))).transpose()?;
+            let mut reader = Reader {
+                path: path.to_owned(),
+                connection,
+                messages: Messages::default(),
+                next: next.map(|leaf| leaf.to_vec()),
+                on_path: HashSet::new(),
+                after: -1,
+                seqs: Vec::new(),
+                total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
+            };
+            let turns = reader.path_turns(rows)?;
+            Ok((Bundle { meta, state, turns }, reader))
+        };
+        open().map_err(|fault| fault.at(path))
+    }
+
+    pub(crate) fn read(&self) -> usize {
+        self.seqs.len()
+    }
+
+    pub(crate) fn path_read(&self) -> bool {
+        self.next.is_none()
+    }
+
+    pub(crate) fn next(&mut self, count: usize) -> Result<Option<Batch>> {
+        let mut next = || -> Done<Option<Batch>> {
+            let (turns, path) = match self.path_read() {
+                false => (self.path_turns(count)?, true),
+                true if self.read() < self.total => (self.branch_turns(count)?, false),
+                true => return Ok(None),
+            };
+            let (read, path_read) = (self.read(), self.path_read());
+            Ok((!turns.is_empty()).then_some(Batch { turns, path, read, path_read }))
+        };
+        next().map_err(|fault| fault.at(&self.path))
+    }
+
+    pub(crate) fn finish(&self, turns: &[Turn]) -> Result<()> {
+        let finish = || -> Done<()> {
+            let messages: i64 = self.connection.query_row("SELECT count(*) FROM message", [], |row| row.get(0))?;
+            if usize::try_from(messages).ok() != Some(self.messages.read) {
+                return Err(corrupt("a message's turn"));
+            }
+            super::read::check_tree(turns).map_err(|_| corrupt("a turn's parent"))
+        };
+        finish().map_err(|fault| fault.at(&self.path))
+    }
+
+    fn with_messages(&mut self, found: Vec<(i64, Vec<u8>, Turn)>) -> Done<Vec<Turn>> {
+        let mut statement = self.connection.prepare(&messages_sql(" WHERE m.turn = ?1"))?;
+        let mut turns = Vec::with_capacity(found.len());
+        for (seq, id, mut turn) in found {
+            let mut rows = statement.query([&id])?;
+            let mut messages = Vec::new();
+            while let Some(row) = rows.next()? {
+                messages.push(self.messages.read(&self.connection, row)?);
+            }
+            place_messages(&mut turn, messages)?;
+            self.seqs.push(seq);
+            turns.push(turn);
+        }
+        Ok(turns)
+    }
+
+    fn path_turns(&mut self, count: usize) -> Done<Vec<Turn>> {
+        let mut found = Vec::new();
+        let mut statement = self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE id = ?1"))?;
+        while found.len() < count
+            && let Some(id) = self.next.take()
+        {
+            let what = if self.on_path.is_empty() { "the leaf" } else { "a turn's parent" };
+            let row = statement.query_row([&id], |row| Ok(read_turn(row))).optional()?;
+            let (seq, _, turn) = row.ok_or_else(|| corrupt(what))??;
+            if !self.on_path.insert(id.clone()) {
+                return Err(corrupt("a turn's parent"));
+            }
+            self.next = turn.parent.as_deref().map(uuid).transpose()?.map(|parent| parent.to_vec());
+            found.push((seq, id, turn));
+        }
+        drop(statement);
+        found.reverse();
+        self.with_messages(found)
+    }
+
+    fn branch_turns(&mut self, count: usize) -> Done<Vec<Turn>> {
+        let mut statement =
+            self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE seq > ?1 ORDER BY seq"))?;
+        let mut rows = statement.query([self.after])?;
+        let mut found = Vec::new();
+        while found.len() < count
+            && let Some(row) = rows.next()?
+        {
+            let (seq, id): (i64, Vec<u8>) = (row.get(0)?, row.get(1)?);
+            self.after = seq;
+            if !self.on_path.contains(&id) {
+                found.push(read_turn(row)?);
+            }
+        }
+        drop(rows);
+        drop(statement);
+        self.with_messages(found)
     }
 }
 
