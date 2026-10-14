@@ -408,6 +408,7 @@ impl App {
             KeyCode::Left if !live => chat.swipe(Direction::Left),
             KeyCode::Right if !live => chat.swipe(Direction::Right),
             KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),
+            KeyCode::Delete if !live => return self.delete_marked(),
             _ => return,
         };
         self.run(command);
@@ -498,13 +499,26 @@ impl App {
         }
     }
 
+    fn delete_marked(&mut self) {
+        if let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked_turn()).map(|turn| turn.id.clone()) {
+            self.confirm_deletion(&turn, MessageAction::Delete, None);
+        }
+    }
+
+    fn confirm_deletion(&mut self, turn: &str, action: MessageAction, back: Option<usize>) {
+        if let Some(deletion) = self.chat.as_ref().and_then(|chat| chat.deletion(turn, action)) {
+            let popup = Popup::confirm("Delete?", None);
+            self.menu = Some(MessageMenu { turn: turn.to_owned(), popup, pending: Some((deletion, back)) });
+        }
+    }
+
     pub fn menu_key(&mut self, key: KeyEvent) {
         let Some(menu) = &mut self.menu else {
             return;
         };
         match (menu.popup.handle_key(key), menu.pending.take()) {
             (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
-            (Outcome::Back, Some((_, back))) => {
+            (Outcome::Back, Some((_, Some(back)))) => {
                 let turn = menu.turn.clone();
                 let labels = self.action_labels(&turn);
                 let cursor = back.min(labels.len().saturating_sub(1));
@@ -515,7 +529,7 @@ impl App {
                 self.menu = None;
                 self.perform(action);
             }
-            (Outcome::Back, None) | (Outcome::Chose(_), Some(_)) => self.menu = None,
+            (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => self.menu = None,
             (Outcome::Chose(index), None) => {
                 let turn = menu.turn.clone();
                 match self.docked_actions(&turn).get(index) {
@@ -527,16 +541,12 @@ impl App {
     }
 
     fn run_action(&mut self, turn: &str, action: MessageAction, index: usize) {
+        if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
+            return self.confirm_deletion(turn, action, Some(index));
+        }
         let Some(chat) = &mut self.chat else {
             return;
         };
-        if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
-            if let (Some(deletion), Some(menu)) = (chat.deletion(turn, action), &mut self.menu) {
-                menu.popup = Popup::confirm("Delete?", None);
-                menu.pending = Some((deletion, index));
-            }
-            return;
-        }
         let command = chat.act(turn, action);
         self.menu = None;
         if matches!(action, MessageAction::Edit | MessageAction::EditReasoning) {

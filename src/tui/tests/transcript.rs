@@ -785,6 +785,24 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
 }
 
 #[test]
+fn the_delete_key_asks_to_delete_the_marked_turn_whole() {
+    let (mut app, _events) = start("delete-key");
+    chat_with_greetings(&mut app);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Delete]);
+    asks_delete(&mut app, "Delete?", None);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.menu.is_none(), "esc closes it, with no menu to go back to");
+    set_live(&mut app, Generate::Send(String::new()));
+    press(&mut app, &[KeyCode::Delete]);
+    assert!(app.menu.is_none(), "nothing while a reply generates");
+    shown_chat_mut(&mut app).live = None;
+    press(&mut app, &[KeyCode::Delete, KeyCode::Tab, KeyCode::Enter]);
+    settle(&mut app);
+    assert!(app.menu.is_none() && transcript(&app).is_empty(), "the turn goes with both its swipes");
+}
+
+#[test]
 fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let (mut app, _events) = start("menu-place");
     chat_with_turns(&mut app, 2);
@@ -861,8 +879,8 @@ fn a_message_and_its_reasoning_are_edited_in_the_card() {
     assert!(app.focus == Focus::Transcript && app.menu.is_none());
     assert_shows(&mut app, "  editing (enter: save, esc: cancel)");
     type_text(&mut app, " edited");
-    press(&mut app, &[KeyCode::Tab]);
-    assert!(app.menu.is_none(), "tab is swallowed");
+    press(&mut app, &[KeyCode::Tab, KeyCode::Delete]);
+    assert!(app.menu.is_none(), "tab and delete are swallowed");
     chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     type_text(&mut app, "line");
     assert_shows(&mut app, "  first edited");

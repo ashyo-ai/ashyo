@@ -214,7 +214,7 @@ impl Transcript {
 pub struct MessageMenu {
     pub turn: String,
     pub popup: Popup,
-    pub pending: Option<(Action, usize)>,
+    pub pending: Option<(Action, Option<usize>)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
