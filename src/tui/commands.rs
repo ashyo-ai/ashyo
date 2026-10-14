@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     None,
@@ -34,6 +36,8 @@ pub const TREE: &str = "/tree";
 pub const CHAT: &str = "/chat";
 pub const CLOSE: &str = "/close";
 pub const DELETE: &str = "/delete";
+pub const DISABLE: &str = "/disable";
+pub const ENABLE: &str = "/enable";
 pub const INSPECTOR: &str = "/inspector";
 pub const SETTINGS: &str = "/settings";
 pub const LIBRARY: &str = "/library";
@@ -44,6 +48,8 @@ pub const SYS: &str = "/sys";
 pub const SYSGEN: &str = "/sysgen";
 
 pub const TEMP: &str = "temp";
+
+const NUMBERS: &str = "<n,n-m>";
 
 pub const COMMANDS: &[Command] = &[
     Command {
@@ -62,7 +68,9 @@ pub const COMMANDS: &[Command] = &[
         description: "Open a chat, or start a temporary one",
     },
     Command::bare(CLOSE, "Close this chat"),
-    Command::bare(DELETE, "Delete messages"),
+    Command::text(DELETE, NUMBERS, "Delete messages by number or range"),
+    Command::text(DISABLE, NUMBERS, "Disable messages by number or range"),
+    Command::text(ENABLE, NUMBERS, "Enable messages by number or range"),
     Command::text(SEND, "<text>", "Add a user message, without generating"),
     Command::text(SENDAS, "<text>", "Add a message as the character, without generating"),
     Command::text(SYS, "<text>", "Add a system message, without generating"),
@@ -91,4 +99,33 @@ pub fn argument_hint(commands: &[Command], text: &str) -> Option<String> {
     let name = text.trim_start().strip_suffix(' ')?;
     let argument = lookup(commands, name)?.argument?;
     Some(argument.replace(['[', ']'], ""))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unnumbered {
+    Malformed,
+    Missing(String),
+}
+
+pub fn message_numbers(list: &str, count: usize) -> Result<BTreeSet<usize>, Unnumbered> {
+    let digits = |end: &str| !end.is_empty() && end.bytes().all(|byte| byte.is_ascii_digit());
+    let ranges = (list.split(','))
+        .map(|item| {
+            let (from, to) = item.split_once('-').unwrap_or((item, item));
+            let (from, to) = (from.trim(), to.trim());
+            if digits(from) && digits(to) { Ok((from, to)) } else { Err(Unnumbered::Malformed) }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let number = |end: &str| {
+        end.parse()
+            .ok()
+            .filter(|number| (1..=count).contains(number))
+            .ok_or_else(|| Unnumbered::Missing(end.to_owned()))
+    };
+    let mut numbers = BTreeSet::new();
+    for (from, to) in ranges {
+        let (from, to) = (number(from)?, number(to)?);
+        numbers.extend(from.min(to)..=from.max(to));
+    }
+    Ok(numbers)
 }

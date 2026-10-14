@@ -761,11 +761,6 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     assert!(app.menu.is_none(), "none on a user message while a generation streams");
     shown_chat_mut(&mut app).live = None;
     press(&mut app, &[KeyCode::Tab]);
-    app.start_selecting();
-    assert!(app.menu.is_none(), "selecting closes it");
-    press(&mut app, &[KeyCode::Tab]);
-    assert!(app.menu.is_none(), "none while selecting");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Tab]);
     app.perform(Action::CreateChat(None));
     assert!(app.menu.is_none(), "another chat closes it");
     open_chat(&mut app, &id);
@@ -929,74 +924,45 @@ fn the_arrows_swipe_the_tail_turn_with_no_text_typed() {
 }
 
 #[test]
-fn delete_selects_messages_by_tick_and_range_and_deletes_them() {
-    let (mut app, _events) = start("selecting");
+fn the_number_commands_delete_disable_and_enable_messages_by_number() {
+    let (mut app, _events) = start("by-number");
     command(&mut app, "hello");
     assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty());
     let id = chat_with_turns(&mut app, 5);
     assert_eq!(refused(&mut app), None, "a chat shown takes the no-chat refusal away");
-    command(&mut app, "/delete extra");
+    command(&mut app, "/delete");
     let other = saved_chat(&app, "Other");
     open_chat(&mut app, &other);
     assert_eq!(refused(&mut app), None, "another chat shown takes the refusal away");
     open_chat(&mut app, &id);
-    command(&mut app, "/delete extra");
-    assert_eq!(refused(&mut app).as_deref(), Some("usage: /delete"));
+    command(&mut app, "/delete");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /delete <n,n-m>"));
     let buffer = draw(&mut app, 80, 24);
     let above = app.layout.composer_top() - 1;
-    assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete".to_owned(), P.error));
+    assert_eq!((row(&buffer, above), fg_at(&buffer, 2, above)), ("  usage: /delete <n,n-m>".to_owned(), P.error));
     assert_eq!((row(&buffer, above + 1), app.layout.transcript), ("─".repeat(80), 19), "a row from the transcript");
     press(&mut app, &[KeyCode::Esc]);
     assert!(refused(&mut app).is_none() && app.boxes.is_empty(), "esc clears it and does nothing else");
-    command(&mut app, "/delete");
-    assert_eq!(app.focus, Focus::Transcript);
-    let buffer = draw(&mut app, 80, 24);
-    let body = app.layout.composer_top() + 1;
-    assert_eq!(row(&buffer, body), "  0 selected.");
-    assert_eq!(row(&buffer, body + 1), "  enter: Delete 0 messages   esc: Cancel");
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(transcript(&app).len(), 5, "nothing ticked, nothing deleted");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    assert_shows(&mut app, "✔ #5 User");
-    assert_shows(&mut app, "  #4 User");
-    assert_shows(&mut app, "enter: Delete 1 message ");
-    let buffer = draw(&mut app, 80, 24);
-    assert_eq!(fg_at(&buffer, 2, row_of(&buffer, "✔ #5")), P.success);
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    assert_shows(&mut app, "3 selected.");
-    assert_shows(&mut app, "✔ #3 User");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    assert_shows(&mut app, "2 selected.");
-    assert_shows(&mut app, "  #3 User");
-    press(&mut app, &[KeyCode::Enter]);
-    settle(&mut app);
-    assert!(shown_chat(&app).selecting.is_none());
-    assert_eq!(transcript(&app), ["message 0", "message 1", "message 2"]);
-    command(&mut app, "/delete");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
-    press(&mut app, &[KeyCode::Esc]);
-    assert!(shown_chat(&app).selecting.is_none() && transcript(&app).len() == 3, "esc leaves it");
-    assert_hides(&mut app, "selected.");
+    let enabled = |app: &App| shown_chat(app).turns().iter().map(|turn| turn.enabled).collect::<Vec<_>>();
+    command(&mut app, "/disable 4, 2 - 3,3");
+    assert_eq!(enabled(&app), [true, false, false, false, true]);
+    command(&mut app, "/enable 5-3");
+    assert_eq!(enabled(&app), [true, false, true, true, true]);
+    command(&mut app, "/disable x");
+    assert_eq!(refused(&mut app).as_deref(), Some("usage: /disable <n,n-m>"));
+    command(&mut app, "/delete 2,6-4");
+    assert_eq!(refused(&mut app).as_deref(), Some("no message #6; the chat has 5 messages"));
     set_live(&mut app, Generate::Send(String::new()));
-    command(&mut app, "/delete");
-    assert!(shown_chat(&app).selecting.is_none(), "not while a generation streams");
-    assert!(refused(&mut app).is_none() && take_report(&mut app).is_none(), "refused without a word");
+    for text in ["/delete 1", "/disable 1", "/enable 2"] {
+        command(&mut app, text);
+        assert_eq!(composer(&app), text, "{text}: nothing while a reply generates, the text kept");
+        assert_eq!(refused(&mut app), None);
+    }
     shown_chat_mut(&mut app).live = None;
-    command(&mut app, "/delete");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
-    set_live(&mut app, Generate::Send(String::new()));
-    to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Enter]);
-    assert_eq!(transcript(&app).len(), 3, "ticked before the send, nothing deleted under its reply");
-    assert!(refused(&mut app).is_none() && take_report(&mut app).is_none(), "refused as /delete is");
-    assert_shows(&mut app, "1 selected.");
-    shown_chat_mut(&mut app).live = None;
-    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(enabled(&app), [true, false, true, true, true]);
+    command(&mut app, "/delete 4-3,1");
     settle(&mut app);
-    assert_eq!(transcript(&app), ["message 0", "message 1"], "the same enter once the reply ends");
+    assert_eq!(transcript(&app), ["message 1", "message 4"]);
 }
 
 #[test]
@@ -1403,13 +1369,6 @@ fn a_cards_text_starts_at_its_roles_column() {
         ],
         "the timing lines, the reasoning toggle, its text 2 further in, the body, and the swipe counter"
     );
-    command(&mut app, "/delete");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    let selecting = ("┃ ✔  #9 User".to_owned(), "┃       Tell me a story.".to_owned());
-    assert_eq!(card(&mut app, "Tell me"), selecting, "the tick slot moves header and body by 2");
-    assert_eq!(card(&mut app, "Here's").1, "        Here's a story.");
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(card(&mut app, "Tell me"), ("┃  #9 User".to_owned(), "┃     Tell me a story.".to_owned()), "and back");
     app.ui.show_message_indices = false;
     assert_eq!(card(&mut app, "Tell me"), ("┃ User".to_owned(), "┃ Tell me a story.".to_owned()), "indices hidden");
 }
@@ -1772,12 +1731,6 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
         assert!(cells.iter().all(|(_, cell)| *cell == cells[0].1), "{text}: kept and built agree");
     }
     assert_eq!(placed, [true, false, true, true], "a figure's rows carry an x as a note's and the empty block's do");
-    app.start_selecting();
-    press(&mut app, &[KeyCode::Char(' ')]);
-    assert_eq!(shown_chat(&app).selecting.as_ref().map(|selecting| selecting.ticked.len()), Some(1));
-    assert!(frame(&mut app) > 0);
-    assert_eq!(frame(&mut app), 0, "nor does one with a turn ticked");
-    press(&mut app, &[KeyCode::Esc]);
     set_live(&mut app, Generate::Send(String::new()));
     for _ in 0..3 {
         advance(4000);
@@ -1844,7 +1797,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     for text in ["Hello", "/tree"] {
         command(&mut app, text);
         assert_eq!(composer(&app), text, "{text}: nothing, the text kept");
-        assert!(app.boxes.is_empty() && shown_chat(&app).selecting.is_none() && refused(&mut app).is_none());
+        assert!(app.boxes.is_empty() && refused(&mut app).is_none());
     }
     clear(&mut app);
     press(&mut app, &[KeyCode::Esc]);

@@ -807,6 +807,22 @@ impl Runtime {
         })
     }
 
+    pub fn set_turns_enabled(&self, chat_id: &str, turn_ids: &[String], enabled: bool) -> Result<Vec<TurnView>> {
+        self.change_chat(chat_id, |chat| {
+            for id in turn_ids {
+                chat.find_turn(id)?;
+            }
+            let mut changed = Vec::new();
+            for id in turn_ids {
+                if chat.find_turn(id)?.enabled != enabled {
+                    chat.toggle_turn(id)?;
+                    changed.push(view_turn(chat, id)?);
+                }
+            }
+            Ok(changed)
+        })
+    }
+
     pub fn swipe_turn(&self, chat_id: &str, turn_id: &str, direction: Direction) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;

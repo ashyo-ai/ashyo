@@ -12,13 +12,13 @@ use super::app::{
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
-    CHAT, CLOSE, COMMANDS, DELETE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS, SETTINGS, SYS, SYSGEN,
-    TEMP, TREE, lookup,
+    CHAT, CLOSE, COMMANDS, DELETE, DISABLE, ENABLE, INSPECTOR, LIBRARY, MODEL, NEW, QUIT, RENAME, SEND, SENDAS,
+    SETTINGS, SYS, SYSGEN, TEMP, TREE, Unnumbered, lookup, message_numbers,
 };
 use super::completion::{Dock, Source};
 use super::editor::{EditKind, line_breaks};
 use super::field::Target;
-use super::format::clusters;
+use super::format::{self, clusters};
 use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
 
@@ -90,7 +90,12 @@ fn needs_chat(text: &str) -> bool {
         return !text.is_empty();
     }
     let name = text.split_whitespace().next().unwrap_or_default();
-    matches!(name, RENAME | CLOSE | MODEL | DELETE | INSPECTOR | TREE | SEND | SENDAS | SYS | SYSGEN)
+    matches!(name, RENAME | CLOSE | MODEL | DELETE | DISABLE | ENABLE | INSPECTOR | TREE | SEND | SENDAS | SYS | SYSGEN)
+}
+
+fn usage_hinted(name: &str) -> Failure {
+    let hint = lookup(COMMANDS, name).and_then(|command| command.argument).unwrap_or_default();
+    Failure::refusal(format!("usage: {name} {hint}"))
 }
 
 fn slash_segment(before: &str) -> Option<usize> {
@@ -186,7 +191,7 @@ impl App {
             }
             KeyCode::Up | KeyCode::Down if shift && self.focus != Focus::Composer => {
                 if self.focus == Focus::Transcript {
-                    self.shift_mark(if key.code == KeyCode::Up { -1 } else { 1 });
+                    self.jump_message(if key.code == KeyCode::Up { -1 } else { 1 });
                 }
                 return;
             }
@@ -648,12 +653,6 @@ impl App {
     }
 
     fn escape(&mut self) {
-        if let Some(chat) = &mut self.chat
-            && chat.selecting.is_some()
-        {
-            chat.selecting = None;
-            return;
-        }
         if self.live().is_some() {
             return self.perform(Action::Stop);
         }
@@ -705,9 +704,6 @@ impl App {
     }
 
     fn composer_key(&mut self, key: KeyEvent) {
-        if self.chat.as_ref().is_some_and(|chat| chat.selecting.is_some()) {
-            return;
-        }
         if plain(&key, KeyCode::Enter) {
             return self.submit();
         }
@@ -793,8 +789,7 @@ impl App {
                     let model = Value::String(argument.to_owned());
                     self.command(Action::Set(Target::Connection("model"), model));
                 }
-                DELETE if argument.is_empty() => self.start_selecting(),
-                DELETE => self.refuse_command(usage(DELETE)),
+                DELETE | DISABLE | ENABLE => self.by_number(name, argument),
                 INSPECTOR if argument.is_empty() => {
                     if let Some(chat) = &mut self.chat {
                         chat.inspector = !chat.inspector;
@@ -802,10 +797,7 @@ impl App {
                 }
                 INSPECTOR => self.refuse_command(usage(INSPECTOR)),
                 RENAME if !temporary => self.command(Action::RenameChat(argument.to_owned())),
-                SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => {
-                    let hint = lookup(COMMANDS, name).and_then(|command| command.argument).unwrap_or_default();
-                    self.refuse_command(usage(&format!("{name} {hint}")));
-                }
+                SEND | SENDAS | SYS | SYSGEN if argument.is_empty() => self.refuse_command(usage_hinted(name)),
                 SEND => self.command(Action::AddMessage(Role::User, argument.to_owned())),
                 SENDAS => self.command(Action::AddMessage(Role::Assistant, argument.to_owned())),
                 SYS => self.command(Action::AddMessage(Role::System, argument.to_owned())),
@@ -834,10 +826,30 @@ impl App {
             return false;
         };
         match text.split_whitespace().next().unwrap_or_default() {
-            SEND | SENDAS | SYS | SYSGEN | DELETE => chat.busy(),
+            SEND | SENDAS | SYS | SYSGEN | DELETE | DISABLE | ENABLE => chat.busy(),
             TREE => chat.view.loading.is_some(),
             _ => false,
         }
+    }
+
+    fn by_number(&mut self, name: &str, argument: &str) {
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        let messages: Vec<&str> =
+            (chat.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id.as_str()).collect();
+        let turns = match message_numbers(argument, messages.len()) {
+            Ok(numbers) => numbers.into_iter().map(|number| messages[number - 1].to_owned()).collect(),
+            Err(Unnumbered::Malformed) => return self.refuse_command(usage_hinted(name)),
+            Err(Unnumbered::Missing(number)) => {
+                let count = format::count(messages.len(), "message");
+                return self.refuse_command(Failure::refusal(format!("no message #{number}; the chat has {count}")));
+            }
+        };
+        self.command(match name {
+            DELETE => Action::DeleteTurns(turns),
+            _ => Action::SetTurnsEnabled(turns, name == ENABLE),
+        });
     }
 
     fn refuse_command(&mut self, failure: Failure) {

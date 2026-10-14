@@ -744,29 +744,17 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     let (moved, passed) = (row_of(&buffer, "Turn 199 opens"), row_of(&buffer, "Turn 198 opens"));
     assert!(moved < passed && row(&buffer, moved - 2).contains("#198 ") && row(&buffer, passed - 2).contains("#199 "));
     assert!(buffer[(0, moved)].symbol() == "┃" && buffer[(0, passed)].symbol() != "┃", "the mark goes with it");
-    command(&mut app, "/delete");
-    assert_eq!(costs(&mut app, 80, 24), (0, 3), "selecting moves the card column, rewrapping without reparsing");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    assert_eq!(costs(&mut app, 80, 24), (0, 0), "a tick");
-    let buffer = draw(&mut app, 80, 24);
-    assert!(row(&buffer, row_of(&buffer, "Turn 199 opens") - 2).contains("✔ #198 "));
-    press(&mut app, &[KeyCode::Esc]);
-    assert_eq!(costs(&mut app, 80, 24), (0, 3), "and leaving moves it back");
     let added = add_model_turn(&app, &id, "Turn 200 opens.\n\nIt goes on.\n\nIt closes.", "");
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
     assert_eq!(costs(&mut app, 80, 24), (3, 1), "the inserted block's body alone");
     assert_shows(&mut app, "#200 Assistant");
-    command(&mut app, "/delete");
-    press(&mut app, &[KeyCode::Char(' ')]);
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     let counters = [&chat::RENUMBERED_TURNS, &chat::COLLECTED_IDS];
     let before = counters.map(|counter| counter.with(Cell::get));
-    press(&mut app, &[KeyCode::Enter]);
+    command(&mut app, "/delete 196-198");
     settle(&mut app);
     let after = counters.map(|counter| counter.with(Cell::get));
-    assert_eq!([after[0] - before[0], after[1] - before[1]], [197, 0], "three ticked turns gone in one reindex");
+    assert_eq!([after[0] - before[0], after[1] - before[1]], [197, 0], "three turns gone in one reindex");
 }
 
 #[test]

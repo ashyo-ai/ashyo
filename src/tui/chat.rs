@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,9 +21,6 @@ use super::theme::{P, bold, fg};
 use super::transcript::matches;
 
 pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
-
-const TICK: &str = "✔ ";
-const TICK_BLANK: &str = "  ";
 
 #[cfg(test)]
 thread_local! {
@@ -307,7 +304,6 @@ struct Basis {
     page: Option<Page>,
     ui: Ui,
     open: Option<bool>,
-    selecting: bool,
     column: usize,
     notes: Vec<usize>,
 }
@@ -697,12 +693,6 @@ impl Edit {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Selecting {
-    pub ticked: BTreeSet<String>,
-    pub anchor: Option<String>,
-}
-
 pub struct Chat {
     pub id: String,
     pub view: ChatView,
@@ -710,7 +700,6 @@ pub struct Chat {
     pub mark: Option<usize>,
     pub inspector: bool,
     pub open: Option<bool>,
-    pub selecting: Option<Selecting>,
     pub edit: Option<Edit>,
     pub pending: Option<(u64, Branching)>,
     pub notes: Vec<Note>,
@@ -760,7 +749,6 @@ impl Chat {
             mark: None,
             inspector: false,
             open: None,
-            selecting: None,
             edit: None,
             pending: None,
             notes: Vec::new(),
@@ -1009,9 +997,6 @@ impl Chat {
         }
         for &id in &ids {
             self.revisions.remove(id);
-            if let Some(selecting) = &mut self.selecting {
-                selecting.ticked.remove(id);
-            }
         }
         self.reindex();
     }
@@ -1145,9 +1130,6 @@ impl Chat {
         let Some(turn) = self.find(turn_id) else {
             return Vec::new();
         };
-        if self.selecting.is_some() {
-            return Vec::new();
-        }
         let itemized =
             turn.message.as_ref().is_some_and(|message| message.role == Role::Assistant || message.generated);
         if self.busy() {
@@ -1254,59 +1236,6 @@ impl Chat {
         }
     }
 
-    pub fn start_selecting(&mut self) {
-        self.edit = None;
-        self.selecting = Some(Selecting::default());
-    }
-
-    fn selectable(&self) -> Vec<String> {
-        (self.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id.clone()).collect()
-    }
-
-    pub fn tick(&mut self) {
-        let Some(id) = self.marked_turn().map(|turn| turn.id.clone()) else {
-            return;
-        };
-        if !self.selectable().contains(&id) {
-            return;
-        }
-        let Some(selecting) = &mut self.selecting else {
-            return;
-        };
-        if !selecting.ticked.remove(&id) {
-            selecting.ticked.insert(id.clone());
-        }
-        selecting.anchor = Some(id);
-    }
-
-    pub fn tick_range(&mut self) {
-        let ids = self.selectable();
-        let marked = self.marked_turn().map(|turn| turn.id.clone());
-        let Some(selecting) = &mut self.selecting else {
-            return;
-        };
-        let at = |id: &Option<String>| ids.iter().position(|each| Some(each) == id.as_ref());
-        let (Some(anchor), Some(target)) = (at(&selecting.anchor), at(&marked)) else {
-            return;
-        };
-        for id in &ids[anchor.min(target)..=anchor.max(target)] {
-            selecting.ticked.insert(id.clone());
-        }
-    }
-
-    pub fn delete_ticked(&self) -> Command {
-        match &self.selecting {
-            Some(selecting) if !selecting.ticked.is_empty() => {
-                let ids = (self.turns().iter())
-                    .filter(|turn| selecting.ticked.contains(&turn.id))
-                    .map(|turn| turn.id.clone())
-                    .collect();
-                Command::Do(Action::DeleteTurns(ids))
-            }
-            _ => Command::None,
-        }
-    }
-
     pub fn composer_key(&self, key: KeyEvent, text: &str) -> Option<Command> {
         let live = self.busy();
         match key.code {
@@ -1319,14 +1248,6 @@ impl Chat {
             }
             _ => None,
         }
-    }
-
-    pub fn selection_lines(&self) -> Option<[Line<'static>; 2]> {
-        let count = self.selecting.as_ref()?.ticked.len();
-        Some([
-            Line::from(format!("{count} selected.")),
-            Line::styled(format!("enter: Delete {}   esc: Cancel", format::count(count, "message")), fg(P.muted)),
-        ])
     }
 
     fn swiping(&self, turn: &str) -> Option<&Live> {
@@ -1426,7 +1347,6 @@ impl Chat {
             page: look.page,
             ui: look.ui.clone(),
             open: self.open,
-            selecting: self.selecting.is_some(),
             column: self.column(look.ui),
             notes: self.notes.iter().map(|note| note.after).collect(),
         }
@@ -1651,20 +1571,16 @@ impl Chat {
         }
     }
 
-    fn slot(&self) -> usize {
-        if self.selecting.is_some() { TICK_BLANK.len() } else { 0 }
-    }
-
     pub fn column(&self, ui: &Ui) -> usize {
         if !ui.show_message_indices {
-            return self.slot();
+            return 0;
         }
         let highest = self.view.above + self.numbered + usize::from(self.sending());
-        self.slot() + format!("#{highest} ").len()
+        format!("#{highest} ").len()
     }
 
     fn index(&self, ui: &Ui, number: usize, column: usize) -> Option<Span<'static>> {
-        let width = column.saturating_sub(self.slot() + 1);
+        let width = column.saturating_sub(1);
         ui.show_message_indices.then(|| Span::styled(format!("{:>width$} ", format!("#{number}")), fg(P.muted)))
     }
 
@@ -1862,7 +1778,7 @@ impl Chat {
             None if !blank(&message.content) => body((id, false), &message.content, column),
             None => {}
         }
-        if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
+        if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             rows += 1;
         }
         (rows + height, edit.is_none().then_some(Size { rows, bodies }))
@@ -1928,16 +1844,8 @@ impl Chat {
             Role::Assistant => bold(P.assistant),
             Role::System => bold(P.system),
         };
-        let mut header = vec![];
-        if let Some(selecting) = &self.selecting {
-            header.push(if selecting.ticked.contains(&turn.id) {
-                Span::styled(TICK, fg(P.success))
-            } else {
-                Span::raw(TICK_BLANK)
-            });
-        }
-        let lead = header.len();
-        let apart = |header: &Vec<Span<'static>>| if header.len() > lead { " · " } else { "" };
+        let mut header = Vec::new();
+        let apart = |header: &Vec<Span<'static>>| if header.is_empty() { "" } else { " · " };
         header.extend(self.index(ui, number, column));
         if !message.participant.is_empty() {
             header.push(Span::styled(message.participant.clone(), role_style));
@@ -2047,7 +1955,7 @@ impl Chat {
                 self.body(rows, said, shape, flags);
             }
         }
-        if self.swipeable().is_some_and(|tail| tail.id == turn.id) && self.selecting.is_none() {
+        if self.swipeable().is_some_and(|tail| tail.id == turn.id) {
             let (active, count) = match swiping {
                 Some(live) if live.turn.is_none() => (turn.message_count + 1, turn.message_count + 1),
                 _ => (turn.active_message.map_or(0, |a| a + 1), turn.message_count),

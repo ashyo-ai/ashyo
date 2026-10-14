@@ -71,7 +71,6 @@ pub struct Shown {
     chat: String,
     revised: u64,
     mark: Option<usize>,
-    selecting: Option<usize>,
     open: Option<bool>,
     notes: usize,
     blocks: u64,
@@ -189,7 +188,6 @@ impl App {
             chat: chat.id.clone(),
             revised: chat.revised(),
             mark: chat.marked(),
-            selecting: chat.selecting.as_ref().map(|selecting| selecting.ticked.len()),
             open: chat.open,
             notes: chat.notes.len(),
             blocks: view.blocks.version(),
@@ -394,7 +392,6 @@ impl App {
         if !plain(&key) {
             return;
         }
-        let selecting = chat.selecting.is_some();
         let (live, loading) = (chat.busy(), chat.view.loading.is_some());
         let command = match key.code {
             KeyCode::Up => return self.scroll_transcript(-1),
@@ -408,27 +405,12 @@ impl App {
             }
             KeyCode::Char('n') => return self.jump_match(1),
             KeyCode::Char('N') => return self.jump_match(-1),
-            KeyCode::Char(' ') if selecting => {
-                chat.tick();
-                return;
-            }
-            KeyCode::Enter if selecting && live => return,
-            KeyCode::Enter if selecting => chat.delete_ticked(),
-            KeyCode::Left if !selecting && !live => chat.swipe(Direction::Left),
-            KeyCode::Right if !selecting && !live => chat.swipe(Direction::Right),
-            KeyCode::Tab | KeyCode::BackTab if !selecting => return self.open_actions(),
+            KeyCode::Left if !live => chat.swipe(Direction::Left),
+            KeyCode::Right if !live => chat.swipe(Direction::Right),
+            KeyCode::Tab | KeyCode::BackTab => return self.open_actions(),
             _ => return,
         };
         self.run(command);
-    }
-
-    pub fn shift_mark(&mut self, delta: isize) {
-        self.jump_message(delta);
-        if let Some(chat) = &mut self.chat
-            && chat.selecting.is_some()
-        {
-            chat.tick_range();
-        }
     }
 
     pub fn search_key(&mut self, key: KeyEvent) {
@@ -583,17 +565,5 @@ impl App {
             }
             None => false,
         }
-    }
-
-    pub fn start_selecting(&mut self) {
-        let Some(chat) = &mut self.chat else {
-            return;
-        };
-        if chat.live.is_some() {
-            return;
-        }
-        chat.start_selecting();
-        self.menu = None;
-        self.set_focus(Focus::Transcript);
     }
 }

@@ -138,6 +138,7 @@ pub enum Action {
     EditMessage(String, String),
     EditReasoning(String, String),
     ToggleTurn(String),
+    SetTurnsEnabled(Vec<String>, bool),
     DeleteTurn(String),
     DeleteMessage(String),
     DeleteTurns(Vec<String>),
@@ -475,7 +476,6 @@ impl App {
         chat.reproject(&self.runtime)?;
         chat.mark = None;
         chat.edit = None;
-        chat.selecting = None;
         self.menu = None;
         self.selection = Selection::default();
         self.transcript.anchor = None;
@@ -720,6 +720,11 @@ impl App {
             Action::ToggleTurn(turn) => {
                 let turn = runtime.toggle_turn(&self.chat_id()?, &turn)?;
                 self.put(turn);
+            }
+            Action::SetTurnsEnabled(turns, enabled) => {
+                for turn in runtime.set_turns_enabled(&self.chat_id()?, &turns, enabled)? {
+                    self.put(turn);
+                }
             }
             Action::DeleteTurn(turn) => self.branch(Branching::Delete(vec![turn]))?,
             Action::DeleteMessage(message) => self.branch(Branching::DeleteSwipe(message))?,
@@ -1062,10 +1067,8 @@ impl App {
                 }
             }
         }
-        match branching {
-            Branching::Delete(_) => chat.selecting = None,
-            Branching::Move(..) => transcript.follow = true,
-            Branching::DeleteSwipe(_) => {}
+        if matches!(branching, Branching::Move(..)) {
+            transcript.follow = true;
         }
         if shown {
             for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {

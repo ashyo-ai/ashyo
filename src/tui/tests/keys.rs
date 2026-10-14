@@ -313,6 +313,8 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
             "/chat",
             "/close",
             "/delete",
+            "/disable",
+            "/enable",
             "/inspector",
             "/library",
             "/model",
@@ -331,15 +333,15 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     let top = app.layout.dock_top();
     assert_eq!(app.layout.dock, 10);
     assert_eq!(text_row(&buffer, top), "❯ chat       Open a chat, or start a temporary one");
-    assert_eq!(text_row(&buffer, top + 3), "  inspector  Inspector: off");
+    assert_eq!(text_row(&buffer, top + 5), "  inspector  Inspector: off");
     assert_eq!(
         (buffer[(0, top)].fg, buffer[(10, top)].bg, fg_at(&buffer, 13, top + 1)),
         (P.accent, P.selected_bg, P.muted),
         "the highlight's chevron and band, and a row's description muted"
     );
     assert_eq!(row(&buffer, app.layout.composer_top() + 1), "❯ /");
-    press(&mut app, &[KeyCode::Down; 17]);
-    assert_eq!(app.dock.as_ref().unwrap().cursor, 14, "the highlight stops at the end");
+    press(&mut app, &[KeyCode::Down; 19]);
+    assert_eq!(app.dock.as_ref().unwrap().cursor, 16, "the highlight stops at the end");
     type_text(&mut app, "set");
     assert_eq!(names(&app), ["/settings"], "typing narrows");
     press(&mut app, &[KeyCode::Tab]);
@@ -394,6 +396,23 @@ fn a_commands_argument_hint_follows_its_name() {
     assert_eq!(argument_hint(&table, "/rename"), None);
     assert_eq!(argument_hint(&table, "/rename x"), None);
     assert_eq!(argument_hint(COMMANDS, "/new "), None);
+}
+
+#[test]
+fn a_message_number_list_is_the_union_of_its_numbers_and_ranges() {
+    let numbers = |list: &str| message_numbers(list, 30).map(|numbers| numbers.into_iter().collect::<Vec<_>>());
+    assert_eq!(numbers("7"), Ok(vec![7]));
+    assert_eq!(numbers(" 5 - 3 ,9,3-4, 30"), Ok(vec![3, 4, 5, 9, 30]), "spaced, reversed and overlapping");
+    for list in ["", "x", "3,", ",3", "3,,4", "1-2-3", "-3", "3-", "+3", "3 4", "1.5"] {
+        assert_eq!(numbers(list), Err(Unnumbered::Malformed), "{list:?}");
+    }
+    let missing = |number: &str| Err(Unnumbered::Missing(number.to_owned()));
+    assert_eq!(numbers("31"), missing("31"));
+    assert_eq!(numbers("0-4"), missing("0"));
+    assert_eq!(numbers("2,40-35,50"), missing("40"), "the first typed");
+    assert_eq!(numbers("20-40"), missing("40"), "a range's end out of range");
+    assert_eq!(numbers("99999999999999999999999"), missing("99999999999999999999999"));
+    assert_eq!(numbers("40,x"), Err(Unnumbered::Malformed), "a malformed list before its numbers");
 }
 
 #[test]
@@ -586,8 +605,20 @@ fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
 #[test]
 fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let (mut app, _events) = start("chat-commands");
-    for text in ["/rename", "/close", "/model", "/delete", "/inspector", "/tree", "/send", "/sendas", "/sys", "/sysgen"]
-    {
+    for text in [
+        "/rename",
+        "/close",
+        "/model",
+        "/delete",
+        "/disable",
+        "/enable",
+        "/inspector",
+        "/tree",
+        "/send",
+        "/sendas",
+        "/sys",
+        "/sysgen",
+    ] {
         command(&mut app, text);
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }

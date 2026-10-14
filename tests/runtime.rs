@@ -541,6 +541,19 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert_eq!(toggled, runtime.turn_view(&id, &a).unwrap());
     assert!(!toggled.enabled);
     assert!(runtime.toggle_turn(&id, &a).unwrap().enabled);
+    runtime.toggle_turn(&id, &a).unwrap();
+    let b = runtime.open_chat(&id).unwrap().turns[1].id.clone();
+    let before = runtime.open_chat(&id).unwrap().turns[0].clone();
+    let disabled = runtime.set_turns_enabled(&id, &[a.clone(), b.clone()], false).unwrap();
+    assert_eq!(disabled, [runtime.turn_view(&id, &b).unwrap()], "the turn already disabled left alone");
+    assert!(!disabled[0].enabled && runtime.open_chat(&id).unwrap().turns[0] == before);
+    let error = runtime.set_turns_enabled(&id, &[a.clone(), "zz".to_owned()], true).unwrap_err();
+    assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
+    assert!(!runtime.open_chat(&id).unwrap().turns[0].enabled, "an unknown turn changes none");
+    assert_eq!(runtime.set_turns_enabled(&id, &[a.clone(), b], true).unwrap().len(), 2);
+    let twice = runtime.set_turns_enabled(&id, &[a.clone(), a.clone()], false).unwrap();
+    assert!(twice.len() == 1 && !runtime.turn_view(&id, &a).unwrap().enabled, "a turn listed twice set once");
+    runtime.toggle_turn(&id, &a).unwrap();
 
     let edited = runtime.edit_reasoning(&id, &b1, "Thought it through.").unwrap();
     assert_eq!(edited.id, runtime.open_chat(&id).unwrap().turns[1].id);

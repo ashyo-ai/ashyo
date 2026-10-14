@@ -39,7 +39,9 @@ use super::board::{
 };
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
-use super::commands::{COMMANDS, Command as SlashCommand, Kind as ArgumentKind, argument_hint};
+use super::commands::{
+    COMMANDS, Command as SlashCommand, Kind as ArgumentKind, Unnumbered, argument_hint, message_numbers,
+};
 use super::completion::{self, Source};
 use super::editor::Editor;
 use super::field::{Field, Target};

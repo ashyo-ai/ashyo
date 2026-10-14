@@ -231,13 +231,6 @@ impl App {
         vec![Line::raw(QUIT_KEYS)]
     }
 
-    fn composer_text_rows(&self) -> usize {
-        match self.chat.as_ref().and_then(|chat| chat.selection_lines()) {
-            Some(_) => 2,
-            None => self.composer.editor.rows(self.text_width()),
-        }
-    }
-
     pub fn aside(&self) -> Option<Line<'static>> {
         let (text, color) = match (&self.refusal, &self.notice) {
             (Some(refusal), _) => (refusal.clone(), P.error),
@@ -265,8 +258,8 @@ impl App {
             let chrome = 1 + self.prompt_footer().len() as u16;
             (chrome, self.prompt_lines().len())
         });
-        let refused = self.aside().is_some();
-        Layout::new(self.size.1, self.live().is_some(), prompt, refused, self.composer_text_rows(), dock)
+        let (refused, composer) = (self.aside().is_some(), self.composer.editor.rows(self.text_width()));
+        Layout::new(self.size.1, self.live().is_some(), prompt, refused, composer, dock)
     }
 
     pub fn dock_room(&self) -> usize {
@@ -506,12 +499,6 @@ impl App {
         }
         self.rule(buffer, top);
         self.rule(buffer, top + 1 + self.layout.body);
-        if let Some(lines) = self.chat.as_ref().and_then(|chat| chat.selection_lines()) {
-            for (i, line) in lines.iter().take(body).enumerate() {
-                put(buffer, COMPOSER_GUTTER, top + 1 + i as u16, line, text as u16);
-            }
-            return;
-        }
         let focused = self.focus == Focus::Composer;
         let editor = &self.composer.editor;
         let rows = editor.layout(text);
