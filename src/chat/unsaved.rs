@@ -1,0 +1,214 @@
+use std::collections::HashSet;
+use std::mem;
+use std::path::Path;
+use std::sync::Arc;
+
+use super::{Chat, Meta, Result, State, Timestamp, Turn};
+use crate::context::Snapshot;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Unsaved {
+    changed: HashSet<String>,
+    appended: HashSet<String>,
+    removed: Vec<String>,
+    records: Vec<String>,
+    copies: Vec<(String, String)>,
+    state: bool,
+    fresh: bool,
+    held: Option<Turn>,
+    landing: Vec<String>,
+}
+
+impl Unsaved {
+    pub(super) fn fresh() -> Unsaved {
+        Unsaved { fresh: true, ..Unsaved::default() }
+    }
+
+    pub(super) fn change(&mut self, id: &str) {
+        if !self.changed.contains(id) {
+            self.changed.insert(id.to_owned());
+        }
+    }
+
+    pub(super) fn append(&mut self, id: &str) {
+        self.appended.insert(id.to_owned());
+    }
+
+    pub(super) fn remove(&mut self, id: &str) {
+        self.changed.remove(id);
+        if !self.appended.remove(id) {
+            self.removed.push(id.to_owned());
+        }
+    }
+
+    pub(super) fn touched(&self) -> impl Iterator<Item = &String> {
+        self.changed.iter().chain(&self.appended)
+    }
+
+    pub(super) fn removed(&self) -> &[String] {
+        &self.removed
+    }
+
+    pub(super) fn is_changed(&self, id: &str) -> bool {
+        self.changed.contains(id)
+    }
+
+    pub(super) fn is_appended(&self, id: &str) -> bool {
+        self.appended.contains(id)
+    }
+
+    pub(super) fn copies(&self) -> &[(String, String)] {
+        &self.copies
+    }
+
+    pub(crate) fn change_state(&mut self) {
+        self.state = true;
+    }
+
+    pub(crate) fn change_state_unless_fresh(&mut self) {
+        self.state |= !self.fresh;
+    }
+
+    pub(crate) fn record(&mut self, message_id: &str) {
+        if !self.records.iter().any(|id| id == message_id) {
+            self.records.push(message_id.to_owned());
+        }
+    }
+
+    pub(crate) fn holds_record(&self, message_id: &str) -> bool {
+        self.records.iter().chain(&self.landing).any(|id| id == message_id)
+    }
+
+    pub(super) fn copy(&mut self, copy: &str, original: &str) {
+        if self.holds_record(original) {
+            self.records.push(copy.to_owned());
+        }
+        let origin = self.copies.iter().find(|(made, _)| made == original).map_or(original, |(_, origin)| origin);
+        let origin = origin.to_owned();
+        self.copies.push((copy.to_owned(), origin));
+    }
+
+    fn is_empty(&self) -> bool {
+        self.changed.is_empty()
+            && self.appended.is_empty()
+            && self.removed.is_empty()
+            && self.records.is_empty()
+            && self.copies.is_empty()
+            && !self.state
+    }
+
+    fn take(&mut self) -> Unsaved {
+        let held = self.held.take();
+        let taken = mem::take(self);
+        self.held = held;
+        self.landing.clone_from(&taken.records);
+        taken
+    }
+
+    fn landed(&mut self, written: &Unsaved) {
+        self.landing.retain(|id| !written.records.contains(id));
+    }
+
+    fn restore(&mut self, failed: Unsaved) {
+        self.landed(&failed);
+        for (_, origin) in &mut self.copies {
+            if let Some((_, root)) = failed.copies.iter().find(|(made, _)| made == origin) {
+                origin.clone_from(root);
+            }
+        }
+        self.changed.extend(failed.changed);
+        self.appended.extend(failed.appended);
+        self.removed.splice(0..0, failed.removed);
+        for id in failed.records {
+            self.record(&id);
+        }
+        self.copies.splice(0..0, failed.copies);
+        self.state |= failed.state;
+        self.fresh |= failed.fresh;
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct Commit {
+    pub(crate) meta: Meta,
+    pub(crate) state: State,
+    pub(crate) turns: Arc<Vec<Turn>>,
+    pub(crate) unsaved: Unsaved,
+    pub(crate) records: Vec<(String, String, Snapshot)>,
+    saved_before: Option<Timestamp>,
+}
+
+impl Chat {
+    pub fn unwritten(&self) -> bool {
+        self.unsaved.fresh || self.unsaved()
+    }
+
+    pub fn unsaved(&self) -> bool {
+        !self.unsaved.is_empty() || self.time_modified.is_some_and(|modified| self.time_saved < Some(modified))
+    }
+
+    pub(crate) fn hold(&mut self, id: &str) -> Result<()> {
+        self.unsaved.held = Some(self.find_turn(id)?.clone());
+        Ok(())
+    }
+
+    pub(crate) fn release(&mut self) {
+        if let Some(before) = self.unsaved.held.take()
+            && self.find_turn(&before.id).is_ok()
+        {
+            self.unsaved.change(&before.id);
+        }
+    }
+
+    pub(super) fn standing(&self, id: &str) -> Result<&Turn> {
+        match &self.unsaved.held {
+            Some(before) if before.id == id => Ok(before),
+            _ => self.find_turn(id),
+        }
+    }
+
+    pub fn keep_snapshot(&mut self, message_id: &str, snapshot: Snapshot) {
+        self.unsaved.record(message_id);
+        self.prompt_snapshots.insert(message_id.to_owned(), snapshot);
+    }
+
+    pub fn save(&mut self, path: &Path) -> Result<()> {
+        let commit = self.take_commit();
+        match super::database::commit(path, &commit) {
+            Ok(()) => {
+                self.land_commit(&commit);
+                Ok(())
+            }
+            Err(failure) => {
+                self.restore_commit(commit);
+                Err(failure)
+            }
+        }
+    }
+
+    pub(crate) fn take_commit(&mut self) -> Commit {
+        let saved_before = self.time_saved;
+        self.time_saved = Some(Timestamp::now());
+        let meta = self.meta();
+        let unsaved = self.unsaved.take();
+        let records = (unsaved.records.iter())
+            .filter_map(|id| {
+                let snapshot = self.prompt_snapshots.get(id)?;
+                let turn = self.message_turn(id).ok()?;
+                Some((id.clone(), turn.id.clone(), snapshot.clone()))
+            })
+            .collect();
+        Commit { meta, state: self.state.clone(), turns: Arc::clone(&self.turns), unsaved, records, saved_before }
+    }
+
+    pub(crate) fn land_commit(&mut self, commit: &Commit) {
+        self.unsaved.landed(&commit.unsaved);
+    }
+
+    pub(crate) fn restore_commit(&mut self, commit: Commit) {
+        if self.time_saved == commit.meta.time_saved {
+            self.time_saved = commit.saved_before;
+        }
+        self.unsaved.restore(commit.unsaved);
+    }
+}

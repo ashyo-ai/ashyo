@@ -1,12 +1,14 @@
-use log::{error, info};
+use std::sync::Arc;
+
+use log::info;
 
 use crate::auth;
-use crate::chat::{self, State};
+use crate::chat::State;
 use crate::config::{self, Config, Kind, ProviderKey};
 use crate::context::ParityDeltas;
-use crate::report::Chain;
 
-use super::{Catalog, Error, Result, Runtime, catalog};
+use super::writer::{Apply, Rewrite};
+use super::{Result, Runtime};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Referent {
@@ -101,10 +103,6 @@ impl Referent {
     }
 }
 
-fn label(catalog: &Catalog, id: &str) -> String {
-    catalog.get(id).map_or_else(|| id.to_owned(), |entry| entry.display_name.clone())
-}
-
 impl Runtime {
     pub(crate) fn propagate(
         &self,
@@ -132,49 +130,27 @@ impl Runtime {
         if let Some(chat) = &mut shared.temporary_chat {
             referent.apply(&op, &mut chat.state, config);
         }
-        let chats_dir = &self.paths.chats_dir;
-        let mut failed = Vec::new();
-        let mut fail = |id: &str, label: String, failure: Error| {
-            error!("Chat {id} still names the old {} {:?}: {}", referent.noun(), referent.name(), Chain(&failure));
-            failed.push(label);
-        };
-        let mut written = Vec::new();
-        for chat in shared.registered_chats.values_mut() {
+        for chat in shared.registered_chats.values_mut().chain(shared.closed.values_mut()) {
             if referent.apply(&op, &mut chat.state, config) {
-                let dir = chats_dir.join(&chat.id);
-                match chat::write_state(&dir, &chat.state).and_then(|()| chat::summarize_state(&dir, &chat.state)) {
-                    Ok(()) => written.push(chat.id.clone()),
-                    Err(failure) => fail(&chat.id, label(&shared.catalog, &chat.id), failure.into()),
-                }
+                chat.unsaved.change_state_unless_fresh();
             }
         }
-        let closed: Vec<(String, String)> = (shared.catalog.iter())
-            .filter(|(id, _)| !shared.registered_chats.contains_key(*id))
-            .map(|(id, entry)| (id.clone(), entry.display_name.clone()))
-            .collect();
         let config = config.clone();
-        drop(guard);
-        for (id, label) in closed {
-            let rewritten = self
-                .migrate_chat(&id)
-                .and_then(|path| Ok(chat::rewrite_state(&path, |state| referent.apply(&op, state, &config))?));
-            match rewritten {
-                Ok(true) => written.push(id),
-                Ok(false) => {}
-                Err(failure) => fail(&id, label, failure),
-            }
-        }
-        let mut shared = self.lock();
-        for id in written {
-            if let Err(failure) = catalog::catalog_chat(chats_dir, &mut shared.catalog, &id) {
-                fail(&id, label(&shared.catalog, &id), failure);
-            }
-        }
-        if failed.is_empty() {
-            Ok(saved)
-        } else {
-            Err(Error::PropagationIncomplete { noun: referent.noun(), chats: failed })
-        }
+        let (applied, op) = (referent.clone(), op.clone());
+        let apply: Apply = Arc::new(move |state: &mut State| applied.apply(&op, state, &config));
+        let closed: Vec<Rewrite> = (shared.catalog.iter())
+            .filter(|(id, _)| !shared.registered_chats.contains_key(*id) && !shared.closed.contains_key(*id))
+            .map(|(id, entry)| Rewrite {
+                id: id.clone(),
+                label: entry.display_name.clone(),
+                noun: referent.noun(),
+                name: referent.name().to_owned(),
+                apply: Arc::clone(&apply),
+                failed: false,
+            })
+            .collect();
+        shared.rewrites.extend(closed);
+        Ok(saved)
     }
 }
 

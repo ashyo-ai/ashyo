@@ -317,6 +317,11 @@ fn the_runtime_imports_each_conversation_as_a_saved_chat_with_the_defaults() {
     let names: Vec<Option<String>> =
         imported.chats.iter().map(|id| scratch::listed(&runtime, id).unwrap().meta.name).collect();
     assert_eq!(names, [Some("tea time 1".to_owned()), Some("tea time 2".to_owned())], "numbered in file order");
+    let mut saving = imported.chats.clone();
+    saving.sort();
+    assert_eq!(runtime.saving(), saving, "listed from memory until written");
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    assert!(runtime.saving().is_empty());
     let chat = runtime.open_chat(&imported.chats[0]).unwrap();
     let spoken: Vec<(&str, &str)> =
         chat.path().iter().map(|turn| turn.active().unwrap()).map(|m| (m.participant(), m.content())).collect();

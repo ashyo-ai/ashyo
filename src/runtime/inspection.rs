@@ -1,6 +1,8 @@
+use std::path::Path;
+
 use serde_json::Value;
 
-use crate::chat::{Chat, HumanMessage, Message, Timestamp, Turn};
+use crate::chat::{Chat, Database, HumanMessage, Message, Timestamp, Turn};
 use crate::config::Config;
 use crate::context::{
     self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -9,7 +11,7 @@ use crate::context::{
 use crate::prompt::apply_context_formatting;
 use crate::view::ContextUsage;
 
-use super::{Connection, Result, Runtime};
+use super::{Connection, Error, Result, Runtime};
 
 struct Recorded<'a>(&'a Runtime);
 
@@ -85,10 +87,16 @@ impl Runtime {
     }
 
     pub fn read_message_itemization(&self, chat_id: &str, message_id: &str) -> Result<Itemization> {
-        let chat = self.with_chat(chat_id, |chat| chat.clone())?;
+        let (chat, path) = {
+            let mut shared = self.lock();
+            let temporary = shared.is_temporary(chat_id);
+            let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.clone();
+            let path = (!temporary).then(|| self.chat_path(&shared, &chat));
+            (chat, path)
+        };
         let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
-        let store = self.store(chat_id);
-        Ok(context::read_message_itemization(&store, &chat, message_id, &estimator)?)
+        let database = path.map(|path| Database::open(&path)).transpose()?.flatten();
+        Ok(context::read_message_itemization(database.as_ref(), &chat, message_id, &estimator)?)
     }
 
     pub fn context_usage(&self, chat_id: &str) -> Result<ContextUsage> {
@@ -103,21 +111,16 @@ impl Runtime {
         build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
     }
 
-    pub(super) fn recorded_prompt_total(&self, chat: &Chat) -> Result<Option<i64>> {
-        let store = self.store(&chat.id);
-        let mut records = Vec::new();
-        for id in store.list_record_ids()? {
-            if chat.find_message(&id).is_err() {
-                continue;
-            }
-            if let Some(record) = store.read_record(&id)? {
-                let time = record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse);
-                records.push((time, record));
-            }
-        }
+    pub(super) fn recorded_prompt_total(&self, chat: &Chat, path: &Path) -> Result<Option<i64>> {
+        let Some(database) = Database::open(path)? else {
+            return Ok(None);
+        };
+        let mut records: Vec<(Option<Timestamp>, Value)> = (database.records()?.into_iter())
+            .map(|record| (record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse), record))
+            .collect();
         records.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
         for (_, record) in records {
-            if let Some(snapshot) = decode_context_record(&store, chat, &record)? {
+            if let Some(snapshot) = decode_context_record(&database, chat, &record)? {
                 return Ok(Some(self.prompt_total(&snapshot)));
             }
         }

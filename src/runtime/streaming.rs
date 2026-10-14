@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 
-use log::{Level, debug, error, info, log, trace, warn};
+use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 
 use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
@@ -78,11 +78,20 @@ pub enum StreamEvent {
         chat_id: String,
         error: Error,
     },
-    Merged {
+    Saved {
         chat_id: String,
     },
+    WriteFailed {
+        chat_id: String,
+        error: Error,
+    },
+    Flushed {
+        failures: Vec<String>,
+    },
+    Rescanned,
     Opened {
         chat_id: String,
+        id: String,
         view: Box<ChatView>,
     },
     OpenFailed {
@@ -381,11 +390,8 @@ impl Runtime {
                 *live = Message::Model(message);
             })?,
         }
-        if let Err(failure) = self.persist_record(shared, &chat_id, &message_id, snapshot) {
-            error!("Could not write the context record of message {message_id} in chat {chat_id}: {}", Chain(&failure));
-        }
         let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
-        chat.prompt_snapshots.insert(message_id, snapshot.clone());
+        chat.keep_snapshot(&message_id, snapshot.clone());
         let turn = view_turn(chat, &turn_id)?;
         Ok(if stopped { StreamEvent::Stopped { chat_id, turn } } else { StreamEvent::Finished { chat_id, turn } })
     }
@@ -633,7 +639,10 @@ impl<'a> Connection<'a> {
             | StreamEvent::Refreshed { .. }
             | StreamEvent::Notice { .. }
             | StreamEvent::RefreshFailed { .. }
-            | StreamEvent::Merged { .. }
+            | StreamEvent::Saved { .. }
+            | StreamEvent::WriteFailed { .. }
+            | StreamEvent::Flushed { .. }
+            | StreamEvent::Rescanned
             | StreamEvent::Opened { .. }
             | StreamEvent::OpenFailed { .. } => {}
         }

@@ -2,9 +2,9 @@ use std::fs;
 use std::path::PathBuf;
 
 use ashyo::chat::{
-    Bundle, Error, HumanMessage, LABEL_LIMIT, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt,
-    Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, TreeViewKind, Turn, messages_to_string,
-    meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
+    Bundle, Chat, Error, HumanMessage, LABEL_LIMIT, Message, Meta, ModelMessage, ParticipantSelection, Participants,
+    Prompt, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, TreeViewKind, Turn,
+    messages_to_string, meta_to_string, parse_messages, parse_meta, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 
@@ -200,6 +200,31 @@ fn round_trip(name: &str, bundle: &Bundle) {
         names
     };
     assert_eq!(names(&dir), ["messages.jsonl", "meta.json", "state.json"]);
+    let mut bundle = bundle.clone();
+    let renamed = |old: &str, turns: &[Turn]| {
+        let index = turns.iter().position(|turn| turn.id == old).unwrap();
+        format!("a38c453f-749b-4fdd-9b10-{index:012}")
+    };
+    let turns = bundle.turns.clone();
+    bundle.state.leaf = bundle.state.leaf.map(|leaf| renamed(&leaf, &turns));
+    for (t, turn) in bundle.turns.iter_mut().enumerate() {
+        turn.id = format!("a38c453f-749b-4fdd-9b10-{t:012}");
+        turn.parent = turn.parent.as_ref().map(|parent| renamed(parent, &turns));
+        for (m, message) in turn.alternates.iter_mut().enumerate() {
+            let id = format!("b1d2c3e4-0000-4000-8000-{t:06}{m:06}");
+            match message {
+                Message::Human(message) => message.id = id,
+                Message::Model(message) => message.id = id,
+            }
+        }
+    }
+    let path = scratch::dir(&format!("{name}-database")).join("chat.db");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut chat = Chat::from_bundle(bundle.clone());
+    chat.save(&path).unwrap();
+    let saved = Bundle::open(&path).unwrap();
+    assert_eq!(saved.turns, bundle.turns);
+    assert_eq!((saved.meta, saved.state), (chat.meta(), chat.state));
 }
 
 #[test]
@@ -266,18 +291,7 @@ fn a_journal_replays_over_the_messages_by_its_last_word() {
         expected,
         "the last line wins, a marker deletes, the line torn inside a character is dropped"
     );
-    let mut chat = ashyo::chat::Chat::load(&dir, &ashyo::config::Config::default()).unwrap();
-    assert_eq!(*chat.turns, expected);
-    assert_eq!(fs::read(&journal).unwrap(), torn, "reading and opening change nothing");
-    chat.label_turn("t1", "thrice").unwrap();
-    assert!(chat.save(&dir).unwrap(), "journaled");
-    let appended = messages_to_string(std::slice::from_ref(chat.find_turn("t1").unwrap()));
-    assert_eq!(
-        fs::read_to_string(&journal).unwrap(),
-        format!("{whole}{appended}"),
-        "a save cuts the torn line away first"
-    );
-    assert_eq!(Bundle::read(&dir).unwrap().turns, *chat.turns);
+    assert_eq!(fs::read(&journal).unwrap(), torn, "reading changes nothing");
 }
 
 #[test]
@@ -783,9 +797,9 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
     let runtime = port::offline(runtime);
     let credential = json!({"type": "api_key", "api_key": "other"});
     runtime.set_credential(openrouter::KEY, "Tea", credential).unwrap();
-    let ids = ["c0ffee00-0000-4000-8000-000000000001", "c0ffee00-0000-4000-8000-000000000002"];
+    let ids = ["c0ffee01-0000-4000-8000-000000000001", "c0ffee02-0000-4000-8000-000000000002"];
     let ids = ids.map(str::to_owned);
-    let unnamed = "c0ffee00-0000-4000-8000-000000000003".to_owned();
+    let unnamed = "c0ffee03-0000-4000-8000-000000000003".to_owned();
     bundle::write(&paths, &keyed_bundle(&ids[0], Some("  Tea "), "chat-key"));
     bundle::write(&paths, &keyed_bundle(&ids[1], Some("Coffee"), "chat-key"));
     bundle::write(&paths, &keyed_bundle(&unnamed, None, "third-key"));
@@ -804,16 +818,100 @@ fn a_bundles_api_key_becomes_an_account_its_chat_overrides() {
         assert_eq!(key(&unnamed), "third-key");
     };
     check(&runtime);
-    let state = |id: &str| fs::read_to_string(paths.chats_dir.join(id).join("state.json")).unwrap();
-    assert!(state(&ids[0]).contains("api_key"), "the load writes no bundle");
+    let state = |runtime: &Runtime, id: &str| {
+        state_to_string(&Bundle::open(&scratch::listed(runtime, id).unwrap().path).unwrap().state)
+    };
+    assert!(state(&runtime, &ids[0]).contains("api_key"), "the load writes no chat");
     drop(runtime);
     let runtime = port::offline(scratch::prepare(paths.clone()));
     check(&runtime);
     for id in ids.iter().chain([&unnamed]) {
         assert!(runtime.open_chat(id).unwrap().time_modified > meta().time_modified);
         runtime.close_chat(id).unwrap();
-        assert!(!state(id).contains("api_key"), "the next save drops the key");
+        assert_eq!(runtime.flush(), Vec::<String>::new());
+        assert!(!state(&runtime, id).contains("api_key"), "the next save drops the key");
     }
     drop(runtime);
     check(&port::offline(scratch::prepare(paths)));
+}
+
+fn passage(seed: usize) -> String {
+    const WORDS: [&str; 24] = [
+        "lantern", "river", "quietly", "the", "mill", "beyond", "copper", "village", "wind", "and", "stone", "night",
+        "a", "bridge", "under", "climbs", "old", "pass", "warm", "of", "glass", "slowly", "tower", "over",
+    ];
+    let mut state = (seed as u64).wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+    let mut text = format!("Passage {seed}.");
+    while text.len() < 8192 {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        text.push(' ');
+        text.push_str(WORDS[(state >> 33) as usize % WORDS.len()]);
+    }
+    text
+}
+
+fn query<T: rusqlite::types::FromSql>(path: &std::path::Path, sql: &str) -> Vec<T> {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let mut statement = connection.prepare(sql).unwrap();
+    statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
+}
+
+#[test]
+fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles() {
+    let path = scratch::dir("dictionaries").join("chat.db");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut chat = Chat::new(None);
+    let add = |chat: &mut Chat, seeds: std::ops::Range<usize>| {
+        for seed in seeds {
+            let message = HumanMessage::new(chat, &ashyo::config::Config::default(), passage(seed));
+            chat.register_turn(Turn::new(Message::Human(message)));
+        }
+    };
+    add(&mut chat, 0..300);
+    chat.save(&path).unwrap();
+    let first: Vec<i64> = query(&path, "SELECT size FROM dictionary");
+    assert_eq!(first.len(), 1);
+    assert!(first[0] >= 2 * 1024 * 1024, "{first:?}");
+    let plain: Vec<i64> = query(&path, "SELECT sum(size) FROM text WHERE dictionary IS NULL");
+    assert_eq!(plain, first, "the rows before it stay without one");
+    assert_eq!(query::<i64>(&path, "SELECT count(*) FROM text WHERE dictionary = 1"), [44]);
+
+    add(&mut chat, 300..560);
+    chat.save(&path).unwrap();
+    let sizes: Vec<i64> = query(&path, "SELECT size FROM dictionary ORDER BY id");
+    assert_eq!(sizes.len(), 2);
+    assert!(sizes[1] >= 2 * sizes[0], "{sizes:?}");
+    let [stored, size] = [query::<i64>(&path, "SELECT sum(length(data)) FROM text")[0], 560 * 8192];
+    assert!(stored * 2 < size, "{stored} of {size} bytes");
+    let saved = Bundle::open(&path).unwrap();
+    assert_eq!(saved.turns, *chat.turns, "every row reads back through its own dictionary");
+
+    let compressed: Vec<Vec<u8>> =
+        query(&path, "SELECT m.id FROM message m JOIN text t ON t.id = m.content WHERE t.dictionary IS NOT NULL");
+    for id in compressed {
+        let id = uuid::Uuid::from_slice(&id).unwrap().to_string();
+        chat.delete_message(&id).unwrap();
+    }
+    chat.save(&path).unwrap();
+    let before = fs::metadata(&path).unwrap().len();
+    ashyo::chat::sweep(&path, &chat.id).unwrap();
+    assert_eq!(query::<i64>(&path, "SELECT id FROM dictionary"), [2], "the newest stays though no row uses it");
+    assert_eq!(query::<i64>(&path, "SELECT count(*) FROM text WHERE dictionary IS NOT NULL"), [0]);
+    assert_eq!(query::<i64>(&path, "PRAGMA freelist_count"), [0]);
+    assert!(fs::metadata(&path).unwrap().len() < before, "the freed space is given back");
+}
+
+#[test]
+fn a_database_whose_turns_loop_is_refused() {
+    let path = scratch::dir("database-loop").join("chat.db");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut chat = Chat::new(None);
+    for text in ["Hello.", "Again."] {
+        let message = HumanMessage::new(&chat, &ashyo::config::Config::default(), text.to_owned());
+        chat.register_turn(Turn::new(Message::Human(message)));
+    }
+    chat.save(&path).unwrap();
+    rusqlite::Connection::open(&path).unwrap().execute("UPDATE turn SET parent = id", []).unwrap();
+    let error = Bundle::open(&path).unwrap_err().to_string();
+    assert!(error.contains("a turn's parent is not valid"), "{error}");
 }

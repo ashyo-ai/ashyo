@@ -183,6 +183,7 @@ fn saved_chat(app: &App, name: &str) -> String {
     let id = app.runtime.create_chat(None);
     app.runtime.rename_chat(&id, name).unwrap();
     app.runtime.close_chat(&id).unwrap();
+    app.runtime.flush();
     id
 }
 

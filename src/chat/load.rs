@@ -1,6 +1,5 @@
 use std::cell::{Ref, RefCell};
 use std::collections::HashMap;
-use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -8,13 +7,8 @@ use serde_json::Value;
 
 use super::domain::collapse_extra_whitespace;
 use super::settings::KINDS;
-use super::{
-    Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved, meta_to_string, parse_meta, parse_state,
-    state_to_string,
-};
+use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
 use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
-use crate::context::{Store, index_context_item_log, sweep_chat_context_records};
-use crate::files::{io_error, read_optional, write_atomic};
 use crate::text::is_blank;
 
 impl State {
@@ -208,12 +202,16 @@ impl Chat {
         Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.to_vec() }
     }
 
-    pub fn load(dir: &Path, config: &Config) -> Result<Chat> {
-        let mut chat = Chat::from_bundle(Bundle::read(dir)?);
-        chat.normalize_state(dir, config)?;
-        let store = Store::new(dir);
-        sweep_chat_context_records(&store, &chat)?;
-        chat.context_item_index = Some(index_context_item_log(&store)?);
+    pub fn load(path: &Path, config: &Config) -> Result<Chat> {
+        Chat::load_amended(path, config, |_| false)
+    }
+
+    pub(crate) fn load_amended(path: &Path, config: &Config, amend: impl FnOnce(&mut State) -> bool) -> Result<Chat> {
+        let mut chat = Chat::from_bundle(Bundle::open(path)?);
+        if amend(&mut chat.state) {
+            chat.unsaved.change_state();
+        }
+        chat.normalize_state(config);
         drop(chat.tallied());
         #[cfg(test)]
         LOADS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -235,45 +233,11 @@ impl Chat {
         key.map(|key| HeldKey { holder, provider, key })
     }
 
-    pub(crate) fn normalize_state(&mut self, dir: &Path, config: &Config) -> Result<bool> {
+    pub(crate) fn normalize_state(&mut self, config: &Config) -> bool {
         let changed = self.state.normalize(config);
         if changed {
-            write_state(dir, &self.state)?;
+            self.unsaved.change_state_unless_fresh();
         }
-        Ok(changed)
+        changed
     }
-}
-
-pub(crate) fn write_state(dir: &Path, state: &State) -> Result<()> {
-    fs::create_dir_all(dir).map_err(io_error(dir))?;
-    write_atomic(&dir.join("state.json"), &state_to_string(state))?;
-    Ok(())
-}
-
-pub(crate) fn rewrite_state(dir: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<bool> {
-    let path = dir.join("state.json");
-    let text = fs::read_to_string(&path).map_err(io_error(&path))?;
-    let mut state = parse_state(&text)?;
-    let changed = change(&mut state);
-    if changed {
-        write_atomic(&path, &state_to_string(&state))?;
-        summarize_state(dir, &state)?;
-    }
-    Ok(changed)
-}
-
-pub(crate) fn summarize_state(dir: &Path, state: &State) -> Result<()> {
-    let path = dir.join("meta.json");
-    let Some(text) = read_optional(&path)? else {
-        return Ok(());
-    };
-    let mut meta = parse_meta(&text)?;
-    let participants = &state.participants;
-    if meta.persona == participants.persona.preset && meta.character == participants.character.preset {
-        return Ok(());
-    }
-    meta.persona.clone_from(&participants.persona.preset);
-    meta.character.clone_from(&participants.character.preset);
-    write_atomic(&path, &meta_to_string(&meta))?;
-    Ok(())
 }

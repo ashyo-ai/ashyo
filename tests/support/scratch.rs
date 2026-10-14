@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
@@ -52,6 +53,21 @@ pub fn prepare(paths: Paths) -> Runtime {
 
 pub fn listed(runtime: &Runtime, id: &str) -> Option<CatalogEntry> {
     runtime.list_chats().into_iter().find(|entry| entry.meta.id == id)
+}
+
+pub fn writable(path: &Path, writable: bool) {
+    let mode = if writable { 0o644 } else { 0o444 };
+    for suffix in ["", "-wal", "-shm"] {
+        let file = PathBuf::from(format!("{}{suffix}", path.display()));
+        if file.exists() {
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+}
+
+pub fn saved(runtime: &Runtime, id: &str) -> PathBuf {
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    listed(runtime, id).unwrap().path
 }
 
 #[track_caller]

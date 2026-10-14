@@ -226,6 +226,7 @@ fn a_chat_exports_from_the_picker_in_the_format_and_parts_chosen() {
     add_model_turn(&app, &id, "Tea?", "They like tea.");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();
+    app.runtime.flush();
     ctrl(&mut app, 's');
     run_act(&mut app, EXPORT);
     let formats = named(&["Plain text", "Markdown", "ShareGPT", "SillyTavern JSONL"]);

@@ -1,13 +1,12 @@
-use std::collections::HashMap;
-
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::chat::{Chat, MessageIds, Result, Timestamp};
+use crate::chat::{Chat, Database, Done, Result, Texts, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Role};
 
-use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot, Store, hash_context_content};
+use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot, hash_context_content};
 
 const CONTEXT_RECORD_VERSION: u64 = 0;
 
@@ -16,75 +15,6 @@ const CONTEXT_RECORD_VERSION: u64 = 0;
 enum RecordKind {
     ContextRecord,
     SerializationInputs,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ItemIndex {
-    pub seqs: HashMap<String, u64>,
-    pub next_seq: u64,
-}
-
-impl Default for ItemIndex {
-    fn default() -> Self {
-        ItemIndex { seqs: HashMap::new(), next_seq: 1 }
-    }
-}
-
-fn make_item_log_line(seq: u64, tuple: &str) -> String {
-    format!("{{\"seq\":{seq},{}", &tuple[1..])
-}
-
-fn item_log_line_seq(line: &str) -> Option<u64> {
-    let rest = &line[line.find(':')? + 1..];
-    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
-    rest[..digits].parse().ok()
-}
-
-fn item_log_line_key(line: &str) -> &str {
-    line.find(',').map_or("", |comma| &line[comma + 1..])
-}
-
-pub fn index_context_item_log(store: &Store) -> Result<ItemIndex> {
-    let mut index = ItemIndex::default();
-    for line in store.read_item_log_lines()? {
-        if let Some(seq) = item_log_line_seq(&line) {
-            index.seqs.insert(item_log_line_key(&line).to_owned(), seq);
-            index.next_seq = index.next_seq.max(seq + 1);
-        }
-    }
-    Ok(index)
-}
-
-fn resolve_context_item_seqs(store: &Store, cache: &mut Option<ItemIndex>, tuples: &[String]) -> Result<Vec<u64>> {
-    let cached = cache.take();
-    let was_cached = cached.is_some();
-    let mut index = match cached {
-        Some(index) => index,
-        None => index_context_item_log(store)?,
-    };
-    let mut appended = Vec::new();
-    let mut seqs = Vec::with_capacity(tuples.len());
-    for tuple in tuples {
-        let key = &tuple[1..];
-        let seq = match index.seqs.get(key) {
-            Some(&seq) => seq,
-            None => {
-                let seq = index.next_seq;
-                index.seqs.insert(key.to_owned(), seq);
-                appended.push(make_item_log_line(seq, tuple));
-                index.next_seq += 1;
-                seq
-            }
-        };
-        seqs.push(seq);
-    }
-    if !appended.is_empty() {
-        store.append_item_log(&appended)?;
-    }
-    if was_cached {
-        *cache = Some(index);
-    }
-    Ok(seqs)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -123,15 +53,6 @@ impl ItemEntry {
             estimate: item.estimate,
         }
     }
-}
-
-fn collect_context_item_tuples(store: &Store, snapshot: &Snapshot) -> Result<Vec<String>> {
-    (snapshot.plan.selected_items().iter())
-        .map(|item| {
-            let entry = ItemEntry::of(item, store.write_blob(&item.content)?);
-            Ok(serde_json::to_string(&entry).expect("an item entry encodes as JSON"))
-        })
-        .collect()
 }
 
 fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
@@ -308,29 +229,41 @@ impl ContextRecord {
     }
 }
 
-pub fn persist_context_record(store: &Store, chat: &mut Chat, message_id: &str, snapshot: &Snapshot) -> Result<()> {
-    let Ok(turn) = chat.message_turn(message_id) else {
-        return Ok(());
+fn item_seq(connection: &Connection, entry: &str) -> Done<u64> {
+    let key = hash(entry);
+    let known = connection.query_row("SELECT max(seq) FROM item WHERE key = ?1", [&key[..]], |row| row.get(0))?;
+    let seq: i64 = match known {
+        Some(seq) => seq,
+        None => {
+            connection.execute("INSERT INTO item (key, entry) VALUES (?1, ?2)", params![&key[..], entry])?;
+            connection.last_insert_rowid()
+        }
     };
-    let turn_id = turn.id.clone();
-    let tuples = collect_context_item_tuples(store, snapshot)?;
-    let seqs = resolve_context_item_seqs(store, &mut chat.context_item_index, &tuples)?;
-    let inputs = serde_json::to_string(&SerializationInputs::of(&snapshot.inputs)).expect("inputs encode as JSON");
-    let inputs_hash = store.write_blob(&inputs)?;
-    let record = ContextRecord::of(message_id, &turn_id, snapshot, inputs_hash, collapse_context_item_ranges(&seqs));
-    store.write_record(message_id, &serde_json::to_string(&record).expect("a record encodes as JSON"))
+    Ok(u64::try_from(seq).expect("an item seq is positive"))
 }
 
-pub fn copy_context_record(store: &Store, original: &MessageIds, copy: &MessageIds) -> Result<()> {
-    let Some(record) = store.read_record(&original.message_id)? else {
-        return Ok(());
-    };
-    let Ok(mut record) = ContextRecord::deserialize(&record) else {
-        return Ok(());
-    };
-    record.message_id.clone_from(&copy.message_id);
-    record.turn_id.clone_from(&copy.turn_id);
-    store.write_record(&copy.message_id, &serde_json::to_string(&record).expect("a record encodes as JSON"))
+pub(crate) fn write_context_record(
+    connection: &Connection,
+    texts: &mut Texts,
+    message_id: &str,
+    turn_id: &str,
+    snapshot: &Snapshot,
+) -> Done<i64> {
+    let mut seqs = Vec::new();
+    for item in snapshot.plan.selected_items() {
+        let key = hash(&item.content);
+        texts.put_hashed(connection, &item.content, key)?;
+        let entry = ItemEntry::of(&item, hex(&key));
+        seqs.push(item_seq(connection, &serde_json::to_string(&entry).expect("an item entry encodes as JSON"))?);
+    }
+    let inputs = serde_json::to_string(&SerializationInputs::of(&snapshot.inputs)).expect("inputs encode as JSON");
+    let key = hash(&inputs);
+    texts.put_hashed(connection, &inputs, key)?;
+    let ranges = collapse_context_item_ranges(&seqs);
+    let record = ContextRecord::of(message_id, turn_id, snapshot, hex(&key), ranges);
+    let data = serde_json::to_string(&record).expect("a record encodes as JSON");
+    connection.execute("INSERT INTO record (data) VALUES (?1)", [data])?;
+    Ok(connection.last_insert_rowid())
 }
 
 const UNAVAILABLE_CONTENT: &str = "[content unavailable]";
@@ -339,8 +272,8 @@ const DELETED_CONTENT: &str = "[content unavailable: message deleted]";
 
 const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later edit]";
 
-fn resolve_context_item_content(store: &Store, chat: &Chat, entry: &ItemEntry) -> Result<String> {
-    if let Some(content) = store.read_blob(&entry.content_hash)? {
+fn resolve_context_item_content(database: &Database, chat: &Chat, entry: &ItemEntry) -> Result<String> {
+    if let Some(content) = database.text(&entry.content_hash)? {
         return Ok(content);
     }
     if entry.kind != CandidateKind::ChatMessage {
@@ -355,8 +288,8 @@ fn resolve_context_item_content(store: &Store, chat: &Chat, entry: &ItemEntry) -
     .to_owned())
 }
 
-fn decode_context_item(store: &Store, chat: &Chat, entry: ItemEntry) -> Result<Candidate> {
-    let content = resolve_context_item_content(store, chat, &entry)?;
+fn decode_context_item(database: &Database, chat: &Chat, entry: ItemEntry) -> Result<Candidate> {
+    let content = resolve_context_item_content(database, chat, &entry)?;
     let collector = entry.provenance.collector;
     Ok(Candidate {
         source_id: entry.source_id,
@@ -369,37 +302,33 @@ fn decode_context_item(store: &Store, chat: &Chat, entry: ItemEntry) -> Result<C
     })
 }
 
-fn resolve_context_record_items(store: &Store, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
-    let log: HashMap<u64, Value> =
-        store.read_item_log()?.into_iter().filter_map(|entry| Some((entry.get("seq")?.as_u64()?, entry))).collect();
+fn resolve_context_record_items(database: &Database, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
     let mut items = Vec::new();
     for &(from, to) in ranges {
-        for seq in from..=to {
-            if let Some(entry) = log.get(&seq)
-                && let Ok(entry) = ItemEntry::deserialize(entry)
-            {
-                items.push(decode_context_item(store, chat, entry)?);
+        for (_, entry) in database.items(from, to)? {
+            if let Ok(entry) = ItemEntry::deserialize(&entry) {
+                items.push(decode_context_item(database, chat, entry)?);
             }
         }
     }
     Ok(items)
 }
 
-pub fn decode_context_record(store: &Store, chat: &Chat, record: &Value) -> Result<Option<Snapshot>> {
+pub(crate) fn decode_context_record(database: &Database, chat: &Chat, record: &Value) -> Result<Option<Snapshot>> {
     let Ok(record) = ContextRecord::deserialize(record) else {
         return Ok(None);
     };
     if record.version != CONTEXT_RECORD_VERSION {
         return Ok(None);
     }
-    let Some(blob) = store.read_blob(&record.inputs_hash)? else {
+    let Some(blob) = database.text(&record.inputs_hash)? else {
         return Ok(None);
     };
     let inputs = serde_json::from_str::<SerializationInputs>(&blob).ok().and_then(SerializationInputs::into_inputs);
     let Some(inputs) = inputs else {
         return Ok(None);
     };
-    let items = resolve_context_record_items(store, chat, &record.items)?;
+    let items = resolve_context_record_items(database, chat, &record.items)?;
     Ok(Some(Snapshot {
         id: record.snapshot_id,
         plan: Plan { rejected: record.rejected, ..Plan::new(items) },
@@ -432,7 +361,7 @@ mod tests {
     fn the_stores_documents_round_trip_through_their_types() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join("record-round-trip");
         let _ = fs::remove_dir_all(&dir);
-        let store = Store::new(&dir);
+        fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
         let mut chat = Chat::new(None);
         let provider = Some(ProviderKey::all().next());
@@ -449,19 +378,23 @@ mod tests {
         let message = ModelMessage::new(&chat, &config);
         let id = message.id.clone();
         chat.register_turn(Turn::new(Message::Model(message)));
-        persist_context_record(&store, &mut chat, &id, &snapshot).unwrap();
-        let text = fs::read_to_string(store.record_file(&id)).unwrap();
+        chat.keep_snapshot(&id, snapshot);
+        let path = dir.join("chat.db");
+        chat.save(&path).unwrap();
+        let database = Database::open(&path).unwrap().unwrap();
+        let connection = Connection::open(&path).unwrap();
+        let text: String = connection.query_row("SELECT data FROM record", [], |row| row.get(0)).unwrap();
         let record: ContextRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_string(&record).unwrap(), text);
-        let blob = store.read_blob(&record.inputs_hash).unwrap().unwrap();
+        assert_eq!(database.record(&id).unwrap(), Some(serde_json::from_str(&text).unwrap()));
+        let blob = database.text(&record.inputs_hash).unwrap().unwrap();
         let inputs: SerializationInputs = serde_json::from_str(&blob).unwrap();
         assert_eq!(serde_json::to_string(&inputs).unwrap(), blob);
-        let lines = store.read_item_log_lines().unwrap();
-        assert!(!lines.is_empty());
-        for line in lines {
-            let entry: ItemEntry = serde_json::from_str(&line).unwrap();
-            let tuple = serde_json::to_string(&entry).unwrap();
-            assert_eq!(make_item_log_line(item_log_line_seq(&line).unwrap(), &tuple), line);
+        let entries = database.items(0, u64::MAX >> 1).unwrap();
+        assert!(!entries.is_empty());
+        for (_, entry) in entries {
+            let decoded = ItemEntry::deserialize(&entry).unwrap();
+            assert_eq!(serde_json::to_value(&decoded).unwrap(), entry);
         }
     }
 }

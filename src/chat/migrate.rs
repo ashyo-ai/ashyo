@@ -9,7 +9,7 @@ use crate::files::io_error;
 
 pub(crate) type Step = fn(&Path) -> Result<PathBuf>;
 
-pub(crate) const STEPS: &[Step] = &[];
+pub(crate) const STEPS: &[Step] = &[super::folder::to_database];
 
 pub(crate) const VERSION: usize = STEPS.len();
 

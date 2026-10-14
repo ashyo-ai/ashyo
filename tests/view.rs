@@ -17,7 +17,7 @@ use crate::bundle;
 use crate::json;
 use crate::scratch;
 
-use bundle::{participants_state, ts, write};
+use bundle::{participants_state, ts, uuid, write};
 use json::map;
 
 fn config_value() -> Value {
@@ -689,31 +689,35 @@ fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
 
 #[test]
 fn a_chat_view_lists_its_path_s_active_messages() {
+    let [c1, t1, t2, m1, m2, m3] = ["c1", "t1", "t2", "m1", "m2", "m3"].map(uuid);
     let (paths, runtime) = runtime("chat-view");
     let turns = vec![
-        turn("t1", vec![human("m1", "Hello.")]),
-        turn("t2", vec![Message::Model(model("m2", "Hi.")), Message::Model(model("m3", "Hey."))]),
+        turn(t1.as_str(), vec![human(m1.as_str(), "Hello.")]),
+        turn(t2.as_str(), vec![Message::Model(model(m2.as_str(), "Hi.")), Message::Model(model(m3.as_str(), "Hey."))]),
     ];
-    write(&paths, &bundle("c1", turns));
+    write(&paths, &bundle(c1.as_str(), turns));
     let runtime = {
         drop(runtime);
         scratch::prepare(paths)
     };
-    runtime.open_chat("c1").unwrap();
-    let view = runtime.chat_view("c1").unwrap();
+    runtime.open_chat(c1.as_str()).unwrap();
+    let view = runtime.chat_view(c1.as_str()).unwrap();
     assert_eq!((view.name.as_deref(), view.temporary, view.can_continue), (Some("Tea"), false, false));
     let [first, second] = view.turns.as_slice() else { panic!("two turns on the path") };
     assert_eq!(
         (first.id.as_str(), first.index, first.enabled, first.active_message, first.message_count),
-        ("t1", 0, true, Some(0), 1)
+        (t1.as_str(), 0, true, Some(0), 1)
     );
     let message = first.message.as_ref().unwrap();
-    assert_eq!((message.id.as_str(), message.role, message.participant.as_str()), ("m1", Role::User, "User"));
+    assert_eq!((message.id.as_str(), message.role, message.participant.as_str()), (m1.as_str(), Role::User, "User"));
     assert_eq!((message.content.as_str(), message.content_tokens, message.generated), ("Hello.", Some(2), false));
     assert_eq!(message.model, None);
-    assert_eq!((second.id.as_str(), second.index, second.active_message, second.message_count), ("t2", 1, Some(1), 2));
+    assert_eq!(
+        (second.id.as_str(), second.index, second.active_message, second.message_count),
+        (t2.as_str(), 1, Some(1), 2)
+    );
     let message = second.message.as_ref().unwrap();
-    assert_eq!((message.id.as_str(), message.role, message.content.as_str()), ("m3", Role::Assistant, "Hey."));
+    assert_eq!((message.id.as_str(), message.role, message.content.as_str()), (m3.as_str(), Role::Assistant, "Hey."));
     assert_eq!((message.content_tokens, message.generated), (None, true));
     assert_eq!(
         message.model,
@@ -728,39 +732,41 @@ fn a_chat_view_lists_its_path_s_active_messages() {
             reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
         })
     );
-    let turn = runtime.turn_view("c1", "t1").unwrap();
+    let turn = runtime.turn_view(c1.as_str(), t1.as_str()).unwrap();
     assert_eq!(turn.index, 0);
-    assert!(matches!(runtime.turn_view("c1", "nope"), Err(Error::Chat(ashyo::chat::Error::TurnNotFound))));
+    assert!(matches!(runtime.turn_view(c1.as_str(), "nope"), Err(Error::Chat(ashyo::chat::Error::TurnNotFound))));
 }
 
 #[test]
 fn the_tree_lists_every_branch_and_the_leaf() {
+    let [c1, t0, t1, t2, t3, x1, m0, m1, m2, m3, m4, m5] =
+        ["c1", "t0", "t1", "t2", "t3", "x1", "m0", "m1", "m2", "m3", "m4", "m5"].map(uuid);
     let (paths, runtime) = runtime("tree-view");
-    let mut empty = turn("t0", vec![human("m0", "unused")]);
+    let mut empty = turn(t0.as_str(), vec![human(m0.as_str(), "unused")]);
     empty.alternates.clear();
     empty.active_message = None;
     empty.time_created = ts("2026-08-02T10:05:00.000000Z");
     let turns = vec![
-        turn("t1", vec![human("m1", "Hello,\n\n  there.")]),
-        turn("t2", vec![Message::Model(model("m2", "Hi.")), Message::Model(model("m3", "Hey."))]),
-        turn("t3", vec![human("m4", "Tell me a story.")]),
+        turn(t1.as_str(), vec![human(m1.as_str(), "Hello,\n\n  there.")]),
+        turn(t2.as_str(), vec![Message::Model(model(m2.as_str(), "Hi.")), Message::Model(model(m3.as_str(), "Hey."))]),
+        turn(t3.as_str(), vec![human(m4.as_str(), "Tell me a story.")]),
     ];
-    write(&paths, &bundle("c1", turns));
+    write(&paths, &bundle(c1.as_str(), turns));
     let runtime = {
         drop(runtime);
         scratch::prepare(paths)
     };
-    runtime.open_chat("c1").unwrap();
-    runtime.switch_leaf("c1", Some("t1")).unwrap();
+    runtime.open_chat(c1.as_str()).unwrap();
+    runtime.switch_leaf(c1.as_str(), Some(t1.as_str())).unwrap();
     runtime
-        .with_chat("c1", |chat| {
-            chat.register_turn(turn("x1", vec![human("m5", "Something else.")]));
+        .with_chat(c1.as_str(), |chat| {
+            chat.register_turn(turn(x1.as_str(), vec![human(m5.as_str(), "Something else.")]));
             chat.register_turn(empty);
         })
         .unwrap();
-    runtime.label_turn("c1", "t2", "first reply").unwrap();
-    let fork = runtime.fork_chat("c1", "x1").unwrap();
-    runtime.label_turn(&fork, "x1", "the other way").unwrap();
+    runtime.label_turn(c1.as_str(), t2.as_str(), "first reply").unwrap();
+    let fork = runtime.fork_chat(c1.as_str(), x1.as_str()).unwrap();
+    runtime.label_turn(&fork, x1.as_str(), "the other way").unwrap();
     type Row = (String, Option<String>, String, Option<String>);
     let rows = |id: &str| -> (Vec<Row>, Option<String>) {
         let tree = runtime.tree_view(id).unwrap();
@@ -773,20 +779,20 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         (id.to_owned(), parent.map(str::to_owned), content.to_owned(), label.map(str::to_owned))
     };
     assert_eq!(
-        rows("c1"),
+        rows(c1.as_str()),
         (
             vec![
-                row("t1", None, "Hello,\n\n  there.", None),
-                row("t2", Some("t1"), "Hey.", Some("first reply")),
-                row("t3", Some("t2"), "Tell me a story.", None),
-                row("x1", Some("t1"), "Something else.", None),
-                row("t0", Some("x1"), "", None),
+                row(t1.as_str(), None, "Hello,\n\n  there.", None),
+                row(t2.as_str(), Some(t1.as_str()), "Hey.", Some("first reply")),
+                row(t3.as_str(), Some(t2.as_str()), "Tell me a story.", None),
+                row(x1.as_str(), Some(t1.as_str()), "Something else.", None),
+                row(t0.as_str(), Some(x1.as_str()), "", None),
             ],
-            Some("t0".to_owned())
+            Some(t0.as_str().to_owned())
         )
     );
-    let tree = runtime.tree_view("c1").unwrap();
-    let shared = runtime.with_chat("c1", |chat| {
+    let tree = runtime.tree_view(c1.as_str()).unwrap();
+    let shared = runtime.with_chat(c1.as_str(), |chat| {
         (tree.turns.iter().zip(chat.turns.iter())).all(|(view, turn)| match turn.active() {
             Some(Message::Human(message)) => Arc::ptr_eq(&view.content, &message.content),
             Some(Message::Model(message)) => Arc::ptr_eq(&view.content, &message.content),
@@ -806,10 +812,10 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         rows(&fork),
         (
             vec![
-                row("t1", None, "Hello,\n\n  there.", None),
-                row("x1", Some("t1"), "Something else.", Some("the other way"))
+                row(t1.as_str(), None, "Hello,\n\n  there.", None),
+                row(x1.as_str(), Some(t1.as_str()), "Something else.", Some("the other way"))
             ],
-            Some("x1".to_owned())
+            Some(x1.as_str().to_owned())
         )
     );
     assert!(matches!(runtime.tree_view("nope"), Err(Error::ChatNotLoaded)));
@@ -827,18 +833,20 @@ fn the_temporary_chat_is_marked() {
 
 #[test]
 fn the_frontend_view_hides_stale_counts() {
+    let [c1, t1, t2, m1, m2] = ["c1", "t1", "t2", "m1", "m2"].map(uuid);
     let (paths, runtime) = runtime("stale-counts");
-    let mut message = model("m2", "A reply.");
+    let mut message = model(m2.as_str(), "A reply.");
     message.completion_tokens = 7;
     message.reasoning = "Thinking.".to_owned();
     message.reasoning_tokens = 3;
-    let turns = vec![turn("t1", vec![human("m1", "Hello.")]), turn("t2", vec![Message::Model(message)])];
-    write(&paths, &bundle("c1", turns));
+    let turns =
+        vec![turn(t1.as_str(), vec![human(m1.as_str(), "Hello.")]), turn(t2.as_str(), vec![Message::Model(message)])];
+    write(&paths, &bundle(c1.as_str(), turns));
     drop(runtime);
     let runtime = scratch::prepare(paths);
-    runtime.open_chat("c1").unwrap();
+    runtime.open_chat(c1.as_str()).unwrap();
     let tokens = || {
-        let model = runtime.turn_view("c1", "t2").unwrap().message.unwrap().model.unwrap();
+        let model = runtime.turn_view(c1.as_str(), t2.as_str()).unwrap().message.unwrap().model.unwrap();
         (model.completion_tokens, model.reasoning_tokens)
     };
     assert_eq!(tokens(), (Some(7), Some(3)));
@@ -847,21 +855,21 @@ fn the_frontend_view_hides_stale_counts() {
         message.content_hash = Some(hash_context_content("A reply."));
         message.reasoning_hash = Some(hash_context_content("Thinking."));
     };
-    runtime.with_chat("c1", stamp).unwrap();
+    runtime.with_chat(c1.as_str(), stamp).unwrap();
     assert_eq!(tokens(), (Some(7), Some(3)));
-    runtime.edit_message("c1", "m2", "An edited reply.").unwrap();
+    runtime.edit_message(c1.as_str(), m2.as_str(), "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
     let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
-        chat.change_message("m2", |message| {
+        chat.change_message(m2.as_str(), |message| {
             let Message::Model(message) = message else { unreachable!() };
             message.edit_reasoning("Edited thinking.".to_owned());
         })
     };
-    runtime.with_chat("c1", edit_reasoning).unwrap().unwrap();
+    runtime.with_chat(c1.as_str(), edit_reasoning).unwrap().unwrap();
     assert_eq!(tokens(), (None, None));
-    let content = runtime.turn_view("c1", "t2").unwrap().message.unwrap();
+    let content = runtime.turn_view(c1.as_str(), t2.as_str()).unwrap().message.unwrap();
     assert_eq!(content.content_tokens, None);
-    let chat = runtime.open_chat("c1").unwrap();
+    let chat = runtime.open_chat(c1.as_str()).unwrap();
     let record = messages_to_string(&chat.turns);
     let line: Value = serde_json::from_str(record.lines().nth(1).unwrap()).unwrap();
     assert_eq!(line["alternates"][0]["completion_tokens"], 7);
@@ -870,17 +878,18 @@ fn the_frontend_view_hides_stale_counts() {
 
 #[test]
 fn a_human_message_hides_its_edited_content_count() {
+    let [c1, t1, m1] = ["c1", "t1", "m1"].map(uuid);
     let (paths, runtime) = runtime("stale-human");
-    write(&paths, &bundle("c1", vec![turn("t1", vec![human("m1", "Hello.")])]));
+    write(&paths, &bundle(c1.as_str(), vec![turn(t1.as_str(), vec![human(m1.as_str(), "Hello.")])]));
     drop(runtime);
     let runtime = scratch::prepare(paths);
-    runtime.open_chat("c1").unwrap();
+    runtime.open_chat(c1.as_str()).unwrap();
     let count = || {
-        let turn: TurnView = runtime.turn_view("c1", "t1").unwrap();
+        let turn: TurnView = runtime.turn_view(c1.as_str(), t1.as_str()).unwrap();
         turn.message.unwrap().content_tokens
     };
     assert_eq!(count(), Some(2));
-    runtime.edit_message("c1", "m1", "Goodbye.").unwrap();
+    runtime.edit_message(c1.as_str(), m1.as_str(), "Goodbye.").unwrap();
     assert_eq!(count(), None);
 }
 

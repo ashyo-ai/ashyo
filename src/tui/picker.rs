@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use ashyo::config::{ChatSortBy, Ui};
 use ashyo::runtime::CatalogEntry;
 use ashyo::transcript::{Format, Include, Part};
@@ -94,6 +96,14 @@ fn noted(label: &str, note: &str, columns: usize) -> Line<'static> {
     let label = truncate(label, columns.saturating_sub(width(note) + 1));
     let gap = columns.saturating_sub(width(&label) + width(note));
     Line::from(vec![Span::raw(label), Span::raw(" ".repeat(gap)), Span::styled(note.to_owned(), fg(P.muted))])
+}
+
+fn shown_path(path: &Path) -> String {
+    let home = super::files::home();
+    match path.strip_prefix(&home) {
+        Ok(rest) if home.parent().is_some() => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
 }
 
 fn listed<'a>(open: &'a [Entry], disk: &'a [Entry], text: &str) -> Vec<Row<'a>> {
@@ -376,6 +386,7 @@ impl Picker {
             ("Character", none(&meta.character)),
             ("Turns", meta.turn_count.to_string()),
             ("Size", format::size(entry.file_size)),
+            ("Path", shown_path(&entry.path)),
             ("Created", format::time(meta.time_created)),
             ("Modified", format::maybe_time(meta.time_modified)),
             ("Duration", format::duration(meta.duration)),

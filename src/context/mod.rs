@@ -30,10 +30,10 @@ pub use estimator::{
     build_prompt_overview, measure_context_row_item_weight,
 };
 pub use eviction::{EvictedEntry, EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
-pub use gc::{sweep_chat_context_records, sweep_chat_context_store};
+pub(crate) use gc::sweep_chat_context;
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
-pub(crate) use record::decode_context_record;
-pub use record::{ItemIndex, copy_context_record, index_context_item_log, persist_context_record};
+pub(crate) use record::{decode_context_record, write_context_record};
 pub use snapshot::{Elided, Plan, RequestType, Snapshot};
-pub use store::{CONTEXT_SWEEP_GRACE, Store, hash_context_content, stamped_content_tokens};
+pub(crate) use store::Store;
+pub use store::{hash_context_content, stamped_content_tokens};

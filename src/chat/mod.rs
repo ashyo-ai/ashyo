@@ -9,8 +9,10 @@ macro_rules! authored {
 pub(crate) use authored;
 
 mod container;
+mod database;
 mod domain;
 mod error;
+mod folder;
 mod journal;
 mod load;
 mod migrate;
@@ -18,6 +20,7 @@ mod read;
 mod settings;
 mod timestamp;
 mod turn;
+mod unsaved;
 mod write;
 
 use std::env;
@@ -27,19 +30,22 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-pub use domain::{Chat, LABEL_LIMIT, MessageIds, collapse_extra_whitespace};
+pub use database::{Database, sweep};
+pub(crate) use database::{
+    Done, Texts, commit, file_name, hash, hash_bytes, hex, listing, migrated_id, remove_files, rewrite_state,
+};
+pub use domain::{Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
-pub use journal::Unsaved;
-pub(crate) use journal::{commit_merge, discard_merge, journal_length, merge_journal};
 #[cfg(test)]
 pub(crate) use load::{LOADS, READ_TURNS};
-pub(crate) use load::{rewrite_state, summarize_state, write_state};
 pub(crate) use migrate::{STEPS, Step, VERSION, migrate, version};
 pub(crate) use read::parse_settings;
 pub use read::{parse_messages, parse_meta, parse_state};
 pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
 pub(crate) use turn::participant;
+pub(crate) use unsaved::Commit;
+pub use unsaved::Unsaved;
 pub use write::{messages_to_string, meta_to_string, state_to_string};
 
 #[derive(Debug, Clone, PartialEq)]

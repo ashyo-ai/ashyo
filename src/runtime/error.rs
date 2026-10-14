@@ -46,8 +46,10 @@ pub enum Error {
     NotATranscript,
     #[error("The {0} panicked.")]
     Panicked(&'static str),
-    #[error("Done, but {} chat(s) still name the old {noun}: {}.", .chats.len(), .chats.join(", "))]
-    PropagationIncomplete { noun: String, chats: Vec<String> },
+    #[error("Could not save {chat}: {source}")]
+    NotSaved { chat: String, source: Box<Error> },
+    #[error("{chat} still names the old {noun} {name:?}: {source}")]
+    StillNamed { chat: String, noun: String, name: String, source: Box<Error> },
 }
 
 impl From<auth::Error> for Error {
@@ -122,7 +124,8 @@ impl Error {
             | Error::Transport(_)
             | Error::Auth(_)
             | Error::Panicked(_)
-            | Error::PropagationIncomplete { .. } => false,
+            | Error::NotSaved { .. }
+            | Error::StillNamed { .. } => false,
         }
     }
 }

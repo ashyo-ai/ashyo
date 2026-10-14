@@ -11,7 +11,7 @@ use super::{
     TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, builtin};
-use crate::context::{ItemIndex, Snapshot, hash_context_content};
+use crate::context::{Snapshot, hash_context_content};
 use crate::prompt::apply_context_formatting;
 use crate::text::{WHITESPACE, trim_whitespace, width};
 use crate::transport::Request;
@@ -25,7 +25,6 @@ pub struct Chat {
     pub time_saved: Option<Timestamp>,
     pub state: State,
     pub turns: Arc<Vec<Turn>>,
-    pub context_item_index: Option<ItemIndex>,
     pub streaming: bool,
     pub active_request: Option<Arc<Request>>,
     pub prompt_snapshots: HashMap<String, Snapshot>,
@@ -125,18 +124,6 @@ thread_local! {
     static PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MessageIds {
-    pub turn_id: String,
-    pub message_id: String,
-}
-
-impl MessageIds {
-    fn of(turn: &Turn, message: &Message) -> MessageIds {
-        MessageIds { turn_id: turn.id.clone(), message_id: message.id().to_owned() }
-    }
-}
-
 pub const LABEL_LIMIT: usize = 48;
 
 fn one_line(label: &str) -> bool {
@@ -211,7 +198,6 @@ impl Chat {
             time_saved: None,
             state: State::default(),
             turns: Arc::default(),
-            context_item_index: None,
             streaming: false,
             active_request: None,
             prompt_snapshots: HashMap::new(),
@@ -436,7 +422,7 @@ impl Chat {
         self.turns_mut().push(turn);
     }
 
-    fn copy_turn(&mut self, index: usize, copies: &mut Vec<(MessageIds, MessageIds)>) -> Turn {
+    fn copy_turn(&mut self, index: usize) -> Turn {
         let original = &self.turns[index];
         let mut copy = original.copied();
         copy.mark_moved();
@@ -444,12 +430,12 @@ impl Chat {
             if let Some(snapshot) = self.prompt_snapshots.get(from.id()) {
                 self.prompt_snapshots.insert(to.id().to_owned(), snapshot.clone());
             }
-            copies.push((MessageIds::of(original, from), MessageIds::of(&copy, to)));
+            self.unsaved.copy(to.id(), from.id());
         }
         copy
     }
 
-    fn swap_down(&mut self, index: usize) -> Vec<(MessageIds, MessageIds)> {
+    fn swap_down(&mut self, index: usize) {
         let path = self.path_indices();
         let (upper, lower) = (path[index], path[index + 1]);
         let below = path.get(index + 2).copied();
@@ -481,11 +467,10 @@ impl Chat {
                 self.unsaved.remove(&turn.id);
                 self.unsaved.append(&turn.id);
             }
-            return Vec::new();
+            return;
         }
-        let mut copies = Vec::new();
-        let mut lower_copy = self.copy_turn(lower, &mut copies);
-        let mut upper_copy = self.copy_turn(upper, &mut copies);
+        let mut lower_copy = self.copy_turn(lower);
+        let mut upper_copy = self.copy_turn(upper);
         lower_copy.parent = self.turns[upper].parent.clone();
         upper_copy.parent = Some(lower_copy.id.clone());
         match below {
@@ -505,27 +490,19 @@ impl Chat {
             }
         }
         self.displace();
-        copies
     }
 
-    pub fn move_item(&mut self, from: usize, to: usize) -> Vec<(MessageIds, MessageIds)> {
+    pub fn move_item(&mut self, from: usize, to: usize) {
         let length = self.item_count();
         assert!(from < length && to < length, "move index out of range");
         if from == to {
-            return Vec::new();
+            return;
         }
         let swaps: Vec<usize> = if from < to { (from..to).collect() } else { (to..from).rev().collect() };
-        let mut copies: Vec<(MessageIds, MessageIds)> = Vec::new();
         for index in swaps {
-            for (source, copy) in self.swap_down(index) {
-                let original =
-                    (copies.iter().find(|(_, made)| *made == source)).map_or(source, |(original, _)| original.clone());
-                copies.push((original, copy));
-            }
+            self.swap_down(index);
         }
-        copies.retain(|(_, copy)| self.find_message(&copy.message_id).is_ok());
         self.mark_modified();
-        copies
     }
 
     pub fn register_turn(&mut self, turn: Turn) {
@@ -556,25 +533,31 @@ impl Chat {
         deleted
     }
 
-    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<(String, Vec<(MessageIds, MessageIds)>)> {
+    pub fn move_turn(&mut self, id: &str, index: usize) -> Result<String> {
         let from = (self.path().iter()).position(|turn| turn.id == id).ok_or(Error::TurnNotFound)?;
         if index >= self.item_count() {
             return Err(Error::InvalidTurnIndex);
         }
-        let copies = self.move_item(from, index);
-        Ok((self.path()[index].id.clone(), copies))
+        self.move_item(from, index);
+        Ok(self.path()[index].id.clone())
     }
 
     pub fn switch_leaf(&mut self, id: Option<&str>) -> Result<()> {
         if let Some(id) = id {
             self.find_turn(id)?;
         }
-        self.state.leaf = id.map(str::to_owned);
+        if self.leaf() != id {
+            self.state.leaf = id.map(str::to_owned);
+            self.unsaved.change_state();
+        }
         Ok(())
     }
 
     pub fn set_tree_view(&mut self, kind: TreeViewKind) {
-        self.state.tree_view = kind;
+        if self.state.tree_view != kind {
+            self.state.tree_view = kind;
+            self.unsaved.change_state();
+        }
     }
 
     pub fn label_turn(&mut self, id: &str, label: &str) -> Result<()> {

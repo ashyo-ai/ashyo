@@ -1,12 +1,12 @@
 use serde_json::{Value, json};
 use strum::{EnumMessage, IntoStaticStr};
 
-use crate::chat::{Chat, Message, Result, Turn};
+use crate::chat::{Chat, Database, Message, Result, Turn};
 use crate::config::Protocol;
 use crate::prompt::Candidate;
 
 use super::{
-    Estimator, Overview, Presentation, PromptBudget, Snapshot, Store, build_prompt_budget, build_prompt_overview,
+    Estimator, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_overview,
     decode_context_record,
 };
 
@@ -92,7 +92,7 @@ pub struct Itemization {
 }
 
 pub fn read_message_itemization(
-    store: &Store,
+    database: Option<&Database>,
     chat: &Chat,
     message_id: &str,
     estimator: &Estimator<'_>,
@@ -102,15 +102,19 @@ pub fn read_message_itemization(
         prompt: snapshot.map(|snapshot| ItemizedPrompt::new(snapshot, chat, None, estimator)),
         moved: chat.find_message(message_id).is_ok_and(Message::moved),
     };
-    if let Some(record) = store.read_record(message_id)?
-        && let Some(snapshot) = decode_context_record(store, chat, &record)?
-    {
-        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot)));
-    }
     let held = match chat.find_message(message_id) {
         Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id),
         _ => None,
     };
+    if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
+        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
+    }
+    if let Some(database) = database
+        && let Some(record) = database.record(message_id)?
+        && let Some(snapshot) = decode_context_record(database, chat, &record)?
+    {
+        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot)));
+    }
     if let Some(snapshot) = held {
         return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
     }
@@ -125,9 +129,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{HumanMessage, ModelMessage, SettingsPatch};
+    use crate::chat::{self, HumanMessage, ModelMessage, SettingsPatch};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
-    use crate::context::{ParityDeltas, ProviderCounts, RequestType};
+    use crate::context::{ParityDeltas, ProviderCounts, RequestType, Transcript};
+    use crate::prompt::Inputs;
     use crate::tokenizer::Vocabularies;
 
     struct NoCounts;
@@ -180,5 +185,89 @@ mod tests {
             assert!(!expected.snapshot.plan.rejected.is_empty());
             assert_eq!(planned, expected);
         }
+    }
+
+    fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
+        let inputs = Inputs::freeze(chat, config).unwrap();
+        let transcript = Transcript::new(chat, None, None);
+        Snapshot::frame((chat, &transcript), config, inputs, None, request_type, None).unwrap()
+    }
+
+    fn replied(name: &str, prompts: &[&str]) -> (PathBuf, Config, Chat, String) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = Config::default();
+        let mut chat = Chat::new(None);
+        let provider = Some(ProviderKey::all().next());
+        chat.update_settings(&mut config, &SettingsPatch { connection_provider: provider, ..Default::default() })
+            .unwrap();
+        for text in prompts {
+            chat.register_turn(Turn::new(Message::Human(HumanMessage::new(&chat, &config, (*text).to_owned()))));
+        }
+        let prompt = snapshot(&chat, &config, RequestType::Completion);
+        let message = ModelMessage::new(&chat, &config);
+        let reply = message.id.clone();
+        chat.register_turn(Turn::new(Message::Model(message)));
+        chat.keep_snapshot(&reply, prompt);
+        (dir.join("chat.db"), config, chat, reply)
+    }
+
+    #[test]
+    fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
+        let (path, config, mut chat, id) = replied("record-landing", &["Hello there."]);
+        let vocabularies = Vocabularies::new(PathBuf::new());
+        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        chat.save(&path).unwrap();
+        let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
+        chat.keep_snapshot(&id, continued);
+        let itemize = |chat: &Chat| {
+            let database = Database::open(&path).unwrap();
+            let itemization = read_message_itemization(database.as_ref(), chat, &id, &estimator).unwrap();
+            (itemization.status, itemization.prompt.unwrap().snapshot.request_type)
+        };
+        let held = (ItemizationStatus::InMemory, RequestType::CompletionContinue);
+        assert_eq!(itemize(&chat), held, "the file holds the earlier prompt's record");
+        let commit = chat.take_commit();
+        assert_eq!(itemize(&chat), held, "while its write is under way");
+        chat::commit(&path, &commit).unwrap();
+        chat.land_commit(&commit);
+        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, RequestType::CompletionContinue));
+    }
+
+    #[test]
+    fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
+        let (path, config, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
+        let user_turn = chat.turns[0].id.clone();
+        let elsewhere = Message::Model(ModelMessage::new(&chat, &config));
+        chat.register_reply(Turn { parent: Some(user_turn), ..Turn::new(elsewhere) });
+        let commit = chat.take_commit();
+        let reply_turn = chat.message_turn(&reply).unwrap().id.clone();
+        chat.move_turn(&reply_turn, 0).unwrap();
+        let copy = chat.path()[0].alternates[0].id().to_owned();
+        assert!(chat.find_message(&reply).is_err(), "the reply was copied and its original dropped");
+        chat.restore_commit(commit);
+        chat.save(&path).unwrap();
+        assert!(Database::open(&path).unwrap().unwrap().record(&copy).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
+        let (path, config, mut chat, reply) = replied("record-copy-chain", &["Hello there.", "Go on."]);
+        let elsewhere = Message::Model(ModelMessage::new(&chat, &config));
+        chat.register_reply(Turn { parent: Some(chat.turns[1].id.clone()), ..Turn::new(elsewhere) });
+        chat.save(&path).unwrap();
+        let moved = |chat: &mut Chat, from: usize, to: usize| {
+            let id = chat.path()[from].id.clone();
+            chat.move_turn(&id, to).unwrap();
+            chat.path()[to].alternates[0].id().to_owned()
+        };
+        let first = moved(&mut chat, 2, 1);
+        let commit = chat.take_commit();
+        let second = moved(&mut chat, 1, 0);
+        assert!(chat.find_message(&first).is_err() && chat.find_message(&reply).is_err(), "copied twice");
+        chat.restore_commit(commit);
+        chat.save(&path).unwrap();
+        assert!(Database::open(&path).unwrap().unwrap().record(&second).unwrap().is_some());
     }
 }

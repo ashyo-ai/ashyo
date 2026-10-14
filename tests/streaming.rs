@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{Bundle, Chat, Message, ModelMessage, Role, Turn};
+use ashyo::chat::{Bundle, Chat, Database, Message, ModelMessage, Role, Turn};
 use ashyo::config::{Config, Kind};
-use ashyo::context::{Itemization, ItemizationStatus, RequestType, Store, hash_context_content};
+use ashyo::context::{Itemization, ItemizationStatus, RequestType, hash_context_content};
 use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Connection, Direction, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
@@ -34,9 +34,18 @@ use staging::{
 };
 use transcript::{model_message, populate_long_transcript, populate_standard_transcript};
 
-fn read_record(name: &str, chat_id: &str, message_id: &str) -> Option<Value> {
-    let store = Store::new(&scratch::chats_dir(name).join(chat_id));
-    store.read_record(message_id).unwrap()
+fn database(runtime: &Runtime, chat_id: &str) -> Option<Database> {
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    Database::open(&scratch::listed(runtime, chat_id)?.path).unwrap()
+}
+
+fn connection(runtime: &Runtime, chat_id: &str) -> rusqlite::Connection {
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    rusqlite::Connection::open(scratch::listed(runtime, chat_id).unwrap().path).unwrap()
+}
+
+fn read_record(runtime: &Runtime, chat_id: &str, message_id: &str) -> Option<Value> {
+    database(runtime, chat_id)?.record(message_id).unwrap()
 }
 
 fn itemize(runtime: &Runtime, chat_id: &str, message_id: &str) -> Itemization {
@@ -274,7 +283,7 @@ fn a_send_streams_a_new_turn_and_finalizes_it() {
     assert!(message.content_duration >= 0.0);
     assert_eq!(message.finish_reason, None);
     assert_idle(&runtime, &id);
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["request_type"], "completion");
     assert_eq!(record["turn_id"], json!(turn.id));
     let streamed = paths(&requests);
@@ -374,7 +383,7 @@ fn a_sysgen_replies_as_the_system_to_a_prompt_it_does_not_keep() {
         (message.role, message.participant.as_str(), message.content.as_str()),
         (Role::System, "System", "The storm passes.")
     );
-    assert_eq!(read_record(name, &id, &message.id).unwrap()["request_type"], "sysgen");
+    assert_eq!(read_record(&runtime, &id, &message.id).unwrap()["request_type"], "sysgen");
     let snapshot = itemize(&runtime, &id, &message.id).prompt.unwrap().snapshot;
     assert_eq!(snapshot.request_type.label(), "/sysgen");
     assert_eq!(snapshot.plan.candidates.last().unwrap().content, "Describe the Assistant.");
@@ -424,7 +433,7 @@ fn a_temporary_chat_records_nothing() {
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
-    assert_eq!(read_record(name, &id, &message.id), None);
+    assert_eq!(read_record(&runtime, &id, &message.id), None);
     let itemization = itemize(&runtime, &id, &message.id);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     let prompt = itemization.prompt.unwrap();
@@ -434,8 +443,7 @@ fn a_temporary_chat_records_nothing() {
 
 #[test]
 fn a_generated_prompt_is_held_until_the_chat_closes() {
-    let name = "held-snapshot";
-    let runtime = runtime(name);
+    let runtime = runtime("held-snapshot");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
     let id = koboldcpp_chat(&runtime, port);
@@ -443,10 +451,11 @@ fn a_generated_prompt_is_held_until_the_chat_closes() {
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
     assert!(chat(&runtime, &id).prompt_snapshots.contains_key(&message.id));
+    assert_eq!(itemize(&runtime, &id, &message.id).status, ItemizationStatus::InMemory, "until it is written");
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(itemize(&runtime, &id, &message.id).status, ItemizationStatus::Recorded);
-    let record = read_record(name, &id, &message.id).unwrap();
-    let store = Store::new(&scratch::chats_dir(name).join(&id));
-    store.delete_blob(record["inputs_hash"].as_str().unwrap()).unwrap();
+    let sql = "DELETE FROM text WHERE hash = unhex(?1)";
+    connection(&runtime, &id).execute(sql, [record["inputs_hash"].as_str().unwrap()]).unwrap();
     let itemization = itemize(&runtime, &id, &message.id);
     assert_eq!(itemization.status, ItemizationStatus::InMemory);
     assert!(itemization.prompt.unwrap().artifact.contains("Hello there."));
@@ -478,6 +487,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     assert_eq!(before.used, total(&second.id));
     runtime.close_chat(&id).unwrap();
     assert!(runtime.context_usage(&id).is_err());
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     runtime.open_chat(&id).unwrap();
     assert!(chat(&runtime, &id).prompt_snapshots.is_empty());
     assert_eq!(
@@ -485,10 +495,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
         before,
         "a reopened chat reads its last prompt back from its records"
     );
-    let store = Store::new(&scratch::chats_dir("context-usage").join(&id));
-    for message in [&first.id, &second.id] {
-        fs::write(store.record_file(message), "not a record").unwrap();
-    }
+    connection(&runtime, &id).execute("UPDATE record SET data = 'not a record'", []).unwrap();
     assert_eq!(
         runtime.context_usage(&id).unwrap(),
         before,
@@ -551,26 +558,35 @@ fn reasoning_is_not_split_without_both_delimiters() {
 }
 
 #[test]
-fn an_unwritable_record_is_logged_once_and_the_reply_kept() {
-    let name = "record-failure";
-    let runtime = runtime(name);
+fn a_failed_write_keeps_the_reply_and_retries() {
+    let runtime = runtime("write-failure");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Kept."]);
     let id = koboldcpp_chat(&runtime, port);
-    let store = Store::new(&scratch::chats_dir(name).join(&id));
-    fs::create_dir_all(store.dir()).unwrap();
-    fs::write(store.records_dir(), "not a directory").unwrap();
-    let mark = logs::mark();
+    let path = scratch::saved(&runtime, &id);
+    scratch::writable(&path, false);
     let events = send(&runtime, &id, "Hi.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    assert_eq!(*tail_model_message(&runtime, &id).content, "Kept.");
-    let reports = logs::reports_since(mark, &id);
-    assert_eq!(reports.len(), 1, "{reports:?}");
-    assert!(
-        reports[0].starts_with("ERROR ashyo::runtime::streaming Could not write the context record"),
-        "{}",
-        reports[0]
-    );
+    let message = tail_model_message(&runtime, &id);
+    assert_eq!(*message.content, "Kept.");
+    let events = runtime.stream_events();
+    let mark = logs::mark();
+    let failures = runtime.flush();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].starts_with("Could not save User / Assistant: "), "{}", failures[0]);
+    let failed = events.try_iter().find_map(|event| match event {
+        StreamEvent::WriteFailed { chat_id, error } => Some((chat_id, error.to_string())),
+        _ => None,
+    });
+    assert_eq!(failed, Some((id.clone(), failures[0].clone())));
+    assert_eq!(runtime.flush(), failures, "retried on the next write");
+    let reported = events.try_iter().any(|event| matches!(event, StreamEvent::WriteFailed { .. }));
+    assert!(!reported, "and reported once until a write succeeds");
+    assert_eq!(logs::reports_since(mark, &id).len(), 1, "and logged once");
+    assert!(chat(&runtime, &id).unsaved(), "kept to retry");
+    scratch::writable(&path, true);
+    assert!(read_record(&runtime, &id, &message.id).is_some(), "written on the next try");
+    assert_eq!(Bundle::open(&path).unwrap(), chat(&runtime, &id).to_bundle());
 }
 
 #[test]
@@ -625,7 +641,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
     let message = tail_model_message(&runtime, &id);
     assert_eq!(*message.content, "Another take.");
     assert_eq!(message.role, Role::Assistant);
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["request_type"], "completion_swipe");
     assert_eq!(record["skipped_turn_id"], json!(turn.id));
     let (_, prompt) = requests.try_iter().find(|(path, _)| path == "/api/extra/generate/stream").unwrap();
@@ -746,7 +762,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
     assert!(message.time_modified.is_some());
     assert_eq!(chat(&runtime, &id).item_count(), turn_count);
     assert_eq!(tail_turn(&runtime, &id).item_count(), 1);
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["request_type"], "completion_continue");
 }
 
@@ -818,6 +834,7 @@ fn moved_chat(name: &str) -> (Runtime, String) {
     let id = koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "Hello.");
     send(&runtime, &id, "Again.");
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     (runtime, id)
 }
 
@@ -829,8 +846,8 @@ fn marks(turns: &[Turn]) -> Vec<bool> {
     turns.iter().map(|turn| turn.alternates.iter().all(Message::moved)).collect()
 }
 
-fn saved_marks(name: &str, id: &str) -> Vec<(String, bool)> {
-    let bundle = Bundle::read(&scratch::chats_dir(name).join(id)).unwrap();
+fn saved_marks(runtime: &Runtime, id: &str) -> Vec<(String, bool)> {
+    let bundle = Bundle::open(&scratch::saved(runtime, id)).unwrap();
     let messages = bundle.turns.iter().flat_map(|turn| &turn.alternates);
     messages.map(|message| (message.id().to_owned(), message.moved())).collect()
 }
@@ -846,9 +863,20 @@ fn a_branched_move_keeps_each_replys_record_under_its_marked_copy() {
         chat.register_reply(Turn { parent: Some(reply.id.clone()), ..Turn::new(message) });
     };
     runtime.with_chat(&id, branch).unwrap();
+    let rows = |runtime: &Runtime| {
+        let connection = connection(runtime, &id);
+        let count = |table: &str| {
+            let sql = format!("SELECT count(*) FROM {table}");
+            connection.query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap()
+        };
+        (count("message"), count("text"), count("record"))
+    };
+    let (messages, texts, records) = rows(&runtime);
     let before = itemize(&runtime, &id, &reply_id);
     assert!(!before.moved);
     runtime.move_turn(&id, &second.id, 1).unwrap();
+    let added = (messages + 1, texts, records);
+    assert_eq!(rows(&runtime), added, "two copies in and the original of one out, with no new text or record");
     let moved = path(&runtime, &id);
     assert_eq!([&moved[0].id, &moved[3].id], [&first.id, &last.id]);
     assert!(moved[1].id != second.id && moved[2].id != reply.id, "both turns are copied");
@@ -859,17 +887,15 @@ fn a_branched_move_keeps_each_replys_record_under_its_marked_copy() {
     let copy_id = moved[2].alternates[0].id();
     assert_eq!(chat.prompt_snapshots.get(copy_id), chat.prompt_snapshots.get(&reply_id));
     assert!(chat.prompt_snapshots.contains_key(copy_id));
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     let copied = itemize(&runtime, &id, copy_id);
     assert_eq!(copied.status, ItemizationStatus::Recorded);
     assert!(copied.moved);
     let (copied, before) = (copied.prompt.unwrap(), before.prompt.unwrap());
     assert_eq!((copied.snapshot, copied.artifact), (before.snapshot, before.artifact));
-    let mut record = read_record(name, &id, copy_id).unwrap();
-    assert_eq!((&record["message_id"], &record["turn_id"]), (&json!(copy_id), &json!(moved[2].id)));
-    record["message_id"] = json!(reply_id);
-    record["turn_id"] = json!(reply.id);
-    assert_eq!(record, read_record(name, &id, &reply_id).unwrap(), "only the ids are rewritten");
-    assert!(saved_marks(name, &id).contains(&(copy_id.to_owned(), true)));
+    let record = read_record(&runtime, &id, copy_id).unwrap();
+    assert_eq!(record, read_record(&runtime, &id, &reply_id).unwrap(), "the copy shares the original's record");
+    assert!(saved_marks(&runtime, &id).contains(&(copy_id.to_owned(), true)));
 }
 
 #[test]
@@ -878,7 +904,7 @@ fn an_unbranched_move_keeps_ids_and_records_until_a_new_generation() {
     let (runtime, id) = moved_chat(name);
     let [first, reply, second, last] = <[Turn; 4]>::try_from(path(&runtime, &id)).unwrap();
     let reply_id = reply.alternates[0].id().to_owned();
-    let record = read_record(name, &id, &reply_id).unwrap();
+    let record = read_record(&runtime, &id, &reply_id).unwrap();
     runtime.move_turn(&id, &reply.id, 3).unwrap();
     let moved = path(&runtime, &id);
     let ids = |turns: &[Turn]| -> Vec<(String, String)> {
@@ -886,13 +912,13 @@ fn an_unbranched_move_keeps_ids_and_records_until_a_new_generation() {
     };
     assert_eq!(ids(&moved), ids(&[first, second, last, reply.clone()]));
     assert_eq!(marks(&moved), [false, true, true, true]);
-    assert_eq!(read_record(name, &id, &reply_id).unwrap(), record);
-    assert!(saved_marks(name, &id).contains(&(reply_id.clone(), true)));
+    assert_eq!(read_record(&runtime, &id, &reply_id).unwrap(), record);
+    assert!(saved_marks(&runtime, &id).contains(&(reply_id.clone(), true)));
 
     run(&runtime, runtime.prepare_chat_swipe(&id, &reply.id).unwrap());
     let swipe = tail_model_message(&runtime, &id);
     assert!(!swipe.moved, "a swipe is a new message");
-    let swiped = read_record(name, &id, &swipe.id).unwrap();
+    let swiped = read_record(&runtime, &id, &swipe.id).unwrap();
     assert_eq!((&swiped["request_type"], &swiped["message_id"]), (&json!("completion_swipe"), &json!(swipe.id)));
     assert!(chat(&runtime, &id).find_message(&reply_id).unwrap().moved());
 
@@ -900,7 +926,7 @@ fn an_unbranched_move_keeps_ids_and_records_until_a_new_generation() {
     run(&runtime, runtime.prepare_chat_continue(&id, &reply.id).unwrap());
     let continued = tail_model_message(&runtime, &id);
     assert_eq!((continued.id.as_str(), continued.moved), (reply_id.as_str(), false));
-    assert_eq!(read_record(name, &id, &reply_id).unwrap()["request_type"], "completion_continue");
+    assert_eq!(read_record(&runtime, &id, &reply_id).unwrap()["request_type"], "completion_continue");
 }
 
 fn continue_failure(runtime: &Runtime, id: &str) -> String {
@@ -992,7 +1018,7 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
     assert_eq!(*message.content, "Partial reply.");
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     assert_eq!((message.completion_tokens, message.content_tokens), (15, Some(14)), "a stopped reply is counted");
-    assert!(read_record(name, &id, &message.id).is_some());
+    assert!(read_record(&runtime, &id, &message.id).is_some());
     assert_idle(&runtime, &id);
     assert!(asked_to_abort(&requests));
     let error = runtime.stop_streaming(&id).unwrap_err();
@@ -1178,6 +1204,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
     let id = koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     open_refreshed(&runtime, &id);
     let generation = runtime.prepare_chat_send(&id, "").unwrap();
     let (events, worker) = spawn(&runtime, generation);
@@ -1190,7 +1217,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
 }
 
 fn assert_quiet_stop(events: &Receiver<StreamEvent>) {
-    let events = events.try_iter().filter(|e| !matches!(e, StreamEvent::Delta { .. } | StreamEvent::Merged { .. }));
+    let events = events.try_iter().filter(|e| !matches!(e, StreamEvent::Delta { .. }));
     let events: Vec<StreamEvent> = events.collect();
     match &events[..] {
         [StreamEvent::Stopped { .. } | StreamEvent::Discarded { turn: None, .. }] => {}
@@ -1340,7 +1367,7 @@ fn a_send_fills_a_missing_context_size() {
     let size = chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
     let message = tail_model_message(&runtime, &id);
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["budget"]["context_size"], 13312);
     assert!(itemize(&runtime, &id, &message.id).prompt.unwrap().budget.is_some());
 }
@@ -1383,7 +1410,7 @@ fn an_overflow_is_retried_once_and_recorded() {
     assert_eq!(message.provider.as_deref(), Some("OpenRouter"));
     assert_eq!(message.model.as_deref(), Some("test/model-1"));
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["overflow_retry"], "Maximum context length exceeded.");
     let itemization = itemize(&runtime, &id, &message.id);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
@@ -1409,7 +1436,7 @@ fn openrouter_usage_is_stored_with_the_record() {
     let id = openrouter_chat(&runtime, "test/model-1", json!({}));
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], 112);
     assert_eq!(record["served_model"], "test/model-1b");
     assert_eq!(record["served_provider"], "DeepInfra");
@@ -1422,7 +1449,7 @@ fn openrouter_usage_is_stored_with_the_record() {
     let (port, _requests, _calls) = openrouter(|_| events(openrouter_stream("OK.", None, None)));
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], Value::Null);
     assert_eq!(itemize(&runtime, &id, &message.id).prompt.unwrap().snapshot.backend_count, None);
 }
@@ -1512,7 +1539,7 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     let (tokens, hash) = sent.as_ref().unwrap().content_tokens();
     assert!(tokens.is_some_and(|tokens| tokens > 0), "the sent message's tokenizer count is stored");
     assert_eq!(hash, Some(hash_context_content("Hello there.").as_str()));
-    let record = read_record(name, &id, &message.id).unwrap();
+    let record = read_record(&runtime, &id, &message.id).unwrap();
     assert_eq!(record["backend_count"], 120);
     assert_eq!(record["served_provider"], "openai");
     assert_ne!(margin(&runtime), 500, "the parity is learned from the reported count");
@@ -1583,24 +1610,12 @@ enum End {
     Failure,
 }
 
-fn settled(runtime: &Runtime, id: &str) {
-    let deadline = std::time::Instant::now() + WAIT;
-    while runtime.with_chat(id, |chat| chat.streaming || chat.unsaved()).unwrap() {
-        assert!(std::time::Instant::now() < deadline, "the chat was never saved");
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn journal(name: &str, id: &str) -> String {
-    fs::read_to_string(scratch::chats_dir(name).join(id).join("journal.jsonl")).unwrap_or_default()
-}
-
 type During = fn(&Runtime, &Chat);
 
 fn stream_to_the_end(continued: bool, end: End, during: Option<(&str, During)>) {
     let name = match during {
-        Some((case, _)) => format!("journal-held-{case}"),
-        None => format!("journal-stream-{continued}-{end:?}"),
+        Some((case, _)) => format!("stream-held-{case}"),
+        None => format!("stream-{continued}-{end:?}"),
     };
     let runtime = Arc::new(runtime(&name));
     stage(&runtime, json!({}));
@@ -1614,15 +1629,11 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<(&str, During)>) 
         Answer::Events(vec![(Duration::ZERO, token(" Brightly")), (gap, token(" glowing.")), (gap, last.clone())], gap)
     });
     let id = koboldcpp_chat(&runtime, port);
-    let dir = scratch::chats_dir(&name).join(&id);
     populate(&runtime, &id, populate_standard_transcript);
-    let looping = {
-        let runtime = Arc::clone(&runtime);
-        thread::spawn(move || runtime.run())
-    };
+    let path = scratch::saved(&runtime, &id);
+    let before = fs::read(&path).unwrap();
     let tail = tail_turn(&runtime, &id).id;
     let (events, worker) = if continued {
-        settled(&runtime, &id);
         spawn(&runtime, runtime.prepare_chat_continue(&id, &tail).unwrap())
     } else {
         spawn_send(&runtime, &id, "Shine on.")
@@ -1631,57 +1642,18 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<(&str, During)>) 
     if let Some((_, during)) = during {
         during(&runtime, &chat(&runtime, &id));
     }
-    thread::sleep(Duration::from_millis(250));
-    if during.is_some() {
-        let saved = Bundle::read(&dir).unwrap_or_else(|error| panic!("{name}: mid-stream {error}"));
-        let leaf = saved.state.leaf.as_deref();
-        assert!(leaf.is_none_or(|leaf| saved.turns.iter().any(|turn| turn.id == leaf)), "{name}: the leaf is on disk");
-    } else {
-        assert!(!journal(&name, &id).contains("Brightly"), "{continued} {end:?}: nothing of the streamed text");
-        let standing = chat(&runtime, &id);
-        let saved = Bundle::read(&dir).unwrap();
-        let leaf = saved.state.leaf.as_deref().unwrap();
-        assert!(saved.turns.iter().any(|turn| turn.id == leaf), "{continued} {end:?}: the leaf is on disk");
-        if continued {
-            let live = standing.find_turn(&tail).unwrap().active().unwrap().content().to_owned();
-            assert!(live.ends_with("Brightly"), "{live}");
-            let before = saved.turns.iter().find(|turn| turn.id == tail).unwrap().active().unwrap().content();
-            assert_eq!(before, "Once upon a time, a café opened at dawn.\nIts first customer was the sunrise itself.");
-            let others = |turns: &[Turn]| turns.iter().filter(|turn| turn.id != tail).cloned().collect::<Vec<_>>();
-            assert_eq!(others(&saved.turns), others(&standing.turns), "{end:?}: every other turn");
-            assert_eq!(saved.meta.last_message_excerpt, collapse(before), "{end:?}: the excerpt it holds");
-        } else {
-            assert_eq!(saved.turns, *standing.turns, "{end:?}: the sent turn, no reply");
-            assert_eq!(saved.meta, standing.meta(), "{end:?}");
-        }
-    }
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    assert!(fs::read(&path).unwrap() == before, "{name}: nothing written mid-stream");
     if let End::Stop = end {
         runtime.stop_streaming(&id).unwrap();
     }
     worker.join().unwrap();
-    settled(&runtime, &id);
-    runtime.stop();
-    looping.join().unwrap();
-    let chat = chat(&runtime, &id);
-    assert_eq!(Bundle::read(&dir).unwrap(), chat.to_bundle(), "{name}: the end as it stands");
-    if during.is_some() {
-        return;
-    }
-    let kept = match end {
-        End::Finish => " Brightly glowing.",
-        End::Stop | End::Failure => " Brightly",
-    };
-    let landed = journal(&name, &id).lines().filter(|line| line.contains(kept)).count();
-    let expected = usize::from(continued || !matches!(end, End::Failure));
-    assert_eq!(landed, expected, "{continued} {end:?}: the reply journaled once");
-}
-
-fn collapse(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    assert_eq!(Bundle::open(&path).unwrap(), chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
 }
 
 #[test]
-fn a_streaming_turn_is_journaled_once_its_stream_ends() {
+fn nothing_is_written_while_a_reply_streams_and_all_of_it_after() {
     let ends = [false, true].into_iter().flat_map(|continued| {
         [End::Finish, End::Stop, End::Failure].map(|end| thread::spawn(move || stream_to_the_end(continued, end, None)))
     });
@@ -1691,7 +1663,7 @@ fn a_streaming_turn_is_journaled_once_its_stream_ends() {
 }
 
 #[test]
-fn changes_during_a_continue_leave_the_files_loadable_and_in_order() {
+fn changes_during_a_continue_are_written_once_it_ends() {
     let cases: [(&'static str, During); 3] = [
         ("touch", |runtime, chat| {
             let (first, held) = (&chat.turns[0], &chat.turns[3]);

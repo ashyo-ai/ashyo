@@ -7,6 +7,17 @@ use ashyo::chat::{
 use ashyo::runtime::Paths;
 use serde_json::Map;
 
+pub fn uuid(name: &str) -> String {
+    let hex: String = name.bytes().map(|byte| format!("{byte:02x}")).collect();
+    assert!(hex.len() <= 20, "{name} is too long for an id");
+    let hex = format!("{hex:0<20}");
+    format!("{}-0000-4000-8000-{}", &hex[..8], &hex[8..])
+}
+
+pub fn uuids(names: &[&str]) -> Vec<String> {
+    names.iter().map(|name| uuid(name)).collect()
+}
+
 pub fn ts(text: &str) -> Timestamp {
     Timestamp(text.parse().unwrap())
 }
@@ -74,8 +85,9 @@ pub fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
     }
 }
 
-pub fn user_turn(id: &str, messages: &[&str]) -> Turn {
-    turn(id, messages.iter().map(|id| user(id)).collect(), 0)
+pub fn user_turn(name: &str, messages: &[&str]) -> Turn {
+    let user = |name: &&str| Message::Human(HumanMessage { id: uuid(name), ..human(name, Role::User, "User") });
+    turn(&uuid(name), messages.iter().map(user).collect(), 0)
 }
 
 pub fn selection() -> Selection {

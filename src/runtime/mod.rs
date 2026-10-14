@@ -5,7 +5,6 @@ mod error;
 mod generation;
 mod history;
 mod inspection;
-mod merge;
 mod migration;
 mod provider;
 mod references;
@@ -17,8 +16,9 @@ mod transcript;
 mod transport;
 mod view;
 mod worker;
+mod writer;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -27,16 +27,14 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use log::{error, info};
+use log::info;
 use serde_json::{Map, Value};
 
 use crate::auth;
 use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
-use crate::context::{self, CONTEXT_SWEEP_GRACE, Snapshot, Store};
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
-use crate::report::Chain;
 use crate::tokenizer::{self, Vocabularies, Vocabulary};
 use crate::view::{ChatView, GreetingChange, MessageDeletion, TurnView};
 
@@ -54,9 +52,10 @@ pub(crate) use provider::{counted, learned, stored_count};
 
 use references::{Op, Referent};
 use view::view_turn;
+use writer::Rewrite;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
-const SWEEP_POLL: Duration = Duration::from_millis(5);
+const SAVING_POLL: Duration = Duration::from_millis(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
@@ -97,6 +96,17 @@ struct Shared {
     catalog: Catalog,
     registered_chats: HashMap<String, Chat>,
     temporary_chat: Option<Chat>,
+    closed: HashMap<String, Chat>,
+    rewrites: Vec<Rewrite>,
+    cleanups: Vec<String>,
+    writing: Vec<String>,
+    sweeping: Vec<String>,
+    migrating: Vec<String>,
+    loading: Vec<String>,
+    failing: HashSet<String>,
+    unswept: HashSet<String>,
+    aliases: HashMap<String, String>,
+    next_write: Instant,
     openings: u64,
     requests: u64,
     stops: HashMap<u64, Arc<AtomicBool>>,
@@ -105,10 +115,6 @@ struct Shared {
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
     stream_events: Option<Sender<StreamEvent>>,
-    journals: HashMap<String, Instant>,
-    merging: Vec<String>,
-    sweeping: Vec<String>,
-    migrating: Vec<String>,
 }
 
 impl Shared {
@@ -140,7 +146,26 @@ impl Shared {
     }
 
     fn closing(&self, id: &str) -> bool {
-        self.sweeping.iter().chain(&self.merging).chain(&self.migrating).any(|closing| closing == id)
+        self.busy(id)
+            || self.rewrites.iter().any(|rewrite| rewrite.failed && self.resolve(&rewrite.id) == self.resolve(id))
+    }
+
+    fn busy(&self, id: &str) -> bool {
+        let id = self.resolve(id);
+        self.closed.contains_key(&id)
+            || (self.writing.iter().chain(&self.sweeping).chain(&self.migrating)).any(|other| self.resolve(other) == id)
+    }
+
+    fn streams(&self) -> bool {
+        self.registered_chats.values().chain(&self.temporary_chat).any(|chat| chat.streaming)
+    }
+
+    fn resolve(&self, id: &str) -> String {
+        self.aliases.get(id).map_or(id, String::as_str).to_owned()
+    }
+
+    fn queued_rewrites(&self, id: &str) -> Vec<Rewrite> {
+        (self.rewrites.iter()).filter(|rewrite| self.resolve(&rewrite.id) == id).cloned().collect()
     }
 
     fn publish(&self, event: StreamEvent) {
@@ -153,6 +178,7 @@ impl Shared {
 struct State {
     shared: Mutex<Shared>,
     endpoint_changed: Condvar,
+    writer: Mutex<()>,
 }
 
 impl State {
@@ -195,8 +221,28 @@ fn test_runtime(module: &str, name: &str) -> Runtime {
     .unwrap()
 }
 
+fn normalize_open_chat(shared: &mut Shared, id: &str) {
+    let config = &shared.config;
+    if let Some(chat) = shared.temporary_chat.as_mut().filter(|chat| chat.id == id) {
+        chat.state.normalize(config);
+    } else if let Some(chat) = shared.registered_chats.get_mut(id) {
+        chat.normalize_state(config);
+    }
+}
+
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     Ok(chat.message_turn(message_id)?.id.clone())
+}
+
+struct Loading<'a> {
+    runtime: &'a Runtime,
+    id: String,
+}
+
+impl Drop for Loading<'_> {
+    fn drop(&mut self) {
+        self.runtime.lock().loading.retain(|loading| *loading != self.id);
+    }
 }
 
 struct Teardown<'a>(&'a AtomicBool);
@@ -220,8 +266,7 @@ impl Runtime {
         let (mut config, held) = Config::load_holding_keys(&paths.config_file)?;
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
         accounts::adopt_config_keys(&auth, &mut config, held)?;
-        let mut catalog = Catalog::new();
-        catalog::catalog_chats(&paths.chats_dir, &mut catalog)?;
+        let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
         info!(
             "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
             paths.config_file.display(),
@@ -238,6 +283,17 @@ impl Runtime {
                     catalog,
                     registered_chats: HashMap::new(),
                     temporary_chat: None,
+                    closed: HashMap::new(),
+                    rewrites: Vec::new(),
+                    cleanups: Vec::new(),
+                    writing: Vec::new(),
+                    sweeping: Vec::new(),
+                    migrating: Vec::new(),
+                    loading: Vec::new(),
+                    failing: HashSet::new(),
+                    unswept: HashSet::new(),
+                    aliases: HashMap::new(),
+                    next_write: Instant::now() + writer::WRITE_INTERVAL,
                     openings: 0,
                     requests: 0,
                     stops: HashMap::new(),
@@ -246,12 +302,9 @@ impl Runtime {
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
                     stream_events: None,
-                    journals: HashMap::new(),
-                    merging: Vec::new(),
-                    sweeping: Vec::new(),
-                    migrating: Vec::new(),
                 }),
                 endpoint_changed: Condvar::new(),
+                writer: Mutex::new(()),
             }),
             auth,
             agent: crate::transport::agent(),
@@ -314,13 +367,15 @@ impl Runtime {
         Some(entry)
     }
 
-    fn store(&self, id: &str) -> Store {
-        Store::new(&self.paths.chats_dir.join(id))
+    fn chat_path(&self, shared: &Shared, chat: &Chat) -> PathBuf {
+        let listed = shared.catalog.get(&chat.id).map(|entry| entry.path.clone());
+        let file = listed.filter(|path| path.extension().is_some_and(|extension| extension == "db"));
+        file.unwrap_or_else(|| self.paths.chats_dir.join(chat::file_name(chat.time_created, &chat.id)))
     }
 
     pub fn create_chat(&self, name: Option<String>) -> String {
         let mut shared = self.lock();
-        let chat = shared.new_chat(Chat { context_item_index: Some(Default::default()), ..Chat::new(name) });
+        let chat = shared.new_chat(Chat::new(name));
         let id = chat.id.clone();
         let chat = shared.opening(chat);
         shared.registered_chats.insert(id.clone(), chat);
@@ -357,17 +412,17 @@ impl Runtime {
 
     pub fn start_open_chat(&self, id: &str) {
         let opening = id.to_owned();
-        let opened = id.to_owned();
+        let requested = id.to_owned();
         self.spawn_worker(
             "open",
             move |runtime| runtime.load_chat(&opening, true),
             move |runtime, done| {
                 let event = match done.unwrap_or(Err(Error::Panicked("open"))) {
-                    Ok(view) => {
+                    Ok((view, id)) => {
                         let view = Box::new(view.expect("an open asked for a view gets one"));
-                        StreamEvent::Opened { chat_id: opened, view }
+                        StreamEvent::Opened { chat_id: requested, id, view }
                     }
-                    Err(error) => StreamEvent::OpenFailed { chat_id: opened, error },
+                    Err(error) => StreamEvent::OpenFailed { chat_id: requested, error },
                 };
                 runtime.lock().publish(event);
             },
@@ -375,60 +430,74 @@ impl Runtime {
     }
 
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
-        self.load_chat(id, false)?;
-        self.lock().open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
+        let (_, id) = self.load_chat(id, false)?;
+        self.lock().open_chat(&id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
-    fn load_chat(&self, id: &str, viewed: bool) -> Result<Option<ChatView>> {
-        let reopened = |runtime: &Runtime| viewed.then(|| runtime.chat_view(id)).transpose();
-        if self.normalize_if_open(id)? {
-            return reopened(self);
+    fn load_chat(&self, id: &str, viewed: bool) -> Result<(Option<ChatView>, String)> {
+        let reopened = |runtime: &Runtime, id: String| Ok((viewed.then(|| runtime.chat_view(&id)).transpose()?, id));
+        let id = self.lock().resolve(id);
+        if self.normalize_if_open(&id) {
+            return reopened(self, id);
         }
-        while self.lock().closing(id) {
-            thread::sleep(SWEEP_POLL);
+        loop {
+            let mut shared = self.lock();
+            if !shared.closing(&id) {
+                shared.loading.push(id.clone());
+                break;
+            }
+            drop(shared);
+            thread::sleep(SAVING_POLL);
         }
-        let path = self.migrate_chat(id)?;
-        let chats_dir = &self.paths.chats_dir;
-        let config = self.lock().config.clone();
-        let mut chat = match Chat::load(&path, &config) {
+        let _loading = Loading { runtime: self, id: id.clone() };
+        let (path, id) = self.migrate_chat(&id)?;
+        let (config, queued) = {
+            let shared = self.lock();
+            (shared.config.clone(), shared.queued_rewrites(&id))
+        };
+        let amend =
+            |state: &mut chat::State| queued.iter().fold(false, |changed, rewrite| (rewrite.apply)(state) | changed);
+        let mut chat = match Chat::load_amended(&path, &config, amend) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
         accounts::adopt_chat_key(&self.auth, &mut chat, &config)?;
-        let journaled = chat::journal_length(&path)? > 0;
-        chat.prompt_total = self.recorded_prompt_total(&chat)?;
+        chat.prompt_total = self.recorded_prompt_total(&chat, &path)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
         {
             let mut guard = self.lock();
             let shared = &mut *guard;
-            if shared.open_chat(id).is_some() {
+            if shared.open_chat(&id).is_some() {
                 drop(guard);
-                self.normalize_if_open(id)?;
-                return reopened(self);
+                self.normalize_if_open(&id);
+                return reopened(self, id);
             }
             if !path.exists() {
                 return Err(Error::ChatNotFound);
             }
-            catalog::catalog_chat(chats_dir, &mut shared.catalog, id)?;
-            if journaled {
-                shared.journals.entry(id.to_owned()).or_insert_with(Instant::now);
+            let rewrites = shared.queued_rewrites(&id);
+            let later = rewrites.iter().filter(|rewrite| !queued.iter().any(|applied| applied.same(rewrite)));
+            if later.fold(false, |changed, rewrite| (rewrite.apply)(&mut chat.state) | changed) {
+                chat.normalize_state(&shared.config);
+                chat.unsaved.change_state();
             }
+            shared.rewrites.retain(|pending| !rewrites.iter().any(|rewrite| rewrite.same(pending)));
             let chat = shared.opening(chat);
-            shared.registered_chats.insert(id.to_owned(), chat);
+            shared.registered_chats.insert(id.clone(), chat);
             info!("Opened chat {id}");
         }
-        self.start_connection_metadata_refresh(id);
-        Ok(view)
+        self.start_connection_metadata_refresh(&id);
+        Ok((view, id))
     }
 
-    fn normalize_if_open(&self, id: &str) -> Result<bool> {
+    fn normalize_if_open(&self, id: &str) -> bool {
         let mut shared = self.lock();
         let shared = &mut *shared;
         if shared.open_chat(id).is_none() {
-            return Ok(false);
+            return false;
         }
-        self.normalize_open_chat(shared, id)?;
-        Ok(true)
+        normalize_open_chat(shared, id);
+        true
     }
 
     pub fn close_chat(&self, id: &str) -> Result<bool> {
@@ -442,79 +511,79 @@ impl Runtime {
             info!("Discarded temporary chat {id}");
             return Ok(false);
         }
-        let Some(chat) = shared.registered_chats.get(id) else {
+        let Some(mut chat) = shared.registered_chats.remove(id) else {
             return Ok(false);
         };
-        if chat.unwritten() {
-            self.save(shared, id)?;
+        let pending = chat.unwritten() || shared.writing.iter().any(|writing| writing == id);
+        if pending {
+            chat.prompt_total = None;
+            let entry = catalog::entry(chat.meta(), self.chat_path(shared, &chat), shared.catalog.get(id));
+            shared.catalog.insert(id.to_owned(), entry);
+            shared.closed.insert(id.to_owned(), chat);
+        } else {
+            shared.cleanups.push(id.to_owned());
         }
-        let closed = shared.registered_chats.remove(id).expect("the chat is open");
-        if shared.journals.remove(id).is_some() {
-            self.start_merge(shared, id);
-        }
-        self.start_sweep(shared, closed);
-        let merging = shared.merging.iter().any(|merging| merging == id);
         drop(guard);
         info!("Closed chat {id}");
-        Ok(merging)
-    }
-
-    fn start_sweep(&self, shared: &mut Shared, closed: Chat) {
-        let id = closed.id.clone();
-        let swept = id.clone();
-        self.spawn_worker(
-            "sweep",
-            move |runtime| {
-                let mut closed = closed;
-                let store = runtime.store(&closed.id);
-                if let Err(failure) = context::sweep_chat_context_store(&store, &mut closed, CONTEXT_SWEEP_GRACE) {
-                    error!("Could not sweep the context store of closed chat {}: {}", closed.id, Chain(&failure));
-                }
-            },
-            move |runtime, _| runtime.lock().sweeping.retain(|sweeping| *sweeping != swept),
-        );
-        shared.sweeping.push(id);
-    }
-
-    pub fn wait_for_sweeps(&self) {
-        while !self.lock().sweeping.is_empty() {
-            thread::sleep(SWEEP_POLL);
-        }
+        Ok(pending)
     }
 
     pub fn saving(&self) -> Vec<String> {
-        let shared = self.lock();
-        shared.merging.iter().chain(&shared.sweeping).chain(&shared.migrating).cloned().collect()
+        self.pending(|rewrite| rewrite.failed)
     }
 
-    fn save(&self, shared: &mut Shared, id: &str) -> Result<()> {
-        let chat = shared.registered_chats.get_mut(id).ok_or(Error::ChatNotLoaded)?;
-        if catalog::save_chat(&self.paths.chats_dir, &mut shared.catalog, chat)? {
-            shared.journals.insert(id.to_owned(), Instant::now());
-        }
-        Ok(())
+    pub fn unwritten(&self) -> Vec<String> {
+        self.pending(|_| true)
+    }
+
+    fn pending(&self, counted: impl Fn(&Rewrite) -> bool) -> Vec<String> {
+        let shared = self.lock();
+        let rewrites = shared.rewrites.iter().filter(|rewrite| counted(rewrite)).map(|rewrite| &rewrite.id);
+        let mut pending: Vec<String> = shared.closed.keys().chain(rewrites).chain(&shared.migrating).cloned().collect();
+        pending.sort_unstable();
+        pending.dedup();
+        pending
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<()> {
-        let dir = self.paths.chats_dir.join(id);
-        if !dir.is_dir() {
+        let id = self.lock().resolve(id);
+        let (path, file) = {
+            let shared = self.lock();
+            let entry = shared.catalog.get(&id);
+            let file = entry.map(|entry| {
+                self.paths.chats_dir.join(chat::file_name(entry.meta.time_created, &chat::migrated_id(&id)))
+            });
+            (entry.map_or_else(|| self.paths.chats_dir.join(&id), |entry| entry.path.clone()), file)
+        };
+        let deletable = |shared: &Shared| if shared.closing(&id) { Err(Error::ChatSaving) } else { Ok(()) };
+        deletable(&self.lock())?;
+        if !path.exists() {
             return Err(Error::ChatNotFound);
         }
-        let deletable = |shared: &Shared| if shared.closing(id) { Err(Error::ChatSaving) } else { Ok(()) };
         let streaming = {
             let shared = self.lock();
             deletable(&shared)?;
-            shared.registered_chats.get(id).is_some_and(|chat| chat.streaming)
+            shared.registered_chats.get(&id).is_some_and(|chat| chat.streaming)
         };
         if streaming {
-            self.stop_running(id)?;
+            self.stop_running(&id)?;
         }
-        let mut shared = self.lock();
-        deletable(&shared)?;
-        shared.registered_chats.remove(id);
-        shared.catalog.remove(id);
-        shared.journals.remove(id);
-        fs::remove_dir_all(&dir).map_err(io_error(&dir))?;
+        let mut guard = self.lock();
+        let shared = &mut *guard;
+        deletable(shared)?;
+        shared.registered_chats.remove(&id);
+        shared.catalog.remove(&id);
+        shared.cleanups.retain(|cleanup| *cleanup != id);
+        shared.unswept.remove(&id);
+        shared.failing.remove(&id);
+        let aliases = &shared.aliases;
+        shared.rewrites.retain(|rewrite| aliases.get(&rewrite.id).unwrap_or(&rewrite.id) != &id);
+        if path.is_dir() {
+            fs::remove_dir_all(&path).map_err(io_error(&path))?;
+        }
+        for file in std::iter::once(&path).chain(&file).filter(|file| !file.is_dir()) {
+            chat::remove_files(file).map_err(io_error(file))?;
+        }
         info!("Deleted chat {id}");
         Ok(())
     }
@@ -525,88 +594,32 @@ impl Runtime {
         Ok(f(chat))
     }
 
-    fn persist_record(&self, shared: &mut Shared, chat_id: &str, message_id: &str, snapshot: &Snapshot) -> Result<()> {
-        if shared.is_temporary(chat_id) {
-            return Ok(());
-        }
-        let chat = shared.registered_chats.get_mut(chat_id).ok_or(Error::ChatNotLoaded)?;
-        context::persist_context_record(&self.store(chat_id), chat, message_id, snapshot)?;
-        Ok(())
-    }
-
-    fn change_chat<R>(
-        &self,
-        id: &str,
-        change: impl FnOnce(&mut Chat) -> chat::Result<R>,
-        save: impl FnOnce(&R) -> bool,
-    ) -> Result<R> {
-        self.change_chat_locked(&mut self.lock(), id, change, save)
-    }
-
-    fn change_chat_locked<R>(
-        &self,
-        shared: &mut Shared,
-        id: &str,
-        change: impl FnOnce(&mut Chat) -> chat::Result<R>,
-        save: impl FnOnce(&R) -> bool,
-    ) -> Result<R> {
-        let temporary = shared.is_temporary(id);
+    fn change_chat<R>(&self, id: &str, change: impl FnOnce(&mut Chat) -> chat::Result<R>) -> Result<R> {
+        let mut shared = self.lock();
         let chat = shared.open_chat(id).ok_or(Error::ChatNotLoaded)?;
-        let result = change(chat)?;
-        if save(&result) && !temporary {
-            self.save(shared, id)?;
-        }
-        Ok(result)
+        Ok(change(chat)?)
     }
 
     pub fn unregister_turn(&self, chat_id: &str, turn_id: &str) -> Result<Turn> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.check_streamable()?;
-                chat.unregister_turn(turn_id)
-            },
-            |_| true,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            chat.unregister_turn(turn_id)
+        })
     }
 
     pub fn unregister_turns(&self, chat_id: &str, turn_ids: &[&str]) -> Result<Vec<String>> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.check_streamable()?;
-                Ok(chat.unregister_turns(turn_ids))
-            },
-            |deleted| !deleted.is_empty(),
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            Ok(chat.unregister_turns(turn_ids))
+        })
     }
 
     pub fn move_turn(&self, chat_id: &str, turn_id: &str, index: usize) -> Result<TurnView> {
-        let mut shared = self.lock();
-        let (view, copies) = self.change_chat_locked(
-            &mut shared,
-            chat_id,
-            |chat| {
-                chat.check_streamable()?;
-                let (moved, copies) = chat.move_turn(turn_id, index)?;
-                Ok((view_turn(chat, &moved)?, copies))
-            },
-            |_| true,
-        )?;
-        if !shared.is_temporary(chat_id) {
-            let store = self.store(chat_id);
-            for (original, copy) in &copies {
-                if let Err(failure) = context::copy_context_record(&store, original, copy) {
-                    error!(
-                        "Could not copy the context record of message {} to its moved copy {} in chat {chat_id}: {}",
-                        original.message_id,
-                        copy.message_id,
-                        Chain(&failure)
-                    );
-                }
-            }
-        }
-        Ok(view)
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            let moved = chat.move_turn(turn_id, index)?;
+            view_turn(chat, &moved)
+        })
     }
 
     pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {
@@ -617,7 +630,7 @@ impl Runtime {
         if streaming {
             self.stop_running(chat_id)?;
         }
-        self.change_chat(chat_id, |chat| chat.switch_leaf(turn_id), |_| true)
+        self.change_chat(chat_id, |chat| chat.switch_leaf(turn_id))
     }
 
     fn stop_running(&self, chat_id: &str) -> Result<()> {
@@ -630,44 +643,36 @@ impl Runtime {
     pub fn restart_chat(&self, chat_id: &str) -> Result<()> {
         self.stop_running(chat_id)?;
         let config = self.config();
-        self.change_chat(chat_id, |chat| chat.restart(&config), |_| true)
+        self.change_chat(chat_id, |chat| chat.restart(&config))
     }
 
     pub fn set_tree_view(&self, chat_id: &str, kind: TreeViewKind) -> Result<()> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.set_tree_view(kind);
-                Ok(())
-            },
-            |_| true,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.set_tree_view(kind);
+            Ok(())
+        })
     }
 
     pub fn label_turn(&self, chat_id: &str, turn_id: &str, label: &str) -> Result<String> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.label_turn(turn_id, label)?;
-                Ok(label.trim().to_owned())
-            },
-            |_| true,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.label_turn(turn_id, label)?;
+            Ok(label.trim().to_owned())
+        })
     }
 
     pub fn clear_label(&self, chat_id: &str, turn_id: &str) -> Result<()> {
-        self.change_chat(chat_id, |chat| chat.clear_label(turn_id), |_| true)
+        self.change_chat(chat_id, |chat| chat.clear_label(turn_id))
     }
 
     pub fn fork_chat(&self, chat_id: &str, turn_id: &str) -> Result<String> {
         let mut shared = self.lock();
         let shared = &mut *shared;
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let fork = Chat { context_item_index: Some(Default::default()), ..chat.fork(turn_id)? };
+        let mut fork = chat.fork(turn_id)?;
+        fork.unsaved.change_state();
         let id = fork.id.clone();
         let fork = shared.opening(fork);
         shared.registered_chats.insert(id.clone(), fork);
-        self.save(shared, &id)?;
         info!("Forked chat {chat_id} at turn {turn_id} into chat {id}");
         Ok(id)
     }
@@ -694,65 +699,45 @@ impl Runtime {
     }
 
     pub fn edit_reasoning(&self, chat_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.edit_reasoning(message_id, reasoning.to_owned())?;
-                view_turn(chat, &message_turn(chat, message_id)?)
-            },
-            |_| false,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.edit_reasoning(message_id, reasoning.to_owned())?;
+            view_turn(chat, &message_turn(chat, message_id)?)
+        })
     }
 
     pub fn toggle_turn(&self, chat_id: &str, turn_id: &str) -> Result<TurnView> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.toggle_turn(turn_id)?;
-                view_turn(chat, turn_id)
-            },
-            |_| false,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.toggle_turn(turn_id)?;
+            view_turn(chat, turn_id)
+        })
     }
 
     pub fn swipe_turn(&self, chat_id: &str, turn_id: &str, direction: Direction) -> Result<TurnView> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.check_streamable()?;
-                match direction {
-                    Direction::Left => chat.cycle_turn_left(turn_id)?,
-                    Direction::Right => chat.cycle_turn_right(turn_id)?,
-                }
-                view_turn(chat, turn_id)
-            },
-            |_| false,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            match direction {
+                Direction::Left => chat.cycle_turn_left(turn_id)?,
+                Direction::Right => chat.cycle_turn_right(turn_id)?,
+            }
+            view_turn(chat, turn_id)
+        })
     }
 
     pub fn delete_message(&self, chat_id: &str, message_id: &str) -> Result<MessageDeletion> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.check_streamable()?;
-                let turn = message_turn(chat, message_id)?;
-                let deleted = chat.delete_message(message_id)?;
-                let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;
-                Ok(MessageDeletion { id: turn, deleted, turn: view })
-            },
-            |_| true,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.check_streamable()?;
+            let turn = message_turn(chat, message_id)?;
+            let deleted = chat.delete_message(message_id)?;
+            let view = (!deleted).then(|| view_turn(chat, &turn)).transpose()?;
+            Ok(MessageDeletion { id: turn, deleted, turn: view })
+        })
     }
 
     pub fn rename_chat(&self, chat_id: &str, name: &str) -> Result<String> {
-        self.change_chat(
-            chat_id,
-            |chat| {
-                chat.rename(name)?;
-                Ok(chat.name.clone().unwrap_or_default())
-            },
-            |_| true,
-        )
+        self.change_chat(chat_id, |chat| {
+            chat.rename(name)?;
+            Ok(chat.name.clone().unwrap_or_default())
+        })
     }
 
     fn change_settings<R>(
@@ -766,6 +751,9 @@ impl Runtime {
         let mut chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.clone();
         let mut config = shared.config.clone();
         let result = change(&mut chat, &mut config)?;
+        if shared.open_chat(chat_id).is_some_and(|open| open.state != chat.state) {
+            chat.unsaved.change_state();
+        }
         if config != shared.config {
             config.save(&self.paths.config_file)?;
             shared.config = config;
@@ -773,9 +761,7 @@ impl Runtime {
         if temporary {
             shared.temporary_chat = Some(chat);
         } else {
-            let open = shared.registered_chats.get_mut(chat_id).expect("the chat is open");
-            *open = chat;
-            self.save(shared, chat_id)?;
+            *shared.registered_chats.get_mut(chat_id).expect("the chat is open") = chat;
         }
         Ok(result)
     }
@@ -813,18 +799,6 @@ impl Runtime {
     pub fn delete_preset(&self, kind: Kind, name: &str) -> Result<()> {
         let referent = Referent::Preset(kind, name.to_owned());
         self.propagate(referent, Op::Delete, |_, _| Ok(())).map(drop)
-    }
-
-    fn normalize_open_chat(&self, shared: &mut Shared, id: &str) -> Result<()> {
-        let config = &shared.config;
-        if let Some(chat) = shared.temporary_chat.as_mut().filter(|chat| chat.id == id) {
-            chat.state.normalize(config);
-        } else if let Some(chat) = shared.registered_chats.get_mut(id)
-            && chat.normalize_state(&self.paths.chats_dir.join(id), config)?
-        {
-            info!("Wrote chat {id}'s normalized state");
-        }
-        Ok(())
     }
 
     pub fn update_lore_entry(&self, book: &str, index: usize, values: &Map<String, Value>) -> Result<()> {

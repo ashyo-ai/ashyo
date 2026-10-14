@@ -1,13 +1,12 @@
 use std::fs;
-use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
     Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, TreeViewKind, Turn, Unsaved,
-    messages_to_string, state_to_string,
 };
 use ashyo::config::Config;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::bundle;
 use crate::json;
@@ -825,29 +824,19 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     bundle
 }
 
-struct Written {
-    state: String,
-    messages: String,
-}
-
-fn write_marked(dir: &Path, bundle: &Bundle) -> Written {
-    bundle.write(dir).unwrap();
-    let state: Value = serde_json::from_str(&state_to_string(&bundle.state)).unwrap();
-    let written =
-        Written { state: state.to_string(), messages: messages_to_string(&bundle.turns).replace('\n', " \n") };
-    fs::write(dir.join("state.json"), &written.state).unwrap();
-    fs::write(dir.join("messages.jsonl"), &written.messages).unwrap();
-    written
-}
-
-fn read(dir: &Path, name: &str) -> String {
-    fs::read_to_string(dir.join(name)).unwrap()
+fn saved(name: &str, bundle: &Bundle) -> PathBuf {
+    let path = scratch::dir(name).join("chat.db");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let bundle = Bundle { meta: Meta { id: bundle::uuid("c"), ..bundle.meta.clone() }, ..bundle.clone() };
+    Chat::from_bundle(bundle).save(&path).unwrap();
+    path
 }
 
 fn loaded_turns() -> Vec<Turn> {
+    let [t, a, b, c] = ["t", "a", "b", "c"].map(bundle::uuid);
     vec![turn(
-        "t",
-        vec![message("a", Role::User, "Ada"), message("b", Role::Assistant, "Aria"), generated("c", 1.0, 0.5)],
+        &t,
+        vec![message(&a, Role::User, "Ada"), message(&b, Role::Assistant, "Aria"), generated(&c, 1.0, 0.5)],
         0,
     )]
 }
@@ -868,15 +857,7 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         ("all", |c| *c = Config::default()),
     ];
     let bundle = full_bundle(loaded_turns());
-    let full = Chat::load(
-        &{
-            let dir = scratch::dir("only-full");
-            write_marked(&dir, &bundle);
-            dir
-        },
-        &full_config(),
-    )
-    .unwrap();
+    let full = Chat::load(&saved("only-full", &bundle), &full_config()).unwrap();
     assert_eq!((&full.state, &*full.turns), (&bundle.state, &bundle.turns), "every item present loads as written");
     let full = full.state;
     let reset = |expected: &mut State, kind: &str| match kind {
@@ -906,11 +887,10 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         _ => {}
     };
     for (kind, remove) in cases {
-        let dir = scratch::dir(&format!("only-{kind}"));
-        let written = write_marked(&dir, &full_bundle(loaded_turns()));
+        let path = saved(&format!("only-{kind}"), &full_bundle(loaded_turns()));
         let mut config = full_config();
         remove(&mut config);
-        let chat = Chat::load(&dir, &config).unwrap();
+        let mut chat = Chat::load(&path, &config).unwrap();
         let mut expected = full.clone();
         match kind {
             "all" => cases[..8].iter().for_each(|(kind, _)| reset(&mut expected, kind)),
@@ -919,9 +899,10 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         assert_eq!(chat.state, expected, "{kind}");
         assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})), "{kind}: overrides stay");
         assert_eq!(*chat.turns, bundle.turns, "{kind}");
-        let rewritten = if kind == "none" { written.state.clone() } else { state_to_string(&expected) };
-        assert_eq!(read(&dir, "state.json"), rewritten, "{kind}");
-        assert_eq!(read(&dir, "messages.jsonl"), written.messages, "{kind}");
+        assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
+        chat.save(&path).unwrap();
+        let written = Bundle::open(&path).unwrap();
+        assert_eq!((written.state, written.turns), (expected, bundle.turns.clone()), "{kind}");
     }
 }
 

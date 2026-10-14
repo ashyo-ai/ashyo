@@ -63,7 +63,6 @@ fn main() -> ExitCode {
     tui::terminal::restore(enhanced);
     runtime.stop();
     let _ = pass_loop.join();
-    runtime.wait_for_sweeps();
     let (result, shutdown) = match result {
         Ok(outcome) => outcome,
         Err(panic) => panic::resume_unwind(panic),

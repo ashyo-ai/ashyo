@@ -5,11 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
-use ashyo::chat::{Chat, Message, ModelMessage, SettingsPatch};
+use ashyo::chat::{Bundle, Chat, Database, Message, ModelMessage, SettingsPatch, state_to_string};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
-    Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot, Store,
-    hash_context_content, persist_context_record,
+    Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
+    hash_context_content,
 };
 use ashyo::provider::openrouter::{self, ModelSlugs, canonicalize_model_name, decode_model_list};
 use ashyo::provider::{ADAPTERS, CredentialState, ProviderKey, Recovery, codex, koboldcpp, render_proxy_prompt};
@@ -507,16 +507,16 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     let snapshot = freeze(&runtime, &id);
     let message = add_model_turn(&runtime, &id, "Mount Everest.");
-    let store = Store::new(&scratch::chats_dir("routing-record").join(&id));
-    runtime.with_chat(&id, |chat| persist_context_record(&store, chat, &message, &snapshot)).unwrap().unwrap();
+    runtime.with_chat(&id, |chat| chat.keep_snapshot(&message, snapshot)).unwrap();
+    let database = Database::open(&scratch::saved(&runtime, &id)).unwrap().unwrap();
     set_connection(
         &runtime,
         &id,
         json!({"model_providers": ["novita", "deepinfra"], "allow_fallback_providers": true}),
     );
-    let record = store.read_record(&message).unwrap().unwrap();
+    let record = database.record(&message).unwrap().unwrap();
     let hash = record["inputs_hash"].as_str().unwrap();
-    let inputs = decode(&store.read_blob(hash).unwrap().unwrap());
+    let inputs = decode(&database.text(hash).unwrap().unwrap());
     assert_eq!(inputs["routing"], json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]}));
     let itemization = runtime.read_message_itemization(&id, &message).unwrap();
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
@@ -1187,8 +1187,8 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
     chat_id.set(id.clone()).unwrap();
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     assert!(runtime.with_chat(&id, |_| ()).is_err());
-    let state = scratch::chats_dir("retrieval-closed").join(&id).join("state.json");
-    assert!(!fs::read_to_string(state).unwrap().contains("context_size"));
+    let saved = Bundle::open(&scratch::saved(&runtime, &id)).unwrap();
+    assert!(!state_to_string(&saved.state).contains("context_size"));
 }
 
 fn fixed_counter(count: i64) -> impl Fn(&str, &str) -> (u16, String) + Send + Sync + 'static {
@@ -1222,8 +1222,6 @@ fn inspecting_a_send_shows_its_formatted_content_and_changes_nothing() {
     assert!(inspection.artifact.ends_with("User:\nAnd then?\n\nAssistant:\n"));
     assert_eq!(inspection.items.len(), 6);
     assert_eq!(runtime.open_chat(&id).unwrap(), before);
-    let chat_dir = scratch::chats_dir("inspect-send").join(&id);
-    assert!(!Store::new(&chat_dir).dir().exists());
     let blank = runtime.inspect_chat_send(&id, "   ").unwrap();
     let empty = runtime.inspect_chat_send(&id, "").unwrap();
     assert_eq!((blank.artifact, blank.overview, blank.budget), (empty.artifact, empty.overview, empty.budget));

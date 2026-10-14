@@ -1,5 +1,4 @@
 use std::fs;
-use std::path::PathBuf;
 
 use ashyo::chat::{self, Chat, Setting, SettingsPatch, parse_state, state_to_string};
 use ashyo::config::{
@@ -7,7 +6,7 @@ use ashyo::config::{
 };
 use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{self, Paths, Runtime};
+use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{LibraryItem, Number, appearance_fields};
 use serde_json::{Map, Value, json};
@@ -807,17 +806,20 @@ fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     let dir = scratch::dir("derive");
     let mut chat = Chat::new(None);
     chat.state.connection.preset = name("Local");
-    chat.to_bundle().write(&dir).unwrap();
-    let loaded = Chat::load(&dir, &config).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    Chat::from_bundle(chat.to_bundle()).save(&dir.join("chat.db")).unwrap();
+    let mut loaded = Chat::load(&dir.join("chat.db"), &config).unwrap();
     let expected = map(json!({"protocol": "text_completions"}));
     assert_eq!(loaded.state.connection.overrides, expected);
-    let state = parse_state(&fs::read_to_string(dir.join("state.json")).unwrap()).unwrap();
+    loaded.save(&dir.join("chat.db")).unwrap();
+    let state = chat::Bundle::open(&dir.join("chat.db")).unwrap().state;
     assert_eq!(state.connection.overrides, expected);
 
     let dir = scratch::dir("bogus");
     chat.state.connection.overrides = map(json!({"provider": "nobody", "port": 7000}));
-    chat.to_bundle().write(&dir).unwrap();
-    let loaded = Chat::load(&dir, &config).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    Chat::from_bundle(chat.to_bundle()).save(&dir.join("chat.db")).unwrap();
+    let loaded = Chat::load(&dir.join("chat.db"), &config).unwrap();
     assert_eq!(loaded.state.connection.preset, None);
     assert!(loaded.state.connection.overrides.is_empty());
 }
@@ -910,8 +912,13 @@ fn saved_config(paths: &Paths) -> Config {
     Config::load(&paths.config_file).unwrap()
 }
 
-fn saved_state(paths: &Paths, id: &str) -> chat::State {
-    parse_state(&fs::read_to_string(paths.chats_dir.join(id).join("state.json")).unwrap()).unwrap()
+fn file_state(runtime: &Runtime, id: &str) -> chat::State {
+    chat::Bundle::open(&scratch::listed(runtime, id).unwrap().path).unwrap().state
+}
+
+fn saved_state(runtime: &Runtime, id: &str) -> chat::State {
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    file_state(runtime, id)
 }
 
 fn open(runtime: &Runtime, id: &str) -> Chat {
@@ -1053,7 +1060,7 @@ fn a_settings_patch_saves_the_chat_and_config_it_changed() {
     runtime.update_chat_settings(&id, &patch).unwrap();
     assert_eq!(saved_config(&paths).sampler_globals.banned_tokens, ["ban"]);
     assert_eq!(runtime.config(), saved_config(&paths));
-    assert_eq!(saved_state(&paths, &id).participants.persona.preset, "Ada");
+    assert_eq!(saved_state(&runtime, &id).participants.persona.preset, "Ada");
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.persona, "Ada");
 }
 
@@ -1080,12 +1087,13 @@ fn a_failing_settings_patch_changes_nothing() {
     assert_eq!(open(&runtime, &id), before);
     assert_eq!(runtime.config(), config());
     assert_eq!(saved_config(&paths), config());
-    assert!(!paths.chats_dir.join(&id).exists());
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    assert!(scratch::listed(&runtime, &id).is_none());
 }
 
 #[test]
 fn a_character_selection_saves_its_greetings_to_the_transcript() {
-    let (paths, runtime) = runtime("greetings");
+    let (_, runtime) = runtime("greetings");
     runtime
         .save_library_object(
             Kind::Character,
@@ -1096,9 +1104,9 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
         .unwrap();
     let id = runtime.create_chat(None);
     runtime.update_chat_settings(&id, &select_nyx()).unwrap();
-    let text = fs::read_to_string(paths.chats_dir.join(&id).join("messages.jsonl")).unwrap();
-    assert_eq!(text.lines().count(), 1, "the greetings' turn");
-    let bundle = chat::Bundle::read(&paths.chats_dir.join(&id)).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    let bundle = chat::Bundle::open(&scratch::listed(&runtime, &id).unwrap().path).unwrap();
+    assert_eq!(bundle.turns.len(), 1, "the greetings' turn");
     assert_eq!(bundle.turns, *open(&runtime, &id).turns);
     assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
     assert_eq!(bundle.meta.characters, ["Nyx"]);
@@ -1120,7 +1128,7 @@ fn saving_a_preset_writes_the_overrides_into_it() {
     assert_eq!(neutral.content, "Be terse.");
     assert_eq!(runtime.config(), saved);
     assert!(open(&runtime, &id).state.prompt.system_prompt.overrides.is_empty());
-    assert!(saved_state(&paths, &id).prompt.system_prompt.overrides.is_empty());
+    assert!(saved_state(&runtime, &id).prompt.system_prompt.overrides.is_empty());
 
     let error = runtime.save_preset(&id, Kind::Connection).unwrap_err();
     assert!(matches!(chat_error(error), chat::Error::NoProvider));
@@ -1173,7 +1181,7 @@ fn a_temporary_chat_changes_settings_and_follows_presets_without_saving() {
     assert_eq!(open(&runtime, &id).state.participants.persona.preset, "Augusta");
     runtime.delete_preset(Kind::Persona, "Augusta").unwrap();
     assert_eq!(open(&runtime, &id).state.participants.persona.preset, builtin::DEFAULT_PERSONA);
-    assert!(!paths.chats_dir.join(&id).exists());
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(scratch::listed(&runtime, &id).is_none());
 }
 
@@ -1256,7 +1264,7 @@ fn a_built_in_item_can_be_edited_but_not_renamed() {
 
 #[test]
 fn every_new_chat_starts_with_the_default_settings() {
-    let (paths, runtime) = runtime("defaults-new");
+    let (_, runtime) = runtime("defaults-new");
     let before = runtime.create_chat(None);
     let patch = settings_patch!(
         connection_preset: Some(name("Local")),
@@ -1279,12 +1287,12 @@ fn every_new_chat_starts_with_the_default_settings() {
     assert_eq!(open(&runtime, &temporary).state, defaults);
     assert_eq!(open(&runtime, &before).state, Chat::new(None).state);
     runtime.close_chat(&id).unwrap();
-    assert_eq!(saved_state(&paths, &id), defaults);
+    assert_eq!(saved_state(&runtime, &id), defaults);
 }
 
 #[test]
 fn every_new_chat_opens_with_the_default_character_s_greeting() {
-    let (paths, runtime) = runtime("defaults-greeting");
+    let (_, runtime) = runtime("defaults-greeting");
     runtime
         .save_library_object(
             Kind::Character,
@@ -1314,12 +1322,12 @@ fn every_new_chat_opens_with_the_default_character_s_greeting() {
     assert!(change.removed.is_some());
     assert_eq!(change.seeded, None);
     assert!(open(&runtime, &id).turns.is_empty());
-    assert!(saved_state(&paths, &id).leaf.is_none());
+    assert!(saved_state(&runtime, &id).leaf.is_none());
 }
 
 #[test]
 fn a_changed_default_reaches_no_existing_chat() {
-    let (paths, runtime) = runtime("defaults-existing");
+    let (_, runtime) = runtime("defaults-existing");
     let open_id = runtime.create_chat(None);
     let closed_id = runtime.create_chat(None);
     runtime.close_chat(&closed_id).unwrap();
@@ -1332,7 +1340,7 @@ fn a_changed_default_reaches_no_existing_chat() {
     let fresh = Chat::new(None).state;
     assert_eq!(open(&runtime, &open_id).state, fresh);
     assert_eq!(open(&runtime, &temporary).state, fresh);
-    assert_eq!(saved_state(&paths, &closed_id), fresh);
+    assert_eq!(saved_state(&runtime, &closed_id), fresh);
     assert_eq!(runtime.open_chat(&closed_id).unwrap().state, fresh);
     assert_eq!(runtime.config().defaults.participants.persona.preset, "Ada");
 }
@@ -1508,43 +1516,34 @@ fn sites(test: &str) -> Sites {
     runtime.rename_chat(&saved, "Saved").unwrap();
     let unsaved = runtime.create_chat(None);
     let temporary = runtime.create_temporary_chat(None);
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     Sites { paths, runtime, temporary, saved, unsaved, closed }
 }
 
 impl Sites {
     fn states(&self) -> Vec<(&'static str, chat::State)> {
         let (paths, runtime) = (&self.paths, &self.runtime);
-        let mut states = vec![
+        runtime.flush();
+        vec![
             ("defaults", runtime.config().defaults),
             ("saved defaults", saved_config(paths).defaults),
             ("temporary chat", open(runtime, &self.temporary).state),
             ("open saved chat", open(runtime, &self.saved).state),
-            ("saved chat's file", saved_state(paths, &self.saved)),
+            ("saved chat's file", file_state(runtime, &self.saved)),
             ("open unsaved chat", open(runtime, &self.unsaved).state),
-            ("closed chat's file", saved_state(paths, &self.closed)),
-        ];
-        if self.unsaved_file().exists() {
-            states.push(("unsaved chat's file", saved_state(paths, &self.unsaved)));
-        }
-        states
-    }
-
-    fn unsaved_file(&self) -> PathBuf {
-        self.paths.chats_dir.join(&self.unsaved).join("state.json")
+            ("closed chat's file", file_state(runtime, &self.closed)),
+        ]
     }
 
     fn assert_every_site(&self, kind: Kind, expected: &chat::State) {
         for (site, state) in self.states() {
             assert_eq!(&state, expected, "{kind:?} at the {site}");
         }
-        assert!(self.unsaved_file().exists(), "{kind:?} left the unsaved chat unwritten");
-        let unsaved = self.paths.chats_dir.join(&self.unsaved);
-        assert!(!unsaved.join("meta.json").exists(), "{kind:?} saved the unsaved chat");
-        assert!(scratch::listed(&self.runtime, &self.unsaved).is_none());
+        assert!(scratch::listed(&self.runtime, &self.unsaved).is_none(), "{kind:?} saved the unsaved chat");
         let participants = &expected.participants;
         for id in [&self.saved, &self.closed] {
-            let text = fs::read_to_string(self.paths.chats_dir.join(id).join("meta.json")).unwrap();
-            for meta in [chat::parse_meta(&text).unwrap(), scratch::listed(&self.runtime, id).unwrap().meta] {
+            let listed = scratch::listed(&self.runtime, id).unwrap();
+            for meta in [chat::Bundle::open(&listed.path).unwrap().meta, listed.meta] {
                 let summary = (meta.persona, meta.character);
                 assert_eq!(summary, (participants.persona.preset.clone(), participants.character.preset.clone()));
             }
@@ -1619,8 +1618,7 @@ fn a_delete_resolves_every_reference_as_a_load_does() {
     for (kind, name) in PRESETS {
         let sites = sites(&format!("propagate-delete-{kind:?}"));
         let runtime = &sites.runtime;
-        let closed_dir = sites.paths.chats_dir.join(&sites.closed);
-        let lazy = chat::Bundle::read(&closed_dir).unwrap();
+        let lazy = chat::Bundle::open(&scratch::listed(runtime, &sites.closed).unwrap().path).unwrap();
         let mut expected = runtime.config().defaults;
         runtime.delete_preset(kind, name).unwrap();
         for config in [runtime.config(), saved_config(&sites.paths)] {
@@ -1630,8 +1628,8 @@ fn a_delete_resolves_every_reference_as_a_load_does() {
         if kind != Kind::Connection {
             clear_overrides(&mut expected, kind);
         }
-        let loaded = sites.paths.chats_dir.with_file_name("lazy");
-        lazy.write(&loaded).unwrap();
+        let loaded = sites.paths.chats_dir.with_file_name("lazy.db");
+        Chat::from_bundle(lazy).save(&loaded).unwrap();
         let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
         assert_eq!(normalized, expected, "{kind:?} as a load normalizes it");
         sites.assert_every_site(kind, &expected);
@@ -1654,36 +1652,44 @@ fn a_connection_delete_keeps_and_refreshes_the_connection_overrides() {
         connection.overrides,
         map(json!({"port": 6000, "provider": "openrouter", "protocol": "chat_completions"}))
     );
-    assert_eq!(saved_state(&sites.paths, &sites.saved).connection, connection);
+    assert_eq!(saved_state(&sites.runtime, &sites.saved).connection, connection);
 }
 
 #[test]
-fn a_bundle_left_naming_the_old_preset_is_reported_last() {
+fn a_chat_left_naming_the_old_preset_shows_a_notice_and_retries() {
     let sites = sites("propagate-incomplete");
     let runtime = &sites.runtime;
     let other = runtime.create_chat(None);
     runtime.rename_chat(&other, "Other").unwrap();
     runtime.close_chat(&other).unwrap();
-    let closed_dir = sites.paths.chats_dir.join(&sites.closed);
-    fs::create_dir(closed_dir.join("state.tmp")).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    let closed_path = scratch::listed(runtime, &sites.closed).unwrap().path;
+    scratch::writable(&closed_path, false);
+    let events = runtime.stream_events();
     let mut expected = runtime.config().defaults;
-    let error = runtime.delete_preset(Kind::Persona, "Ada").unwrap_err();
-    assert_eq!(error.to_string(), "Done, but 1 chat(s) still name the old persona: Closed.");
-    assert!(matches!(
-        error,
-        runtime::Error::PropagationIncomplete { chats, .. } if chats == ["Closed"]
-    ));
-    let persona = &saved_state(&sites.paths, &sites.closed).participants.persona;
-    assert_eq!(persona.preset, "Ada");
+    runtime.delete_preset(Kind::Persona, "Ada").unwrap();
+    let failures = runtime.flush();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert!(failures[0].starts_with("Closed still names the old persona \"Ada\": "), "{failures:?}");
+    let failed =
+        |event: &StreamEvent| matches!(event, StreamEvent::WriteFailed { chat_id, .. } if *chat_id == sites.closed);
+    assert!(events.try_iter().any(|event| failed(&event)));
+    assert_eq!(runtime.flush(), failures, "retried on the next write");
+    assert!(!events.try_iter().any(|event| failed(&event)), "and reported once until a write succeeds");
+    assert_eq!(runtime.saving(), std::slice::from_ref(&sites.closed), "saving while it retries");
+    assert_eq!(file_state(runtime, &sites.closed).participants.persona.preset, "Ada");
     reselect(&mut expected, Kind::Persona, Some(builtin::DEFAULT_PERSONA));
     clear_overrides(&mut expected, Kind::Persona);
-    assert_eq!(saved_state(&sites.paths, &other), expected);
+    assert_eq!(file_state(runtime, &other), expected);
     for (site, state) in sites.states() {
         if site != "closed chat's file" {
             assert_eq!(state, expected, "the {site}");
         }
     }
     assert!(!runtime.config().item_exists(Kind::Persona, "Ada"));
+    scratch::writable(&closed_path, true);
+    assert_eq!(saved_state(runtime, &sites.closed), expected, "retried on the next write");
+    assert!(runtime.saving().is_empty());
 }
 
 #[test]
@@ -1697,45 +1703,38 @@ fn an_open_chat_is_written_from_memory() {
         runtime.with_chat(id, tune).unwrap();
     }
     runtime.rename_preset(Kind::Persona, "Ada", "Augusta").unwrap();
-    for id in [&sites.saved, &sites.unsaved] {
-        let state = open(runtime, id).state;
-        assert_eq!(state.participants.persona.preset, "Augusta");
-        assert_eq!(saved_state(&sites.paths, id), state);
-    }
+    let state = open(runtime, &sites.saved).state;
+    assert_eq!(state.participants.persona.preset, "Augusta");
+    assert_eq!(saved_state(runtime, &sites.saved), state);
     runtime.delete_preset(Kind::Character, "Aria").unwrap();
-    for id in [&sites.saved, &sites.unsaved] {
-        let state = open(runtime, id).state;
-        assert_eq!(state.participants.character.preset, builtin::DEFAULT_CHARACTER);
-        assert_eq!(state.samplers.chat_completions.overrides, map(json!({"temperature": 0.5})));
-        assert_eq!(saved_state(&sites.paths, id), state);
+    let state = open(runtime, &sites.saved).state;
+    assert_eq!(state.participants.character.preset, builtin::DEFAULT_CHARACTER);
+    assert_eq!(state.samplers.chat_completions.overrides, map(json!({"temperature": 0.5})));
+    assert_eq!(saved_state(runtime, &sites.saved), state);
+    let unsaved = open(runtime, &sites.unsaved).state;
+    assert_eq!(unsaved.participants.character.preset, builtin::DEFAULT_CHARACTER);
+    for id in [&sites.unsaved, &sites.temporary] {
+        assert!(scratch::listed(runtime, id).is_none(), "never written, it is changed in memory alone");
     }
-    assert!(!sites.paths.chats_dir.join(&sites.temporary).exists());
 }
 
 #[test]
 fn a_rename_to_the_same_name_touches_nothing() {
     let sites = sites("propagate-same-name");
     let runtime = &sites.runtime;
-    let closed_dir = sites.paths.chats_dir.join(&sites.closed);
-    fs::create_dir(closed_dir.join("state.tmp")).unwrap();
     let before = sites.states();
-    let files = [&sites.saved, &sites.closed].map(|id| {
-        let path = sites.paths.chats_dir.join(id).join("state.json");
-        fs::metadata(path).unwrap().modified().unwrap()
-    });
+    let read = || [&sites.saved, &sites.closed].map(|id| fs::read(scratch::listed(runtime, id).unwrap().path).unwrap());
+    let files = read();
     let inputs = inputs(&sites);
     runtime.parity(|parity| parity.record(&inputs, 12));
     for (kind, name) in PRESETS {
         let saved = runtime.rename_preset(kind, name, &format!(" {name} ")).unwrap();
         assert_eq!(saved, name);
     }
+    assert!(runtime.saving().is_empty());
     assert_eq!(sites.states(), before);
-    assert!(!sites.unsaved_file().exists());
-    let after = [&sites.saved, &sites.closed].map(|id| {
-        let path = sites.paths.chats_dir.join(id).join("state.json");
-        fs::metadata(path).unwrap().modified().unwrap()
-    });
-    assert_eq!(after, files);
+    assert!(scratch::listed(runtime, &sites.unsaved).is_none());
+    assert!(read() == files, "no file is written");
     assert_eq!(runtime.parity(|parity| parity.delta(&inputs)), Some(12));
 }
 
@@ -1772,6 +1771,7 @@ fn account_sites(test: &str) -> (Sites, String) {
     runtime.rename_chat(&saved, "Saved").unwrap();
     let unsaved = runtime.create_chat(None);
     let temporary = runtime.create_temporary_chat(None);
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     let sites = Sites { paths, runtime, temporary, saved, unsaved, closed };
     (sites, local)
 }
@@ -1788,7 +1788,7 @@ fn assert_local_untouched(sites: &Sites, local: &str) {
     let expected = map(json!({"account": "Work"}));
     let connection = open(&sites.runtime, local).state.connection;
     assert_eq!(connection.overrides, expected);
-    assert_eq!(saved_state(&sites.paths, local).connection.overrides, expected);
+    assert_eq!(saved_state(&sites.runtime, local).connection.overrides, expected);
 }
 
 #[test]
@@ -1868,4 +1868,42 @@ fn a_preset_whose_provider_changes_names_no_account() {
     let overrides = open(runtime, &chat).state.connection.overrides;
     assert!(!overrides.contains_key("account"), "{overrides:?}");
     assert_eq!(runtime.chat_settings(&chat).unwrap().connection_account(), Some("Personal"));
+}
+
+#[test]
+fn a_rename_queued_for_a_closed_chat_holds_nothing_back_and_reaches_it_when_it_opens_first() {
+    let sites = sites("propagate-queued");
+    let runtime = &sites.runtime;
+    let other = runtime.create_chat(None);
+    runtime.rename_chat(&other, "Other").unwrap();
+    runtime.close_chat(&other).unwrap();
+    assert_eq!(runtime.flush(), Vec::<String>::new());
+    runtime.save_library_object(Kind::Persona, None, "Zoe", &map(json!({"description": "Her."}))).unwrap();
+    runtime.rename_preset(Kind::Persona, "Zoe", "Bea").unwrap();
+    runtime.rename_preset(Kind::Persona, "Ada", "Zoe").unwrap();
+    assert!(runtime.saving().is_empty(), "a queued rewrite is no saving");
+    runtime.delete_chat(&other).unwrap();
+    let opened = runtime.open_chat(&sites.closed).unwrap();
+    assert_eq!(opened.state.participants.persona.preset, "Zoe", "each applied once, in order, as it opens");
+    assert_eq!(saved_state(runtime, &sites.closed), opened.state, "and written from the open chat");
+}
+
+#[test]
+fn a_chat_removed_outside_drops_out_though_a_rewrite_reaching_it_failed() {
+    let sites = sites("propagate-removed");
+    let runtime = &sites.runtime;
+    let path = scratch::listed(runtime, &sites.closed).unwrap().path;
+    scratch::writable(&path, false);
+    runtime.delete_preset(Kind::Persona, "Ada").unwrap();
+    assert_eq!(runtime.flush().len(), 1, "the rewrite fails");
+    assert_eq!(runtime.saving(), std::slice::from_ref(&sites.closed));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+    }
+    let events = runtime.stream_events();
+    runtime.start_rescan();
+    while !matches!(events.recv_timeout(std::time::Duration::from_secs(10)).unwrap(), StreamEvent::Rescanned) {}
+    assert!(scratch::listed(runtime, &sites.closed).is_none(), "gone from the listing");
+    assert!(runtime.saving().is_empty());
+    assert_eq!(runtime.flush(), Vec::<String>::new(), "and nothing left to retry");
 }

@@ -350,7 +350,7 @@ fn parse_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Vec<Turn>> {
     Ok(turns)
 }
 
-fn check_tree(turns: &[Turn]) -> Result<()> {
+pub(super) fn check_tree(turns: &[Turn]) -> Result<()> {
     let parents: HashMap<&str, Option<&str>> =
         (turns.iter()).map(|turn| (turn.id.as_str(), turn.parent.as_deref())).collect();
     let mut rooted: HashSet<&str> = HashSet::new();

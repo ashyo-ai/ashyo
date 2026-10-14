@@ -432,7 +432,7 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_copies_text() {
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
     press(&mut app, &[KeyCode::Char('y')]);
-    assert!(app.quit);
+    wait_until(&mut app, |app| app.quit);
 
     let (mut app, _events) = start("quit-copy");
     app.focus = Focus::Composer;
@@ -529,7 +529,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     let runtime = Arc::clone(&app.runtime);
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
-    assert!(app.quit);
+    wait_until(&mut app, |app| app.quit);
     drop(app);
     assert!(runtime.list_chats().iter().any(|entry| entry.meta.id == id));
     assert!(matches!(runtime.chat_view(&id), Err(Error::ChatNotLoaded)), "closed on the way out");
@@ -539,13 +539,14 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
-    assert!(message.contains(&id) && app.chat.is_none(), "{message}");
+    assert!(message.starts_with("Could not save User / Assistant: ") && app.chat.is_none(), "{message}");
+    assert!(app.runtime.saving().contains(&id), "still unwritten");
     assert_eq!(app.shutdown(), Ok(()));
 }
 
 #[test]
-fn a_quit_names_each_chat_until_its_journal_is_merged() {
-    let (mut app, _events) = start("quit-merging");
+fn a_quit_names_each_chat_until_it_is_saved() {
+    let (mut app, _events) = start("quit-saving");
     let id = new_chat(&mut app);
     let empty = draw(&mut app, 80, 24);
     let y = row_of(&empty, "No messages yet.");
@@ -554,7 +555,7 @@ fn a_quit_names_each_chat_until_its_journal_is_merged() {
     add_user_turn(&app, &id, "Hello.");
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
-    assert!(!app.quit, "the merge is waited on");
+    assert!(!app.quit, "the write is waited on");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, y), format!("{}Saving Tea…", " ".repeat(x.into())));
     assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
@@ -731,4 +732,17 @@ fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     command(&mut app, "/model");
     failed(&mut app, "/model", "Model listing failed.");
     assert!(app.dock.is_none());
+}
+
+#[test]
+fn a_quit_waits_for_the_renames_queued_for_closed_chats() {
+    let (mut app, _events) = start("quit-rewrites");
+    saved_chat(&app, "Tea");
+    app.runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
+    ctrl(&mut app, 'c');
+    ctrl(&mut app, 'c');
+    assert!(!app.quit, "the queued rename is written before the app quits");
+    let saving: Vec<&str> = app.saving.iter().map(|(_, name)| name.as_str()).collect();
+    assert_eq!(saving, ["Tea"]);
+    wait_until(&mut app, |app| app.quit);
 }

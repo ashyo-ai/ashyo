@@ -1,0 +1,963 @@
+use std::cell::RefCell;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use log::{info, warn};
+use ring::digest;
+use rusqlite::types::Value as Column;
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement, Transaction, params, params_from_iter};
+use serde_json::Value;
+use uuid::Uuid;
+use zstd::bulk::{Compressor, Decompressor};
+
+use super::unsaved::Commit;
+use super::{
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn, VERSION,
+    parse_state, state_to_string,
+};
+use crate::context::{sweep_chat_context, write_context_record};
+
+const SCHEMA: &str = "
+CREATE TABLE chat (
+    id BLOB NOT NULL,
+    name TEXT,
+    time_created INTEGER NOT NULL,
+    time_modified INTEGER,
+    time_saved INTEGER,
+    duration INTEGER NOT NULL,
+    turn_count INTEGER NOT NULL,
+    excerpt TEXT NOT NULL,
+    persona TEXT NOT NULL,
+    personas TEXT NOT NULL,
+    character TEXT NOT NULL,
+    characters TEXT NOT NULL,
+    state TEXT NOT NULL,
+    text_size INTEGER NOT NULL
+);
+CREATE TABLE dictionary (id INTEGER PRIMARY KEY, size INTEGER NOT NULL, data BLOB NOT NULL);
+CREATE TABLE text (
+    id INTEGER PRIMARY KEY,
+    hash BLOB NOT NULL UNIQUE,
+    size INTEGER NOT NULL,
+    dictionary INTEGER,
+    data BLOB NOT NULL
+);
+CREATE TABLE turn (
+    seq INTEGER PRIMARY KEY,
+    id BLOB NOT NULL UNIQUE,
+    parent BLOB,
+    label TEXT,
+    enabled INTEGER NOT NULL,
+    time_created INTEGER NOT NULL,
+    time_modified INTEGER,
+    active INTEGER
+);
+CREATE TABLE message (
+    id BLOB PRIMARY KEY,
+    turn BLOB NOT NULL,
+    position INTEGER NOT NULL,
+    generated INTEGER NOT NULL,
+    role INTEGER NOT NULL,
+    participant TEXT NOT NULL,
+    time_created INTEGER NOT NULL,
+    time_modified INTEGER,
+    content INTEGER,
+    content_tokens INTEGER,
+    content_hash BLOB,
+    moved INTEGER NOT NULL,
+    provider TEXT,
+    model TEXT,
+    reasoning INTEGER,
+    completion_tokens INTEGER,
+    reasoning_tokens INTEGER,
+    reasoning_hash BLOB,
+    content_duration REAL,
+    reasoning_duration REAL,
+    reply_received_time INTEGER,
+    finish_reason TEXT,
+    record INTEGER
+) WITHOUT ROWID;
+CREATE INDEX message_turn ON message (turn);
+CREATE TABLE record (id INTEGER PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE item (seq INTEGER PRIMARY KEY, key BLOB NOT NULL, entry TEXT NOT NULL);
+CREATE INDEX item_key ON item (key);
+";
+
+const CHAT_COLUMNS: &str = "id, name, time_created, time_modified, time_saved, duration, turn_count, excerpt, \
+                            persona, personas, character, characters, state";
+
+const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant, time_created, time_modified, \
+                               content, content_tokens, content_hash, moved, provider, model, reasoning, \
+                               completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
+                               reasoning_duration, reply_received_time, finish_reason";
+
+const LEVEL: i32 = 3;
+const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
+const DICTIONARY_SIZE: usize = 112 * 1024;
+const SAMPLES: i64 = 20_000;
+const EMPTY_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+#[derive(Debug)]
+pub(crate) enum Fault {
+    Sql(rusqlite::Error),
+    Io(io::Error),
+    Chat(Error),
+}
+
+pub(crate) type Done<T> = std::result::Result<T, Fault>;
+
+impl From<rusqlite::Error> for Fault {
+    fn from(error: rusqlite::Error) -> Fault {
+        Fault::Sql(error)
+    }
+}
+
+impl From<io::Error> for Fault {
+    fn from(error: io::Error) -> Fault {
+        Fault::Io(error)
+    }
+}
+
+impl From<Error> for Fault {
+    fn from(error: Error) -> Fault {
+        Fault::Chat(error)
+    }
+}
+
+impl Fault {
+    pub(crate) fn at(self, path: &Path) -> Error {
+        match self {
+            Fault::Sql(error) => Error::Database { path: path.to_owned(), error },
+            Fault::Io(error) => Error::Io { path: path.to_owned(), error },
+            Fault::Chat(error) => error,
+        }
+    }
+}
+
+fn corrupt(what: &str) -> Fault {
+    Fault::Io(io::Error::new(io::ErrorKind::InvalidData, format!("{what} is not valid")))
+}
+
+pub(crate) fn file_name(time_created: Timestamp, id: &str) -> String {
+    let group = id.split('-').next().unwrap_or(id);
+    format!("{}_{group}.db", time_created.0.strftime("%Y-%m-%d_%H-%M-%SZ"))
+}
+
+pub(crate) fn is_uuid(id: &str) -> bool {
+    Uuid::try_parse(id).is_ok_and(|uuid| uuid.to_string() == id)
+}
+
+pub(crate) fn migrated_id(id: &str) -> String {
+    if is_uuid(id) {
+        return id.to_owned();
+    }
+    let bytes: [u8; 16] = hash(id)[..16].try_into().expect("a hash holds 16 bytes");
+    uuid::Builder::from_random_bytes(bytes).into_uuid().to_string()
+}
+
+pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {
+    match Uuid::try_parse(id) {
+        Ok(uuid) if uuid.to_string() == id => Ok(uuid.into_bytes()),
+        _ => Err(Error::InvalidId { id: id.to_owned() }.into()),
+    }
+}
+
+fn id_text(bytes: &[u8]) -> Done<String> {
+    Uuid::from_slice(bytes).map(|uuid| uuid.to_string()).map_err(|_| corrupt("an id"))
+}
+
+fn micros(time: Timestamp) -> i64 {
+    time.0.as_microsecond()
+}
+
+fn time(micros: i64) -> Done<Timestamp> {
+    jiff::Timestamp::from_microsecond(micros).map(Timestamp).map_err(|_| corrupt("a time"))
+}
+
+fn int(value: u64) -> Done<i64> {
+    i64::try_from(value).map_err(|_| corrupt("a count"))
+}
+
+fn count(value: Option<i64>) -> Done<u64> {
+    u64::try_from(value.unwrap_or(0)).map_err(|_| corrupt("a count"))
+}
+
+pub(crate) fn hash(text: &str) -> [u8; 32] {
+    let digest = digest::digest(&digest::SHA256, text.as_bytes());
+    digest.as_ref().try_into().expect("SHA-256 has 32 bytes")
+}
+
+pub(crate) fn hash_bytes(hex: &str) -> Option<[u8; 32]> {
+    let digit = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        _ => None,
+    };
+    let bytes = hex.as_bytes();
+    if bytes.len() != 64 {
+        return None;
+    }
+    let mut out = [0; 32];
+    for (index, pair) in bytes.chunks(2).enumerate() {
+        out[index] = (digit(pair[0])? << 4) | digit(pair[1])?;
+    }
+    Some(out)
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(2 * bytes.len());
+    for byte in bytes {
+        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        text.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    text
+}
+
+fn hash_column(hash: &Option<String>) -> Column {
+    match hash {
+        None => Column::Null,
+        Some(text) => match hash_bytes(text) {
+            Some(bytes) => Column::Blob(bytes.to_vec()),
+            None => Column::Text(text.clone()),
+        },
+    }
+}
+
+fn hash_text(column: Column) -> Done<Option<String>> {
+    match column {
+        Column::Null => Ok(None),
+        Column::Blob(bytes) => Ok(Some(hex(&bytes))),
+        Column::Text(text) => Ok(Some(text)),
+        Column::Integer(_) | Column::Real(_) => Err(corrupt("a hash")),
+    }
+}
+
+fn role_number(role: Role) -> i64 {
+    match role {
+        Role::User => 0,
+        Role::Assistant => 1,
+        Role::System => 2,
+    }
+}
+
+fn role(number: i64) -> Done<Role> {
+    match number {
+        0 => Ok(Role::User),
+        1 => Ok(Role::Assistant),
+        2 => Ok(Role::System),
+        _ => Err(corrupt("a role")),
+    }
+}
+
+fn connect(path: &Path, flags: OpenFlags) -> Done<Connection> {
+    let connection = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    Ok(connection)
+}
+
+fn close(connection: Connection) -> Done<()> {
+    connection.close().map_err(|(_, error)| error.into())
+}
+
+fn sidecars(path: &Path) -> [PathBuf; 2] {
+    let name = path.as_os_str().to_owned();
+    ["-wal", "-shm"].map(|suffix| {
+        let mut name = name.clone();
+        name.push(suffix);
+        PathBuf::from(name)
+    })
+}
+
+fn remove_if_present(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn remove_files(path: &Path) -> io::Result<()> {
+    remove_if_present(path)?;
+    sidecars(path).iter().try_for_each(|sidecar| remove_if_present(sidecar))
+}
+
+pub(crate) fn create<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+    let temp = path.with_extension("db.tmp");
+    remove_files(&temp)?;
+    let built = build(&temp, path, write);
+    if built.is_err() {
+        let _ = remove_files(&temp);
+    }
+    built
+}
+
+fn build<T>(temp: &Path, path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+    let mut connection = connect(temp, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE)?;
+    connection.pragma_update(None, "auto_vacuum", 2)?;
+    connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
+    let tx = connection.transaction()?;
+    tx.execute_batch(SCHEMA)?;
+    tx.pragma_update(None, "user_version", i64::try_from(VERSION).expect("the version fits"))?;
+    let value = write(&tx)?;
+    tx.commit()?;
+    close(connection)?;
+    File::open(temp)?.sync_all()?;
+    for sidecar in sidecars(path) {
+        remove_if_present(&sidecar)?;
+    }
+    fs::rename(temp, path)?;
+    if let Some(dir) = path.parent() {
+        File::open(dir)?.sync_all()?;
+    }
+    Ok(value)
+}
+
+fn update<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+    let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let tx = connection.transaction()?;
+    let value = write(&tx)?;
+    tx.commit()?;
+    close(connection)?;
+    Ok(value)
+}
+
+#[derive(Default)]
+struct Decoder {
+    decompressors: HashMap<Option<i64>, Decompressor<'static>>,
+}
+
+impl Decoder {
+    fn decompress(
+        &mut self,
+        connection: &Connection,
+        dictionary: Option<i64>,
+        size: i64,
+        data: &[u8],
+    ) -> Done<Vec<u8>> {
+        let decompressor = match self.decompressors.entry(dictionary) {
+            Entry::Occupied(entry) => entry.into_mut(),
+            Entry::Vacant(entry) => entry.insert(match dictionary {
+                None => Decompressor::new()?,
+                Some(id) => {
+                    let data: Vec<u8> =
+                        connection.query_row("SELECT data FROM dictionary WHERE id = ?1", [id], |row| row.get(0))?;
+                    Decompressor::with_dictionary(&data)?
+                }
+            }),
+        };
+        let capacity = usize::try_from(size).map_err(|_| corrupt("a text size"))?;
+        Ok(decompressor.decompress(data, capacity)?)
+    }
+
+    fn text(&mut self, connection: &Connection, dictionary: Option<i64>, size: i64, data: &[u8]) -> Done<String> {
+        let bytes = self.decompress(connection, dictionary, size, data)?;
+        String::from_utf8(bytes).map_err(|_| corrupt("a text"))
+    }
+}
+
+pub(crate) struct Texts {
+    size: i64,
+    newest: Option<(i64, i64)>,
+    compressor: Compressor<'static>,
+    untrainable: bool,
+}
+
+impl Texts {
+    pub(crate) fn load(connection: &Connection) -> Done<Texts> {
+        let size = connection.query_row("SELECT coalesce((SELECT text_size FROM chat), 0)", [], |row| row.get(0))?;
+        let newest = connection
+            .query_row("SELECT id, size, data FROM dictionary ORDER BY id DESC LIMIT 1", [], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get::<_, Vec<u8>>(2)?))
+            })
+            .optional()?;
+        let compressor = match &newest {
+            Some((_, _, data)) => Compressor::with_dictionary(LEVEL, data)?,
+            None => Compressor::new(LEVEL)?,
+        };
+        Ok(Texts { size, newest: newest.map(|(id, size, _)| (id, size)), compressor, untrainable: false })
+    }
+
+    pub(crate) fn put(&mut self, connection: &Connection, text: &str) -> Done<Option<i64>> {
+        self.put_hashed(connection, text, hash(text))
+    }
+
+    pub(crate) fn put_hashed(&mut self, connection: &Connection, text: &str, hash: [u8; 32]) -> Done<Option<i64>> {
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let known = connection.query_row("SELECT id FROM text WHERE hash = ?1", [&hash[..]], |row| row.get(0));
+        if let Some(id) = known.optional()? {
+            return Ok(Some(id));
+        }
+        let threshold = self.newest.map_or(FIRST_DICTIONARY, |(_, size)| size.saturating_mul(2));
+        if self.size >= threshold && !self.untrainable {
+            self.train(connection)?;
+        }
+        let data = self.compressor.compress(text.as_bytes())?;
+        let size = i64::try_from(text.len()).map_err(|_| corrupt("a text size"))?;
+        connection.execute(
+            "INSERT INTO text (hash, size, dictionary, data) VALUES (?1, ?2, ?3, ?4)",
+            params![&hash[..], size, self.newest.map(|(id, _)| id), data],
+        )?;
+        self.size += size;
+        Ok(Some(connection.last_insert_rowid()))
+    }
+
+    fn train(&mut self, connection: &Connection) -> Done<()> {
+        let rows: i64 = connection.query_row("SELECT count(*) FROM text", [], |row| row.get(0))?;
+        let stride = ((rows + SAMPLES - 1) / SAMPLES).max(1);
+        let mut decoder = Decoder::default();
+        let mut samples = Vec::new();
+        let mut statement = connection.prepare("SELECT size, dictionary, data FROM text ORDER BY id")?;
+        let mut found = statement.query([])?;
+        let mut index = 0;
+        while let Some(row) = found.next()? {
+            if index % stride == 0 {
+                let data: Vec<u8> = row.get(2)?;
+                samples.push(decoder.decompress(connection, row.get(1)?, row.get(0)?, &data)?);
+            }
+            index += 1;
+        }
+        match zstd::dict::from_samples(&samples, DICTIONARY_SIZE) {
+            Ok(dictionary) => {
+                connection
+                    .execute("INSERT INTO dictionary (size, data) VALUES (?1, ?2)", params![self.size, &dictionary])?;
+                self.compressor = Compressor::with_dictionary(LEVEL, &dictionary)?;
+                self.newest = Some((connection.last_insert_rowid(), self.size));
+                info!("Trained a text dictionary from {} of {rows} texts holding {} bytes", samples.len(), self.size);
+            }
+            Err(error) => {
+                warn!("Could not train a text dictionary from {} texts: {error}", samples.len());
+                self.untrainable = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn finish(&self, connection: &Connection) -> Done<()> {
+        connection.execute("UPDATE chat SET text_size = ?1", [self.size])?;
+        Ok(())
+    }
+}
+
+fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
+    let optional = |time: Option<Timestamp>| time.map_or(Column::Null, |time| Column::Integer(micros(time)));
+    let names = |names: &[String]| Column::Text(serde_json::to_string(names).expect("names encode as JSON"));
+    Ok(vec![
+        Column::Blob(uuid(&meta.id)?.to_vec()),
+        meta.name.clone().map_or(Column::Null, Column::Text),
+        Column::Integer(micros(meta.time_created)),
+        optional(meta.time_modified),
+        optional(meta.time_saved),
+        Column::Integer(int(meta.duration)?),
+        Column::Integer(int(meta.turn_count)?),
+        Column::Text(meta.last_message_excerpt.clone()),
+        Column::Text(meta.persona.clone()),
+        names(&meta.personas),
+        Column::Text(meta.character.clone()),
+        names(&meta.characters),
+        Column::Text(state_to_string(state)),
+    ])
+}
+
+pub(crate) fn insert_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
+    let sql = format!(
+        "INSERT INTO chat ({CHAT_COLUMNS}, text_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)"
+    );
+    connection.execute(&sql, params_from_iter(chat_values(meta, state)?))?;
+    Ok(())
+}
+
+fn update_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
+    let assignments: Vec<String> =
+        CHAT_COLUMNS.split(", ").enumerate().map(|(index, column)| format!("{column} = ?{}", index + 1)).collect();
+    let sql = format!("UPDATE chat SET {}", assignments.join(", "));
+    connection.execute(&sql, params_from_iter(chat_values(meta, state)?))?;
+    Ok(())
+}
+
+fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
+    let sql = format!("SELECT {CHAT_COLUMNS} FROM chat");
+    let row = connection
+        .query_row(&sql, [], |row| {
+            Ok((
+                row.get::<_, Vec<u8>>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, i64>(2)?,
+                [row.get::<_, Option<i64>>(3)?, row.get::<_, Option<i64>>(4)?],
+                [row.get::<_, i64>(5)?, row.get::<_, i64>(6)?],
+                [row.get::<_, String>(7)?, row.get(8)?, row.get(9)?, row.get(10)?, row.get(11)?, row.get(12)?],
+            ))
+        })
+        .optional()?;
+    let Some((id, name, created, [modified, saved], counts, texts)) = row else {
+        return Err(corrupt("the chat"));
+    };
+    let [excerpt, persona, personas, character, characters, state] = texts;
+    let names = |text: &str| serde_json::from_str::<Vec<String>>(text).map_err(|_| corrupt("a name list"));
+    let meta = Meta {
+        id: id_text(&id)?,
+        name,
+        time_created: time(created)?,
+        time_modified: modified.map(time).transpose()?,
+        time_saved: saved.map(time).transpose()?,
+        duration: count(Some(counts[0]))?,
+        turn_count: count(Some(counts[1]))?,
+        last_message_excerpt: excerpt,
+        persona,
+        personas: names(&personas)?,
+        character,
+        characters: names(&characters)?,
+    };
+    Ok((meta, parse_state(&state)?))
+}
+
+pub(crate) struct Rows<'t> {
+    insert_turn: Statement<'t>,
+    update_turn: Statement<'t>,
+    delete_turn: Statement<'t>,
+    upsert_message: Statement<'t>,
+    messages_of: Statement<'t>,
+    delete_message: Statement<'t>,
+    delete_messages_of: Statement<'t>,
+}
+
+impl<'t> Rows<'t> {
+    pub(crate) fn prepare(connection: &'t Connection) -> Done<Rows<'t>> {
+        let numbered = (1..=22).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
+        let updates: Vec<String> =
+            MESSAGE_COLUMNS.split(", ").skip(1).map(|column| format!("{column} = excluded.{column}")).collect();
+        let upsert = format!(
+            "INSERT INTO message ({MESSAGE_COLUMNS}) VALUES ({numbered}) ON CONFLICT (id) DO UPDATE SET {}",
+            updates.join(", ")
+        );
+        Ok(Rows {
+            insert_turn: connection.prepare(
+                "INSERT OR REPLACE INTO turn (seq, id, parent, label, enabled, time_created, time_modified, active) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?,
+            update_turn: connection.prepare(
+                "UPDATE turn SET parent = ?2, label = ?3, enabled = ?4, time_created = ?5, time_modified = ?6, \
+                 active = ?7 WHERE id = ?1",
+            )?,
+            delete_turn: connection.prepare("DELETE FROM turn WHERE id = ?1")?,
+            upsert_message: connection.prepare(&upsert)?,
+            messages_of: connection.prepare("SELECT id FROM message WHERE turn = ?1")?,
+            delete_message: connection.prepare("DELETE FROM message WHERE id = ?1")?,
+            delete_messages_of: connection.prepare("DELETE FROM message WHERE turn = ?1")?,
+        })
+    }
+
+    fn turn_values(turn: &Turn) -> Done<Vec<Column>> {
+        let parent = turn.parent.as_deref().map(uuid).transpose()?;
+        Ok(vec![
+            Column::Blob(uuid(&turn.id)?.to_vec()),
+            parent.map_or(Column::Null, |parent| Column::Blob(parent.to_vec())),
+            turn.label.clone().map_or(Column::Null, Column::Text),
+            Column::Integer(i64::from(turn.enabled)),
+            Column::Integer(micros(turn.time_created)),
+            turn.time_modified.map_or(Column::Null, |time| Column::Integer(micros(time))),
+            turn.active_message.map_or(Column::Null, |active| Column::Integer(active as i64)),
+        ])
+    }
+
+    pub(crate) fn insert_turn(&mut self, turn: &Turn, seq: i64) -> Done<()> {
+        let values = Rows::turn_values(turn)?;
+        self.insert_turn.execute(params_from_iter(std::iter::once(Column::Integer(seq)).chain(values)))?;
+        Ok(())
+    }
+
+    fn update_turn(&mut self, turn: &Turn) -> Done<bool> {
+        Ok(self.update_turn.execute(params_from_iter(Rows::turn_values(turn)?))? > 0)
+    }
+
+    fn delete(&mut self, id: &str) -> Done<()> {
+        let id = uuid(id)?;
+        self.delete_messages_of.execute([&id[..]])?;
+        self.delete_turn.execute([&id[..]])?;
+        Ok(())
+    }
+
+    pub(crate) fn write_messages(
+        &mut self,
+        connection: &Connection,
+        texts: &mut Texts,
+        turn: &Turn,
+        existing: bool,
+    ) -> Done<()> {
+        let turn_id = uuid(&turn.id)?;
+        let mut kept = Vec::new();
+        for (position, message) in turn.alternates.iter().enumerate() {
+            let id = uuid(message.id())?;
+            let content = texts.put(connection, message.content())?;
+            let model = match message {
+                Message::Human(_) => None,
+                Message::Model(model) => Some(model),
+            };
+            let reasoning = model.map(|model| texts.put(connection, &model.reasoning)).transpose()?.flatten();
+            let tokens = |tokens: Option<u64>| tokens.map(int).transpose();
+            let model_tokens = |tokens: fn(&ModelMessage) -> u64| model.map(|model| int(tokens(model))).transpose();
+            authored!(message, m => self.upsert_message.execute(params![
+                &id[..],
+                &turn_id[..],
+                position as i64,
+                model.is_some(),
+                role_number(m.role),
+                m.participant,
+                micros(m.time_created),
+                m.time_modified.map(micros),
+                content,
+                tokens(m.content_tokens)?,
+                hash_column(&m.content_hash),
+                m.moved,
+                model.and_then(|model| model.provider.clone()),
+                model.and_then(|model| model.model.clone()),
+                reasoning,
+                model_tokens(|model| model.completion_tokens)?,
+                model_tokens(|model| model.reasoning_tokens)?,
+                model.map_or(Column::Null, |model| hash_column(&model.reasoning_hash)),
+                model.map(|model| model.content_duration),
+                model.map(|model| model.reasoning_duration),
+                model.and_then(|model| model.reply_received_time).map(micros),
+                model.and_then(|model| model.finish_reason.clone()),
+            ]))?;
+            kept.push(id);
+        }
+        if existing {
+            let stored = self.messages_of.query_map([&turn_id[..]], |row| row.get::<_, Vec<u8>>(0))?;
+            let stale: Vec<Vec<u8>> = stored
+                .filter(|id| match id {
+                    Ok(id) => !kept.iter().any(|kept| kept[..] == id[..]),
+                    Err(_) => true,
+                })
+                .collect::<rusqlite::Result<_>>()?;
+            for id in stale {
+                self.delete_message.execute([id])?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
+    if whole {
+        insert_chat(tx, &commit.meta, &commit.state)?;
+    }
+    let mut texts = Texts::load(tx)?;
+    let unsaved = &commit.unsaved;
+    let mut copied = Vec::new();
+    for (copy, origin) in unsaved.copies() {
+        let sql = "SELECT record FROM message WHERE id = ?1";
+        let record = tx.query_row(sql, [&uuid(origin)?[..]], |row| row.get::<_, Option<i64>>(0)).optional()?;
+        if let Some(record) = record.flatten() {
+            copied.push((uuid(copy)?, record));
+        }
+    }
+    let mut rows = Rows::prepare(tx)?;
+    let mut seq: i64 =
+        if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };
+    for turn in commit.turns.iter() {
+        if whole || unsaved.is_appended(&turn.id) {
+            rows.insert_turn(turn, seq)?;
+            seq += 1;
+        } else if unsaved.is_changed(&turn.id) {
+            if !rows.update_turn(turn)? {
+                rows.insert_turn(turn, seq)?;
+                seq += 1;
+            }
+        } else {
+            continue;
+        }
+        rows.write_messages(tx, &mut texts, turn, !whole)?;
+    }
+    for (message, turn, snapshot) in &commit.records {
+        let record = write_context_record(tx, &mut texts, message, turn, snapshot)?;
+        tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &uuid(message)?[..]])?;
+    }
+    for (copy, record) in copied {
+        let sql = "UPDATE message SET record = ?2 WHERE id = ?1 AND record IS NULL";
+        tx.execute(sql, params![&copy[..], record])?;
+    }
+    if !whole && !unsaved.removed().is_empty() {
+        let present: HashSet<&str> = commit.turns.iter().map(|turn| turn.id.as_str()).collect();
+        for id in unsaved.removed().iter().filter(|id| !present.contains(id.as_str())) {
+            rows.delete(id)?;
+        }
+    }
+    drop(rows);
+    if !whole {
+        update_chat(tx, &commit.meta, &commit.state)?;
+    }
+    texts.finish(tx)
+}
+
+pub(crate) fn commit(path: &Path, commit: &Commit) -> Result<()> {
+    let written = match path.exists() {
+        true => update(path, |tx| write_commit(tx, commit, false)),
+        false => create(path, |tx| write_commit(tx, commit, true)),
+    };
+    written.map_err(|fault| fault.at(path))
+}
+
+pub(crate) fn listing(path: &Path) -> Result<Meta> {
+    let read = || -> Done<Meta> {
+        let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let (meta, _) = read_chat(&connection)?;
+        close(connection)?;
+        Ok(meta)
+    };
+    read().map_err(|fault| fault.at(path))
+}
+
+pub(crate) fn rewrite_state(path: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
+    let rewritten = update(path, |tx| {
+        let (mut meta, mut state) = read_chat(tx)?;
+        if !change(&mut state) {
+            return Ok(None);
+        }
+        meta.persona.clone_from(&state.participants.persona.preset);
+        meta.character.clone_from(&state.participants.character.preset);
+        update_chat(tx, &meta, &state)?;
+        Ok(Some(meta))
+    });
+    rewritten.map_err(|fault| fault.at(path))
+}
+
+pub fn sweep(path: &Path, id: &str) -> Result<()> {
+    let swept = || -> Done<_> {
+        let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = connection.transaction()?;
+        let swept = sweep_chat_context(&tx)?;
+        tx.commit()?;
+        {
+            let mut vacuum = connection.prepare("PRAGMA incremental_vacuum")?;
+            let mut freed = vacuum.query([])?;
+            while freed.next()?.is_some() {}
+        }
+        close(connection)?;
+        Ok(swept)
+    };
+    let swept = swept().map_err(|fault| fault.at(path))?;
+    info!("Swept the context store of chat {id}: removed {swept}");
+    Ok(())
+}
+
+fn read_bundle(connection: &Connection) -> Done<Bundle> {
+    let (meta, state) = read_chat(connection)?;
+    let mut turns = Vec::new();
+    let mut at: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut statement = connection
+        .prepare("SELECT id, parent, label, enabled, time_created, time_modified, active FROM turn ORDER BY seq")?;
+    let mut found = statement.query([])?;
+    while let Some(row) = found.next()? {
+        let id: Vec<u8> = row.get(0)?;
+        let parent: Option<Vec<u8>> = row.get(1)?;
+        let active: Option<i64> = row.get(6)?;
+        let active = active.map(|active| usize::try_from(active).map_err(|_| corrupt("an active message")));
+        turns.push(Turn {
+            id: id_text(&id)?,
+            parent: parent.as_deref().map(id_text).transpose()?,
+            label: row.get(2)?,
+            enabled: row.get(3)?,
+            time_created: time(row.get(4)?)?,
+            time_modified: row.get::<_, Option<i64>>(5)?.map(time).transpose()?,
+            active_message: active.transpose()?,
+            alternates: Vec::new(),
+        });
+        at.insert(id, turns.len() - 1);
+    }
+    let mut placed: Vec<Vec<(i64, Message)>> = vec![Vec::new(); turns.len()];
+    let mut decoder = Decoder::default();
+    let mut shared: HashMap<i64, Arc<String>> = HashMap::new();
+    let sql = format!(
+        "SELECT {}, c.size, c.dictionary, c.data, r.size, r.dictionary, r.data FROM message m \
+         LEFT JOIN text c ON c.id = m.content LEFT JOIN text r ON r.id = m.reasoning",
+        MESSAGE_COLUMNS.split(", ").map(|column| format!("m.{column}")).collect::<Vec<_>>().join(", ")
+    );
+    let mut statement = connection.prepare(&sql)?;
+    let mut found = statement.query([])?;
+    while let Some(row) = found.next()? {
+        let turn: Vec<u8> = row.get(1)?;
+        let index = *at.get(&turn).ok_or_else(|| corrupt("a message's turn"))?;
+        let mut text = |id: Option<i64>, columns: usize| -> Done<Option<String>> {
+            if id.is_none() {
+                return Ok(None);
+            }
+            let data: Vec<u8> = row.get(columns + 2)?;
+            decoder.text(connection, row.get(columns + 1)?, row.get(columns)?, &data).map(Some)
+        };
+        let content_id: Option<i64> = row.get(8)?;
+        let content = match content_id.and_then(|id| shared.get(&id)) {
+            Some(content) => Arc::clone(content),
+            None => {
+                let content = Arc::new(text(content_id, 22)?.unwrap_or_default());
+                if let Some(id) = content_id {
+                    shared.insert(id, Arc::clone(&content));
+                }
+                content
+            }
+        };
+        let reasoning = text(row.get(14)?, 25)?.unwrap_or_default();
+        let id = id_text(&row.get::<_, Vec<u8>>(0)?)?;
+        let role = role(row.get(4)?)?;
+        let participant: String = row.get(5)?;
+        let time_created = time(row.get(6)?)?;
+        let time_modified = row.get::<_, Option<i64>>(7)?.map(time).transpose()?;
+        let content_tokens = row.get::<_, Option<i64>>(9)?.map(|tokens| count(Some(tokens))).transpose()?;
+        let content_hash = hash_text(row.get(10)?)?;
+        let moved: bool = row.get(11)?;
+        let message = match row.get::<_, bool>(3)? {
+            false => Message::Human(HumanMessage {
+                id,
+                role,
+                participant,
+                time_created,
+                time_modified,
+                content,
+                content_tokens,
+                content_hash,
+                moved,
+            }),
+            true => Message::Model(ModelMessage {
+                id,
+                role,
+                participant,
+                time_created,
+                time_modified,
+                content,
+                content_tokens,
+                content_hash,
+                provider: row.get(12)?,
+                model: row.get(13)?,
+                reasoning,
+                completion_tokens: count(row.get(15)?)?,
+                reasoning_tokens: count(row.get(16)?)?,
+                reasoning_hash: hash_text(row.get(17)?)?,
+                content_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
+                reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
+                reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
+                finish_reason: row.get(21)?,
+                moved,
+            }),
+        };
+        placed[index].push((row.get(2)?, message));
+    }
+    for (turn, mut messages) in turns.iter_mut().zip(placed) {
+        messages.sort_by_key(|(position, _)| *position);
+        turn.alternates = messages.into_iter().map(|(_, message)| message).collect();
+        let valid = match turn.active_message {
+            None => turn.alternates.is_empty(),
+            Some(active) => active < turn.alternates.len(),
+        };
+        if !valid {
+            return Err(corrupt("an active message"));
+        }
+    }
+    super::read::check_tree(&turns).map_err(|_| corrupt("a turn's parent"))?;
+    if let Some(leaf) = &state.leaf
+        && !turns.iter().any(|turn| &turn.id == leaf)
+    {
+        return Err(corrupt("the leaf"));
+    }
+    Ok(Bundle { meta, state, turns })
+}
+
+impl Bundle {
+    pub fn open(path: &Path) -> Result<Bundle> {
+        if !path.is_file() {
+            return Err(Error::NotAChat { dir: path.to_owned() });
+        }
+        let read = || -> Done<Bundle> {
+            let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let bundle = read_bundle(&connection)?;
+            close(connection)?;
+            Ok(bundle)
+        };
+        read().map_err(|fault| fault.at(path))
+    }
+}
+
+pub struct Database {
+    path: PathBuf,
+    connection: Connection,
+    decoder: RefCell<Decoder>,
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Option<Database>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|fault| fault.at(path))?;
+        Ok(Some(Database { path: path.to_owned(), connection, decoder: RefCell::default() }))
+    }
+
+    fn done<T>(&self, done: Done<T>) -> Result<T> {
+        done.map_err(|fault| fault.at(&self.path))
+    }
+
+    pub fn text(&self, hash: &str) -> Result<Option<String>> {
+        if hash == EMPTY_HASH {
+            return Ok(Some(String::new()));
+        }
+        let Some(key) = hash_bytes(hash) else {
+            return Ok(None);
+        };
+        self.done((|| {
+            let sql = "SELECT size, dictionary, data FROM text WHERE hash = ?1";
+            let row = self.connection.query_row(sql, [&key[..]], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Vec<u8>>(2)?))
+            });
+            let Some((size, dictionary, data)) = row.optional()? else {
+                return Ok(None);
+            };
+            self.decoder.borrow_mut().text(&self.connection, dictionary, size, &data).map(Some)
+        })())
+    }
+
+    pub fn items(&self, from: u64, to: u64) -> Result<Vec<(u64, Value)>> {
+        self.done((|| {
+            let sql = "SELECT seq, entry FROM item WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq";
+            let mut statement = self.connection.prepare(sql)?;
+            let rows = statement.query_map([int(from)?, int(to)?], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?)))?;
+            let mut items = Vec::new();
+            for row in rows {
+                let (seq, entry): (i64, String) = row?;
+                if let Ok(entry) = serde_json::from_str(&entry) {
+                    items.push((count(Some(seq))?, entry));
+                }
+            }
+            Ok(items)
+        })())
+    }
+
+    pub fn record(&self, message_id: &str) -> Result<Option<Value>> {
+        let Ok(id) = uuid(message_id) else {
+            return Ok(None);
+        };
+        let sql = "SELECT r.data FROM message m JOIN record r ON r.id = m.record WHERE m.id = ?1";
+        let data = self.connection.query_row(sql, [&id[..]], |row| row.get::<_, String>(0)).optional();
+        let data = self.done(data.map_err(Fault::from))?;
+        Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
+    }
+
+    pub fn records(&self) -> Result<Vec<Value>> {
+        self.done((|| {
+            let sql = "SELECT data FROM record WHERE id IN (SELECT record FROM message)";
+            let mut statement = self.connection.prepare(sql)?;
+            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+            let mut records = Vec::new();
+            for data in rows {
+                if let Ok(record) = serde_json::from_str(&data?) {
+                    records.push(record);
+                }
+            }
+            Ok(records)
+        })())
+    }
+}

@@ -278,6 +278,7 @@ pub struct App {
     pub login: Option<PendingLogin>,
     pub login_note: Option<String>,
     pub quit: bool,
+    flushed: bool,
     pub saving: Vec<(String, String)>,
     pub opening: Vec<(String, String)>,
     pub temporary: Option<(Chat, Transcript)>,
@@ -361,6 +362,7 @@ impl App {
             login: None,
             login_note: None,
             quit: false,
+            flushed: false,
             saving: Vec::new(),
             opening: Vec::new(),
             temporary: None,
@@ -449,6 +451,7 @@ impl App {
     pub fn open_picker(&mut self) {
         let (open, disk) = self.picker_entries();
         self.boxes.push(Surface::Picker(Picker::new(open, disk, &self.ui)));
+        self.runtime.start_rescan();
     }
 
     pub fn open_tree(&mut self) {
@@ -1093,16 +1096,16 @@ impl App {
         self.opening.iter().any(|(id, _)| id == chat_id)
     }
 
-    fn opened(&mut self, chat_id: &str, view: Result<ChatView, Failure>) {
+    fn opened(&mut self, chat_id: &str, view: Result<(String, ChatView), Failure>) {
         if !self.awaited(chat_id) {
             return;
         }
-        let view = match view {
-            Ok(view) => view,
+        let (id, view) = match view {
+            Ok(opened) => opened,
             Err(failure) => return self.laid(chat_id, Err(failure)),
         };
         let runtime = Arc::clone(&self.runtime);
-        let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
+        let (ui, screen, now) = (self.ui.clone(), self.size.0, self.now());
         let laying = thread::Builder::new()
             .name("lay-out".to_owned())
             .spawn(move || {
@@ -1495,15 +1498,24 @@ impl App {
                     self.report_on(&chat_id, Failure::from(error).shown());
                 }
             }
-            StreamEvent::Opened { chat_id, view } => self.opened(&chat_id, Ok(*view)),
+            StreamEvent::Opened { chat_id, id, view } => self.opened(&chat_id, Ok((id, *view))),
             StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
-            StreamEvent::Merged { .. } => {
+            StreamEvent::Saved { .. } => {
                 if !self.saving.is_empty() {
-                    let merging = self.runtime.merging();
-                    self.saving.retain(|(id, _)| merging.contains(id));
-                    self.quit = self.saving.is_empty();
+                    let unwritten = self.runtime.unwritten();
+                    self.saving.retain(|(id, _)| unwritten.contains(id));
                 }
             }
+            StreamEvent::WriteFailed { chat_id, error } => self.report_on(&chat_id, Report::Failure(error.to_string())),
+            StreamEvent::Flushed { failures } => {
+                self.flushed = true;
+                if !failures.is_empty() {
+                    self.left = Some(failures.join("; "));
+                }
+                self.saving.clear();
+                self.quit = true;
+            }
+            StreamEvent::Rescanned => self.refresh(),
         }
     }
 
@@ -1763,30 +1775,32 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 
 impl App {
     pub fn leave(&mut self) {
-        let mut merging = Vec::new();
-        if let Err(message) = self.close_all(&mut merging) {
+        if let Err(message) = self.close_all() {
             self.left = Some(message);
         }
-        for id in self.runtime.merging() {
-            if !merging.contains(&id) {
-                merging.push(id);
-            }
-        }
         let name = |id: &String| self.runtime.catalog_entry(id).map_or_else(|| id.clone(), |entry| entry.display_name);
-        self.saving = merging.iter().map(|id| (id.clone(), name(id))).collect();
+        self.saving = self.runtime.unwritten().iter().map(|id| (id.clone(), name(id))).collect();
         self.boxes.clear();
         self.menu = None;
         self.search = None;
         self.quit_prompt = None;
-        self.quit = self.saving.is_empty();
+        if self.saving.is_empty() {
+            self.quit = true;
+        } else {
+            self.runtime.start_flush();
+        }
     }
 
     pub fn shutdown(&mut self) -> Result<(), String> {
         let left = self.left.take().map_or(Ok(()), Err);
-        left.and(self.close_all(&mut Vec::new()))
+        let closed = self.close_all();
+        let failures = if self.flushed { Vec::new() } else { self.runtime.flush() };
+        self.flushed = true;
+        let flushed = if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) };
+        left.and(closed).and(flushed)
     }
 
-    fn close_all(&mut self, merging: &mut Vec<String>) -> Result<(), String> {
+    fn close_all(&mut self) -> Result<(), String> {
         let held = self.parked.drain(..).chain(self.temporary.take()).map(|(chat, _)| chat);
         let chats: Vec<Chat> = self.chat.take().into_iter().chain(held).collect();
         for chat in &chats {
@@ -1800,10 +1814,8 @@ impl App {
         }
         let mut result = Ok(());
         for chat in chats {
-            match self.runtime.close_chat(&chat.id) {
-                Ok(true) => merging.push(chat.id),
-                Ok(false) => {}
-                Err(e) => result = result.and(Err(e.to_string())),
+            if let Err(e) = self.runtime.close_chat(&chat.id) {
+                result = result.and(Err(e.to_string()));
             }
         }
         result

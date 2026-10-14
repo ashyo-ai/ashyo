@@ -8,7 +8,7 @@ use crate::config::{self, Kind, Refusal};
 pub enum Error {
     #[error("chat file {}: {error}", .path.display())]
     Io { path: PathBuf, error: io::Error },
-    #[error("{} is not a chat: no meta.json", .dir.display())]
+    #[error("{} is not a chat", .dir.display())]
     NotAChat { dir: PathBuf },
     #[error("missing chat file {}", .path.display())]
     MissingFile { path: PathBuf },
@@ -18,6 +18,8 @@ pub enum Error {
     Unversioned { path: PathBuf },
     #[error("chat {} has format version {version}, newer than the {known} this app reads", .path.display())]
     NewerFormat { path: PathBuf, version: usize, known: usize },
+    #[error("chat id {id:?} is not a UUID")]
+    InvalidId { id: String },
     #[error("neither XDG_DATA_HOME nor HOME is set")]
     NoDataDir,
     #[error("{path} is not valid JSON: {error}")]
@@ -61,10 +63,6 @@ pub enum Error {
          raise the context size, lower the generation reserve, or shorten them."
     )]
     PromptOverBudget { used: i64, limit: i64 },
-    #[error("Context record data for message {message_id:?} is empty.")]
-    EmptyContextRecord { message_id: String },
-    #[error("Context item log lines must all be non-empty strings; got {lines:?}.")]
-    EmptyContextItemLogLine { lines: Vec<String> },
     #[error("Streaming in progress.")]
     StreamingInProgress,
     #[error("Continuing a message requires a text-completions connection.")]
@@ -104,6 +102,7 @@ impl Error {
             | Error::Database { .. }
             | Error::Unversioned { .. }
             | Error::NewerFormat { .. }
+            | Error::InvalidId { .. }
             | Error::NoDataDir
             | Error::Parse { .. }
             | Error::InvalidValue { .. }
@@ -111,9 +110,7 @@ impl Error {
             | Error::UnknownKey { .. }
             | Error::TurnNotFound
             | Error::MessageNotFound
-            | Error::InvalidTurnIndex
-            | Error::EmptyContextRecord { .. }
-            | Error::EmptyContextItemLogLine { .. } => false,
+            | Error::InvalidTurnIndex => false,
         }
     }
 
@@ -127,6 +124,7 @@ impl Error {
             | Error::Database { .. }
             | Error::Unversioned { .. }
             | Error::NewerFormat { .. }
+            | Error::InvalidId { .. }
             | Error::NoDataDir
             | Error::Parse { .. }
             | Error::TurnNotFound
@@ -141,8 +139,6 @@ impl Error {
             | Error::NoSelection { .. }
             | Error::UnknownContextSize
             | Error::PromptOverBudget { .. }
-            | Error::EmptyContextRecord { .. }
-            | Error::EmptyContextItemLogLine { .. }
             | Error::StreamingInProgress
             | Error::ContinueNeedsTextCompletions
             | Error::ContinueNotNewest

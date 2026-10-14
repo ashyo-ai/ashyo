@@ -227,6 +227,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
         assert_eq!(app.refusal.as_deref(), Some(OPENING), "{text}");
         assert_eq!(composer(&app), text, "{text}: the typed text stays");
     }
+    app.runtime.flush();
     opened(&mut app);
     assert!(held.holding(), "the chat opened with its metadata unanswered");
     assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
@@ -246,7 +247,6 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert!(app.opening.is_empty() && shown_chat(&app).id == id, "a parked chat opens at once");
 
     let gone = saved_chat(&app, "Gone");
-    app.runtime.wait_for_sweeps();
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone));
     opened(&mut app);
@@ -266,7 +266,6 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     assert_eq!(held(&app, &twice), 1, "never two chats for one id");
 
     let doomed = saved_chat(&app, "Doomed");
-    app.runtime.wait_for_sweeps();
     app.perform(Action::OpenChat(doomed.clone()));
     app.perform(Action::DeleteChat(doomed.clone()));
     assert!(app.opening.is_empty() && shown_chat(&app).id == twice, "the delete forgets the open");
@@ -278,7 +277,6 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     command(&mut app, "/chat temp");
     let temporary = shown_chat(&app).id.clone();
     let gone = saved_chat(&app, "Gone too");
-    app.runtime.wait_for_sweeps();
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone.clone()));
     assert!(app.chat.is_none(), "the temporary chat steps aside");
@@ -310,7 +308,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
     let arrive = |app: &mut App, id: &str| {
         app.runtime.open_chat(id).unwrap();
         let view = Box::new(app.runtime.chat_view(id).unwrap());
-        app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), view });
+        app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), id: id.to_owned(), view });
         wait_until(app, |app| app.quit || app.opening.iter().all(|(opening, _)| opening != id));
     };
     let pick = |app: &mut App, ids: &[&String]| {
@@ -504,7 +502,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     add_user_turn(&app, &id, "Shall we  have\ntea?");
     app.runtime.rename_chat(&id, "Tea party").unwrap();
     app.runtime.close_chat(&id).unwrap();
-    app.runtime.wait_for_sweeps();
+    app.runtime.flush();
     ctrl(&mut app, 's');
     assert_eq!(
         picker_rows(&mut app),
@@ -590,8 +588,13 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     let rows = picker_box(&mut app).1;
     assert_eq!(footer(&mut app), "esc: back");
     let entry = app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap();
+    let home = crate::tui::files::home();
+    let path = entry
+        .path
+        .strip_prefix(&home)
+        .map_or_else(|_| entry.path.display().to_string(), |path| format!("~/{}", path.display()));
     assert_eq!(
-        rows[..10],
+        rows[..11],
         [
             "Tea party".to_owned(),
             "Shall we have tea?".to_owned(),
@@ -600,6 +603,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
             "Character: Assistant".to_owned(),
             "Turns: 1".to_owned(),
             format!("Size: {}", super::format::size(entry.file_size)),
+            format!("Path: {path}"),
             format!("Created: {}", super::format::time(entry.meta.time_created)),
             format!("Modified: {}", super::format::maybe_time(entry.meta.time_modified)),
             "Duration: —".to_owned(),
@@ -650,12 +654,8 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     let held = saved_chat(&app, "Held");
     open_chat(&mut app, &held);
     add_user_turn(&app, &held, "Hello.");
-    let messages = app.runtime.catalog_entry(&held).unwrap().path.join("messages.jsonl");
-    let written = fs::read_to_string(&messages).unwrap();
-    fs::remove_file(&messages).unwrap();
-    assert!(std::process::Command::new("mkfifo").arg(&messages).status().unwrap().success());
     command(&mut app, "/close");
-    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.runtime.merging() == [held.clone()]);
+    assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.runtime.saving() == [held.clone()]);
     app.tick();
     let buffer = draw(&mut app, 120, 30);
     let window = app.box_content().0;
@@ -663,7 +663,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(
         cells(&buffer, y, window.x, window.right()),
         format!("❯ Held{}Saving…", " ".repeat(71)),
-        "its merge still writing, the row is noted saving"
+        "its change still unwritten, the row is noted saving"
     );
     assert_eq!(fg_at(&buffer, window.right() - 1, y), P.muted);
     run_act(&mut app, "Delete");
@@ -672,11 +672,9 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(picker_rows(&mut app)[0], "Held", "and the row stays");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.chat.is_none() && !app.opening.is_empty(), "an open still starts");
-    let mut pipe = fs::OpenOptions::new().write(true).open(&messages).unwrap();
-    std::io::Write::write_all(&mut pipe, written.as_bytes()).unwrap();
-    drop(pipe);
+    app.runtime.flush();
     opened(&mut app);
-    assert!(shown_chat(&app).id == held && transcript(&app) == ["Hello."], "and lands once the merge is done");
+    assert!(shown_chat(&app).id == held && transcript(&app) == ["Hello."], "and lands once the write is done");
     ctrl(&mut app, 's');
     app.tick();
     assert_hides(&mut app, "Saving…");
@@ -822,4 +820,30 @@ fn every_box_keeps_one_blank_beside_its_border_and_bar() {
         assert!(gap == 4 || (!reaches && gap > 4), "{open}: scrolling, a full row ends {gap} columns from the border");
         app.boxes.clear();
     }
+}
+
+#[test]
+fn opening_the_picker_rescans_the_chats_folder() {
+    let (mut app, _events) = start("rescan");
+    let kept = saved_chat(&app, "Kept");
+    let gone = saved_chat(&app, "Gone");
+    let path =
+        |app: &App, id: &str| app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap().path;
+    let (kept, gone) = (path(&app, &kept), path(&app, &gone));
+    fs::remove_file(&gone).unwrap();
+    let renamed = rusqlite::Connection::open(&kept).unwrap();
+    renamed.execute("UPDATE chat SET name = 'Renamed'", []).unwrap();
+    drop(renamed);
+    ashyo::chat::Chat::new(Some("Arrived".to_owned())).save(&kept.with_file_name("arrived.db")).unwrap();
+    command(&mut app, "/chat");
+    let shows = |app: &App, label: &str| match app.boxes.last() {
+        Some(Surface::Picker(picker)) => {
+            picker.rows().iter().any(|row| matches!(row, Row::Chat(entry) if entry.label == label))
+        }
+        _ => false,
+    };
+    wait_until(&mut app, |app| shows(app, "Arrived"));
+    let mut rows = picker_rows(&mut app);
+    rows.sort();
+    assert_eq!(rows, ["Arrived", "Renamed"], "a new chat read, a changed one read again, a missing one dropped");
 }
