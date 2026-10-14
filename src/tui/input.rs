@@ -181,19 +181,12 @@ impl App {
             return;
         }
         let chord = key.modifiers == KeyModifiers::CONTROL;
-        let shift = key.modifiers == KeyModifiers::SHIFT;
         match key.code {
             KeyCode::Up if chord => return self.step_focus(-1),
             KeyCode::Down if chord => return self.step_focus(1),
             KeyCode::Esc if key.modifiers.is_empty() => return self.escape(),
             KeyCode::PageUp | KeyCode::PageDown if key.modifiers.is_empty() => {
                 return self.page(key);
-            }
-            KeyCode::Up | KeyCode::Down if shift && self.focus != Focus::Composer => {
-                if self.focus == Focus::Transcript {
-                    self.jump_message(if key.code == KeyCode::Up { -1 } else { 1 });
-                }
-                return;
             }
             KeyCode::Home | KeyCode::End if chord => {
                 return self.jump_end(key.code == KeyCode::Home);

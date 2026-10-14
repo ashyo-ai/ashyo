@@ -64,10 +64,12 @@ fn a_box_has_gos_border_padding_title_and_scrollbar() {
 fn a_popup_is_shifted_capped_and_scrolled_to_fit_its_container() {
     let (mut app, _events) = start("menu-tight");
     chat_with_turns(&mut app, 30);
+    draw(&mut app, 80, 12);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    press(&mut app, &[KeyCode::Up, KeyCode::Up, KeyCode::Up, KeyCode::Tab]);
+    press(&mut app, &[KeyCode::Down]);
+    mouse(&mut app, MouseEventKind::ScrollUp, 10, 0);
+    press(&mut app, &[KeyCode::Tab]);
     let menu = |app: &mut App| -> Vec<String> {
         let buffer = draw(app, 80, 12);
         (4..8).map(|y| cells(&buffer, y, 2, 19)).collect()

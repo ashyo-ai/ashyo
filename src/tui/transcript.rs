@@ -335,7 +335,7 @@ impl App {
         view.blocks = blocks;
     }
 
-    pub fn jump_message(&mut self, delta: isize) {
+    fn jump_message(&mut self, delta: isize) {
         self.lay_out_transcript();
         let top = self.transcript.top;
         let visible = usize::from(self.layout.transcript);
@@ -394,10 +394,10 @@ impl App {
         }
         let (live, loading) = (chat.busy(), chat.view.loading.is_some());
         let command = match key.code {
-            KeyCode::Up => return self.scroll_transcript(-1),
-            KeyCode::Down => return self.scroll_transcript(1),
-            KeyCode::Home | KeyCode::Char('g') => return self.scroll_end(true),
-            KeyCode::End | KeyCode::Char('G') => return self.scroll_end(false),
+            KeyCode::Up if key.modifiers.is_empty() => return self.jump_message(-1),
+            KeyCode::Down if key.modifiers.is_empty() => return self.jump_message(1),
+            KeyCode::Home => return self.scroll_end(true),
+            KeyCode::End => return self.scroll_end(false),
             KeyCode::Char('/' | 'n' | 'N') if loading => return,
             KeyCode::Char('/') => {
                 self.search = Some(Editor::default());

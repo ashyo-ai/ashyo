@@ -717,7 +717,7 @@ fn a_frame_renders_and_wraps_only_the_blocks_it_shows() {
     to_transcript(&mut app);
     let wraps = chat::WRAPPED_BODIES.with(Cell::get);
     let rendered = blocks_rendered(|| {
-        press(&mut app, &[KeyCode::Char('g')]);
+        press(&mut app, &[KeyCode::Home]);
         draw(&mut app, 80, 24);
     });
     assert_eq!((rendered, chat::WRAPPED_BODIES.with(Cell::get) - wraps), (9, 3), "the top's three, built at the key");
@@ -920,9 +920,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    for _ in 0..101 {
-        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    }
+    press(&mut app, &[KeyCode::Down; 101]);
     let top = |app: &mut App, width: u16| {
         let buffer = draw(app, width, 24);
         (row_of(&buffer, "Assistant"), row(&buffer, row_of(&buffer, "opens")).contains("Turn 100 opens"))
@@ -956,9 +954,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    for _ in 0..30 {
-        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    }
+    press(&mut app, &[KeyCode::Down; 30]);
     let top = |app: &mut App| {
         let buffer = draw(app, 80, 24);
         assert_eq!(row_of(&buffer, "Assistant"), 0, "a card's first row at the top");
@@ -971,9 +967,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     app.perform(Action::DeleteTurn(turn_id(&app, "Turn 30 ")));
     settle(&mut app);
     assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
-    for _ in 0..40 {
-        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    }
+    press(&mut app, &[KeyCode::Down; 40]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
     app.perform(Action::DeleteTurn(turn_id(&app, "Taller 0.")));
@@ -994,12 +988,12 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
     let (mut app, _events) = start("virtual-scrollbar");
     fenced_chat(&mut app, 100);
     to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('g')]);
+    press(&mut app, &[KeyCode::Home]);
     let mut buffer = draw(&mut app, 80, 24);
     assert_eq!(app.transcript.blocks.total(), 3 * 7 + 97 * 9, "three cards drawn, the rest estimated");
     for _ in 0..20 {
         let total = app.transcript.blocks.total();
-        press(&mut app, &[KeyCode::Down; 5]);
+        app.scroll_transcript(5);
         let next = draw(&mut app, 80, 24);
         assert_eq!(
             (0..15).map(|y| text_row(&next, y)).collect::<Vec<_>>(),

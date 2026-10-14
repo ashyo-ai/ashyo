@@ -523,9 +523,9 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     let blocks = &app.transcript.blocks;
     let starts: Vec<usize> = (0..blocks.len()).map(|at| blocks.start(at)).collect();
     let last = blocks.total() - usize::from(app.layout.transcript);
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Up]);
     assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(28), starts[28].min(last)));
-    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Down]);
     assert_eq!(shown_chat(&app).mark, None, "the newest is followed");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
@@ -535,17 +535,18 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
         "from any focus"
     );
     to_transcript(&mut app);
-    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(2), starts[2]), "its first row at the top");
     assert!(row(&draw(&mut app, 80, 24), 0).contains("#3 User"));
-    chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
-    type_text(&mut app, "ab");
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
-    assert!(shown_chat(&app).marked() == Some(2) && app.composer.editor.selection().is_some(), "the composer's");
-    to_transcript(&mut app);
-    draw(&mut app, 80, 24);
-    for (code, pinned) in [(KeyCode::Char('G'), true), (KeyCode::Char('g'), false)] {
+    for (code, modifiers) in [(KeyCode::Up, KeyModifiers::SHIFT), (KeyCode::Down, KeyModifiers::SHIFT)]
+        .into_iter()
+        .chain([KeyCode::Char('g'), KeyCode::Char('G')].map(|code| (code, KeyModifiers::NONE)))
+    {
+        chord(&mut app, code, modifiers);
+        let place = (shown_chat(&app).marked(), app.transcript.top, app.transcript.pinned);
+        assert_eq!(place, (Some(2), starts[2], false), "{modifiers:?} {code:?} is unbound");
+    }
+    for (code, pinned) in [(KeyCode::End, true), (KeyCode::Home, false)] {
         press(&mut app, &[code]);
         draw(&mut app, 80, 24);
         assert_eq!(
@@ -554,12 +555,10 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
             "{code:?} scrolls only"
         );
     }
-    press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Up]);
-    assert_eq!(app.transcript.top, 1, "down and up scroll a row");
     press(&mut app, &[KeyCode::End]);
     draw(&mut app, 80, 24);
     let top = app.transcript.top;
-    chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
+    press(&mut app, &[KeyCode::Up]);
     let marked = shown_chat(&app).marked().unwrap();
     assert!(marked > 20 && app.transcript.top <= top, "off screen, the jump counts from the window's top: {marked}");
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
@@ -599,7 +598,7 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     for (marked, top, delta, next, placed) in cases {
         mark(&mut app, marked);
         app.place_window(top);
-        chord(&mut app, if delta < 0 { KeyCode::Up } else { KeyCode::Down }, KeyModifiers::SHIFT);
+        press(&mut app, &[if delta < 0 { KeyCode::Up } else { KeyCode::Down }]);
         assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(next), placed), "{marked} at {top}, {delta}");
     }
 }
@@ -831,8 +830,9 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     assert_eq!(rows(&buffer)[usize::from(below)..], rows(&closed)[usize::from(below)..], "nothing past the transcript");
     press(&mut app, &[KeyCode::Esc]);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    press(&mut app, &[KeyCode::Down, KeyCode::Tab]);
+    press(&mut app, &[KeyCode::Down]);
+    app.scroll_transcript(1);
+    press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
         (text_row(&buffer, 0), cells(&buffer, 1, 2, 3)),
@@ -842,7 +842,9 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     let top = app.transcript.top;
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     assert_eq!(app.transcript.top, top, "the wheel does nothing");
-    press(&mut app, &[KeyCode::Esc, KeyCode::Down, KeyCode::Down, KeyCode::Down, KeyCode::Tab]);
+    press(&mut app, &[KeyCode::Esc]);
+    mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
+    press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
     assert!(row(&buffer, 0).contains("#2 User") && cells(&buffer, 1, 2, 3) == "╭", "scrolled to the mark");
 }
@@ -1424,7 +1426,7 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
     let y = row_of(&buffer, "Turn 99 opens");
     assert_eq!(drag_select(&mut app, (7, y), (19, y)), "Turn 99 opens");
     for _ in 0..3 {
-        press(&mut app, &[KeyCode::Up]);
+        app.scroll_transcript(-1);
         let buffer = draw(&mut app, 80, 24);
         let y = row_of(&buffer, "Turn 99 opens");
         assert!(buffer[(7, y)].bg == P.selection && buffer[(20, y)].bg != P.selection, "the band on its text");
@@ -1543,7 +1545,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
-    press(&mut app, &[KeyCode::Char('g')]);
+    press(&mut app, &[KeyCode::Home]);
     draw(&mut app, 100, 24);
     find(&mut app, "名前");
     let buffer = draw(&mut app, 100, 24);
@@ -1551,9 +1553,7 @@ fn a_match_or_mark_over_an_estimated_tail_stays_in_the_window() {
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     app.ui.render_markdown = !app.ui.render_markdown;
     draw(&mut app, 100, 24);
-    for _ in 0..8 {
-        chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
-    }
+    press(&mut app, &[KeyCode::Down; 8]);
     let buffer = draw(&mut app, 100, 24);
     assert!(text_row(&buffer, 0).contains("#9 User"), "the mark's header at the top:\n{}", rows(&buffer).join("\n"));
 }
@@ -1605,16 +1605,16 @@ fn the_marks_jumps_wrap_only_the_window_of_a_long_transcript() {
     long_chat(&mut app, 200);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
-    let (shift, control, none) = (KeyModifiers::SHIFT, KeyModifiers::CONTROL, KeyModifiers::NONE);
+    let (control, none) = (KeyModifiers::CONTROL, KeyModifiers::NONE);
     let jumps = [
         (KeyCode::Home, control),
-        (KeyCode::Down, shift),
-        (KeyCode::Down, shift),
-        (KeyCode::Char('G'), none),
-        (KeyCode::Up, shift),
-        (KeyCode::Char('g'), none),
+        (KeyCode::Down, none),
+        (KeyCode::Down, none),
+        (KeyCode::End, none),
+        (KeyCode::Up, none),
+        (KeyCode::Home, none),
         (KeyCode::End, control),
-        (KeyCode::Up, shift),
+        (KeyCode::Up, none),
     ];
     for (code, modifiers) in jumps {
         let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
