@@ -1215,6 +1215,20 @@ fn a_history_failure_is_reported_once_until_a_write_succeeds() {
 }
 
 #[test]
+fn a_settings_failure_in_a_parked_chat_is_noted_in_its_own_transcript() {
+    let (mut app, _events) = start("parked-refresh-failure");
+    let parked = new_chat(&mut app);
+    on_openrouter(&mut app, "m");
+    new_chat(&mut app);
+    chmod_auth("parked-refresh-failure", 0o644);
+    app.handle_event(StreamEvent::Refreshed { chat_id: parked.clone() });
+    assert!(shown_chat(&app).notes.is_empty() && app.notice.is_none(), "not in the shown chat");
+    let (chat, _) = app.parked.iter().find(|(chat, _)| chat.id == parked).unwrap();
+    let [note] = &chat.notes[..] else { panic!("one note: {:?}", chat.notes.len()) };
+    assert!(matches!(&note.report, Report::Failure(text) if text.contains("permissions 0644")), "{:?}", note.report);
+}
+
+#[test]
 fn up_and_down_walk_the_history_from_an_empty_composer() {
     let (mut app, _events) = start("history-walk");
     press(&mut app, &[KeyCode::Up]);

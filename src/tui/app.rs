@@ -1553,7 +1553,7 @@ impl App {
                 } else if let Some(chat) = self.open_chat_mut(&chat_id)
                     && let Err(e) = chat.refresh(&runtime)
                 {
-                    self.fail(e.into());
+                    chat.note(Failure::from(e).shown());
                 }
             }
             StreamEvent::RefreshFailed { chat_id, error } => {

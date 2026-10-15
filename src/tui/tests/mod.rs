@@ -1081,6 +1081,12 @@ const MODELS: &str = r#"{"data":[
 
 const STUB_ACCOUNT: &str = "Stub";
 
+fn chmod_auth(test: &str, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(test).join("auth.json");
+    fs::set_permissions(file, fs::Permissions::from_mode(mode)).unwrap();
+}
+
 fn on_openrouter(app: &mut App, model: &str) {
     let id = shown_chat(app).id.clone();
     let credential = json!({"type": "api_key", "api_key": "stub-key"});
