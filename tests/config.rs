@@ -148,6 +148,14 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     expected["defaults"] = json!({"participants": {"persona": {"preset": "Ada"}}});
     assert_eq!(config.to_value(), expected);
     assert_eq!(keys(&config.to_value()).last(), Some(&"defaults"));
+
+    let overrides = json!({"api_key": "sk-1", "model": "m", "port": 5002});
+    let saved = round_trip(json!({"defaults": {"connection": {"overrides": overrides}}}));
+    assert_eq!(
+        keys(&saved["defaults"]["connection"]["overrides"]),
+        ["api_key", "model", "port"],
+        "a key no provider holds keeps its place"
+    );
 }
 
 #[test]
@@ -376,7 +384,10 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
 fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
     let config = load(json!({
         "personas": [{"name": "Ada", "description": ""}],
-        "characters": [{"name": "Nyx", "display_name": "Night", "description": ""}]
+        "characters": [
+            {"name": "Ivy", "description": "", "personality": "Shy.", "scenario": "Tea."},
+            {"name": "Nyx", "display_name": "Night", "description": ""}
+        ]
     }))
     .unwrap();
     assert_eq!(
@@ -384,7 +395,8 @@ fn a_display_name_reads_as_the_library_name_until_one_is_set_apart() {
         ["Ada", "User"]
     );
     let saved = config.to_value();
-    assert_eq!(saved["characters"], json!([{"name": "Nyx", "display_name": "Night", "description": ""}]));
+    assert_eq!(saved["characters"][1], json!({"name": "Nyx", "display_name": "Night", "description": ""}));
+    assert_eq!(keys(&saved["characters"][0]), ["name", "description", "personality", "scenario"], "the rest in order");
     let (error, path) = error_path(json!({"personas": [{"name": "Ada", "display_name": " ", "description": ""}]}));
     assert!(matches!(error, Error::InvalidValue { reason: Refusal::Required, .. }), "{error:?}");
     assert_eq!(path, "config.personas[0].display_name");

@@ -176,9 +176,9 @@ fn a_sillytavern_export_imports_back_to_the_chat_it_was_written_from() {
     let unfinished = |text: &str| {
         let mut lines = lines(text);
         for line in lines.iter_mut().filter_map(Value::as_object_mut) {
-            line.remove("gen_finished");
+            line.shift_remove("gen_finished");
             for info in line.get_mut("swipe_info").and_then(Value::as_array_mut).into_iter().flatten() {
-                info.as_object_mut().unwrap().remove("gen_finished");
+                info.as_object_mut().unwrap().shift_remove("gen_finished");
             }
         }
         lines

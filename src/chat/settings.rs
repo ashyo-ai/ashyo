@@ -240,7 +240,7 @@ impl State {
     fn override_account(&mut self, config: &Config, account: Value) {
         let base = self.base_value(config, Kind::Connection, ACCOUNT);
         if base.is_ok_and(|base| base == account) {
-            self.connection.overrides.remove(ACCOUNT);
+            self.connection.overrides.shift_remove(ACCOUNT);
         } else {
             self.connection.overrides.insert(ACCOUNT.to_owned(), account);
         }
@@ -258,7 +258,7 @@ impl State {
             None => config
                 .current_fields(Kind::Connection, self.selection(Kind::Connection))
                 .ok()
-                .and_then(|mut fields| fields.remove("provider"))
+                .and_then(|mut fields| fields.swap_remove("provider"))
                 .unwrap_or(Value::Null),
         }
     }
@@ -275,7 +275,7 @@ impl State {
 
     fn base_value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {
         let mut fields = config.current_fields(kind, self.selection(kind))?;
-        let value = fields.remove(key).ok_or_else(|| unknown_key(kind, key))?;
+        let value = fields.swap_remove(key).ok_or_else(|| unknown_key(kind, key))?;
         if kind == Kind::Connection
             && value.is_null()
             && let Some(provider) = self.provider(config)
@@ -304,7 +304,7 @@ impl State {
         let base = self.base_value(config, kind, key)?;
         let overrides = self.overrides_mut(kind)?;
         if decoded == base {
-            overrides.remove(key);
+            overrides.shift_remove(key);
         } else {
             overrides.insert(key.to_owned(), decoded.clone());
         }
@@ -314,7 +314,7 @@ impl State {
     fn reset_value(&mut self, config: &Config, kind: Kind, key: &str) -> Result<()> {
         self.overrides_mut(kind)?;
         config.check_field(kind, key, &overrides_path(kind))?;
-        self.overrides_mut(kind)?.remove(key);
+        self.overrides_mut(kind)?.shift_remove(key);
         Ok(())
     }
 
@@ -356,9 +356,10 @@ impl State {
         let provider = self.provider(config);
         self.patch_connection(config, patch)?;
         if self.provider(config) != provider && !patch.connection_overrides.contains_key(ACCOUNT) {
-            self.connection.overrides.remove(ACCOUNT);
             if self.provider(config) != self.preset_provider(config) {
                 self.set_account(config, None);
+            } else {
+                self.connection.overrides.shift_remove(ACCOUNT);
             }
         }
         Ok(())

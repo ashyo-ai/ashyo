@@ -309,7 +309,7 @@ impl Config {
         self.check_lore_book(kind, values)?;
         let mut fields = self.current_fields(kind, source)?;
         if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
-            fields.remove(DISPLAY_NAME);
+            fields.shift_remove(DISPLAY_NAME);
         }
         let provider = self.preset_provider(kind, source);
         let name = with_items!(self, kind, &mut items => create(items, kind, fields, name, values, kind.path()))?;

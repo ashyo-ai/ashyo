@@ -118,7 +118,7 @@ fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset
                 continue;
             };
             check_connection_preset(object, &path)?;
-            let Some(key) = object.remove(API_KEY) else {
+            let Some(key) = object.shift_remove(API_KEY) else {
                 continue;
             };
             let key = normalize_optional_string(decode(&key, &path, API_KEY)?);

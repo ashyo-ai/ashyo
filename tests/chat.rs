@@ -608,7 +608,7 @@ fn messages_error(edit: impl FnOnce(&mut Vec<Value>)) -> (Error, String) {
 }
 
 fn remove(value: &mut Value, key: &str) {
-    value.as_object_mut().unwrap().remove(key);
+    value.as_object_mut().unwrap().shift_remove(key);
 }
 
 #[test]

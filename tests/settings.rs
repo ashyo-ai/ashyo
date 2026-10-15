@@ -195,10 +195,12 @@ fn setting_rejects_invalid_values_unknown_fields_names_and_templates() {
 fn resetting_removes_one_override() {
     let mut config = config();
     let mut chat = Chat::new(None);
-    chat.state.participants.character.overrides = map(json!({"description": "Kind.", "scenario": "Tea."}));
+    let overrides = json!({"description": "Kind.", "personality": "Shy.", "scenario": "Tea."});
+    chat.state.participants.character.overrides = map(overrides);
     let reset = |key: &str| settings_patch!(character_resets: vec![key.to_owned()]);
-    update(&mut chat, &mut config, reset("scenario")).unwrap();
-    assert_eq!(chat.state.participants.character.overrides, map(json!({"description": "Kind."})));
+    update(&mut chat, &mut config, reset("description")).unwrap();
+    let kept = &chat.state.participants.character.overrides;
+    assert_eq!(kept.keys().collect::<Vec<_>>(), ["personality", "scenario"], "the others in their order");
     let error = update(&mut chat, &mut config, reset("nope")).unwrap_err();
     assert_eq!(error_path(error), "state.participants.character.overrides.nope");
     assert!(matches!(
@@ -1858,6 +1860,7 @@ fn a_preset_whose_provider_changes_names_no_account() {
     runtime.update_chat_settings(&chat, &patch).unwrap();
     let overrides = open(runtime, &chat).state.connection.overrides;
     assert_eq!(overrides.get("account"), Some(&Value::Null), "the preset's Personal is OpenRouter's");
+    assert_eq!(overrides.keys().collect::<Vec<_>>(), ["account", "provider", "protocol"], "in its place");
     assert_eq!(runtime.chat_settings(&chat).unwrap().connection_account(), None);
     let patch = settings_patch!(connection_overrides: map(json!({"provider": "openrouter"})));
     runtime.update_chat_settings(&chat, &patch).unwrap();

@@ -64,12 +64,14 @@ pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<(State,
     let mut object = state_value(&State::default());
     overlay(&mut object, value);
     let mut defaults = parse_settings(&object, PATH).map_err(read_error)?;
-    let key = defaults.connection.overrides.remove(API_KEY);
+    let overrides = &mut defaults.connection.overrides;
+    let at = overrides.keys().position(|key| key == API_KEY).unwrap_or_default();
+    let key = overrides.shift_remove(API_KEY);
     defaults.validate(config, PATH)?;
     let held = match (key, defaults.provider(config)) {
         (None, _) => None,
         (Some(key), None) => {
-            defaults.connection.overrides.insert(API_KEY.to_owned(), key);
+            defaults.connection.overrides.shift_insert(at, API_KEY.to_owned(), key);
             None
         }
         (Some(Value::String(key)), Some(provider)) if !is_blank(&key) => {

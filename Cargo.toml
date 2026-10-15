@@ -46,6 +46,9 @@ zstd = { version = "0.13.3", default-features = false, features = ["zdict_builde
 [dev-dependencies]
 libc = "0.2.189"
 
+[lints.clippy]
+disallowed_methods = "deny"
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

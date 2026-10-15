@@ -68,10 +68,10 @@ impl Config {
             Value::Object(object) if object.contains_key("kind") => object,
             _ => return Ok((Kind::Character, self.import_character_card(body)?)),
         };
-        let named = object.remove("kind").unwrap_or_default();
+        let named = object.shift_remove("kind").unwrap_or_default();
         let kind = named.as_str().and_then(Kind::from_file_kind);
         let kind = kind.ok_or_else(|| Error::UnknownItemKind { kind: plain(&named) })?;
-        if let Some(version) = object.remove("version").filter(|version| version.as_i64() != Some(VERSION)) {
+        if let Some(version) = object.shift_remove("version").filter(|version| version.as_i64() != Some(VERSION)) {
             return Err(Error::UnsupportedVersion { version: version.to_string() });
         }
         let name = self.import_fields(kind, object).map_err(|error| item_error(kind, error))?;

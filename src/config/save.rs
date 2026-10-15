@@ -16,7 +16,7 @@ fn items<T: Item>(items: &[T], builtins: &[T]) -> Vec<Value> {
             let base = builtins.iter().find(|builtin| builtin.name() == item.name());
             let mut object = save_node(item, base, &allow_all);
             if object.get(DISPLAY_NAME) == object.get("name") {
-                object.remove(DISPLAY_NAME);
+                object.shift_remove(DISPLAY_NAME);
             }
             (base.is_none() || object.len() > 1).then_some(Value::Object(object))
         })

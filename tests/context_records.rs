@@ -364,7 +364,7 @@ fn an_eviction_missing_a_field_reads_back_the_default() {
         let store = scratch(&format!("record-eviction-missing-{key}"));
         let (chat, id, snapshot) = generate_with_evictions(&store);
         rewrite_record(&store, &id, |record| {
-            record["rejected"][0].as_object_mut().unwrap().remove(key);
+            record["rejected"][0].as_object_mut().unwrap().shift_remove(key);
         });
         let itemization = itemize(&store, &chat, &id);
         assert_eq!(itemization.status, ItemizationStatus::Recorded, "{key}");
@@ -969,7 +969,7 @@ fn an_entry_missing_a_provenance_field_does_not_read_back() {
         let message = generate(&store, &config, &mut chat, "Well met, traveler.");
         rewrite_item_log(&store, |entry| {
             if entry["provenance"]["collector"] == "transcript" {
-                entry["provenance"].as_object_mut().unwrap().remove(key);
+                entry["provenance"].as_object_mut().unwrap().shift_remove(key);
             }
         });
         let itemization = itemize(&store, &chat, &message);
@@ -1100,10 +1100,10 @@ fn an_estimate_missing_its_unit_reads_back_in_tokens() {
     let counts = Counts(4321, Method::TokenCount);
     let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
     rewrite_item_log(&store, |entry| {
-        entry["estimate"].as_object_mut().unwrap().remove("unit");
+        entry["estimate"].as_object_mut().unwrap().shift_remove("unit");
     });
     rewrite_record(&store, &message, |record| {
-        record["count"].as_object_mut().unwrap().remove("unit");
+        record["count"].as_object_mut().unwrap().shift_remove("unit");
     });
     let itemization = itemize(&store, &chat, &message);
     assert_eq!(itemization.status, ItemizationStatus::Recorded);

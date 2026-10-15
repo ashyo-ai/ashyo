@@ -351,7 +351,7 @@ impl Chat {
             Value::String(_) | Value::Null => None,
             _ => return None,
         };
-        self.state.connection.overrides.remove(API_KEY);
+        self.state.connection.overrides.shift_remove(API_KEY);
         self.mark_modified();
         let holder = (self.name.clone()).filter(|name| !is_blank(name)).unwrap_or_else(|| self.id.clone());
         key.map(|key| HeldKey { holder, provider, key })

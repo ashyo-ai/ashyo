@@ -181,7 +181,7 @@ pub(crate) fn decode_field<T: Node>(key: &str, value: &Value, path: &str) -> Opt
         let mut probe = exact(&T::default());
         probe.insert(key.to_owned(), value);
         match serde_json::from_value::<T>(Value::Object(probe.clone())) {
-            Ok(node) => Ok(fields(&node).remove(key).unwrap_or(Value::Null)),
+            Ok(node) => Ok(fields(&node).swap_remove(key).unwrap_or(Value::Null)),
             Err(_) => Err(invalid(field_path(path, key), field_refusal::<T>(probe, key))),
         }
     }))
@@ -194,7 +194,7 @@ pub(crate) fn exact_field<T: Node>(key: &str, value: &Value) -> Option<Value> {
     let mut probe = exact(&T::default());
     probe.insert(key.to_owned(), T::load_field(key, value, "").ok()?);
     let node = serde_json::from_value::<T>(Value::Object(probe)).ok()?;
-    exact(&node).remove(key)
+    exact(&node).swap_remove(key)
 }
 
 pub(crate) trait Item: Node {
