@@ -709,6 +709,25 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
 }
 
 #[test]
+fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
+    let (mut app, _events) = start("create-failure");
+    let shown = new_chat(&mut app);
+    on_openrouter_defaults(&app);
+    chmod_auth("create-failure", 0o644);
+    for text in ["/new", "/chat temp"] {
+        command(&mut app, text);
+        assert_eq!(app.chat.as_ref().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
+        let notice = app.notice.take();
+        assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
+        assert!(shown_chat(&app).notes.is_empty() && app.parked.is_empty() && app.temporary.is_none());
+    }
+    assert!(matches!(app.runtime.discard_temporary_chat(""), Err(Error::ChatNotFound)), "no temporary chat is held");
+    app.runtime.flush();
+    command(&mut app, "/chat");
+    assert_eq!(picker_rows(&mut app).len(), 1, "and no other chat is kept or saved");
+}
+
+#[test]
 fn a_refusal_is_shown_unlogged_and_a_failure_logged_once() {
     let (mut app, _events) = start("failure-classification");
     errors_naming("");

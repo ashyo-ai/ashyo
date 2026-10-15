@@ -669,15 +669,19 @@ impl App {
                 }
             }
             Action::CreateChat(name) => {
-                self.leave_chat();
-                let chat = Chat::open(&runtime, runtime.create_chat(name))?;
-                self.show_chat(chat, Transcript::bottom());
+                if self.creatable() {
+                    self.leave_chat();
+                    let chat = Chat::open(&runtime, runtime.create_chat(name))?;
+                    self.show_chat(chat, Transcript::bottom());
+                }
             }
             Action::CreateTemporaryChat => {
-                self.leave_chat();
-                self.drop_temporary();
-                let chat = Chat::open(&runtime, runtime.create_temporary_chat(None))?;
-                self.show_chat(chat, Transcript::bottom());
+                if self.creatable() {
+                    self.leave_chat();
+                    self.drop_temporary();
+                    let chat = Chat::open(&runtime, runtime.create_temporary_chat(None))?;
+                    self.show_chat(chat, Transcript::bottom());
+                }
             }
             Action::RenameChat(name) => {
                 let id = self.chat_id()?;
@@ -1104,6 +1108,14 @@ impl App {
             }
         }
         self.refresh();
+    }
+
+    fn creatable(&mut self) -> bool {
+        let Err(error) = self.runtime.default_settings() else {
+            return true;
+        };
+        self.set_notice(Some(Failure::from(error).shown()));
+        false
     }
 
     fn refuse_streaming(&self) -> Outcome {
