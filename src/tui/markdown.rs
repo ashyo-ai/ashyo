@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 
 use ashyo::config::{ColorScheme, Ui};
 use mdstream::adapters::pulldown::{PulldownAdapter, PulldownAdapterOptions};
-use mdstream::{BlockId, FootnotesMode, MdStream, Options, ReferenceDefinitionsMode, Update};
+use mdstream::{BlockId, FootnotesMode, MdStream, Options, ReferenceDefinitionsMode, TerminatorOptions, Update};
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options as PulldownOptions, Parser, Tag, TagEnd};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
@@ -235,6 +235,7 @@ impl Markdown {
         let options = Options {
             footnotes: FootnotesMode::Invalidate,
             reference_definitions: ReferenceDefinitionsMode::Invalidate,
+            terminator: TerminatorOptions { incomplete_link_url: String::new(), ..TerminatorOptions::default() },
             ..Options::default()
         };
         Markdown {

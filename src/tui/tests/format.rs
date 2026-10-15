@@ -280,6 +280,20 @@ fn a_rendering_takes_one_line_as_its_whole_list_holds_it() {
 }
 
 #[test]
+fn an_unfinished_link_streams_as_its_text_alone() {
+    let flags = Flags { markdown: true, dialogue: true, code: true, scheme: ColorScheme::AshyoDark };
+    for (text, shown) in [
+        ("She nods. [OOC: let us pause", "She nods. OOC: let us pause"),
+        ("See [the docs](https://exa", "See the docs"),
+    ] {
+        let mut rendering = Rendering::new(flags, Style::new());
+        rendering.update(text, Style::new(), flags, true);
+        let lines: Vec<String> = rendering.lines().iter().map(|line| line.text()).collect();
+        assert_eq!(lines, [shown], "{text:?}");
+    }
+}
+
+#[test]
 fn with_markdown_off_paragraphs_split_on_blank_lines() {
     let (mut app, _events) = start("markdown-plain");
     app.ui.render_markdown = false;
