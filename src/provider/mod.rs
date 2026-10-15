@@ -288,7 +288,7 @@ pub(crate) fn calibrated_overhead(
     providers: &[String],
 ) -> Option<Vec<(Overhead, Estimate)>> {
     let fit = envelope_fit(runtime, snapshot, providers)?;
-    let messages = Ratio::from(snapshot.plan.selected_count() as i64);
+    let messages = Ratio::from(snapshot.plan.selected.len() as i64);
     Some(vec![
         (Overhead::MessageEnvelope, Estimate::measured((fit.envelope * messages).ceil(), Method::Calibrated)),
         (Overhead::RequestOverhead, Estimate::measured(fit.fixed.ceil(), Method::Calibrated)),
@@ -305,7 +305,7 @@ pub(crate) fn count_chat_prompt(
     let vocabulary = counted(runtime.vocabulary(name), "Counting the prompt")?;
     let count = match envelope_fit(runtime, snapshot, providers) {
         Some(fit) => {
-            let messages = snapshot.plan.selected_count() as i64;
+            let messages = snapshot.plan.selected.len() as i64;
             let items = Ratio::from(sum_tokenized_context_items(snapshot));
             (items + fit.predict(messages)).ceil()
         }

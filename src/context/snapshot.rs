@@ -35,28 +35,17 @@ impl RequestType {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Elided {
-    pub items: usize,
-    pub messages: usize,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Plan {
     pub candidates: Vec<Candidate>,
     pub selected: Vec<usize>,
     pub rejected: Vec<EvictionRun>,
-    pub elided: Elided,
 }
 
 impl Plan {
     pub fn new(candidates: Vec<Candidate>) -> Plan {
         let selected = (0..candidates.len()).collect();
-        Plan { candidates, selected, rejected: Vec::new(), elided: Elided::default() }
-    }
-
-    pub fn selected_count(&self) -> usize {
-        self.selected.len() + self.elided.items
+        Plan { candidates, selected, rejected: Vec::new() }
     }
 
     pub fn selected_items(&self) -> Vec<Candidate> {

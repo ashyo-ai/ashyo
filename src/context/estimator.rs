@@ -164,7 +164,7 @@ impl Estimator<'_> {
         let selected = snapshot.plan.selected_items();
         let Some(instruct) = &inputs.instruct else {
             let messages = inputs.build_chat_completions_messages(&selected);
-            let tokens = (messages.len() + snapshot.plan.elided.messages) as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
+            let tokens = messages.len() as i64 * CHAT_MESSAGE_OVERHEAD_TOKENS;
             return vec![(Overhead::MessageEnvelope, Estimate::estimated(tokens, Method::FixedOverhead))];
         };
         let speaker = snapshot.request_type.speaker();

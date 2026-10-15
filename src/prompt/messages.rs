@@ -91,19 +91,6 @@ impl Inputs {
         self.squash_system_messages && role == Role::System && kind != CandidateKind::CharacterExampleMessages
     }
 
-    fn count_messages(&self, lead: &[Candidate], roles: impl Iterator<Item = Role>) -> usize {
-        let lead = lead.iter().map(|item| (item.role, item.kind));
-        let items = lead.chain(roles.map(|role| (role, CandidateKind::ChatMessage)));
-        let messages = squash(items.map(|(role, kind)| (self.squashes(role, kind), message(role, ""))));
-        self.post_process(messages).len()
-    }
-
-    pub fn count_elided_messages(&self, lead: &[Candidate], bounded: impl IntoIterator<Item = Role>) -> usize {
-        let roles: Vec<Role> = bounded.into_iter().collect();
-        let ends = roles.first().into_iter().chain(roles.last()).copied();
-        self.count_messages(lead, roles.iter().copied()).saturating_sub(self.count_messages(lead, ends))
-    }
-
     fn post_process(&self, messages: Vec<ChatMessage>) -> Vec<ChatMessage> {
         match self.prompt_post_processing {
             PromptPostProcessing::None => messages,

@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use ashyo::chat::{Chat, Message};
-use ashyo::config::{Config, Kind, Protocol};
+use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
     EvictionRun, EvictionStrategy, Method, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
@@ -1578,7 +1578,7 @@ impl ProviderCounts for ChatCounts {
 
     fn estimate_overhead(&self, snapshot: &Snapshot) -> Option<Vec<(Overhead, Estimate)>> {
         self.widest.set(self.widest.get().max(snapshot.plan.selected.len()));
-        let messages = snapshot.plan.selected_count() as i64;
+        let messages = snapshot.plan.selected.len() as i64;
         let overhead =
             |each| vec![(Overhead::MessageEnvelope, Estimate::measured(each * messages, Method::Calibrated))];
         self.per_message.map(overhead)
@@ -1602,7 +1602,7 @@ fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
     }
     set_context_size(&mut chat, &config, 180_000);
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 512);
-    for (per_message, first_kept) in [(None, 37_897), (Some(3), 33_453)] {
+    for (per_message, first_kept) in [(None, 26_237), (Some(3), 25_090)] {
         let counts = ChatCounts::new(per_message);
         let snapshot = plan(&chat, &config, &counts);
         let kept = chat.turns[first_kept..].iter().map(|turn| turn.active().unwrap().content().to_owned());
@@ -1614,12 +1614,151 @@ fn planning_a_long_chat_completions_chat_prices_only_what_it_may_send() {
         assert_eq!(snapshot.plan.rejected, [budget_run(evicted, first_kept, 70, EvictionStrategy::OldestFirst)]);
         assert_eq!((snapshot.preflight_passes, snapshot_count(&snapshot)), (0, None));
         let sent = snapshot.plan.selected.len();
-        assert!(counts.items.get() < 2 * sent + 100, "{} items counted to send {sent}", counts.items.get());
-        assert_eq!(counts.widest.get(), sent, "items rendered as one prompt");
+        assert!(counts.items.get() < 3 * sent, "{} items counted to send {sent}", counts.items.get());
+        assert!(counts.widest.get() < 2 * sent, "{} items rendered as one prompt to send {sent}", counts.widest.get());
         let stored = counts.stored.borrow();
         for item in snapshot.plan.selected_items().iter().filter(|item| item.kind == CandidateKind::ChatMessage) {
             let priced = (item.source_id.clone().unwrap(), item.content.len() as i64 / 5);
             assert!(stored.contains(&priced), "{priced:?} not stored");
         }
+    }
+}
+
+const FILLER_TEMPLATES: [&str; 4] = ["Llama 2 Chat", "Mistral V1", "Mistral V2/V3", "Mistral V3 Tekken"];
+
+const POST_PROCESSING: [&str; 5] = ["none", "merge_consecutive", "semi_strict", "strict", "single_user"];
+
+const REPLY: &str = "The road climbs past the old mill, where the wheel still turns, and on toward the quiet village.";
+
+fn turns_chat(config: &mut Config, provider: ProviderKey, template: &str, fixed: bool, turns: &[(char, &str)]) -> Chat {
+    let mut chat = chat(config, provider, fixed.then_some(SYSTEM_PROMPT));
+    let patch = settings_patch!(instruct_template: Some(Some(template.to_owned())));
+    chat.update_settings(config, &patch).unwrap();
+    chat.set_setting(config, Kind::Connection, "model", &json!("test/model-1")).unwrap();
+    let examples = json!(["User: Any rooms?\nAssistant: One, upstairs.\nUser: Thanks."]);
+    set_character(&mut chat, config, "example_messages", examples);
+    if !fixed {
+        set_character(&mut chat, config, "description", json!(""));
+    }
+    for &(role, content) in turns {
+        match role {
+            'u' => add_user_turn(&mut chat, content),
+            's' => add_system_turn(&mut chat, content),
+            _ => add_model_turn(&mut chat, content),
+        };
+    }
+    set_max_tokens(&mut chat, config, Kind::TextCompletions, 512);
+    set_max_tokens(&mut chat, config, Kind::ChatCompletions, 512);
+    chat
+}
+
+fn kept_totals(chat: &Chat, config: &Config) -> (Vec<i64>, i64) {
+    let estimator = estimator(&NoCounts);
+    let mut snapshot = full_snapshot(chat, config, RequestType::Completion, None);
+    estimate_every_item(&estimator, &mut snapshot);
+    let candidates = &snapshot.plan.candidates;
+    let message = |index: usize| candidates[index].kind == CandidateKind::ChatMessage;
+    let pinned = (0..candidates.len()).rfind(|&index| message(index) && candidates[index].role == Role::User);
+    let examples =
+        (0..candidates.len()).filter(|&index| candidates[index].kind == CandidateKind::CharacterExampleMessages);
+    let order: Vec<usize> =
+        examples.chain((0..candidates.len()).filter(|&index| message(index) && Some(index) != pinned)).collect();
+    let mut kept = vec![true; candidates.len()];
+    for &index in &order {
+        kept[index] = false;
+    }
+    let slack = estimator.front_slack(&mut snapshot);
+    let mut totals = Vec::new();
+    for index in [None].into_iter().chain(order.iter().rev().map(Some)) {
+        if let Some(&index) = index {
+            kept[index] = true;
+        }
+        snapshot.plan.selected = (0..kept.len()).filter(|&index| kept[index]).collect();
+        totals.push(estimator.build_prompt_estimate(&snapshot).total);
+    }
+    (totals, slack)
+}
+
+#[test]
+fn keeping_more_history_lowers_the_estimate_by_no_more_than_the_front_slack() {
+    let turns = [
+        ('s', "Night falls over the pass."),
+        ('u', "Hi."),
+        ('s', "The storm passes."),
+        ('a', REPLY),
+        ('u', "Ok."),
+        ('a', REPLY),
+        ('u', "Yes."),
+        ('s', "Dawn."),
+        ('u', "Go on."),
+        ('a', "Then rest."),
+        ('u', LAST_QUESTION),
+    ];
+    let unanswered = [('s', "Night falls over the pass."), ('a', "Then rest."), ('s', "Dawn.")];
+    let mut dipped = [false; 2];
+    let mut check = |chat: &Chat, config: &Config, label: String, text: bool| {
+        let (totals, slack) = kept_totals(chat, config);
+        let mut highest = 0;
+        for (kept, &total) in totals.iter().enumerate() {
+            assert!(
+                total >= highest - slack,
+                "{label}: keeping {kept} costs {total}, past the slack of {slack} below {highest}"
+            );
+            dipped[usize::from(text)] |= total < highest;
+            highest = highest.max(total);
+        }
+    };
+    let character = json!({"section": "character"});
+    let shapes =
+        [(json!([]), false), (json!([character]), false), (json!([{"section": "system_prompt"}, character]), true)];
+    for ((rows, fixed), turns) in shapes.iter().flat_map(|shape| [(shape, &turns[..]), (shape, &unanswered[..])]) {
+        let label = format!("rows {rows}, {} turns", turns.len());
+        for mode in POST_PROCESSING {
+            let mut config = config(rows.clone());
+            stage_context(&mut config, json!({"prompt_post_processing": mode}));
+            let chat = turns_chat(&mut config, openrouter::KEY, "Raw role labels", *fixed, turns);
+            check(&chat, &config, format!("{mode}, {label}"), false);
+        }
+        for template in ["Raw role labels"].into_iter().chain(FILLER_TEMPLATES) {
+            let mut config = config(rows.clone());
+            let chat = turns_chat(&mut config, koboldcpp::KEY, template, *fixed, turns);
+            check(&chat, &config, format!("{template}, {label}"), true);
+        }
+    }
+    assert_eq!(dipped, [true, true], "the front merge and the filler both lower the estimate somewhere");
+}
+
+fn assert_keeps_the_most_history_that_fits(chat: &mut Chat, config: &Config, label: &str) {
+    let (totals, _) = kept_totals(chat, config);
+    let budget = plan(chat, config, &NoCounts).budget.unwrap();
+    let reserve = budget.context_size - budget.effective;
+    for effective in totals.iter().take(40).flat_map(|&total| [total - 1, total]) {
+        set_context_size(chat, config, effective + reserve);
+        let snapshot = plan(chat, config, &NoCounts);
+        let kept = selected_kinds(&snapshot).iter().filter(|&&kind| kind == CandidateKind::ChatMessage).count() - 1;
+        let most = totals.iter().rposition(|&total| total <= effective).unwrap_or(0);
+        assert_eq!(kept, most, "{label}: history kept within {effective}");
+    }
+}
+
+#[test]
+fn the_planner_keeps_exactly_the_most_history_that_fits() {
+    let question = [('u', LAST_QUESTION)];
+    let merges =
+        [[('u', "Hi."), ('s', "Night falls."), ('a', "The fire crackles low.")].repeat(40), question.to_vec()].concat();
+    for mode in POST_PROCESSING {
+        let mut config = config(json!([]));
+        stage_context(&mut config, json!({"prompt_post_processing": mode}));
+        let mut chat = turns_chat(&mut config, openrouter::KEY, "Raw role labels", false, &merges);
+        set_context_size(&mut chat, &config, 4096);
+        assert_keeps_the_most_history_that_fits(&mut chat, &config, mode);
+    }
+    let long_replies = [[('u', "Ok."), ('a', REPLY)].repeat(60), question.to_vec()].concat();
+    let short_replies = [[('u', "Ok."), ('a', "Go on.")].repeat(60), question.to_vec()].concat();
+    for (template, turns) in [("Mistral V1", long_replies), ("Llama 2 Chat", short_replies)] {
+        let mut config = baseline_config();
+        let mut chat = turns_chat(&mut config, koboldcpp::KEY, template, true, &turns);
+        set_context_size(&mut chat, &config, 4096);
+        assert_keeps_the_most_history_that_fits(&mut chat, &config, template);
     }
 }

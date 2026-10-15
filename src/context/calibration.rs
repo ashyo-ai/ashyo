@@ -194,7 +194,7 @@ impl Calibration {
             return None;
         }
         let model = snapshot.inputs.model.as_deref()?;
-        self.select_envelope_fit(model, providers, snapshot.plan.selected_count() as i64)
+        self.select_envelope_fit(model, providers, snapshot.plan.selected.len() as i64)
     }
 
     pub fn record_prompt_envelope_sample(&mut self, snapshot: &Snapshot) {
@@ -208,7 +208,7 @@ impl Calibration {
             self.record_envelope_sample(
                 model,
                 provider,
-                snapshot.plan.selected_count() as i64,
+                snapshot.plan.selected.len() as i64,
                 backend - sum_tokenized_context_items(snapshot),
             );
         }

@@ -4,12 +4,13 @@ use std::ops::Range;
 use log::{Level, debug, log_enabled};
 
 use crate::chat::{Chat, Error, Message, Result, Turn};
-use crate::config::Config;
+use crate::config::{Config, PromptPostProcessing};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 
 use super::{
-    Budget, Collector, Elided, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, ParityDeltas,
-    RejectionKind, RequestType, Snapshot, Transcript, collect_sysgen_candidate, freeze_context_budget,
+    Budget, Collector, Estimator, EvictionPolicy, EvictionRun, EvictionStrategy, Method, Overhead, ParityDeltas,
+    RejectionKind, RequestType, Snapshot, Transcript, collect_sysgen_candidate, estimate_token_weight,
+    freeze_context_budget, measure_token_weight,
 };
 
 pub const MAX_PREFLIGHT_PASSES: usize = 8;
@@ -174,11 +175,6 @@ impl Estimator<'_> {
             candidates[at].estimate = self.estimate_item(&snapshot.inputs, candidates, at);
         }
         snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
-        if window.first > 1 {
-            let bounded = (0..=window.first).map(|index| Role::from(transcript.message(index).role()));
-            let messages = snapshot.inputs.count_elided_messages(&snapshot.plan.candidates[..window.fixed], bounded);
-            snapshot.plan.elided = Elided { items: window.first - 1, messages };
-        }
         window
     }
 
@@ -188,7 +184,7 @@ impl Estimator<'_> {
         transcript: &Transcript,
         window: &mut Window,
         room: i64,
-    ) -> (i64, Option<usize>) {
+    ) -> Option<usize> {
         let mut kept = 0;
         let pinned = window.pinned;
         for index in (0..transcript.len()).rev().filter(|index| !pinned.contains(&Some(*index))) {
@@ -199,21 +195,69 @@ impl Estimator<'_> {
             let position = window.position(index).expect("the walk revealed the message");
             let estimate = estimate_of(snapshot, position);
             if kept + estimate > room {
-                return (kept, Some(index));
+                return Some(index);
             }
             kept += estimate;
         }
-        (kept, None)
+        None
     }
 
-    fn estimate_without(&self, snapshot: &mut Snapshot, dropped: &[bool]) -> i64 {
-        let selected = (0..dropped.len()).filter(|&index| !dropped[index]).collect();
+    fn estimate_dropping(&self, snapshot: &mut Snapshot, droppable: &[usize], count: usize) -> i64 {
+        let mut kept = vec![true; snapshot.plan.candidates.len()];
+        for &index in &droppable[..count] {
+            kept[index] = false;
+        }
+        let selected = (0..kept.len()).filter(|&index| kept[index]).collect();
         let selected = std::mem::replace(&mut snapshot.plan.selected, selected);
-        let elided = std::mem::take(&mut snapshot.plan.elided);
         let total = self.build_prompt_estimate(snapshot).total;
         snapshot.plan.selected = selected;
-        snapshot.plan.elided = elided;
         total
+    }
+
+    pub fn front_slack(&self, snapshot: &mut Snapshot) -> i64 {
+        let inputs = &snapshot.inputs;
+        if let Some(instruct) = &inputs.instruct {
+            let filler = measure_token_weight(&instruct.render_filler_message(inputs));
+            return estimate_token_weight(filler).value.unwrap_or(0);
+        }
+        let merges =
+            matches!(inputs.prompt_post_processing, PromptPostProcessing::SemiStrict | PromptPostProcessing::Strict);
+        if !merges || snapshot.plan.candidates.is_empty() {
+            return 0;
+        }
+        let mode = std::mem::replace(&mut snapshot.inputs.prompt_post_processing, PromptPostProcessing::None);
+        let selected = std::mem::replace(&mut snapshot.plan.selected, vec![0]);
+        let overhead = self.estimate_overhead(snapshot);
+        snapshot.plan.selected = selected;
+        snapshot.inputs.prompt_post_processing = mode;
+        let envelope = overhead.into_iter().find(|&(overhead, _)| overhead == Overhead::MessageEnvelope);
+        envelope.and_then(|(_, estimate)| estimate.value).unwrap_or(0).max(0)
+    }
+
+    fn search_drop_count(
+        &self,
+        snapshot: &mut Snapshot,
+        droppable: &[usize],
+        range: Range<usize>,
+        effective: i64,
+    ) -> usize {
+        if range.is_empty() || self.estimate_dropping(snapshot, droppable, range.start) <= effective {
+            return range.start;
+        }
+        let slack = self.front_slack(snapshot);
+        let (mut low, mut high) = (range.start + 1, range.end);
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.estimate_dropping(snapshot, droppable, middle) <= effective + slack {
+                high = middle;
+            } else {
+                low = middle + 1;
+            }
+        }
+        while slack > 0 && low < range.end && self.estimate_dropping(snapshot, droppable, low) > effective {
+            low += 1;
+        }
+        low
     }
 
     fn seed_context_plan(
@@ -225,50 +269,24 @@ impl Estimator<'_> {
     ) -> (Vec<usize>, usize) {
         let droppable = collect_droppable_context_items(snapshot);
         let lore = |snapshot: &Snapshot, index: usize| snapshot.plan.candidates[index].kind.is_lore();
-        let (entries, history): (Vec<usize>, Vec<usize>) = droppable.iter().partition(|&&index| lore(snapshot, index));
-        let shed: i64 = history.iter().map(|&index| estimate_of(snapshot, index)).sum();
-        let fits = |snapshot: &mut Snapshot, count: usize| {
-            let mut dropped = vec![false; snapshot.plan.candidates.len()];
-            for &index in history.iter().chain(&entries[..count]) {
-                dropped[index] = true;
-            }
-            self.estimate_without(snapshot, &dropped) <= effective
-        };
-        let (mut low, mut high) = (0, entries.len());
-        if !entries.is_empty() && !fits(snapshot, 0) {
-            low = 1;
-            while low < high {
-                let middle = low + (high - low) / 2;
-                if fits(snapshot, middle) { high = middle } else { low = middle + 1 }
-            }
+        let history = droppable.iter().take_while(|&&index| !lore(snapshot, index)).count();
+        let cut = self.search_drop_count(snapshot, &droppable, history..droppable.len(), effective);
+        let doomed = droppable[history..cut].to_vec();
+        if !doomed.is_empty() {
+            self.apply_context_eviction(snapshot, &doomed, doomed.len());
         }
-        let doomed = entries[..low].to_vec();
-        let doomed_shed: i64 = doomed.iter().map(|&index| estimate_of(snapshot, index)).sum();
-        let room = effective - (self.build_prompt_estimate(snapshot).total - shed - doomed_shed);
-        let (mut kept, evicted) = self.walk_transcript(snapshot, transcript, window, room);
-        snapshot.plan.elided = Elided::default();
+        let room = effective - self.estimate_dropping(snapshot, &droppable, cut);
+        let evicted = self.walk_transcript(snapshot, transcript, window, room);
         let rest = collect_droppable_context_items(snapshot).into_iter().filter(|index| !doomed.contains(index));
         let droppable: Vec<usize> = doomed.iter().copied().chain(rest).collect();
         let after = &droppable[doomed.len()..];
-        let mut drop_count = doomed.len()
-            + match evicted {
-                Some(evicted) => after
-                    .iter()
-                    .position(|&position| {
-                        lore(snapshot, position) || window.index(position).is_some_and(|index| index > evicted)
-                    })
-                    .unwrap_or(after.len()),
-                None => {
-                    let candidates = &snapshot.plan.candidates;
-                    let example = |index: usize| candidates[index].kind == CandidateKind::CharacterExampleMessages;
-                    let mut examples = after.iter().take_while(|&&index| example(index)).count();
-                    while examples > 0 && kept + estimate_of(snapshot, after[examples - 1]) <= room {
-                        kept += estimate_of(snapshot, after[examples - 1]);
-                        examples -= 1;
-                    }
-                    examples
-                }
-            };
+        let last = after.iter().position(|&position| lore(snapshot, position)).unwrap_or(after.len());
+        let first = evicted.map_or(0, |evicted| {
+            let newer = |&position: &usize| window.index(position).is_some_and(|index| index > evicted);
+            after[..last].iter().position(newer).unwrap_or(last)
+        });
+        let range = doomed.len() + first..doomed.len() + last;
+        let mut drop_count = self.search_drop_count(snapshot, &droppable, range, effective);
         if drop_count > 0 {
             self.apply_context_eviction(snapshot, &droppable, drop_count);
         }

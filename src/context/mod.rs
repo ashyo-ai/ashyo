@@ -34,6 +34,6 @@ pub(crate) use gc::sweep_chat_context;
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Origin, Presentation, collect_context_item_groups};
 pub(crate) use record::{decode_context_record, write_context_record};
-pub use snapshot::{Elided, Plan, RequestType, Snapshot};
+pub use snapshot::{Plan, RequestType, Snapshot};
 pub(crate) use store::Store;
 pub use store::{hash_context_content, stamped_content_tokens};

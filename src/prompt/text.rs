@@ -297,6 +297,12 @@ impl InstructValues {
         out
     }
 
+    pub fn render_filler_message(&self, inputs: &Inputs) -> String {
+        let mut out = String::new();
+        self.write_filler_message(&mut out, inputs);
+        out
+    }
+
     pub fn render_messages(&self, inputs: &Inputs, items: &[&Candidate], open_tail: bool) -> String {
         let mut out = String::new();
         self.write_messages(&mut out, inputs, items, open_tail);
