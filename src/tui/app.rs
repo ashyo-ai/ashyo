@@ -281,7 +281,7 @@ pub struct App {
     pub saving: Vec<(String, String)>,
     pub opening: Vec<(String, String)>,
     pub temporary: Option<(Chat, Transcript)>,
-    left: Option<String>,
+    left: Vec<String>,
     pub clock: Box<dyn Fn() -> Instant>,
     started: (jiff::Timestamp, Instant),
     pub list_models: ListModels,
@@ -376,7 +376,7 @@ impl App {
             saving: Vec::new(),
             opening: Vec::new(),
             temporary: None,
-            left: None,
+            left: Vec::new(),
             clock: Box::new(Instant::now),
             started: (jiff::Timestamp::now(), Instant::now()),
             list_models: Arc::new(|runtime, listing| match listing {
@@ -1624,9 +1624,7 @@ impl App {
             StreamEvent::WriteFailed { chat_id, error } => self.report_on(&chat_id, Report::Failure(error.to_string())),
             StreamEvent::Flushed { failures } => {
                 self.flushed = true;
-                if !failures.is_empty() {
-                    self.left = Some(failures.join("; "));
-                }
+                self.left.extend(failures);
                 self.saving.clear();
                 self.quit = true;
             }
@@ -1885,9 +1883,8 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
 
 impl App {
     pub fn leave(&mut self) {
-        if let Err(message) = self.close_all() {
-            self.left = Some(message);
-        }
+        let closed = self.close_all();
+        self.left.extend(closed.err());
         let name = |id: &String| self.runtime.catalog_entry(id).map_or_else(|| id.clone(), |entry| entry.display_name);
         self.saving = self.runtime.unwritten().iter().map(|id| (id.clone(), name(id))).collect();
         self.boxes.clear();
@@ -1902,12 +1899,13 @@ impl App {
     }
 
     pub fn shutdown(&mut self) -> Result<(), String> {
-        let left = self.left.take().map_or(Ok(()), Err);
-        let closed = self.close_all();
-        let failures = if self.flushed { Vec::new() } else { self.runtime.flush() };
+        let mut failures = std::mem::take(&mut self.left);
+        failures.extend(self.close_all().err());
+        if !self.flushed {
+            failures.extend(self.runtime.flush());
+        }
         self.flushed = true;
-        let flushed = if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) };
-        left.and(closed).and(flushed)
+        if failures.is_empty() { Ok(()) } else { Err(failures.join("; ")) }
     }
 
     fn close_all(&mut self) -> Result<(), String> {

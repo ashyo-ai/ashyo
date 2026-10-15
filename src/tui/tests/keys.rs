@@ -564,6 +564,31 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
 }
 
 #[test]
+fn the_exit_message_names_a_failed_close_before_the_failed_saves() {
+    let closing = Error::ClosingWhileStreaming.to_string();
+    let (mut app, _events) = start("exit-failures");
+    let streaming = new_chat(&mut app);
+    app.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
+    new_chat(&mut app);
+    app.leave();
+    assert!(!app.quit, "the closed chat is saved first");
+    app.handle_event(StreamEvent::Flushed { failures: vec!["Could not save Tea.".to_owned()] });
+    assert_eq!(app.shutdown(), Err(format!("{closing}; Could not save Tea.")));
+    let (mut app, _events) = start("exit-failures-unsaved");
+    let streaming = new_chat(&mut app);
+    app.runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
+    app.leave();
+    assert!(app.quit, "no closed chat waits to be saved");
+    app.runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
+    add_user_turn(&app, &streaming, "Hello.");
+    let chats = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui/exit-failures-unsaved/chats");
+    fs::remove_dir_all(&chats).unwrap();
+    fs::write(&chats, "").unwrap();
+    let message = app.shutdown().unwrap_err();
+    assert!(message.starts_with(&format!("{closing}; Could not save User / Assistant: ")), "{message}");
+}
+
+#[test]
 fn a_quit_names_each_chat_until_it_is_saved() {
     let (mut app, _events) = start("quit-saving");
     let id = new_chat(&mut app);
