@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use ashyo::chat::Chat;
 use ashyo::config::{
@@ -148,14 +147,6 @@ fn the_chat_defaults_round_trip_and_write_only_what_differs() {
     expected["defaults"] = json!({"participants": {"persona": {"preset": "Ada"}}});
     assert_eq!(config.to_value(), expected);
     assert_eq!(keys(&config.to_value()).last(), Some(&"defaults"));
-
-    let overrides = json!({"api_key": "sk-1", "model": "m", "port": 5002});
-    let saved = round_trip(json!({"defaults": {"connection": {"overrides": overrides}}}));
-    assert_eq!(
-        keys(&saved["defaults"]["connection"]["overrides"]),
-        ["api_key", "model", "port"],
-        "a key no provider holds keeps its place"
-    );
 }
 
 #[test]
@@ -500,7 +491,7 @@ fn unknown_keys_are_errors_at_every_level() {
 #[test]
 fn connection_presets_persist_only_their_provider_fields() {
     let mut config = load(json!({"connection_presets": [
-        kobold_preset(json!({"port": 5001, "api_key": "  "})),
+        kobold_preset(json!({"port": 5001})),
         {
             "name": "Router",
             "provider": "openrouter",
@@ -513,7 +504,6 @@ fn connection_presets_persist_only_their_provider_fields() {
     let local = &config.connection_presets[0];
     assert_eq!(local.provider, koboldcpp::KEY);
     assert_eq!(local.protocol, Protocol::TextCompletions);
-    assert_eq!(local.account, None);
     assert_eq!(local.model, None);
     config.connection_presets[0].model = Some("not persisted".to_owned());
     config.connection_presets[0].context_size = Some(8192);
@@ -687,87 +677,6 @@ fn parse_errors_and_non_object_roots_are_reported() {
     fs::write(&path, "{").unwrap();
     assert!(matches!(Config::load(&path), Err(Error::Parse(_))));
     assert_eq!(error_path(json!([])).1, "config");
-}
-
-fn api_key(value: &str) -> Value {
-    json!({"type": "api_key", "api_key": value})
-}
-
-fn all_keys(value: &Value) -> Vec<String> {
-    match value {
-        Value::Object(object) => {
-            object.iter().flat_map(|(key, value)| std::iter::once(key.clone()).chain(all_keys(value))).collect()
-        }
-        Value::Array(items) => items.iter().flat_map(all_keys).collect(),
-        _ => Vec::new(),
-    }
-}
-
-#[test]
-fn a_presets_api_key_becomes_an_account_its_preset_names() {
-    use ashyo::provider::openrouter;
-    use ashyo::runtime::Runtime;
-    let router = |name: &str, key: &str| {
-        json!({"name": name, "provider": "openrouter", "protocol": "chat_completions",
-               "api_key": key})
-    };
-    let text = json!({
-        "connection_presets": [
-            router("Router  One", "shared"),
-            router("Router Two", "shared"),
-            router("Clash", "own"),
-            kobold_preset(json!({"api_key": "local"})),
-            {"name": "Blank", "provider": "koboldcpp", "protocol": "text_completions",
-             "api_key": "  "}
-        ],
-        "defaults": {"connection": {"preset": "Clash", "overrides": {"api_key": "defaults"}}}
-    })
-    .to_string();
-    let paths = scratch::paths("held-keys");
-    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, &text).unwrap();
-    let file = &paths.credentials_file;
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let seeded = json!({"version": 1, "accounts": {"openrouter": {"Clash": api_key("taken")}}});
-    fs::write(file, seeded.to_string()).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
-
-    let check = |runtime: &Runtime| {
-        let config = runtime.config();
-        let account = |name: &str| {
-            let preset = config.connection_presets.iter().find(|p| p.name == name);
-            preset.unwrap().account.clone()
-        };
-        assert_eq!(account("Router  One").as_deref(), Some("Router One"));
-        assert_eq!(account("Router Two").as_deref(), Some("Router One"), "one key, one account");
-        assert_eq!(account("Clash").as_deref(), Some("Clash-2"), "a clash suffixed");
-        assert_eq!(account("Local").as_deref(), Some("Local"));
-        assert_eq!(account("Blank"), None, "a blank key moves nowhere");
-        let overrides = &config.defaults.connection.overrides;
-        assert_eq!(overrides.get("account"), Some(&json!("Defaults")));
-        assert!(!overrides.contains_key("api_key"));
-        assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), ["Clash", "Clash-2", "Defaults", "Router One"]);
-        assert_eq!(runtime.accounts(koboldcpp::KEY).unwrap(), ["Local"]);
-        let key = |provider, name| runtime.api_key(provider, name).unwrap().unwrap();
-        assert_eq!(key(openrouter::KEY, "Router One"), "shared");
-        assert_eq!(key(openrouter::KEY, "Clash"), "taken");
-        assert_eq!(key(openrouter::KEY, "Clash-2"), "own");
-        assert_eq!(key(openrouter::KEY, "Defaults"), "defaults");
-        assert_eq!(key(koboldcpp::KEY, "Local"), "local");
-    };
-    let runtime = scratch::prepare(paths.clone());
-    check(&runtime);
-    assert_eq!(fs::read_to_string(&paths.config_file).unwrap(), text, "the config is not rewritten by the load");
-    drop(runtime);
-    let runtime = scratch::prepare(paths.clone());
-    check(&runtime);
-    assert_eq!(runtime.accounts(openrouter::KEY).unwrap().len(), 4, "a second load moves nothing again");
-    runtime.update_ui(&serde_json::Map::new()).unwrap();
-    let saved: Value = serde_json::from_str(&fs::read_to_string(&paths.config_file).unwrap()).unwrap();
-    assert!(!all_keys(&saved).contains(&"api_key".to_owned()), "{saved}");
-    assert_eq!(saved["connection_presets"][1]["account"], "Clash-2");
-    drop(runtime);
-    check(&scratch::prepare(paths));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use ashyo::chat::{Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn, messages_to_string};
+use ashyo::chat::{Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::provider::{koboldcpp, openrouter};
@@ -870,10 +870,8 @@ fn the_frontend_view_hides_stale_counts() {
     let content = runtime.turn_view(c1.as_str(), t2.as_str()).unwrap().message.unwrap();
     assert_eq!(content.content_tokens, None);
     let chat = runtime.open_chat(c1.as_str()).unwrap();
-    let record = messages_to_string(&chat.turns);
-    let line: Value = serde_json::from_str(record.lines().nth(1).unwrap()).unwrap();
-    assert_eq!(line["alternates"][0]["completion_tokens"], 7);
-    assert_eq!(line["alternates"][0]["reasoning_tokens"], 3);
+    let Message::Model(kept) = &chat.turns[1].alternates[0] else { unreachable!() };
+    assert_eq!((kept.completion_tokens, kept.reasoning_tokens), (7, 3));
 }
 
 #[test]
@@ -904,10 +902,10 @@ fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
         ("d", "Apple", 2, 30, 200),
     ];
     for (id, name, turns, duration, excerpt) in chats {
-        let mut chat = bundle(id, Vec::new());
+        let mut chat = bundle(&uuid(id), Vec::new());
         chat.meta.name = Some(name.to_owned());
         (chat.meta.turn_count, chat.meta.duration) = (turns, duration);
-        chat.meta.last_message_excerpt = "x".repeat(excerpt);
+        chat.meta.last_message_excerpt = "x".repeat(excerpt * 100);
         match id {
             "a" => chat.meta.time_modified = Some(ts("2026-08-05T10:00:00.000000Z")),
             "c" => chat.meta.time_created = ts("2026-08-03T10:00:00.000000Z"),
@@ -916,7 +914,8 @@ fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
         write(&paths, &chat);
     }
     let runtime = scratch::prepare(paths);
-    let listed = || -> Vec<String> { runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect() };
+    let named = |id: String| ["a", "b", "c", "d"].into_iter().find(|name| uuid(name) == id).unwrap();
+    let listed = || -> Vec<&str> { runtime.list_chats().into_iter().map(|entry| named(entry.meta.id)).collect() };
     assert_eq!(listed(), ["a", "c", "b", "d"], "by default the latest change first, else the creation");
     for (by, ascending, order) in [
         ("time_modified", true, ["b", "d", "c", "a"]),

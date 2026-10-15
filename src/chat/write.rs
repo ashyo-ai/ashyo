@@ -1,11 +1,6 @@
-use std::fs;
-use std::path::Path;
+use serde::Serialize;
 
-use serde::{Serialize, Serializer};
-
-use crate::files::{io_error, write_atomic};
-
-use super::{Bundle, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn};
+use super::State;
 
 #[derive(Serialize)]
 struct Tagged<'a, T> {
@@ -14,107 +9,6 @@ struct Tagged<'a, T> {
     body: &'a T,
 }
 
-#[derive(Serialize)]
-struct AuthoredWire<'a> {
-    id: &'a str,
-    role: Role,
-    participant: &'a str,
-    time_created: Timestamp,
-    time_modified: Option<Timestamp>,
-    content: &'a str,
-    content_tokens: Option<u64>,
-    content_hash: &'a Option<String>,
-    generated: bool,
-    #[serde(skip_serializing_if = "is_false")]
-    moved: bool,
-}
-
-fn is_false(value: &bool) -> bool {
-    !value
-}
-
-impl<'a> AuthoredWire<'a> {
-    fn of(message: &'a Message) -> AuthoredWire<'a> {
-        authored!(message, m => AuthoredWire {
-            id: &m.id,
-            role: m.role,
-            participant: &m.participant,
-            time_created: m.time_created,
-            time_modified: m.time_modified,
-            content: &m.content,
-            content_tokens: m.content_tokens,
-            content_hash: &m.content_hash,
-            generated: matches!(message, Message::Model(_)),
-            moved: m.moved,
-        })
-    }
-}
-
-#[derive(Serialize)]
-struct ModelWire<'a> {
-    #[serde(flatten)]
-    authored: AuthoredWire<'a>,
-    provider: &'a Option<String>,
-    model: &'a Option<String>,
-    reasoning: &'a str,
-    completion_tokens: u64,
-    reasoning_tokens: u64,
-    reasoning_hash: &'a Option<String>,
-    content_duration: f64,
-    reasoning_duration: f64,
-    reply_received_time: Option<Timestamp>,
-    finish_reason: &'a Option<String>,
-}
-
-impl ModelMessage {
-    fn wire<'a>(&'a self, authored: AuthoredWire<'a>) -> ModelWire<'a> {
-        ModelWire {
-            authored,
-            provider: &self.provider,
-            model: &self.model,
-            reasoning: &self.reasoning,
-            completion_tokens: self.completion_tokens,
-            reasoning_tokens: self.reasoning_tokens,
-            reasoning_hash: &self.reasoning_hash,
-            content_duration: self.content_duration,
-            reasoning_duration: self.reasoning_duration,
-            reply_received_time: self.reply_received_time,
-            finish_reason: &self.finish_reason,
-        }
-    }
-}
-
-impl Serialize for Message {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Message::Human(_) => AuthoredWire::of(self).serialize(serializer),
-            Message::Model(message) => message.wire(AuthoredWire::of(self)).serialize(serializer),
-        }
-    }
-}
-
-pub fn meta_to_string(meta: &Meta) -> String {
-    serde_json::to_string(&Tagged { kind: "meta", body: meta }).expect("meta serializes")
-}
-
 pub fn state_to_string(state: &State) -> String {
     serde_json::to_string_pretty(&Tagged { kind: "state", body: state }).expect("state serializes")
-}
-
-pub(super) fn turn_to_string(turn: &Turn) -> String {
-    serde_json::to_string(&Tagged { kind: "turn", body: turn }).expect("a turn serializes")
-}
-
-pub fn messages_to_string(turns: &[Turn]) -> String {
-    turns.iter().map(|turn| turn_to_string(turn) + "\n").collect()
-}
-
-impl Bundle {
-    pub fn write(&self, dir: &Path) -> Result<()> {
-        fs::create_dir_all(dir).map_err(io_error(dir))?;
-        write_atomic(&dir.join("messages.jsonl"), &messages_to_string(&self.turns))?;
-        write_atomic(&dir.join("state.json"), &state_to_string(&self.state))?;
-        write_atomic(&dir.join("meta.json"), &meta_to_string(&self.meta))?;
-        Ok(())
-    }
 }

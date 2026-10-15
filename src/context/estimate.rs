@@ -39,7 +39,6 @@ impl Method {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Estimate {
     pub unit: Unit,
     pub value: Option<i64>,

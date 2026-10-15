@@ -21,7 +21,6 @@ use crate::chat::State;
 pub use error::{Error, Field, Result};
 pub use helpers::{request_sampler_value, sampler_active};
 pub use item::Kind;
-pub(crate) use load::{API_KEY, HeldKey, HeldKeys};
 pub(crate) use lore::REGEX_FLAGS;
 pub use lore::{LORE_BOOK, join_keys, split_keys};
 pub use refusal::{Number, Refusal};

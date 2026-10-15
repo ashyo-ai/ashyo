@@ -12,10 +12,7 @@ mod container;
 mod database;
 mod domain;
 mod error;
-mod folder;
-mod journal;
 mod load;
-mod migrate;
 mod read;
 mod settings;
 mod timestamp;
@@ -32,23 +29,22 @@ use serde_json::{Map, Value};
 
 pub use database::{Database, sweep};
 pub(crate) use database::{
-    Done, Reader, Texts, commit, file_name, hash, hash_bytes, hex, listing, migrated_id, remove_files, rewrite_state,
+    Done, Reader, Texts, commit, file_name, hash, hash_bytes, hex, listing, remove_files, rewrite_state,
 };
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
 pub(crate) use load::Finished;
 pub use load::Unloaded;
 #[cfg(test)]
-pub(crate) use load::{LOADS, READ_TURNS};
-pub(crate) use migrate::{STEPS, Step, VERSION, migrate, version};
+pub(crate) use load::{LOADS, READ_TURNS, READS};
 pub(crate) use read::parse_settings;
-pub use read::{parse_messages, parse_meta, parse_state};
+pub use read::parse_state;
 pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
 pub(crate) use turn::participant;
 pub(crate) use unsaved::Commit;
 pub use unsaved::Unsaved;
-pub use write::{messages_to_string, meta_to_string, state_to_string};
+pub use write::state_to_string;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bundle {
@@ -57,7 +53,7 @@ pub struct Bundle {
     pub turns: Vec<Turn>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Meta {
     pub id: String,
     pub name: Option<String>,
@@ -143,12 +139,10 @@ pub struct ParticipantSelection {
     pub overrides: Overrides,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Turn {
     pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     pub enabled: bool,
     pub time_created: Timestamp,
@@ -157,8 +151,7 @@ pub struct Turn {
     pub alternates: Vec<Message>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
     User,
     Assistant,

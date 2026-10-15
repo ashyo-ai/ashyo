@@ -30,12 +30,8 @@ pub(crate) fn encode<T: Serialize>(value: &T) -> Value {
     serde_json::to_value(value).expect("a config value serializes")
 }
 
-pub(crate) fn normalize_optional_string(value: Option<String>) -> Option<String> {
-    value.filter(|text| !is_blank(text))
-}
-
 pub(crate) fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
-    Option::<String>::deserialize(deserializer).map(normalize_optional_string)
+    Option::<String>::deserialize(deserializer).map(|value| value.filter(|text| !is_blank(text)))
 }
 
 trait Bounded {

@@ -31,17 +31,16 @@ impl Runtime {
     }
 
     fn chat_to_export(&self, id: &str) -> Result<Chat> {
-        let id = self.lock().resolve(id);
-        if let Some(chat) = self.lock().open_chat(&id) {
+        if let Some(chat) = self.lock().open_chat(id) {
             return match chat.unloaded {
                 Some(_) => Err(chat::Error::StillLoading.into()),
                 None => Ok(chat.clone()),
             };
         }
-        while self.lock().closing(&id) {
+        while self.lock().closing(id) {
             thread::sleep(SAVING_POLL);
         }
-        match Bundle::open(&self.migrate_chat(&id)?.0) {
+        match Bundle::open(&self.listed_path(id)?) {
             Err(chat::Error::NotAChat { .. }) => Err(Error::ChatNotFound),
             bundle => Ok(Chat::from_bundle(bundle?)),
         }

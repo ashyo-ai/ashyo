@@ -1,18 +1,16 @@
 use std::collections::HashMap;
-use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde_json::{Map, json};
 
 use super::{Catalog, CatalogEntry, Error, Runtime, StreamEvent, catalog, test_runtime};
 use crate::chat::{self, Bundle, Chat};
-use crate::config::{Config, Kind};
+use crate::config::Kind;
 use crate::provider::openrouter;
 use crate::settings_patch;
 use crate::transcript::{Format, Include};
@@ -68,40 +66,36 @@ fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16
     port
 }
 
-fn folder_chat(runtime: &Runtime, change: impl FnOnce(&mut Chat, &mut Config)) -> Chat {
-    let mut config = runtime.config();
-    let mut chat = Chat { state: config.defaults.clone(), ..Chat::new(None) };
-    change(&mut chat, &mut config);
-    chat.to_bundle().write(&runtime.paths.chats_dir.join(&chat.id)).unwrap();
-    runtime.rescan().unwrap();
-    chat
-}
-
 #[test]
 fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
     let runtime = test_runtime("open", "off-lock");
-    let chat = folder_chat(&runtime, |chat, _| chat.name = Some("Tea".to_owned()));
-    let id = chat.id.clone();
-    let messages = runtime.paths.chats_dir.join(&id).join("messages.jsonl");
-    let written = fs::read_to_string(&messages).unwrap();
-    fs::remove_file(&messages).unwrap();
-    assert!(std::process::Command::new("mkfifo").arg(&messages).status().unwrap().success());
+    let id = runtime.create_chat(None);
+    runtime.rename_chat(&id, "Tea").unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert!(runtime.flush().is_empty());
+    let database = rusqlite::Connection::open(runtime.catalog_entry(&id).unwrap().path).unwrap();
+    database.pragma_update(None, "locking_mode", "EXCLUSIVE").unwrap();
+    database.execute_batch("BEGIN EXCLUSIVE").unwrap();
     let events = runtime.stream_events();
+    let (reads, loads) = (chat::READS.load(Ordering::SeqCst), chat::LOADS.load(Ordering::SeqCst));
     runtime.start_open_chat(&id, 24);
-    let mut pipe = fs::OpenOptions::new().write(true).open(&messages).unwrap();
-    let held = runtime.state.shared.try_lock().expect("the read holds no lock");
-    pipe.write_all(written.as_bytes()).unwrap();
-    drop(pipe);
-    let file = runtime.paths.chats_dir.join(chat::file_name(chat.time_created, &id));
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !file.exists() {
+    while chat::READS.load(Ordering::SeqCst) == reads {
+        assert!(Instant::now() < deadline, "the open never began its read");
+        thread::sleep(Duration::from_millis(2));
+    }
+    let held = runtime.state.shared.try_lock().expect("the read holds no lock");
+    assert_eq!(chat::LOADS.load(Ordering::SeqCst), loads, "the read waits on the locked file");
+    drop(database);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while chat::LOADS.load(Ordering::SeqCst) == loads {
         assert!(Instant::now() < deadline, "the parse never ended while the lock was held");
         thread::sleep(Duration::from_millis(2));
     }
     drop(held);
     let (opened, view) = loop {
         match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
-            StreamEvent::Opened { chat_id, view, .. } => break (chat_id, view),
+            StreamEvent::Opened { chat_id, view } => break (chat_id, view),
             _ => continue,
         }
     };
@@ -149,7 +143,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     awaited(&events, |event| matches!(event, StreamEvent::Loaded { .. }) && loaded(&runtime));
     assert_eq!(runtime.with_chat(&id, |chat| chat.to_bundle().turns).unwrap(), whole.turns, "then the rest");
     runtime.close_chat(&id).unwrap();
-    let (_, _, rest) = runtime.load_chat(&id, false, 1).unwrap();
+    let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
     let exported =
         runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &path.with_extension("txt"));
@@ -160,7 +154,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     runtime.close_chat(&id).unwrap();
     runtime.load_rest(&id, opening, reader).unwrap();
     assert!(runtime.with_chat(&id, |_| ()).is_err(), "a load stops once its chat closes");
-    let (_, _, rest) = runtime.load_chat(&id, false, 1).unwrap();
+    let (_, rest) = runtime.load_chat(&id, false, 1).unwrap();
     let (opening, reader) = rest.expect("more to read");
     let opened = thread::scope(|scope| {
         let opened = scope.spawn(|| runtime.open_chat(&id).unwrap());
@@ -265,91 +259,6 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     assert_eq!(names, HashMap::from([("chutes".to_owned(), "Chutes".to_owned())]));
 }
 
-static ENTERED: AtomicBool = AtomicBool::new(false);
-static RELEASED: AtomicBool = AtomicBool::new(false);
-
-fn gated(dir: &Path) -> chat::Result<PathBuf> {
-    ENTERED.store(true, Ordering::SeqCst);
-    while !RELEASED.load(Ordering::SeqCst) {
-        thread::sleep(Duration::from_millis(2));
-    }
-    chat::STEPS[0](dir)
-}
-
-#[test]
-fn a_migration_starts_once_no_chat_streams_runs_to_its_end_and_counts_as_saving() {
-    let mut runtime = test_runtime("migrate", "stream-wait");
-    runtime.steps = &[gated];
-    let id = folder_chat(&runtime, |chat, _| chat.name = Some("Tea".to_owned())).id;
-    let other = runtime.create_chat(None);
-    let stream = |on: bool| runtime.with_chat(&other, |chat| chat.streaming = on).unwrap();
-    stream(true);
-    let events = runtime.stream_events();
-    runtime.start_open_chat(&id, 24);
-    thread::sleep(Duration::from_millis(250));
-    assert!(!ENTERED.load(Ordering::SeqCst), "no migration starts while a chat streams");
-    assert!(runtime.saving().is_empty(), "waiting to start is not saving");
-    stream(false);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !ENTERED.load(Ordering::SeqCst) {
-        assert!(Instant::now() < deadline, "the migration never started after the stream");
-        thread::sleep(Duration::from_millis(2));
-    }
-    assert_eq!(runtime.saving(), std::slice::from_ref(&id));
-    assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatSaving)), "a migrating chat is not deleted");
-    stream(true);
-    RELEASED.store(true, Ordering::SeqCst);
-    let opened = loop {
-        match events.recv_timeout(Duration::from_secs(10)).expect("the open answers") {
-            StreamEvent::Opened { chat_id, .. } => break chat_id,
-            StreamEvent::OpenFailed { error, .. } => panic!("the open failed: {error}"),
-            _ => continue,
-        }
-    };
-    assert_eq!(opened, id, "a stream begun meanwhile leaves the migration to finish");
-    assert!(runtime.saving().is_empty());
-}
-
-fn refused(dir: &Path) -> chat::Result<PathBuf> {
-    Err(chat::Error::MissingFile { path: dir.join("refused") })
-}
-
-static MOVES: AtomicUsize = AtomicUsize::new(0);
-
-fn to_database(dir: &Path) -> chat::Result<PathBuf> {
-    MOVES.fetch_add(1, Ordering::SeqCst);
-    let file = dir.with_extension("db");
-    rusqlite::Connection::open(&file).unwrap().pragma_update(None, "user_version", 1).unwrap();
-    Ok(file)
-}
-
-#[test]
-fn a_migrated_chat_is_found_where_its_migration_moved_it() {
-    let mut runtime = test_runtime("migrate", "moved");
-    runtime.steps = &[to_database, refused];
-    let id = folder_chat(&runtime, |chat, _| chat.name = Some("Tea".to_owned())).id;
-    let file = runtime.paths.chats_dir.join(&id).with_extension("db");
-    assert!(runtime.migrate_chat(&id).is_err(), "the second step fails");
-    assert_eq!(runtime.catalog_entry(&id).unwrap().path, file, "where the first step left it");
-    runtime.steps = &[to_database];
-    assert_eq!(runtime.migrate_chat(&id).unwrap(), (file, id), "a later migration finds it current");
-    assert_eq!(MOVES.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn a_chat_whose_id_is_no_uuid_opens_under_the_fresh_one_its_migration_gives_it() {
-    let runtime = test_runtime("migrate", "fresh-id");
-    let mut chat = Chat { name: Some("Tea".to_owned()), ..Chat::new(None) };
-    chat.id = "tea".to_owned();
-    chat.to_bundle().write(&runtime.paths.chats_dir.join("tea")).unwrap();
-    runtime.rescan().unwrap();
-    let opened = runtime.open_chat("tea").unwrap();
-    assert!(uuid::Uuid::try_parse(&opened.id).is_ok(), "{}", opened.id);
-    assert_eq!(runtime.catalog_entry(&opened.id).unwrap().display_name, "Tea");
-    assert!(runtime.catalog_entry("tea").is_none(), "listed under the new id alone");
-    assert_eq!(runtime.open_chat("tea").unwrap().id, opened.id, "a later request for the old id follows it");
-}
-
 #[test]
 fn only_a_chat_written_since_its_last_sweep_is_swept_again() {
     let runtime = test_runtime("sweep", "written");
@@ -394,22 +303,6 @@ fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
 }
 
 #[test]
-fn a_rescan_reads_a_chat_folder_again_only_once_its_metadata_changes() {
-    let runtime = test_runtime("catalog", "folder-stamp");
-    let id = folder_chat(&runtime, |chat, _| chat.name = Some("Tea".to_owned())).id;
-    let dir = runtime.paths.chats_dir.join(&id);
-    let size = || runtime.catalog_entry(&id).unwrap().file_size;
-    let listed = size();
-    fs::write(dir.join("extra"), "0123456789").unwrap();
-    runtime.rescan().unwrap();
-    assert_eq!(size(), listed, "an unchanged folder keeps its listing");
-    let meta = fs::File::options().append(true).open(dir.join("meta.json")).unwrap();
-    meta.set_modified(SystemTime::now() + Duration::from_secs(1)).unwrap();
-    runtime.rescan().unwrap();
-    assert_eq!(size(), listed + 10, "read again once its metadata changes");
-}
-
-#[test]
 fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
     let runtime = test_runtime("catalog", "rescan-merge");
     let saved = |name: &str| {
@@ -432,51 +325,4 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
     let mut expected = vec![(tea, "Tea".to_owned()), (coffee, "Coffee".to_owned())];
     expected.sort();
     assert_eq!(listed, expected, "a chat written meanwhile kept, a stale listing passed over, a deleted one left out");
-}
-
-#[test]
-fn a_migration_cut_short_before_its_folder_goes_lists_and_migrates_again_as_one_chat() {
-    let runtime = test_runtime("migrate", "cut-short");
-    let cut_short = |id: &str| {
-        let mut chat = Chat { name: Some(id.to_owned()), ..Chat::new(None) };
-        chat.id = id.to_owned();
-        let dir = runtime.paths.chats_dir.join(id);
-        chat.to_bundle().write(&dir).unwrap();
-        chat::STEPS[0](&dir).unwrap()
-    };
-    cut_short("coffee");
-    runtime.rescan().unwrap();
-    runtime.delete_chat("coffee").unwrap();
-    let left = cut_short("tea");
-    runtime.rescan().unwrap();
-    let listed: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
-    assert_eq!(listed, ["tea"], "the folder lists, the database its migration left does not");
-    let opened = runtime.open_chat("tea").unwrap();
-    assert_eq!(runtime.catalog_entry(&opened.id).unwrap().path, left, "migrated again into the same file");
-    let files = fs::read_dir(&runtime.paths.chats_dir).unwrap().count();
-    assert_eq!(files, 1, "one chat, and nothing left of the one deleted before its migration ran again");
-}
-
-#[test]
-fn an_export_and_a_rename_reaching_a_closed_chat_migrate_it_first() {
-    let mut runtime = test_runtime("migrate", "first");
-    runtime.steps = &[refused];
-    runtime.save_library_object(Kind::Persona, None, "Ada", &Map::new()).unwrap();
-    let id = folder_chat(&runtime, |chat, config| {
-        chat.update_settings(config, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
-    })
-    .id;
-    let dir = runtime.paths.chats_dir.join(&id);
-    let bundle = Bundle::read(&dir).unwrap();
-    let path = runtime.paths.data_dir().join("Tea.txt");
-    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &path);
-    assert!(matches!(exported, Err(Error::Chat(chat::Error::MissingFile { .. }))), "{exported:?}");
-    assert!(!path.exists(), "nothing exported from an unmigrated chat");
-    runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
-    let failures = runtime.flush();
-    assert!(
-        matches!(&failures[..], [failure] if failure.contains("still names the old persona \"Ada\"")),
-        "{failures:?}"
-    );
-    assert_eq!(Bundle::read(&dir).unwrap(), bundle, "the unmigrated chat still names Ada");
 }

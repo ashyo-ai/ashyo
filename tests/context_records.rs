@@ -359,23 +359,6 @@ fn a_recorded_eviction_reads_back_its_policy_and_strategy() {
 }
 
 #[test]
-fn an_eviction_missing_a_field_reads_back_the_default() {
-    for key in ["kind", "policy", "strategy"] {
-        let store = scratch(&format!("record-eviction-missing-{key}"));
-        let (chat, id, snapshot) = generate_with_evictions(&store);
-        rewrite_record(&store, &id, |record| {
-            record["rejected"][0].as_object_mut().unwrap().shift_remove(key);
-        });
-        let itemization = itemize(&store, &chat, &id);
-        assert_eq!(itemization.status, ItemizationStatus::Recorded, "{key}");
-        let prompt = itemization.prompt.unwrap();
-        let run = &prompt.snapshot.plan.rejected[0];
-        assert_eq!((run.policy, run.strategy), (EvictionPolicy::Budget, EvictionStrategy::OldestFirst), "{key}");
-        assert_eq!(run.count, snapshot.plan.rejected[0].count, "{key}");
-    }
-}
-
-#[test]
 fn record_send_overlapping_window_appends_only_new() {
     let store = scratch("record-overlap");
     let mut config = config();
@@ -1088,32 +1071,6 @@ fn an_item_log_entry_writes_its_estimate_with_its_unit() {
     }
     for item in &itemized(&store, &chat, &message).items {
         assert_eq!(item.candidate.estimate.unit, Unit::Tokens);
-    }
-}
-
-#[test]
-fn an_estimate_missing_its_unit_reads_back_in_tokens() {
-    let store = scratch("record-estimate-missing-unit");
-    let mut config = config();
-    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
-    add_user_turn(&mut chat, "Hello there.");
-    let counts = Counts(4321, Method::TokenCount);
-    let (message, _) = generate_priced(&store, &config, &mut chat, "A reply.", &counts, None);
-    rewrite_item_log(&store, |entry| {
-        entry["estimate"].as_object_mut().unwrap().shift_remove("unit");
-    });
-    rewrite_record(&store, &message, |record| {
-        record["count"].as_object_mut().unwrap().shift_remove("unit");
-    });
-    let itemization = itemize(&store, &chat, &message);
-    assert_eq!(itemization.status, ItemizationStatus::Recorded);
-    let prompt = itemization.prompt.unwrap();
-    let count = prompt.snapshot.measured_count.unwrap();
-    assert_eq!((count.unit, count.value), (Unit::Tokens, Some(4321)));
-    assert_eq!(prompt.items.len(), 2);
-    for item in &prompt.items {
-        assert_eq!(item.candidate.estimate.unit, Unit::Tokens);
-        assert!(item.candidate.estimate.value.unwrap() > 0);
     }
 }
 

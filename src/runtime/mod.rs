@@ -5,7 +5,6 @@ mod error;
 mod generation;
 mod history;
 mod inspection;
-mod migration;
 mod provider;
 mod references;
 mod streaming;
@@ -110,11 +109,9 @@ struct Shared {
     cleanups: Vec<String>,
     writing: Vec<String>,
     sweeping: Vec<String>,
-    migrating: Vec<String>,
     loading: Vec<String>,
     failing: HashSet<String>,
     unswept: HashSet<String>,
-    aliases: HashMap<String, String>,
     next_write: Instant,
     openings: u64,
     requests: u64,
@@ -155,26 +152,19 @@ impl Shared {
     }
 
     fn closing(&self, id: &str) -> bool {
-        self.busy(id)
-            || self.rewrites.iter().any(|rewrite| rewrite.failed && self.resolve(&rewrite.id) == self.resolve(id))
+        self.busy(id) || self.rewrites.iter().any(|rewrite| rewrite.failed && rewrite.id == id)
     }
 
     fn busy(&self, id: &str) -> bool {
-        let id = self.resolve(id);
-        self.closed.contains_key(&id)
-            || (self.writing.iter().chain(&self.sweeping).chain(&self.migrating)).any(|other| self.resolve(other) == id)
+        self.closed.contains_key(id) || self.writing.iter().chain(&self.sweeping).any(|other| other == id)
     }
 
     fn streams(&self) -> bool {
         self.registered_chats.values().chain(&self.temporary_chat).any(|chat| chat.streaming)
     }
 
-    fn resolve(&self, id: &str) -> String {
-        self.aliases.get(id).map_or(id, String::as_str).to_owned()
-    }
-
     fn queued_rewrites(&self, id: &str) -> Vec<Rewrite> {
-        (self.rewrites.iter()).filter(|rewrite| self.resolve(&rewrite.id) == id).cloned().collect()
+        (self.rewrites.iter()).filter(|rewrite| rewrite.id == id).cloned().collect()
     }
 
     fn publish(&self, event: StreamEvent) {
@@ -203,7 +193,6 @@ pub struct Runtime {
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
-    steps: &'static [chat::Step],
 }
 
 fn create_dir(dir: &Path) -> Result<()> {
@@ -243,7 +232,7 @@ fn ids(ids: &[String]) -> Vec<&str> {
     ids.iter().map(String::as_str).collect()
 }
 
-type Opened = (Option<ChatView>, String, Option<(u64, chat::Reader)>);
+type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
 
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     Ok(chat.message_turn(message_id)?.id.clone())
@@ -278,9 +267,8 @@ impl Runtime {
         create_parent(&paths.config_file)?;
         create_parent(&paths.chats_dir)?;
         create_dir(&paths.chats_dir)?;
-        let (mut config, held) = Config::load_holding_keys(&paths.config_file)?;
+        let config = Config::load(&paths.config_file)?;
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
-        accounts::adopt_config_keys(&auth, &mut config, held)?;
         let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
         info!(
             "Prepared the runtime: config {}, chats {} ({} cataloged), tokenizers {}",
@@ -303,11 +291,9 @@ impl Runtime {
                     cleanups: Vec::new(),
                     writing: Vec::new(),
                     sweeping: Vec::new(),
-                    migrating: Vec::new(),
                     loading: Vec::new(),
                     failing: HashSet::new(),
                     unswept: HashSet::new(),
-                    aliases: HashMap::new(),
                     next_write: Instant::now() + writer::WRITE_INTERVAL,
                     openings: 0,
                     requests: 0,
@@ -324,7 +310,6 @@ impl Runtime {
             auth,
             agent: crate::transport::agent(),
             vocabularies,
-            steps: chat::STEPS,
         })
     }
 
@@ -384,8 +369,11 @@ impl Runtime {
 
     fn chat_path(&self, shared: &Shared, chat: &Chat) -> PathBuf {
         let listed = shared.catalog.get(&chat.id).map(|entry| entry.path.clone());
-        let file = listed.filter(|path| path.extension().is_some_and(|extension| extension == "db"));
-        file.unwrap_or_else(|| self.paths.chats_dir.join(chat::file_name(chat.time_created, &chat.id)))
+        listed.unwrap_or_else(|| self.paths.chats_dir.join(chat::file_name(chat.time_created, &chat.id)))
+    }
+
+    fn listed_path(&self, id: &str) -> Result<PathBuf> {
+        self.lock().catalog.get(id).map(|entry| entry.path.clone()).ok_or(Error::ChatNotFound)
     }
 
     pub fn create_chat(&self, name: Option<String>) -> String {
@@ -433,32 +421,31 @@ impl Runtime {
             move |runtime| runtime.load_chat(&opening, true, rows),
             move |runtime, done| {
                 let (event, rest) = match done.unwrap_or(Err(Error::Panicked("open"))) {
-                    Ok((view, id, rest)) => {
+                    Ok((view, rest)) => {
                         let view = Box::new(view.expect("an open asked for a view gets one"));
-                        let rest = rest.map(|rest| (id.clone(), rest));
-                        (StreamEvent::Opened { chat_id: requested, id, view }, rest)
+                        (StreamEvent::Opened { chat_id: requested.clone(), view }, rest)
                     }
-                    Err(error) => (StreamEvent::OpenFailed { chat_id: requested, error }, None),
+                    Err(error) => (StreamEvent::OpenFailed { chat_id: requested.clone(), error }, None),
                 };
                 runtime.lock().publish(event);
-                if let Some((id, (opening, reader))) = rest {
-                    runtime.start_load(id, opening, reader);
+                if let Some((opening, reader)) = rest {
+                    runtime.start_load(requested, opening, reader);
                 }
             },
         );
     }
 
     pub fn open_chat(&self, id: &str) -> Result<Chat> {
-        let (_, id, rest) = self.load_chat(id, false, usize::MAX)?;
+        let (_, rest) = self.load_chat(id, false, usize::MAX)?;
         if let Some((opening, reader)) = rest
-            && let Err(error) = self.load_rest(&id, opening, reader)
+            && let Err(error) = self.load_rest(id, opening, reader)
         {
-            return Err(self.fail_load(&id, opening, error).unwrap_or(Error::ChatNotLoaded));
+            return Err(self.fail_load(id, opening, error).unwrap_or(Error::ChatNotLoaded));
         }
-        while self.lock().open_chat(&id).is_some_and(|chat| chat.unloaded.is_some()) {
+        while self.lock().open_chat(id).is_some_and(|chat| chat.unloaded.is_some()) {
             thread::sleep(SAVING_POLL);
         }
-        self.lock().open_chat(&id).cloned().ok_or(Error::ChatNotLoaded)
+        self.lock().open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
     }
 
     fn start_load(&self, id: String, opening: u64, reader: chat::Reader) {
@@ -526,26 +513,24 @@ impl Runtime {
     }
 
     fn load_chat(&self, id: &str, viewed: bool, rows: usize) -> Result<Opened> {
-        let reopened =
-            |runtime: &Runtime, id: String| Ok((viewed.then(|| runtime.chat_view(&id)).transpose()?, id, None));
-        let id = self.lock().resolve(id);
-        if self.normalize_if_open(&id) {
-            return reopened(self, id);
+        let reopened = |runtime: &Runtime| Ok((viewed.then(|| runtime.chat_view(id)).transpose()?, None));
+        if self.normalize_if_open(id) {
+            return reopened(self);
         }
         loop {
             let mut shared = self.lock();
-            if !shared.closing(&id) {
-                shared.loading.push(id.clone());
+            if !shared.closing(id) {
+                shared.loading.push(id.to_owned());
                 break;
             }
             drop(shared);
             thread::sleep(SAVING_POLL);
         }
-        let _loading = Loading { runtime: self, id: id.clone() };
-        let (path, id) = self.migrate_chat(&id)?;
+        let _loading = Loading { runtime: self, id: id.to_owned() };
+        let path = self.listed_path(id)?;
         let (config, queued) = {
             let shared = self.lock();
-            (shared.config.clone(), shared.queued_rewrites(&id))
+            (shared.config.clone(), shared.queued_rewrites(id))
         };
         let amend =
             |state: &mut chat::State| queued.iter().fold(false, |changed, rewrite| (rewrite.apply)(state) | changed);
@@ -553,22 +538,21 @@ impl Runtime {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
-        accounts::adopt_chat_key(&self.auth, &mut chat, &config)?;
         chat.prompt_total = self.recorded_prompt_total(&chat, &path)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
         let opening;
         {
             let mut guard = self.lock();
             let shared = &mut *guard;
-            if shared.open_chat(&id).is_some() {
+            if shared.open_chat(id).is_some() {
                 drop(guard);
-                self.normalize_if_open(&id);
-                return reopened(self, id);
+                self.normalize_if_open(id);
+                return reopened(self);
             }
             if !path.exists() {
                 return Err(Error::ChatNotFound);
             }
-            let rewrites = shared.queued_rewrites(&id);
+            let rewrites = shared.queued_rewrites(id);
             let later = rewrites.iter().filter(|rewrite| !queued.iter().any(|applied| applied.same(rewrite)));
             if later.fold(false, |changed, rewrite| (rewrite.apply)(&mut chat.state) | changed) {
                 chat.normalize_state(&shared.config);
@@ -577,11 +561,11 @@ impl Runtime {
             shared.rewrites.retain(|pending| !rewrites.iter().any(|rewrite| rewrite.same(pending)));
             let chat = shared.opening(chat);
             opening = chat.opening;
-            shared.registered_chats.insert(id.clone(), chat);
+            shared.registered_chats.insert(id.to_owned(), chat);
             info!("Opened chat {id}");
         }
-        self.start_connection_metadata_refresh(&id);
-        Ok((view, id, reader.map(|reader| (opening, reader))))
+        self.start_connection_metadata_refresh(id);
+        Ok((view, reader.map(|reader| (opening, reader))))
     }
 
     fn normalize_if_open(&self, id: &str) -> bool {
@@ -639,51 +623,37 @@ impl Runtime {
     fn pending(&self, counted: impl Fn(&Rewrite) -> bool) -> Vec<String> {
         let shared = self.lock();
         let rewrites = shared.rewrites.iter().filter(|rewrite| counted(rewrite)).map(|rewrite| &rewrite.id);
-        let mut pending: Vec<String> = shared.closed.keys().chain(rewrites).chain(&shared.migrating).cloned().collect();
+        let mut pending: Vec<String> = shared.closed.keys().chain(rewrites).cloned().collect();
         pending.sort_unstable();
         pending.dedup();
         pending
     }
 
     pub fn delete_chat(&self, id: &str) -> Result<()> {
-        let id = self.lock().resolve(id);
-        let (path, file) = {
-            let shared = self.lock();
-            let entry = shared.catalog.get(&id);
-            let file = entry.map(|entry| {
-                self.paths.chats_dir.join(chat::file_name(entry.meta.time_created, &chat::migrated_id(&id)))
-            });
-            (entry.map_or_else(|| self.paths.chats_dir.join(&id), |entry| entry.path.clone()), file)
-        };
-        let deletable = |shared: &Shared| if shared.closing(&id) { Err(Error::ChatSaving) } else { Ok(()) };
+        let path = self.lock().catalog.get(id).map(|entry| entry.path.clone());
+        let deletable = |shared: &Shared| if shared.closing(id) { Err(Error::ChatSaving) } else { Ok(()) };
         deletable(&self.lock())?;
-        if !path.exists() {
+        let Some(path) = path.filter(|path| path.exists()) else {
             return Err(Error::ChatNotFound);
-        }
+        };
         let streaming = {
             let shared = self.lock();
             deletable(&shared)?;
-            shared.registered_chats.get(&id).is_some_and(|chat| chat.streaming)
+            shared.registered_chats.get(id).is_some_and(|chat| chat.streaming)
         };
         if streaming {
-            self.stop_running(&id)?;
+            self.stop_running(id)?;
         }
         let mut guard = self.lock();
         let shared = &mut *guard;
         deletable(shared)?;
-        shared.registered_chats.remove(&id);
-        shared.catalog.remove(&id);
-        shared.cleanups.retain(|cleanup| *cleanup != id);
-        shared.unswept.remove(&id);
-        shared.failing.remove(&id);
-        let aliases = &shared.aliases;
-        shared.rewrites.retain(|rewrite| aliases.get(&rewrite.id).unwrap_or(&rewrite.id) != &id);
-        if path.is_dir() {
-            fs::remove_dir_all(&path).map_err(io_error(&path))?;
-        }
-        for file in std::iter::once(&path).chain(&file).filter(|file| !file.is_dir()) {
-            chat::remove_files(file).map_err(io_error(file))?;
-        }
+        shared.registered_chats.remove(id);
+        shared.catalog.remove(id);
+        shared.cleanups.retain(|cleanup| cleanup != id);
+        shared.unswept.remove(id);
+        shared.failing.remove(id);
+        shared.rewrites.retain(|rewrite| rewrite.id != id);
+        chat::remove_files(&path).map_err(io_error(&path))?;
         info!("Deleted chat {id}");
         Ok(())
     }
@@ -980,7 +950,6 @@ impl Runtime {
             auth: Arc::clone(&self.auth),
             agent: self.agent.clone(),
             vocabularies: Arc::clone(&self.vocabularies),
-            steps: self.steps,
         }
     }
 

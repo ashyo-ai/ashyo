@@ -1,10 +1,8 @@
 use log::debug;
 use serde_json::{Map, Value};
 
-use super::load::{API_KEY, HeldKey};
-use super::{Config, Error, Kind, Refusal, Result};
+use super::{Config, Error, Kind, Result};
 use crate::chat::{self, SettingsPatch, State, parse_settings};
-use crate::text::is_blank;
 
 const PATH: &str = "config.defaults";
 
@@ -55,35 +53,15 @@ fn read_error(error: chat::Error) -> Error {
     }
 }
 
-const HOLDER: &str = "Defaults";
-
-pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<(State, Option<HeldKey>)> {
+pub(super) fn load(root: &Map<String, Value>, config: &Config) -> Result<State> {
     let Some(value) = root.get("defaults") else {
-        return Ok((State::default(), None));
+        return Ok(State::default());
     };
     let mut object = state_value(&State::default());
     overlay(&mut object, value);
     let mut defaults = parse_settings(&object, PATH).map_err(read_error)?;
-    let overrides = &mut defaults.connection.overrides;
-    let at = overrides.keys().position(|key| key == API_KEY).unwrap_or_default();
-    let key = overrides.shift_remove(API_KEY);
     defaults.validate(config, PATH)?;
-    let held = match (key, defaults.provider(config)) {
-        (None, _) => None,
-        (Some(key), None) => {
-            defaults.connection.overrides.shift_insert(at, API_KEY.to_owned(), key);
-            None
-        }
-        (Some(Value::String(key)), Some(provider)) if !is_blank(&key) => {
-            Some(HeldKey { holder: HOLDER.to_owned(), provider, key })
-        }
-        (Some(Value::String(_) | Value::Null), Some(_)) => None,
-        (Some(_), Some(_)) => {
-            let path = format!("{PATH}.connection.overrides.{API_KEY}");
-            return Err(Error::InvalidValue { path, reason: Refusal::WrongType, field: None });
-        }
-    };
-    Ok((defaults, held))
+    Ok(defaults)
 }
 
 pub(super) fn save(defaults: &State) -> Map<String, Value> {

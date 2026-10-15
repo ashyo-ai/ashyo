@@ -1,9 +1,8 @@
 use log::{info, warn};
 use serde_json::{Value, json};
 
-use crate::auth::{self, API_KEY, OAUTH};
-use crate::chat::Chat;
-use crate::config::{Config, HeldKey, HeldKeys, ProviderKey};
+use crate::auth::{API_KEY, OAUTH};
+use crate::config::ProviderKey;
 use crate::provider::CredentialState;
 use crate::report::Chain;
 use crate::text::is_blank;
@@ -11,37 +10,6 @@ use crate::view::CredentialRow;
 
 use super::references::{Op, Referent};
 use super::{Result, Runtime};
-
-fn adopt(store: &auth::Store, held: &HeldKey) -> Result<String> {
-    let account = store.adopt_key(held.provider, &held.holder, &held.key)?;
-    info!("Moved the API key of {:?} to {:?} account {account:?}", held.holder, held.provider.label());
-    Ok(account)
-}
-
-pub(super) fn adopt_config_keys(store: &auth::Store, config: &mut Config, held: HeldKeys) -> Result<()> {
-    for held in &held.presets {
-        let account = adopt(store, held)?;
-        let preset = (config.connection_presets.iter_mut())
-            .find(|preset| preset.name == held.holder)
-            .expect("a held key's preset is loaded");
-        preset.account = Some(account);
-    }
-    if let Some(held) = &held.defaults {
-        let account = adopt(store, held)?;
-        let mut defaults = config.defaults.clone();
-        defaults.set_account(config, Some(&account));
-        config.defaults = defaults;
-    }
-    Ok(())
-}
-
-pub(super) fn adopt_chat_key(store: &auth::Store, chat: &mut Chat, config: &Config) -> Result<()> {
-    if let Some(held) = chat.take_held_key(config) {
-        let account = adopt(store, &held)?;
-        chat.state.set_account(config, Some(&account));
-    }
-    Ok(())
-}
 
 impl Runtime {
     pub fn accounts(&self, provider: ProviderKey) -> Result<Vec<String>> {

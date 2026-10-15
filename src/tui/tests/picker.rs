@@ -314,7 +314,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
     let arrive = |app: &mut App, id: &str| {
         app.runtime.open_chat(id).unwrap();
         let view = Box::new(app.runtime.chat_view(id).unwrap());
-        app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), id: id.to_owned(), view });
+        app.handle_event(StreamEvent::Opened { chat_id: id.to_owned(), view });
         wait_until(app, |app| app.quit || app.opening.iter().all(|(opening, _)| opening != id));
     };
     let pick = |app: &mut App, ids: &[&String]| {

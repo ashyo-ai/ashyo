@@ -91,7 +91,6 @@ pub enum StreamEvent {
     Rescanned,
     Opened {
         chat_id: String,
-        id: String,
         view: Box<ChatView>,
     },
     OpenFailed {

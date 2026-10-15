@@ -8,7 +8,6 @@ use super::node::{
 };
 use super::refusal::Refusal;
 use super::schema::*;
-use super::value::normalize_optional_string;
 use super::{Config, Error, LORE_BOOK, Result, VERSION, builtin, defaults};
 use crate::files::read_optional;
 use crate::text::is_blank;
@@ -73,21 +72,6 @@ fn no_check(_: &Map<String, Value>, _: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct HeldKey {
-    pub(crate) holder: String,
-    pub(crate) provider: ProviderKey,
-    pub(crate) key: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct HeldKeys {
-    pub(crate) presets: Vec<HeldKey>,
-    pub(crate) defaults: Option<HeldKey>,
-}
-
-pub(crate) const API_KEY: &str = "api_key";
-
 pub(super) fn check_preset_keys(
     object: &Map<String, Value>,
     path: &str,
@@ -101,36 +85,6 @@ pub(super) fn check_preset_keys(
     let key: ProviderKey = decode(&object["provider"], path, "provider")?;
     let provider = builtin::provider(key);
     check_keys(object, path, |key| admits(key, &provider))
-}
-
-fn check_connection_preset(object: &Map<String, Value>, path: &str) -> Result<()> {
-    check_preset_keys(object, path, |key, provider| key == API_KEY || ConnectionPreset::persists(key, provider))
-}
-
-fn connection_presets(root: &Map<String, Value>) -> Result<(Vec<ConnectionPreset>, Vec<HeldKey>)> {
-    const PATH: &str = "config.connection_presets";
-    let mut value = root.get("connection_presets").cloned();
-    let mut held = Vec::new();
-    if let Some(Value::Array(presets)) = &mut value {
-        for (index, element) in presets.iter_mut().enumerate() {
-            let path = format!("{PATH}[{index}]");
-            let Some(object) = element.as_object_mut() else {
-                continue;
-            };
-            check_connection_preset(object, &path)?;
-            let Some(key) = object.shift_remove(API_KEY) else {
-                continue;
-            };
-            let key = normalize_optional_string(decode(&key, &path, API_KEY)?);
-            let name: String = decode(&object["name"], &path, "name")?;
-            let provider = decode(&object["provider"], &path, "provider")?;
-            if let Some(key) = key {
-                held.push(HeldKey { holder: name, provider, key });
-            }
-        }
-    }
-    let presets = items(value.as_ref(), PATH, Vec::new(), check_connection_preset)?;
-    Ok((presets, held))
 }
 
 fn shipped<T: Shipped>(root: &Map<String, Value>) -> Result<Vec<T>> {
@@ -165,24 +119,13 @@ fn sampler_presets(root: &Map<String, Value>) -> Result<SamplerPresets> {
 
 impl Config {
     pub fn load(path: &Path) -> Result<Config> {
-        Ok(Config::load_holding_keys(path)?.0)
-    }
-
-    pub(crate) fn load_holding_keys(path: &Path) -> Result<(Config, HeldKeys)> {
         match read_optional(path)? {
-            Some(text) => {
-                let value: Value = serde_json::from_str(&text).map_err(Error::Parse)?;
-                Config::from_value_holding_keys(&value)
-            }
-            None => Ok((Config::default(), HeldKeys::default())),
+            Some(text) => Config::from_value(&serde_json::from_str(&text).map_err(Error::Parse)?),
+            None => Ok(Config::default()),
         }
     }
 
     pub fn from_value(value: &Value) -> Result<Config> {
-        Ok(Config::from_value_holding_keys(value)?.0)
-    }
-
-    fn from_value_holding_keys(value: &Value) -> Result<(Config, HeldKeys)> {
         let root = as_object(value, "config")?;
         check_keys(root, "config", |key| TOP_LEVEL_KEYS.contains(&key))?;
         let version = match root.get("version") {
@@ -195,7 +138,10 @@ impl Config {
         let ui: Ui = singleton(root, "ui")?;
         let backend: Backend = singleton(root, "backend")?;
         let providers = builtin::providers();
-        let (connection_presets, presets) = connection_presets(root)?;
+        let connection_presets =
+            items(root.get("connection_presets"), "config.connection_presets", Vec::new(), |object, path| {
+                check_preset_keys(object, path, ConnectionPreset::persists)
+            })?;
         let sampler_globals: SamplerGlobals = singleton(root, "sampler_globals")?;
         let sampler_presets = sampler_presets(root)?;
         let lore_books = items(root.get("lore_books"), "config.lore_books", Vec::new(), no_check)?;
@@ -216,9 +162,7 @@ impl Config {
             lore_books,
             defaults: Default::default(),
         };
-        let (defaults, key) = defaults::load(root, &config)?;
-        config.defaults = defaults;
-        let held = HeldKeys { presets, defaults: key };
-        Ok((config, held))
+        config.defaults = defaults::load(root, &config)?;
+        Ok(config)
     }
 }

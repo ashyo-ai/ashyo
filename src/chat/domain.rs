@@ -186,10 +186,6 @@ fn check_label(label: &str) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn valid_label(label: &str) -> bool {
-    label.trim() == label && one_line(label)
-}
-
 pub fn collapse_extra_whitespace(text: &str) -> String {
     text.split(WHITESPACE).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
 }

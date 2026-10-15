@@ -6,7 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Map, Value, json};
 
-use super::{API_KEY, Error, NO_CREDENTIAL, Result, VERSION};
+use super::{Error, NO_CREDENTIAL, Result, VERSION};
 use crate::chat::collapse_extra_whitespace;
 use crate::files::{create_dir_with_mode, io_error, read_optional, write_atomic_with_mode};
 use crate::provider::ProviderKey;
@@ -270,28 +270,6 @@ impl Store {
                 providers.expect("a loaded envelope").shift_remove(provider.name());
             }
             Ok(((), vec![(provider.name().to_owned(), name.to_owned())]))
-        })
-    }
-
-    pub(crate) fn adopt_key(&self, provider: ProviderKey, name: &str, key: &str) -> Result<String> {
-        let base = account_name(name).unwrap_or_else(|_| "Account".to_owned());
-        self.change(|sidecar, _| {
-            let accounts = sidecar.provider_mut(provider.name());
-            let holding =
-                accounts.iter().find(|(_, entry)| entry["type"] == API_KEY && entry[API_KEY].as_str() == Some(key));
-            if let Some((name, _)) = holding {
-                return Ok((name.clone(), Vec::new()));
-            }
-            let name = (1..)
-                .map(|n| match n {
-                    1 => base.clone(),
-                    n => format!("{base}-{n}"),
-                })
-                .find(|name| !accounts.contains_key(name))
-                .expect("some suffix is free");
-            accounts.insert(name.clone(), json!({"type": API_KEY, API_KEY: key}));
-            let written = (provider.name().to_owned(), name.clone());
-            Ok((name, vec![written]))
         })
     }
 }

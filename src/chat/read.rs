@@ -1,66 +1,17 @@
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::Arc;
-
 use serde_json::{Map, Value};
 
-use super::domain::valid_label;
-use super::journal::{MESSAGES, read_journal, replay};
 use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Overrides, ParticipantSelection, Participants, Prompt,
-    Result, Role, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
+    Error, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
+    TemplateSelection, TreeViewKind,
 };
 use crate::config::Refusal;
-use crate::files::read_optional;
 
-const META_KEYS: &[&str] = &[
-    "kind",
-    "id",
-    "name",
-    "time_created",
-    "time_modified",
-    "time_saved",
-    "duration",
-    "turn_count",
-    "last_message_excerpt",
-    "persona",
-    "personas",
-    "character",
-    "characters",
-];
 const SETTINGS_KEYS: &[&str] = &["connection", "samplers", "prompt", "participants"];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
-const SAMPLER_SELECTION_KEYS: &[&str] = &["preset", "overrides", "hidden_groups"];
 const PROMPT_KEYS: &[&str] = &["system_prompt", "context_template", "instruct_template"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
 const PARTICIPANTS_KEYS: &[&str] = &["persona", "character"];
-const TURN_KEYS: &[&str] =
-    &["kind", "id", "parent", "label", "enabled", "time_created", "time_modified", "active_message", "alternates"];
-const MESSAGE_KEYS: &[&str] = &[
-    "id",
-    "role",
-    "participant",
-    "time_created",
-    "time_modified",
-    "content",
-    "content_tokens",
-    "content_hash",
-    "generated",
-    "moved",
-];
-const MODEL_KEYS: &[&str] = &[
-    "provider",
-    "model",
-    "reasoning",
-    "completion_tokens",
-    "reasoning_tokens",
-    "reasoning_hash",
-    "content_duration",
-    "reasoning_duration",
-    "reply_received_time",
-    "finish_reason",
-];
 
 fn invalid(path: String) -> Error {
     Error::InvalidValue { path, reason: Refusal::WrongType }
@@ -111,10 +62,6 @@ impl<'a> Object<'a> {
         Object::new(self.get(key)?, self.path(key), &[known])
     }
 
-    fn array(&self, key: &str) -> Result<&'a Vec<Value>> {
-        self.decode(key, Value::as_array)
-    }
-
     fn kind(&self, kind: &str) -> Result<()> {
         self.decode("kind", |value| (value.as_str() == Some(kind)).then_some(()))
     }
@@ -124,50 +71,12 @@ fn string(value: &Value) -> Option<String> {
     value.as_str().map(str::to_owned)
 }
 
-fn timestamp(value: &Value) -> Option<Timestamp> {
-    value.as_str().and_then(Timestamp::parse)
-}
-
 fn overrides(value: &Value) -> Option<Overrides> {
     value.as_object().cloned()
 }
 
-fn strings(object: &Object<'_>, key: &str, valid: impl Fn(&str) -> bool) -> Result<Vec<String>> {
-    object
-        .array(key)?
-        .iter()
-        .enumerate()
-        .map(|(index, element)| {
-            element
-                .as_str()
-                .filter(|text| valid(text))
-                .map(str::to_owned)
-                .ok_or_else(|| invalid(format!("{}[{index}]", object.path(key))))
-        })
-        .collect()
-}
-
 fn parse_json(text: &str, path: &str) -> Result<Value> {
     serde_json::from_str(text).map_err(|error| Error::Parse { path: path.to_owned(), error })
-}
-
-fn meta(value: &Value) -> Result<Meta> {
-    let object = Object::new(value, "meta".to_owned(), &[META_KEYS])?;
-    object.kind("meta")?;
-    Ok(Meta {
-        id: object.decode("id", string)?,
-        name: object.nullable("name", string)?,
-        time_created: object.decode("time_created", timestamp)?,
-        time_modified: object.nullable("time_modified", timestamp)?,
-        time_saved: object.nullable("time_saved", timestamp)?,
-        duration: object.decode("duration", Value::as_u64)?,
-        turn_count: object.decode("turn_count", Value::as_u64)?,
-        last_message_excerpt: object.decode("last_message_excerpt", string)?,
-        persona: object.decode("persona", string)?,
-        personas: strings(&object, "personas", |_| true)?,
-        character: object.decode("character", string)?,
-        characters: strings(&object, "characters", |_| true)?,
-    })
 }
 
 fn selection(object: &Object<'_>, key: &str) -> Result<Selection> {
@@ -176,11 +85,8 @@ fn selection(object: &Object<'_>, key: &str) -> Result<Selection> {
 }
 
 fn sampler_selection(object: &Object<'_>, key: &str) -> Result<SamplerSelection> {
-    let object = object.object(key, SAMPLER_SELECTION_KEYS)?;
-    Ok(SamplerSelection {
-        preset: object.nullable("preset", string)?,
-        overrides: object.decode("overrides", overrides)?,
-    })
+    let Selection { preset, overrides } = selection(object, key)?;
+    Ok(SamplerSelection { preset, overrides })
 }
 
 fn template_selection(object: &Object<'_>, key: &str) -> Result<TemplateSelection> {
@@ -237,157 +143,6 @@ pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
     settings(&Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?)
 }
 
-fn role(value: &Value) -> Option<Role> {
-    match value.as_str()? {
-        "user" => Some(Role::User),
-        "assistant" => Some(Role::Assistant),
-        "system" => Some(Role::System),
-        _ => None,
-    }
-}
-
-fn message(value: &Value, path: String) -> Result<Message> {
-    let object = Object::new(value, path, &[MESSAGE_KEYS, MODEL_KEYS])?;
-    let generated = object.decode("generated", Value::as_bool)?;
-    let object = if generated { object } else { Object::new(value, object.path, &[MESSAGE_KEYS])? };
-    let id = object.decode("id", string)?;
-    let role = object.decode("role", role)?;
-    let participant = object.decode("participant", string)?;
-    let time_created = object.decode("time_created", timestamp)?;
-    let time_modified = object.nullable("time_modified", timestamp)?;
-    let content = Arc::new(object.decode("content", string)?);
-    let content_tokens = object.nullable("content_tokens", Value::as_u64)?;
-    let content_hash = object.nullable("content_hash", string)?;
-    let moved = object.optional("moved", Value::as_bool)?.unwrap_or_default();
-    if !generated {
-        return Ok(Message::Human(HumanMessage {
-            id,
-            role,
-            participant,
-            time_created,
-            time_modified,
-            content,
-            content_tokens,
-            content_hash,
-            moved,
-        }));
-    }
-    Ok(Message::Model(ModelMessage {
-        id,
-        role,
-        participant,
-        time_created,
-        time_modified,
-        content,
-        content_tokens,
-        content_hash,
-        provider: object.nullable("provider", string)?,
-        model: object.nullable("model", string)?,
-        reasoning: object.decode("reasoning", string)?,
-        completion_tokens: object.decode("completion_tokens", Value::as_u64)?,
-        reasoning_tokens: object.decode("reasoning_tokens", Value::as_u64)?,
-        reasoning_hash: object.nullable("reasoning_hash", string)?,
-        content_duration: object.decode("content_duration", Value::as_f64)?,
-        reasoning_duration: object.decode("reasoning_duration", Value::as_f64)?,
-        reply_received_time: object.nullable("reply_received_time", timestamp)?,
-        finish_reason: object.nullable("finish_reason", string)?,
-        moved,
-    }))
-}
-
-fn turn(value: &Value, path: String) -> Result<Turn> {
-    let object = Object::new(value, path, &[TURN_KEYS])?;
-    object.kind("turn")?;
-    let id = object.decode("id", string)?;
-    let parent = object.optional("parent", string)?;
-    let label =
-        object.optional("label", |value| value.as_str().filter(|label| valid_label(label)).map(str::to_owned))?;
-    let enabled = object.decode("enabled", Value::as_bool)?;
-    let time_created = object.decode("time_created", timestamp)?;
-    let time_modified = object.nullable("time_modified", timestamp)?;
-    let active_message = object.get("active_message")?;
-    let alternates_path = object.path("alternates");
-    let alternates = object
-        .array("alternates")?
-        .iter()
-        .enumerate()
-        .map(|(index, element)| message(element, format!("{alternates_path}[{index}]")))
-        .collect::<Result<Vec<_>>>()?;
-    let active_message = match active_message {
-        Value::Null if alternates.is_empty() => None,
-        value => Some(
-            value
-                .as_u64()
-                .and_then(|index| usize::try_from(index).ok())
-                .filter(|&index| index < alternates.len())
-                .ok_or_else(|| invalid(object.path("active_message")))?,
-        ),
-    };
-    Ok(Turn { id, parent, label, enabled, time_created, time_modified, active_message, alternates })
-}
-
-pub fn parse_meta(text: &str) -> Result<Meta> {
-    meta(&parse_json(text, "meta")?)
-}
-
 pub fn parse_state(text: &str) -> Result<State> {
     state(&parse_json(text, "state")?)
-}
-
-pub fn parse_messages(text: &str) -> Result<Vec<Turn>> {
-    parse_lines(text.lines())
-}
-
-fn parse_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Result<Vec<Turn>> {
-    let turns = lines
-        .enumerate()
-        .map(|(index, line)| {
-            let path = format!("messages[{index}]");
-            turn(&parse_json(line, &path)?, path)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    check_tree(&turns)?;
-    Ok(turns)
-}
-
-pub(super) fn check_tree(turns: &[Turn]) -> Result<()> {
-    let parents: HashMap<&str, Option<&str>> =
-        (turns.iter()).map(|turn| (turn.id.as_str(), turn.parent.as_deref())).collect();
-    let mut rooted: HashSet<&str> = HashSet::new();
-    for (index, turn) in turns.iter().enumerate() {
-        let mut chain = vec![turn.id.as_str()];
-        let mut parent = turn.parent.as_deref();
-        while let Some(id) = parent.filter(|id| !rooted.contains(id)) {
-            match parents.get(id) {
-                Some(&next) if chain.len() <= turns.len() => {
-                    chain.push(id);
-                    parent = next;
-                }
-                _ => return Err(invalid(format!("messages[{index}].parent"))),
-            }
-        }
-        rooted.extend(chain);
-    }
-    Ok(())
-}
-
-impl Bundle {
-    pub fn read(dir: &Path) -> Result<Bundle> {
-        let meta = read_optional(&dir.join("meta.json"))?.ok_or_else(|| Error::NotAChat { dir: dir.to_owned() })?;
-        let required = |name: &str| {
-            let path = dir.join(name);
-            read_optional(&path)?.ok_or(Error::MissingFile { path })
-        };
-        let state = required("state.json")?;
-        let messages = required(MESSAGES)?;
-        let journal = read_journal(dir)?;
-        let turns = parse_lines(replay(&messages, &journal)?.into_iter())?;
-        let bundle = Bundle { meta: parse_meta(&meta)?, state: parse_state(&state)?, turns };
-        if let Some(leaf) = &bundle.state.leaf
-            && !bundle.turns.iter().any(|turn| &turn.id == leaf)
-        {
-            return Err(invalid("state.leaf".to_owned()));
-        }
-        Ok(bundle)
-    }
 }

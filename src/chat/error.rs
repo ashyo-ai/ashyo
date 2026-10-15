@@ -10,14 +10,14 @@ pub enum Error {
     Io { path: PathBuf, error: io::Error },
     #[error("{} is not a chat", .dir.display())]
     NotAChat { dir: PathBuf },
-    #[error("missing chat file {}", .path.display())]
-    MissingFile { path: PathBuf },
     #[error("chat database {}: {error}", .path.display())]
     Database { path: PathBuf, error: rusqlite::Error },
-    #[error("chat database {} records no format version", .path.display())]
-    Unversioned { path: PathBuf },
-    #[error("chat {} has format version {version}, newer than the {known} this app reads", .path.display())]
-    NewerFormat { path: PathBuf, version: usize, known: usize },
+    #[error(
+        "chat {} has format version {version}, not the {} this app reads",
+        .path.display(),
+        super::database::VERSION
+    )]
+    FormatVersion { path: PathBuf, version: i64 },
     #[error("chat id {id:?} is not a UUID")]
     InvalidId { id: String },
     #[error("neither XDG_DATA_HOME nor HOME is set")]
@@ -101,10 +101,8 @@ impl Error {
             | Error::ReasoningNotModel => true,
             Error::Io { .. }
             | Error::NotAChat { .. }
-            | Error::MissingFile { .. }
             | Error::Database { .. }
-            | Error::Unversioned { .. }
-            | Error::NewerFormat { .. }
+            | Error::FormatVersion { .. }
             | Error::InvalidId { .. }
             | Error::NoDataDir
             | Error::Parse { .. }
@@ -123,10 +121,8 @@ impl Error {
             Error::Config(error) => error.path(),
             Error::Io { .. }
             | Error::NotAChat { .. }
-            | Error::MissingFile { .. }
             | Error::Database { .. }
-            | Error::Unversioned { .. }
-            | Error::NewerFormat { .. }
+            | Error::FormatVersion { .. }
             | Error::InvalidId { .. }
             | Error::NoDataDir
             | Error::Parse { .. }

@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+use std::fs;
+
 use ashyo::chat::{
     Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
     Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
@@ -118,5 +120,6 @@ pub fn participants_state(persona: &str, character: &str) -> State {
 }
 
 pub fn write(paths: &Paths, bundle: &Bundle) {
-    bundle.write(&paths.chats_dir.join(&bundle.meta.id)).unwrap();
+    fs::create_dir_all(&paths.chats_dir).unwrap();
+    bundle.save(&paths.chats_dir.join(format!("{}.db", bundle.meta.id))).unwrap();
 }

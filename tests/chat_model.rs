@@ -523,7 +523,7 @@ fn a_label_is_trimmed_and_replaces_the_one_before() {
     let saved = chat.clone();
     chat.label_turn("y", "  checkpoint \t").unwrap();
     assert_eq!(chat, saved, "its own label changes nothing");
-    assert!(!chat.unsaved(), "nothing to journal");
+    assert!(!chat.unsaved(), "nothing to save");
     chat.label_turn("y", "the fork").unwrap();
     assert_eq!(chat.find_turn("y").unwrap().label.as_deref(), Some("the fork"));
     let limit = "é".repeat(48);

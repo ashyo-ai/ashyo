@@ -15,6 +15,7 @@ use ashyo::runtime::{
     Answer, Branching, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
 };
 use ashyo::settings_patch;
+use ashyo::transcript::{Format, Include};
 use ashyo::view::GreetingChange;
 use serde_json::{Value, json};
 
@@ -106,22 +107,14 @@ fn prepare_fails_on_an_invalid_config() {
 #[test]
 fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     let paths = scratch::paths("catalog");
-    write(&paths, &bundle("a", Some("Tea")));
-    write(&paths, &bundle("b", None));
-    let nested = paths.chats_dir.join("b").join("context").join("blobs");
-    fs::create_dir_all(&nested).unwrap();
-    fs::write(nested.join("blob"), "0123456789").unwrap();
-    std::os::unix::fs::symlink(nested.join("gone"), nested.join("vanished")).unwrap();
-    let no_meta = paths.chats_dir.join("no-meta");
-    fs::create_dir_all(&no_meta).unwrap();
-    fs::write(no_meta.join("state.json"), "{}").unwrap();
-    write(&paths, &bundle("not-json", None));
-    fs::write(paths.chats_dir.join("not-json").join("meta.json"), "{").unwrap();
-    write(&paths, &bundle("bad-shape", None));
-    fs::write(paths.chats_dir.join("bad-shape").join("meta.json"), r#"{"kind":"meta"}"#).unwrap();
-    fs::write(paths.chats_dir.join("meta.json"), "{}").unwrap();
-    let newer = paths.chats_dir.join("newer.db");
-    rusqlite::Connection::open(&newer).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    let unnamed = uuid("unnamed");
+    write(&paths, &bundle(&unnamed, None));
+    let at_version = |name: &str, version: i64| {
+        let path = paths.chats_dir.join(name);
+        rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", version).unwrap();
+        path
+    };
+    let (newer, unversioned) = (at_version("newer.db", 2), at_version("unversioned.db", 0));
     let newer_bytes = fs::read(&newer).unwrap();
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let mut coffee = Chat::new(Some("Coffee".to_owned()));
@@ -130,30 +123,46 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
 
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
-    let skipped = [
-        "not-json: metadata file has invalid JSON.",
-        "bad-shape: metadata file has invalid JSON.",
-        "newer.db: format version 2 is newer than this app reads.",
-    ];
-    for skipped in skipped.map(|reason| format!("Skipped chat {reason}")) {
+    for (path, version) in [(&newer, 2), (&unversioned, 0)] {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let skipped = format!(
+            "Skipped chat {name}: chat {} has format version {version}, not the 1 this app reads",
+            path.display()
+        );
         assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
     }
     assert_eq!(logs::reports_since(mark, "Skipped chat broken.db: chat database").len(), 1);
     assert_eq!(fs::read(&newer).unwrap(), newer_bytes, "a newer chat is left untouched");
     let mut ids: Vec<String> = runtime.list_chats().into_iter().map(|entry| entry.meta.id).collect();
     ids.sort_unstable();
-    assert_eq!(ids, sorted(vec!["a".to_owned(), "b".to_owned(), coffee.id.clone()]));
-    assert_eq!(scratch::listed(&runtime, "a").unwrap().display_name, "Tea");
+    assert_eq!(ids, sorted(vec![unnamed.clone(), coffee.id.clone()]));
     let entry = scratch::listed(&runtime, &coffee.id).unwrap();
     assert_eq!((entry.display_name.as_str(), &entry.path), ("Coffee", &coffee_path));
     assert_eq!((entry.meta, entry.file_size), (coffee.meta(), file_len(&coffee_path)));
-    let entry = scratch::listed(&runtime, "b").unwrap();
-    assert_eq!(entry.meta, bundle("b", None).meta);
-    assert_eq!(entry.path, paths.chats_dir.join("b"));
+    let entry = scratch::listed(&runtime, &unnamed).unwrap();
+    assert_eq!(entry.meta, bundle(&unnamed, None).meta);
     assert_eq!(entry.display_name, "Ada / Aria", "unnamed, the persona and character");
-    let dir = paths.chats_dir.join("b");
-    let files = ["meta.json", "state.json", "messages.jsonl"].iter().map(|name| file_len(&dir.join(name)));
-    assert_eq!(entry.file_size, files.sum::<u64>() + 10, "every file, recursively, one gone mid-walk counting nothing");
+}
+
+#[test]
+fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_and_a_rename() {
+    let (paths, runtime) = scratch::prepared("other-version");
+    runtime.save_library_object(Kind::Persona, None, "Ada", &serde_json::Map::new()).unwrap();
+    let id = runtime.create_chat(Some("Tea".to_owned()));
+    runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
+    runtime.close_chat(&id).unwrap();
+    let path = scratch::saved(&runtime, &id);
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    let refused = format!("chat {} has format version 2, not the 1 this app reads", path.display());
+    let opened = runtime.open_chat(&id).map(|chat| chat.id);
+    assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
+    let export = paths.data_dir().join("Tea.txt");
+    let exported = runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &export);
+    assert!(matches!(&exported, Err(error) if error.to_string() == refused), "{exported:?}");
+    assert!(!export.exists());
+    runtime.rename_preset(Kind::Persona, "Ada", "Eve").unwrap();
+    let failures = runtime.flush();
+    assert!(matches!(&failures[..], [failure] if failure.ends_with(&refused)), "{failures:?}");
 }
 
 #[test]

@@ -17,8 +17,8 @@ use zstd::bulk::{Compressor, Decompressor};
 
 use super::unsaved::Commit;
 use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn, VERSION,
-    parse_state, state_to_string,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn, parse_state,
+    state_to_string,
 };
 use crate::context::{sweep_chat_context, write_context_record};
 
@@ -96,6 +96,8 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, finish_reason";
 
+pub(crate) const VERSION: i64 = 1;
+
 const LEVEL: i32 = 3;
 const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
 const DICTIONARY_SIZE: usize = 112 * 1024;
@@ -146,18 +148,6 @@ fn corrupt(what: &str) -> Fault {
 pub(crate) fn file_name(time_created: Timestamp, id: &str) -> String {
     let group = id.split('-').next().unwrap_or(id);
     format!("{}_{group}.db", time_created.0.strftime("%Y-%m-%d_%H-%M-%SZ"))
-}
-
-pub(crate) fn is_uuid(id: &str) -> bool {
-    Uuid::try_parse(id).is_ok_and(|uuid| uuid.to_string() == id)
-}
-
-pub(crate) fn migrated_id(id: &str) -> String {
-    if is_uuid(id) {
-        return id.to_owned();
-    }
-    let bytes: [u8; 16] = hash(id)[..16].try_into().expect("a hash holds 16 bytes");
-    uuid::Builder::from_random_bytes(bytes).into_uuid().to_string()
 }
 
 pub(crate) fn uuid(id: &str) -> Done<[u8; 16]> {
@@ -220,21 +210,14 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 }
 
 fn hash_column(hash: &Option<String>) -> Column {
-    match hash {
-        None => Column::Null,
-        Some(text) => match hash_bytes(text) {
-            Some(bytes) => Column::Blob(bytes.to_vec()),
-            None => Column::Text(text.clone()),
-        },
-    }
+    hash.as_deref().and_then(hash_bytes).map_or(Column::Null, |bytes| Column::Blob(bytes.to_vec()))
 }
 
 fn hash_text(column: Column) -> Done<Option<String>> {
     match column {
         Column::Null => Ok(None),
         Column::Blob(bytes) => Ok(Some(hex(&bytes))),
-        Column::Text(text) => Ok(Some(text)),
-        Column::Integer(_) | Column::Real(_) => Err(corrupt("a hash")),
+        Column::Text(_) | Column::Integer(_) | Column::Real(_) => Err(corrupt("a hash")),
     }
 }
 
@@ -259,6 +242,14 @@ fn connect(path: &Path, flags: OpenFlags) -> Done<Connection> {
     let connection = Connection::open_with_flags(path, flags | OpenFlags::SQLITE_OPEN_NO_MUTEX)?;
     connection.busy_timeout(Duration::from_secs(5))?;
     Ok(connection)
+}
+
+fn check_version(connection: &Connection, path: &Path) -> Done<()> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    match version {
+        VERSION => Ok(()),
+        version => Err(Error::FormatVersion { path: path.to_owned(), version }.into()),
+    }
 }
 
 fn close(connection: Connection) -> Done<()> {
@@ -286,7 +277,7 @@ pub(crate) fn remove_files(path: &Path) -> io::Result<()> {
     sidecars(path).iter().try_for_each(|sidecar| remove_if_present(sidecar))
 }
 
-pub(crate) fn create<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
+fn create<T>(path: &Path, write: impl FnOnce(&Transaction) -> Done<T>) -> Done<T> {
     let temp = path.with_extension("db.tmp");
     remove_files(&temp)?;
     let built = build(&temp, path, write);
@@ -302,7 +293,7 @@ fn build<T>(temp: &Path, path: &Path, write: impl FnOnce(&Transaction) -> Done<T
     connection.pragma_update_and_check(None, "journal_mode", "WAL", |_| Ok(()))?;
     let tx = connection.transaction()?;
     tx.execute_batch(SCHEMA)?;
-    tx.pragma_update(None, "user_version", i64::try_from(VERSION).expect("the version fits"))?;
+    tx.pragma_update(None, "user_version", VERSION)?;
     let value = write(&tx)?;
     tx.commit()?;
     close(connection)?;
@@ -465,7 +456,7 @@ fn chat_values(meta: &Meta, state: &State) -> Done<Vec<Column>> {
     ])
 }
 
-pub(crate) fn insert_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
+fn insert_chat(connection: &Connection, meta: &Meta, state: &State) -> Done<()> {
     let sql = format!(
         "INSERT INTO chat ({CHAT_COLUMNS}, text_size) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 0)"
     );
@@ -517,7 +508,7 @@ fn read_chat(connection: &Connection) -> Done<(Meta, State)> {
     Ok((meta, parse_state(&state)?))
 }
 
-pub(crate) struct Rows<'t> {
+struct Rows<'t> {
     insert_turn: Statement<'t>,
     update_turn: Statement<'t>,
     delete_turn: Statement<'t>,
@@ -528,7 +519,7 @@ pub(crate) struct Rows<'t> {
 }
 
 impl<'t> Rows<'t> {
-    pub(crate) fn prepare(connection: &'t Connection) -> Done<Rows<'t>> {
+    fn prepare(connection: &'t Connection) -> Done<Rows<'t>> {
         let numbered = (1..=22).map(|n| format!("?{n}")).collect::<Vec<_>>().join(", ");
         let updates: Vec<String> =
             MESSAGE_COLUMNS.split(", ").skip(1).map(|column| format!("{column} = excluded.{column}")).collect();
@@ -566,7 +557,7 @@ impl<'t> Rows<'t> {
         ])
     }
 
-    pub(crate) fn insert_turn(&mut self, turn: &Turn, seq: i64) -> Done<()> {
+    fn insert_turn(&mut self, turn: &Turn, seq: i64) -> Done<()> {
         let values = Rows::turn_values(turn)?;
         self.insert_turn.execute(params_from_iter(std::iter::once(Column::Integer(seq)).chain(values)))?;
         Ok(())
@@ -583,13 +574,7 @@ impl<'t> Rows<'t> {
         Ok(())
     }
 
-    pub(crate) fn write_messages(
-        &mut self,
-        connection: &Connection,
-        texts: &mut Texts,
-        turn: &Turn,
-        existing: bool,
-    ) -> Done<()> {
+    fn write_messages(&mut self, connection: &Connection, texts: &mut Texts, turn: &Turn, existing: bool) -> Done<()> {
         let turn_id = uuid(&turn.id)?;
         let mut kept = Vec::new();
         for (position, message) in turn.alternates.iter().enumerate() {
@@ -708,6 +693,7 @@ pub(crate) fn commit(path: &Path, commit: &Commit) -> Result<()> {
 pub(crate) fn listing(path: &Path) -> Result<Meta> {
     let read = || -> Done<Meta> {
         let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        check_version(&connection, path)?;
         let (meta, _) = read_chat(&connection)?;
         close(connection)?;
         Ok(meta)
@@ -717,6 +703,7 @@ pub(crate) fn listing(path: &Path) -> Result<Meta> {
 
 pub(crate) fn rewrite_state(path: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
     let rewritten = update(path, |tx| {
+        check_version(tx, path)?;
         let (mut meta, mut state) = read_chat(tx)?;
         if !change(&mut state) {
             return Ok(None);
@@ -865,6 +852,27 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
     Ok(())
 }
 
+fn check_tree(turns: &[Turn]) -> Done<()> {
+    let parents: HashMap<&str, Option<&str>> =
+        (turns.iter()).map(|turn| (turn.id.as_str(), turn.parent.as_deref())).collect();
+    let mut rooted: HashSet<&str> = HashSet::new();
+    for turn in turns {
+        let mut chain = vec![turn.id.as_str()];
+        let mut parent = turn.parent.as_deref();
+        while let Some(id) = parent.filter(|id| !rooted.contains(id)) {
+            match parents.get(id) {
+                Some(&next) if chain.len() <= turns.len() => {
+                    chain.push(id);
+                    parent = next;
+                }
+                _ => return Err(corrupt("a turn's parent")),
+            }
+        }
+        rooted.extend(chain);
+    }
+    Ok(())
+}
+
 fn read_bundle(connection: &Connection) -> Done<Bundle> {
     let (meta, state) = read_chat(connection)?;
     let mut turns = Vec::new();
@@ -888,7 +896,7 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     for (turn, messages) in turns.iter_mut().zip(placed) {
         place_messages(turn, messages)?;
     }
-    super::read::check_tree(&turns).map_err(|_| corrupt("a turn's parent"))?;
+    check_tree(&turns)?;
     if let Some(leaf) = &state.leaf
         && !turns.iter().any(|turn| &turn.id == leaf)
     {
@@ -904,11 +912,27 @@ impl Bundle {
         }
         let read = || -> Done<Bundle> {
             let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            check_version(&connection, path)?;
             let bundle = read_bundle(&connection)?;
             close(connection)?;
             Ok(bundle)
         };
         read().map_err(|fault| fault.at(path))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let created = create(path, |tx| {
+            insert_chat(tx, &self.meta, &self.state)?;
+            let mut texts = Texts::load(tx)?;
+            let mut rows = Rows::prepare(tx)?;
+            for (seq, turn) in (0..).zip(&self.turns) {
+                rows.insert_turn(turn, seq)?;
+                rows.write_messages(tx, &mut texts, turn, false)?;
+            }
+            drop(rows);
+            texts.finish(tx)
+        });
+        created.map_err(|fault| fault.at(path))
     }
 }
 
@@ -938,6 +962,7 @@ impl Reader {
         let open = || -> Done<(Bundle, Reader)> {
             let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
             connection.execute_batch("BEGIN")?;
+            check_version(&connection, path)?;
             let (meta, state) = read_chat(&connection)?;
             let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
             let next = state.leaf.as_deref().map(|leaf| uuid(leaf).map_err(|_| corrupt("the leaf"))).transpose()?;
@@ -984,7 +1009,7 @@ impl Reader {
             if usize::try_from(messages).ok() != Some(self.messages.read) {
                 return Err(corrupt("a message's turn"));
             }
-            super::read::check_tree(turns).map_err(|_| corrupt("a turn's parent"))
+            check_tree(turns)
         };
         finish().map_err(|fault| fault.at(&self.path))
     }

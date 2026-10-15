@@ -21,20 +21,14 @@ enum RecordKind {
 struct ItemEntry {
     kind: CandidateKind,
     role: Role,
-    #[serde(default)]
     source_id: Option<String>,
-    #[serde(default)]
     parent_id: Option<String>,
-    #[serde(default)]
     participant: Option<String>,
-    #[serde(default)]
     priority: i32,
-    #[serde(default)]
     content_hash: String,
     provenance: Provenance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lore: Option<Lore>,
-    #[serde(default)]
     estimate: Estimate,
 }
 
@@ -69,9 +63,7 @@ fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
 #[derive(Serialize, Deserialize)]
 struct RecordRow {
     section: ContextSection,
-    #[serde(default)]
     prefix: String,
-    #[serde(default)]
     enabled: bool,
 }
 
@@ -81,29 +73,17 @@ struct SerializationInputs {
     version: u64,
     protocol: Protocol,
     provider_key: ProviderKey,
-    #[serde(default)]
     model: Option<String>,
-    #[serde(default)]
     instruct_template_name: Option<String>,
-    #[serde(default)]
     persona_name: String,
-    #[serde(default)]
     character_name: String,
-    #[serde(default)]
     example_separator: String,
-    #[serde(default)]
     chat_start: String,
-    #[serde(default)]
     squash_system_messages: bool,
-    #[serde(default)]
     prompt_post_processing: PromptPostProcessing,
-    #[serde(default)]
     context_rows: Vec<RecordRow>,
-    #[serde(default)]
     samplers: Map<String, Value>,
-    #[serde(default)]
     routing: Map<String, Value>,
-    #[serde(default)]
     instruct_values: Map<String, Value>,
 }
 
@@ -173,30 +153,20 @@ struct ContextRecord {
     turn_id: String,
     time_created: Timestamp,
     request_type: RequestType,
-    #[serde(default)]
     skipped_turn_id: Option<String>,
     provider: ProviderKey,
     protocol: Protocol,
-    #[serde(default)]
     model: Option<String>,
     inputs_hash: String,
-    #[serde(default)]
     count: Option<Estimate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     budget: Option<Budget>,
-    #[serde(default)]
     preflight_passes: usize,
-    #[serde(default)]
     overflow_retry: Option<String>,
-    #[serde(default)]
     backend_count: Option<i64>,
-    #[serde(default)]
     served_model: Option<String>,
-    #[serde(default)]
     served_provider: Option<String>,
-    #[serde(default)]
     rejected: Vec<EvictionRun>,
-    #[serde(default)]
     items: Vec<(u64, u64)>,
 }
 

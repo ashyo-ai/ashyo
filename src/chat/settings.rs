@@ -233,10 +233,6 @@ impl State {
         true
     }
 
-    pub(crate) fn set_account(&mut self, config: &Config, account: Option<&str>) {
-        self.override_account(config, account.map_or(Value::Null, Value::from));
-    }
-
     fn override_account(&mut self, config: &Config, account: Value) {
         let base = self.base_value(config, Kind::Connection, ACCOUNT);
         if base.is_ok_and(|base| base == account) {
@@ -357,7 +353,7 @@ impl State {
         self.patch_connection(config, patch)?;
         if self.provider(config) != provider && !patch.connection_overrides.contains_key(ACCOUNT) {
             if self.provider(config) != self.preset_provider(config) {
-                self.set_account(config, None);
+                self.override_account(config, Value::Null);
             } else {
                 self.connection.overrides.shift_remove(ACCOUNT);
             }

@@ -1174,16 +1174,16 @@ impl App {
         self.opening.iter().any(|(id, _)| id == chat_id)
     }
 
-    fn opened(&mut self, chat_id: &str, view: Result<(String, ChatView), Failure>) {
+    fn opened(&mut self, chat_id: &str, view: Result<ChatView, Failure>) {
         if !self.awaited(chat_id) {
             return;
         }
-        let (id, view) = match view {
-            Ok(opened) => opened,
+        let view = match view {
+            Ok(view) => view,
             Err(failure) => return self.laid(chat_id, Err(failure)),
         };
         let runtime = Arc::clone(&self.runtime);
-        let (ui, screen, now) = (self.ui.clone(), self.size.0, self.now());
+        let (id, ui, screen, now) = (chat_id.to_owned(), self.ui.clone(), self.size.0, self.now());
         let laying = thread::Builder::new()
             .name("lay-out".to_owned())
             .spawn(move || {
@@ -1604,7 +1604,7 @@ impl App {
                     self.report_on(&chat_id, Failure::from(error).shown());
                 }
             }
-            StreamEvent::Opened { chat_id, id, view } => self.opened(&chat_id, Ok((id, *view))),
+            StreamEvent::Opened { chat_id, view } => self.opened(&chat_id, Ok(*view)),
             StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
             StreamEvent::Loaded { chat_id } => {
                 let runtime = Arc::clone(&self.runtime);

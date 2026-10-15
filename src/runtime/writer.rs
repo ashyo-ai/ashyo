@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 
 use log::{error, info};
 
-use crate::chat::{self, Chat, Commit, Meta, State};
+use crate::chat::{self, Chat, Commit, State};
 use crate::report::Chain;
 
-use super::{Error, Result, Runtime, StreamEvent, catalog};
+use super::{Error, Runtime, StreamEvent, catalog};
 
 pub(super) const WRITE_INTERVAL: Duration = Duration::from_secs(3);
 
@@ -150,35 +150,29 @@ impl Runtime {
         }
     }
 
-    fn rewrite(&self, rewrite: &Rewrite) -> Result<Option<(PathBuf, Meta)>> {
-        let (path, _) = self.migrate_owned(&rewrite.id)?;
-        Ok(chat::rewrite_state(&path, |state| (rewrite.apply)(state))?.map(|meta| (path, meta)))
-    }
-
     fn write_rewrite(&self, rewrite: &Rewrite) -> Option<String> {
-        let busy = {
+        let path = {
             let mut shared = self.lock();
-            let id = shared.resolve(&rewrite.id);
-            if shared.catalog.get(&id).is_none_or(|entry| !entry.path.exists()) {
+            let listed = shared.catalog.get(&rewrite.id).map(|entry| entry.path.clone());
+            let Some(path) = listed.filter(|path| path.exists()) else {
                 shared.rewrites.retain(|pending| !pending.same(rewrite));
                 return None;
-            }
+            };
             let queued = shared.rewrites.iter().any(|pending| pending.same(rewrite));
-            if !queued || shared.loading.iter().any(|loading| shared.resolve(loading) == id) {
+            if !queued || shared.loading.contains(&rewrite.id) {
                 return None;
             }
-            shared.writing.push(id.clone());
-            id
+            shared.writing.push(rewrite.id.clone());
+            path
         };
-        let rewritten = self.rewrite(rewrite);
-        let stamp =
-            rewritten.as_ref().ok().and_then(|rewritten| rewritten.as_ref()).map(|(path, _)| catalog::stamp(path));
+        let rewritten = chat::rewrite_state(&path, |state| (rewrite.apply)(state));
+        let stamp = rewritten.as_ref().is_ok_and(Option::is_some).then(|| catalog::stamp(&path));
         let mut shared = self.lock();
-        shared.writing.retain(|writing| *writing != busy);
+        shared.writing.retain(|writing| *writing != rewrite.id);
         match rewritten {
             Ok(listed) => {
                 shared.rewrites.retain(|pending| !pending.same(rewrite));
-                if let (Some((path, meta)), Some(stamp)) = (listed, stamp) {
+                if let (Some(meta), Some(stamp)) = (listed, stamp) {
                     shared.catalog.insert(meta.id.clone(), catalog::entry_at(meta, path, stamp));
                 }
                 shared.publish(StreamEvent::Saved { chat_id: rewrite.id.clone() });
@@ -193,7 +187,7 @@ impl Runtime {
                     chat: label.clone(),
                     noun: noun.clone(),
                     name: name.clone(),
-                    source: Box::new(failure),
+                    source: Box::new(failure.into()),
                 };
                 let text = error.to_string();
                 for pending in shared.rewrites.iter_mut().filter(|pending| pending.same(rewrite)) {

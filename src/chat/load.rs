@@ -3,14 +3,11 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use serde_json::Value;
-
 use super::database::{Batch, Reader};
 use super::domain::{Placement, Revision, collapse_extra_whitespace};
 use super::settings::KINDS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
-use crate::config::{API_KEY, Config, HeldKey, Kind, builtin};
-use crate::text::is_blank;
+use crate::config::{Config, Kind, builtin};
 
 impl State {
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
@@ -37,6 +34,9 @@ impl State {
 thread_local! {
     pub(crate) static READ_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+#[cfg(test)]
+pub(crate) static READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 #[cfg(test)]
 pub(crate) static LOADS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -275,6 +275,8 @@ impl Chat {
         rows: usize,
         amend: impl FnOnce(&mut State) -> bool,
     ) -> Result<(Chat, Option<Reader>)> {
+        #[cfg(test)]
+        READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (bundle, reader) = Reader::open(path, rows)?;
         let read: f64 = bundle.turns.iter().map(duration).sum();
         let unloaded = Unloaded {
@@ -344,19 +346,6 @@ impl Chat {
 }
 
 impl Chat {
-    pub(crate) fn take_held_key(&mut self, config: &Config) -> Option<HeldKey> {
-        let provider = self.provider(config)?;
-        let key = match self.state.connection.overrides.get(API_KEY)? {
-            Value::String(key) if !is_blank(key) => Some(key.clone()),
-            Value::String(_) | Value::Null => None,
-            _ => return None,
-        };
-        self.state.connection.overrides.shift_remove(API_KEY);
-        self.mark_modified();
-        let holder = (self.name.clone()).filter(|name| !is_blank(name)).unwrap_or_else(|| self.id.clone());
-        key.map(|key| HeldKey { holder, provider, key })
-    }
-
     pub(crate) fn normalize_state(&mut self, config: &Config) -> bool {
         let changed = self.state.normalize(config);
         if changed {

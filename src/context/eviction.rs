@@ -51,7 +51,6 @@ pub struct EvictedEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct EvictionRun {
     pub kind: RejectionKind,
     pub first_source_id: Option<String>,
@@ -60,7 +59,7 @@ pub struct EvictionRun {
     pub estimate_sum: i64,
     pub policy: EvictionPolicy,
     pub strategy: EvictionStrategy,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<EvictedEntry>,
 }
 
