@@ -63,10 +63,11 @@ impl Runtime {
             if shared.streams() {
                 return Vec::new();
             }
-            let paths: Vec<(String, PathBuf)> = (shared.registered_chats.values().filter(|chat| chat.unsaved()))
+            let mut paths: Vec<(String, PathBuf)> = (shared.registered_chats.values().filter(|chat| chat.unsaved()))
                 .chain(shared.closed.values())
                 .map(|chat| (chat.id.clone(), self.chat_path(shared, chat)))
                 .collect();
+            paths.sort_unstable();
             let commits: Vec<(PathBuf, Commit)> = (paths.into_iter())
                 .filter_map(|(id, path)| {
                     let chat = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
