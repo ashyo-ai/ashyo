@@ -1993,7 +1993,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     let partial = |app: &mut App, above: usize| {
         let mut view = app.runtime.chat_view(&id).unwrap();
         view.turns.drain(..view.turns.len() - 3);
-        (view.above, view.loading) = (above, Some((3, 12)));
+        (view.above, view.loading) = (above, Some(Loading::Path(3, 12)));
         app.chat = Some(chat::Chat::viewed(&app.runtime, id.clone(), view).unwrap());
         app.transcript = Default::default();
     };
@@ -2029,7 +2029,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     add_user_turn(&app, &id, "Hello there.");
     add_model_turn(&app, &id, "Reply.", "");
     open_chat(&mut app, &id);
-    shown_chat_mut(&mut app).view.loading = Some((3, 12_345));
+    shown_chat_mut(&mut app).view.loading = Some(Loading::Path(3, 12_345));
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), ("  loading 3/12.3k messages".to_owned(), P.muted));
     for text in ["Hello", "/tree"] {
@@ -2053,10 +2053,23 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     assert!(matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "nor while it opens");
     (app.opening, shown_chat_mut(&mut app).view.loading) = (Vec::new(), loading);
     press(&mut app, &[KeyCode::Esc]);
-    app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
-    assert!(!screen(&mut app).contains("loading"), "the progress gone once the load is in");
+    shown_chat_mut(&mut app).view.loading = Some(Loading::Branches);
+    assert_eq!(row(&draw(&mut app, 80, 24), 19), "  loading other branches", "the path in");
+    command(&mut app, "/tree");
+    assert_eq!((composer(&app), app.boxes.is_empty()), ("/tree", true), "no tree until the branches are in");
+    clear(&mut app);
+    let offers = offered(&mut app);
+    assert!(offers.contains(&"Edit".to_owned()) && !offers.contains(&"Itemization".to_owned()), "{offers:?}");
+    press(&mut app, &[KeyCode::Char('/')]);
+    assert!(app.search.take().is_some(), "a search");
+    ctrl(&mut app, 's');
+    app.perform(Action::StartExport);
+    assert!(!matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "an export");
+    app.boxes.clear();
     command(&mut app, "/send Hello");
     assert_eq!(shown_chat(&app).turns().len(), 3, "and a change goes through");
+    app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+    assert!(!screen(&mut app).contains("loading"), "the progress gone once the load is in");
     command(&mut app, "/new");
     app.runtime.close_chat(&id).unwrap();
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
@@ -2065,4 +2078,55 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     app.handle_event(StreamEvent::LoadFailed { chat_id: id.clone(), error });
     assert_eq!(app.open_chats_named(&id), 0, "a failed load closes the chat");
     assert_eq!(failure(&mut app).as_deref(), Some("Could not load Hello: Chat not loaded."));
+}
+
+#[test]
+fn a_chat_whose_other_branches_fail_closes_once_its_reply_and_edit_end() {
+    let (mut app, _events) = start("branches-failed");
+    let open = |app: &mut App, text: &str| {
+        let id = app.runtime.create_chat(Some(text.to_owned()));
+        add_model_turn(app, &id, text, "");
+        open_chat(app, &id);
+        id
+    };
+    let failed = |app: &mut App, id: &str| {
+        let error = Error::BranchesNotLoaded { chat: id.to_owned(), reason: "Chat not loaded.".to_owned() };
+        app.handle_event(StreamEvent::BranchesFailed { chat_id: id.to_owned(), error });
+    };
+    let notice = |app: &mut App| {
+        let buffer = draw(app, 160, 24);
+        let y = (0..24).find(|&y| row(&buffer, y).contains("Could not")).expect("the failure shows");
+        (row(&buffer, y).trim().to_owned(), fg_at(&buffer, 2, y))
+    };
+    let closes = "Could not load the other branches: Chat not loaded. The chat will close when";
+    let id = open(&mut app, "Tea");
+    mark(&mut app, 0);
+    act(&mut app, "Edit");
+    set_live(&mut app, Generate::Send(String::new()));
+    failed(&mut app, &id);
+    let both = format!("{closes} the reply finishes and you save or cancel the edit.");
+    assert_eq!(notice(&mut app), (both, P.error), "the failure at once, the chat open");
+    app.handle_event(turn_event!(Discarded, &id, None));
+    assert_eq!(notice(&mut app).0, format!("{closes} you save or cancel the edit."), "the reply done");
+    command(&mut app, "/send Hi");
+    assert_eq!(composer(&app), "/send Hi", "no change once it failed");
+    clear(&mut app);
+    to_transcript(&mut app);
+    press(&mut app, &[KeyCode::Esc]);
+    assert_eq!(app.open_chats_named(&id), 0, "closed once the edit ends");
+    assert_eq!(
+        failure(&mut app).as_deref(),
+        Some(format!("Could not load the other branches of {id}: Chat not loaded.").as_str())
+    );
+    let parked = open(&mut app, "Coffee");
+    set_live(&mut app, Generate::Send(String::new()));
+    let shown = open(&mut app, "Milk");
+    failed(&mut app, &parked);
+    assert!(app.open_chats_named(&parked) == 1 && !screen(&mut app).contains("Could not"), "parked, it waits unseen");
+    app.handle_event(turn_event!(Discarded, &parked, None));
+    assert_eq!(app.open_chats_named(&parked), 0, "closed once its reply ends");
+    let named = format!("Could not load the other branches of {parked}: Chat not loaded.");
+    assert_eq!((shown_chat(&app).id.clone(), failure(&mut app)), (shown.clone(), Some(named)), "noted where shown");
+    failed(&mut app, &shown);
+    assert_eq!(app.open_chats_named(&shown), 0, "nothing in progress, closed straight away");
 }

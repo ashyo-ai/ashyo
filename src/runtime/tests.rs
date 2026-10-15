@@ -14,6 +14,7 @@ use crate::config::Kind;
 use crate::provider::openrouter;
 use crate::settings_patch;
 use crate::transcript::{Format, Include};
+use crate::view::Loading;
 
 const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 
@@ -136,7 +137,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let indices: Vec<usize> = view.turns.iter().map(|turn| turn.index).collect();
     assert_eq!(
         (indices, view.above, view.loading),
-        (vec![count - 2, count - 1], count - 2, Some((2, count))),
+        (vec![count - 2, count - 1], count - 2, Some(Loading::Path(2, count))),
         "the screen's turns first, numbered from the stored path length"
     );
     let loaded = |runtime: &Runtime| runtime.with_chat(&id, |chat| chat.unloaded.is_none()).unwrap();
@@ -188,6 +189,60 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     let cause = |error: &Error| error.to_string().contains("a turn's parent");
     assert!(matches!(&opened, Err(Error::NotLoaded { source, .. }) if cause(source)), "{opened:?}");
+}
+
+#[test]
+fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_open_when_they_fail() {
+    let runtime = test_runtime("open", "branches");
+    let events = runtime.stream_events();
+    let id = runtime.create_chat(None);
+    let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
+    let root = said("First.");
+    said("Second.");
+    let leaf = runtime.with_chat(&id, |chat| chat.leaf().unwrap().to_owned()).unwrap();
+    runtime.switch_leaf(&id, Some(&root)).unwrap();
+    let aside = said("Aside.");
+    runtime.switch_leaf(&id, Some(&leaf)).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert!(runtime.flush().is_empty());
+    let path = runtime.catalog_entry(&id).unwrap().path;
+    let records = || -> i64 {
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap()
+    };
+    let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
+    let (opening, reader) = rest.expect("a branch to read");
+    let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
+    assert!(refused(runtime.switch_leaf(&id, Some(&root))), "no branch switch");
+    assert!(refused(runtime.read_message_itemization(&id, "none").map(drop)), "no Itemization");
+    let text = path.with_extension("txt");
+    assert!(runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &text).is_ok(), "an export");
+    said("During.");
+    assert!(runtime.flush().is_empty());
+    rusqlite::Connection::open(&path).unwrap().execute("INSERT INTO record (data) VALUES ('{}')", []).unwrap();
+    runtime.sweep_open_chats();
+    assert_eq!(records(), 1, "the sweep waits for the branches");
+    runtime.load_rest(&id, opening, reader).unwrap();
+    runtime.sweep_open_chats();
+    assert_eq!(records(), 0, "and sweeps once they are in");
+    runtime.close_chat(&id).unwrap();
+    assert!(runtime.flush().is_empty());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let turn = uuid::Uuid::parse_str(&aside).unwrap();
+    connection.execute("UPDATE turn SET active = 9 WHERE id = ?1", [&turn.as_bytes()[..]]).unwrap();
+    drop(connection);
+    let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
+    let (opening, reader) = rest.expect("a branch to read");
+    runtime.start_load(id.clone(), opening, reader);
+    let StreamEvent::BranchesFailed { error, .. } =
+        awaited(&events, |event| matches!(event, StreamEvent::BranchesFailed { .. }))
+    else {
+        unreachable!()
+    };
+    assert!(error.to_string().ends_with("an active message is not valid."), "{error}");
+    let added = runtime.add_message(&id, chat::Role::User, "After.").map(drop);
+    assert!(refused(added), "the chat stays open, taking no change");
+    assert!(runtime.close_chat(&id).is_ok() && runtime.with_chat(&id, |_| ()).is_err(), "until it is closed");
 }
 
 #[test]

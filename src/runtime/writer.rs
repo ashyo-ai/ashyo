@@ -214,7 +214,8 @@ impl Runtime {
                 if shared.streams() {
                     return index;
                 }
-                if !shared.unswept.remove(id) {
+                let loading = shared.registered_chats.get(id).is_some_and(|chat| chat.unloaded.is_some());
+                if loading || !shared.unswept.remove(id) {
                     continue;
                 }
                 shared.sweeping.push(id.clone());

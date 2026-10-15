@@ -464,7 +464,7 @@ impl App {
     }
 
     pub fn open_tree(&mut self) {
-        let Some(chat) = self.chat.as_ref().filter(|chat| chat.view.loading.is_none()) else {
+        let Some(chat) = self.chat.as_ref().filter(|chat| !chat.loading()) else {
             return;
         };
         let opened = (self.runtime.tree_revision(&chat.id))
@@ -596,6 +596,7 @@ impl App {
                 self.refresh();
             }
         }
+        self.close_failed();
         self.start_searches();
     }
 
@@ -649,13 +650,9 @@ impl App {
         let runtime = Arc::clone(&self.runtime);
         match action {
             Action::Fail(failure) => return Err(failure),
-            Action::SwitchLeaf(_)
-            | Action::RestartChat
-            | Action::LabelTurn(..)
-            | Action::ClearLabel(_)
-            | Action::DeleteMessage(_)
-            | Action::DeleteTurns(_)
-            | Action::MoveTurns(..)
+            Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
+                if self.chat.as_ref().is_some_and(|chat| chat.busy() || chat.loading()) => {}
+            Action::DeleteMessage(_) | Action::DeleteTurns(_) | Action::MoveTurns(..)
                 if self.chat.as_ref().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
@@ -1029,7 +1026,7 @@ impl App {
                 self.refuse_streaming()?;
                 let include = Include::from_ui(&self.ui);
                 let opening = self.opening.iter().map(|(id, _)| id.clone());
-                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.view.loading.is_some()))
+                let loading: Vec<String> = (self.open_chats().filter(|chat| chat.partial()))
                     .map(|chat| chat.id.clone())
                     .chain(opening)
                     .collect();
@@ -1256,6 +1253,37 @@ impl App {
         }
         self.fail(failure);
         self.refresh();
+    }
+
+    fn branches_failed(&mut self, chat_id: &str, error: runtime::Error) {
+        let notice = match &error {
+            runtime::Error::BranchesNotLoaded { reason, .. } => format!("Could not load the other branches: {reason}"),
+            error => error.to_string(),
+        };
+        let failure = Failure::from(error);
+        let opening = self.opening.iter().any(|(id, _)| id == chat_id);
+        match self.open_chat_mut(chat_id) {
+            Some(chat) => chat.failed = Some((notice, failure)),
+            None if opening => self.close_unloaded(chat_id, failure),
+            None => {}
+        }
+        self.close_failed();
+    }
+
+    fn close_failed(&mut self) {
+        let idle = |chat: &&Chat| chat.live.is_none() && chat.edit.is_none();
+        let failed = |chat: &Chat| Some((chat.id.clone(), chat.failed.as_ref()?.1.clone()));
+        let closing: Vec<(String, Failure)> = self.open_chats().filter(idle).filter_map(failed).collect();
+        for (id, failure) in closing {
+            self.close_unloaded(&id, failure);
+        }
+    }
+
+    fn close_unloaded(&mut self, chat_id: &str, failure: Failure) {
+        if let Err(e) = self.runtime.close_chat(chat_id) {
+            return self.fail(e.into());
+        }
+        self.load_failed(chat_id, failure);
     }
 
     fn drop_temporary(&mut self) {
@@ -1615,6 +1643,7 @@ impl App {
                 self.relist_menu();
             }
             StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.into()),
+            StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, error),
             StreamEvent::Saved { .. } => {
                 if !self.saving.is_empty() {
                     let unwritten = self.runtime.unwritten();
@@ -1851,6 +1880,7 @@ impl App {
             let _ = stream.join();
         }
         self.refresh();
+        self.close_failed();
     }
 }
 

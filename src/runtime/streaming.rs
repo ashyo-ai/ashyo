@@ -104,6 +104,10 @@ pub enum StreamEvent {
         chat_id: String,
         error: Error,
     },
+    BranchesFailed {
+        chat_id: String,
+        error: Error,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -652,7 +656,8 @@ impl<'a> Connection<'a> {
             | StreamEvent::Opened { .. }
             | StreamEvent::OpenFailed { .. }
             | StreamEvent::Loaded { .. }
-            | StreamEvent::LoadFailed { .. } => {}
+            | StreamEvent::LoadFailed { .. }
+            | StreamEvent::BranchesFailed { .. } => {}
         }
         Runtime::end_generation(&mut shared, chat_id);
         if let Some(chat) = shared.open_chat(chat_id)

@@ -8,12 +8,12 @@ use std::time::Instant;
 use ashyo::chat::{Role, SYSTEM_NAME, Timestamp};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::runtime::{self, Branching, Direction, Runtime};
-use ashyo::view::{BranchView, ChatSettings, ChatView, ContextUsage, MessageView, ModelView, TurnView};
+use ashyo::view::{BranchView, ChatSettings, ChatView, ContextUsage, Loading, MessageView, ModelView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::app::{Action, Command, Generate, Live, Report};
+use super::app::{Action, Command, Failure, Generate, Live, Report};
 use super::editor::Editor;
 use super::format::{self, wrap_ranges};
 use super::markdown::{self, Fenced, Flags, Rendering};
@@ -707,6 +707,7 @@ pub struct Chat {
     pub refresh_failed: Option<String>,
     pub status: Status,
     pub live: Option<Live>,
+    pub failed: Option<(String, Failure)>,
     misnumbered: bool,
     bodies: RefCell<HashMap<String, [Option<Body>; 2]>>,
     preview: RefCell<[Option<Body>; 2]>,
@@ -758,6 +759,7 @@ impl Chat {
             refresh_failed: None,
             status: Status::default(),
             live: None,
+            failed: None,
             bodies: RefCell::default(),
             preview: RefCell::default(),
             revisions: HashMap::new(),
@@ -802,7 +804,8 @@ impl Chat {
         if !loaded.turns.is_empty() {
             self.raise(loaded.turns);
         }
-        if loaded.path && (self.view.above > 0 || self.misnumbered) {
+        let path = !matches!(loaded.loading, Some(Loading::Path(..)));
+        if path && (self.view.above > 0 || self.misnumbered) {
             (self.view.above, self.misnumbered) = (0, false);
             self.reshape();
         }
@@ -844,7 +847,26 @@ impl Chat {
     }
 
     pub fn busy(&self) -> bool {
-        self.live.is_some() || self.view.loading.is_some() || self.pending.is_some()
+        self.live.is_some() || self.pending.is_some() || self.partial()
+    }
+
+    pub fn partial(&self) -> bool {
+        matches!(self.view.loading, Some(Loading::Path(..))) || self.failed.is_some()
+    }
+
+    pub fn loading(&self) -> bool {
+        self.view.loading.is_some() || self.failed.is_some()
+    }
+
+    pub fn failure_notice(&self) -> Option<String> {
+        let (notice, _) = self.failed.as_ref()?;
+        let waiting = match (self.live.is_some(), self.edit.is_some()) {
+            (true, false) => " The chat will close when the reply finishes.",
+            (false, true) => " The chat will close when you save or cancel the edit.",
+            (true, true) => " The chat will close when the reply finishes and you save or cancel the edit.",
+            (false, false) => "",
+        };
+        Some(format!("{notice}{waiting}"))
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
@@ -1158,8 +1180,9 @@ impl Chat {
         };
         let single = turn.message.as_ref().filter(|_| found.len() == 1);
         let itemized = single.is_some_and(|message| message.role == Role::Assistant || message.generated);
+        let itemized = itemized && !self.loading();
         if self.busy() {
-            return if itemized && self.view.loading.is_none() { vec![MessageAction::Itemization] } else { Vec::new() };
+            return if itemized { vec![MessageAction::Itemization] } else { Vec::new() };
         }
         let enabled = found.iter().all(|turn| turn.enabled);
         let mut actions = vec![MessageAction::Toggle(enabled), MessageAction::Delete];

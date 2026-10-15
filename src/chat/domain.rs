@@ -56,9 +56,34 @@ struct Placed {
     path: Vec<usize>,
 }
 
+pub(super) trait Linked {
+    fn id(&self) -> &str;
+    fn parent_id(&self) -> Option<&str>;
+}
+
+impl Linked for Turn {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn parent_id(&self) -> Option<&str> {
+        self.parent.as_deref()
+    }
+}
+
+impl Linked for (&str, Option<&str>) {
+    fn id(&self) -> &str {
+        self.0
+    }
+
+    fn parent_id(&self) -> Option<&str> {
+        self.1
+    }
+}
+
 impl Placement {
-    pub(super) fn new(turns: &[Turn], leaf: Option<&str>) -> Placement {
-        Placement(RefCell::new(Some(Arc::new(Placed::new(turns, leaf, 0)))))
+    pub(super) fn new<T: Linked>(turns: &[T]) -> Placement {
+        Placement(RefCell::new(Some(Arc::new(Placed::new(turns, None, 0)))))
     }
 }
 
@@ -92,10 +117,10 @@ impl PartialEq for Revision {
 }
 
 impl Placed {
-    fn new(turns: &[Turn], leaf: Option<&str>, above: usize) -> Placed {
+    fn new<T: Linked>(turns: &[T], leaf: Option<&str>, above: usize) -> Placed {
         let at: HashMap<String, usize> =
-            (turns.iter().enumerate()).map(|(index, turn)| (turn.id.clone(), index)).collect();
-        let parent = |index: usize| turns[index].parent.as_deref().and_then(|id| at.get(id)).copied();
+            (turns.iter().enumerate()).map(|(index, turn)| (turn.id().to_owned(), index)).collect();
+        let parent = |index: usize| turns[index].parent_id().and_then(|id| at.get(id)).copied();
         let mut depths = vec![0; turns.len()];
         let mut chain = Vec::new();
         for start in 0..turns.len() {
@@ -104,7 +129,7 @@ impl Placed {
                 (depths[index], step) = (usize::MAX, parent(index));
                 chain.push(index);
             }
-            let unread = |index: &usize| turns[*index].parent.is_some().then_some(above);
+            let unread = |index: &usize| turns[*index].parent_id().is_some().then_some(above);
             let placed = step.map(|index| depths[index]).filter(|&depth| depth < usize::MAX);
             let base = placed.unwrap_or_else(|| chain.last().and_then(unread).unwrap_or(0));
             for (above, index) in chain.drain(..).rev().enumerate() {
@@ -123,28 +148,16 @@ impl Placed {
         Placed { count: turns.len(), above, leaf: leaf.map(str::to_owned), at, depths, path }
     }
 
-    fn merge(&mut self, turns: &[Turn], path: bool, above: usize) -> bool {
+    fn merge(&mut self, turns: &[Turn], above: usize) -> bool {
+        if self.above != above + turns.len() {
+            return false;
+        }
         let from = self.count;
         for (offset, turn) in turns.iter().enumerate() {
             self.at.insert(turn.id.clone(), from + offset);
         }
-        if path {
-            if self.above != above + turns.len() {
-                return false;
-            }
-            self.depths.extend((1..=turns.len()).map(|depth| above + depth));
-            self.path.splice(0..0, from..from + turns.len());
-        } else {
-            for turn in turns {
-                let parent =
-                    turn.parent.as_deref().map(|id| self.at.get(id).copied().filter(|&at| at < self.depths.len()));
-                match parent {
-                    None => self.depths.push(1),
-                    Some(Some(parent)) => self.depths.push(self.depths[parent] + 1),
-                    Some(None) => return false,
-                }
-            }
-        }
+        self.depths.extend((1..=turns.len()).map(|depth| above + depth));
+        self.path.splice(0..0, from..from + turns.len());
         (self.count, self.above) = (from + turns.len(), above);
         true
     }
@@ -258,10 +271,22 @@ impl Chat {
         if self.streaming {
             return Err(Error::StreamingInProgress);
         }
-        if self.unloaded.is_some() {
+        if self.unloaded.as_ref().is_some_and(Unloaded::partial) {
             return Err(Error::StillLoading);
         }
         Ok(())
+    }
+
+    pub fn check_loaded(&self) -> Result<()> {
+        self.check_streamable()?;
+        match self.unloaded {
+            Some(_) => Err(Error::StillLoading),
+            None => Ok(()),
+        }
+    }
+
+    pub fn path_read(&self) -> bool {
+        self.unloaded.as_ref().is_none_or(|unloaded| unloaded.path)
     }
 
     pub fn above(&self) -> usize {
@@ -298,18 +323,29 @@ impl Chat {
         Ref::map(self.placement.0.borrow(), |placed| &**placed.as_ref().expect("the placement was just made"))
     }
 
-    pub(super) fn place_merged(&mut self, from: usize, path: bool) {
+    pub(super) fn place_merged(&mut self, from: usize) {
         let (above, count) = (self.above(), self.turns.len());
         let leaf = self.state.leaf.as_deref();
         let fresh = |placed: &&mut Placed| placed.count == from && placed.leaf.as_deref() == leaf;
         let placed = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh);
-        if !placed.is_some_and(|placed| placed.merge(&self.turns[from..count], path, above)) {
+        if !placed.is_some_and(|placed| placed.merge(&self.turns[from..count], above)) {
             self.displace();
         }
     }
 
     pub(super) fn displace(&self) {
         self.placement.0.take();
+    }
+
+    pub(super) fn land_placement(&mut self, placement: Placement, from: usize, path: Vec<usize>) {
+        let placed = placement.0.into_inner().and_then(Arc::into_inner).map(|mut placed| {
+            for turn in &self.turns[from..] {
+                placed.extend(turn, false);
+            }
+            (placed.path, placed.leaf) = (path, self.state.leaf.clone());
+            Arc::new(placed)
+        });
+        self.placement = Placement(RefCell::new(placed));
     }
 
     pub fn revision(&self) -> u64 {
@@ -321,7 +357,7 @@ impl Chat {
         Arc::make_mut(&mut self.turns)
     }
 
-    fn path_indices(&self) -> Vec<usize> {
+    pub(super) fn path_indices(&self) -> Vec<usize> {
         self.placed().path.clone()
     }
 
@@ -617,7 +653,7 @@ impl Chat {
     }
 
     pub fn fork(&self, turn_id: &str) -> Result<Chat> {
-        self.check_streamable()?;
+        self.check_loaded()?;
         let mut turns = Vec::new();
         let mut step = Some(turn_id);
         while let Some(id) = step {
@@ -766,38 +802,104 @@ mod tests {
         check(&chat, 1, "a stale placement");
     }
 
+    fn saved(chat: &mut Chat, name: &str) -> std::path::PathBuf {
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat").join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        chat.save(&path).unwrap();
+        path
+    }
+
     #[test]
-    fn a_chat_read_in_parts_places_its_turns_as_a_whole_read_does() {
+    fn a_chat_read_path_first_lands_its_turns_as_a_reopen_reads_them() {
+        let by = |name: &str, parent: Option<&str>| {
+            let message = HumanMessage::with_participant(crate::chat::Role::User, name.to_owned(), "Hi.".to_owned());
+            Turn { parent: parent.map(str::to_owned), ..Turn::new(Message::Human(message)) }
+        };
         let mut chat = Chat::new(None);
         for _ in 0..6 {
             chat.register_turn(said(&chat, None));
         }
         let fork = chat.turns[2].id.clone();
-        chat.register_reply(said(&chat, Some(&fork)));
-        chat.register_turn(said(&chat, None));
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/parts");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("chat.db");
-        chat.save(&path).unwrap();
+        chat.register_reply(by("Bea", Some(&fork)));
+        chat.register_turn(by("Cid", None));
+        let path = saved(&mut chat, "parts");
         let whole = Chat::from_bundle(crate::chat::Bundle::open(&path).unwrap());
         let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
         let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(&turn.id).unwrap()).collect();
         assert_eq!((positions(&read), read.item_count()), (vec![5, 6], 7), "the last two turns, numbered");
         assert_eq!((reader.read(), read.meta().turn_count), (2, 7), "read no further than asked");
-        assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the whole chat");
+        assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the path");
         while let Some(batch) = reader.next(2).unwrap() {
             read.merge(batch);
             check(&read, 0, "a merged batch extends the placement as a rebuild would place it");
         }
-        read.finish_load(&reader).unwrap();
-        check(&read, 0, "finished with its turns placed in the file's order");
-        assert_eq!((read.unloaded.is_none(), &*read.turns), (true, &*whole.turns), "in the file's order");
-        let meta = whole.meta();
+        read.register_turn(said(&read, None));
+        while reader.branches(1).unwrap() {}
+        read.finish_load(reader).unwrap();
+        check(&read, 0, "landed with its turns placed");
+        assert_eq!(read.turns[..whole.turns.len()], whole.turns[..], "the file's turns in its order, then the new one");
         let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
-        assert_eq!(read.meta(), meta);
-        assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "finished with its tally");
+        let personas = read.meta().personas;
+        assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "landed with its tally");
+        read.save(&path).unwrap();
+        let reopened = Chat::load(&path, &Config::default()).unwrap();
+        assert_eq!((&reopened.turns, reopened.meta().personas), (&read.turns, personas), "as a reopen reads it");
+    }
+
+    #[test]
+    fn a_lone_greeting_replaced_while_the_branches_load_goes_at_their_end_or_close_unless_a_branch_hangs_from_it() {
+        let mut config = Config::default();
+        for name in ["Hoot", "Nyx"] {
+            let values = serde_json::json!({"description": "Bird.", "greetings": [format!("{name} says hi.")]});
+            config.create_item(crate::config::Kind::Character, None, name, values.as_object().unwrap()).unwrap();
+        }
+        for (hung, ending) in
+            [false, true].into_iter().flat_map(|hung| ["landed", "closed", "failed"].map(|e| (hung, e)))
+        {
+            let what = format!("{ending}, hung {hung}");
+            let mut chat = Chat::new(None);
+            let hello =
+                HumanMessage::with_participant(crate::chat::Role::Assistant, "Ann".to_owned(), "Hi.".to_owned());
+            chat.register_turn(Turn::new(Message::Human(hello)));
+            let greeting = chat.turns[0].id.clone();
+            chat.switch_leaf(hung.then_some(greeting.as_str())).unwrap();
+            chat.register_turn(said(&chat, None));
+            chat.switch_leaf(Some(&greeting)).unwrap();
+            let path = saved(&mut chat, &format!("greeting-{ending}-{hung}"));
+            let (mut read, reader) = Chat::open(&path, &config, 1, |_| false).unwrap();
+            let mut reader = reader.expect("a branch to read");
+            for name in ["Hoot", "Nyx"] {
+                read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
+            }
+            let shown: Vec<&str> = read.path().iter().map(|turn| turn.alternates[0].content()).collect();
+            assert_eq!((shown, read.turns.len()), (vec!["Nyx says hi."], 2), "{what}: replaced at once");
+            match ending {
+                "landed" => {
+                    while reader.branches(1).unwrap() {}
+                    read.finish_load(reader).unwrap();
+                    check(&read, 0, "landed with its turns placed");
+                    assert_eq!(read.find_turn(&greeting).is_ok(), hung, "{what}: kept only as a branch");
+                }
+                _ => {
+                    if let Some(unloaded) = read.unloaded.as_mut() {
+                        unloaded.failed = ending == "failed";
+                    }
+                    read.close_load();
+                }
+            }
+            read.save(&path).unwrap();
+            let reopened = Chat::load(&path, &config).unwrap();
+            let kept = hung || ending == "failed";
+            assert_eq!(reopened.find_turn(&greeting).is_ok(), kept, "{what}: as a reopen reads it");
+            let (stored, meta) = (crate::chat::listing(&path).unwrap(), reopened.meta());
+            assert_eq!((stored.personas, stored.characters), (meta.personas, meta.characters), "{what}: its names");
+            if ending == "landed" {
+                assert_eq!(reopened.turns, read.turns, "{what}: the landed turns as a reopen reads them");
+            }
+        }
     }
 
     #[test]
@@ -813,11 +915,7 @@ mod tests {
         }
         let fork = chat.turns[1].id.clone();
         chat.register_reply(timed(&chat, Some(&fork), 10.0));
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/duration");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("chat.db");
-        chat.save(&path).unwrap();
+        let path = saved(&mut chat, "duration");
         rusqlite::Connection::open(&path).unwrap().execute("UPDATE chat SET duration = 14", []).unwrap();
         let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
@@ -828,7 +926,8 @@ mod tests {
             assert!(!path_read || read.meta().duration == 4, "the path's own once it is in");
         }
         assert!(!read.unsaved());
-        read.finish_load(&reader).unwrap();
+        while reader.branches(2).unwrap() {}
+        read.finish_load(reader).unwrap();
         assert!(read.unsaved(), "a stored Duration that is off is saved at the next tick");
         read.save(&path).unwrap();
         assert!(!Chat::load(&path, &Config::default()).unwrap().unsaved(), "one that is right is not");

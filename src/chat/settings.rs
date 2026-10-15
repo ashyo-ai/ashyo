@@ -648,7 +648,7 @@ impl Chat {
         let greeting =
             |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
         match self.path().as_slice() {
-            [turn] if self.unloaded.is_none() && turn.alternates.iter().all(greeting) => Some(turn.id.clone()),
+            [turn] if self.path_read() && turn.alternates.iter().all(greeting) => Some(turn.id.clone()),
             _ => None,
         }
     }
@@ -662,12 +662,9 @@ impl Chat {
                 && let Some(greeting) = self.greeting_path()
             {
                 self.state.leaf = None;
-                if !self.hangs_from(&greeting) {
-                    let index = self.turn_index(&greeting)?;
-                    self.remove_turn(index);
-                }
+                self.drop_greeting(&greeting)?;
             }
-            if self.unloaded.is_none() && self.path().is_empty() {
+            if self.path_read() && self.path().is_empty() {
                 self.insert_selected_character_greetings(config)?;
             }
         }

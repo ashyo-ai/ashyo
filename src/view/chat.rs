@@ -11,14 +11,19 @@ pub struct ChatView {
     pub can_continue: bool,
     pub turns: Vec<TurnView>,
     pub above: usize,
-    pub loading: Option<(usize, usize)>,
+    pub loading: Option<Loading>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Loading {
+    Path(usize, usize),
+    Branches,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadView {
     pub turns: Vec<TurnView>,
-    pub path: bool,
-    pub loading: Option<(usize, usize)>,
+    pub loading: Option<Loading>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,8 +174,11 @@ impl BranchView {
     }
 }
 
-fn loading(chat: &Chat) -> Option<(usize, usize)> {
-    chat.unloaded.as_ref().map(|unloaded| (unloaded.read, unloaded.total))
+fn loading(chat: &Chat) -> Option<Loading> {
+    chat.unloaded.as_ref().map(|unloaded| match unloaded.path {
+        true => Loading::Branches,
+        false => Loading::Path(unloaded.read, unloaded.read + unloaded.above),
+    })
 }
 
 impl ChatView {
@@ -200,8 +208,7 @@ impl LoadView {
             step = turn.parent.as_deref();
         }
         turns.reverse();
-        let path = chat.unloaded.as_ref().is_none_or(|unloaded| unloaded.path);
-        LoadView { turns, path, loading: loading(chat) }
+        LoadView { turns, loading: loading(chat) }
     }
 }
 

@@ -835,7 +835,7 @@ impl App {
         };
         match text.split_whitespace().next().unwrap_or_default() {
             SEND | SENDAS | SYS | SYSGEN | DELETE | DISABLE | ENABLE => chat.busy(),
-            TREE => chat.view.loading.is_some(),
+            TREE => chat.loading(),
             _ => false,
         }
     }

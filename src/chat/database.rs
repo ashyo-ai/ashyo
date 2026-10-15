@@ -15,6 +15,7 @@ use serde_json::Value;
 use uuid::Uuid;
 use zstd::bulk::{Compressor, Decompressor};
 
+use super::domain::Linked;
 use super::unsaved::Commit;
 use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn, parse_state,
@@ -677,9 +678,35 @@ fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
     }
     drop(rows);
     if !whole {
-        update_chat(tx, &commit.meta, &commit.state)?;
+        let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1)";
+        for id in unsaved.bare() {
+            tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [&uuid(id)?[..]])?;
+            tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [&uuid(id)?[..]])?;
+        }
+        let named = (!unsaved.bare().is_empty()).then(|| participants(tx)).transpose()?;
+        let named = named.map(|[personas, characters]| Meta { personas, characters, ..commit.meta.clone() });
+        update_chat(tx, named.as_ref().unwrap_or(&commit.meta), &commit.state)?;
     }
     texts.finish(tx)
+}
+
+fn participants(connection: &Connection) -> Done<[Vec<String>; 2]> {
+    let sql = "SELECT m.role, m.participant FROM turn t JOIN message m ON m.turn = t.id ORDER BY t.seq, m.position";
+    let mut statement = connection.prepare(sql)?;
+    let mut found = statement.query([])?;
+    let mut names: [Vec<String>; 2] = Default::default();
+    while let Some(row) = found.next()? {
+        let names = match role(row.get(0)?)? {
+            Role::User => &mut names[0],
+            Role::Assistant => &mut names[1],
+            Role::System => continue,
+        };
+        let name: String = row.get(1)?;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
 }
 
 pub(crate) fn commit(path: &Path, commit: &Commit) -> Result<()> {
@@ -852,13 +879,12 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
     Ok(())
 }
 
-fn check_tree(turns: &[Turn]) -> Done<()> {
-    let parents: HashMap<&str, Option<&str>> =
-        (turns.iter()).map(|turn| (turn.id.as_str(), turn.parent.as_deref())).collect();
+fn check_tree<T: Linked>(turns: &[T]) -> Done<()> {
+    let parents: HashMap<&str, Option<&str>> = (turns.iter()).map(|turn| (turn.id(), turn.parent_id())).collect();
     let mut rooted: HashSet<&str> = HashSet::new();
     for turn in turns {
-        let mut chain = vec![turn.id.as_str()];
-        let mut parent = turn.parent.as_deref();
+        let mut chain = vec![turn.id()];
+        let mut parent = turn.parent_id();
         while let Some(id) = parent.filter(|id| !rooted.contains(id)) {
             match parents.get(id) {
                 Some(&next) if chain.len() <= turns.len() => {
@@ -938,9 +964,29 @@ impl Bundle {
 
 pub(crate) struct Batch {
     pub(crate) turns: Vec<Turn>,
-    pub(crate) path: bool,
-    pub(crate) read: usize,
     pub(crate) path_read: bool,
+}
+
+pub(crate) struct Read {
+    pub(crate) path: Vec<(String, Option<String>)>,
+    pub(crate) order: Vec<Option<usize>>,
+    pub(crate) at: Vec<usize>,
+    pub(crate) branches: Vec<Turn>,
+}
+
+impl Read {
+    pub(crate) fn links(&self) -> Vec<(&str, Option<&str>)> {
+        let mut branches = self.branches.iter();
+        (self.order.iter())
+            .map(|slot| match slot {
+                Some(at) => (self.path[*at].0.as_str(), self.path[*at].1.as_deref()),
+                None => {
+                    let turn = branches.next().expect("the order names each branch turn once");
+                    (turn.id.as_str(), turn.parent.as_deref())
+                }
+            })
+            .collect()
+    }
 }
 
 pub(crate) struct Reader {
@@ -950,7 +996,8 @@ pub(crate) struct Reader {
     next: Option<Vec<u8>>,
     on_path: HashSet<Vec<u8>>,
     after: i64,
-    pub(crate) seqs: Vec<i64>,
+    walked: Vec<(i64, String, Option<String>)>,
+    branches: Vec<(i64, Turn)>,
     pub(crate) total: usize,
 }
 
@@ -973,7 +1020,8 @@ impl Reader {
                 next: next.map(|leaf| leaf.to_vec()),
                 on_path: HashSet::new(),
                 after: -1,
-                seqs: Vec::new(),
+                walked: Vec::new(),
+                branches: Vec::new(),
                 total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
             };
             let turns = reader.path_turns(rows)?;
@@ -983,7 +1031,7 @@ impl Reader {
     }
 
     pub(crate) fn read(&self) -> usize {
-        self.seqs.len()
+        self.walked.len() + self.branches.len()
     }
 
     pub(crate) fn path_read(&self) -> bool {
@@ -991,30 +1039,49 @@ impl Reader {
     }
 
     pub(crate) fn next(&mut self, count: usize) -> Result<Option<Batch>> {
-        let mut next = || -> Done<Option<Batch>> {
-            let (turns, path) = match self.path_read() {
-                false => (self.path_turns(count)?, true),
-                true if self.read() < self.total => (self.branch_turns(count)?, false),
-                true => return Ok(None),
-            };
-            let (read, path_read) = (self.read(), self.path_read());
-            Ok((!turns.is_empty()).then_some(Batch { turns, path, read, path_read }))
-        };
-        next().map_err(|fault| fault.at(&self.path))
+        if self.path_read() {
+            return Ok(None);
+        }
+        let turns = self.path_turns(count).map_err(|fault| fault.at(&self.path))?;
+        Ok(Some(Batch { turns, path_read: self.path_read() }))
     }
 
-    pub(crate) fn finish(&self, turns: &[Turn]) -> Result<()> {
-        let finish = || -> Done<()> {
-            let messages: i64 = self.connection.query_row("SELECT count(*) FROM message", [], |row| row.get(0))?;
-            if usize::try_from(messages).ok() != Some(self.messages.read) {
+    pub(crate) fn branches(&mut self, count: usize) -> Result<bool> {
+        if self.read() >= self.total {
+            return Ok(false);
+        }
+        let read = self.branch_turns(count).map_err(|fault| fault.at(&self.path))?;
+        Ok(read > 0 && self.read() < self.total)
+    }
+
+    pub(crate) fn finish(self) -> Result<Read> {
+        let Reader { path, connection, messages, walked, branches, .. } = self;
+        let finish = || -> Done<Read> {
+            let count: i64 = connection.query_row("SELECT count(*) FROM message", [], |row| row.get(0))?;
+            if usize::try_from(count).ok() != Some(messages.read) {
                 return Err(corrupt("a message's turn"));
             }
-            check_tree(turns)
+            let mut sorted: Vec<usize> = (0..walked.len()).collect();
+            sorted.sort_unstable_by_key(|&at| walked[at].0);
+            let mut seqs = branches.iter().map(|&(seq, _)| seq).peekable();
+            let (mut order, mut at) = (Vec::with_capacity(walked.len() + branches.len()), vec![0; walked.len()]);
+            for step in sorted {
+                while seqs.next_if(|&seq| seq < walked[step].0).is_some() {
+                    order.push(None);
+                }
+                at[step] = order.len();
+                order.push(Some(step));
+            }
+            order.extend(seqs.map(|_| None));
+            let path = walked.into_iter().map(|(_, id, parent)| (id, parent)).collect();
+            let read = Read { path, order, at, branches: branches.into_iter().map(|(_, turn)| turn).collect() };
+            check_tree(&read.links())?;
+            Ok(read)
         };
-        finish().map_err(|fault| fault.at(&self.path))
+        finish().map_err(|fault| fault.at(&path))
     }
 
-    fn with_messages(&mut self, found: Vec<(i64, Vec<u8>, Turn)>) -> Done<Vec<Turn>> {
+    fn with_messages(&mut self, found: Vec<(i64, Vec<u8>, Turn)>) -> Done<Vec<(i64, Turn)>> {
         let mut statement = self.connection.prepare(&messages_sql(" WHERE m.turn = ?1"))?;
         let mut turns = Vec::with_capacity(found.len());
         for (seq, id, mut turn) in found {
@@ -1024,8 +1091,7 @@ impl Reader {
                 messages.push(self.messages.read(&self.connection, row)?);
             }
             place_messages(&mut turn, messages)?;
-            self.seqs.push(seq);
-            turns.push(turn);
+            turns.push((seq, turn));
         }
         Ok(turns)
     }
@@ -1047,10 +1113,12 @@ impl Reader {
         }
         drop(statement);
         found.reverse();
-        self.with_messages(found)
+        let turns = self.with_messages(found)?;
+        self.walked.extend(turns.iter().map(|(seq, turn)| (*seq, turn.id.clone(), turn.parent.clone())));
+        Ok(turns.into_iter().map(|(_, turn)| turn).collect())
     }
 
-    fn branch_turns(&mut self, count: usize) -> Done<Vec<Turn>> {
+    fn branch_turns(&mut self, count: usize) -> Done<usize> {
         let mut statement =
             self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE seq > ?1 ORDER BY seq"))?;
         let mut rows = statement.query([self.after])?;
@@ -1066,7 +1134,10 @@ impl Reader {
         }
         drop(rows);
         drop(statement);
-        self.with_messages(found)
+        let turns = self.with_messages(found)?;
+        let read = turns.len();
+        self.branches.extend(turns);
+        Ok(read)
     }
 }
 

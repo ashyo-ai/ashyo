@@ -11,6 +11,7 @@ pub struct Unsaved {
     changed: HashSet<String>,
     appended: HashSet<String>,
     removed: Vec<String>,
+    bare: Vec<String>,
     records: Vec<String>,
     copies: HashMap<String, String>,
     state: bool,
@@ -39,6 +40,14 @@ impl Unsaved {
         if !self.appended.remove(id) {
             self.removed.push(id.to_owned());
         }
+    }
+
+    pub(super) fn remove_if_bare(&mut self, id: String) {
+        self.bare.push(id);
+    }
+
+    pub(super) fn bare(&self) -> &[String] {
+        &self.bare
     }
 
     pub(super) fn touched(&self) -> impl Iterator<Item = &String> {
@@ -95,6 +104,7 @@ impl Unsaved {
         self.changed.is_empty()
             && self.appended.is_empty()
             && self.removed.is_empty()
+            && self.bare.is_empty()
             && self.records.is_empty()
             && self.copies.is_empty()
             && !self.state
@@ -122,6 +132,7 @@ impl Unsaved {
         self.changed.extend(failed.changed);
         self.appended.extend(failed.appended);
         self.removed.splice(0..0, failed.removed);
+        self.bare.splice(0..0, failed.bare);
         for id in failed.records {
             self.record(&id);
         }

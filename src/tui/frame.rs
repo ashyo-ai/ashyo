@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use ashyo::config::{ColorScheme, Ui};
+use ashyo::view::Loading;
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Rect};
@@ -237,9 +238,16 @@ impl App {
             (None, Some(Report::Failure(message))) => (message.clone(), P.error),
             (None, Some(Report::Notice(message))) => (message.clone(), P.muted),
             (None, None) => {
-                let (read, total) = self.chat.as_ref()?.view.loading?;
+                let chat = self.chat.as_ref()?;
                 let count = |turns: usize| status::count(turns as i64);
-                (format!("loading {}/{} messages", count(read), count(total)), P.muted)
+                match (chat.failure_notice(), chat.view.loading) {
+                    (Some(failure), _) => (failure, P.error),
+                    (None, Some(Loading::Path(read, total))) => {
+                        (format!("loading {}/{} messages", count(read), count(total)), P.muted)
+                    }
+                    (None, Some(Loading::Branches)) => ("loading other branches".to_owned(), P.muted),
+                    (None, None) => return None,
+                }
             }
         };
         Some(Line::styled(truncate(&text, self.text_width()), fg(color)))

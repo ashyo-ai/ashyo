@@ -1,9 +1,10 @@
 use std::cell::{Ref, RefCell};
 use std::collections::HashSet;
+use std::mem;
 use std::path::Path;
 use std::sync::Arc;
 
-use super::database::{Batch, Reader};
+use super::database::{Batch, Read, Reader};
 use super::domain::{Placement, Revision, collapse_extra_whitespace};
 use super::settings::KINDS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
@@ -55,11 +56,18 @@ pub struct Unloaded {
     pub above: usize,
     pub path: bool,
     pub read: usize,
-    pub total: usize,
+    pub failed: bool,
     seconds: f64,
     stored: u64,
     personas: Vec<String>,
     characters: Vec<String>,
+    pending: Vec<String>,
+}
+
+impl Unloaded {
+    pub fn partial(&self) -> bool {
+        !self.path || self.failed
+    }
 }
 
 fn joined(stored: &[String], loaded: &[String]) -> Vec<String> {
@@ -97,6 +105,22 @@ impl PartialEq for Tally {
     }
 }
 
+type First = (usize, String, String);
+
+fn firsts<'a>(turns: impl IntoIterator<Item = (usize, &'a Turn)>, role: Role) -> Vec<First> {
+    let mut firsts: Vec<First> = Vec::new();
+    for (at, turn) in turns {
+        read_turn();
+        for message in &turn.alternates {
+            let name = message.participant();
+            if message.role() == role && !firsts.iter().any(|(_, known, _)| known == name) {
+                firsts.push((at, name.to_owned(), turn.id.clone()));
+            }
+        }
+    }
+    firsts
+}
+
 impl Named {
     fn new(turns: &[Turn], role: Role) -> Named {
         let mut named = Named { role, names: Vec::new(), firsts: Vec::new() };
@@ -105,16 +129,23 @@ impl Named {
     }
 
     fn extend(&mut self, turns: &[Turn]) {
-        for turn in turns {
-            read_turn();
-            for message in &turn.alternates {
-                let name = message.participant();
-                if message.role() == self.role && !self.names.iter().any(|known| known == name) {
-                    self.names.push(name.to_owned());
-                    self.firsts.push(turn.id.clone());
-                }
+        self.add(firsts(turns.iter().enumerate(), self.role));
+    }
+
+    fn add(&mut self, firsts: Vec<First>) {
+        for (_, name, id) in firsts {
+            if !self.names.contains(&name) {
+                self.names.push(name);
+                self.firsts.push(id);
             }
         }
+    }
+
+    fn placed(role: Role, mut firsts: Vec<First>) -> Named {
+        firsts.sort_by_key(|&(at, ..)| at);
+        let mut named = Named::new(&[], role);
+        named.add(firsts);
+        named
     }
 
     fn holds(&self, chat: &Chat, id: &str) -> bool {
@@ -170,20 +201,25 @@ impl Tallied {
     }
 }
 
+const ROLES: [Role; 2] = [Role::User, Role::Assistant];
+
 pub(crate) struct Finished {
-    turns: Vec<Turn>,
+    read: Read,
     placement: Placement,
-    tally: Tally,
+    ids: HashSet<String>,
+    firsts: [Vec<First>; 2],
 }
 
 impl Finished {
-    pub(crate) fn new(reader: &Reader, read: Arc<Vec<Turn>>, leaf: Option<&str>) -> Result<Finished> {
-        reader.finish(&read)?;
-        let mut turns: Vec<(i64, Turn)> = reader.seqs.iter().copied().zip(Arc::unwrap_or_clone(read)).collect();
-        turns.sort_unstable_by_key(|&(seq, _)| seq);
-        let turns: Vec<Turn> = turns.into_iter().map(|(_, turn)| turn).collect();
-        let tally = Tally(RefCell::new(Some(Tallied::new(&turns))));
-        Ok(Finished { placement: Placement::new(&turns, leaf), tally, turns })
+    pub(crate) fn new(reader: Reader) -> Result<Finished> {
+        let read = reader.finish()?;
+        let links = read.links();
+        let placement = Placement::new(&links);
+        let ids = links.iter().map(|(id, _)| (*id).to_owned()).collect();
+        let placed = (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at);
+        let branches: Vec<(usize, &Turn)> = placed.zip(&read.branches).collect();
+        let firsts = ROLES.map(|role| firsts(branches.iter().copied(), role));
+        Ok(Finished { read, placement, ids, firsts })
     }
 }
 
@@ -264,7 +300,8 @@ impl Chat {
             while let Some(batch) = reader.next(usize::MAX)? {
                 chat.merge(batch);
             }
-            chat.finish_load(&reader)?;
+            while reader.branches(usize::MAX)? {}
+            chat.finish_load(reader)?;
         }
         Ok(chat)
     }
@@ -283,17 +320,18 @@ impl Chat {
             above: if reader.path_read() { 0 } else { (bundle.meta.turn_count as usize).saturating_sub(reader.read()) },
             path: reader.path_read(),
             read: reader.read(),
-            total: reader.total,
+            failed: false,
             seconds: if reader.path_read() { 0.0 } else { bundle.meta.duration as f64 - read },
             stored: bundle.meta.duration,
             personas: bundle.meta.personas.clone(),
             characters: bundle.meta.characters.clone(),
+            pending: Vec::new(),
         };
         let mut chat = Chat { unloaded: Some(unloaded), ..Chat::from_bundle(bundle) };
         let reader = match reader.read() < reader.total {
             true => Some(reader),
             false => {
-                chat.finish_load(&reader)?;
+                chat.finish_load(reader)?;
                 None
             }
         };
@@ -311,11 +349,9 @@ impl Chat {
         let Some(unloaded) = &mut self.unloaded else {
             return;
         };
-        unloaded.read = batch.read;
-        if batch.path {
-            unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
-            unloaded.above = unloaded.above.saturating_sub(batch.turns.len());
-        }
+        unloaded.read += batch.turns.len();
+        unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
+        unloaded.above = unloaded.above.saturating_sub(batch.turns.len());
         if batch.path_read {
             (unloaded.path, unloaded.above, unloaded.seconds) = (true, 0, 0.0);
         }
@@ -324,24 +360,87 @@ impl Chat {
         }
         let from = self.turns.len();
         self.turns_mut().extend(batch.turns);
-        self.place_merged(from, batch.path);
+        self.place_merged(from);
     }
 
-    pub(crate) fn finish_load(&mut self, reader: &Reader) -> Result<()> {
-        let finished = Finished::new(reader, std::mem::take(&mut self.turns), self.state.leaf.as_deref())?;
+    pub(crate) fn finish_load(&mut self, reader: Reader) -> Result<()> {
+        let finished = Finished::new(reader)?;
         self.land_load(finished);
         Ok(())
     }
 
-    pub(crate) fn land_load(&mut self, finished: Finished) -> Arc<Vec<Turn>> {
-        self.revision = Revision::default();
+    pub(crate) fn land_load(&mut self, mut finished: Finished) -> Finished {
+        let Some(unloaded) = self.unloaded.as_ref() else {
+            return finished;
+        };
+        let (walked, count) = (unloaded.read, finished.read.order.len());
+        let branched = |id: &String| finished.read.branches.iter().any(|turn| turn.parent.as_ref() == Some(id));
+        let hangs = |id: &String| branched(id) || self.hangs_from(id);
+        let removed: Vec<String> = unloaded.pending.iter().filter(|id| !hangs(id)).cloned().collect();
+        let at = |index: usize| if index < walked { finished.read.at[index] } else { count + index - walked };
+        let path = self.path_indices().into_iter().map(at).collect();
         let stored = self.unloaded.take().map(|unloaded| unloaded.stored);
-        (self.placement, self.tally) = (finished.placement, finished.tally);
-        let read = std::mem::replace(&mut self.turns, Arc::new(finished.turns));
+        self.revision = Revision::default();
+        let mut held = Arc::unwrap_or_clone(mem::take(&mut self.turns));
+        let made = held.split_off(walked);
+        let mut held: Vec<Option<Turn>> = held.into_iter().map(Some).collect();
+        let mut branches = mem::take(&mut finished.read.branches).into_iter();
+        let mut turns = Vec::with_capacity(count + made.len());
+        for slot in &finished.read.order {
+            let turn = match slot {
+                Some(index) => held[*index].take(),
+                None => branches.next(),
+            };
+            turns.push(turn.expect("the order names every turn read once"));
+        }
+        turns.extend(made);
+        let on_path = (finished.read.order.iter().enumerate()).filter(|(_, slot)| slot.is_some()).map(|(at, _)| at);
+        let mut own: Vec<(usize, &Turn)> =
+            on_path.map(|at| (at, &turns[at])).chain((count..).zip(&turns[count..])).collect();
+        own.retain(|(_, turn)| !removed.contains(&turn.id));
+        let [personas, characters] = [0, 1].map(|role| {
+            let mut placed = mem::take(&mut finished.firsts[role]);
+            placed.extend(firsts(own.iter().copied(), ROLES[role]));
+            Named::placed(ROLES[role], placed)
+        });
+        let mut ids = mem::take(&mut finished.ids);
+        ids.extend(turns[count..].iter().map(|turn| turn.id.clone()));
+        for id in &removed {
+            ids.remove(id);
+        }
+        self.tally = Tally(RefCell::new(Some(Tallied { ids, personas, characters })));
+        self.turns = Arc::new(turns);
+        self.land_placement(mem::take(&mut finished.placement), count, path);
+        for id in &removed {
+            if let Ok(index) = self.turn_index(id) {
+                self.remove_turn(index);
+            }
+        }
         if stored.is_some_and(|stored| stored != self.meta().duration) {
             self.unsaved.change_state();
         }
-        read
+        finished
+    }
+
+    pub(crate) fn close_load(&mut self) {
+        if let Some(unloaded) = self.unloaded.as_mut().filter(|unloaded| !unloaded.failed) {
+            for id in mem::take(&mut unloaded.pending) {
+                self.unsaved.remove_if_bare(id);
+            }
+        }
+    }
+
+    pub(super) fn drop_greeting(&mut self, id: &str) -> Result<()> {
+        if self.hangs_from(id) {
+            return Ok(());
+        }
+        let index = self.turn_index(id)?;
+        if let Some(unloaded) = self.unloaded.as_mut().filter(|unloaded| index < unloaded.read) {
+            unloaded.pending.push(id.to_owned());
+        } else {
+            self.remove_turn(index);
+        }
+        Ok(())
     }
 }
 

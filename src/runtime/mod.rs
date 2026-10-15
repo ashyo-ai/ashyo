@@ -442,7 +442,11 @@ impl Runtime {
         {
             return Err(self.fail_load(id, opening, error).unwrap_or(Error::ChatNotLoaded));
         }
-        while self.lock().open_chat(id).is_some_and(|chat| chat.unloaded.is_some()) {
+        while self
+            .lock()
+            .open_chat(id)
+            .is_some_and(|chat| chat.unloaded.as_ref().is_some_and(|unloaded| !unloaded.failed))
+        {
             thread::sleep(SAVING_POLL);
         }
         self.lock().open_chat(id).cloned().ok_or(Error::ChatNotLoaded)
@@ -459,44 +463,62 @@ impl Runtime {
                     Some(Err(error)) => error,
                     None => Error::Panicked("load"),
                 };
-                if let Some(error) = runtime.fail_load(&id, opening, error) {
-                    runtime.lock().publish(StreamEvent::LoadFailed { chat_id: id, error });
-                }
+                runtime.fail_background_load(&id, opening, error);
             },
         );
     }
 
     fn load_rest(&self, id: &str, opening: u64, mut reader: chat::Reader) -> Result<()> {
-        let loading = |chat: &&mut Chat| chat.opening == opening && chat.unloaded.is_some();
+        let loading = |chat: &Chat| chat.opening == opening && chat.unloaded.is_some();
         while let Some(batch) = reader.next(reader.read().clamp(BATCH.0, BATCH.1))? {
             let mut shared = self.lock();
-            let Some(chat) = shared.registered_chats.get_mut(id).filter(loading) else {
+            let Some(chat) = shared.registered_chats.get_mut(id).filter(|chat| loading(chat)) else {
                 return Ok(());
             };
             chat.merge(batch);
             shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
         }
-        loop {
-            let mut shared = self.lock();
-            let snapshot = |chat: &mut Chat| (chat.revision(), Arc::clone(&chat.turns), chat.state.leaf.clone());
-            let Some((revision, read, leaf)) = shared.registered_chats.get_mut(id).filter(loading).map(snapshot) else {
-                return Ok(());
-            };
-            drop(shared);
-            let finished = chat::Finished::new(&reader, read, leaf.as_deref())?;
-            let mut shared = self.lock();
-            let Some(chat) = shared.registered_chats.get_mut(id).filter(loading) else {
-                return Ok(());
-            };
-            if chat.revision() == revision {
-                let read = chat.land_load(finished);
-                shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
-                drop(shared);
-                drop(read);
-                info!("Loaded chat {id}: {} turns", reader.read());
+        while reader.branches(reader.read().clamp(BATCH.0, BATCH.1))? {
+            if !self.lock().registered_chats.get(id).is_some_and(loading) {
                 return Ok(());
             }
         }
+        let count = reader.total;
+        let finished = chat::Finished::new(reader)?;
+        let writer = self.state.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shared = self.lock();
+        let Some(chat) = shared.registered_chats.get_mut(id).filter(|chat| loading(chat)) else {
+            return Ok(());
+        };
+        let rest = chat.land_load(finished);
+        shared.publish(StreamEvent::Loaded { chat_id: id.to_owned() });
+        drop((shared, writer, rest));
+        info!("Loaded chat {id}: {count} turns");
+        Ok(())
+    }
+
+    fn fail_background_load(&self, id: &str, opening: u64, error: Error) {
+        let mut guard = self.lock();
+        let shared = &mut *guard;
+        let open = shared.registered_chats.get_mut(id).filter(|chat| chat.opening == opening);
+        let Some(chat) = open.filter(|chat| chat.path_read() && chat.unloaded.is_some()) else {
+            drop(guard);
+            if let Some(error) = self.fail_load(id, opening, error) {
+                self.lock().publish(StreamEvent::LoadFailed { chat_id: id.to_owned(), error });
+            }
+            return;
+        };
+        if let Some(unloaded) = &mut chat.unloaded {
+            unloaded.failed = true;
+        }
+        error!("Could not load the other branches of chat {id}: {}", Chain(&error));
+        let name = catalog::display_name(&chat.meta());
+        let reason = error.to_string();
+        let reason = if reason.ends_with('.') { reason } else { format!("{reason}.") };
+        shared.publish(StreamEvent::BranchesFailed {
+            chat_id: id.to_owned(),
+            error: Error::BranchesNotLoaded { chat: name, reason },
+        });
     }
 
     fn fail_load(&self, id: &str, opening: u64, error: Error) -> Option<Error> {
@@ -505,7 +527,10 @@ impl Runtime {
         if !shared.registered_chats.get(id).is_some_and(|chat| chat.opening == opening) {
             return None;
         }
-        let chat = shared.registered_chats.remove(id).expect("the chat is open");
+        let mut chat = shared.registered_chats.remove(id).expect("the chat is open");
+        if let Some(unloaded) = &mut chat.unloaded {
+            unloaded.failed = true;
+        }
         error!("Could not load chat {id}: {}", Chain(&error));
         let name = catalog::display_name(&chat.meta());
         self.put_away(shared, chat);
@@ -599,6 +624,7 @@ impl Runtime {
     }
 
     fn put_away(&self, shared: &mut Shared, mut chat: Chat) -> bool {
+        chat.close_load();
         let id = chat.id.clone();
         let pending = chat.unwritten() || shared.writing.contains(&id);
         if pending {
@@ -691,7 +717,7 @@ impl Runtime {
 
     pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {
         self.change_chat(chat_id, |chat| {
-            chat.check_streamable()?;
+            chat.check_loaded()?;
             chat.switch_leaf(turn_id)
         })
     }
@@ -706,7 +732,7 @@ impl Runtime {
     pub fn restart_chat(&self, chat_id: &str) -> Result<()> {
         let config = self.config();
         self.change_chat(chat_id, |chat| {
-            chat.check_streamable()?;
+            chat.check_loaded()?;
             chat.restart(&config)
         })
     }
