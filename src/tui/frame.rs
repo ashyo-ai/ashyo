@@ -497,6 +497,7 @@ impl App {
         if let Some(line) = self.aside() {
             put(buffer, COMPOSER_GUTTER, self.layout.refusal_top(), &line, text as u16);
         }
+        self.notice_drawn |= self.refusal.is_none();
         self.rule(buffer, top);
         self.rule(buffer, top + 1 + self.layout.body);
         let focused = self.focus == Focus::Composer;

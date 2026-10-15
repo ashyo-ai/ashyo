@@ -260,6 +260,7 @@ pub struct App {
     pub history: Vec<HistoryEntry>,
     pub recall: Option<(usize, String)>,
     history_failed: Option<String>,
+    refresh_failed: Option<String>,
     pub transcript: Transcript,
     pub kept: Option<Kept>,
     pub selection: Selection,
@@ -271,6 +272,7 @@ pub struct App {
     pub quit_armed: Option<Instant>,
     pub esc_armed: Option<Instant>,
     pub notice: Option<Report>,
+    pub notice_drawn: bool,
     pub refusal: Option<String>,
     pub login: Option<PendingLogin>,
     pub login_note: Option<String>,
@@ -320,6 +322,15 @@ pub type ListModels = Arc<dyn Fn(&Runtime, &Listing) -> ashyo::runtime::Result<V
 pub type ListModelProviders =
     Arc<dyn Fn(&Runtime, ProviderKey) -> ashyo::runtime::Result<Vec<ModelProvider>> + Send + Sync>;
 
+fn unseen(seen: &mut Option<String>, failure: Option<Failure>) -> Option<Failure> {
+    let text = failure.as_ref().map(|failure| failure.text.clone());
+    if *seen == text {
+        return None;
+    }
+    *seen = text;
+    failure
+}
+
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
     serde_json::from_value(value).map_err(|e| Failure::refusal(e.to_string()))
 }
@@ -344,6 +355,7 @@ impl App {
             history: Vec::new(),
             recall: None,
             history_failed: None,
+            refresh_failed: None,
             transcript: Transcript::default(),
             kept: None,
             selection: Selection::default(),
@@ -355,6 +367,7 @@ impl App {
             quit_armed: None,
             esc_armed: None,
             notice: None,
+            notice_drawn: false,
             refusal: None,
             login: None,
             login_note: None,
@@ -394,9 +407,8 @@ impl App {
 
     pub fn history_failure(&mut self, error: runtime::Error) {
         let text = format!("input history: {error}; messages are sent as usual and nothing is recalled");
-        if self.history_failed.as_ref() != Some(&text) {
-            self.history_failed = Some(text.clone());
-            self.fail(Failure { text, refusal: error.is_refusal() });
+        if let Some(failure) = unseen(&mut self.history_failed, Some(Failure { text, refusal: error.is_refusal() })) {
+            self.fail(failure);
         }
     }
 
@@ -527,10 +539,17 @@ impl App {
             }
         }
         self.relist_menu();
-        if let Some(e) = failure {
-            self.fail(e.into());
+        if let Some(failure) = unseen(self.refresh_seen(), failure.map(Failure::from)) {
+            self.fail(failure);
         }
         self.start_searches();
+    }
+
+    fn refresh_seen(&mut self) -> &mut Option<String> {
+        match &mut self.chat {
+            Some(chat) => &mut chat.refresh_failed,
+            None => &mut self.refresh_failed,
+        }
     }
 
     pub fn fail(&mut self, failure: Failure) {
@@ -540,8 +559,19 @@ impl App {
     pub fn show(&mut self, report: Report) {
         match &mut self.chat {
             Some(chat) if self.boxes.is_empty() => chat.note(report),
-            _ => self.notice = Some(report),
+            _ => self.set_notice(Some(report)),
         }
+    }
+
+    pub fn set_notice(&mut self, notice: Option<Report>) {
+        let replaced = std::mem::replace(&mut self.notice, notice);
+        if let Some(Report::Failure(text)) = replaced.filter(|_| !self.notice_drawn) {
+            let seen = self.refresh_seen();
+            if seen.as_ref() == Some(&text) {
+                *seen = None;
+            }
+        }
+        self.notice_drawn = false;
     }
 
     pub fn tick(&mut self) {
@@ -1550,10 +1580,11 @@ impl App {
                 let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
                 if shown {
                     self.refresh();
-                } else if let Some(chat) = self.open_chat_mut(&chat_id)
-                    && let Err(e) = chat.refresh(&runtime)
-                {
-                    chat.note(Failure::from(e).shown());
+                } else if let Some(chat) = self.open_chat_mut(&chat_id) {
+                    let failure = chat.refresh(&runtime).err().map(Failure::from);
+                    if let Some(failure) = unseen(&mut chat.refresh_failed, failure) {
+                        chat.note(failure.shown());
+                    }
                 }
             }
             StreamEvent::RefreshFailed { chat_id, error } => {

@@ -118,7 +118,7 @@ impl App {
             Event::Key(key) if key.kind == KeyEventKind::Press => self.handle_key(key),
             Event::Mouse(mouse) => self.handle_mouse(mouse),
             Event::Paste(text) if !self.too_small() => {
-                self.notice = None;
+                self.set_notice(None);
                 self.paste(&text);
             }
             _ => {}
@@ -131,7 +131,7 @@ impl App {
         if self.capture_key(&key) || self.too_small() {
             return;
         }
-        self.notice = None;
+        self.set_notice(None);
         if self.quit_prompt.is_some() {
             return self.quit_prompt_key(key);
         }
@@ -873,7 +873,7 @@ impl App {
             MouseEventKind::ScrollUp => self.wheel(x, y, -WHEEL_STEP),
             MouseEventKind::ScrollDown => self.wheel(x, y, WHEEL_STEP),
             MouseEventKind::Down(MouseButton::Left) => {
-                self.notice = None;
+                self.set_notice(None);
                 self.click(x, y);
             }
             MouseEventKind::Drag(MouseButton::Left) => self.drag_to(x, y),

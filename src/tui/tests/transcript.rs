@@ -1229,6 +1229,63 @@ fn a_settings_failure_in_a_parked_chat_is_noted_in_its_own_transcript() {
 }
 
 #[test]
+fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_read_succeeds() {
+    let mode = |report: &Report| match report {
+        Report::Failure(text) => text.split("permissions ").nth(1).map_or(text.clone(), |rest| rest[..4].to_owned()),
+        Report::Notice(text) => panic!("a notice, {text:?}"),
+    };
+    let modes = |chat: &chat::Chat| chat.notes.iter().map(|note| mode(&note.report)).collect::<Vec<_>>();
+    let rename = |app: &mut App| app.perform(Action::RenameChat("Renamed".to_owned()));
+    let (mut app, _events) = start("refresh-failure");
+    let first = new_chat(&mut app);
+    on_openrouter(&mut app, "m");
+    let second = new_chat(&mut app);
+    on_openrouter(&mut app, "m");
+    chmod_auth("refresh-failure", 0o644);
+    rename(&mut app);
+    rename(&mut app);
+    assert_eq!(modes(shown_chat(&app)), ["0644"], "a repeat is dropped");
+    open_chat(&mut app, &first);
+    open_chat(&mut app, &second);
+    open_chat(&mut app, &first);
+    assert_eq!(modes(shown_chat(&app)), ["0644"], "each chat notes it once, however often it is shown");
+    chmod_auth("refresh-failure", 0o640);
+    rename(&mut app);
+    chmod_auth("refresh-failure", 0o600);
+    rename(&mut app);
+    chmod_auth("refresh-failure", 0o640);
+    rename(&mut app);
+    assert_eq!(modes(shown_chat(&app)), ["0644", "0640", "0640"], "a new message, or a read that succeeded between");
+    let notice = |app: &App| app.notice.as_ref().map(mode);
+    app.perform(Action::OpenLibrary);
+    chmod_auth("refresh-failure", 0o604);
+    rename(&mut app);
+    assert_eq!(notice(&app).as_deref(), Some("0604"), "over a box, on the notice line");
+    draw(&mut app, 80, 24);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty() && app.notice.is_none());
+    assert_eq!(modes(shown_chat(&app)).len(), 3, "once drawn, it is not noted again when the box closes");
+    app.perform(Action::OpenLibrary);
+    chmod_auth("refresh-failure", 0o606);
+    app.perform(Action::Fail(Failure::refusal("Not now.")));
+    assert_eq!(notice(&app).as_deref(), Some("Not now."), "the action's own failure replaced it before a draw");
+    draw(&mut app, 80, 24);
+    app.refresh();
+    assert_eq!(notice(&app).as_deref(), Some("0606"), "so the next refresh shows it");
+    let (parked, _) = app.parked.iter().find(|(chat, _)| chat.id == second).unwrap();
+    assert_eq!(modes(parked), ["0644"]);
+
+    let (mut app, _events) = start("refresh-failure-unshown");
+    on_openrouter_defaults(&app);
+    app.perform(Action::OpenSettings);
+    chmod_auth("refresh-failure-unshown", 0o644);
+    app.refresh();
+    assert_eq!(app.notice.take().as_ref().map(mode).as_deref(), Some("0644"), "with no chat shown");
+    app.refresh();
+    assert_eq!(app.notice, None, "remembered by the app");
+}
+
+#[test]
 fn up_and_down_walk_the_history_from_an_empty_composer() {
     let (mut app, _events) = start("history-walk");
     press(&mut app, &[KeyCode::Up]);

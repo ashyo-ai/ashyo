@@ -30,8 +30,8 @@ use ratatui::style::{Color, Modifier, Style};
 use serde_json::{Map, Value, json};
 
 use super::app::{
-    Action, App, DROPPED_SEARCHES, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, Surface,
-    VIEWED_TREES,
+    Action, App, DROPPED_SEARCHES, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report,
+    Surface, VIEWED_TREES,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER, LOG_IN_DEVICE,
@@ -1095,6 +1095,14 @@ fn on_openrouter(app: &mut App, model: &str) {
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.refresh();
+}
+
+fn on_openrouter_defaults(app: &App) {
+    let credential = json!({"type": "api_key", "api_key": "stub-key"});
+    app.runtime.set_credential(openrouter::KEY, STUB_ACCOUNT, credential).unwrap();
+    let account = Map::from_iter([("account".to_owned(), json!(STUB_ACCOUNT))]);
+    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: account);
+    app.runtime.update_defaults(&patch).unwrap();
 }
 
 struct Errors(Mutex<Vec<String>>);
