@@ -96,6 +96,7 @@ pub struct Tree {
     pub offset: usize,
     popup: Option<Popup>,
     labeling: Option<Spot>,
+    moved: Option<(String, String)>,
     drawn: Option<(Shape, Vec<Line<'static>>)>,
     searching: Option<Pending>,
     #[cfg(test)]
@@ -119,6 +120,7 @@ impl Tree {
             offset: 0,
             popup: None,
             labeling: None,
+            moved: None,
             drawn: None,
             searching: None,
             #[cfg(test)]
@@ -290,6 +292,10 @@ impl Tree {
             Some(search) => search.was,
             None => self.rows.get(self.cursor).map(|row| self.key(row.node)),
         };
+        let was = match (was, self.moved.take()) {
+            (Some(was), Some((old, new))) if was == old => Some(new),
+            (was, _) => was,
+        };
         change(self);
         if self.search.text().trim().is_empty() {
             self.rows = self.laid();
@@ -353,6 +359,7 @@ impl Tree {
             offset: 0,
             popup: None,
             labeling: None,
+            moved: None,
             drawn: None,
             searching: None,
             #[cfg(test)]
@@ -400,8 +407,11 @@ impl Tree {
         true
     }
 
-    pub fn labelled(&mut self) {
+    pub fn labelled(&mut self, now: &Spot) {
         self.popup = None;
+        if let Some(old) = self.labeling.take() {
+            self.moved = Some((key(&old), key(now)));
+        }
     }
 
     pub fn takes_text(&self) -> bool {

@@ -71,6 +71,12 @@ pub enum Branching {
     Move(Vec<String>, usize),
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct Labelled {
+    pub spot: Spot,
+    pub turn: Option<TurnView>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     pub config_file: PathBuf,
@@ -236,6 +242,15 @@ type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
 
 fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
     Ok(chat.message_turn(message_id)?.id.clone())
+}
+
+fn relabel(
+    chat: &mut Chat,
+    spot: &Spot,
+    label: impl FnOnce(&mut Chat) -> chat::Result<Spot>,
+) -> chat::Result<Labelled> {
+    let (spot, turn) = changed(chat, &spot.turn, label)?;
+    Ok(Labelled { spot, turn: turn.was.is_some().then_some(turn) })
 }
 
 struct Loading<'a> {
@@ -744,15 +759,12 @@ impl Runtime {
         })
     }
 
-    pub fn label_turn(&self, chat_id: &str, spot: &Spot, label: &str) -> Result<String> {
-        self.change_chat(chat_id, |chat| {
-            chat.label_turn(spot, label)?;
-            Ok(label.trim().to_owned())
-        })
+    pub fn label_turn(&self, chat_id: &str, spot: &Spot, label: &str) -> Result<Labelled> {
+        self.change_chat(chat_id, |chat| relabel(chat, spot, |chat| chat.label_turn(spot, label)))
     }
 
-    pub fn clear_label(&self, chat_id: &str, spot: &Spot) -> Result<()> {
-        self.change_chat(chat_id, |chat| chat.clear_label(spot))
+    pub fn clear_label(&self, chat_id: &str, spot: &Spot) -> Result<Labelled> {
+        self.change_chat(chat_id, |chat| relabel(chat, spot, |chat| chat.clear_label(spot)))
     }
 
     pub fn fork_chat(&self, chat_id: &str, spot: &Spot) -> Result<String> {

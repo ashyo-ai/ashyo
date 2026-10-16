@@ -928,30 +928,28 @@ impl Chat {
         }
     }
 
-    pub fn label_turn(&mut self, spot: &Spot, label: &str) -> Result<()> {
+    pub fn label_turn(&mut self, spot: &Spot, label: &str) -> Result<Spot> {
         let label = label.trim();
         check_label(label)?;
         if self.find_turn(&spot.turn)?.label.as_deref() == Some(label) {
-            return Ok(());
+            return Ok(spot.clone());
         }
         self.relabel(spot, Some(label.to_owned()))
     }
 
-    pub fn clear_label(&mut self, spot: &Spot) -> Result<()> {
+    pub fn clear_label(&mut self, spot: &Spot) -> Result<Spot> {
         if self.find_turn(&spot.turn)?.label.is_none() {
-            return Ok(());
+            return Ok(spot.clone());
         }
         self.relabel(spot, None)
     }
 
-    fn relabel(&mut self, spot: &Spot, label: Option<String>) -> Result<()> {
-        let index = self.turn_index(&spot.turn)?;
-        let turn = &mut self.turns_mut()[index];
-        turn.label = label;
-        turn.mark_modified();
-        self.unsaved.change(&spot.turn);
-        self.mark_modified();
-        Ok(())
+    fn relabel(&mut self, spot: &Spot, label: Option<String>) -> Result<Spot> {
+        let owned = self.change_at(spot, |turn| {
+            turn.label = label;
+            turn.mark_modified();
+        })?;
+        Ok(Spot::owned(&owned))
     }
 
     pub fn fork(&self, spot: &Spot) -> Result<Chat> {

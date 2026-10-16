@@ -415,8 +415,8 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
 }
 
 #[test]
-fn a_turn_read_through_a_link_shows_under_each_branch_that_holds_it() {
-    let (mut app, _events) = start("tree-shared-rows");
+fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
+    let (mut app, _events) = start("tree-shared-label");
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first question").id;
     add_model_turn(&app, &id, "first answer", "");
@@ -425,6 +425,9 @@ fn a_turn_read_through_a_link_shows_under_each_branch_that_holds_it() {
     open_chat(&mut app, &id);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Home, KeyCode::Right, KeyCode::End, KeyCode::Up]);
+    ctrl(&mut app, 'l');
+    type_text(&mut app, "kept");
+    press(&mut app, &[KeyCode::Enter]);
     assert_eq!(
         tree_box(&mut app).1,
         [
@@ -432,11 +435,19 @@ fn a_turn_read_through_a_link_shows_under_each_branch_that_holds_it() {
             "    ├─ user: first question",
             "    │  assistant: first answer",
             "    │  user: second question",
-            "❯   assistant: first answer",
+            "❯   [kept] assistant: first answer",
             "    user: second question",
         ],
-        "the shared turns under each branch, each row its own"
+        "the shared turn under each branch, the label on the active branch's own copy, highlighted"
     );
+    press(&mut app, &[KeyCode::Up]);
+    ctrl(&mut app, 'l');
+    type_text(&mut app, "theirs");
+    press(&mut app, &[KeyCode::Enter]);
+    let path: Vec<String> =
+        app.runtime.with_chat(&id, |chat| chat.path().iter().map(|turn| turn.id.clone()).collect()).unwrap();
+    let shown: Vec<String> = shown_chat(&app).turns().iter().map(|turn| turn.id.clone()).collect();
+    assert_eq!(shown, path, "a label on the other branch's turn renames the active branch's copy of it as it was");
 }
 
 #[test]

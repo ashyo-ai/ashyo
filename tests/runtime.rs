@@ -455,7 +455,7 @@ fn labeling_a_turn_saves_it() {
     let runtime = scratch::runtime("label-turn");
     let id = chat_of_three(&runtime);
     let b = uuid("b");
-    assert_eq!(runtime.label_turn(&id, &Spot::owned(&b), "  start ").unwrap(), "start");
+    assert_eq!(runtime.label_turn(&id, &Spot::owned(&b), "  start ").unwrap().spot, Spot::owned(&b));
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
     let error = runtime.label_turn(&id, &Spot::owned(&b), " ").unwrap_err();
     assert_eq!(error.to_string(), "Label must not be empty.");
