@@ -220,9 +220,9 @@ fn delete_text(store: &Path, hash: &str) {
 }
 
 #[test]
-fn the_content_hash_is_sha256() {
-    assert_eq!(hash_context_content(""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-    assert_eq!(hash_context_content("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+fn the_content_hash_is_xxh3_128() {
+    assert_eq!(hash_context_content(""), "99aa06d3014798d86001c324468d497f");
+    assert_eq!(hash_context_content("abc"), "06b05ab6733a618578af5f94892f3950");
 }
 
 #[test]
@@ -785,6 +785,7 @@ fn itemization_marks_content_whose_blob_is_gone() {
     assert_eq!(prompt.overview.total, estimate_total(&snapshot));
     delete_text(&store, &hash_context_content("You are a concise storyteller."));
     assert_eq!(itemized_contents(&store, &chat, &message)[0], "[content unavailable]");
+    assert_eq!(text(&store, &hash_context_content("")).as_deref(), Some(""), "the empty text needs no blob");
 }
 
 #[test]

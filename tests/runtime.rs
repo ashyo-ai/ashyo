@@ -114,7 +114,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
         rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", version).unwrap();
         path
     };
-    let (newer, unversioned) = (at_version("newer.db", 3), at_version("unversioned.db", 0));
+    let (newer, unversioned) = (at_version("newer.db", 4), at_version("unversioned.db", 0));
     let newer_bytes = fs::read(&newer).unwrap();
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let mut coffee = Chat::new(Some("Coffee".to_owned()));
@@ -123,10 +123,10 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
 
     let mark = logs::mark();
     let runtime = scratch::prepare(paths.clone());
-    for (path, version) in [(&newer, 3), (&unversioned, 0)] {
+    for (path, version) in [(&newer, 4), (&unversioned, 0)] {
         let name = path.file_name().unwrap().to_str().unwrap();
         let skipped = format!(
-            "Skipped chat {name}: chat {} has format version {version}, not the 2 this app reads",
+            "Skipped chat {name}: chat {} has format version {version}, not the 3 this app reads",
             path.display()
         );
         assert_eq!(logs::reports_since(mark, &skipped), [format!("WARN ashyo::runtime::catalog {skipped}")]);
@@ -152,8 +152,8 @@ fn a_chat_converted_to_another_format_version_is_refused_by_an_open_an_export_an
     runtime.update_chat_settings(&id, &settings_patch!(persona: Some("Ada".to_owned()))).unwrap();
     runtime.close_chat(&id).unwrap();
     let path = scratch::saved(&runtime, &id);
-    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 1).unwrap();
-    let refused = format!("chat {} has format version 1, not the 2 this app reads", path.display());
+    rusqlite::Connection::open(&path).unwrap().pragma_update(None, "user_version", 2).unwrap();
+    let refused = format!("chat {} has format version 2, not the 3 this app reads", path.display());
     let opened = runtime.open_chat(&id).map(|chat| chat.id);
     assert!(matches!(&opened, Err(error) if error.to_string() == refused), "{opened:?}");
     let export = paths.data_dir().join("Tea.txt");

@@ -8,11 +8,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use log::{info, warn};
-use ring::digest;
 use rusqlite::types::Value as Column;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Statement, Transaction, params, params_from_iter};
 use serde_json::Value;
 use uuid::Uuid;
+use xxhash_rust::xxh3::xxh3_128;
 use zstd::bulk::{Compressor, Decompressor};
 
 use super::place::{Branch, Joins, Remembered};
@@ -102,13 +102,13 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, finish_reason";
 
-pub(crate) const VERSION: i64 = 2;
+pub(crate) const VERSION: i64 = 3;
 
 const LEVEL: i32 = 3;
 const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
 const DICTIONARY_SIZE: usize = 112 * 1024;
 const SAMPLES: i64 = 20_000;
-const EMPTY_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const EMPTY_HASH: &str = "99aa06d3014798d86001c324468d497f";
 
 #[derive(Debug)]
 pub(crate) enum Fault {
@@ -183,22 +183,21 @@ fn count(value: Option<i64>) -> Done<u64> {
     u64::try_from(value.unwrap_or(0)).map_err(|_| corrupt("a count"))
 }
 
-pub(crate) fn hash(text: &str) -> [u8; 32] {
-    let digest = digest::digest(&digest::SHA256, text.as_bytes());
-    digest.as_ref().try_into().expect("SHA-256 has 32 bytes")
+pub(crate) fn hash(text: &str) -> [u8; 16] {
+    xxh3_128(text.as_bytes()).to_be_bytes()
 }
 
-pub(crate) fn hash_bytes(hex: &str) -> Option<[u8; 32]> {
+pub(crate) fn hash_bytes(hex: &str) -> Option<[u8; 16]> {
     let digit = |byte: u8| match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
         _ => None,
     };
     let bytes = hex.as_bytes();
-    if bytes.len() != 64 {
+    if bytes.len() != 32 {
         return None;
     }
-    let mut out = [0; 32];
+    let mut out = [0; 16];
     for (index, pair) in bytes.chunks(2).enumerate() {
         out[index] = (digit(pair[0])? << 4) | digit(pair[1])?;
     }
@@ -383,7 +382,7 @@ impl Texts {
         self.put_hashed(connection, text, hash(text))
     }
 
-    pub(crate) fn put_hashed(&mut self, connection: &Connection, text: &str, hash: [u8; 32]) -> Done<Option<i64>> {
+    pub(crate) fn put_hashed(&mut self, connection: &Connection, text: &str, hash: [u8; 16]) -> Done<Option<i64>> {
         if text.is_empty() {
             return Ok(None);
         }

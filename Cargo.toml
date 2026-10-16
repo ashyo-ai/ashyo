@@ -41,6 +41,7 @@ unicode-segmentation = { version = "1.13.3", default-features = false }
 unicode-width = { version = "0.2.2", default-features = false }
 ureq = { version = "~3.4.2", default-features = false, features = ["rustls"] }
 uuid = { version = "1.26.1", default-features = false, features = ["v4", "std"] }
+xxhash-rust = { version = "0.8.19", default-features = false, features = ["xxh3"] }
 zstd = { version = "0.13.3", default-features = false, features = ["zdict_builder"] }
 
 [dev-dependencies]
