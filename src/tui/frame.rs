@@ -1,5 +1,3 @@
-use std::ops::Range;
-
 use ashyo::config::{ColorScheme, Ui};
 use ashyo::view::Loading;
 use ratatui::Frame;
@@ -18,7 +16,7 @@ use super::format::{spans_width, truncate, width, wrap_words};
 use super::scroll::{draw_lines, draw_list, follow_row, scrollbar};
 use super::status;
 use super::theme::{self, P, band, bold, fg};
-use super::transcript::{Point, Spot, matches};
+use super::transcript::Point;
 
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
@@ -361,8 +359,11 @@ impl App {
         if self.transcript.follow {
             self.follow(visible);
         }
+        if self.transcript.current >= self.transcript.matches.len() {
+            self.transcript.current = 0;
+        }
         let mut shown = self.window(visible);
-        if self.menu.is_some() && !shown.iter().any(|(_, row)| row.marked) {
+        if self.menu.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
             self.show_marked();
             shown = self.window(visible);
         }
@@ -371,14 +372,9 @@ impl App {
         let bar = left - TRANSCRIPT_GUTTER;
         let text = self.transcript_width() as u16;
         let bounds = self.selection_bounds().filter(|_| self.selection.on);
-        if self.transcript.current >= self.transcript.matches.len() {
-            self.transcript.current = 0;
-        }
-        let current = self.transcript.matches.get(self.transcript.current);
-        let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
         let view = &self.transcript;
         let buffer = frame.buffer_mut();
-        for (i, (spot, row)) in shown.iter().enumerate() {
+        for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
             if focused && row.marked && row.x.is_none_or(|x| x as u16 > bar) {
                 buffer[(bar, y)].set_symbol("┃").set_style(fg(P.accent));
@@ -386,44 +382,15 @@ impl App {
             let origin = row.x.map_or(left, |x| x as u16);
             let text = if row.x.is_some() { w.saturating_sub(2 + origin) } else { text };
             put(buffer, origin, y, &row.line, text);
-            if let (Some(chat), Some(content)) = (&self.chat, row.content.as_ref().filter(|_| !view.query.is_empty())) {
-                let at = (spot.0, content.line);
-                let (_, said, found) = match line.take() {
-                    Some(kept) if kept.0 == at => line.insert(kept),
-                    _ => {
-                        let said = chat.rendered_line(&view.blocks.list()[at.0], at.1).unwrap_or_default();
-                        let found = matches(&said, &view.query);
-                        line.insert((at, said, found))
-                    }
+            for (columns, here) in lit {
+                let style = if *here {
+                    Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new().bg(P.search).fg(P.search_text)
                 };
-                let here = current.is_some_and(|(_, message, line)| {
-                    *line == at.1 && chat.message_id(&view.blocks.list()[at.0]) == Some(message.as_str())
-                });
-                let range = &content.range;
-                let column = |at: usize, end: bool| {
-                    let shown = content.lead + said.get(range.start..at).map_or(0, width);
-                    let (shown, cut) = match content.cut {
-                        Some(cut) if shown > cut => (cut + usize::from(end), true),
-                        _ => (shown, false),
-                    };
-                    (shown.min(usize::from(text)) as u16, cut)
-                };
-                for (n, found) in found.iter().enumerate() {
-                    let (start, end) = (found.start.max(range.start), found.end.min(range.end));
-                    if start >= end {
-                        continue;
-                    }
-                    let style = if n == 0 && here {
-                        Style::new().bg(P.accent).fg(P.on_accent).add_modifier(Modifier::BOLD)
-                    } else {
-                        Style::new().bg(P.search).fg(P.search_text)
-                    };
-                    let ((from, _), (to, cut)) = (column(start, false), column(end, true));
-                    buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);
-                    if cut {
-                        break;
-                    }
-                }
+                let clip = |column: usize| column.min(usize::from(text)) as u16;
+                let (from, to) = (clip(columns.start), clip(columns.end));
+                buffer.set_style(Rect::new(origin + from, y, to - from, 1), style);
             }
             if let (Some((start, end)), Some(source)) = (bounds, &row.source)
                 && ((start.0, start.1)..=(end.0, end.1)).contains(spot)
@@ -439,7 +406,7 @@ impl App {
             }
         }
         scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.top, view.blocks.total());
-        let anchor = shown.iter().position(|(_, row)| row.marked);
+        let anchor = shown.iter().position(|(_, row, _)| row.marked);
         if let (Some(menu), Some(y)) = (&mut self.menu, anchor) {
             menu.popup.draw(buffer, region, (left, y as u16));
         }

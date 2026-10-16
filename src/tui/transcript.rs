@@ -6,9 +6,9 @@ use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use super::app::{App, Focus, MessageMenu, Selection};
-use super::chat::{Blocks, Chat, Key, Look, MessageAction, Page, Row, Rows};
+use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
-use super::format;
+use super::format::{self, width};
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
 
@@ -23,6 +23,20 @@ fn fold(text: &str) -> (String, Vec<usize>) {
     }
     origins.push(text.len());
     (folded, origins)
+}
+
+pub fn fold_into(out: &mut String, text: &str) {
+    if text.contains('Σ') {
+        out.extend(text.chars().flat_map(char::to_lowercase));
+    } else {
+        out.push_str(&text.to_lowercase());
+    }
+}
+
+pub fn folded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    fold_into(&mut out, text);
+    out
 }
 
 pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
@@ -40,6 +54,11 @@ pub fn matches(text: &str, query: &str) -> Vec<Range<usize>> {
         at = end;
     }
     found
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static LIT_LINES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn plain(key: &KeyEvent) -> bool {
@@ -83,9 +102,39 @@ pub struct Shown {
     ui: Ui,
     scheme: ColorScheme,
     zone: jiff::tz::TimeZone,
+    query: String,
+    current: Option<Match>,
 }
 
-pub type Kept = (Shown, Vec<(Spot, Row)>);
+pub type Lit = (Range<usize>, bool);
+
+pub type Drawn = (Spot, Row, Vec<Lit>);
+
+pub type Kept = (Shown, Vec<Drawn>);
+
+fn lit(content: &Content, said: &str, found: &[Range<usize>], here: bool) -> Vec<Lit> {
+    let range = &content.range;
+    let column = |at: usize, end: bool| {
+        let shown = content.lead + said.get(range.start..at).map_or(0, width);
+        match content.cut {
+            Some(cut) if shown > cut => (cut + usize::from(end), true),
+            _ => (shown, false),
+        }
+    };
+    let mut lit = Vec::new();
+    for (n, found) in found.iter().enumerate() {
+        let (start, end) = (found.start.max(range.start), found.end.min(range.end));
+        if start >= end {
+            continue;
+        }
+        let ((from, _), (to, cut)) = (column(start, false), column(end, true));
+        lit.push((from..to, n == 0 && here));
+        if cut {
+            break;
+        }
+    }
+    lit
+}
 
 fn turn_above(blocks: &Blocks, block: usize) -> Option<usize> {
     let list = blocks.list();
@@ -205,15 +254,48 @@ impl App {
             ui: self.ui.clone(),
             scheme: self.scheme(),
             zone: jiff::tz::TimeZone::system(),
+            query: view.query.clone(),
+            current: view.matches.get(view.current).cloned(),
         })
     }
 
-    pub fn kept(&self, visible: usize) -> Option<&[(Spot, Row)]> {
+    pub fn kept(&self, visible: usize) -> Option<&[Drawn]> {
         let (shown, rows) = self.kept.as_ref()?;
         (self.shown(visible).as_ref() == Some(shown)).then_some(rows)
     }
 
-    pub fn window(&mut self, visible: usize) -> Vec<(Spot, Row)> {
+    fn highlighted(&self, shown: Vec<(Spot, Row)>) -> Vec<Drawn> {
+        let view = &self.transcript;
+        let current = view.matches.get(view.current);
+        let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
+        let mut drawn = Vec::with_capacity(shown.len());
+        for (spot, row) in shown {
+            let content = row.content.as_ref().filter(|_| !view.query.is_empty());
+            let (Some(chat), Some(content)) = (&self.chat, content) else {
+                drawn.push((spot, row, Vec::new()));
+                continue;
+            };
+            let at = (spot.0, content.line);
+            let block = &view.blocks.list()[at.0];
+            let (_, said, found) = match line.take() {
+                Some(kept) if kept.0 == at => line.insert(kept),
+                _ => {
+                    #[cfg(test)]
+                    LIT_LINES.with(|count| count.set(count.get() + 1));
+                    let said = chat.rendered_line(block, at.1).unwrap_or_default();
+                    let found = matches(&said, &view.query);
+                    line.insert((at, said, found))
+                }
+            };
+            let here = current
+                .is_some_and(|(_, message, line)| *line == at.1 && chat.message_id(block) == Some(message.as_str()));
+            let lit = lit(content, said, found, here);
+            drawn.push((spot, row, lit));
+        }
+        drawn
+    }
+
+    pub fn window(&mut self, visible: usize) -> Vec<Drawn> {
         if let Some(rows) = self.kept(visible) {
             return rows.to_vec();
         }
@@ -259,7 +341,7 @@ impl App {
         self.transcript.top = first.map_or(0, |(at, row)| blocks.start(at) + row);
         self.transcript.blocks = blocks;
         shown.truncate(visible);
-        let shown: Vec<(Spot, Row)> = shown.into();
+        let shown = self.highlighted(shown.into());
         self.kept = self.shown(visible).map(|key| (key, shown.clone()));
         shown
     }
@@ -270,7 +352,7 @@ impl App {
             Vec::new()
         } else {
             self.lay_out_transcript();
-            (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.look()))
+            (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.ui))
         };
     }
 

@@ -18,7 +18,7 @@ use super::editor::Editor;
 use super::format::{self, wrap_ranges};
 use super::markdown::{self, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
-use super::transcript::matches;
+use super::transcript::{fold_into, folded};
 
 pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
@@ -563,6 +563,101 @@ struct Body {
     profile: Option<Arc<Profile>>,
 }
 
+#[derive(Default)]
+struct Held {
+    slots: [Option<Body>; 2],
+    searched: Option<Box<Searched>>,
+}
+
+type Version = (u64, usize, bool, bool);
+
+struct Searched {
+    version: Version,
+    folded: Folded,
+}
+
+enum Folded {
+    Source(Box<str>),
+    Lines(Box<str>, Box<[u32]>),
+}
+
+fn unmarked(text: &str) -> bool {
+    !text.bytes().any(|byte| matches!(byte, b'*' | b'_' | b'`' | b'[' | b']' | b'<' | b'&' | b'\\' | b'~' | b'|'))
+}
+
+fn stripped(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+fn folded_lines(rendering: &Rendering) -> (String, Vec<u32>) {
+    let mut text = String::new();
+    let mut starts = Vec::new();
+    for line in rendering.lines() {
+        if !starts.is_empty() {
+            text.push('\n');
+        }
+        starts.push(text.len() as u32);
+        for span in &line.spans {
+            fold_into(&mut text, &span.content);
+        }
+    }
+    (text, starts)
+}
+
+fn lines_holding(text: &str, starts: &[u32], needle: &str) -> Vec<usize> {
+    let mut lines = Vec::new();
+    let mut at = 0;
+    while let Some(offset) = text[at..].find(needle) {
+        let start = at + offset;
+        let line = starts.partition_point(|&each| each as usize <= start) - 1;
+        let end = starts.get(line + 1).map_or(text.len(), |&next| next as usize - 1);
+        if start + needle.len() <= end {
+            lines.push(line);
+            at = (end + 1).min(text.len());
+        } else {
+            at = start + text[start..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    lines
+}
+
+impl Held {
+    fn search(&mut self, said: &Said, version: Version, flags: Flags, (needle, bare): (&str, &str)) -> Vec<usize> {
+        if said.streaming {
+            let (text, starts) = self.fold_lines(said, flags);
+            return lines_holding(&text, &starts, needle);
+        }
+        let kept = self.searched.as_deref().filter(|searched| searched.version == version);
+        match kept.map(|searched| &searched.folded) {
+            Some(Folded::Lines(text, starts)) => return lines_holding(text, starts, needle),
+            Some(Folded::Source(source)) if !source.contains(bare) => return Vec::new(),
+            Some(Folded::Source(_)) => {}
+            None if unmarked(said.text) => {
+                let source = stripped(&folded(said.text));
+                if !source.contains(bare) {
+                    self.searched = Some(Box::new(Searched { version, folded: Folded::Source(source.into()) }));
+                    return Vec::new();
+                }
+            }
+            None => {}
+        }
+        let (text, starts) = self.fold_lines(said, flags);
+        let lines = lines_holding(&text, &starts, needle);
+        self.searched = Some(Box::new(Searched { version, folded: Folded::Lines(text.into(), starts.into()) }));
+        lines
+    }
+
+    fn fold_lines(&mut self, said: &Said, flags: Flags) -> (String, Vec<u32>) {
+        if let Some(Body { rendering: rendering @ Some(_), rows, .. }) = &mut self.slots[0] {
+            return folded_lines(rendered(rendering, rows, said, flags));
+        }
+        let flags = Flags { code: false, ..flags };
+        let mut rendering = Rendering::new(flags, said.base);
+        rendering.update(said.text, said.base, flags, said.streaming);
+        folded_lines(&rendering)
+    }
+}
+
 #[derive(Debug)]
 struct Profile {
     revision: u64,
@@ -709,7 +804,7 @@ pub struct Chat {
     pub live: Option<Live>,
     pub failed: Option<(String, Failure)>,
     misnumbered: bool,
-    bodies: RefCell<HashMap<String, [Option<Body>; 2]>>,
+    bodies: RefCell<HashMap<String, Held>>,
     preview: RefCell<[Option<Body>; 2]>,
     revisions: HashMap<String, u64>,
     revised: u64,
@@ -1402,10 +1497,14 @@ impl Chat {
         Some(Stamp { chat, revised: self.revised, flags, live: self.streamed(), edit: self.edited() })
     }
 
-    pub fn found(&self, query: &str, look: &Look) -> Vec<Match> {
-        let flags = Flags::new(look.ui);
-        let last = self.last_reasoning();
-        let column = self.column(look.ui);
+    pub fn found(&self, query: &str, ui: &Ui) -> Vec<Match> {
+        let needle = folded(query);
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let bare = stripped(&needle);
+        let flags = Flags::new(ui);
+        let mut bodies = self.bodies.borrow_mut();
         let mut found = Vec::new();
         for turn in self.turns() {
             #[cfg(test)]
@@ -1417,22 +1516,18 @@ impl Chat {
             if edited || self.swiping(&turn.id).is_some() || blank(&message.content) {
                 continue;
             }
-            let continued = Generate::Continue(turn.id.clone());
-            let streaming = self.live.as_ref().is_some_and(|live| live.generate == continued);
+            let streaming = self.streams(&turn.id);
             let said =
                 Said { which: (Some(&message.id), false), text: &message.content, streaming, base: Style::new() };
-            let shape = self.card_shape(&turn.id, last == Some(turn.index), look, column);
-            self.body_height(said.which, shape, said.text, column);
-            self.with_body(said.which, |slot| {
-                let Some(Body { rendering, rows, .. }) = slot else {
-                    return;
-                };
-                for (at, line) in rendered(rendering, rows, &said, flags).lines().into_iter().enumerate() {
-                    if !matches(&line.text(), query).is_empty() {
-                        found.push((turn.id.clone(), message.id.clone(), at));
-                    }
-                }
-            });
+            let revision = self.revisions.get(&turn.id).copied().unwrap_or(0);
+            let version = (revision, said.text.len(), flags.markdown, flags.dialogue);
+            if !bodies.contains_key(&message.id) {
+                bodies.insert(message.id.clone(), Held::default());
+            }
+            let held = bodies.get_mut(&message.id).expect("the entry was just made");
+            for line in held.search(&said, version, flags, (&needle, &bare)) {
+                found.push((turn.id.clone(), message.id.clone(), line));
+            }
         }
         found
     }
@@ -1702,7 +1797,7 @@ impl Chat {
 
     pub fn rendered_line(&self, block: &Block, line: usize) -> Option<String> {
         let bodies = self.bodies.borrow();
-        let rendering = bodies.get(self.message_id(block)?)?[0].as_ref()?.rendering.as_ref()?;
+        let rendering = bodies.get(self.message_id(block)?)?.slots[0].as_ref()?.rendering.as_ref()?;
         rendering.line(line).map(|line| line.text())
     }
 
@@ -1812,7 +1907,7 @@ impl Chat {
             bodies.insert(id.to_owned(), Default::default());
         }
         let entry = bodies.get_mut(id).expect("the entry was just made");
-        f(&mut entry[slot])
+        f(&mut entry.slots[slot])
     }
 
     fn body_height(&self, which: Which, shape: Shape, text: &str, indent: usize) -> (usize, Arc<Profile>) {

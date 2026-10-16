@@ -779,6 +779,11 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     );
     assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
     assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
+    for (current, look) in [(1, (P.search, P.search_text)), (99, (P.accent, P.on_accent))] {
+        app.transcript.current = current;
+        let buffer = draw(&mut app, 80, 24);
+        assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), look, "the kept window follows match {current}, clamped");
+    }
     if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.top < 20) {
         let y = (next - app.transcript.top) as u16;
         let search = Color::Rgb(0x44, 0x7b, 0xa7);
@@ -1724,27 +1729,31 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
 }
 
 #[test]
-fn a_search_renders_each_message_once_and_wraps_only_the_window() {
+fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_window() {
     let (mut app, _events) = start("search-cost");
     let id = app.runtime.create_chat(None);
     let straddler = format!("Turn 50 {}hides a needle.", "word ".repeat(12));
     assert!(wrap_ranges(&straddler, 74).iter().all(|range| !straddler[range.clone()].contains("hides a needle")));
+    let marked = |n: usize| n < 100 && n % 10 == 5;
     for n in 0..200 {
         let said = match n {
             50 => straddler.clone(),
             _ if n % 50 == 0 => format!("Turn {n} hides a needle."),
+            _ if marked(n) => format!("Turn {n} is *hay*."),
             _ => format!("Turn {n} is hay."),
         };
         add_user_turn(&app, &id, &said);
     }
     open_chat(&mut app, &id);
-    let shown = costs(&mut app, 80, 24).0;
+    draw(&mut app, 80, 24);
     to_transcript(&mut app);
     let rendered = blocks_rendered(|| find(&mut app, ""));
     assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "an empty search scans nothing");
     let wraps = super::chat::WRAPPED_BODIES.with(Cell::get);
     let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
-    assert_eq!((rendered, app.transcript.matches.len()), (200 - shown, 4), "each unrendered message once");
+    let maybe = 4 + (0..200).filter(|&n| marked(n)).count();
+    let shown = window_blocks(&mut app);
+    assert_eq!((rendered, app.transcript.matches.len()), (maybe + shown, 4), "the needles, marked-up hay and window");
     let top = |app: &mut App, wraps: usize| {
         let buffer = draw(app, 80, 24);
         let wrapped = super::chat::WRAPPED_BODIES.with(Cell::get) - wraps;
@@ -1752,7 +1761,12 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
     };
     let (said, wrapped) = top(&mut app, wraps);
     assert_eq!((said.as_str(), wrapped), ("Turn 0", window_blocks(&mut app)), "the match's line at the top");
-    assert_eq!(costs(&mut app, 80, 24), (0, 0), "no frame searches the transcript");
+    let lit = |app: &mut App| {
+        let was = super::super::transcript::LIT_LINES.with(Cell::get);
+        let costs = costs(app, 80, 24);
+        (costs, super::super::transcript::LIT_LINES.with(Cell::get) - was)
+    };
+    assert_eq!(lit(&mut app), ((0, 0), 0), "no frame searches the transcript or its window");
     let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
     assert_eq!((rendered, costs(&mut app, 80, 24)), (0, (0, 0)), "the same search again");
     let searched = super::chat::SEARCHED_TURNS.with(Cell::get);
@@ -1761,13 +1775,108 @@ fn a_search_renders_each_message_once_and_wraps_only_the_window() {
         let rendered = blocks_rendered(|| press(&mut app, &[KeyCode::Char(code)]));
         let (said, wrapped) = top(&mut app, wraps);
         let expected = if fresh { window_blocks(&mut app) } else { 0 };
-        assert_eq!((rendered, said.as_str(), wrapped), (0, turn, expected), "{code} to {turn}");
+        assert_eq!((rendered, said.as_str(), wrapped), (expected, turn, expected), "{code} to {turn}");
     }
     press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
     assert_eq!(top(&mut app, 0).0, "Turn 150", "wrapping");
     assert_eq!(super::chat::SEARCHED_TURNS.with(Cell::get), searched, "n and N search an unchanged chat no more");
     find(&mut app, "");
     assert!(app.transcript.matches.is_empty() && app.transcript.query.is_empty(), "an empty search clears");
+}
+
+#[test]
+fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
+    use super::super::transcript::matches;
+    let (mut app, _events) = start("search-exact");
+    let id = app.runtime.create_chat(None);
+    let texts = [
+        "- first item\n-  second  item\n\n1. one\n2) two\n\n2024. was a year",
+        "Title\n=====\n\nSub\n---\n\nAfter the rule.",
+        "    indented code\n    more code\n\nprose after",
+        "Soft\nbreak  \nhard break\r\nwindows line\rold mac",
+        "Tabs\there and  spaces.\n\n\n\nFar paragraph.",
+        "ΟΔΟΣ and İstanbul",
+        "He said \"hi there\" and left.",
+        "*smiles* and *waves*",
+        "an _under_ line",
+        "some `code` here",
+        "a [link](https://x.y) here",
+        "a <b>tag</b> and <https://x.y> here",
+        "fish &amp; chips",
+        "an \\. escape",
+        "a ~~gone~~ word",
+        "| a | b |\n|---|---|\n| c | d |",
+        "# Heading #",
+        "## Two words ##\nText after it! Wow.",
+        "Setext! #\n===\n\nA #tag, a > b, and Hello! she cried.",
+        "> quoted\n> lines",
+        "> > nested quote!\n> > deeper\n> outer line",
+        "> a quote that\ncontinues unquoted\n\n> - a quoted item",
+        "an ![image](i.png) here",
+    ];
+    for text in texts {
+        add_user_turn(&app, &id, text);
+    }
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    let lines = |app: &App| {
+        let flags = Flags::new(&app.ui);
+        let turns = shown_chat(app).turns().iter();
+        let lines = turns.map(|turn| {
+            let message = turn.message.as_ref().unwrap();
+            let mut rendering = Rendering::new(flags, Style::new());
+            rendering.update(&message.content, Style::new(), flags, false);
+            let lines = rendering.lines().iter().map(|line| line.text()).collect::<Vec<_>>();
+            (turn.id.clone(), message.id.clone(), lines)
+        });
+        lines.collect::<Vec<_>>()
+    };
+    let settings = [(true, true), (false, false), (true, false), (false, true)];
+    let mut needles: Vec<String> =
+        ["οδοσ", "\n", " ", "  ", "*smiles", "s and w", "mac", "zebra"].map(String::from).into();
+    for (markdown, dialogue) in settings {
+        (app.ui.render_markdown, app.ui.highlight_dialogue) = (markdown, dialogue);
+        for line in lines(&app).into_iter().flat_map(|(.., lines)| lines) {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            needles.extend(words.iter().map(|word| word.to_string()));
+            needles.extend(words.windows(2).map(|pair| pair.join(" ")));
+            needles.push(line);
+        }
+    }
+    needles.sort();
+    needles.dedup();
+    for (markdown, dialogue) in settings {
+        (app.ui.render_markdown, app.ui.highlight_dialogue) = (markdown, dialogue);
+        let lines = lines(&app);
+        for needle in &needles {
+            let full: Vec<_> = (lines.iter())
+                .flat_map(|(turn, message, lines)| {
+                    (lines.iter().enumerate())
+                        .filter(|(_, line)| !matches(line, needle).is_empty())
+                        .map(|(at, _)| (turn.clone(), message.clone(), at))
+                })
+                .collect();
+            let first = chat::Chat::open(&app.runtime, id.clone()).unwrap().found(needle, &app.ui);
+            let again = shown_chat(&app).found(needle, &app.ui);
+            assert_eq!((&first, &again), (&full, &full), "{needle:?}, markdown {markdown}, dialogue {dialogue}");
+        }
+    }
+}
+
+#[test]
+fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
+    let (mut app, _events) = start("search-continued");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "first");
+    let reply = add_model_turn(&app, &id, "The tail", "");
+    open_chat(&mut app, &id);
+    let found = |app: &App, query: &str| shown_chat(app).found(query, &app.ui).len();
+    assert_eq!(found(&app, "tail"), 1);
+    set_live(&mut app, Generate::Continue(reply.id.clone()));
+    shown_chat_mut(&mut app).append_delta(&reply.id, (" holds a needle", ""), (1.0, 0.0), None);
+    assert_eq!(found(&app, "needle"), 1, "as it streams");
+    shown_chat_mut(&mut app).live = None;
+    assert_eq!(found(&app, "needle"), 1, "once it ends with no change to its turn");
 }
 
 #[test]

@@ -1450,7 +1450,8 @@ fn find(app: &mut App, query: &str) {
 }
 
 fn window_blocks(app: &mut App) -> usize {
-    let mut shown: Vec<usize> = app.window(usize::from(app.layout.transcript)).iter().map(|((at, _), _)| *at).collect();
+    let mut shown: Vec<usize> =
+        app.window(usize::from(app.layout.transcript)).iter().map(|((at, _), ..)| *at).collect();
     shown.dedup();
     shown.len()
 }

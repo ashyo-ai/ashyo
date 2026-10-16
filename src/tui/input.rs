@@ -922,9 +922,9 @@ impl App {
         let block = &blocks.list()[at];
         let kept = self
             .kept(usize::from(self.layout.transcript))
-            .and_then(|rows| rows.iter().find(|(spot, _)| *spot == (at, row)));
+            .and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row)));
         let placed = match kept {
-            Some((_, each)) => each.x,
+            Some((_, each, _)) => each.x,
             None => self.chat.as_ref().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
         };
         let start = placed.map_or(self.transcript_left(), |x| x as u16);
