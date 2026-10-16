@@ -15,8 +15,8 @@ use serde_json::Value;
 use uuid::Uuid;
 use zstd::bulk::{Compressor, Decompressor};
 
-use super::domain::Linked;
 use super::unsaved::Commit;
+use super::walk::{Linked, Shape, Walker};
 use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Stretch, Timestamp, Turn,
     parse_state, state_to_string,
@@ -901,6 +901,31 @@ fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()
 }
 
 fn check_tree<T: Linked>(turns: &[T]) -> Done<()> {
+    check_parents(turns)?;
+    let shapes: HashMap<&str, &T> = turns.iter().map(|turn| (turn.id(), turn)).collect();
+    for turn in turns {
+        let Some((first, last)) = turn.stretch() else {
+            continue;
+        };
+        if !shapes.contains_key(first) {
+            return Err(corrupt("a link's stretch"));
+        }
+        let mut walker = Walker::stretch(turn.id(), first, last);
+        for _ in 0..=turns.len() {
+            let Some(&id) = walker.next() else {
+                break;
+            };
+            let node = shapes.get(id).ok_or_else(|| corrupt("a link's stretch"))?;
+            walker.visit(id, node.parent_id(), node.stretch());
+        }
+        if walker.next().is_some() || walker.broken() {
+            return Err(corrupt("a link's stretch"));
+        }
+    }
+    Ok(())
+}
+
+fn check_parents<T: Linked>(turns: &[T]) -> Done<()> {
     let parents: HashMap<&str, Option<&str>> = (turns.iter()).map(|turn| (turn.id(), turn.parent_id())).collect();
     let mut rooted: HashSet<&str> = HashSet::new();
     for turn in turns {
@@ -989,35 +1014,42 @@ pub(crate) struct Batch {
 }
 
 pub(crate) struct Read {
-    pub(crate) path: Vec<(String, Option<String>)>,
+    pub(crate) path: Vec<(String, Option<String>, Option<Stretch>)>,
     pub(crate) order: Vec<Option<usize>>,
     pub(crate) at: Vec<usize>,
     pub(crate) branches: Vec<Turn>,
 }
 
 impl Read {
-    pub(crate) fn links(&self) -> Vec<(&str, Option<&str>)> {
+    pub(crate) fn links(&self) -> Vec<Shape<'_>> {
         let mut branches = self.branches.iter();
         (self.order.iter())
             .map(|slot| match slot {
-                Some(at) => (self.path[*at].0.as_str(), self.path[*at].1.as_deref()),
+                Some(at) => {
+                    let (id, parent, stretch) = &self.path[*at];
+                    let stretch = stretch.as_ref().map(|stretch| (stretch.first.as_str(), stretch.last.as_str()));
+                    (id.as_str(), parent.as_deref(), stretch)
+                }
                 None => {
                     let turn = branches.next().expect("the order names each branch turn once");
-                    (turn.id.as_str(), turn.parent.as_deref())
+                    (turn.id.as_str(), turn.parent.as_deref(), turn.stretch())
                 }
             })
             .collect()
     }
 }
 
+type Walked = (i64, String, Option<String>, Option<Stretch>);
+
 pub(crate) struct Reader {
     path: PathBuf,
     connection: Connection,
     messages: Messages,
-    next: Option<Vec<u8>>,
-    on_path: HashSet<Vec<u8>>,
+    walker: Walker<String>,
+    positions: usize,
+    seen: HashSet<Vec<u8>>,
     after: i64,
-    walked: Vec<(i64, String, Option<String>)>,
+    walked: Vec<Walked>,
     branches: Vec<(i64, Turn)>,
     pub(crate) total: usize,
 }
@@ -1033,13 +1065,16 @@ impl Reader {
             check_version(&connection, path)?;
             let (meta, state) = read_chat(&connection)?;
             let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
-            let next = state.leaf.as_deref().map(|leaf| uuid(leaf).map_err(|_| corrupt("the leaf"))).transpose()?;
+            if let Some(leaf) = &state.leaf {
+                uuid(leaf).map_err(|_| corrupt("the leaf"))?;
+            }
             let mut reader = Reader {
                 path: path.to_owned(),
                 connection,
                 messages: Messages::default(),
-                next: next.map(|leaf| leaf.to_vec()),
-                on_path: HashSet::new(),
+                walker: Walker::chain(state.leaf.clone()),
+                positions: 0,
+                seen: HashSet::new(),
                 after: -1,
                 walked: Vec::new(),
                 branches: Vec::new(),
@@ -1055,8 +1090,12 @@ impl Reader {
         self.walked.len() + self.branches.len()
     }
 
+    pub(crate) fn positions(&self) -> usize {
+        self.positions
+    }
+
     pub(crate) fn path_read(&self) -> bool {
-        self.next.is_none()
+        self.walker.next().is_none()
     }
 
     pub(crate) fn next(&mut self, count: usize) -> Result<Option<Batch>> {
@@ -1094,7 +1133,7 @@ impl Reader {
                 order.push(Some(step));
             }
             order.extend(seqs.map(|_| None));
-            let path = walked.into_iter().map(|(_, id, parent)| (id, parent)).collect();
+            let path = walked.into_iter().map(|(_, id, parent, shares)| (id, parent, shares)).collect();
             let read = Read { path, order, at, branches: branches.into_iter().map(|(_, turn)| turn).collect() };
             check_tree(&read.links())?;
             Ok(read)
@@ -1106,10 +1145,12 @@ impl Reader {
         let mut statement = self.connection.prepare(&messages_sql(" WHERE m.turn = ?1"))?;
         let mut turns = Vec::with_capacity(found.len());
         for (seq, id, mut turn) in found {
-            let mut rows = statement.query([&id])?;
             let mut messages = Vec::new();
-            while let Some(row) = rows.next()? {
-                messages.push(self.messages.read(&self.connection, row)?);
+            if turn.shares.is_none() {
+                let mut rows = statement.query([&id])?;
+                while let Some(row) = rows.next()? {
+                    messages.push(self.messages.read(&self.connection, row)?);
+                }
             }
             place_messages(&mut turn, messages)?;
             turns.push((seq, turn));
@@ -1119,23 +1160,32 @@ impl Reader {
 
     fn path_turns(&mut self, count: usize) -> Done<Vec<Turn>> {
         let mut found = Vec::new();
+        let mut positions = 0;
         let mut statement = self.connection.prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE id = ?1"))?;
-        while found.len() < count
-            && let Some(id) = self.next.take()
+        while positions < count
+            && let Some(id) = self.walker.next().cloned()
         {
-            let what = if self.on_path.is_empty() { "the leaf" } else { "a turn's parent" };
-            let row = statement.query_row([&id], |row| Ok(read_turn(row))).optional()?;
-            let (seq, _, turn) = row.ok_or_else(|| corrupt(what))??;
-            if !self.on_path.insert(id.clone()) {
+            let what = if self.seen.is_empty() { "the leaf" } else { "a turn's parent" };
+            let key = uuid(&id).map_err(|_| corrupt(what))?;
+            let row = statement.query_row([&key[..]], |row| Ok(read_turn(row))).optional()?;
+            let (seq, bytes, turn) = row.ok_or_else(|| corrupt(what))??;
+            if !self.seen.insert(bytes.clone()) {
                 return Err(corrupt("a turn's parent"));
             }
-            self.next = turn.parent.as_deref().map(uuid).transpose()?.map(|parent| parent.to_vec());
-            found.push((seq, id, turn));
+            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
+            self.walker.visit(turn.id.clone(), turn.parent.clone(), stretch);
+            positions += usize::from(turn.shares.is_none());
+            found.push((seq, bytes, turn));
         }
         drop(statement);
+        if self.walker.broken() {
+            return Err(corrupt("a link's stretch"));
+        }
+        self.positions += positions;
         found.reverse();
         let turns = self.with_messages(found)?;
-        self.walked.extend(turns.iter().map(|(seq, turn)| (*seq, turn.id.clone(), turn.parent.clone())));
+        let walked = turns.iter().map(|(seq, turn)| (*seq, turn.id.clone(), turn.parent.clone(), turn.shares.clone()));
+        self.walked.extend(walked);
         Ok(turns.into_iter().map(|(_, turn)| turn).collect())
     }
 
@@ -1149,7 +1199,7 @@ impl Reader {
         {
             let (seq, id): (i64, Vec<u8>) = (row.get(0)?, row.get(1)?);
             self.after = seq;
-            if !self.on_path.contains(&id) {
+            if !self.seen.contains(&id) {
                 found.push(read_turn(row)?);
             }
         }

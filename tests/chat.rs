@@ -524,10 +524,12 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     let path = scratch::dir("database-loop").join("chat.db");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut chat = Chat::new(None);
-    for text in ["Hello.", "Again."] {
+    for text in ["Hello.", "Again.", "Bye."] {
         let message = HumanMessage::new(&chat, &ashyo::config::Config::default(), text.to_owned());
         chat.register_turn(Turn::new(Message::Human(message)));
     }
+    let first = chat.turns[0].id.clone();
+    chat.delete_turns(&[&first]).unwrap();
     chat.save(&path).unwrap();
     let corrupted = |sql: &str| {
         let backup = path.with_extension("backup");
@@ -537,6 +539,9 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     };
     let error = corrupted("UPDATE turn SET parent = id");
     assert!(error.contains("a turn's parent is not valid"), "{error}");
-    let error = corrupted("UPDATE turn SET first_turn = id WHERE parent IS NULL");
+    let error =
+        corrupted("UPDATE turn SET first_turn = last_turn, last_turn = first_turn WHERE first_turn IS NOT NULL");
+    assert!(error.contains("a link's stretch is not valid"), "never reaching its first turn: {error}");
+    let error = corrupted("UPDATE turn SET last_turn = NULL WHERE first_turn IS NOT NULL");
     assert!(error.contains("a link's stretch is not valid"), "half a stretch: {error}");
 }

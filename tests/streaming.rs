@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{Bundle, Chat, Database, Message, ModelMessage, Role, Turn};
+use ashyo::chat::{Bundle, Chat, Database, Message, ModelMessage, Role, Spot, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType, hash_context_content};
 use ashyo::provider::{codex, koboldcpp, openrouter};
@@ -866,7 +866,7 @@ fn a_move_keeps_each_replys_record_under_its_marked_copy() {
     let before = itemize(&runtime, &id, &reply_id);
     assert!(!before.moved);
     runtime.branch(&id, &Branching::Move(vec![second.id.clone()], 1)).unwrap();
-    assert_eq!(rows(&runtime), (messages + 3, texts, records), "three copies in, with no new text or record");
+    assert_eq!(rows(&runtime), (messages + 2, texts, records), "two copies in, the tail shared, no new text or record");
     let moved = path(&runtime, &id);
     let copy_id = moved[2].alternates[0].id();
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -1009,7 +1009,7 @@ fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
     until_delta(&events);
     let sent = tail_turn(&runtime, &id).id;
     let refused = |result: ashyo::runtime::Result<()>| matches!(result, Err(Error::Chat(e)) if e.is_refusal());
-    assert!(refused(runtime.switch_leaf(&id, Some(&earlier))), "a switch");
+    assert!(refused(runtime.switch_leaf(&id, Some(&Spot::owned(&earlier)))), "a switch");
     assert!(refused(runtime.restart_chat(&id)), "a restart");
     runtime.stop_streaming(&id).unwrap();
     worker.join().unwrap();
@@ -1641,8 +1641,8 @@ fn changes_during_a_continue_are_written_once_it_ends() {
         Some(|runtime, chat| {
             let (first, held) = (&chat.turns[0], &chat.turns[3]);
             runtime.set_turns_enabled(&chat.id, std::slice::from_ref(&held.id), false).unwrap();
-            runtime.label_turn(&chat.id, &held.id, "held").unwrap();
-            runtime.label_turn(&chat.id, &first.id, "first").unwrap();
+            runtime.label_turn(&chat.id, &Spot::owned(&held.id), "held").unwrap();
+            runtime.label_turn(&chat.id, &Spot::owned(&first.id), "first").unwrap();
             runtime.edit_message(&chat.id, first.alternates[0].id(), "Hello again.").unwrap();
         }),
     );

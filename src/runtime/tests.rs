@@ -180,7 +180,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     connection.execute("UPDATE turn SET active = 0 WHERE seq = 0", []).unwrap();
     drop(connection);
     let fork = runtime.open_chat(&id).unwrap().turns[count - 2].id.clone();
-    runtime.switch_leaf(&id, Some(&fork)).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&fork))).unwrap();
     runtime.close_chat(&id).unwrap();
     runtime.flush();
     let connection = rusqlite::Connection::open(&path).unwrap();
@@ -200,9 +200,9 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let root = said("First.");
     said("Second.");
     let leaf = runtime.with_chat(&id, |chat| chat.leaf().unwrap().to_owned()).unwrap();
-    runtime.switch_leaf(&id, Some(&root)).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&root))).unwrap();
     let aside = said("Aside.");
-    runtime.switch_leaf(&id, Some(&leaf)).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&leaf))).unwrap();
     runtime.close_chat(&id).unwrap();
     assert!(runtime.flush().is_empty());
     let path = runtime.catalog_entry(&id).unwrap().path;
@@ -213,7 +213,7 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
     let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
     let (opening, reader) = rest.expect("a branch to read");
     let refused = |result: super::Result<()>| matches!(result, Err(Error::Chat(chat::Error::StillLoading)));
-    assert!(refused(runtime.switch_leaf(&id, Some(&root))), "no branch switch");
+    assert!(refused(runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&root)))), "no branch switch");
     assert!(refused(runtime.read_message_itemization(&id, "none").map(drop)), "no Itemization");
     let text = path.with_extension("txt");
     assert!(runtime.export_transcript(&id, "Tea", Format::PlainText, Include::default(), &text).is_ok(), "an export");

@@ -614,6 +614,22 @@ fn a_character_switch_keeps_the_greeting_once_a_turn_follows() {
 }
 
 #[test]
+fn another_character_replaces_a_greeting_a_delete_left_alone_and_drops_the_link_that_led_to_it() {
+    let mut config = config();
+    add_hoot(&mut config);
+    let mut chat = Chat::new(None);
+    let hello = chat::HumanMessage::new(&chat, &config, "Hello.".to_owned());
+    chat.register_turn(chat::Turn::new(chat::Message::Human(hello)));
+    let hi = chat::HumanMessage::with_participant(chat::Role::Assistant, "Nyx".to_owned(), "Hi.".to_owned());
+    chat.register_turn(chat::Turn::new(chat::Message::Human(hi)));
+    let before = chat.turns.clone();
+    chat.delete_turns(&[&before[0].id]).unwrap();
+    update(&mut chat, &mut config, select("Hoot")).unwrap();
+    assert_eq!(chat.turns[..2], before[..], "the branch the greeting came from stays");
+    assert_eq!((chat.turns.len(), contents(chat.tail_turn().unwrap())), (3, vec!["Hoo."]));
+}
+
+#[test]
 fn a_restart_hangs_the_current_greetings_from_the_root_and_keeps_the_tree() {
     let mut config = config();
     add_nyx(&mut config);

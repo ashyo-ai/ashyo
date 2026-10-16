@@ -3,7 +3,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::container;
-use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Timestamp, Turn};
+use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Stretch, Timestamp, Turn};
 use crate::config::{Config, Kind};
 
 pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
@@ -150,6 +150,21 @@ impl Turn {
         turn
     }
 
+    pub(super) fn link(first: String, last: String, parent: Option<String>) -> Turn {
+        Turn {
+            id: Uuid::new_v4().to_string(),
+            parent,
+            label: None,
+            enabled: true,
+            time_created: Timestamp::now(),
+            time_modified: None,
+            active_message: None,
+            alternates: Vec::new(),
+            shares: Some(Stretch { first, last }),
+            copy_of: None,
+        }
+    }
+
     pub(super) fn copied(mut self) -> Turn {
         self.id = Uuid::new_v4().to_string();
         self.copy_of = None;
@@ -157,6 +172,11 @@ impl Turn {
             authored!(message, message => message.id = Uuid::new_v4().to_string());
         }
         self
+    }
+
+    pub(super) fn hangs_from(&self, id: &str) -> bool {
+        self.parent.as_deref() == Some(id)
+            || self.shares.as_ref().is_some_and(|stretch| stretch.first == id || stretch.last == id)
     }
 
     pub(super) fn mark_moved(&mut self) {

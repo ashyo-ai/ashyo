@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, TreeViewKind, Turn};
+use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Spot, TreeViewKind, Turn};
 use ashyo::config::{Backend, ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -1155,9 +1155,9 @@ fn forked_chat(app: &mut App) -> (String, Vec<String>) {
     turns.push(model(app, "first answer"));
     turns.push(user(app, "second question"));
     turns.push(model(app, "second answer"));
-    app.runtime.switch_leaf(&id, Some(&turns[2])).unwrap();
+    app.runtime.switch_leaf(&id, Some(&Spot::owned(&turns[2]))).unwrap();
     turns.push(model(app, "second answer again"));
-    app.runtime.switch_leaf(&id, Some(&turns[1])).unwrap();
+    app.runtime.switch_leaf(&id, Some(&Spot::owned(&turns[1]))).unwrap();
     turns.push(user(app, "other question"));
     turns.push(model(app, "other answer"));
     open_chat(app, &id);

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ashyo::chat::{LABEL_LIMIT, Role, TreeViewKind, collapse_extra_whitespace};
+use ashyo::chat::{LABEL_LIMIT, Role, Spot, TreeViewKind, collapse_extra_whitespace};
 use ashyo::view::TreeView;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -95,7 +95,7 @@ pub struct Tree {
     pub cursor: usize,
     pub offset: usize,
     popup: Option<Popup>,
-    labeling: String,
+    labeling: Option<Spot>,
     drawn: Option<(Shape, Vec<Line<'static>>)>,
     searching: Option<Pending>,
     #[cfg(test)]
@@ -118,7 +118,7 @@ impl Tree {
             cursor: 0,
             offset: 0,
             popup: None,
-            labeling: String::new(),
+            labeling: None,
             drawn: None,
             searching: None,
             #[cfg(test)]
@@ -145,12 +145,13 @@ impl Tree {
         });
     }
 
-    fn id(&self, node: usize) -> Option<&str> {
-        node.checked_sub(1).map(|i| self.tree.turns[i].id.as_str())
+    fn spot(&self, node: usize) -> Option<Spot> {
+        let turn = &self.tree.turns[node.checked_sub(1)?];
+        Some(Spot { turn: turn.id.clone(), via: turn.via.clone() })
     }
 
     fn key(&self, node: usize) -> String {
-        self.id(node).unwrap_or_default().to_owned()
+        self.spot(node).as_ref().map(key).unwrap_or_default()
     }
 
     fn content(&self, node: usize) -> &str {
@@ -178,18 +179,20 @@ impl Tree {
     }
 
     fn parents(&self) -> Vec<Option<usize>> {
-        let index: HashMap<&str, usize> =
-            (self.tree.turns.iter().enumerate()).map(|(i, turn)| (turn.id.as_str(), i + 1)).collect();
+        let index: HashMap<(&str, Option<&str>), usize> = (self.tree.turns.iter().enumerate())
+            .map(|(i, turn)| ((turn.id.as_str(), turn.via.as_deref()), i + 1))
+            .collect();
         let turns = self.tree.turns.iter().map(|turn| {
-            let parent = turn.parent.as_deref().and_then(|id| index.get(id).copied());
-            Some(parent.unwrap_or(ROOT))
+            let parent = turn.parent.as_ref().and_then(|spot| index.get(&(spot.turn.as_str(), spot.via.as_deref())));
+            Some(parent.copied().unwrap_or(ROOT))
         });
         std::iter::once(None).chain(turns).collect()
     }
 
     fn leaf(&self) -> usize {
-        (self.tree.leaf.as_deref())
-            .and_then(|leaf| self.tree.turns.iter().position(|turn| turn.id == leaf))
+        let shown = |turn: &&ashyo::view::TreeTurnView, leaf: &Spot| turn.id == leaf.turn && turn.via == leaf.via;
+        (self.tree.leaf.as_ref())
+            .and_then(|leaf| self.tree.turns.iter().position(|turn| shown(&turn, leaf)))
             .map_or(ROOT, |i| i + 1)
     }
 
@@ -349,7 +352,7 @@ impl Tree {
             cursor: 0,
             offset: 0,
             popup: None,
-            labeling: String::new(),
+            labeling: None,
             drawn: None,
             searching: None,
             #[cfg(test)]
@@ -373,7 +376,7 @@ impl Tree {
 
     fn place(&mut self, was: Option<String>) {
         self.drawn = None;
-        let at = self.rows.iter().position(|row| self.id(row.node).or(Some("")) == was.as_deref());
+        let at = self.rows.iter().position(|row| Some(self.key(row.node)) == was);
         self.cursor = at.unwrap_or(0);
     }
 
@@ -455,19 +458,19 @@ impl Tree {
             _ if control('l') => {
                 if let Some(node) = chosen.map(|row| row.node).filter(|&node| node != ROOT) {
                     let label = self.label_of(node).unwrap_or_default().to_owned();
-                    self.labeling = self.key(node);
+                    self.labeling = self.spot(node);
                     self.popup = Some(Popup { columns: Some(LABEL_LIMIT), ..Popup::field("Label", label) });
                 }
             }
             _ if control('f') => {
-                if let Some(turn) = chosen.and_then(|row| self.id(row.node)) {
-                    return Command::Do(Action::ForkChat(turn.to_owned()));
+                if let Some(spot) = chosen.and_then(|row| self.spot(row.node)) {
+                    return Command::Do(Action::ForkChat(spot));
                 }
             }
             KeyCode::Enter => match chosen {
                 Some(row) if row.node == ROOT => return Command::Do(Action::RestartChat),
                 Some(row) if row.node == self.leaf() => return Command::Back,
-                Some(row) => return Command::Do(Action::SwitchLeaf(self.id(row.node).map(str::to_owned))),
+                Some(row) => return Command::Do(Action::SwitchLeaf(self.spot(row.node))),
                 None => {}
             },
             _ => match self.search.handle_key(key) {
@@ -524,11 +527,17 @@ impl Tree {
             }
             Outcome::None | Outcome::Chose(_) => return Command::None,
         };
-        let turn = self.labeling.clone();
+        let Some(turn) = self.labeling.clone() else {
+            self.popup = None;
+            return Command::None;
+        };
         let text = text.trim();
+        let labelled = |shown: &&ashyo::view::TreeTurnView| {
+            shown.id == turn.turn && shown.via == turn.via && shown.label.is_some()
+        };
         if !text.is_empty() {
             Command::Do(Action::LabelTurn(turn, text.to_owned()))
-        } else if self.tree.turns.iter().any(|shown| shown.id == turn && shown.label.is_some()) {
+        } else if self.tree.turns.iter().any(|shown| labelled(&shown)) {
             Command::Do(Action::ClearLabel(turn))
         } else {
             self.popup = None;
@@ -586,7 +595,7 @@ impl Tree {
             (_, Some(Role::User)) => "user",
             (_, Some(Role::Assistant)) => "assistant",
             (_, Some(Role::System)) => "system",
-            (node, None) => self.id(node).unwrap_or_default(),
+            (node, None) => node.checked_sub(1).map_or("", |i| self.tree.turns[i].id.as_str()),
         };
         let mut spans = vec![Span::styled(format!("{} ", row.fold.glyph()), fg(color))];
         spans.push(Span::styled(prefix(row), fg(P.muted)));
@@ -639,6 +648,13 @@ impl Tree {
         draw_window(buffer, list, (&lines, total), self.offset, Some(self.cursor), Some(band), true);
         self.drawn = Some((shape, lines));
         self.cursor.checked_sub(self.offset).filter(|&row| row < visible)
+    }
+}
+
+fn key(spot: &Spot) -> String {
+    match &spot.via {
+        Some(via) => format!("{}@{via}", spot.turn),
+        None => spot.turn.clone(),
     }
 }
 

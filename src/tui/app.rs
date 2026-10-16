@@ -6,7 +6,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use ashyo::auth::Method;
-use ashyo::chat::{Role, SettingsPatch, Timestamp, TreeViewKind};
+use ashyo::chat::{Role, SettingsPatch, Spot, Timestamp, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
 use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
@@ -143,12 +143,12 @@ pub enum Action {
     MoveTurns(Vec<String>, usize),
     CycleTurn(String, Direction),
     Itemization(String),
-    SwitchLeaf(Option<String>),
+    SwitchLeaf(Option<Spot>),
     RestartChat,
-    LabelTurn(String, String),
-    ClearLabel(String),
+    LabelTurn(Spot, String),
+    ClearLabel(Spot),
     SetTreeView(TreeViewKind),
-    ForkChat(String),
+    ForkChat(Spot),
     OpenSettings,
     Set(Target, Value),
     Reset(Target),
@@ -762,10 +762,10 @@ impl App {
                 let itemization = runtime.read_message_itemization(&self.chat_id()?, &message)?;
                 self.boxes.push(Surface::Itemization(Box::new(Itemization::new(itemization))));
             }
-            Action::SwitchLeaf(turn) => {
+            Action::SwitchLeaf(spot) => {
                 self.close_tree();
                 let id = self.chat_id()?;
-                runtime.switch_leaf(&id, turn.as_deref())?;
+                runtime.switch_leaf(&id, spot.as_ref())?;
                 self.reproject()?;
             }
             Action::RestartChat => {
@@ -773,18 +773,18 @@ impl App {
                 runtime.restart_chat(&self.chat_id()?)?;
                 self.reproject()?;
             }
-            Action::LabelTurn(turn, label) => {
-                runtime.label_turn(&self.chat_id()?, &turn, &label)?;
+            Action::LabelTurn(spot, label) => {
+                runtime.label_turn(&self.chat_id()?, &spot, &label)?;
                 self.labelled();
             }
-            Action::ClearLabel(turn) => {
-                runtime.clear_label(&self.chat_id()?, &turn)?;
+            Action::ClearLabel(spot) => {
+                runtime.clear_label(&self.chat_id()?, &spot)?;
                 self.labelled();
             }
             Action::SetTreeView(kind) => runtime.set_tree_view(&self.chat_id()?, kind)?,
-            Action::ForkChat(turn) => {
+            Action::ForkChat(spot) => {
                 self.close_tree();
-                let fork = runtime.fork_chat(&self.chat_id()?, &turn)?;
+                let fork = runtime.fork_chat(&self.chat_id()?, &spot)?;
                 return self.act(Action::OpenChat(fork));
             }
             Action::OpenSettings => {

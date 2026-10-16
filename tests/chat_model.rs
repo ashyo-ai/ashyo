@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, State, TreeViewKind, Turn, Unsaved,
+    Branched, Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, TreeViewKind, Turn,
+    Unsaved,
 };
 use ashyo::config::Config;
 use serde_json::json;
@@ -426,31 +427,39 @@ fn said(chat: &Chat) -> Vec<&str> {
 }
 
 #[test]
-fn a_delete_leaves_the_path_as_a_branch_and_lands_on_copies_of_the_rest() {
+fn a_delete_leaves_the_path_as_a_branch_and_shares_the_rest_through_a_link() {
     let mut chat = forked("y");
-    chat.label_turn("x", "kept").unwrap();
+    chat.label_turn(&Spot::owned("x"), "kept").unwrap();
     let branched = chat.delete_turns(&["b", "zz", "c"]).unwrap();
     assert_eq!(said(&chat), ["a-m", "x-m", "y-m"]);
-    let (x, y) = (chat.path()[1].id.clone(), chat.path()[2].id.clone());
-    let copies = vec![("x".to_owned(), x.clone()), ("y".to_owned(), y.clone())];
-    assert_eq!(branched, Branched { from: 1, copies });
-    assert_eq!((parent(&chat, &x), chat.leaf()), (Some("a"), Some(y.as_str())), "off the turn above, to the leaf");
+    let copies = vec![("x".to_owned(), "x".to_owned()), ("y".to_owned(), "y".to_owned())];
+    assert_eq!(branched, Branched { from: 1, copies }, "the rest shared, not copied");
+    assert_eq!(path_ids(&chat), ["a", "x", "y"]);
+    let link = chat.find_turn(chat.leaf().unwrap()).unwrap();
+    let stretch = link.shares.as_ref().expect("the branch ends on its link");
+    assert_eq!((stretch.first.as_str(), stretch.last.as_str(), link.parent.as_deref()), ("x", "y", Some("a")));
+    assert!(link.alternates.is_empty() && link.active_message.is_none());
+    assert_eq!(chat.turns.len(), 6, "one link row, whatever the length of the rest");
     assert_eq!(branch(&chat, "y"), ["a", "b", "x", "y"], "the path it left");
     assert_eq!(branch(&chat, "c"), ["a", "b", "c"]);
-    let (copy, mut original) = (chat.find_turn(&x).unwrap(), chat.find_turn("x").unwrap().clone());
-    assert_ne!(copy.alternates[0].id(), "x-m");
-    (original.id, original.parent) = (copy.id.clone(), copy.parent.clone());
-    if let Message::Human(message) = &mut original.alternates[0] {
-        message.id = copy.alternates[0].id().to_owned();
-    }
-    assert_eq!(*copy, original, "everything but its ids");
+    assert_eq!((chat.turn_position("y").unwrap(), chat.item_count()), (2, 3), "numbered along the branch");
     assert!(chat.time_modified.is_some());
 
     let before = chat.turns.len();
-    chat.delete_turns(&["a", &x]).unwrap();
-    assert_eq!((said(&chat), chat.turns.len()), (vec!["y-m"], before + 1), "one branch for both");
-    assert_eq!(chat.path()[0].parent, None);
+    chat.delete_turns(&["a", "x"]).unwrap();
+    assert_eq!((said(&chat), chat.turns.len()), (vec!["y-m"], before + 1), "one link for both, through the first");
+    let link = chat.find_turn(chat.leaf().unwrap()).unwrap();
+    assert_eq!(link.parent, None);
     assert!(matches!(chat.delete_turns(&["zz", "c"]), Err(Error::TurnNotFound)), "none on the path");
+}
+
+#[test]
+fn a_delete_with_gaps_costs_a_link_for_each_run_between_them_and_a_split_wherever_one_ends() {
+    let mut chat = chat_of(&["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"]);
+    chat.delete_turns(&["3"]).unwrap();
+    let rows = chat.turns.len();
+    chat.delete_turns(&["7", "9"]).unwrap();
+    assert_eq!(chat.turns.len(), rows + 4, "a link for each run, and the shared link cut once before each gap");
 }
 
 #[test]
@@ -514,41 +523,41 @@ fn operations_act_on_a_turn_where_it_stands() {
 #[test]
 fn a_label_is_trimmed_and_replaces_the_one_before() {
     let mut chat = forked("c");
-    chat.label_turn("y", "  checkpoint \t").unwrap();
+    chat.label_turn(&Spot::owned("y"), "  checkpoint \t").unwrap();
     assert_eq!(chat.find_turn("y").unwrap().label.as_deref(), Some("checkpoint"));
     assert!(chat.find_turn("y").unwrap().time_modified.is_some());
     assert!(chat.time_modified.is_some());
     chat.unsaved = Unsaved::default();
     chat.time_saved = chat.time_modified;
     let saved = chat.clone();
-    chat.label_turn("y", "  checkpoint \t").unwrap();
+    chat.label_turn(&Spot::owned("y"), "  checkpoint \t").unwrap();
     assert_eq!(chat, saved, "its own label changes nothing");
     assert!(!chat.unsaved(), "nothing to save");
-    chat.label_turn("y", "the fork").unwrap();
+    chat.label_turn(&Spot::owned("y"), "the fork").unwrap();
     assert_eq!(chat.find_turn("y").unwrap().label.as_deref(), Some("the fork"));
     let limit = "é".repeat(48);
-    chat.label_turn("a", &limit).unwrap();
+    chat.label_turn(&Spot::owned("a"), &limit).unwrap();
     assert_eq!(chat.find_turn("a").unwrap().label, Some(limit));
-    assert!(matches!(chat.label_turn("zz", "x"), Err(Error::TurnNotFound)));
+    assert!(matches!(chat.label_turn(&Spot::owned("zz"), "x"), Err(Error::TurnNotFound)));
 }
 
 #[test]
 fn a_label_must_be_one_line_within_48_columns() {
     let mut chat = forked("c");
     for blank in ["", " \t\n "] {
-        let error = chat.label_turn("a", blank).unwrap_err();
+        let error = chat.label_turn(&Spot::owned("a"), blank).unwrap_err();
         assert!(matches!(error, Error::LabelRequired));
         assert_eq!(error.to_string(), "Label must not be empty.");
     }
-    let error = chat.label_turn("a", &"日".repeat(25)).unwrap_err();
+    let error = chat.label_turn(&Spot::owned("a"), &"日".repeat(25)).unwrap_err();
     assert!(matches!(error, Error::LabelTooLong { width: 50 }));
     assert_eq!(error.to_string(), "Label is 50 columns wide; at most 48 are allowed.");
     for text in ["two\nlines", "a\tb", "bell\u{7}"] {
-        let error = chat.label_turn("a", text).unwrap_err();
+        let error = chat.label_turn(&Spot::owned("a"), text).unwrap_err();
         assert!(matches!(error, Error::LabelNotOneLine { .. }), "{text:?}");
     }
     assert_eq!(
-        chat.label_turn("a", "two\nlines").unwrap_err().to_string(),
+        chat.label_turn(&Spot::owned("a"), "two\nlines").unwrap_err().to_string(),
         r#"Label "two\nlines" must be one line without control characters."#
     );
     assert_eq!(chat.find_turn("a").unwrap().label, None);
@@ -560,12 +569,12 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     let mut chat = forked("c");
     chat.name = Some("Tea".to_owned());
     chat.state.participants.persona.preset = "Ada".to_owned();
-    chat.label_turn("b", "before the fork").unwrap();
-    chat.label_turn("y", "elsewhere").unwrap();
+    chat.label_turn(&Spot::owned("b"), "before the fork").unwrap();
+    chat.label_turn(&Spot::owned("y"), "elsewhere").unwrap();
     chat.append_message("x", user("x2")).unwrap();
     let original = chat.clone();
 
-    let fork = chat.fork("x").unwrap();
+    let fork = chat.fork(&Spot::owned("x")).unwrap();
     assert_ne!(fork.id, chat.id);
     assert!(uuid_shape(&fork.id), "{} is not a v4 uuid", fork.id);
     assert_eq!(fork.name.as_deref(), Some("Tea"));
@@ -579,10 +588,13 @@ fn a_fork_copies_the_path_down_to_the_turn() {
     assert_eq!(alternate_ids(fork.find_turn("x").unwrap()), ["x-m", "x2"]);
     assert_eq!(fork.state, ashyo::chat::State { leaf: Some("x".to_owned()), ..chat.state.clone() });
     assert_eq!(chat, original, "the original is left as it was");
-    assert!(matches!(chat.fork("zz"), Err(Error::TurnNotFound)));
+    assert!(matches!(chat.fork(&Spot::owned("zz")), Err(Error::TurnNotFound)));
+    chat.delete_turns(&["a"]).unwrap();
+    let fork = chat.fork(&Spot { turn: "c".to_owned(), via: chat.leaf().map(str::to_owned) }).unwrap();
+    assert_eq!((path_ids(&fork), turn_ids(&fork)), (vec!["b", "c"], vec!["b", "c"]), "a row read through a link");
 
     chat.streaming = true;
-    let error = chat.fork("x").unwrap_err();
+    let error = chat.fork(&Spot::owned("x")).unwrap_err();
     assert!(matches!(error, Error::StreamingInProgress));
 }
 
@@ -593,7 +605,7 @@ fn the_tree_view_changes_without_modifying_the_chat_and_a_fork_keeps_it() {
     chat.set_tree_view(TreeViewKind::ActiveBranch);
     assert_eq!(chat.state.tree_view, TreeViewKind::ActiveBranch);
     assert_eq!(chat.time_modified, None, "the view is not content");
-    assert_eq!(chat.fork("x").unwrap().state.tree_view, TreeViewKind::ActiveBranch);
+    assert_eq!(chat.fork(&Spot::owned("x")).unwrap().state.tree_view, TreeViewKind::ActiveBranch);
 }
 
 fn transcript() -> Vec<Turn> {

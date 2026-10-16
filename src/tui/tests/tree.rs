@@ -415,6 +415,31 @@ fn a_label_is_given_in_a_popup_at_its_row_and_an_empty_one_clears_it() {
 }
 
 #[test]
+fn a_turn_read_through_a_link_shows_under_each_branch_that_holds_it() {
+    let (mut app, _events) = start("tree-shared-rows");
+    let id = app.runtime.create_chat(None);
+    let first = add_user_turn(&app, &id, "first question").id;
+    add_model_turn(&app, &id, "first answer", "");
+    add_user_turn(&app, &id, "second question");
+    app.runtime.branch(&id, &ashyo::runtime::Branching::Delete(vec![first])).unwrap();
+    open_chat(&mut app, &id);
+    command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::Home, KeyCode::Right, KeyCode::End, KeyCode::Up]);
+    assert_eq!(
+        tree_box(&mut app).1,
+        [
+            "  ▼ chat",
+            "    ├─ user: first question",
+            "    │  assistant: first answer",
+            "    │  user: second question",
+            "❯   assistant: first answer",
+            "    user: second question",
+        ],
+        "the shared turns under each branch, each row its own"
+    );
+}
+
+#[test]
 fn a_tree_fork_opens_the_path_through_the_turn() {
     let (mut app, _events) = start("tree-fork");
     let (id, _) = forked_chat(&mut app);
@@ -605,7 +630,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let hold = Arc::clone(&tree(&mut app).hold);
     let held = hold.lock().unwrap();
     type_text(&mut app, "first");
-    app.perform(Action::SwitchLeaf(Some(turns[6].clone())));
+    app.perform(Action::SwitchLeaf(Some(Spot::owned(&turns[6]))));
     assert!(app.boxes.is_empty(), "the tree closed while it searched");
     let dropped = DROPPED_SEARCHES.with(Cell::get);
     drop(held);

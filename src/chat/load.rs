@@ -5,7 +5,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use super::database::{Batch, Read, Reader};
-use super::domain::{Placement, Revision, collapse_extra_whitespace};
+use super::domain::{Revision, collapse_extra_whitespace};
+use super::place::Placement;
 use super::settings::KINDS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
 use crate::config::{Config, Kind, builtin};
@@ -57,6 +58,7 @@ pub struct Unloaded {
     pub path: bool,
     pub read: usize,
     pub failed: bool,
+    nodes: usize,
     seconds: f64,
     stored: u64,
     personas: Vec<String>,
@@ -214,8 +216,8 @@ impl Finished {
     pub(crate) fn new(reader: Reader) -> Result<Finished> {
         let read = reader.finish()?;
         let links = read.links();
-        let placement = Placement::new(&links);
-        let ids = links.iter().map(|(id, _)| (*id).to_owned()).collect();
+        let placement = Placement::indexed(links.iter().map(|(id, ..)| *id));
+        let ids = links.iter().map(|(id, ..)| (*id).to_owned()).collect();
         let placed = (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at);
         let branches: Vec<(usize, &Turn)> = placed.zip(&read.branches).collect();
         let firsts = ROLES.map(|role| firsts(branches.iter().copied(), role));
@@ -259,7 +261,7 @@ impl Chat {
     }
 
     fn standing_excerpt(&self) -> String {
-        let tail = self.leaf().and_then(|id| self.standing(id).ok());
+        let tail = self.tail_turn().and_then(|turn| self.standing(&turn.id).ok());
         tail.and_then(Turn::active).map(|message| collapse_extra_whitespace(message.content())).unwrap_or_default()
     }
 
@@ -316,11 +318,13 @@ impl Chat {
         READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let (bundle, reader) = Reader::open(path, rows)?;
         let read: f64 = bundle.turns.iter().map(duration).sum();
+        let positions = reader.positions();
         let unloaded = Unloaded {
-            above: if reader.path_read() { 0 } else { (bundle.meta.turn_count as usize).saturating_sub(reader.read()) },
+            above: if reader.path_read() { 0 } else { (bundle.meta.turn_count as usize).saturating_sub(positions) },
             path: reader.path_read(),
-            read: reader.read(),
+            read: positions,
             failed: false,
+            nodes: reader.read(),
             seconds: if reader.path_read() { 0.0 } else { bundle.meta.duration as f64 - read },
             stored: bundle.meta.duration,
             personas: bundle.meta.personas.clone(),
@@ -349,9 +353,11 @@ impl Chat {
         let Some(unloaded) = &mut self.unloaded else {
             return;
         };
-        unloaded.read += batch.turns.len();
+        let positions = batch.turns.iter().filter(|turn| turn.shares.is_none()).count();
+        unloaded.read += positions;
+        unloaded.nodes += batch.turns.len();
         unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
-        unloaded.above = unloaded.above.saturating_sub(batch.turns.len());
+        unloaded.above = unloaded.above.saturating_sub(positions);
         if batch.path_read {
             (unloaded.path, unloaded.above, unloaded.seconds) = (true, 0, 0.0);
         }
@@ -373,12 +379,13 @@ impl Chat {
         let Some(unloaded) = self.unloaded.as_ref() else {
             return finished;
         };
-        let (walked, count) = (unloaded.read, finished.read.order.len());
-        let branched = |id: &String| finished.read.branches.iter().any(|turn| turn.parent.as_ref() == Some(id));
+        let (walked, count) = (unloaded.nodes, finished.read.order.len());
+        let branched = |id: &String| finished.read.branches.iter().any(|turn| turn.hangs_from(id));
         let hangs = |id: &String| branched(id) || self.hangs_from(id);
         let removed: Vec<String> = unloaded.pending.iter().filter(|id| !hangs(id)).cloned().collect();
         let at = |index: usize| if index < walked { finished.read.at[index] } else { count + index - walked };
-        let path = self.path_indices().into_iter().map(at).collect();
+        let total = count + self.turns.len() - walked;
+        let branch = self.placed().branch().remap(at, total);
         let stored = self.unloaded.take().map(|unloaded| unloaded.stored);
         self.revision = Revision::default();
         let mut held = Arc::unwrap_or_clone(mem::take(&mut self.turns));
@@ -410,7 +417,7 @@ impl Chat {
         }
         self.tally = Tally(RefCell::new(Some(Tallied { ids, personas, characters })));
         self.turns = Arc::new(turns);
-        self.land_placement(mem::take(&mut finished.placement), count, path);
+        self.land_placement(mem::take(&mut finished.placement), count, branch);
         for id in &removed {
             if let Ok(index) = self.turn_index(id) {
                 self.remove_turn(index);
@@ -435,7 +442,7 @@ impl Chat {
             return Ok(());
         }
         let index = self.turn_index(id)?;
-        if let Some(unloaded) = self.unloaded.as_mut().filter(|unloaded| index < unloaded.read) {
+        if let Some(unloaded) = self.unloaded.as_mut().filter(|unloaded| index < unloaded.nodes) {
             unloaded.pending.push(id.to_owned());
         } else {
             self.remove_turn(index);

@@ -1,8 +1,8 @@
-use ashyo::chat::{Bundle, HumanMessage, Message, Meta, ModelMessage, Role, State, Turn};
+use ashyo::chat::{Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::context::hash_context_content;
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{Error, Paths, Runtime};
+use ashyo::runtime::{Branching, Error, Paths, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
@@ -759,23 +759,26 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         scratch::prepare(paths)
     };
     runtime.open_chat(c1.as_str()).unwrap();
-    runtime.switch_leaf(c1.as_str(), Some(t1.as_str())).unwrap();
+    runtime.switch_leaf(c1.as_str(), Some(&Spot::owned(t1.as_str()))).unwrap();
     runtime
         .with_chat(c1.as_str(), |chat| {
             chat.register_turn(turn(x1.as_str(), vec![human(m5.as_str(), "Something else.")]));
             chat.register_turn(empty);
         })
         .unwrap();
-    runtime.label_turn(c1.as_str(), t2.as_str(), "first reply").unwrap();
-    let fork = runtime.fork_chat(c1.as_str(), x1.as_str()).unwrap();
-    runtime.label_turn(&fork, x1.as_str(), "the other way").unwrap();
+    runtime.label_turn(c1.as_str(), &Spot::owned(t2.as_str()), "first reply").unwrap();
+    let fork = runtime.fork_chat(c1.as_str(), &Spot::owned(x1.as_str())).unwrap();
+    runtime.label_turn(&fork, &Spot::owned(x1.as_str()), "the other way").unwrap();
     type Row = (String, Option<String>, String, Option<String>);
     let rows = |id: &str| -> (Vec<Row>, Option<String>) {
         let tree = runtime.tree_view(id).unwrap();
         let turns = (tree.turns.iter())
-            .map(|turn| (turn.id.clone(), turn.parent.clone(), turn.content.to_string(), turn.label.clone()))
+            .map(|turn| {
+                let parent = turn.parent.as_ref().map(|spot| spot.turn.clone());
+                (turn.id.clone(), parent, turn.content.to_string(), turn.label.clone())
+            })
             .collect();
-        (turns, tree.leaf)
+        (turns, tree.leaf.map(|spot| spot.turn))
     };
     let row = |id: &str, parent: Option<&str>, content: &str, label: Option<&str>| {
         (id.to_owned(), parent.map(str::to_owned), content.to_owned(), label.map(str::to_owned))
@@ -821,6 +824,31 @@ fn the_tree_lists_every_branch_and_the_leaf() {
         )
     );
     assert!(matches!(runtime.tree_view("nope"), Err(Error::ChatNotLoaded)));
+}
+
+#[test]
+fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
+    let (_, runtime) = runtime("tree-cut-order");
+    let id = runtime.create_chat(None);
+    let names = ["t1", "t2", "t3", "t4", "t5", "n"];
+    let ids = names.map(uuid);
+    let add = |name: &str| {
+        let made = turn(&uuid(name), vec![human(&uuid(&format!("{name}m")), "Hi.")]);
+        runtime.with_chat(&id, |chat| chat.register_turn(made)).unwrap();
+    };
+    names[..5].iter().for_each(|name| add(name));
+    runtime.branch(&id, &Branching::Delete(vec![ids[2].clone()])).unwrap();
+    let link = runtime.with_chat(&id, |chat| chat.leaf().map(str::to_owned)).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(&ids[1]))).unwrap();
+    add(names[5]);
+    runtime.switch_leaf(&id, Some(&Spot { turn: ids[3].clone(), via: link })).unwrap();
+    let tree = runtime.tree_view(&id).unwrap();
+    let under = |parent: &str| -> Vec<String> {
+        let rows = tree.turns.iter().filter(|row| row.parent.as_ref().is_some_and(|spot| spot.turn == parent));
+        rows.map(|row| row.id.clone()).collect()
+    };
+    let expected = [&ids[2], &ids[3], &ids[5]].map(String::clone);
+    assert_eq!(under(&ids[1]), expected, "the cut branch before the turn sent after it");
 }
 
 #[test]

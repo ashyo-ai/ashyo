@@ -7,7 +7,7 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Turn};
+use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Spot, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{ItemizationStatus, RequestType};
 use ashyo::provider::koboldcpp;
@@ -395,7 +395,7 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
     let id = chat_of_three(&runtime);
     let [a, c] = ["a", "c"].map(uuid);
     let modified = runtime.open_chat(&id).unwrap().time_modified;
-    runtime.switch_leaf(&id, Some(&a)).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(&a))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), std::slice::from_ref(&a));
     let bundle = saved(&runtime, &id);
     assert_eq!(bundle.state.leaf, Some(a));
@@ -411,14 +411,14 @@ fn switching_the_leaf_saves_only_where_the_conversation_is() {
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.turn_count, 0);
     assert_eq!(scratch::listed(&runtime, &id).unwrap().meta.last_message_excerpt, "");
 
-    runtime.switch_leaf(&id, Some(&c)).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(&c))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
     assert_eq!(saved(&runtime, &id).state.leaf, Some(c));
     let entry = scratch::listed(&runtime, &id).unwrap();
     assert_eq!(entry.meta.turn_count, 3);
     assert_eq!(entry.meta.last_message_excerpt, "c1 says hi");
 
-    let error = runtime.switch_leaf(&id, Some("zz")).unwrap_err();
+    let error = runtime.switch_leaf(&id, Some(&Spot::owned("zz"))).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
     assert!(matches!(runtime.switch_leaf("zz", None), Err(Error::ChatNotLoaded)));
 }
@@ -428,7 +428,7 @@ fn a_turn_after_a_switch_shows_on_a_new_branch() {
     let runtime = scratch::runtime("switch-branch");
     let id = chat_of_three(&runtime);
     let [b, c, x] = ["b", "c", "x"].map(uuid);
-    runtime.switch_leaf(&id, Some(&b)).unwrap();
+    runtime.switch_leaf(&id, Some(&Spot::owned(&b))).unwrap();
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("x", &["x1"]))).unwrap();
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "x"]));
     let view = runtime.turn_view(&id, &x).unwrap();
@@ -441,12 +441,12 @@ fn labeling_a_turn_saves_it() {
     let runtime = scratch::runtime("label-turn");
     let id = chat_of_three(&runtime);
     let b = uuid("b");
-    assert_eq!(runtime.label_turn(&id, &b, "  start ").unwrap(), "start");
+    assert_eq!(runtime.label_turn(&id, &Spot::owned(&b), "  start ").unwrap(), "start");
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
-    let error = runtime.label_turn(&id, &b, " ").unwrap_err();
+    let error = runtime.label_turn(&id, &Spot::owned(&b), " ").unwrap_err();
     assert_eq!(error.to_string(), "Label must not be empty.");
     assert_eq!(saved(&runtime, &id).turns[1].label.as_deref(), Some("start"));
-    runtime.clear_label(&id, &b).unwrap();
+    runtime.clear_label(&id, &Spot::owned(&b)).unwrap();
     assert_eq!(saved(&runtime, &id).turns[1].label, None, "a cleared label is gone from the file");
 }
 
@@ -456,10 +456,10 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     let id = chat_of_three(&runtime);
     let [a, b] = ["a", "b"].map(uuid);
     runtime.rename_chat(&id, "Tea").unwrap();
-    runtime.label_turn(&id, &a, "opening").unwrap();
+    runtime.label_turn(&id, &Spot::owned(&a), "opening").unwrap();
     let before = saved(&runtime, &id);
 
-    let fork = runtime.fork_chat(&id, &b).unwrap();
+    let fork = runtime.fork_chat(&id, &Spot::owned(&b)).unwrap();
     assert_ne!(fork, id);
     assert_eq!(transcript_ids(&runtime, &fork), uuids(&["a", "b"]));
     let bundle = saved(&runtime, &fork);
@@ -474,10 +474,10 @@ fn forking_saves_the_turns_path_as_a_new_chat() {
     assert_eq!(transcript_ids(&runtime, &id), uuids(&["a", "b", "c"]));
 
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
-    let error = runtime.fork_chat(&id, &b).unwrap_err();
+    let error = runtime.fork_chat(&id, &Spot::owned(&b)).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::StreamingInProgress)));
     runtime.with_chat(&id, |chat| chat.streaming = false).unwrap();
-    assert!(matches!(runtime.fork_chat(&id, "zz"), Err(Error::Chat(chat::Error::TurnNotFound))));
+    assert!(matches!(runtime.fork_chat(&id, &Spot::owned("zz")), Err(Error::Chat(chat::Error::TurnNotFound))));
     assert_eq!(runtime.list_chats().len(), 2, "a refused fork makes no chat");
 }
 

@@ -13,11 +13,13 @@ mod database;
 mod domain;
 mod error;
 mod load;
+mod place;
 mod read;
 mod settings;
 mod timestamp;
 mod turn;
 mod unsaved;
+mod walk;
 mod write;
 
 use std::env;
@@ -157,6 +159,18 @@ pub struct Turn {
 pub struct Stretch {
     pub first: String,
     pub last: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Spot {
+    pub turn: String,
+    pub via: Option<String>,
+}
+
+impl Spot {
+    pub fn owned(turn: &str) -> Spot {
+        Spot { turn: turn.to_owned(), via: None }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

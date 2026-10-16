@@ -873,7 +873,8 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
         (vec!["second".to_owned(), "first".to_owned(), "Answer.".to_owned()], Some(1)),
         "the mark goes along"
     );
-    assert!(shown_chat(&app).turns().iter().all(|turn| !originals.contains(&turn.id)), "the copies shown");
+    let shown: Vec<bool> = shown_chat(&app).turns().iter().map(|turn| originals.contains(&turn.id)).collect();
+    assert_eq!(shown, [false, false, true], "the moved pair copied, the rest shared");
     mark(&mut app, 0);
     act(&mut app, "Delete");
     asks_delete(&mut app, "Delete?", None);

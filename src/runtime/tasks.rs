@@ -211,9 +211,9 @@ mod tests {
         check("a swipe");
         runtime.branch(&chat_id, &Branching::DeleteSwipe(id("b2"))).unwrap();
         check("a deleted alternate");
-        runtime.label_turn(&chat_id, &id("a"), "start").unwrap();
+        runtime.label_turn(&chat_id, &crate::chat::Spot::owned(&id("a")), "start").unwrap();
         check("a label");
-        runtime.clear_label(&chat_id, &id("a")).unwrap();
+        runtime.clear_label(&chat_id, &crate::chat::Spot::owned(&id("a"))).unwrap();
         check("a cleared label");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
         assert!(runtime.stamp_content_tokens(&chat_id, &id("a1"), 3, hash_context_content("Edited.")));
@@ -226,7 +226,7 @@ mod tests {
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
         add_turn(&runtime, &chat_id, "d", &["d1"], None);
         add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));
-        runtime.switch_leaf(&chat_id, Some(&id("x"))).unwrap();
+        runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(&id("x")))).unwrap();
         runtime.set_tree_view(&chat_id, TreeViewKind::ActiveBranch).unwrap();
         check("a switched leaf and tree view");
         runtime.update_chat_settings(&chat_id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
@@ -238,7 +238,7 @@ mod tests {
         runtime.with_chat(&chat_id, size).unwrap().unwrap();
         check("a learned context size");
         let leaf = runtime.with_chat(&chat_id, |chat| chat.leaf().unwrap().to_owned()).unwrap();
-        let fork = runtime.fork_chat(&chat_id, &leaf).unwrap();
+        let fork = runtime.fork_chat(&chat_id, &crate::chat::Spot::owned(&leaf)).unwrap();
         runtime.flush();
         let forked = runtime.with_chat(&fork, |chat| chat.to_bundle()).unwrap();
         assert_eq!(saved(&runtime, &fork), forked, "a fork");

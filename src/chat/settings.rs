@@ -648,7 +648,7 @@ impl Chat {
         let greeting =
             |message: &Message| matches!(message, Message::Human(message) if message.role == Role::Assistant);
         match self.path().as_slice() {
-            [turn] if self.path_read() && turn.alternates.iter().all(greeting) => Some(turn.id.clone()),
+            [turn] if self.path_read() && turn.alternates.iter().all(greeting) => self.state.leaf.clone(),
             _ => None,
         }
     }

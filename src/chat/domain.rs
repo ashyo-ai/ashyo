@@ -1,4 +1,4 @@
-use std::cell::{Ref, RefCell};
+use std::cell::Ref;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -6,9 +6,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 use super::load::{Tally, Unloaded};
+use super::place::{Branch, Placed, Placement, walk_turns};
+use super::walk::Walker;
 use super::{
-    Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
-    TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
+    Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, Spot,
+    State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, builtin};
 use crate::context::{Snapshot, hash_context_content};
@@ -43,60 +45,9 @@ pub struct Branched {
     pub copies: Vec<(String, String)>,
 }
 
-#[derive(Debug, Default)]
-pub struct Placement(RefCell<Option<Arc<Placed>>>);
-
-#[derive(Debug)]
-struct Placed {
-    count: usize,
-    above: usize,
-    leaf: Option<String>,
-    at: HashMap<String, usize>,
-    depths: Vec<usize>,
-    path: Vec<usize>,
-}
-
-pub(super) trait Linked {
-    fn id(&self) -> &str;
-    fn parent_id(&self) -> Option<&str>;
-}
-
-impl Linked for Turn {
-    fn id(&self) -> &str {
-        &self.id
-    }
-
-    fn parent_id(&self) -> Option<&str> {
-        self.parent.as_deref()
-    }
-}
-
-impl Linked for (&str, Option<&str>) {
-    fn id(&self) -> &str {
-        self.0
-    }
-
-    fn parent_id(&self) -> Option<&str> {
-        self.1
-    }
-}
-
-impl Placement {
-    pub(super) fn new<T: Linked>(turns: &[T]) -> Placement {
-        Placement(RefCell::new(Some(Arc::new(Placed::new(turns, None, 0)))))
-    }
-}
-
-impl Clone for Placement {
-    fn clone(&self) -> Placement {
-        Placement(RefCell::new(self.0.borrow().clone()))
-    }
-}
-
-impl PartialEq for Placement {
-    fn eq(&self, _: &Placement) -> bool {
-        true
-    }
+enum Item {
+    Copy(Box<Turn>),
+    Share(usize, usize),
 }
 
 static REVISIONS: AtomicU64 = AtomicU64::new(0);
@@ -114,69 +65,6 @@ impl PartialEq for Revision {
     fn eq(&self, _: &Revision) -> bool {
         true
     }
-}
-
-impl Placed {
-    fn new<T: Linked>(turns: &[T], leaf: Option<&str>, above: usize) -> Placed {
-        let at: HashMap<String, usize> =
-            (turns.iter().enumerate()).map(|(index, turn)| (turn.id().to_owned(), index)).collect();
-        let parent = |index: usize| turns[index].parent_id().and_then(|id| at.get(id)).copied();
-        let mut depths = vec![0; turns.len()];
-        let mut chain = Vec::new();
-        for start in 0..turns.len() {
-            let mut step = Some(start);
-            while let Some(index) = step.filter(|&index| depths[index] == 0) {
-                (depths[index], step) = (usize::MAX, parent(index));
-                chain.push(index);
-            }
-            let unread = |index: &usize| turns[*index].parent_id().is_some().then_some(above);
-            let placed = step.map(|index| depths[index]).filter(|&depth| depth < usize::MAX);
-            let base = placed.unwrap_or_else(|| chain.last().and_then(unread).unwrap_or(0));
-            for (above, index) in chain.drain(..).rev().enumerate() {
-                depths[index] = base + above + 1;
-            }
-        }
-        let mut path = Vec::new();
-        let mut step = leaf.and_then(|id| at.get(id)).copied();
-        while let Some(index) = step {
-            path.push(index);
-            step = parent(index);
-        }
-        path.reverse();
-        #[cfg(test)]
-        PLACEMENTS.with(|count| count.set(count.get() + 1));
-        Placed { count: turns.len(), above, leaf: leaf.map(str::to_owned), at, depths, path }
-    }
-
-    fn merge(&mut self, turns: &[Turn], above: usize) -> bool {
-        if self.above != above + turns.len() {
-            return false;
-        }
-        let from = self.count;
-        for (offset, turn) in turns.iter().enumerate() {
-            self.at.insert(turn.id.clone(), from + offset);
-        }
-        self.depths.extend((1..=turns.len()).map(|depth| above + depth));
-        self.path.splice(0..0, from..from + turns.len());
-        (self.count, self.above) = (from + turns.len(), above);
-        true
-    }
-
-    fn extend(&mut self, turn: &Turn, leads: bool) {
-        let parent = turn.parent.as_deref().and_then(|id| self.at.get(id));
-        self.depths.push(parent.map_or(0, |&index| self.depths[index]) + 1);
-        self.at.insert(turn.id.clone(), self.count);
-        if leads {
-            self.path.push(self.count);
-            self.leaf = Some(turn.id.clone());
-        }
-        self.count += 1;
-    }
-}
-
-#[cfg(test)]
-thread_local! {
-    static PLACEMENTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub const LABEL_LIMIT: usize = 48;
@@ -313,23 +201,49 @@ impl Chat {
         self.state.leaf.as_deref()
     }
 
-    fn placed(&self) -> Ref<'_, Placed> {
-        let fresh = |placed: &Placed| {
-            placed.count == self.turns.len() && placed.above == self.above() && placed.leaf.as_deref() == self.leaf()
-        };
-        if !self.placement.0.borrow().as_deref().is_some_and(fresh) {
-            self.placement.0.replace(Some(Arc::new(Placed::new(&self.turns, self.leaf(), self.above()))));
+    fn indexed(&self) {
+        let mut cell = self.placement.0.borrow_mut();
+        if cell.as_ref().is_none_or(|placed| placed.count != self.turns.len()) {
+            *cell = Some(Arc::new(Placed::new(self.turns.iter().map(|turn| turn.id.as_str()))));
+        }
+    }
+
+    pub(super) fn at(&self) -> Ref<'_, HashMap<String, usize>> {
+        self.indexed();
+        Ref::map(self.placement.0.borrow(), |placed| &placed.as_ref().expect("the placement was just made").at)
+    }
+
+    pub(super) fn placed(&self) -> Ref<'_, Placed> {
+        self.indexed();
+        {
+            let mut cell = self.placement.0.borrow_mut();
+            let placed = cell.as_mut().expect("the placement was just made");
+            let (leaf, above) = (self.leaf(), self.above());
+            if placed.branch.as_ref().is_none_or(|branch| branch.above != above) || placed.leaf.as_deref() != leaf {
+                #[cfg(test)]
+                super::place::PLACEMENTS.with(|count| count.set(count.get() + 1));
+                Arc::make_mut(placed).walked(&self.turns, leaf, above);
+            }
         }
         Ref::map(self.placement.0.borrow(), |placed| &**placed.as_ref().expect("the placement was just made"))
     }
 
     pub(super) fn place_merged(&mut self, from: usize) {
-        let (above, count) = (self.above(), self.turns.len());
-        let leaf = self.state.leaf.as_deref();
-        let fresh = |placed: &&mut Placed| placed.count == from && placed.leaf.as_deref() == leaf;
-        let placed = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh);
-        if !placed.is_some_and(|placed| placed.merge(&self.turns[from..count], above)) {
-            self.displace();
+        let above = self.above();
+        let turns = &self.turns;
+        let fresh = |placed: &&mut Placed| placed.count == from;
+        let Some(placed) = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) else {
+            return self.displace();
+        };
+        for (offset, turn) in turns[from..].iter().enumerate() {
+            placed.at.insert(turn.id.clone(), from + offset);
+        }
+        placed.count = turns.len();
+        let at = &placed.at;
+        let resumed = (placed.branch.as_mut().and_then(Arc::get_mut))
+            .is_some_and(|branch| branch.resume(turns, at) && branch.above == above);
+        if !resumed {
+            placed.branch = None;
         }
     }
 
@@ -337,15 +251,23 @@ impl Chat {
         self.placement.0.take();
     }
 
-    pub(super) fn land_placement(&mut self, placement: Placement, from: usize, path: Vec<usize>) {
+    fn reshape(&mut self) {
+        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut) {
+            Some(placed) => placed.branch = None,
+            None => self.displace(),
+        }
+    }
+
+    pub(super) fn land_placement(&mut self, placement: Placement, from: usize, branch: Branch) {
         let placed = placement.0.into_inner().and_then(Arc::into_inner).map(|mut placed| {
             for turn in &self.turns[from..] {
-                placed.extend(turn, false);
+                placed.add(&turn.id, false);
             }
-            (placed.path, placed.leaf) = (path, self.state.leaf.clone());
+            placed.branch = Some(Arc::new(branch));
+            placed.leaf.clone_from(&self.state.leaf);
             Arc::new(placed)
         });
-        self.placement = Placement(RefCell::new(placed));
+        self.placement = Placement(std::cell::RefCell::new(placed));
     }
 
     pub fn revision(&self) -> u64 {
@@ -357,20 +279,16 @@ impl Chat {
         Arc::make_mut(&mut self.turns)
     }
 
-    pub(super) fn path_indices(&self) -> Vec<usize> {
-        self.placed().path.clone()
-    }
-
     pub fn path(&self) -> Vec<&Turn> {
-        (self.placed().path.iter()).map(|&index| &self.turns[index]).collect()
+        (self.placed().branch().path.iter()).map(|&index| &self.turns[index]).collect()
     }
 
     pub fn item_count(&self) -> usize {
-        self.placed().path.len() + self.above()
+        self.placed().branch().path.len() + self.above()
     }
 
     pub(super) fn turn_index(&self, id: &str) -> Result<usize> {
-        let placed = |chat: &Chat| chat.placed().at.get(id).copied().filter(|&index| chat.turns[index].id == id);
+        let placed = |chat: &Chat| chat.at().get(id).copied().filter(|&index| chat.turns[index].id == id);
         if let Some(index) = placed(self) {
             return Ok(index);
         }
@@ -382,21 +300,45 @@ impl Chat {
         Ok(&self.turns[self.turn_index(id)?])
     }
 
+    pub fn position(&self, id: &str) -> Option<usize> {
+        let index = self.turn_index(id).ok()?;
+        self.placed().branch().position(&self.turns, index)
+    }
+
+    fn turn_at(&self, position: usize) -> Result<usize> {
+        self.placed().branch().turn_at(position).ok_or(Error::TurnNotFound)
+    }
+
+    pub fn path_turn(&self, position: usize) -> Option<&Turn> {
+        self.turn_at(position).ok().map(|index| &self.turns[index])
+    }
+
     pub fn index_under(&self, parent: Option<&str>) -> usize {
         let Some(index) = parent.and_then(|id| self.turn_index(id).ok()) else {
             return 0;
         };
-        self.placed().depths[index]
+        let met = self.placed().branch().met(index);
+        if met.met() && met.level == 0 && met.end != super::place::NONE {
+            return met.end + 1;
+        }
+        self.chain(parent).len()
     }
 
     pub fn turn_position(&self, id: &str) -> Result<usize> {
         let index = self.turn_index(id)?;
-        Ok(self.placed().depths[index] - 1)
+        if let Some(position) = self.placed().branch().position(&self.turns, index) {
+            return Ok(position);
+        }
+        Ok(self.chain(Some(id)).len().saturating_sub(1))
     }
 
-    pub(crate) fn loaded_turn(&self, id: &str) -> Option<&Turn> {
-        let index = self.placed().at.get(id).copied()?;
-        Some(&self.turns[index]).filter(|turn| turn.id == id)
+    pub(crate) fn chain(&self, end: Option<&str>) -> Vec<usize> {
+        walk_turns(&self.turns, &self.at(), Walker::chain(end.map(str::to_owned)))
+    }
+
+    pub(crate) fn stretch(&self, link: &str, stretch: &Stretch) -> Vec<usize> {
+        let walker = Walker::stretch(link.to_owned(), stretch.first.clone(), stretch.last.clone());
+        walk_turns(&self.turns, &self.at(), walker)
     }
 
     fn message_position(&self, id: &str) -> Result<(usize, usize)> {
@@ -458,7 +400,8 @@ impl Chat {
     }
 
     pub fn tail_turn(&self) -> Option<&Turn> {
-        self.leaf().and_then(|id| self.find_turn(id).ok())
+        let index = *self.placed().branch().path.last()?;
+        Some(&self.turns[index])
     }
 
     pub fn mark_modified(&mut self) {
@@ -466,7 +409,7 @@ impl Chat {
     }
 
     pub(super) fn hangs_from(&self, id: &str) -> bool {
-        (self.turns.iter()).any(|turn| turn.parent.as_deref() == Some(id))
+        self.turns.iter().any(|turn| turn.hangs_from(id))
     }
 
     pub(super) fn remove_turn(&mut self, index: usize) -> Turn {
@@ -485,18 +428,25 @@ impl Chat {
         self.mark_modified();
     }
 
-    fn push_turn(&mut self, turn: Turn) {
+    fn push_turn(&mut self, turn: Turn) -> usize {
         let leads = self.leaf() == Some(turn.id.as_str());
         let before = if leads { turn.parent.as_deref() } else { self.state.leaf.as_deref() };
+        let (count, above) = (self.turns.len(), self.above());
         let fresh = |placed: &&mut Placed| {
-            placed.count == self.turns.len() && placed.leaf.as_deref() == before && !placed.at.contains_key(&turn.id)
+            placed.count == count
+                && (placed.branch.as_ref())
+                    .is_none_or(|branch| placed.leaf.as_deref() == before && branch.above == above)
         };
-        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
-            Some(placed) => placed.extend(&turn, leads),
-            None => self.displace(),
+        let added = match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
+            Some(placed) => placed.add(&turn.id, leads),
+            None => false,
+        };
+        if !added {
+            self.displace();
         }
         self.unsaved.append(&turn.id);
         self.turns_mut().push(turn);
+        count
     }
 
     fn copy_turn(&mut self, turn: Turn) -> Turn {
@@ -511,90 +461,159 @@ impl Chat {
         copy
     }
 
-    fn path_positions(&self, path: &[usize], ids: &[&str]) -> Vec<usize> {
-        let ids: HashSet<&str> = ids.iter().copied().collect();
-        (path.iter().enumerate())
-            .filter(|&(_, &index)| ids.contains(self.turns[index].id.as_str()))
-            .map(|(at, _)| at)
-            .collect()
+    fn name(&mut self, position: usize) -> Result<usize> {
+        let (index, plan, next) = {
+            let placed = self.placed();
+            let branch = placed.branch();
+            let index = branch.turn_at(position).ok_or(Error::TurnNotFound)?;
+            let met = branch.met(index);
+            if met.top == index {
+                return Ok(index);
+            }
+            if branch.met(met.top).end == position {
+                return Ok(met.top);
+            }
+            let mut plan = Vec::new();
+            let mut frame = met.frame;
+            loop {
+                let found = branch.met(frame);
+                if !found.met() {
+                    return Err(Error::TurnNotFound);
+                }
+                plan.push((frame, found.end));
+                if frame == met.top {
+                    break;
+                }
+                frame = found.frame;
+            }
+            let next = branch.turn_at(position + 1).map(|next| self.turns[next].id.clone());
+            (index, plan, next)
+        };
+        let mut naming = index;
+        for (frame, end) in plan {
+            if end == position {
+                naming = frame;
+                continue;
+            }
+            let first = next.clone().ok_or(Error::TurnNotFound)?;
+            let link = &self.turns[frame];
+            let stretch = link.shares.clone().ok_or(Error::TurnNotFound)?;
+            let upper = Turn::link(stretch.first, self.turns[naming].id.clone(), link.parent.clone());
+            let id = link.id.clone();
+            let turns = self.turns_mut();
+            turns[frame].shares = Some(Stretch { first, last: stretch.last });
+            turns[frame].parent = Some(upper.id.clone());
+            self.unsaved.change(&id);
+            naming = self.push_turn(upper);
+        }
+        self.reshape();
+        Ok(naming)
     }
 
-    fn branch_off(&mut self, path: &[usize], from: usize, tail: Vec<Turn>) -> Branched {
-        let leaf = from.checked_sub(1).map(|above| self.turns[path[above]].id.clone());
-        let current = self.state.leaf.as_deref();
-        let fresh = |placed: &&mut Placed| placed.count == self.turns.len() && placed.leaf.as_deref() == current;
-        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
-            Some(placed) => {
-                placed.path.truncate(from);
-                placed.leaf.clone_from(&leaf);
+    fn branch_off(&mut self, from: usize, items: Vec<Item>) -> Result<Branched> {
+        let attach = from.checked_sub(1).map(|above| self.name(above)).transpose()?;
+        let mut ends = Vec::new();
+        for item in &items {
+            if let Item::Share(_, last) = item {
+                ends.push(self.name(*last)?);
             }
-            None => self.displace(),
+        }
+        let mut leaf = attach.map(|index| self.turns[index].id.clone());
+        let mut ends = ends.into_iter();
+        let mut copies = Vec::new();
+        for item in items {
+            match item {
+                Item::Copy(turn) => {
+                    let original = turn.id.clone();
+                    let mut copy = self.copy_turn(*turn);
+                    copy.parent = leaf.replace(copy.id.clone());
+                    copies.push((original, copy.id.clone()));
+                    self.push_turn(copy);
+                }
+                Item::Share(first, last) => {
+                    let ids = (first..=last).map(|at| Ok(self.turns[self.turn_at(at)?].id.clone()));
+                    let ids = ids.collect::<Result<Vec<String>>>()?;
+                    let end = ends.next().expect("each share named its end");
+                    let link = Turn::link(ids[0].clone(), self.turns[end].id.clone(), leaf.take());
+                    leaf = Some(link.id.clone());
+                    copies.extend(ids.into_iter().map(|id| (id.clone(), id)));
+                    self.push_turn(link);
+                }
+            }
         }
         self.state.leaf = leaf;
-        let mut copies = Vec::with_capacity(tail.len());
-        for turn in tail {
-            let original = turn.id.clone();
-            let mut copy = self.copy_turn(turn);
-            copies.push((original, copy.id.clone()));
-            copy.parent = self.state.leaf.replace(copy.id.clone());
-            self.push_turn(copy);
-        }
         self.mark_modified();
-        Branched { from, copies }
+        Ok(Branched { from, copies })
+    }
+
+    fn positions(&self, ids: &[&str]) -> Vec<usize> {
+        let ids: HashSet<&str> = ids.iter().copied().collect();
+        let mut positions: Vec<usize> = ids.into_iter().filter_map(|id| self.position(id)).collect();
+        positions.sort_unstable();
+        positions
     }
 
     pub fn delete_turns(&mut self, ids: &[&str]) -> Result<Branched> {
-        let path = self.path_indices();
-        let deleted = self.path_positions(&path, ids);
+        let deleted = self.positions(ids);
         let &from = deleted.first().ok_or(Error::TurnNotFound)?;
-        let kept = (from..path.len()).filter(|at| deleted.binary_search(at).is_err());
-        let tail = kept.map(|at| self.turns[path[at]].clone()).collect();
-        Ok(self.branch_off(&path, from, tail))
+        let mut items = Vec::new();
+        let mut run: Option<(usize, usize)> = None;
+        for at in from..self.item_count() {
+            match deleted.binary_search(&at) {
+                Ok(_) => items.extend(run.take().map(|(first, last)| Item::Share(first, last))),
+                Err(_) => run = Some(run.map_or((at, at), |(first, _)| (first, at))),
+            }
+        }
+        items.extend(run.map(|(first, last)| Item::Share(first, last)));
+        self.branch_off(from, items)
     }
 
     pub fn delete_message(&mut self, id: &str) -> Result<Branched> {
         let (index, message) = self.message_position(id)?;
-        let path = self.path_indices();
-        let from = path.iter().position(|&at| at == index).ok_or(Error::TurnNotFound)?;
+        let turn = self.turns[index].id.clone();
+        let from = self.position(&turn).ok_or(Error::TurnNotFound)?;
         if self.turns[index].item_count() == 1 {
-            let turn = self.turns[index].id.clone();
             return self.delete_turns(&[&turn]);
         }
-        let mut tail: Vec<Turn> = path[from..].iter().map(|&at| self.turns[at].clone()).collect();
-        tail[0].delete_item(message);
-        Ok(self.branch_off(&path, from, tail))
+        let mut copy = self.turns[index].clone();
+        copy.delete_item(message);
+        let mut items = vec![Item::Copy(Box::new(copy))];
+        let end = self.item_count();
+        if from + 1 < end {
+            items.push(Item::Share(from + 1, end - 1));
+        }
+        self.branch_off(from, items)
     }
 
     pub fn move_turns(&mut self, ids: &[&str], index: usize) -> Result<Branched> {
-        let path = self.path_indices();
-        let run = self.path_positions(&path, ids);
+        let run = self.positions(ids);
         let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
             return Err(Error::TurnNotFound);
         };
         if run.len() < ids.len() {
             return Err(Error::TurnNotFound);
         }
-        let count = run.len();
-        if last + 1 - first != count || index + count > path.len() {
+        let (count, len) = (run.len(), self.item_count());
+        if last + 1 - first != count || index + count > len {
             return Err(Error::InvalidTurnIndex);
         }
         if index == first {
-            return Ok(Branched { from: path.len(), copies: Vec::new() });
+            return Ok(Branched { from: len, copies: Vec::new() });
         }
         let (from, end) = (first.min(index), first.max(index) + count);
-        let mut order: Vec<usize> = (from..path.len()).collect();
+        let mut order: Vec<usize> = (from..end).collect();
         let moved: Vec<usize> = order.drain(first - from..first - from + count).collect();
         order.splice(index - from..index - from, moved);
-        let tail = (order.iter().enumerate())
-            .map(|(offset, &at)| {
-                let mut turn = self.turns[path[at]].clone();
-                if from + offset < end {
-                    turn.mark_moved();
-                }
-                turn
-            })
-            .collect();
-        Ok(self.branch_off(&path, from, tail))
+        let mut items = Vec::with_capacity(order.len() + 1);
+        for at in order {
+            let mut turn = self.turns[self.turn_at(at)?].clone();
+            turn.mark_moved();
+            items.push(Item::Copy(Box::new(turn)));
+        }
+        if end < len {
+            items.push(Item::Share(end, len - 1));
+        }
+        self.branch_off(from, items)
     }
 
     pub fn register_turn(&mut self, turn: Turn) {
@@ -622,6 +641,30 @@ impl Chat {
         Ok(())
     }
 
+    pub fn switch_to(&mut self, spot: Option<&Spot>) -> Result<()> {
+        let Some(spot) = spot else {
+            return self.switch_leaf(None);
+        };
+        let Some(via) = &spot.via else {
+            return self.switch_leaf(Some(&spot.turn));
+        };
+        let index = self.turn_index(&spot.turn)?;
+        self.find_turn(via)?;
+        let leaf = self.state.leaf.replace(via.clone());
+        let named = self.name_through(index, via);
+        self.state.leaf = leaf;
+        self.switch_leaf(Some(&named?))
+    }
+
+    fn name_through(&mut self, index: usize, via: &str) -> Result<String> {
+        let met = self.placed().branch().met(index);
+        if !met.met() || self.turns[met.top].id != via {
+            return Err(Error::TurnNotFound);
+        }
+        let named = self.name(met.start)?;
+        Ok(self.turns[named].id.clone())
+    }
+
     pub fn set_tree_view(&mut self, kind: TreeViewKind) {
         if self.state.tree_view != kind {
             self.state.tree_view = kind;
@@ -629,41 +672,46 @@ impl Chat {
         }
     }
 
-    pub fn label_turn(&mut self, id: &str, label: &str) -> Result<()> {
+    pub fn label_turn(&mut self, spot: &Spot, label: &str) -> Result<()> {
         let label = label.trim();
         check_label(label)?;
-        if self.find_turn(id)?.label.as_deref() == Some(label) {
+        if self.find_turn(&spot.turn)?.label.as_deref() == Some(label) {
             return Ok(());
         }
         let label = label.to_owned();
-        self.change_turn(id, |turn| {
+        self.change_turn(&spot.turn, |turn| {
             turn.label = Some(label);
             turn.mark_modified();
         })
     }
 
-    pub fn clear_label(&mut self, id: &str) -> Result<()> {
-        if self.find_turn(id)?.label.is_none() {
+    pub fn clear_label(&mut self, spot: &Spot) -> Result<()> {
+        if self.find_turn(&spot.turn)?.label.is_none() {
             return Ok(());
         }
-        self.change_turn(id, |turn| {
+        self.change_turn(&spot.turn, |turn| {
             turn.label = None;
             turn.mark_modified();
         })
     }
 
-    pub fn fork(&self, turn_id: &str) -> Result<Chat> {
+    pub fn fork(&self, spot: &Spot) -> Result<Chat> {
         self.check_loaded()?;
-        let mut turns = Vec::new();
-        let mut step = Some(turn_id);
-        while let Some(id) = step {
-            let turn = self.find_turn(id)?;
-            turns.push(turn.clone());
-            step = turn.parent.as_deref();
-        }
-        turns.reverse();
+        let end = spot.via.as_deref().unwrap_or(&spot.turn);
+        self.find_turn(end)?;
+        let mut chain = self.chain(Some(end));
+        let at = chain.iter().position(|&index| self.turns[index].id == spot.turn).ok_or(Error::TurnNotFound)?;
+        chain.truncate(at + 1);
+        let mut parent = None;
+        let turns = (chain.into_iter())
+            .map(|index| {
+                let turn = Turn { parent: parent.take(), ..self.turns[index].clone() };
+                parent = Some(turn.id.clone());
+                turn
+            })
+            .collect();
         Ok(Chat {
-            state: State { leaf: Some(turn_id.to_owned()), ..self.state.clone() },
+            state: State { leaf: Some(spot.turn.clone()), ..self.state.clone() },
             turns: Arc::new(turns),
             ..Chat::new(self.name.clone())
         })
@@ -747,6 +795,7 @@ impl Chat {
 
 #[cfg(test)]
 mod tests {
+    use super::super::place::PLACEMENTS;
     use super::*;
     use crate::chat::HumanMessage;
 
@@ -824,13 +873,21 @@ mod tests {
         let fork = chat.turns[2].id.clone();
         chat.register_reply(by("Bea", Some(&fork)));
         chat.register_turn(by("Cid", None));
+        let ids: Vec<String> = chat.turns.iter().map(|turn| turn.id.clone()).collect();
+        chat.delete_turns(&[&ids[1]]).unwrap();
+        chat.switch_leaf(Some(&ids[7])).unwrap();
+        chat.delete_turns(&[&ids[4]]).unwrap();
         let path = saved(&mut chat, "parts");
         let whole = Chat::from_bundle(crate::chat::Bundle::open(&path).unwrap());
         let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
         let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(&turn.id).unwrap()).collect();
-        assert_eq!((positions(&read), read.item_count()), (vec![5, 6], 7), "the last two turns, numbered");
-        assert_eq!((reader.read(), read.meta().turn_count), (2, 7), "read no further than asked");
+        assert_eq!(
+            (positions(&read), read.item_count()),
+            (vec![4, 5], 6),
+            "the last two turns through a link, numbered"
+        );
+        assert_eq!((reader.read(), read.meta().turn_count), (3, 6), "two turns and their link, no further");
         assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the path");
         while let Some(batch) = reader.next(2).unwrap() {
             read.merge(batch);

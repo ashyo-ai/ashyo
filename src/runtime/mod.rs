@@ -30,7 +30,7 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, TreeViewKind, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, Spot, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
@@ -715,10 +715,10 @@ impl Runtime {
         })
     }
 
-    pub fn switch_leaf(&self, chat_id: &str, turn_id: Option<&str>) -> Result<()> {
+    pub fn switch_leaf(&self, chat_id: &str, spot: Option<&Spot>) -> Result<()> {
         self.change_chat(chat_id, |chat| {
             chat.check_loaded()?;
-            chat.switch_leaf(turn_id)
+            chat.switch_to(spot)
         })
     }
 
@@ -744,27 +744,27 @@ impl Runtime {
         })
     }
 
-    pub fn label_turn(&self, chat_id: &str, turn_id: &str, label: &str) -> Result<String> {
+    pub fn label_turn(&self, chat_id: &str, spot: &Spot, label: &str) -> Result<String> {
         self.change_chat(chat_id, |chat| {
-            chat.label_turn(turn_id, label)?;
+            chat.label_turn(spot, label)?;
             Ok(label.trim().to_owned())
         })
     }
 
-    pub fn clear_label(&self, chat_id: &str, turn_id: &str) -> Result<()> {
-        self.change_chat(chat_id, |chat| chat.clear_label(turn_id))
+    pub fn clear_label(&self, chat_id: &str, spot: &Spot) -> Result<()> {
+        self.change_chat(chat_id, |chat| chat.clear_label(spot))
     }
 
-    pub fn fork_chat(&self, chat_id: &str, turn_id: &str) -> Result<String> {
+    pub fn fork_chat(&self, chat_id: &str, spot: &Spot) -> Result<String> {
         let mut shared = self.lock();
         let shared = &mut *shared;
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let mut fork = chat.fork(turn_id)?;
+        let mut fork = chat.fork(spot)?;
         fork.unsaved.change_state();
         let id = fork.id.clone();
         let fork = shared.opening(fork);
         shared.registered_chats.insert(id.clone(), fork);
-        info!("Forked chat {chat_id} at turn {turn_id} into chat {id}");
+        info!("Forked chat {chat_id} at turn {} into chat {id}", spot.turn);
         Ok(id)
     }
 
@@ -858,10 +858,10 @@ impl Runtime {
 
     pub fn update_chat_settings(&self, chat_id: &str, patch: &SettingsPatch) -> Result<GreetingChange> {
         self.change_settings(chat_id, |chat, config| {
-            let only = (chat.item_count() == 1).then(|| chat.leaf().map(str::to_owned)).flatten();
+            let only = (chat.item_count() == 1).then(|| chat.tail_turn().map(|turn| turn.id.clone())).flatten();
             let empty = chat.leaf().is_none();
             chat.update_settings(config, patch)?;
-            let removed = only.filter(|id| chat.leaf() != Some(id));
+            let removed = only.filter(|id| chat.tail_turn().is_none_or(|tail| tail.id != *id));
             let seeded = (chat.tail_turn()).filter(|_| empty || removed.is_some()).map(|turn| TurnView::new(turn, 0));
             Ok(GreetingChange { removed, seeded })
         })

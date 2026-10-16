@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::chat::{self, Branched, Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Message, Role, Spot, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -29,7 +30,7 @@ pub struct LoadView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeView {
     pub turns: Vec<TreeTurnView>,
-    pub leaf: Option<String>,
+    pub leaf: Option<Spot>,
     pub kind: TreeViewKind,
     pub time_created: Timestamp,
 }
@@ -37,7 +38,8 @@ pub struct TreeView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeTurnView {
     pub id: String,
-    pub parent: Option<String>,
+    pub via: Option<String>,
+    pub parent: Option<Spot>,
     pub role: Option<Role>,
     pub content: Arc<String>,
     pub label: Option<String>,
@@ -198,24 +200,47 @@ impl ChatView {
 
 impl LoadView {
     pub(crate) fn new(chat: &Chat, top: Option<&str>) -> LoadView {
-        let mut turns = Vec::new();
-        let mut step = match top {
-            Some(top) => chat.loaded_turn(top).and_then(|turn| turn.parent.as_deref()),
-            None => chat.leaf(),
+        let above = chat.above();
+        let end = match top {
+            Some(top) => chat.position(top).unwrap_or(above),
+            None => chat.item_count(),
         };
-        while let Some(turn) = step.and_then(|id| chat.loaded_turn(id)) {
-            turns.push(TurnView::new(turn, chat.turn_position(&turn.id).unwrap_or(0)));
-            step = turn.parent.as_deref();
-        }
-        turns.reverse();
+        let turns = (above..end).filter_map(|at| Some(TurnView::new(chat.path_turn(at)?, at))).collect();
         LoadView { turns, loading: loading(chat) }
     }
 }
 
 impl TreeView {
     pub(crate) fn new(chat: &Chat) -> TreeView {
-        let turns = (chat.turns.iter())
-            .map(|turn| {
+        let stretches: HashMap<usize, Vec<usize>> = (chat.turns.iter().enumerate())
+            .filter_map(|(index, turn)| Some((index, chat.stretch(&turn.id, turn.shares.as_ref()?))))
+            .collect();
+        let at: HashMap<&str, usize> =
+            chat.turns.iter().enumerate().map(|(index, turn)| (turn.id.as_str(), index)).collect();
+        let end = |id: Option<&str>| -> Option<Spot> {
+            let index = *at.get(id?)?;
+            match stretches.get(&index) {
+                Some(stretch) => {
+                    let last = chat.turns[*stretch.last()?].id.clone();
+                    Some(Spot { turn: last, via: Some(chat.turns[index].id.clone()) })
+                }
+                None => Some(Spot::owned(&chat.turns[index].id)),
+            }
+        };
+        let mut rows = Vec::new();
+        for index in written(chat, &at) {
+            let node = &chat.turns[index];
+            let mut parent = end(node.parent.as_deref());
+            let via = node.shares.as_ref().map(|_| node.id.clone());
+            let own = [index];
+            for &shown in stretches.get(&index).map_or(&own[..], Vec::as_slice) {
+                let turn = &chat.turns[shown];
+                rows.push((turn, via.clone(), parent.take()));
+                parent = Some(Spot { turn: turn.id.clone(), via: via.clone() });
+            }
+        }
+        let turns = (rows.into_iter())
+            .map(|(turn, via, parent)| {
                 let message = turn.active();
                 let times = message.map(|message| authored!(message, m => (m.time_created, m.time_modified)));
                 let (provider, model) = match message {
@@ -224,7 +249,8 @@ impl TreeView {
                 };
                 TreeTurnView {
                     id: turn.id.clone(),
-                    parent: turn.parent.clone(),
+                    via,
+                    parent,
                     role: message.map(Message::role),
                     content: message.map(|message| authored!(message, m => Arc::clone(&m.content))).unwrap_or_default(),
                     label: turn.label.clone(),
@@ -237,11 +263,30 @@ impl TreeView {
                 }
             })
             .collect();
-        TreeView {
-            turns,
-            leaf: chat.leaf().map(str::to_owned),
-            kind: chat.state.tree_view,
-            time_created: chat.time_created,
+        TreeView { turns, leaf: end(chat.leaf()), kind: chat.state.tree_view, time_created: chat.time_created }
+    }
+}
+
+fn written(chat: &Chat, at: &HashMap<&str, usize>) -> Vec<usize> {
+    let mut children = vec![Vec::new(); chat.turns.len()];
+    let mut roots = Vec::new();
+    for (index, turn) in chat.turns.iter().enumerate() {
+        match turn.parent.as_deref().and_then(|parent| at.get(parent)) {
+            Some(&parent) => children[parent].push(index),
+            None => roots.push(index),
         }
     }
+    let mut first: Vec<usize> = (0..chat.turns.len()).collect();
+    let mut stack: Vec<(usize, bool)> = roots.into_iter().map(|root| (root, false)).collect();
+    while let Some((node, visited)) = stack.pop() {
+        if visited {
+            first[node] = children[node].iter().fold(first[node], |least, &child| least.min(first[child]));
+        } else {
+            stack.push((node, true));
+            stack.extend(children[node].iter().map(|&child| (child, false)));
+        }
+    }
+    let mut order: Vec<usize> = (0..chat.turns.len()).collect();
+    order.sort_by_key(|&index| (first[index], index));
+    order
 }
