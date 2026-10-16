@@ -15,8 +15,9 @@ use serde_json::Value;
 use uuid::Uuid;
 use zstd::bulk::{Compressor, Decompressor};
 
+use super::place::{Branch, Joins, Remembered};
 use super::unsaved::Commit;
-use super::walk::{Linked, Shape, Walker};
+use super::walk::{self, Joined, Linked, Shape, Walker};
 use super::{
     Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Stretch, Timestamp, Turn,
     parse_state, state_to_string,
@@ -1010,7 +1011,7 @@ impl Bundle {
 
 pub(crate) struct Batch {
     pub(crate) turns: Vec<Turn>,
-    pub(crate) path_read: bool,
+    pub(crate) joins: Option<Joins>,
 }
 
 pub(crate) struct Read {
@@ -1045,13 +1046,71 @@ pub(crate) struct Reader {
     path: PathBuf,
     connection: Connection,
     messages: Messages,
+    leaf: Option<String>,
     walker: Walker<String>,
+    linked: bool,
     positions: usize,
+    joins: Option<Joins>,
     seen: HashSet<Vec<u8>>,
     after: i64,
     walked: Vec<Walked>,
     branches: Vec<(i64, Turn)>,
     pub(crate) total: usize,
+}
+
+struct Fetching<'a> {
+    remembered: Remembered<'a>,
+    connection: &'a Connection,
+    fetched: HashMap<String, (Option<String>, Option<String>)>,
+}
+
+impl Joined for Fetching<'_> {
+    type Error = Fault;
+
+    fn position(&self, turn: &str) -> Option<usize> {
+        self.remembered.position(turn)
+    }
+
+    fn held(&self, node: &str) -> Option<walk::Held> {
+        self.remembered.held(node)
+    }
+
+    fn node(&mut self, id: &str) -> Done<(Option<String>, Option<String>)> {
+        if let Ok(known) = self.remembered.node(id) {
+            return Ok(known);
+        }
+        if let Some(known) = self.fetched.get(id) {
+            return Ok(known.clone());
+        }
+        let key = uuid(id).map_err(|_| corrupt("a link's stretch"))?;
+        let sql = "SELECT parent, first_turn FROM turn WHERE id = ?1";
+        let row = self.connection.query_row(sql, [&key[..]], |row| {
+            Ok((row.get::<_, Option<Vec<u8>>>(0)?, row.get::<_, Option<Vec<u8>>>(1)?))
+        });
+        let (parent, first) = row.optional()?.ok_or_else(|| corrupt("a link's stretch"))?;
+        let found = (parent.as_deref().map(id_text).transpose()?, first.as_deref().map(id_text).transpose()?);
+        self.fetched.insert(id.to_owned(), found.clone());
+        Ok(found)
+    }
+
+    fn endless(&self) -> Fault {
+        corrupt("a link's stretch")
+    }
+}
+
+fn shape(id: &str, parent: &Option<String>, shares: &Option<Stretch>) -> Turn {
+    Turn {
+        id: id.to_owned(),
+        parent: parent.clone(),
+        label: None,
+        enabled: true,
+        time_created: Timestamp(jiff::Timestamp::UNIX_EPOCH),
+        time_modified: None,
+        active_message: None,
+        alternates: Vec::new(),
+        shares: shares.clone(),
+        copy_of: None,
+    }
 }
 
 impl Reader {
@@ -1072,8 +1131,11 @@ impl Reader {
                 path: path.to_owned(),
                 connection,
                 messages: Messages::default(),
+                leaf: state.leaf.clone(),
                 walker: Walker::chain(state.leaf.clone()),
+                linked: false,
                 positions: 0,
+                joins: None,
                 seen: HashSet::new(),
                 after: -1,
                 walked: Vec::new(),
@@ -1095,7 +1157,11 @@ impl Reader {
     }
 
     pub(crate) fn path_read(&self) -> bool {
-        self.walker.next().is_none()
+        self.linked
+    }
+
+    pub(crate) fn take_joins(&mut self) -> Option<Joins> {
+        self.joins.take()
     }
 
     pub(crate) fn next(&mut self, count: usize) -> Result<Option<Batch>> {
@@ -1103,7 +1169,7 @@ impl Reader {
             return Ok(None);
         }
         let turns = self.path_turns(count).map_err(|fault| fault.at(&self.path))?;
-        Ok(Some(Batch { turns, path_read: self.path_read() }))
+        Ok(Some(Batch { turns, joins: self.joins.take() }))
     }
 
     pub(crate) fn branches(&mut self, count: usize) -> Result<bool> {
@@ -1186,7 +1252,45 @@ impl Reader {
         let turns = self.with_messages(found)?;
         let walked = turns.iter().map(|(seq, turn)| (*seq, turn.id.clone(), turn.parent.clone(), turn.shares.clone()));
         self.walked.extend(walked);
-        Ok(turns.into_iter().map(|(_, turn)| turn).collect())
+        let mut turns: Vec<Turn> = turns.into_iter().map(|(_, turn)| turn).collect();
+        if self.walker.next().is_none() && !self.linked {
+            turns.extend(self.link_turns()?);
+        }
+        Ok(turns)
+    }
+
+    fn link_turns(&mut self) -> Done<Vec<Turn>> {
+        let mut statement = self
+            .connection
+            .prepare(&format!("SELECT {TURN_COLUMNS} FROM turn WHERE first_turn IS NOT NULL ORDER BY seq"))?;
+        let mut rows = statement.query([])?;
+        let mut links = Vec::new();
+        let mut found = Vec::new();
+        while let Some(row) = rows.next()? {
+            let (seq, bytes, turn) = read_turn(row)?;
+            let stretch = turn.shares.clone().ok_or_else(|| corrupt("a link's stretch"))?;
+            links.push((turn.id.clone(), stretch));
+            if self.seen.insert(bytes) {
+                self.walked.push((seq, turn.id.clone(), turn.parent.clone(), turn.shares.clone()));
+                found.push(turn);
+            }
+        }
+        drop(rows);
+        drop(statement);
+        let shapes: Vec<Turn> = self.walked.iter().map(|(_, id, parent, shares)| shape(id, parent, shares)).collect();
+        let at: HashMap<String, usize> = (shapes.iter().enumerate()).map(|(at, turn)| (turn.id.clone(), at)).collect();
+        let branch = Branch::walk(&shapes, &at, self.leaf.as_deref(), 0);
+        let remembered = Remembered { turns: &shapes, at: &at, branch: &branch };
+        let mut fetching = Fetching { remembered, connection: &self.connection, fetched: HashMap::new() };
+        let mut joins = std::collections::BTreeMap::new();
+        for (id, stretch) in links {
+            if let Some(join) = walk::join(&stretch.first, &stretch.last, &mut fetching, self.total)? {
+                joins.insert(id, join);
+            }
+        }
+        self.joins = Some(Joins(joins));
+        self.linked = true;
+        Ok(found)
     }
 
     fn branch_turns(&mut self, count: usize) -> Done<usize> {

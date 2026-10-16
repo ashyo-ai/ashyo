@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 use super::load::{Tally, Unloaded};
-use super::place::{Branch, Placed, Placement, walk_turns};
-use super::walk::Walker;
+use super::place::{Branch, Joins, Placed, Placement, Remembered, walk_turns};
+use super::walk::{self, Walker};
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, Spot,
     State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
@@ -37,6 +37,7 @@ pub struct Chat {
     pub tally: Tally,
     pub revision: Revision,
     pub unloaded: Option<Unloaded>,
+    pub joins: Joins,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -147,6 +148,7 @@ impl Chat {
             tally: Tally::default(),
             revision: Revision::default(),
             unloaded: None,
+            joins: Joins::default(),
         }
     }
 
@@ -510,7 +512,32 @@ impl Chat {
         Ok(naming)
     }
 
+    pub(super) fn rejoin(&mut self) {
+        let joins = {
+            let placed = self.placed();
+            let mut remembered = Remembered { turns: &self.turns, at: &placed.at, branch: placed.branch() };
+            let limit = self.turns.len();
+            (self.turns.iter())
+                .filter_map(|turn| {
+                    let stretch = turn.shares.as_ref()?;
+                    let join = walk::join(&stretch.first, &stretch.last, &mut remembered, limit).ok().flatten()?;
+                    Some((turn.id.clone(), join))
+                })
+                .collect()
+        };
+        self.joins = Joins(joins);
+    }
+
+    fn rejoin_below(&mut self, from: usize, below: Option<String>) {
+        self.joins.0.retain(|_, join| join.first < from);
+        for join in self.joins.0.values_mut().filter(|join| join.end >= from) {
+            join.end = from - 1;
+            join.below.clone_from(&below);
+        }
+    }
+
     fn branch_off(&mut self, from: usize, items: Vec<Item>) -> Result<Branched> {
+        let below = self.turn_at(from).ok().map(|index| self.turns[index].id.clone());
         let attach = from.checked_sub(1).map(|above| self.name(above)).transpose()?;
         let mut ends = Vec::new();
         for item in &items {
@@ -542,6 +569,7 @@ impl Chat {
             }
         }
         self.state.leaf = leaf;
+        self.rejoin_below(from, below);
         self.mark_modified();
         Ok(Branched { from, copies })
     }
@@ -637,8 +665,14 @@ impl Chat {
         if self.leaf() != id {
             self.state.leaf = id.map(str::to_owned);
             self.unsaved.change_state();
+            self.rejoin();
         }
         Ok(())
+    }
+
+    pub(super) fn drop_leaf(&mut self) {
+        self.state.leaf = None;
+        self.joins = Joins::default();
     }
 
     pub fn switch_to(&mut self, spot: Option<&Spot>) -> Result<()> {
@@ -653,7 +687,13 @@ impl Chat {
         let leaf = self.state.leaf.replace(via.clone());
         let named = self.name_through(index, via);
         self.state.leaf = leaf;
-        self.switch_leaf(Some(&named?))
+        match named {
+            Ok(named) => self.switch_leaf(Some(&named)),
+            Err(error) => {
+                self.rejoin();
+                Err(error)
+            }
+        }
     }
 
     fn name_through(&mut self, index: usize, via: &str) -> Result<String> {
@@ -846,9 +886,11 @@ mod tests {
         assert_eq!(answers(&clone), kept, "a clone keeps its placement");
         check(&chat, 1, "a shared placement");
         drop(clone);
+        let before = PLACEMENTS.with(std::cell::Cell::get);
         chat.switch_leaf(Some(&first)).unwrap();
         chat.register_turn(said(&chat, None));
-        check(&chat, 1, "a stale placement");
+        assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, 1, "a switch walks the new branch once");
+        check(&chat, 0, "a switched placement extended");
     }
 
     fn saved(chat: &mut Chat, name: &str) -> std::path::PathBuf {
@@ -877,6 +919,7 @@ mod tests {
         chat.delete_turns(&[&ids[1]]).unwrap();
         chat.switch_leaf(Some(&ids[7])).unwrap();
         chat.delete_turns(&[&ids[4]]).unwrap();
+        assert_eq!(chat.joins.0.len(), 1, "the first delete's link borrows what the second left owned");
         let path = saved(&mut chat, "parts");
         let whole = Chat::from_bundle(crate::chat::Bundle::open(&path).unwrap());
         let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
@@ -890,8 +933,10 @@ mod tests {
         assert_eq!((reader.read(), read.meta().turn_count), (3, 6), "two turns and their link, no further");
         assert!(matches!(read.check_streamable(), Err(Error::StillLoading)), "changes wait for the path");
         while let Some(batch) = reader.next(2).unwrap() {
+            let path_read = batch.joins.is_some();
             read.merge(batch);
             check(&read, 0, "a merged batch extends the placement as a rebuild would place it");
+            assert!(!path_read || read.joins == chat.joins, "every link joined as memory joins it once the path is in");
         }
         read.register_turn(said(&read, None));
         while reader.branches(1).unwrap() {}
@@ -978,7 +1023,7 @@ mod tests {
         let mut reader = reader.expect("more to read");
         assert_eq!(read.meta().duration, 14, "the stored total stands for what is unread");
         while let Some(batch) = reader.next(2).unwrap() {
-            let path_read = batch.path_read;
+            let path_read = batch.joins.is_some();
             read.merge(batch);
             assert!(!path_read || read.meta().duration == 4, "the path's own once it is in");
         }

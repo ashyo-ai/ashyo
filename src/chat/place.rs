@@ -1,9 +1,9 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::Turn;
-use super::walk::{Visit, Walker};
+use super::walk::{Held, Join, Joined, Jump, Visit, Walker};
 
 pub(super) const NONE: usize = usize::MAX;
 
@@ -195,6 +195,59 @@ impl PartialEq for Placement {
     fn eq(&self, _: &Placement) -> bool {
         true
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Joins(pub(super) BTreeMap<String, Join>);
+
+pub(super) struct Remembered<'a> {
+    pub(super) turns: &'a [Turn],
+    pub(super) at: &'a HashMap<String, usize>,
+    pub(super) branch: &'a Branch,
+}
+
+impl Remembered<'_> {
+    fn jump(&self, frame: usize) -> Option<Jump> {
+        let start = self.branch.met(frame).start;
+        let mut node = self.branch.turn_at(start)?;
+        for _ in 0..=self.turns.len() {
+            let met = self.branch.met(node);
+            if !met.met() || met.frame == NONE {
+                return None;
+            }
+            if met.frame == frame {
+                let turn = &self.turns[node];
+                let below = turn.shares.as_ref().map_or_else(|| turn.id.clone(), |stretch| stretch.first.clone());
+                return Some(Jump { start, next: turn.parent.clone(), below });
+            }
+            node = met.frame;
+        }
+        None
+    }
+}
+
+impl Joined for Remembered<'_> {
+    type Error = ();
+
+    fn position(&self, turn: &str) -> Option<usize> {
+        self.at.get(turn).and_then(|&index| self.branch.position(self.turns, index))
+    }
+
+    fn held(&self, node: &str) -> Option<Held> {
+        let met = self.branch.met(*self.at.get(node)?);
+        if !met.met() {
+            return None;
+        }
+        let jump = (met.level > 0).then(|| self.jump(met.frame)).flatten();
+        Some(Held { top: met.level == 0, end: met.end, jump })
+    }
+
+    fn node(&mut self, id: &str) -> Result<(Option<String>, Option<String>), ()> {
+        let turn = &self.turns[*self.at.get(id).ok_or(())?];
+        Ok((turn.parent.clone(), turn.shares.as_ref().map(|stretch| stretch.first.clone())))
+    }
+
+    fn endless(&self) -> Self::Error {}
 }
 
 pub(super) fn walk_turns(turns: &[Turn], at: &HashMap<String, usize>, mut walker: Walker<String>) -> Vec<usize> {

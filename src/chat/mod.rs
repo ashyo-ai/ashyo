@@ -39,6 +39,7 @@ pub(crate) use load::Finished;
 pub use load::Unloaded;
 #[cfg(test)]
 pub(crate) use load::{LOADS, READ_TURNS, READS};
+pub use place::Joins;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
 pub use settings::{Setting, SettingsPatch};

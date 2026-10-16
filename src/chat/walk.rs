@@ -61,6 +61,66 @@ impl<K: Clone + PartialEq> Walker<K> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Join {
+    pub(super) first: usize,
+    pub(super) end: usize,
+    pub(super) below: Option<String>,
+}
+
+pub(super) struct Jump {
+    pub(super) start: usize,
+    pub(super) next: Option<String>,
+    pub(super) below: String,
+}
+
+pub(super) struct Held {
+    pub(super) top: bool,
+    pub(super) end: usize,
+    pub(super) jump: Option<Jump>,
+}
+
+pub(super) trait Joined {
+    type Error;
+
+    fn position(&self, turn: &str) -> Option<usize>;
+
+    fn held(&self, node: &str) -> Option<Held>;
+
+    fn node(&mut self, id: &str) -> Result<(Option<String>, Option<String>), Self::Error>;
+
+    fn endless(&self) -> Self::Error;
+}
+
+pub(super) fn join<B: Joined>(first: &str, last: &str, branch: &mut B, limit: usize) -> Result<Option<Join>, B::Error> {
+    let Some(from) = branch.position(first) else {
+        return Ok(None);
+    };
+    let (mut step, mut below) = (Some(last.to_owned()), None);
+    for _ in 0..=limit {
+        let Some(id) = step else {
+            return Ok(None);
+        };
+        if let Some(held) = branch.held(&id) {
+            if held.top {
+                return Ok((from <= held.end).then_some(Join { first: from, end: held.end, below }));
+            }
+            let Some(jump) = held.jump else {
+                return Err(branch.endless());
+            };
+            if (jump.start..=held.end).contains(&from) {
+                return Ok(None);
+            }
+            (step, below) = (jump.next, Some(jump.below));
+            continue;
+        }
+        let (parent, shared) = branch.node(&id)?;
+        below = Some(shared.unwrap_or(id));
+        step = parent;
+    }
+    Err(branch.endless())
+}
+
 pub(super) trait Linked {
     fn id(&self) -> &str;
     fn parent_id(&self) -> Option<&str>;

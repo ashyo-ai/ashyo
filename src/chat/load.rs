@@ -316,7 +316,7 @@ impl Chat {
     ) -> Result<(Chat, Option<Reader>)> {
         #[cfg(test)]
         READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (bundle, reader) = Reader::open(path, rows)?;
+        let (bundle, mut reader) = Reader::open(path, rows)?;
         let read: f64 = bundle.turns.iter().map(duration).sum();
         let positions = reader.positions();
         let unloaded = Unloaded {
@@ -331,7 +331,8 @@ impl Chat {
             characters: bundle.meta.characters.clone(),
             pending: Vec::new(),
         };
-        let mut chat = Chat { unloaded: Some(unloaded), ..Chat::from_bundle(bundle) };
+        let joins = reader.take_joins().unwrap_or_default();
+        let mut chat = Chat { unloaded: Some(unloaded), joins, ..Chat::from_bundle(bundle) };
         let reader = match reader.read() < reader.total {
             true => Some(reader),
             false => {
@@ -358,7 +359,8 @@ impl Chat {
         unloaded.nodes += batch.turns.len();
         unloaded.seconds -= batch.turns.iter().map(duration).sum::<f64>();
         unloaded.above = unloaded.above.saturating_sub(positions);
-        if batch.path_read {
+        if let Some(joins) = batch.joins {
+            self.joins = joins;
             (unloaded.path, unloaded.above, unloaded.seconds) = (true, 0, 0.0);
         }
         if let Some(tallied) = self.tally.0.get_mut() {

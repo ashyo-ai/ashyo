@@ -661,7 +661,7 @@ impl Chat {
             if self.state.participants.character.preset != character
                 && let Some(greeting) = self.greeting_path()
             {
-                self.state.leaf = None;
+                self.drop_leaf();
                 self.drop_greeting(&greeting)?;
             }
             if self.path_read() && self.path().is_empty() {
