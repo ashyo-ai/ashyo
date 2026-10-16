@@ -307,7 +307,8 @@ impl Runtime {
 
     pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
-        let (_, _, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+        let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
+        chat.check_owning(&turn.id)?;
         let intent = Intent::Swipe { message_id: message.id().to_owned() };
         Runtime::claim_generation(&mut shared, chat_id, intent)
     }

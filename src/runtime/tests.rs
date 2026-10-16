@@ -246,6 +246,24 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
 }
 
 #[test]
+fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_unloaded_turns() {
+    let runtime = test_runtime("open", "swipe-loading");
+    let id = openrouter_chat(&runtime);
+    let first = runtime.add_message(&id, chat::Role::User, "First.").unwrap().id;
+    let turn = runtime.add_message(&id, chat::Role::Assistant, "Second.").unwrap().id;
+    runtime.add_message(&id, chat::Role::User, "Third.").unwrap();
+    runtime.branch(&id, &super::Branching::Delete(vec![first])).unwrap();
+    runtime.switch_leaf(&id, Some(&crate::chat::Spot::owned(&turn))).unwrap();
+    runtime.close_chat(&id).unwrap();
+    assert!(runtime.flush().is_empty());
+    let (_, rest) = runtime.load_chat(&id, false, usize::MAX).unwrap();
+    let (_opening, _reader) = rest.expect("a branch to read");
+    let swipe = runtime.prepare_chat_swipe(&id, &turn).map(drop);
+    assert!(matches!(swipe, Err(Error::Chat(chat::Error::StillLoading))), "{swipe:?}");
+    assert!(!runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "nothing claimed");
+}
+
+#[test]
 fn a_delete_refuses_while_the_chat_saves() {
     let runtime = test_runtime("delete", "saving");
     let id = runtime.create_chat(None);
