@@ -19,6 +19,7 @@ use super::format::{self, wrap_ranges};
 use super::markdown::{self, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
+use super::tree::Kept;
 
 pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 
@@ -813,6 +814,7 @@ pub struct Chat {
     applied: Cell<u64>,
     numbered: usize,
     places: HashMap<String, usize>,
+    pub tree: Option<Kept>,
 }
 
 fn blank(text: &str) -> bool {
@@ -864,6 +866,7 @@ impl Chat {
             applied: Cell::new(0),
             numbered: 0,
             places: HashMap::new(),
+            tree: None,
         };
         chat.reindex();
         chat.refresh(runtime)?;

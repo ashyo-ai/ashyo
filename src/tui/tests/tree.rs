@@ -555,6 +555,8 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
         "every row together, the highlight on the row it was on"
     );
     assert_eq!(counted(), (before.0 + 1, before.1), "one layout for the six letters, the lowercased text kept");
+    let stopped = Arc::clone(&tree(&mut app).stopped);
+    wait_until(&mut app, |_| stopped.load(std::sync::atomic::Ordering::SeqCst) == 5);
     press(&mut app, &[KeyCode::Esc]);
 
     let held = hold.lock().unwrap();
@@ -583,7 +585,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let (mut app, _events) = start("tree-searching-cleared");
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
-    let hold = Arc::clone(&tree(&mut app).hold);
+    let (hold, stopped) = (Arc::clone(&tree(&mut app).hold), Arc::clone(&tree(&mut app).stopped));
     let held = hold.lock().unwrap();
     type_text(&mut app, "first");
     press(&mut app, &[KeyCode::Esc]);
@@ -593,6 +595,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     drop(held);
     wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) == dropped + 5);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS, "cleared, its result arrives and is dropped");
+    assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 5, "every search stopped before its rows");
 
     let held = hold.lock().unwrap();
     type_text(&mut app, "second");
@@ -638,7 +641,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let (mut app, _events) = start("tree-searching-closed");
     let (_, turns) = forked_chat(&mut app);
     command(&mut app, "/tree");
-    let hold = Arc::clone(&tree(&mut app).hold);
+    let (hold, stopped) = (Arc::clone(&tree(&mut app).hold), Arc::clone(&tree(&mut app).stopped));
     let held = hold.lock().unwrap();
     type_text(&mut app, "first");
     app.perform(Action::SwitchLeaf(Some(Spot::owned(&turns[6]))));
@@ -647,6 +650,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     drop(held);
     wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) == dropped + 5);
     assert!(app.boxes.is_empty(), "its result arrives and is dropped");
+    assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 5, "every search stopped with the tree");
     command(&mut app, "/tree");
     assert!(tree(&mut app).search.is_empty() && !tree(&mut app).searching(), "nothing carried into the next tree");
 
@@ -744,5 +748,67 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
         (shown_chat(&app).live.is_some(), shown_chat(&app).mark, app.transcript.top, app.transcript.pinned),
         (true, Some(0), top, false),
         "and nothing else: no switch, the reply still live, the mark and the window where they were"
+    );
+}
+
+#[test]
+fn a_reopen_and_a_label_reuse_the_tree_s_view_and_lineage_while_its_shape_holds() {
+    let (mut app, _events) = start("tree-kept");
+    let (id, _) = forked_chat(&mut app);
+    let counts = || (VIEWED_TREES.with(Cell::get), LINEAGES.with(Cell::get), LOWERED_TEXTS.with(Cell::get));
+    command(&mut app, "/tree");
+    let opened = counts();
+    press(&mut app, &[KeyCode::Esc]);
+    command(&mut app, "/tree");
+    assert_eq!(counts(), opened, "an unchanged tree reopens on the view and the lineage it closed with");
+    type_text(&mut app, "q");
+    press(&mut app, &[KeyCode::Esc, KeyCode::End, KeyCode::Up]);
+    ctrl(&mut app, 'l');
+    type_text(&mut app, "kept");
+    press(&mut app, &[KeyCode::Enter]);
+    assert_eq!(tree_box(&mut app).1[3], "❯   [kept] user: other question");
+    type_text(&mut app, "q");
+    assert_eq!(
+        counts(),
+        (opened.0 + 1, opened.1, opened.2 + 7),
+        "a label asks for the changed view and keeps the lineage and the lowercased texts"
+    );
+    press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
+    add_user_turn(&app, &id, "third question");
+    command(&mut app, "/tree");
+    type_text(&mut app, "q");
+    assert_eq!(
+        counts(),
+        (opened.0 + 2, opened.1 + 1, opened.2 + 15),
+        "a new turn: a new view and lineage, and the texts lowercased again after the close"
+    );
+}
+
+#[test]
+fn a_search_lowercases_a_text_once_however_many_turns_and_branches_show_it() {
+    let (mut app, _events) = start("tree-shared-texts");
+    let id = app.runtime.create_chat(None);
+    let first = add_user_turn(&app, &id, "first question").id;
+    add_model_turn(&app, &id, "first answer", "");
+    add_user_turn(&app, &id, "second question");
+    app.runtime.branch(&id, &ashyo::runtime::Branching::Delete(vec![first])).unwrap();
+    open_chat(&mut app, &id);
+    command(&mut app, "/tree");
+    press(&mut app, &[KeyCode::End, KeyCode::Up]);
+    ctrl(&mut app, 'l');
+    type_text(&mut app, "kept");
+    press(&mut app, &[KeyCode::Enter]);
+    let lowered = LOWERED_TEXTS.with(Cell::get);
+    type_text(&mut app, "answer");
+    assert_eq!(
+        tree_box(&mut app).1[1..],
+        ["    assistant: first answer", "❯   [kept] assistant: first answer"],
+        "the answer under each branch, its copy carrying the label"
+    );
+    let texts = app.runtime.with_chat(&id, |chat| chat.turns.iter().filter(|turn| turn.active().is_some()).count());
+    assert_eq!(
+        (texts.unwrap(), LOWERED_TEXTS.with(Cell::get) - lowered),
+        (4, 4),
+        "the three texts and the links' empty one, though four turns and five rows hold text"
     );
 }

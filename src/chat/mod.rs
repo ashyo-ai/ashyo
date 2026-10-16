@@ -47,6 +47,7 @@ pub use timestamp::Timestamp;
 pub(crate) use turn::participant;
 pub(crate) use unsaved::Commit;
 pub use unsaved::Unsaved;
+pub(crate) use walk::shared_positions;
 pub use write::state_to_string;
 
 #[derive(Debug, Clone, PartialEq)]

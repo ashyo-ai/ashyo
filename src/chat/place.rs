@@ -250,25 +250,6 @@ impl Joined for Remembered<'_> {
     fn endless(&self) -> Self::Error {}
 }
 
-pub(super) fn walk_turns(turns: &[Turn], at: &HashMap<String, usize>, mut walker: Walker<String>) -> Vec<usize> {
-    let mut found = Vec::new();
-    let mut steps = 0;
-    while let Some(index) = walker.next().and_then(|id| at.get(id)).copied() {
-        steps += 1;
-        if steps > turns.len() {
-            break;
-        }
-        let turn = &turns[index];
-        let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
-        walker.visit(turn.id.clone(), turn.parent.clone(), stretch);
-        if turn.shares.is_none() {
-            found.push(index);
-        }
-    }
-    found.reverse();
-    found
-}
-
 impl Placement {
     pub(super) fn indexed<'a>(ids: impl IntoIterator<Item = &'a str>) -> Placement {
         Placement(RefCell::new(Some(Arc::new(Placed::new(ids)))))

@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 use super::load::{Tally, Unloaded};
-use super::place::{Branch, Joins, Placed, Placement, Remembered, walk_turns};
+use super::place::{Branch, Joins, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, Spot,
@@ -212,7 +212,7 @@ impl Chat {
         }
     }
 
-    pub(super) fn at(&self) -> Ref<'_, HashMap<String, usize>> {
+    pub(crate) fn at(&self) -> Ref<'_, HashMap<String, usize>> {
         self.indexed();
         Ref::map(self.placement.0.borrow(), |placed| &placed.as_ref().expect("the placement was just made").at)
     }
@@ -363,12 +363,14 @@ impl Chat {
     }
 
     pub(crate) fn chain(&self, end: Option<&str>) -> Vec<usize> {
-        walk_turns(&self.turns, &self.at(), Walker::chain(end.map(str::to_owned)))
-    }
-
-    pub(crate) fn stretch(&self, link: &str, stretch: &Stretch) -> Vec<usize> {
-        let walker = Walker::stretch(link.to_owned(), stretch.first.clone(), stretch.last.clone());
-        walk_turns(&self.turns, &self.at(), walker)
+        let at = self.at();
+        let node = |id: &String| {
+            let index = *at.get(id)?;
+            let turn = &self.turns[index];
+            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
+            Some((index, turn.parent.clone(), stretch))
+        };
+        walk::walk(Walker::chain(end.map(str::to_owned)), self.turns.len(), node)
     }
 
     fn message_position(&self, id: &str) -> Result<(usize, usize)> {

@@ -65,6 +65,35 @@ impl<K: Clone + PartialEq> Walker<K> {
     }
 }
 
+pub(super) fn walk<K: Clone + PartialEq>(
+    mut walker: Walker<K>,
+    count: usize,
+    node: impl Fn(&K) -> Option<(usize, Option<K>, Option<(K, K)>)>,
+) -> Vec<usize> {
+    let mut found = Vec::new();
+    for _ in 0..count {
+        let Some((key, (index, parent, stretch))) = walker.next().and_then(|key| Some((key.clone(), node(key)?)))
+        else {
+            break;
+        };
+        if stretch.is_none() {
+            found.push(index);
+        }
+        walker.visit(key, parent, stretch);
+    }
+    found.reverse();
+    found
+}
+
+pub(crate) fn shared_positions(
+    link: usize,
+    (first, last): (usize, usize),
+    count: usize,
+    node: impl Fn(usize) -> Option<(Option<usize>, Option<(usize, usize)>)>,
+) -> Vec<usize> {
+    walk(Walker::stretch(link, first, last), count, |&at| node(at).map(|(parent, stretch)| (at, parent, stretch)))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Join {
     pub(super) first: usize,

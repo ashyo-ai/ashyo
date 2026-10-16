@@ -59,7 +59,7 @@ use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{self, P, palette};
-use super::tree::{DRAWN_ROWS, LAID_TREES, LOWERED_TEXTS, Tree};
+use super::tree::{DRAWN_ROWS, LAID_TREES, LINEAGES, LOWERED_TEXTS, Tree};
 
 fn config() -> Value {
     json!({

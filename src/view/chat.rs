@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::chat::{self, Branched, Chat, Message, Role, Spot, Timestamp, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -30,7 +30,8 @@ pub struct LoadView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeView {
     pub turns: Vec<TreeTurnView>,
-    pub leaf: Option<Spot>,
+    pub names: Vec<String>,
+    pub leaf: Option<usize>,
     pub kind: TreeViewKind,
     pub time_created: Timestamp,
 }
@@ -38,8 +39,8 @@ pub struct TreeView {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TreeTurnView {
     pub id: String,
-    pub via: Option<String>,
-    pub parent: Option<Spot>,
+    pub parent: Option<usize>,
+    pub shares: Option<TreeLink>,
     pub role: Option<Role>,
     pub content: Arc<String>,
     pub label: Option<String>,
@@ -47,8 +48,14 @@ pub struct TreeTurnView {
     pub time_modified: Option<Timestamp>,
     pub active_message: Option<usize>,
     pub message_count: usize,
-    pub provider: Option<String>,
-    pub model: Option<String>,
+    pub provider: Option<usize>,
+    pub model: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeLink {
+    pub first: Option<usize>,
+    pub last: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,64 +219,70 @@ impl LoadView {
     }
 }
 
+const NOWHERE: usize = usize::MAX;
+
+fn ends(link: TreeLink) -> (usize, usize) {
+    (link.first.unwrap_or(NOWHERE), link.last.unwrap_or(NOWHERE))
+}
+
+fn named(names: &mut Vec<String>, name: Option<&String>) -> Option<usize> {
+    let name = name?;
+    Some(names.iter().position(|known| known == name).unwrap_or_else(|| {
+        names.push(name.clone());
+        names.len() - 1
+    }))
+}
+
 impl TreeView {
     pub(crate) fn new(chat: &Chat) -> TreeView {
-        let stretches: HashMap<usize, Vec<usize>> = (chat.turns.iter().enumerate())
-            .filter_map(|(index, turn)| Some((index, chat.stretch(&turn.id, turn.shares.as_ref()?))))
-            .collect();
-        let at: HashMap<&str, usize> =
-            chat.turns.iter().enumerate().map(|(index, turn)| (turn.id.as_str(), index)).collect();
-        let end = |id: Option<&str>| -> Option<Spot> {
-            let index = *at.get(id?)?;
-            match stretches.get(&index) {
-                Some(stretch) => {
-                    let last = chat.turns[*stretch.last()?].id.clone();
-                    Some(Spot { turn: last, via: Some(chat.turns[index].id.clone()) })
-                }
-                None => Some(Spot::owned(&chat.turns[index].id)),
-            }
-        };
-        let mut rows = Vec::new();
-        for index in written(chat, &at) {
-            let node = &chat.turns[index];
-            let mut parent = end(node.parent.as_deref());
-            let via = node.shares.as_ref().map(|_| node.id.clone());
-            let own = [index];
-            for &shown in stretches.get(&index).map_or(&own[..], Vec::as_slice) {
-                let turn = &chat.turns[shown];
-                rows.push((turn, via.clone(), parent.take()));
-                parent = Some(Spot { turn: turn.id.clone(), via: via.clone() });
-            }
+        let at = chat.at();
+        let order = written(chat, &at);
+        let mut placed = vec![0; chat.turns.len()];
+        for (position, &index) in order.iter().enumerate() {
+            placed[index] = position;
         }
-        let turns = (rows.into_iter())
-            .map(|(turn, via, parent)| {
+        let find = |id: &str| at.get(id).map(|&index| placed[index]);
+        let mut names = Vec::new();
+        let empty = Arc::new(String::new());
+        let turns = (order.iter().map(|&index| &chat.turns[index]))
+            .map(|turn| {
                 let message = turn.active();
                 let times = message.map(|message| authored!(message, m => (m.time_created, m.time_modified)));
                 let (provider, model) = match message {
-                    Some(Message::Model(message)) => (message.provider.clone(), message.model.clone()),
+                    Some(Message::Model(message)) => (message.provider.as_ref(), message.model.as_ref()),
                     _ => (None, None),
                 };
                 TreeTurnView {
                     id: turn.id.clone(),
-                    via,
-                    parent,
+                    parent: turn.parent.as_deref().and_then(find),
+                    shares: (turn.shares.as_ref())
+                        .map(|stretch| TreeLink { first: find(&stretch.first), last: find(&stretch.last) }),
                     role: message.map(Message::role),
-                    content: message.map(|message| authored!(message, m => Arc::clone(&m.content))).unwrap_or_default(),
+                    content: Arc::clone(message.map_or(&empty, |message| authored!(message, m => &m.content))),
                     label: turn.label.clone(),
                     time_created: times.map_or(turn.time_created, |(created, _)| created),
                     time_modified: times.and_then(|(_, modified)| modified),
                     active_message: turn.active_message,
                     message_count: turn.item_count(),
-                    provider,
-                    model,
+                    provider: named(&mut names, provider),
+                    model: named(&mut names, model),
                 }
             })
             .collect();
-        TreeView { turns, leaf: end(chat.leaf()), kind: chat.state.tree_view, time_created: chat.time_created }
+        let leaf = chat.leaf().and_then(find);
+        TreeView { turns, names, leaf, kind: chat.state.tree_view, time_created: chat.time_created }
+    }
+
+    pub fn shared_turns(&self, link: usize) -> Vec<usize> {
+        let Some(shares) = self.turns[link].shares else {
+            return Vec::new();
+        };
+        let node = |at: usize| self.turns.get(at).map(|turn| (turn.parent, turn.shares.map(ends)));
+        chat::shared_positions(link, ends(shares), self.turns.len(), node)
     }
 }
 
-fn written(chat: &Chat, at: &HashMap<&str, usize>) -> Vec<usize> {
+fn written(chat: &Chat, at: &HashMap<String, usize>) -> Vec<usize> {
     let mut children = vec![Vec::new(); chat.turns.len()];
     let mut roots = Vec::new();
     for (index, turn) in chat.turns.iter().enumerate() {

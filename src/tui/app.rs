@@ -464,11 +464,13 @@ impl App {
     }
 
     pub fn open_tree(&mut self) {
-        let Some(chat) = self.chat.as_ref().filter(|chat| !chat.loading()) else {
+        let Some(chat) = self.chat.as_mut().filter(|chat| !chat.loading()) else {
             return;
         };
-        let opened = (self.runtime.tree_revision(&chat.id))
-            .and_then(|built| Ok(Tree::new(tree_view(&self.runtime, &chat.id)?, built)));
+        let opened = self.runtime.tree_revision(&chat.id).and_then(|built| match chat.tree.take() {
+            Some(kept) if kept.built == built => Ok(Tree::opened(kept)),
+            _ => Ok(Tree::new(tree_view(&self.runtime, &chat.id)?, built)),
+        });
         match opened {
             Ok(tree) => self.boxes.push(Surface::Tree(Box::new(tree))),
             Err(e) => self.fail(e.into()),
@@ -476,7 +478,16 @@ impl App {
     }
 
     fn close_tree(&mut self) {
-        self.boxes.retain(|surface| !matches!(surface, Surface::Tree(_)));
+        while let Some(at) = self.boxes.iter().position(|surface| matches!(surface, Surface::Tree(_))) {
+            let surface = self.boxes.remove(at);
+            self.put_away(surface);
+        }
+    }
+
+    fn put_away(&mut self, surface: Surface) {
+        if let (Surface::Tree(tree), Some(chat)) = (surface, &mut self.chat) {
+            chat.tree = Some(tree.kept());
+        }
     }
 
     fn reproject(&mut self) -> Outcome {
@@ -592,7 +603,9 @@ impl App {
             Command::None => {}
             Command::Do(action) => self.perform(action),
             Command::Back => {
-                self.boxes.pop();
+                if let Some(surface) = self.boxes.pop() {
+                    self.put_away(surface);
+                }
                 self.refresh();
             }
         }

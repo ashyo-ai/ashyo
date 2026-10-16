@@ -772,13 +772,11 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     type Row = (String, Option<String>, String, Option<String>);
     let rows = |id: &str| -> (Vec<Row>, Option<String>) {
         let tree = runtime.tree_view(id).unwrap();
+        let id = |at: usize| tree.turns[at].id.clone();
         let turns = (tree.turns.iter())
-            .map(|turn| {
-                let parent = turn.parent.as_ref().map(|spot| spot.turn.clone());
-                (turn.id.clone(), parent, turn.content.to_string(), turn.label.clone())
-            })
+            .map(|turn| (turn.id.clone(), turn.parent.map(id), turn.content.to_string(), turn.label.clone()))
             .collect();
-        (turns, tree.leaf.map(|spot| spot.turn))
+        (turns, tree.leaf.map(id))
     };
     let row = |id: &str, parent: Option<&str>, content: &str, label: Option<&str>| {
         (id.to_owned(), parent.map(str::to_owned), content.to_owned(), label.map(str::to_owned))
@@ -809,9 +807,15 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     assert_eq!(tree.turns[4].role, None, "a turn without messages");
     let bare = &tree.turns[4];
     assert_eq!(
-        (bare.time_created, bare.time_modified, bare.message_count, bare.provider.as_deref()),
+        (bare.time_created, bare.time_modified, bare.message_count, bare.provider),
         (ts("2026-08-02T10:05:00.000000Z"), None, 0, None),
         "a turn without messages has the turn's own creation"
+    );
+    let reply = &tree.turns[1];
+    assert_eq!(
+        (&tree.names[..], reply.provider, reply.model),
+        (&["KoboldCPP".to_owned(), "tiny".to_owned()][..], Some(0), Some(1)),
+        "a reply's provider and model named once in the tree's table"
     );
     assert_eq!(
         rows(&fork),
@@ -843,12 +847,27 @@ fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
     add(names[5]);
     runtime.switch_leaf(&id, Some(&Spot { turn: ids[3].clone(), via: link })).unwrap();
     let tree = runtime.tree_view(&id).unwrap();
-    let under = |parent: &str| -> Vec<String> {
-        let rows = tree.turns.iter().filter(|row| row.parent.as_ref().is_some_and(|spot| spot.turn == parent));
-        rows.map(|row| row.id.clone()).collect()
+    let at = |id: &str| tree.turns.iter().position(|turn| turn.id == id).unwrap();
+    let shown = |at: usize| match tree.turns[at].shares {
+        Some(_) => tree.shared_turns(at)[0],
+        None => at,
     };
+    let under: Vec<String> = (0..tree.turns.len())
+        .filter(|&turn| tree.turns[turn].parent == Some(at(&ids[1])))
+        .map(|turn| tree.turns[shown(turn)].id.clone())
+        .collect();
     let expected = [&ids[2], &ids[3], &ids[5]].map(String::clone);
-    assert_eq!(under(&ids[1]), expected, "the cut branch before the turn sent after it");
+    assert_eq!(under, expected, "the cut branch before the turn sent after it");
+    let once = ids.iter().all(|id| tree.turns.iter().filter(|turn| turn.id == *id).count() == 1);
+    let mut shared: Vec<Vec<&str>> = (0..tree.turns.len())
+        .filter(|&turn| tree.turns[turn].shares.is_some())
+        .map(|link| tree.shared_turns(link).into_iter().map(|turn| tree.turns[turn].id.as_str()).collect())
+        .collect();
+    shared.sort();
+    let mut split = [vec![ids[3].as_str()], vec![ids[4].as_str()]];
+    split.sort();
+    assert!(once, "each stored turn sent once, not once a branch");
+    assert_eq!(shared, split, "the switch split the link, each piece naming the turn it shares");
 }
 
 #[test]
