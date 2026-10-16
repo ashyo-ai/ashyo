@@ -119,12 +119,16 @@ impl Runtime {
         let Some(database) = Database::open(path)? else {
             return Ok(None);
         };
-        let mut records: Vec<(Option<Timestamp>, Value)> = (database.records()?.into_iter())
-            .map(|record| (record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse), record))
+        let mut records: Vec<(Option<Timestamp>, i64, Value)> = (database.records()?.into_iter())
+            .map(|(id, record)| {
+                (record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse), id, record)
+            })
             .collect();
-        records.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
-        for (_, record) in records {
-            if let Some(snapshot) = decode_context_record(&database, chat, &record)? {
+        records.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
+        for (_, id, record) in records {
+            if database.referenced(id, &record)?
+                && let Some(snapshot) = decode_context_record(&database, chat, &record)?
+            {
                 return Ok(Some(self.prompt_total(&snapshot)));
             }
         }

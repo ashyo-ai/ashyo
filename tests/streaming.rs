@@ -478,10 +478,11 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     send(&runtime, &id, "Hello there.");
     let first = tail_model_message(&runtime, &id);
     let total = |message: &str| itemize(&runtime, &id, message).prompt.map(|prompt| prompt.overview.total);
-    let usage = runtime.context_usage(&id).unwrap();
-    assert_eq!((usage.used, usage.size), (total(&first.id), Some(8192)));
+    let earlier = runtime.context_usage(&id).unwrap();
+    assert_eq!((earlier.used, earlier.size), (total(&first.id), Some(8192)));
     send(&runtime, &id, "And again, at more length than before.");
     let second = tail_model_message(&runtime, &id);
+    let asked = chat(&runtime, &id).turns.iter().rev().nth(1).unwrap().active().unwrap().id().to_owned();
     assert!(total(&second.id) > total(&first.id));
     let before = runtime.context_usage(&id).unwrap();
     assert_eq!(before.used, total(&second.id));
@@ -495,10 +496,31 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
         before,
         "a reopened chat reads its last prompt back from its records"
     );
-    connection(&runtime, &id).execute("UPDATE record SET data = 'not a record'", []).unwrap();
+    let named = "UPDATE message SET record = (SELECT record FROM message WHERE id = unhex(replace(?2, '-', ''))) \
+                 WHERE id = unhex(replace(?1, '-', ''))";
+    let cleared = "UPDATE message SET record = NULL WHERE id = unhex(replace(?1, '-', ''))";
+    runtime.close_chat(&id).unwrap();
+    let database = connection(&runtime, &id);
+    database.execute(named, [&asked, &second.id]).unwrap();
+    database.execute(cleared, [&second.id]).unwrap();
+    runtime.open_chat(&id).unwrap();
     assert_eq!(
         runtime.context_usage(&id).unwrap(),
         before,
+        "a record counts while a message other than its own names it"
+    );
+    runtime.close_chat(&id).unwrap();
+    connection(&runtime, &id).execute(cleared, [&asked]).unwrap();
+    runtime.open_chat(&id).unwrap();
+    assert_eq!(
+        runtime.context_usage(&id).unwrap(),
+        earlier,
+        "a record no message names is passed over for an older one"
+    );
+    connection(&runtime, &id).execute("UPDATE record SET data = 'not a record'", []).unwrap();
+    assert_eq!(
+        runtime.context_usage(&id).unwrap(),
+        earlier,
         "the total is held from the load, the records not read again"
     );
 }

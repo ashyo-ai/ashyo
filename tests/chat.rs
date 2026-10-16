@@ -219,7 +219,32 @@ fn round_trip(name: &str, bundle: &Bundle) {
     chat.save(&path).unwrap();
     let saved = Bundle::open(&path).unwrap();
     assert_eq!(saved.turns, bundle.turns);
+    let fitted = saved.turns.iter().all(|turn| turn.alternates.capacity() == turn.alternates.len());
+    assert!(fitted, "each turn's messages are held in a list sized to them");
     assert_eq!((saved.meta, saved.state), (chat.meta(), chat.state));
+}
+
+#[test]
+fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() {
+    let path = scratch::dir("long-path").join("chat.db");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let id = |n: usize| format!("a38c453f-749b-4fdd-9b10-{n:012}");
+    let said = |n: usize, parent: usize, text: String| {
+        let mut said = human(if n.is_multiple_of(2) { Role::User } else { Role::Assistant }, "Ada", &text);
+        if let Message::Human(message) = &mut said {
+            message.id = format!("b1d2c3e4-0000-4000-8000-{n:012}");
+        }
+        Turn { id: id(n), parent: parent.checked_sub(1).map(id), ..turn(true, Some(0), vec![said]) }
+    };
+    let mut turns: Vec<Turn> = (0..8200).map(|n| said(n, n, format!("Line {}.", n % 8000))).collect();
+    turns.insert(8000, said(9000, 7999, "Aside.".to_owned()));
+    let bundle = Bundle { state: State { leaf: Some(id(8199)), ..state() }, turns, ..full_bundle() };
+    bundle.save(&path).unwrap();
+    let loaded = Chat::load(&path, &ashyo::config::Config::default()).unwrap();
+    assert_eq!(
+        *loaded.turns, bundle.turns,
+        "a full chunk of path turns, the rest, a branch, texts shared within and across chunks"
+    );
 }
 
 #[test]
@@ -539,6 +564,8 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     };
     let error = corrupted("UPDATE turn SET parent = id");
     assert!(error.contains("a turn's parent is not valid"), "{error}");
+    let error = corrupted("UPDATE turn SET parent = randomblob(16) WHERE seq = (SELECT max(seq) FROM turn)");
+    assert!(error.contains("a turn's parent is not valid"), "a parent missing from the file: {error}");
     let error =
         corrupted("UPDATE turn SET first_turn = last_turn, last_turn = first_turn WHERE first_turn IS NOT NULL");
     assert!(error.contains("a link's stretch is not valid"), "never reaching its first turn: {error}");
