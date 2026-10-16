@@ -6,7 +6,7 @@ use crate::config::Protocol;
 use crate::prompt::Candidate;
 
 use super::{
-    Estimator, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_overview,
+    Estimator, Numbers, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_overview,
     decode_context_record,
 };
 
@@ -70,9 +70,13 @@ impl ItemizedPrompt {
         draft: Option<&Turn>,
         estimator: &Estimator<'_>,
     ) -> ItemizedPrompt {
+        ItemizedPrompt::numbered(snapshot, Numbers::Live(Some(chat), draft), estimator)
+    }
+
+    fn numbered(snapshot: &Snapshot, numbers: Numbers, estimator: &Estimator<'_>) -> ItemizedPrompt {
         let estimate = estimator.build_prompt_estimate(snapshot);
         let items = (snapshot.plan.selected_items().into_iter())
-            .map(|candidate| Item { presentation: candidate.presentation(Some(chat), draft), candidate })
+            .map(|candidate| Item { presentation: candidate.presentation(numbers), candidate })
             .collect();
         ItemizedPrompt {
             artifact: build_prompt_artifact(snapshot),
@@ -97,28 +101,39 @@ pub fn read_message_itemization(
     message_id: &str,
     estimator: &Estimator<'_>,
 ) -> Result<Itemization> {
-    let itemization = |status, snapshot: Option<&Snapshot>| Itemization {
-        status,
-        prompt: snapshot.map(|snapshot| ItemizedPrompt::new(snapshot, chat, None, estimator)),
-        moved: chat.find_message(message_id).is_ok_and(Message::moved),
+    let itemization = |status, snapshot: Option<&Snapshot>, made_for: &str| {
+        let numbered = |snapshot| {
+            let numbers = match chat.numbers(made_for) {
+                numbers if numbers.is_empty() => chat.numbers(message_id),
+                numbers => numbers,
+            };
+            ItemizedPrompt::numbered(snapshot, Numbers::Recorded(&numbers), estimator)
+        };
+        Itemization {
+            status,
+            prompt: snapshot.map(numbered),
+            moved: chat.find_message(message_id).is_ok_and(Message::moved),
+        }
     };
+    let held_for = chat.snapshot_origin(message_id);
     let held = match chat.find_message(message_id) {
         Ok(Message::Model(_)) => chat.prompt_snapshots.get(message_id).map(|snapshot| &**snapshot),
         _ => None,
     };
     if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
-        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
+        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot), held_for));
     }
     if let Some(database) = database
         && let Some(record) = database.record(message_id)?
         && let Some(snapshot) = decode_context_record(database, chat, &record)?
     {
-        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot)));
+        let made_for = record.get("message_id").and_then(Value::as_str).unwrap_or(message_id);
+        return Ok(itemization(ItemizationStatus::Recorded, Some(&snapshot), made_for));
     }
     if let Some(snapshot) = held {
-        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot)));
+        return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot), held_for));
     }
-    Ok(itemization(ItemizationStatus::Unavailable, None))
+    Ok(itemization(ItemizationStatus::Unavailable, None, message_id))
 }
 
 #[cfg(test)]
@@ -190,7 +205,11 @@ mod tests {
     fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
         let inputs = Inputs::freeze(chat, config).unwrap();
         let transcript = Transcript::new(chat, None, None);
-        Snapshot::frame((chat, &transcript), config, inputs, None, request_type, None).unwrap()
+        let mut snapshot = Snapshot::frame((chat, &transcript), config, inputs, None, request_type, None).unwrap();
+        let vocabularies = Vocabularies::new(PathBuf::new());
+        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        estimator.plan_prompt_snapshot(&mut snapshot, &transcript, None, false).unwrap();
+        snapshot
     }
 
     fn replied(name: &str, prompts: &[&str]) -> (PathBuf, Config, Chat, String) {
@@ -211,6 +230,12 @@ mod tests {
         chat.register_turn(Turn::new(Message::Model(message)));
         chat.keep_snapshot(&reply, prompt);
         (dir.join("chat.db"), config, chat, reply)
+    }
+
+    fn moved(chat: &mut Chat, from: usize, to: usize) -> String {
+        let id = chat.path()[from].id.clone();
+        chat.move_turns(&[&id], to).unwrap();
+        chat.path()[to].alternates[0].id().to_owned()
     }
 
     #[test]
@@ -251,16 +276,36 @@ mod tests {
     fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
         let (path, _, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
         chat.save(&path).unwrap();
-        let moved = |chat: &mut Chat, from: usize, to: usize| {
-            let id = chat.path()[from].id.clone();
-            chat.move_turns(&[&id], to).unwrap();
-            chat.path()[to].alternates[0].id().to_owned()
-        };
         moved(&mut chat, 2, 1);
         let commit = chat.take_commit();
         let second = moved(&mut chat, 1, 0);
         chat.restore_commit(commit);
         chat.save(&path).unwrap();
         assert!(Database::open(&path).unwrap().unwrap().record(&second).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
+        let (path, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
+        let vocabularies = Vocabularies::new(PathBuf::new());
+        let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
+        moved(&mut chat, 3, 1);
+        let commit = chat.take_commit();
+        chat::commit(&path, &commit).unwrap();
+        let second = moved(&mut chat, 1, 0);
+        chat.land_commit(&commit);
+        let itemize = |chat: &Chat| {
+            let database = Database::open(&path).unwrap();
+            let itemization = read_message_itemization(database.as_ref(), chat, &second, &estimator).unwrap();
+            let items = itemization.prompt.unwrap().items.into_iter();
+            (itemization.status, items.map(|item| item.presentation.header).collect::<Vec<_>>())
+        };
+        let numbered =
+            ["Persona · Description", "Character · Description", "Turn 1 · User", "Turn 2 · User", "Turn 3 · User"]
+                .map(str::to_owned)
+                .to_vec();
+        assert_eq!(itemize(&chat), (ItemizationStatus::InMemory, numbered.clone()));
+        chat.save(&path).unwrap();
+        assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, numbered));
     }
 }

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use strum::{EnumProperty, IntoStaticStr};
 
 use crate::chat::{Chat, Turn};
@@ -49,6 +51,12 @@ impl Eviction {
 }
 
 #[derive(Clone, Copy)]
+pub enum Numbers<'a> {
+    Live(Option<&'a Chat>, Option<&'a Turn>),
+    Recorded(&'a HashMap<String, usize>),
+}
+
+#[derive(Clone, Copy)]
 enum Fact {
     Label,
     Ordinal,
@@ -65,16 +73,22 @@ impl Fact {
         }
     }
 
-    fn resolve(self, item: &Candidate, chat: Option<&Chat>, draft: Option<&Turn>) -> Option<String> {
+    fn resolve(self, item: &Candidate, numbers: Numbers) -> Option<String> {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
             Fact::Ordinal => {
                 let parent = item.parent_id.as_deref()?;
-                let index = match draft.filter(|draft| draft.id == parent) {
-                    Some(draft) => chat?.index_under(draft.parent.as_deref()),
-                    None => chat?.turn_position(parent).ok()?,
+                let number = match numbers {
+                    Numbers::Recorded(numbers) => *numbers.get(parent)?,
+                    Numbers::Live(chat, draft) => {
+                        let chat = chat?;
+                        match draft.filter(|draft| draft.id == parent) {
+                            Some(draft) => chat.index_under(draft.parent.as_deref()) + 1,
+                            None => chat.turn_position(parent).ok()? + 1,
+                        }
+                    }
                 };
-                Some((index + 1).to_string())
+                Some(number.to_string())
             }
             Fact::Participant => item.participant.clone(),
             Fact::Entry => item.lore.as_ref().map(|lore| lore.label.clone()).filter(|label| !label.is_empty()),
@@ -220,11 +234,11 @@ pub struct Presentation {
 }
 
 impl Candidate {
-    pub fn header(&self, chat: Option<&Chat>, draft: Option<&Turn>) -> String {
+    pub fn header(&self, numbers: Numbers) -> String {
         let header = find_kind(self.kind).map_or(LABEL_HEADER, |(_, entry)| entry.header);
         let mut out = String::new();
         for fact in header {
-            if let Some(value) = fact.resolve(self, chat, draft) {
+            if let Some(value) = fact.resolve(self, numbers) {
                 out.push_str(fact.separator());
                 out.push_str(&value);
             }
@@ -232,14 +246,14 @@ impl Candidate {
         out
     }
 
-    pub fn presentation(&self, chat: Option<&Chat>, draft: Option<&Turn>) -> Presentation {
+    pub fn presentation(&self, numbers: Numbers) -> Presentation {
         let category = category_entry(self.kind);
         let origin = find_kind(self.kind).and_then(|(_, entry)| entry.origin);
         Presentation {
             category: category.category,
             origin: origin.unwrap_or(category.origin),
             eviction: if self.kind.is_evictable() { Eviction::Overflow } else { Eviction::Never },
-            header: self.header(chat, draft),
+            header: self.header(numbers),
         }
     }
 }

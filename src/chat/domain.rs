@@ -30,6 +30,7 @@ pub struct Chat {
     pub streaming: bool,
     pub active_request: Option<Arc<Request>>,
     pub prompt_snapshots: HashMap<String, Arc<Snapshot>>,
+    pub snapshot_origins: HashMap<String, String>,
     pub prompt_total: Option<i64>,
     pub opening: u64,
     pub unsaved: Unsaved,
@@ -141,6 +142,7 @@ impl Chat {
             streaming: false,
             active_request: None,
             prompt_snapshots: HashMap::new(),
+            snapshot_origins: HashMap::new(),
             prompt_total: None,
             opening: 0,
             unsaved: Unsaved::fresh(),
@@ -334,6 +336,32 @@ impl Chat {
         Ok(self.chain(Some(id)).len().saturating_sub(1))
     }
 
+    pub(crate) fn snapshot_origin<'a>(&'a self, message_id: &'a str) -> &'a str {
+        self.snapshot_origins.get(message_id).map_or(message_id, String::as_str)
+    }
+
+    pub fn numbers(&self, message_id: &str) -> HashMap<String, usize> {
+        let Ok(turn) = self.message_turn(message_id) else {
+            return HashMap::new();
+        };
+        let held = (self.chain(Some(&turn.id)).into_iter()).filter(|&index| self.turns[index].active().is_some());
+        let mut numbers = HashMap::new();
+        for (at, index) in held.enumerate() {
+            let mut turn = &self.turns[index];
+            numbers.insert(turn.id.clone(), at + 1);
+            while let Some(replaced) = &turn.copy_of
+                && !numbers.contains_key(replaced)
+            {
+                numbers.insert(replaced.clone(), at + 1);
+                let Ok(next) = self.find_turn(replaced) else {
+                    break;
+                };
+                turn = next;
+            }
+        }
+        numbers
+    }
+
     pub(crate) fn chain(&self, end: Option<&str>) -> Vec<usize> {
         walk_turns(&self.turns, &self.at(), Walker::chain(end.map(str::to_owned)))
     }
@@ -427,6 +455,7 @@ impl Chat {
         self.unsaved.remove(&turn.id);
         for message in &turn.alternates {
             self.prompt_snapshots.remove(message.id());
+            self.snapshot_origins.remove(message.id());
         }
         turn
     }
@@ -464,6 +493,8 @@ impl Chat {
         for (source, made) in sources.iter().zip(&copy.alternates) {
             if let Some(snapshot) = self.prompt_snapshots.get(source) {
                 self.prompt_snapshots.insert(made.id().to_owned(), Arc::clone(snapshot));
+                let origin = self.snapshot_origin(source).to_owned();
+                self.snapshot_origins.insert(made.id().to_owned(), origin);
             }
             self.unsaved.copy(made.id(), source);
         }
@@ -1040,6 +1071,7 @@ impl Chat {
         self.unsaved.change(&id);
         if replaced {
             self.prompt_snapshots.remove(&before);
+            self.snapshot_origins.remove(&before);
         }
         self.mark_modified();
         Ok(result)

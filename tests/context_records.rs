@@ -741,6 +741,34 @@ fn itemization_reads_the_record_back_after_a_settings_change() {
 }
 
 #[test]
+fn itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_place() {
+    for edited_on_its_branch in [false, true] {
+        let store = scratch(&format!("itemization-copied-numbers-{edited_on_its_branch}"));
+        let mut config = config();
+        let mut chat = chat(&mut config, koboldcpp::KEY, None);
+        let said: Vec<String> =
+            ["One.", "Two.", "Three.", "Four."].iter().map(|text| add_user_turn(&mut chat, text)).collect();
+        let leaf = chat.leaf().unwrap().to_owned();
+        let first = chat.message_turn(&said[0]).unwrap().id.clone();
+        chat.delete_turns(&[&first]).unwrap();
+        let reply = generate(&store, &config, &mut chat, "Five.");
+        if !edited_on_its_branch {
+            chat.switch_leaf(Some(&leaf)).unwrap();
+        }
+        chat.edit_message(&config, &said[2], "Three, edited.").unwrap();
+        chat.save(&store).unwrap();
+        let reopened = Chat::load(&store, &config).unwrap();
+        let prompt = itemized(&store, &reopened, &reply);
+        let headers: Vec<&str> = prompt.items.iter().map(|item| item.presentation.header.as_str()).collect();
+        assert_eq!(
+            headers,
+            ["Turn 1 · User", "Turn 2 · User", "Turn 3 · User"],
+            "edited on its branch {edited_on_its_branch}"
+        );
+    }
+}
+
+#[test]
 fn itemization_marks_content_whose_blob_is_gone() {
     let store = scratch("itemization-markers");
     let mut config = config();

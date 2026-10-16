@@ -672,8 +672,8 @@ fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
         }
         rows.write_messages(tx, &mut texts, turn, !whole)?;
     }
-    for (message, turn, snapshot) in &commit.records {
-        let record = write_context_record(tx, &mut texts, message, turn, snapshot)?;
+    for (message, made_for, turn, snapshot) in &commit.records {
+        let record = write_context_record(tx, &mut texts, made_for, turn, snapshot)?;
         tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &uuid(message)?[..]])?;
     }
     for (copy, record) in copied {

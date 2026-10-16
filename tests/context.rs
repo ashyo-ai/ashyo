@@ -6,7 +6,7 @@ use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
-    EvictionRun, EvictionStrategy, Method, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
+    EvictionRun, EvictionStrategy, Method, Numbers, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
     Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit, build_prompt_budget,
     build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
     estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, hash_context_content,
@@ -73,7 +73,7 @@ fn item_with(kind: CandidateKind, participant: Option<&str>, parent: Option<&str
 }
 
 fn classify(kind: CandidateKind) -> (Category, Origin, Eviction) {
-    let presentation = item(kind).presentation(None, None);
+    let presentation = item(kind).presentation(Numbers::Live(None, None));
     (presentation.category, presentation.origin, presentation.eviction)
 }
 
@@ -100,8 +100,11 @@ fn each_kind_has_its_category_origin_and_eviction() {
         assert_eq!(classify(kind), expected, "{kind:?}");
         assert_eq!(kind.is_evictable(), expected.2 == Overflow, "{kind:?} evictable as its eviction says");
     }
-    assert_eq!(item(CandidateKind::UserFillerMessage).presentation(None, None).header, "User Filler Message");
-    assert_eq!(item(CandidateKind::SysgenPrompt).presentation(None, None).header, "/sysgen prompt");
+    assert_eq!(
+        item(CandidateKind::UserFillerMessage).presentation(Numbers::Live(None, None)).header,
+        "User Filler Message"
+    );
+    assert_eq!(item(CandidateKind::SysgenPrompt).presentation(Numbers::Live(None, None)).header, "/sysgen prompt");
 }
 
 #[test]
@@ -111,16 +114,16 @@ fn a_chat_message_header_shows_its_turn_ordinal_and_participant() {
     add_user_turn(&mut chat, "Hello.");
     let turn = tail_turn_id(&chat);
     let item = item_with(CandidateKind::ChatMessage, Some("Alice"), Some(&turn));
-    assert_eq!(item.presentation(Some(&chat), None).header, "Turn 1 · Alice");
-    assert_eq!(item.presentation(None, None).header, "Turn · Alice");
+    assert_eq!(item.presentation(Numbers::Live(Some(&chat), None)).header, "Turn 1 · Alice");
+    assert_eq!(item.presentation(Numbers::Live(None, None)).header, "Turn · Alice");
 }
 
 #[test]
 fn an_example_message_header_shows_its_participant() {
     let named = item_with(CandidateKind::CharacterExampleMessages, Some("User"), None);
     let anonymous = item(CandidateKind::CharacterExampleMessages);
-    assert_eq!(named.header(None, None), "Character · Example Messages · User");
-    assert_eq!(anonymous.header(None, None), "Character · Example Messages");
+    assert_eq!(named.header(Numbers::Live(None, None)), "Character · Example Messages · User");
+    assert_eq!(anonymous.header(Numbers::Live(None, None)), "Character · Example Messages");
 }
 
 #[test]
@@ -128,8 +131,8 @@ fn a_lore_item_header_shows_its_entry_label() {
     let lore = |label: &str| Lore { entry: 0, label: label.to_owned() };
     let named = Candidate { lore: Some(lore("Dragons")), ..item(CandidateKind::LoreLate) };
     let unlabelled = Candidate { lore: Some(lore("")), ..item(CandidateKind::LoreEarly) };
-    assert_eq!(named.header(None, None), "Lore (late) · Dragons");
-    assert_eq!(unlabelled.header(None, None), "Lore (early)");
+    assert_eq!(named.header(Numbers::Live(None, None)), "Lore (late) · Dragons");
+    assert_eq!(unlabelled.header(Numbers::Live(None, None)), "Lore (early)");
     assert_eq!(Origin::LoreBook.label(), "Lore book");
 }
 
@@ -348,8 +351,13 @@ fn collected_items_present_their_eviction_header_and_origin() {
     set_character(&mut chat, &config, "example_messages", json!(["{{user}}: An example?"]));
     add_user_turn(&mut chat, "Hello.");
     let candidates = candidates(&chat, &config);
-    let present =
-        |kind| candidates.iter().find(|candidate| candidate.kind == kind).unwrap().presentation(Some(&chat), None);
+    let present = |kind| {
+        candidates
+            .iter()
+            .find(|candidate| candidate.kind == kind)
+            .unwrap()
+            .presentation(Numbers::Live(Some(&chat), None))
+    };
     let example = present(CandidateKind::CharacterExampleMessages);
     let message = present(CandidateKind::ChatMessage);
     assert_eq!(example.eviction, Eviction::Overflow);

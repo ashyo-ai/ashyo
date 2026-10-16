@@ -3,7 +3,7 @@ use strum::IntoStaticStr;
 
 use crate::prompt::Candidate;
 
-use super::{Estimate, sum_context_estimates};
+use super::{Estimate, Numbers, sum_context_estimates};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
@@ -80,7 +80,10 @@ impl EvictionRun {
 
     pub fn lore(items: &[&Candidate]) -> EvictionRun {
         let entries = (items.iter())
-            .map(|item| EvictedEntry { header: item.header(None, None), estimate: item.estimate.value.unwrap_or(0) })
+            .map(|item| EvictedEntry {
+                header: item.header(Numbers::Live(None, None)),
+                estimate: item.estimate.value.unwrap_or(0),
+            })
             .collect();
         EvictionRun {
             kind: RejectionKind::EvictedLore,

@@ -148,7 +148,7 @@ pub(crate) struct Commit {
     pub(crate) state: State,
     pub(crate) turns: Arc<Vec<Turn>>,
     pub(crate) unsaved: Unsaved,
-    pub(crate) records: Vec<(String, String, Arc<Snapshot>)>,
+    pub(crate) records: Vec<(String, String, String, Arc<Snapshot>)>,
     saved_before: Option<Timestamp>,
 }
 
@@ -189,6 +189,7 @@ impl Chat {
 
     pub fn keep_snapshot(&mut self, message_id: &str, snapshot: Snapshot) {
         self.unsaved.record(message_id);
+        self.snapshot_origins.remove(message_id);
         self.prompt_snapshots.insert(message_id.to_owned(), Arc::new(snapshot));
     }
 
@@ -214,8 +215,10 @@ impl Chat {
         let records = (unsaved.records.iter())
             .filter_map(|id| {
                 let snapshot = self.prompt_snapshots.get(id)?;
-                let turn = self.message_turn(id).ok()?;
-                Some((id.clone(), turn.id.clone(), Arc::clone(snapshot)))
+                let made_for =
+                    Some(self.snapshot_origin(id)).filter(|origin| self.message_turn(origin).is_ok()).unwrap_or(id);
+                let turn = self.message_turn(made_for).ok()?;
+                Some((id.clone(), made_for.to_owned(), turn.id.clone(), Arc::clone(snapshot)))
             })
             .collect();
         Commit { meta, state: self.state.clone(), turns: Arc::clone(&self.turns), unsaved, records, saved_before }
