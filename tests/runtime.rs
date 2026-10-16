@@ -437,6 +437,20 @@ fn a_turn_after_a_switch_shows_on_a_new_branch() {
 }
 
 #[test]
+fn a_turn_a_copy_replaced_is_enabled_and_disabled_through_its_copy() {
+    let runtime = scratch::runtime("enable-replaced");
+    let id = chat_of_three(&runtime);
+    let (a, c) = (uuid("a"), uuid("c"));
+    runtime.branch(&id, &Branching::Delete(vec![a])).unwrap();
+    let disabled = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), false).unwrap();
+    assert_eq!(disabled[0].was.as_deref(), Some(c.as_str()), "a copy in the shared turn's place");
+    let again = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), false).unwrap();
+    assert!(again.is_empty(), "the copy already disabled");
+    let enabled = runtime.set_turns_enabled(&id, std::slice::from_ref(&c), true).unwrap();
+    assert!(enabled[0].enabled && enabled[0].id == disabled[0].id && enabled[0].was.as_deref() == Some(c.as_str()));
+}
+
+#[test]
 fn labeling_a_turn_saves_it() {
     let runtime = scratch::runtime("label-turn");
     let id = chat_of_three(&runtime);

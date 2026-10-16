@@ -230,22 +230,20 @@ impl Turn {
         }
     }
 
-    pub fn cycle_left(&mut self) -> bool {
+    pub fn cycle_left(&mut self) {
         let count = self.item_count();
-        self.cycle(|active| (active + count - 1) % count)
+        self.cycle(|active| (active + count - 1) % count);
     }
 
-    pub fn cycle_right(&mut self) -> bool {
+    pub fn cycle_right(&mut self) {
         let count = self.item_count();
-        self.cycle(|active| (active + 1) % count)
+        self.cycle(|active| (active + 1) % count);
     }
 
-    fn cycle(&mut self, next: impl FnOnce(usize) -> usize) -> bool {
-        let Some(active) = self.active_message else {
-            return false;
-        };
-        self.active_message = Some(next(active));
-        self.mark_modified();
-        true
+    fn cycle(&mut self, next: impl FnOnce(usize) -> usize) {
+        if let Some(active) = self.active_message {
+            self.active_message = Some(next(active));
+            self.mark_modified();
+        }
     }
 }

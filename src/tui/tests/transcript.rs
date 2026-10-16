@@ -1824,9 +1824,11 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(_, message, _)| message == id).count();
     assert_eq!((app.transcript.matches.len(), found(&app, &deleted)), (4, 0), "the deleted message's are gone");
     app.perform(Action::EditMessage(edited.clone(), "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
+    let copy = shown_chat(&app).turns()[2].message.clone().unwrap().id;
+    assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
     assert_eq!(app.transcript.matches.len(), 5);
-    assert_eq!(app.transcript.matches.iter().filter(|(_, message, _)| *message == edited).count(), 2, "re-found");
+    assert_eq!(app.transcript.matches.iter().filter(|(_, message, _)| *message == copy).count(), 2, "re-found");
     for _ in 0..5 {
         press(&mut app, &[KeyCode::Char('n')]);
         let (_, message, line) = app.transcript.matches[app.transcript.current].clone();
@@ -1835,6 +1837,54 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         let first = said.as_ref().unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
         assert!(rows(&buffer).iter().any(|row| row.ends_with(&first)), "{first:?} shown");
     }
+}
+
+#[test]
+fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_hid() {
+    let (mut app, _events) = start("search-swipe-shared");
+    let id = app.runtime.create_chat(None);
+    let first = add_user_turn(&app, &id, "first").id;
+    let reply = add_model_turn(&app, &id, "other words", "").id;
+    let swiped = app.runtime.with_chat(&id, |chat| {
+        let mut message = ModelMessage::new(chat, &Config::default());
+        message.content = "needle here".to_owned().into();
+        chat.append_message(&reply, Message::Model(message)).unwrap();
+        chat.delete_turns(&[&first]).unwrap();
+    });
+    swiped.unwrap();
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    assert_eq!(app.transcript.matches.len(), 1);
+    app.perform(Action::CycleTurn(reply, ashyo::runtime::Direction::Left));
+    settle(&mut app);
+    let shown = shown_chat(&app).turns()[0].message.clone().unwrap();
+    assert_eq!(shown.content, "other words");
+    assert!(
+        app.transcript.matches.iter().all(|(_, message, _)| *message != shown.id),
+        "no match on the shown alternate"
+    );
+}
+
+#[test]
+fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
+    let (mut app, _events) = start("search-parked-copy");
+    let id = app.runtime.create_chat(None);
+    let first = add_user_turn(&app, &id, "first").id;
+    let said = add_model_turn(&app, &id, "needle here", "").message.unwrap().id;
+    app.runtime.with_chat(&id, |chat| chat.delete_turns(&[&first]).map(drop)).unwrap().unwrap();
+    open_chat(&mut app, &id);
+    draw(&mut app, 80, 24);
+    to_transcript(&mut app);
+    find(&mut app, "needle");
+    let other = app.runtime.create_chat(None);
+    open_chat(&mut app, &other);
+    let copy = app.runtime.edit_message(&id, &said, "needle there").unwrap();
+    assert!(copy.was.is_some());
+    app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
+    let (_, transcript) = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
+    assert!(!transcript.matches.is_empty() && transcript.matches.iter().all(|(turn, _, _)| *turn == copy.id));
 }
 
 #[test]

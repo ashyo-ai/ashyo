@@ -60,6 +60,7 @@ pub struct ContextUsage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnView {
     pub id: String,
+    pub was: Option<String>,
     pub index: usize,
     pub enabled: bool,
     pub active_message: Option<usize>,
@@ -157,6 +158,7 @@ impl TurnView {
     pub(crate) fn new(turn: &Turn, index: usize) -> TurnView {
         TurnView {
             id: turn.id.clone(),
+            was: None,
             index,
             enabled: turn.enabled,
             active_message: turn.active_message,

@@ -901,6 +901,30 @@ fn a_moved_reply_stays_marked_until_a_new_generation() {
     assert_eq!(read_record(&runtime, &id, &copy_id).unwrap()["request_type"], "completion_continue");
 }
 
+#[test]
+fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() {
+    let said = |turn: &Turn| turn.alternates.iter().map(|message| message.content().to_owned()).collect::<Vec<_>>();
+    for continued in [false, true] {
+        let (runtime, id) = moved_chat(&format!("shared-target-{continued}"));
+        let reply = path(&runtime, &id)[1].id.clone();
+        runtime.branch(&id, &Branching::Delete(vec![reply])).unwrap();
+        let shared = path(&runtime, &id).remove(2);
+        let generation = match continued {
+            false => runtime.prepare_chat_swipe(&id, &shared.id),
+            true => runtime.prepare_chat_continue(&id, &shared.id),
+        };
+        let generation = generation.unwrap();
+        let copy = generation.renamed().map(|turn| turn.id.clone());
+        assert_eq!(copy.is_some(), continued, "only a continue copies its target before it streams");
+        run(&runtime, generation);
+        let own = path(&runtime, &id).remove(2);
+        assert!(own.id != shared.id && said(&own) != said(&shared), "continued {continued}: the change on a copy");
+        assert!(copy.is_none_or(|copy| copy == own.id), "the copy the continue streamed into");
+        let left = chat(&runtime, &id).find_turn(&shared.id).unwrap().clone();
+        assert_eq!(said(&left), said(&shared), "continued {continued}: the branch it was shared with as it was");
+    }
+}
+
 fn continue_failure(runtime: &Runtime, id: &str) -> String {
     let turn = tail_turn(runtime, id);
     runtime.prepare_chat_continue(id, &turn.id).unwrap_err().to_string()
@@ -1056,12 +1080,15 @@ fn stopping_a_swipe_still_preparing_sends_nothing_and_discards_it() {
     let id = koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
-    let turn = tail_turn(&runtime, &id);
+    let first = path(&runtime, &id)[0].id.clone();
+    runtime.branch(&id, &Branching::Delete(vec![first])).unwrap();
+    let before = chat(&runtime, &id).turns.clone();
+    let turn = path(&runtime, &id).remove(0);
     let generation = runtime.prepare_chat_swipe(&id, &turn.id).unwrap();
     runtime.stop_streaming(&id).unwrap();
     let events = run(&runtime, generation);
     assert!(matches!(outcome(&events), StreamEvent::Discarded { turn: Some(kept), .. } if kept.id == turn.id));
-    assert_eq!(tail_turn(&runtime, &id).item_count(), 1);
+    assert_eq!(chat(&runtime, &id).turns, before, "the turn the branch shares left as it was");
     assert!(requests.try_iter().all(|(path, _)| path != "/api/extra/generate/stream"));
     assert_idle(&runtime, &id);
 }

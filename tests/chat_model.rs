@@ -427,6 +427,29 @@ fn said(chat: &Chat) -> Vec<&str> {
 }
 
 #[test]
+fn a_change_named_by_a_turn_or_message_a_copy_replaced_lands_on_the_active_branch_s_copy() {
+    let mut chat = forked("y");
+    chat.append_message("y", user("y-n")).unwrap();
+    chat.delete_turns(&["a"]).unwrap();
+    let shared = chat.find_turn("y").unwrap().clone();
+    chat.cycle_turn_left("y").unwrap();
+    chat.change_message("y-n", |message| *message = user("y-edited")).unwrap();
+    chat.append_message("y", user("y-o")).unwrap();
+    assert_eq!(chat.find_turn("y").unwrap(), &shared, "the branch it was shared with as it was");
+    let own = chat.path().last().unwrap().alternates.iter().map(|message| message.id().to_owned()).collect::<Vec<_>>();
+    assert_eq!((own.len(), own[1].as_str(), own[2].as_str()), (3, "y-edited", "y-o"), "both changes on the copy");
+    let mut cycled = forked("y");
+    cycled.delete_turns(&["a"]).unwrap();
+    cycled.append_message("y", user("y-n")).unwrap();
+    cycled.cycle_turn_left("y").unwrap();
+    assert_eq!(
+        cycled.path().last().unwrap().active_message,
+        Some(0),
+        "a cycle named by the shared turn cycles its copy"
+    );
+}
+
+#[test]
 fn a_delete_leaves_the_path_as_a_branch_and_shares_the_rest_through_a_link() {
     let mut chat = forked("y");
     chat.label_turn(&Spot::owned("x"), "kept").unwrap();
@@ -460,6 +483,43 @@ fn a_delete_with_gaps_costs_a_link_for_each_run_between_them_and_a_split_whereve
     let rows = chat.turns.len();
     chat.delete_turns(&["7", "9"]).unwrap();
     assert_eq!(chat.turns.len(), rows + 4, "a link for each run, and the shared link cut once before each gap");
+}
+
+#[test]
+fn a_change_copies_its_turn_into_only_the_links_that_borrow_it() {
+    let config = Config::default();
+    let swiped = turn("m3", vec![user("m3-m"), user("m3-x")], 0);
+    let rest = ["m4", "m5", "m6"].map(|id| child(id, None));
+    let mut chat = chat([vec![child("m1", None), child("m2", None), swiped], rest.to_vec()].concat());
+    chat.delete_turns(&["m1"]).unwrap();
+    let a = Spot { turn: "m4".to_owned(), via: chat.leaf().map(str::to_owned) };
+    chat.switch_leaf(Some("m6")).unwrap();
+    chat.delete_message("m3-x").unwrap();
+    let rows = chat.turns.len();
+    let own = chat.path()[2].alternates[0].id().to_owned();
+    chat.edit_message(&config, &own, "b3").unwrap();
+    assert_eq!(
+        (said(&chat), chat.turns.len()),
+        (vec!["m1-m", "m2-m", "b3", "m4-m", "m5-m", "m6-m"], rows),
+        "nothing borrows it"
+    );
+    chat.edit_message(&config, "m2-m", "b2").unwrap();
+    assert_eq!(chat.turns.len(), rows + 1, "the one link borrowing it gets a copy as it was");
+    chat.edit_message(&config, "m5-m", "b5").unwrap();
+    assert_eq!(said(&chat), ["m1-m", "b2", "b3", "m4-m", "b5", "m6-m"]);
+    assert_eq!(chat.turns.len(), rows + 3, "a copy carrying the change and a link split around it");
+    chat.switch_leaf(Some("m6")).unwrap();
+    assert_eq!(
+        said(&chat),
+        ["m1-m", "b2", "m3-m", "m4-m", "m5-m", "m6-m"],
+        "the turn it owned through parents changed in place"
+    );
+    assert_eq!(chat.path()[2].item_count(), 2);
+    let rows = chat.turns.len();
+    chat.switch_to(Some(&a)).unwrap();
+    let found = (said(&chat), chat.turns.len());
+    assert_eq!(found, (vec!["m2-m", "m3-m", "m4-m"], rows + 1), "a switch inside a link splits it with one row");
+    assert_ne!(chat.path()[0].id, "m2", "its own copy of the turn as it was");
 }
 
 #[test]

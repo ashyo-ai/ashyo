@@ -51,7 +51,7 @@ pub use worker::{Answer, Notify, Worked};
 pub(crate) use provider::{counted, learned, stored_count};
 
 use references::{Op, Referent};
-use view::view_turn;
+use view::{changed, view_turn};
 use writer::Rewrite;
 
 const PASS_INTERVAL: Duration = Duration::from_millis(100);
@@ -785,14 +785,14 @@ impl Runtime {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        chat.edit_message(&config, message_id, content)?;
-        Ok(view_turn(chat, &message_turn(chat, message_id)?)?)
+        let turn = message_turn(chat, message_id)?;
+        Ok(changed(chat, &turn, |chat| chat.edit_message(&config, message_id, content))?.1)
     }
 
     pub fn edit_reasoning(&self, chat_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
-            chat.edit_reasoning(message_id, reasoning.to_owned())?;
-            view_turn(chat, &message_turn(chat, message_id)?)
+            let turn = message_turn(chat, message_id)?;
+            Ok(changed(chat, &turn, |chat| chat.edit_reasoning(message_id, reasoning.to_owned()))?.1)
         })
     }
 
@@ -803,9 +803,8 @@ impl Runtime {
             }
             let mut changed = Vec::new();
             for id in turn_ids {
-                if chat.find_turn(id)?.enabled != enabled {
-                    chat.toggle_turn(id)?;
-                    changed.push(view_turn(chat, id)?);
+                if chat.find_turn(&chat.follow(id))?.enabled != enabled {
+                    changed.push(view::changed(chat, id, |chat| chat.toggle_turn(id))?.1);
                 }
             }
             Ok(changed)
@@ -815,11 +814,11 @@ impl Runtime {
     pub fn swipe_turn(&self, chat_id: &str, turn_id: &str, direction: Direction) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
             chat.check_streamable()?;
-            match direction {
-                Direction::Left => chat.cycle_turn_left(turn_id)?,
-                Direction::Right => chat.cycle_turn_right(turn_id)?,
-            }
-            view_turn(chat, turn_id)
+            let (_, view) = changed(chat, turn_id, |chat| match direction {
+                Direction::Left => chat.cycle_turn_left(turn_id),
+                Direction::Right => chat.cycle_turn_right(turn_id),
+            })?;
+            Ok(view)
         })
     }
 

@@ -8,6 +8,23 @@ pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
     Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
 }
 
+pub(super) fn changed<R>(
+    chat: &mut Chat,
+    turn_id: &str,
+    change: impl FnOnce(&mut Chat) -> chat::Result<R>,
+) -> chat::Result<(R, TurnView)> {
+    let position = chat.position(&chat.follow(turn_id));
+    let changed = change(chat)?;
+    let view = match position.and_then(|position| Some((position, chat.path_turn(position)?))) {
+        Some((position, turn)) => {
+            let was = (turn.id != turn_id).then(|| turn_id.to_owned());
+            TurnView { was, ..TurnView::new(turn, position) }
+        }
+        None => view_turn(chat, &chat.follow(turn_id))?,
+    };
+    Ok((changed, view))
+}
+
 impl Runtime {
     pub fn chat_view(&self, id: &str) -> Result<ChatView> {
         let mut shared = self.lock();

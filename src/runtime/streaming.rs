@@ -18,7 +18,7 @@ use crate::view::{ChatView, TurnView};
 use super::generation::GenerationState;
 use super::provider::{counted, stored_count};
 use super::transport::stop_calls_on_this_thread;
-use super::{Answer, Connection, Error, Result, Runtime, Shared, view_turn};
+use super::{Answer, Connection, Error, Result, Runtime, Shared, changed, view_turn};
 
 #[derive(Debug)]
 pub enum StreamEvent {
@@ -181,6 +181,13 @@ enum Intent {
 pub struct Generation {
     chat_id: String,
     intent: Intent,
+    renamed: Option<TurnView>,
+}
+
+impl Generation {
+    pub fn renamed(&self) -> Option<&TurnView> {
+        self.renamed.as_ref()
+    }
 }
 
 enum Target {
@@ -255,7 +262,7 @@ impl Runtime {
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.streaming = true;
         shared.generation_stops.insert(chat_id.to_owned(), Arc::new(AtomicBool::new(false)));
-        Ok(Generation { chat_id: chat_id.to_owned(), intent })
+        Ok(Generation { chat_id: chat_id.to_owned(), intent, renamed: None })
     }
 
     fn end_generation(shared: &mut Shared, chat_id: &str) {
@@ -279,6 +286,14 @@ impl Runtime {
         Ok((chat, turn, message))
     }
 
+    fn own_target(shared: &mut Shared, chat_id: &str, turn_id: &str) -> Result<(TurnView, String)> {
+        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
+        let (_, owned) = changed(chat, turn_id, |chat| chat.own(&chat.spot(turn_id)?))?;
+        let message = chat.find_turn(&owned.id)?.active().ok_or(chat::Error::MessageNotFound)?;
+        let message = message.id().to_owned();
+        Ok((owned, message))
+    }
+
     pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let (_, _, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
@@ -291,10 +306,11 @@ impl Runtime {
         let config = shared.config.clone();
         let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
         chat.check_continuable(&config, turn, message)?;
-        let intent = Intent::Continue { message_id: message.id().to_owned() };
-        let turn_id = turn.id.clone();
-        shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(&turn_id)?;
-        Runtime::claim_generation(&mut shared, chat_id, intent)
+        let (owned, message_id) = Runtime::own_target(&mut shared, chat_id, turn_id)?;
+        shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(&owned.id)?;
+        let mut generation = Runtime::claim_generation(&mut shared, chat_id, Intent::Continue { message_id })?;
+        generation.renamed = owned.was.is_some().then_some(owned);
+        Ok(generation)
     }
 
     pub fn stream(&self, generation: Generation) {
@@ -388,21 +404,31 @@ impl Runtime {
         }
         let message_id = message.id.clone();
         let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
-        match target {
+        let owned = match target {
             Target::New(mut turn) => {
                 turn.alternates[0] = Message::Model(message);
                 chat.register_reply(*turn);
+                None
             }
-            Target::Swipe(turn_id) => chat.append_message(&turn_id, Message::Model(message))?,
-            Target::Continue(_) => chat.change_message(&message_id, |live| {
-                message.mark_modified();
-                message.moved = false;
-                *live = Message::Model(message);
-            })?,
-        }
+            Target::Swipe(_) => {
+                let append = |chat: &mut Chat| chat.append_message(&turn_id, Message::Model(message));
+                Some(changed(chat, &turn_id, append)?.1)
+            }
+            Target::Continue(_) => {
+                chat.change_message(&message_id, |live| {
+                    message.mark_modified();
+                    message.moved = false;
+                    *live = Message::Model(message);
+                })?;
+                None
+            }
+        };
         let chat = shared.open_chat(&chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.keep_snapshot(&message_id, snapshot.clone());
-        let turn = view_turn(chat, &turn_id)?;
+        let turn = match owned {
+            Some(owned) => owned,
+            None => view_turn(chat, &turn_id)?,
+        };
         Ok(if stopped { StreamEvent::Stopped { chat_id, turn } } else { StreamEvent::Finished { chat_id, turn } })
     }
 }
@@ -414,7 +440,7 @@ fn log_failure(chat_id: &str, error: &Error) {
 
 impl<'a> Connection<'a> {
     pub fn stream(&self, generation: Generation) {
-        let Generation { chat_id, intent } = generation;
+        let Generation { chat_id, intent, .. } = generation;
         info!("Generation started in chat {chat_id} through {}: {intent:?}", self.key.label());
         stop_calls_on_this_thread(self.runtime.lock().generation_stops.get(&chat_id).cloned());
         let started = self.start(&chat_id, intent);

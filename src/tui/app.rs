@@ -1080,31 +1080,25 @@ impl App {
             }
         };
         let renamed = chat.branched(branch);
-        transcript.blocks.rename(&renamed);
-        if let Some((key, _)) = &mut transcript.anchor {
-            chat::rename(key, &renamed);
-        }
-        for (turn, message, _) in &mut transcript.matches {
-            for id in [turn, message] {
-                if let Some(copy) = renamed.get(id) {
-                    id.clone_from(copy);
-                }
-            }
-        }
+        rename_in(transcript, &renamed);
         if matches!(branching, Branching::Move(..)) {
             transcript.follow = true;
         }
         if shown {
-            for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
-                chat::rename(&mut end.key, &renamed);
-            }
-            for turn in self.menu.iter_mut().flat_map(|menu| &mut menu.turns) {
-                if let Some(copy) = renamed.get(turn) {
-                    turn.clone_from(copy);
-                }
-            }
+            self.rename_shown(&renamed);
         }
         self.refresh();
+    }
+
+    fn rename_shown(&mut self, renamed: &HashMap<String, String>) {
+        for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
+            chat::rename(&mut end.key, renamed);
+        }
+        for turn in self.menu.iter_mut().flat_map(|menu| &mut menu.turns) {
+            if let Some(copy) = renamed.get(turn) {
+                turn.clone_from(copy);
+            }
+        }
     }
 
     fn creatable(&mut self) -> bool {
@@ -1338,16 +1332,21 @@ impl App {
     }
 
     fn put(&mut self, turn: TurnView) {
-        if let Some(chat) = &mut self.chat {
-            chat.put(turn);
+        let Some(chat) = &mut self.chat else {
+            return;
+        };
+        let renamed = chat.put(turn);
+        if !renamed.is_empty() {
+            rename_in(&mut self.transcript, &renamed);
+            self.rename_shown(&renamed);
         }
     }
 
     fn put_edited(&mut self, turn: TurnView) {
         if let Some(chat) = &mut self.chat {
             chat.edit = None;
-            chat.put(turn);
         }
+        self.put(turn);
     }
 
     fn subject(&self) -> Result<Option<String>, Failure> {
@@ -1463,7 +1462,7 @@ impl App {
         self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models))
     }
 
-    fn generate(&mut self, generate: Generate) -> Outcome {
+    fn generate(&mut self, mut generate: Generate) -> Outcome {
         let id = self.chat_id()?;
         let runtime = &self.runtime;
         let generation = match &generate {
@@ -1472,6 +1471,12 @@ impl App {
             Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, turn),
             Generate::Continue(turn) => runtime.prepare_chat_continue(&id, turn),
         }?;
+        if let Some(renamed) = generation.renamed().cloned() {
+            if let Generate::Continue(turn) = &mut generate {
+                turn.clone_from(&renamed.id);
+            }
+            self.put(renamed);
+        }
         if let Generate::Send(_) = &generate {
             self.composer.take();
             self.dock = None;
@@ -1866,8 +1871,15 @@ impl App {
     }
 
     fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {
-        if let (Some(chat), Some(turn)) = (self.open_chat_mut(chat_id), turn) {
-            chat.put(turn);
+        let Some(turn) = turn else {
+            return;
+        };
+        if self.chat.as_ref().is_some_and(|chat| chat.id == chat_id) {
+            return self.put(turn);
+        }
+        let mut held = self.parked.iter_mut().chain(&mut self.temporary);
+        if let Some((chat, transcript)) = held.find(|(chat, _)| chat.id == chat_id) {
+            rename_in(transcript, &chat.put(turn));
         }
     }
 
@@ -1881,6 +1893,20 @@ impl App {
         }
         self.refresh();
         self.close_failed();
+    }
+}
+
+fn rename_in(transcript: &mut Transcript, renamed: &HashMap<String, String>) {
+    transcript.blocks.rename(renamed);
+    if let Some((key, _)) = &mut transcript.anchor {
+        chat::rename(key, renamed);
+    }
+    for (turn, message, _) in &mut transcript.matches {
+        for id in [turn, message] {
+            if let Some(copy) = renamed.get(id) {
+                id.clone_from(copy);
+            }
+        }
     }
 }
 

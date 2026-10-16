@@ -32,6 +32,10 @@ impl<K: Clone + PartialEq> Walker<K> {
         self.next.as_ref()
     }
 
+    pub(super) fn holds(&self, link: &K) -> bool {
+        self.frames.iter().any(|frame| frame.link == *link)
+    }
+
     pub(super) fn broken(&self) -> bool {
         self.next.is_none() && !self.frames.is_empty()
     }

@@ -940,7 +940,51 @@ impl Chat {
         self.live.as_ref().is_some_and(|live| matches!(live.generate, Generate::Send(_) | Generate::Sysgen(_)))
     }
 
-    pub fn put(&mut self, turn: TurnView) {
+    pub fn put(&mut self, turn: TurnView) -> HashMap<String, String> {
+        if let Some(was) = turn.was.clone().filter(|was| *was != turn.id && self.place(was).is_some()) {
+            return self.put_copy(&was, turn);
+        }
+        self.put_view(turn);
+        HashMap::new()
+    }
+
+    fn put_copy(&mut self, was: &str, copy: TurnView) -> HashMap<String, String> {
+        let at = self.place(was).expect("the replaced turn is shown");
+        let id = copy.id.clone();
+        let mut renamed = HashMap::from([(was.to_owned(), id.clone())]);
+        let shown = &mut self.view.turns[at];
+        shown.id.clone_from(&id);
+        if let (Some(said), Some(message)) = (&mut shown.message, &copy.message)
+            && shown.active_message == copy.active_message
+        {
+            renamed.insert(said.id.clone(), message.id.clone());
+            if let Some(body) = self.bodies.get_mut().remove(&said.id) {
+                self.bodies.get_mut().insert(message.id.clone(), body);
+            }
+            said.id.clone_from(&message.id);
+        }
+        if let Some(revision) = self.revisions.remove(was) {
+            self.revisions.insert(id.clone(), revision);
+        }
+        if let Some(edit) = self.edit.as_mut().filter(|edit| edit.turn == was) {
+            edit.turn.clone_from(&id);
+            if let Some(message) = renamed.get(&edit.message) {
+                edit.message.clone_from(message);
+            }
+        }
+        if let Some(live) = &mut self.live
+            && let Generate::Swipe(turn) | Generate::Continue(turn) = &mut live.generate
+            && turn == was
+        {
+            turn.clone_from(&id);
+        }
+        self.places.remove(was);
+        self.places.insert(id, at);
+        self.put_in_place(TurnView { index: at, was: None, ..copy });
+        renamed
+    }
+
+    fn put_view(&mut self, turn: TurnView) {
         let at = turn.index;
         match self.place(&turn.id) {
             Some(was) if was == at => self.put_in_place(turn),
