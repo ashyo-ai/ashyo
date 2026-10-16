@@ -659,6 +659,8 @@ fn turn(id: &str, messages: Vec<Message>) -> Turn {
         time_modified: None,
         active_message: Some(messages.len() - 1),
         alternates: messages,
+        shares: None,
+        copy_of: None,
     }
 }
 

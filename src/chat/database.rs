@@ -18,8 +18,8 @@ use zstd::bulk::{Compressor, Decompressor};
 use super::domain::Linked;
 use super::unsaved::Commit;
 use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Timestamp, Turn, parse_state,
-    state_to_string,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Stretch, Timestamp, Turn,
+    parse_state, state_to_string,
 };
 use crate::context::{sweep_chat_context, write_context_record};
 
@@ -56,8 +56,12 @@ CREATE TABLE turn (
     enabled INTEGER NOT NULL,
     time_created INTEGER NOT NULL,
     time_modified INTEGER,
-    active INTEGER
+    active INTEGER,
+    first_turn BLOB,
+    last_turn BLOB,
+    copy_of BLOB
 );
+CREATE INDEX turn_link ON turn (seq) WHERE first_turn IS NOT NULL;
 CREATE TABLE message (
     id BLOB PRIMARY KEY,
     turn BLOB NOT NULL,
@@ -97,7 +101,7 @@ const MESSAGE_COLUMNS: &str = "id, turn, position, generated, role, participant,
                                completion_tokens, reasoning_tokens, reasoning_hash, content_duration, \
                                reasoning_duration, reply_received_time, finish_reason";
 
-pub(crate) const VERSION: i64 = 1;
+pub(crate) const VERSION: i64 = 2;
 
 const LEVEL: i32 = 3;
 const FIRST_DICTIONARY: i64 = 2 * 1024 * 1024;
@@ -529,13 +533,12 @@ impl<'t> Rows<'t> {
             updates.join(", ")
         );
         Ok(Rows {
-            insert_turn: connection.prepare(
-                "INSERT OR REPLACE INTO turn (seq, id, parent, label, enabled, time_created, time_modified, active) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            )?,
+            insert_turn: connection.prepare(&format!(
+                "INSERT OR REPLACE INTO turn ({TURN_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
+            ))?,
             update_turn: connection.prepare(
                 "UPDATE turn SET parent = ?2, label = ?3, enabled = ?4, time_created = ?5, time_modified = ?6, \
-                 active = ?7 WHERE id = ?1",
+                 active = ?7, first_turn = ?8, last_turn = ?9, copy_of = ?10 WHERE id = ?1",
             )?,
             delete_turn: connection.prepare("DELETE FROM turn WHERE id = ?1")?,
             upsert_message: connection.prepare(&upsert)?,
@@ -546,15 +549,21 @@ impl<'t> Rows<'t> {
     }
 
     fn turn_values(turn: &Turn) -> Done<Vec<Column>> {
-        let parent = turn.parent.as_deref().map(uuid).transpose()?;
+        let blob = |id: Option<&str>| -> Done<Column> {
+            Ok(id.map(uuid).transpose()?.map_or(Column::Null, |id| Column::Blob(id.to_vec())))
+        };
+        let stretch = turn.shares.as_ref();
         Ok(vec![
             Column::Blob(uuid(&turn.id)?.to_vec()),
-            parent.map_or(Column::Null, |parent| Column::Blob(parent.to_vec())),
+            blob(turn.parent.as_deref())?,
             turn.label.clone().map_or(Column::Null, Column::Text),
             Column::Integer(i64::from(turn.enabled)),
             Column::Integer(micros(turn.time_created)),
             turn.time_modified.map_or(Column::Null, |time| Column::Integer(micros(time))),
             turn.active_message.map_or(Column::Null, |active| Column::Integer(active as i64)),
+            blob(stretch.map(|stretch| stretch.first.as_str()))?,
+            blob(stretch.map(|stretch| stretch.last.as_str()))?,
+            blob(turn.copy_of.as_deref())?,
         ])
     }
 
@@ -678,7 +687,7 @@ fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
     }
     drop(rows);
     if !whole {
-        let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1)";
+        let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1 OR first_turn = ?1 OR last_turn = ?1)";
         for id in unsaved.bare() {
             tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [&uuid(id)?[..]])?;
             tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [&uuid(id)?[..]])?;
@@ -762,13 +771,20 @@ pub fn sweep(path: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-const TURN_COLUMNS: &str = "seq, id, parent, label, enabled, time_created, time_modified, active";
+const TURN_COLUMNS: &str =
+    "seq, id, parent, label, enabled, time_created, time_modified, active, first_turn, last_turn, copy_of";
 
 fn read_turn(row: &rusqlite::Row) -> Done<(i64, Vec<u8>, Turn)> {
     let id: Vec<u8> = row.get(1)?;
     let parent: Option<Vec<u8>> = row.get(2)?;
     let active: Option<i64> = row.get(7)?;
     let active = active.map(|active| usize::try_from(active).map_err(|_| corrupt("an active message")));
+    let ends = [row.get::<_, Option<Vec<u8>>>(8)?, row.get::<_, Option<Vec<u8>>>(9)?];
+    let shares = match ends {
+        [Some(first), Some(last)] => Some(Stretch { first: id_text(&first)?, last: id_text(&last)? }),
+        [None, None] => None,
+        _ => return Err(corrupt("a link's stretch")),
+    };
     let turn = Turn {
         id: id_text(&id)?,
         parent: parent.as_deref().map(id_text).transpose()?,
@@ -778,6 +794,8 @@ fn read_turn(row: &rusqlite::Row) -> Done<(i64, Vec<u8>, Turn)> {
         time_modified: row.get::<_, Option<i64>>(6)?.map(time).transpose()?,
         active_message: active.transpose()?,
         alternates: Vec::new(),
+        shares,
+        copy_of: row.get::<_, Option<Vec<u8>>>(10)?.as_deref().map(id_text).transpose()?,
     };
     Ok((row.get(0)?, id, turn))
 }
@@ -867,6 +885,9 @@ impl Messages {
 }
 
 fn place_messages(turn: &mut Turn, mut messages: Vec<(i64, Message)>) -> Done<()> {
+    if turn.shares.is_some() && (!messages.is_empty() || turn.active_message.is_some()) {
+        return Err(corrupt("a link's stretch"));
+    }
     messages.sort_by_key(|(position, _)| *position);
     turn.alternates = messages.into_iter().map(|(_, message)| message).collect();
     let valid = match turn.active_message {

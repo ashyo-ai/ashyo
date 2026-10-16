@@ -84,6 +84,8 @@ pub fn turn(id: &str, alternates: Vec<Message>, active: usize) -> Turn {
         time_modified: None,
         active_message: (!alternates.is_empty()).then_some(active),
         alternates,
+        shares: None,
+        copy_of: None,
     }
 }
 

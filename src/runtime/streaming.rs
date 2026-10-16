@@ -147,7 +147,7 @@ impl Shared {
 fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<TurnView> {
     let generated = Message::Model(message.clone());
     let (mut turn, index) = match target {
-        Target::New(turn) => (turn.clone(), chat.index_under(turn.parent.as_deref())),
+        Target::New(turn) => (Turn::clone(turn), chat.index_under(turn.parent.as_deref())),
         Target::Swipe(id) | Target::Continue(id) => (chat.find_turn(id)?.clone(), chat.turn_position(id)?),
     };
     match target {
@@ -184,7 +184,7 @@ pub struct Generation {
 }
 
 enum Target {
-    New(Turn),
+    New(Box<Turn>),
     Swipe(String),
     Continue(String),
 }
@@ -391,7 +391,7 @@ impl Runtime {
         match target {
             Target::New(mut turn) => {
                 turn.alternates[0] = Message::Model(message);
-                chat.register_reply(turn);
+                chat.register_reply(*turn);
             }
             Target::Swipe(turn_id) => chat.append_message(&turn_id, Message::Model(message))?,
             Target::Continue(_) => chat.change_message(&message_id, |live| {
@@ -468,7 +468,7 @@ impl<'a> Connection<'a> {
         let message = ModelMessage::with_role(&prepared.connection.chat, &prepared.connection.config, role);
         let mut turn = Turn::new(Message::Model(message.clone()));
         turn.parent = prepared.connection.chat.leaf().map(str::to_owned);
-        self.stream_message(chat_id, prepared, message, Target::New(turn), None);
+        self.stream_message(chat_id, prepared, message, Target::New(Box::new(turn)), None);
         Ok(())
     }
 

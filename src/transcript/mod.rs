@@ -305,6 +305,8 @@ pub fn chat(Conversation(entries): Conversation, config: &Config, name: Option<S
             time_modified: None,
             active_message: Some(entry.shown),
             alternates,
+            shares: None,
+            copy_of: None,
         });
     }
     Ok(chat)

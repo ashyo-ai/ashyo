@@ -143,6 +143,8 @@ impl Turn {
             time_modified: None,
             active_message: None,
             alternates: Vec::new(),
+            shares: None,
+            copy_of: None,
         };
         turn.append_item(message);
         turn
@@ -150,6 +152,7 @@ impl Turn {
 
     pub(super) fn copied(mut self) -> Turn {
         self.id = Uuid::new_v4().to_string();
+        self.copy_of = None;
         for message in &mut self.alternates {
             authored!(message, message => message.id = Uuid::new_v4().to_string());
         }

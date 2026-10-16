@@ -109,6 +109,8 @@ fn turn(enabled: bool, active_message: Option<usize>, alternates: Vec<Message>) 
         time_modified: Some(ts("2026-08-02T10:04:15.292679Z")),
         active_message,
         alternates,
+        shares: None,
+        copy_of: None,
     }
 }
 
@@ -311,6 +313,7 @@ fn tree_bundle() -> Bundle {
     turns[0].id = "a38c453f-749b-4fdd-9b10-1fc566c03e10".to_owned();
     turns[1].parent = Some(turns[0].id.clone());
     turns[1].label = Some("Kept — ✓".to_owned());
+    turns[1].copy_of = Some("a38c453f-749b-4fdd-9b10-1fc566c03e19".to_owned());
     if let Message::Model(message) = &mut turns[1].alternates[0] {
         message.moved = true;
     }
@@ -517,7 +520,7 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
 }
 
 #[test]
-fn a_database_whose_turns_loop_is_refused() {
+fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     let path = scratch::dir("database-loop").join("chat.db");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut chat = Chat::new(None);
@@ -526,7 +529,14 @@ fn a_database_whose_turns_loop_is_refused() {
         chat.register_turn(Turn::new(Message::Human(message)));
     }
     chat.save(&path).unwrap();
-    rusqlite::Connection::open(&path).unwrap().execute("UPDATE turn SET parent = id", []).unwrap();
-    let error = Bundle::open(&path).unwrap_err().to_string();
+    let corrupted = |sql: &str| {
+        let backup = path.with_extension("backup");
+        fs::copy(&path, &backup).unwrap();
+        rusqlite::Connection::open(&backup).unwrap().execute(sql, []).unwrap();
+        Bundle::open(&backup).unwrap_err().to_string()
+    };
+    let error = corrupted("UPDATE turn SET parent = id");
     assert!(error.contains("a turn's parent is not valid"), "{error}");
+    let error = corrupted("UPDATE turn SET first_turn = id WHERE parent IS NULL");
+    assert!(error.contains("a link's stretch is not valid"), "half a stretch: {error}");
 }

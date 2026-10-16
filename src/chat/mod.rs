@@ -149,6 +149,14 @@ pub struct Turn {
     pub time_modified: Option<Timestamp>,
     pub active_message: Option<usize>,
     pub alternates: Vec<Message>,
+    pub shares: Option<Stretch>,
+    pub copy_of: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stretch {
+    pub first: String,
+    pub last: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
