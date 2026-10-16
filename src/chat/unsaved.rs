@@ -166,9 +166,15 @@ impl Chat {
         Ok(())
     }
 
+    pub(crate) fn untouched(&self, message_id: &str) -> bool {
+        let held =
+            self.unsaved.held.as_ref().and_then(|before| before.alternates.iter().find(|m| m.id() == message_id));
+        held.is_some_and(|before| self.find_message(message_id).is_ok_and(|now| now == before))
+    }
+
     pub(crate) fn release(&mut self) {
         if let Some(before) = self.unsaved.held.take()
-            && self.find_turn(&before.id).is_ok()
+            && self.find_turn(&before.id).is_ok_and(|turn| *turn != before)
         {
             self.unsaved.change(&before.id);
         }

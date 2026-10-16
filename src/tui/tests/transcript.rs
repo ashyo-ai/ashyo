@@ -1888,6 +1888,22 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
 }
 
 #[test]
+fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
+    let (mut app, _events) = start("continue-failed-shown");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "first");
+    let reply = add_model_turn(&app, &id, "It was late.  \n", "");
+    open_chat(&mut app, &id);
+    set_live(&mut app, Generate::Continue(reply.id.clone()));
+    let mut trimmed = reply.clone();
+    trimmed.message.as_mut().unwrap().content = "It was late.".to_owned();
+    app.handle_event(turn_event!(Start, &id, trimmed));
+    app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
+    let shown = shown_chat(&app).turns().iter().find(|turn| turn.id == reply.id).cloned();
+    assert_eq!(shown.unwrap().message.unwrap().content, "It was late.  \n");
+}
+
+#[test]
 fn the_marks_jumps_wrap_only_the_window_of_a_long_transcript() {
     let (mut app, _events) = start("jump-cost");
     long_chat(&mut app, 200);

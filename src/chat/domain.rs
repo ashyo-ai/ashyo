@@ -364,6 +364,12 @@ impl Chat {
         Ok(&mut self.turns_mut()[index].alternates[message])
     }
 
+    pub(crate) fn put_message(&mut self, message: Message) -> Result<()> {
+        let (turn, at) = self.message_position(message.id())?;
+        self.turns_mut()[turn].alternates[at] = message;
+        Ok(())
+    }
+
     pub fn stamp_message(&mut self, id: &str, tokens: u64, hash: String) -> bool {
         let Ok((turn, message)) = self.message_position(id) else {
             return false;
@@ -629,17 +635,27 @@ impl Chat {
         Ok(())
     }
 
-    fn own_at(&mut self, position: usize) -> Result<String> {
-        if let Some(unloaded) = &self.unloaded {
-            if !unloaded.path {
-                return Err(Error::StillLoading);
-            }
-            let index = self.turn_at(position)?;
-            let source = self.turns[index].id.clone();
-            if self.starting_from(index).into_iter().any(|link| self.reaches_through(link, &source, "").is_none()) {
-                return Err(Error::StillLoading);
-            }
+    fn refuse_loading(&self, position: usize) -> Result<()> {
+        let Some(unloaded) = &self.unloaded else {
+            return Ok(());
+        };
+        if !unloaded.path {
+            return Err(Error::StillLoading);
         }
+        let index = self.turn_at(position)?;
+        let source = &self.turns[index].id;
+        match self.starting_from(index).into_iter().any(|link| self.reaches_through(link, source, "").is_none()) {
+            true => Err(Error::StillLoading),
+            false => Ok(()),
+        }
+    }
+
+    pub(crate) fn check_owning(&self, turn: &str) -> Result<()> {
+        self.position(turn).map_or(Ok(()), |position| self.refuse_loading(position))
+    }
+
+    fn own_at(&mut self, position: usize) -> Result<String> {
+        self.refuse_loading(position)?;
         let (index, top, shields) = {
             let placed = self.placed();
             let index = placed.branch().turn_at(position).ok_or(Error::TurnNotFound)?;
@@ -1220,6 +1236,8 @@ mod tests {
         let (rows, revision) = (read.turns.len(), read.revision());
         let edited = read.edit_message(&Config::default(), &message, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "{edited:?}");
+        let turn = read.message_turn(&message).unwrap().id.clone();
+        assert!(matches!(read.check_owning(&turn), Err(Error::StillLoading)), "a continue refused up front too");
         assert_eq!((read.turns.len(), read.revision()), (rows, revision), "refused before anything changed");
         let (mut early, _reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
         let leaf = early.path().last().unwrap().alternates[0].id().to_owned();

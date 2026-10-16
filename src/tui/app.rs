@@ -1465,7 +1465,7 @@ impl App {
         self.runtime.start_request("model listing", move |runtime| list(runtime, &listing).map(Answer::Models))
     }
 
-    fn generate(&mut self, mut generate: Generate) -> Outcome {
+    fn generate(&mut self, generate: Generate) -> Outcome {
         let id = self.chat_id()?;
         let runtime = &self.runtime;
         let generation = match &generate {
@@ -1474,12 +1474,6 @@ impl App {
             Generate::Swipe(turn) => runtime.prepare_chat_swipe(&id, turn),
             Generate::Continue(turn) => runtime.prepare_chat_continue(&id, turn),
         }?;
-        if let Some(renamed) = generation.renamed().cloned() {
-            if let Generate::Continue(turn) = &mut generate {
-                turn.clone_from(&renamed.id);
-            }
-            self.put(renamed);
-        }
         if let Generate::Send(_) = &generate {
             self.composer.take();
             self.dock = None;
@@ -1548,15 +1542,12 @@ impl App {
         self.kept = None;
         match event {
             StreamEvent::Start { chat_id, turn } => {
-                let Some(chat) = self.open_chat_mut(&chat_id) else {
-                    return;
-                };
-                let Some(live) = &mut chat.live else {
+                let Some(live) = self.open_chat_mut(&chat_id).and_then(|chat| chat.live.as_mut()) else {
                     return;
                 };
                 live.turn = Some(turn.clone());
                 if matches!(live.generate, Generate::Continue(_)) {
-                    chat.put(turn);
+                    self.outcome(&chat_id, Some(turn));
                 }
             }
             StreamEvent::Append { chat_id, turn } => {
@@ -1605,6 +1596,8 @@ impl App {
                 self.finish(&chat_id);
             }
             StreamEvent::Failed { chat_id, error } => {
+                let turn = self.continued(&chat_id);
+                self.outcome(&chat_id, turn);
                 self.finish(&chat_id);
                 self.report_on(&chat_id, Report::Failure(error.to_string()));
             }
@@ -1871,6 +1864,14 @@ impl App {
             (chats, _) => format!("Imported {chats} chats."),
         };
         self.show(Report::Notice(notice));
+    }
+
+    fn continued(&self, chat_id: &str) -> Option<TurnView> {
+        let live = self.open_chats().find(|chat| chat.id == chat_id)?.live.as_ref()?;
+        let Generate::Continue(turn) = &live.generate else {
+            return None;
+        };
+        self.runtime.turn_view(chat_id, turn).ok()
     }
 
     fn outcome(&mut self, chat_id: &str, turn: Option<TurnView>) {

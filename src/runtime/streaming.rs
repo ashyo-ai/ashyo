@@ -144,6 +144,32 @@ impl Shared {
     }
 }
 
+fn stream_into(
+    chat: &mut Chat,
+    turn: &str,
+    message: &mut ModelMessage,
+    chunk: &(String, String),
+) -> Result<Option<TurnView>> {
+    let live = chat.find_message_mut(&message.id)?;
+    if live.id() == message.id {
+        *live = Message::Model(message.clone());
+        return Ok(None);
+    }
+    message.id = live.id().to_owned();
+    let copy = chat.message_turn(&message.id)?.id.clone();
+    chat.hold(&copy)?;
+    let mut before = message.clone();
+    if let Some(kept) = before.content.strip_suffix(chunk.0.as_str()) {
+        before.content = Arc::new(kept.to_owned());
+    }
+    if let Some(kept) = before.reasoning.strip_suffix(chunk.1.as_str()) {
+        before.reasoning = kept.to_owned();
+    }
+    let shown = start_view(chat, &Target::Continue(copy), &before)?;
+    *chat.find_message_mut(&message.id)? = Message::Model(message.clone());
+    Ok(Some(TurnView { was: Some(turn.to_owned()), ..shown }))
+}
+
 fn start_view(chat: &Chat, target: &Target, message: &ModelMessage) -> Result<TurnView> {
     let generated = Message::Model(message.clone());
     let (mut turn, index) = match target {
@@ -181,13 +207,6 @@ enum Intent {
 pub struct Generation {
     chat_id: String,
     intent: Intent,
-    renamed: Option<TurnView>,
-}
-
-impl Generation {
-    pub fn renamed(&self) -> Option<&TurnView> {
-        self.renamed.as_ref()
-    }
 }
 
 enum Target {
@@ -262,7 +281,7 @@ impl Runtime {
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
         chat.streaming = true;
         shared.generation_stops.insert(chat_id.to_owned(), Arc::new(AtomicBool::new(false)));
-        Ok(Generation { chat_id: chat_id.to_owned(), intent, renamed: None })
+        Ok(Generation { chat_id: chat_id.to_owned(), intent })
     }
 
     fn end_generation(shared: &mut Shared, chat_id: &str) {
@@ -286,14 +305,6 @@ impl Runtime {
         Ok((chat, turn, message))
     }
 
-    fn own_target(shared: &mut Shared, chat_id: &str, turn_id: &str) -> Result<(TurnView, String)> {
-        let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let (_, owned) = changed(chat, turn_id, |chat| chat.own(&chat.spot(turn_id)?))?;
-        let message = chat.find_turn(&owned.id)?.active().ok_or(chat::Error::MessageNotFound)?;
-        let message = message.id().to_owned();
-        Ok((owned, message))
-    }
-
     pub fn prepare_chat_swipe(&self, chat_id: &str, turn_id: &str) -> Result<Generation> {
         let mut shared = self.lock();
         let (_, _, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
@@ -306,11 +317,11 @@ impl Runtime {
         let config = shared.config.clone();
         let (chat, turn, message) = Runtime::active_message(&mut shared, chat_id, turn_id)?;
         chat.check_continuable(&config, turn, message)?;
-        let (owned, message_id) = Runtime::own_target(&mut shared, chat_id, turn_id)?;
-        shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(&owned.id)?;
-        let mut generation = Runtime::claim_generation(&mut shared, chat_id, Intent::Continue { message_id })?;
-        generation.renamed = owned.was.is_some().then_some(owned);
-        Ok(generation)
+        chat.check_owning(&turn.id)?;
+        let intent = Intent::Continue { message_id: message.id().to_owned() };
+        let turn_id = turn.id.clone();
+        shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.hold(&turn_id)?;
+        Runtime::claim_generation(&mut shared, chat_id, intent)
     }
 
     pub fn stream(&self, generation: Generation) {
@@ -354,25 +365,21 @@ impl Runtime {
         Ok(())
     }
 
-    fn publish_delta(
-        &self,
-        chat_id: &str,
-        target: &Target,
-        message: &ModelMessage,
-        (content, reasoning): (String, String),
-    ) {
+    fn publish_delta(&self, chat_id: &str, target: &mut Target, message: &mut ModelMessage, chunk: (String, String)) {
         let mut shared = self.lock();
-        if let Target::Continue(_) = target
-            && let Some(chat) = shared.open_chat(chat_id)
-            && let Ok(live) = chat.find_message_mut(&message.id)
-        {
-            *live = Message::Model(message.clone());
+        if let Target::Continue(turn) = target {
+            let copied =
+                (shared.open_chat(chat_id)).and_then(|chat| stream_into(chat, turn, message, &chunk).ok().flatten());
+            if let Some(copy) = copied {
+                turn.clone_from(&copy.id);
+                shared.publish_turn(TurnEvent::Start, chat_id, copy);
+            }
         }
         shared.publish(StreamEvent::Delta {
             chat_id: chat_id.to_owned(),
             turn_id: target.turn_id().to_owned(),
-            content,
-            reasoning,
+            content: chunk.0,
+            reasoning: chunk.1,
             content_duration: message.content_duration,
             reasoning_duration: message.reasoning_duration,
             reply_received_time: message.reply_received_time,
@@ -389,7 +396,11 @@ impl Runtime {
         snapshot: &Snapshot,
     ) -> Result<StreamEvent> {
         let (chat_id, turn_id) = (chat_id.to_owned(), target.turn_id().to_owned());
-        if message.content.is_empty() && message.reasoning.is_empty() {
+        let nothing = match target {
+            Target::Continue(_) => shared.open_chat(&chat_id).is_some_and(|chat| chat.untouched(&message.id)),
+            Target::New(_) | Target::Swipe(_) => message.content.is_empty() && message.reasoning.is_empty(),
+        };
+        if nothing {
             let turn = match target {
                 Target::New(_) => None,
                 Target::Swipe(_) | Target::Continue(_) => {
@@ -440,7 +451,7 @@ fn log_failure(chat_id: &str, error: &Error) {
 
 impl<'a> Connection<'a> {
     pub fn stream(&self, generation: Generation) {
-        let Generation { chat_id, intent, .. } = generation;
+        let Generation { chat_id, intent } = generation;
         info!("Generation started in chat {chat_id} through {}: {intent:?}", self.key.label());
         stop_calls_on_this_thread(self.runtime.lock().generation_stops.get(&chat_id).cloned());
         let started = self.start(&chat_id, intent);
@@ -473,15 +484,15 @@ impl<'a> Connection<'a> {
                     return Ok(());
                 }
                 let request_type = RequestType::CompletionSwipe;
-                let prepared = self.prepare_stream_message(chat_id, request_type, Some(&turn_id), None)?;
+                let prepared = self.prepare_stream_message(chat_id, request_type, Some(&turn_id), None, None)?;
                 let message = ModelMessage::with_role(&prepared.connection.chat, &prepared.connection.config, role);
                 let target = Target::Swipe(turn_id.clone());
                 self.stream_message(chat_id, prepared, message, target, Some(&turn_id));
             }
             Intent::Continue { message_id } => {
-                let (turn_id, message) = self.trim_continued(chat_id, &message_id)?;
+                let (turn_id, message) = self.continued(chat_id, &message_id)?;
                 let request_type = RequestType::CompletionContinue;
-                let mut prepared = self.prepare_stream_message(chat_id, request_type, None, None)?;
+                let mut prepared = self.prepare_stream_message(chat_id, request_type, None, None, Some(&message))?;
                 prepared.state.seed(&message);
                 self.stream_message(chat_id, prepared, message, Target::Continue(turn_id), None);
             }
@@ -490,7 +501,7 @@ impl<'a> Connection<'a> {
     }
 
     fn stream_reply(&self, chat_id: &str, request_type: RequestType, prompt: Option<&str>, role: Role) -> Result<()> {
-        let prepared = self.prepare_stream_message(chat_id, request_type, None, prompt)?;
+        let prepared = self.prepare_stream_message(chat_id, request_type, None, prompt, None)?;
         let message = ModelMessage::with_role(&prepared.connection.chat, &prepared.connection.config, role);
         let mut turn = Turn::new(Message::Model(message.clone()));
         turn.parent = prepared.connection.chat.leaf().map(str::to_owned);
@@ -543,13 +554,13 @@ impl<'a> Connection<'a> {
         })?
     }
 
-    fn trim_continued(&self, chat_id: &str, message_id: &str) -> Result<(String, ModelMessage)> {
+    fn continued(&self, chat_id: &str, message_id: &str) -> Result<(String, ModelMessage)> {
         self.runtime.with_chat(chat_id, |chat| {
             let turn_id = chat.message_turn(message_id)?.id.clone();
-            match chat.find_message_mut(message_id)? {
+            match chat.find_message(message_id)? {
                 Message::Model(message) => {
-                    message.content = Arc::new(trim_whitespace(&message.content).to_owned());
-                    Ok((turn_id, message.clone()))
+                    let content = Arc::new(trim_whitespace(&message.content).to_owned());
+                    Ok((turn_id, ModelMessage { content, ..message.clone() }))
                 }
                 Message::Human(_) => Err(chat::Error::MessageNotFound.into()),
             }
@@ -593,10 +604,14 @@ impl<'a> Connection<'a> {
         request_type: RequestType,
         source_turn: Option<&str>,
         prompt: Option<&str>,
+        continued: Option<&ModelMessage>,
     ) -> Result<Prepared<'a>> {
         self.adapter().headers(self)?;
         self.ensure_context_size(chat_id)?;
-        let (chat, connection) = self.refreshed(chat_id)?;
+        let (mut chat, connection) = self.refreshed(chat_id)?;
+        if let Some(message) = continued {
+            chat.put_message(Message::Model(message.clone()))?;
+        }
         connection.ensure_model_provider_names();
         let built = connection.build_provider_request(&chat, request_type, source_turn, prompt, false);
         drop(chat);
@@ -619,12 +634,17 @@ impl<'a> Connection<'a> {
         chat_id: &str,
         prepared: Prepared<'a>,
         mut message: ModelMessage,
-        target: Target,
+        mut target: Target,
         source_turn: Option<&str>,
     ) {
         let Prepared { connection, mut request, mut snapshot, mut state } = prepared;
-        let generated =
-            connection.generate(chat_id, &target, source_turn, (&mut request, &mut snapshot, &mut state), &mut message);
+        let generated = connection.generate(
+            chat_id,
+            &mut target,
+            source_turn,
+            (&mut request, &mut snapshot, &mut state),
+            &mut message,
+        );
         let summary = format!(
             "{} prompt items; {} completion, {} reasoning, and {} content tokens; {:.3} s of \
              content and {:.3} s of reasoning",
@@ -697,7 +717,7 @@ impl<'a> Connection<'a> {
     fn generate(
         &self,
         chat_id: &str,
-        target: &Target,
+        target: &mut Target,
         source_turn: Option<&str>,
         (request, snapshot, state): (&mut Arc<Request>, &mut Snapshot, &mut GenerationState),
         message: &mut ModelMessage,
@@ -720,7 +740,10 @@ impl<'a> Connection<'a> {
                 debug!("The stopped stream of chat {chat_id} ended in an error: {}", Chain(&error));
                 break;
             }
-            let (chat, connection) = self.refreshed(chat_id)?;
+            let (mut chat, connection) = self.refreshed(chat_id)?;
+            if let Target::Continue(_) = target {
+                chat.put_message(Message::Model(message.clone()))?;
+            }
             let recovered = connection.recover(&chat, &error, snapshot, source_turn);
             drop(chat);
             connection.stamp_counted();
@@ -773,7 +796,7 @@ impl<'a> Connection<'a> {
     fn stream_phase(
         &self,
         chat_id: &str,
-        target: &Target,
+        target: &mut Target,
         request: &Request,
         snapshot: &mut Snapshot,
         state: &mut GenerationState,
