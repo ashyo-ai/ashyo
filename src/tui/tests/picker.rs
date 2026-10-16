@@ -591,7 +591,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     }));
     assert_eq!((picker(&mut app).cursor, picker(&mut app).offset), (cursor, offset), "the wheel does nothing");
     press(&mut app, &[KeyCode::Enter]);
-    let rows = picker_box(&mut app).1;
+    let rows = box_at(&mut app, 240, 30).1;
     assert_eq!(footer(&mut app), "esc: back");
     let entry = app.runtime.list_chats().into_iter().find(|entry| entry.meta.id == id).unwrap();
     let home = crate::tui::files::home();
