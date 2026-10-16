@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
 
 use super::load::{Tally, Unloaded};
-use super::place::{Branch, Joins, Placed, Placement, Remembered};
+use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
 use super::{
     Error, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, Spot,
@@ -207,14 +207,18 @@ impl Chat {
 
     fn indexed(&self) {
         let mut cell = self.placement.0.borrow_mut();
-        if cell.as_ref().is_none_or(|placed| placed.count != self.turns.len()) {
-            *cell = Some(Arc::new(Placed::new(self.turns.iter().map(|turn| turn.id.as_str()))));
+        if cell.as_ref().is_none_or(|placed| placed.count() != self.turns.len()) {
+            *cell = Some(Arc::new(Placed::new(&self.turns)));
         }
     }
 
-    pub(crate) fn at(&self) -> Ref<'_, HashMap<String, usize>> {
+    fn links(&self) -> Ref<'_, Links> {
         self.indexed();
-        Ref::map(self.placement.0.borrow(), |placed| &placed.as_ref().expect("the placement was just made").at)
+        Ref::map(self.placement.0.borrow(), |placed| &placed.as_ref().expect("the placement was just made").links)
+    }
+
+    pub(crate) fn at(&self) -> Ref<'_, HashMap<String, usize>> {
+        Ref::map(self.links(), |links| &links.at)
     }
 
     pub(super) fn placed(&self) -> Ref<'_, Placed> {
@@ -234,20 +238,10 @@ impl Chat {
 
     pub(super) fn place_merged(&mut self, from: usize) {
         let above = self.above();
-        let turns = &self.turns;
-        let fresh = |placed: &&mut Placed| placed.count == from;
-        let Some(placed) = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) else {
-            return self.displace();
-        };
-        for (offset, turn) in turns[from..].iter().enumerate() {
-            placed.at.insert(turn.id.clone(), from + offset);
-        }
-        placed.count = turns.len();
-        let at = &placed.at;
-        let resumed = (placed.branch.as_mut().and_then(Arc::get_mut))
-            .is_some_and(|branch| branch.resume(turns, at) && branch.above == above);
-        if !resumed {
-            placed.branch = None;
+        let fresh = |placed: &&mut Placed| placed.count() == from;
+        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
+            Some(placed) => placed.merged(&self.turns, from, above),
+            None => self.displace(),
         }
     }
 
@@ -262,16 +256,40 @@ impl Chat {
         }
     }
 
-    pub(super) fn land_placement(&mut self, placement: Placement, from: usize, branch: Branch) {
-        let placed = placement.0.into_inner().and_then(Arc::into_inner).map(|mut placed| {
-            for turn in &self.turns[from..] {
-                placed.add(&turn.id, false);
-            }
-            placed.branch = Some(Arc::new(branch));
+    pub(super) fn land_placement(&mut self, mut links: Links, branch: Branch) {
+        links.settle(&self.turns);
+        let placed = Placed::landed(links, self.state.leaf.clone(), branch);
+        self.placement = Placement(std::cell::RefCell::new(Some(Arc::new(placed))));
+    }
+
+    fn relink(&mut self, index: usize) {
+        let turns = &self.turns;
+        match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(|placed| placed.count() == turns.len())
+        {
+            Some(placed) => placed.links.relink(index, &turns[index]),
+            None => self.displace(),
+        }
+    }
+
+    fn place_split(&mut self, position: usize, splits: &[(usize, usize)]) {
+        let branch = (self.placement.0.get_mut().as_mut().and_then(Arc::get_mut))
+            .and_then(|placed| placed.branch.as_mut().and_then(Arc::get_mut))
+            .filter(|branch| branch.carries(position));
+        match branch {
+            Some(branch) => branch.split(position, splits),
+            None => self.reshape(),
+        }
+    }
+
+    fn place_branched(&mut self, from: usize, grown: &[Grown]) {
+        if let Some(placed) = self.placement.0.get_mut().as_mut().and_then(Arc::get_mut)
+            && let Some(branch) = placed.branch.as_mut().and_then(Arc::get_mut).filter(|branch| branch.carries(from))
+        {
+            branch.branched(from, grown);
             placed.leaf.clone_from(&self.state.leaf);
-            Arc::new(placed)
-        });
-        self.placement = Placement(std::cell::RefCell::new(placed));
+        } else {
+            self.reshape();
+        }
     }
 
     pub fn revision(&self) -> u64 {
@@ -372,14 +390,12 @@ impl Chat {
     }
 
     pub(crate) fn chain(&self, end: Option<&str>) -> Vec<usize> {
-        let at = self.at();
-        let node = |id: &&str| {
-            let index = *at.get(*id)?;
-            let turn = &self.turns[index];
-            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.as_str(), stretch.last.as_str()));
-            Some((index, turn.parent.as_deref(), stretch))
+        let links = self.links();
+        let node = |key: &Key<'_>| match *key {
+            Key::At(index) => Some((index, links.parent(&self.turns, index), links.stretch(&self.turns, index))),
+            Key::Id(_) => None,
         };
-        walk::walk(Walker::chain(end), self.turns.len(), node)
+        walk::walk(Walker::chain(end.map(|id| links.key(id))), self.turns.len(), node)
     }
 
     fn message_position(&self, id: &str) -> Result<(usize, usize)> {
@@ -503,12 +519,12 @@ impl Chat {
         let before = if leads { turn.parent.as_deref() } else { self.state.leaf.as_deref() };
         let (count, above) = (self.turns.len(), self.above());
         let fresh = |placed: &&mut Placed| {
-            placed.count == count
+            placed.count() == count
                 && (placed.branch.as_ref())
                     .is_none_or(|branch| placed.leaf.as_deref() == before && branch.above == above)
         };
         let added = match self.placement.0.get_mut().as_mut().and_then(Arc::get_mut).filter(fresh) {
-            Some(placed) => placed.add(&turn.id, leads),
+            Some(placed) => placed.add(&turn, leads),
             None => false,
         };
         if !added {
@@ -562,6 +578,7 @@ impl Chat {
             (index, plan, next)
         };
         let mut naming = index;
+        let mut splits = Vec::new();
         for (frame, end) in plan {
             if end == position {
                 naming = frame;
@@ -577,8 +594,10 @@ impl Chat {
             turns[frame].parent = Some(upper.id.clone());
             self.unsaved.change(&id);
             naming = self.push_turn(upper);
+            self.relink(frame);
+            splits.push((frame, naming));
         }
-        self.reshape();
+        self.place_split(position, &splits);
         Ok(naming)
     }
 
@@ -589,20 +608,21 @@ impl Chat {
         self.name(position)
     }
 
-    fn reaches_through(&self, link: usize, turn: &str, node: &str) -> Option<bool> {
-        let stretch = self.turns[link].shares.as_ref()?;
-        let at = self.at();
-        let mut walker = Walker::stretch(self.turns[link].id.clone(), stretch.first.clone(), stretch.last.clone());
+    fn reaches_through(&self, link: usize, turn: usize, node: Option<usize>) -> Option<bool> {
+        let links = self.links();
+        let (first, last) = links.stretch(&self.turns, link)?;
+        let mut walker = Walker::stretch(Key::At(link), first, last);
         for _ in 0..=self.turns.len() {
-            let Some(id) = walker.next() else {
+            let Some(&next) = walker.next() else {
                 return Some(false);
             };
-            let step = &self.turns[*at.get(id)?];
-            if step.id == turn {
-                return Some(walker.holds(&node.to_owned()));
+            let Key::At(step) = next else {
+                return None;
+            };
+            if step == turn {
+                return Some(node.is_some_and(|node| walker.holds(&Key::At(node))));
             }
-            let stretch = step.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
-            walker.visit(step.id.clone(), step.parent.clone(), stretch);
+            walker.visit(next, links.parent(&self.turns, step), links.stretch(&self.turns, step));
         }
         Some(false)
     }
@@ -617,9 +637,8 @@ impl Chat {
     }
 
     fn starting_through(&self, source: usize, node: usize) -> Vec<usize> {
-        let (held, id) = (&self.turns[source].id, &self.turns[node].id);
         (self.starting_from(source).into_iter())
-            .filter(|&at| at != node && self.reaches_through(at, held, id) == Some(true))
+            .filter(|&at| at != node && self.reaches_through(at, source, Some(node)) == Some(true))
             .collect()
     }
 
@@ -630,6 +649,7 @@ impl Chat {
                 if let Some(stretch) = &mut self.turns_mut()[at].shares {
                     stretch.first = copy.to_owned();
                 }
+                self.relink(at);
                 self.unsaved.change(&link);
             }
             if let Some(join) = self.joins.0.get_mut(&link).filter(|join| join.below.as_deref() == Some(source)) {
@@ -645,6 +665,7 @@ impl Chat {
         let turns = self.turns_mut();
         let parent = turns[node].parent.take();
         turns[node] = Turn { id: id.clone(), parent, shares: None, copy_of: Some(held.clone()), ..copy };
+        self.relink(node);
         self.start_at(starting, &held, &id);
         self.unsaved.change(&id);
         self.reshape();
@@ -681,6 +702,7 @@ impl Chat {
                 let turns = self.turns_mut();
                 turns[link].shares = Some(Stretch { first, last: stretch.last });
                 turns[link].parent = Some(copy_id.clone());
+                self.relink(link);
                 self.start_at(starting, &held, &copy_id);
                 self.unsaved.change(&id);
                 match position < join.end {
@@ -691,6 +713,7 @@ impl Chat {
             }
             None => {
                 self.turns_mut()[link].parent = above;
+                self.relink(link);
                 self.joins.0.remove(&id);
                 self.convert(link, source);
             }
@@ -706,8 +729,7 @@ impl Chat {
             return Err(Error::StillLoading);
         }
         let index = self.turn_at(position)?;
-        let source = &self.turns[index].id;
-        match self.starting_from(index).into_iter().any(|link| self.reaches_through(link, source, "").is_none()) {
+        match self.starting_from(index).into_iter().any(|link| self.reaches_through(link, index, None).is_none()) {
             true => Err(Error::StillLoading),
             false => Ok(()),
         }
@@ -810,7 +832,7 @@ impl Chat {
     pub(super) fn rejoin(&mut self) {
         let joins = {
             let placed = self.placed();
-            let mut remembered = Remembered::new(&self.turns, &placed.at, placed.branch());
+            let mut remembered = Remembered::new(&self.turns, &placed.links, placed.branch());
             let limit = self.turns.len();
             (self.turns.iter())
                 .filter_map(|turn| {
@@ -843,6 +865,7 @@ impl Chat {
         let mut leaf = attach.map(|index| self.turns[index].id.clone());
         let mut ends = ends.into_iter();
         let mut copies = Vec::new();
+        let mut grown = Vec::with_capacity(items.len());
         for item in items {
             match item {
                 Item::Copy(turn) => {
@@ -850,7 +873,7 @@ impl Chat {
                     let mut copy = self.copy_turn(*turn);
                     copy.parent = leaf.replace(copy.id.clone());
                     copies.push((original, copy.id.clone()));
-                    self.push_turn(copy);
+                    grown.push(Grown::Copy(self.push_turn(copy)));
                 }
                 Item::Share(first, last) => {
                     let ids = (first..=last).map(|at| Ok(self.turns[self.turn_at(at)?].id.clone()));
@@ -859,11 +882,12 @@ impl Chat {
                     let link = Turn::link(ids[0].clone(), self.turns[end].id.clone(), leaf.take());
                     leaf = Some(link.id.clone());
                     copies.extend(ids.into_iter().map(|id| (id.clone(), id)));
-                    self.push_turn(link);
+                    grown.push(Grown::Share(self.push_turn(link), first, last));
                 }
             }
         }
         self.state.leaf = leaf;
+        self.place_branched(from, &grown);
         self.rejoin_below(from, below);
         self.mark_modified();
         Ok(Branched { from, copies })
@@ -1032,15 +1056,14 @@ impl Chat {
         let at = chain.iter().position(|&index| self.turns[index].id == spot.turn).ok_or(Error::TurnNotFound)?;
         chain.truncate(at + 1);
         let mut parent = None;
-        let mut placed = Placed::straight(chain.len());
         let turns: Vec<Turn> = (chain.into_iter())
             .map(|index| {
                 let turn = Turn { parent: parent.take(), ..self.turns[index].clone() };
-                placed.add(&turn.id, true);
                 parent = Some(turn.id.clone());
                 turn
             })
             .collect();
+        let placed = Placed::straight(&turns);
         let tally = Tally::of(&turns);
         Ok(Chat {
             state: State { leaf: Some(spot.turn.clone()), ..self.state.clone() },
@@ -1161,11 +1184,11 @@ mod tests {
 
     fn check(chat: &Chat, builds: usize, what: &str) {
         let before = PLACEMENTS.with(std::cell::Cell::get);
-        let answered = answers(chat);
+        answers(chat);
         assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, builds, "{what}");
         let rebuilt = chat.clone();
         rebuilt.displace();
-        assert_eq!(answers(&rebuilt), answered, "{what}");
+        assert_eq!(chat.placed().shape(), rebuilt.placed().shape(), "{what}: placed as a rebuild places it");
     }
 
     #[test]
@@ -1198,7 +1221,9 @@ mod tests {
     fn sharing_one_tail() -> Chat {
         let mut chat = Chat::new(None);
         for _ in 0..12 {
-            chat.register_turn(said(&chat, None));
+            let mut turn = said(&chat, None);
+            turn.append_item(Message::Human(HumanMessage::new(&chat, &Config::default(), "Hey.".to_owned())));
+            chat.register_turn(turn);
         }
         let ids: Vec<String> = chat.turns.iter().map(|turn| turn.id.clone()).collect();
         let leaf = chat.leaf().unwrap().to_owned();
@@ -1221,13 +1246,37 @@ mod tests {
                 (chat.turns.iter())
                     .filter_map(|turn| {
                         let stretch = turn.shares.as_ref()?;
-                        let mut remembered = Remembered::new(&chat.turns, &placed.at, placed.branch());
+                        let mut remembered = Remembered::new(&chat.turns, &placed.links, placed.branch());
                         let join = walk::join(&stretch.first, &stretch.last, &mut remembered, chat.turns.len());
                         Some((turn.id.clone(), join.ok().flatten()?))
                     })
                     .collect()
             };
             assert_eq!(chat.joins.0, alone, "switched to {end}");
+        }
+    }
+
+    #[test]
+    fn a_delete_a_move_or_a_swipe_delete_inside_nested_stretches_carries_the_walked_placement_to_its_result() {
+        let shared = sharing_one_tail();
+        let path: Vec<String> = shared.path().iter().map(|turn| turn.id.clone()).collect();
+        let fork = |what: &str, act: &dyn Fn(&mut Chat) -> Result<Branched>| {
+            let mut chat = shared.clone();
+            chat.displace();
+            chat.path();
+            let before = PLACEMENTS.with(std::cell::Cell::get);
+            let branched = act(&mut chat).unwrap();
+            crate::view::BranchView::new(&chat, branched).unwrap();
+            chat.meta();
+            assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, 0, "{what}: walked nothing for its result");
+            check(&chat, 0, what);
+        };
+        for (at, id) in path.iter().enumerate() {
+            fork(&format!("delete {at}"), &|chat| chat.delete_turns(&[id]));
+            let to = if at + 1 < path.len() { at + 1 } else { 0 };
+            fork(&format!("move {at} to {to}"), &|chat| chat.move_turns(&[id], to));
+            let swipe = shared.find_turn(id).unwrap().alternates[0].id().to_owned();
+            fork(&format!("delete a swipe of {at}"), &|chat| chat.delete_message(id, &swipe));
         }
     }
 

@@ -15,7 +15,7 @@ use uuid::Uuid;
 use xxhash_rust::xxh3::xxh3_128;
 use zstd::bulk::{Compressor, Decompressor};
 
-use super::place::{Branch, Joins, Remembered};
+use super::place::{Branch, Joins, Links, Remembered};
 use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
@@ -1416,9 +1416,9 @@ impl Reader {
         drop(rows);
         drop(statement);
         let shapes: Vec<Turn> = self.walked.iter().map(|(_, id, parent, shares)| shape(id, parent, shares)).collect();
-        let at: HashMap<String, usize> = (shapes.iter().enumerate()).map(|(at, turn)| (turn.id.clone(), at)).collect();
-        let branch = Branch::walk(&shapes, &at, self.leaf.as_deref(), 0);
-        let remembered = Remembered::new(&shapes, &at, &branch);
+        let known = Links::new(&shapes);
+        let branch = Branch::walk(&shapes, &known, self.leaf.as_deref(), 0);
+        let remembered = Remembered::new(&shapes, &known, &branch);
         let mut fetching =
             Fetching { remembered, connection: &self.connection, fetched: HashMap::new(), climbs: HashMap::new() };
         let mut joins = std::collections::BTreeMap::new();

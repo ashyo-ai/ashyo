@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::database::{Batch, Read, Reader};
 use super::domain::{Revision, collapse_extra_whitespace};
-use super::place::Placement;
+use super::place::Links;
 use super::settings::KINDS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
 use crate::config::{Config, Kind, builtin};
@@ -213,7 +213,7 @@ const ROLES: [Role; 2] = [Role::User, Role::Assistant];
 
 pub(crate) struct Finished {
     read: Read,
-    placement: Placement,
+    links: Links,
     ids: HashSet<String>,
     firsts: [Vec<First>; 2],
 }
@@ -221,13 +221,17 @@ pub(crate) struct Finished {
 impl Finished {
     pub(crate) fn new(reader: Reader) -> Result<Finished> {
         let read = reader.finish()?;
-        let links = read.links();
-        let placement = Placement::indexed(links.iter().map(|(id, ..)| *id));
-        let ids = links.iter().map(|(id, ..)| (*id).to_owned()).collect();
-        let placed = (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at);
-        let branches: Vec<(usize, &Turn)> = placed.zip(&read.branches).collect();
+        let shapes = read.links();
+        let mut links = Links::indexed(shapes.iter().map(|(id, ..)| *id));
+        let ids = shapes.iter().map(|(id, ..)| (*id).to_owned()).collect();
+        let placed: Vec<usize> =
+            (read.order.iter().enumerate()).filter(|(_, slot)| slot.is_none()).map(|(at, _)| at).collect();
+        for &at in &placed {
+            links.link(at, &shapes[at]);
+        }
+        let branches: Vec<(usize, &Turn)> = placed.into_iter().zip(&read.branches).collect();
         let firsts = ROLES.map(|role| firsts(branches.iter().copied(), role));
-        Ok(Finished { read, placement, ids, firsts })
+        Ok(Finished { read, links, ids, firsts })
     }
 }
 
@@ -393,7 +397,15 @@ impl Chat {
         let removed: Vec<String> = unloaded.pending.iter().filter(|id| !hangs(id)).cloned().collect();
         let at = |index: usize| if index < walked { finished.read.at[index] } else { count + index - walked };
         let total = count + self.turns.len() - walked;
-        let branch = self.placed().branch().remap(at, total);
+        let mut links = mem::take(&mut finished.links);
+        for (offset, turn) in self.turns[walked..].iter().enumerate() {
+            links.at.entry(turn.id.clone()).or_insert(count + offset);
+        }
+        let branch = {
+            let placed = self.placed();
+            placed.links.land(at, total, &mut links);
+            placed.branch().remap(at, total)
+        };
         let stored = self.unloaded.take().map(|unloaded| unloaded.stored);
         self.revision = Revision::default();
         let mut held = Arc::unwrap_or_clone(mem::take(&mut self.turns));
@@ -425,7 +437,7 @@ impl Chat {
         }
         self.tally = Tally(RefCell::new(Some(Tallied { ids, personas, characters })));
         self.turns = Arc::new(turns);
-        self.land_placement(mem::take(&mut finished.placement), count, branch);
+        self.land_placement(links, branch);
         for id in &removed {
             if let Ok(index) = self.turn_index(id) {
                 self.remove_turn(index);
