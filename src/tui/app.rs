@@ -1,7 +1,8 @@
 use std::collections::{HashMap, VecDeque};
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use log::error;
 use serde_json::{Map, Value};
 
 use super::board::{Board, Choosing, Mode};
-use super::chat::{self, Blocks, Chat, Key, Look, Match, Stamp};
+use super::chat::{self, Batch, Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
@@ -252,6 +253,7 @@ pub struct App {
     pub parked: Vec<(Chat, Transcript)>,
     streams: HashMap<String, JoinHandle<()>>,
     laying: Vec<(String, JoinHandle<Laid>)>,
+    estimating: Option<(Sender<Batch>, Receiver<Batch>)>,
     pub boxes: Vec<Surface>,
     pub composer: Composer,
     pub composer_offset: usize,
@@ -310,6 +312,29 @@ fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
 
 type Laid = runtime::Result<(Chat, Blocks)>;
 
+fn look_at<'a>(chat: &Chat, screen: u16, now: Instant, ui: &'a Ui) -> Look<'a> {
+    let column = chat.column(ui) as u16;
+    let (width, page) = (super::frame::width_at(screen, ui, column), super::frame::page_at(screen, ui, column));
+    Look { width, page, focused: false, now, ui }
+}
+
+fn estimator() -> (Sender<Batch>, Receiver<Batch>) {
+    let (jobs, work) = mpsc::channel::<Batch>();
+    let (done, results) = mpsc::channel();
+    thread::Builder::new()
+        .name("estimate".to_owned())
+        .spawn(move || {
+            for mut batch in work {
+                let _ = panic::catch_unwind(AssertUnwindSafe(|| batch.estimate()));
+                if done.send(batch).is_err() {
+                    return;
+                }
+            }
+        })
+        .expect("the OS starts a thread");
+    (jobs, results)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Listing {
     Chat(String),
@@ -347,6 +372,7 @@ impl App {
             parked: Vec::new(),
             streams: HashMap::new(),
             laying: Vec::new(),
+            estimating: None,
             boxes: Vec::new(),
             composer: Composer::default(),
             composer_offset: 0,
@@ -1192,10 +1218,7 @@ impl App {
             .name("lay-out".to_owned())
             .spawn(move || {
                 let chat = Chat::viewed(&runtime, id, view)?;
-                let column = chat.column(&ui) as u16;
-                let (width, page) =
-                    (super::frame::width_at(screen, &ui, column), super::frame::page_at(screen, &ui, column));
-                let mut blocks = chat.blocks(&Look { width, page, focused: false, now, ui: &ui });
+                let mut blocks = chat.blocks(&look_at(&chat, screen, now, &ui));
                 blocks.settle();
                 Ok((chat, blocks))
             })
@@ -1227,13 +1250,14 @@ impl App {
                 return;
             }
         };
-        chat.sync(&self.runtime);
+        let batch = chat.sync(&self.runtime, &look_at(&chat, self.size.0, self.now(), &self.ui));
         let transcript = Transcript { blocks, ..Transcript::bottom() };
         if newest && self.chat.is_none() {
             self.show_chat(chat, transcript);
         } else {
             self.parked.insert(0, (chat, transcript));
         }
+        self.estimate(batch);
         self.refresh();
     }
 
@@ -1242,10 +1266,41 @@ impl App {
         let Some((chat, transcript)) = self.parked.iter_mut().find(|(chat, _)| chat.id == chat_id) else {
             return;
         };
-        let column = chat.column(ui) as u16;
-        let (width, page) = (super::frame::width_at(screen, ui, column), super::frame::page_at(screen, ui, column));
-        if let Some(next) = chat.arrange(&mut transcript.blocks, &Look { width, page, focused: false, now, ui }) {
+        if let Some(next) = chat.arrange(&mut transcript.blocks, &look_at(chat, screen, now, ui)) {
             transcript.blocks.adopt(next);
+        }
+    }
+
+    fn sync(&mut self, chat_id: &str) {
+        let (runtime, screen, now, ui) = (Arc::clone(&self.runtime), self.size.0, self.now(), self.ui.clone());
+        let Some(chat) = self.open_chat_mut(chat_id) else {
+            return;
+        };
+        let batch = chat.sync(&runtime, &look_at(chat, screen, now, &ui));
+        self.estimate(batch);
+        self.lay_parked(chat_id);
+        self.relist_menu();
+    }
+
+    fn estimate(&mut self, batch: Option<Batch>) {
+        let Some(batch) = batch else {
+            return;
+        };
+        let (jobs, _) = self.estimating.get_or_insert_with(estimator);
+        let _ = jobs.send(batch);
+    }
+
+    fn merge_estimates(&mut self) {
+        while let Some(batch) = self.estimating.as_ref().and_then(|(_, results)| results.try_recv().ok()) {
+            self.merge(batch);
+        }
+    }
+
+    fn merge(&mut self, batch: Batch) {
+        let id = batch.chat.clone();
+        if self.open_chat_mut(&id).is_some_and(|chat| chat.merge(batch)) {
+            self.lay_parked(&id);
+            self.relist_menu();
         }
     }
 
@@ -1510,6 +1565,7 @@ impl App {
             self.handle_event(event);
         }
         self.lay_down();
+        self.merge_estimates();
     }
 
     pub fn start_searches(&mut self) {
@@ -1648,14 +1704,7 @@ impl App {
             }
             StreamEvent::Opened { chat_id, view } => self.opened(&chat_id, Ok(*view)),
             StreamEvent::OpenFailed { chat_id, error } => self.opened(&chat_id, Err(error.into())),
-            StreamEvent::Loaded { chat_id } => {
-                let runtime = Arc::clone(&self.runtime);
-                if let Some(chat) = self.open_chat_mut(&chat_id) {
-                    chat.sync(&runtime);
-                }
-                self.lay_parked(&chat_id);
-                self.relist_menu();
-            }
+            StreamEvent::Loaded { chat_id } => self.sync(&chat_id),
             StreamEvent::LoadFailed { chat_id, error } => self.load_failed(&chat_id, error.into()),
             StreamEvent::BranchesFailed { chat_id, error } => self.branches_failed(&chat_id, error),
             StreamEvent::Saved { .. } => {

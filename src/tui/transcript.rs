@@ -77,7 +77,7 @@ fn anchored(old: &Blocks, new: &Blocks, anchor: Option<&(Key, usize)>, hint: usi
     };
     let places: HashMap<&Key, usize> = new.list().iter().enumerate().map(|(at, block)| (&block.key, at)).collect();
     let old = old.list();
-    (old[was + 1..].iter().chain(old[..was].iter().rev()))
+    (old.range(was + 1..).chain(old.range(..was).rev()))
         .find_map(|block| places.get(&block.key))
         .map_or((0, 0), |&at| (at, 0))
 }
@@ -166,10 +166,13 @@ impl App {
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
         let hint = blocks.locate(self.transcript.top).map_or(0, |(at, _)| at);
         let was = (self.transcript.anchor.as_ref()).and_then(|(key, row)| Some((blocks.place(key, hint)?, *row)));
+        let raised = blocks.raised();
         let next = match &self.chat {
             Some(chat) => chat.arrange(&mut blocks, &self.look()),
             None => Some(Blocks::default()),
         };
+        let raised = blocks.raised() - raised;
+        let (hint, was) = (hint + raised, was.map(|(at, row)| (at + raised, row)));
         let view = &mut self.transcript;
         let (at, row) = match next {
             Some(next) => {
@@ -187,7 +190,7 @@ impl App {
         };
         let mut kept = true;
         for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
-            match blocks.place(&end.key, end.at) {
+            match blocks.place(&end.key, end.at + raised) {
                 Some(at) => end.at = at,
                 None => kept = false,
             }
@@ -212,7 +215,7 @@ impl App {
             let edited = chat.edit.as_ref().and_then(|edit| chat.place(&edit.turn)).map(|turn| (turn, true));
             let marked = chat.marked().map(|turn| (turn, false));
             for (turn, edited) in edited.into_iter().chain(marked) {
-                let Some(at) = blocks.turn(turn) else {
+                let Some(at) = chat.block_at(&blocks, turn) else {
                     continue;
                 };
                 let rows = built(chat, &mut blocks, at, &look);
@@ -367,8 +370,8 @@ impl App {
             return;
         };
         let line = *line;
-        let place = self.chat.as_ref().and_then(|chat| chat.place(turn));
-        let Some(at) = place.and_then(|index| self.transcript.blocks.turn(index)) else {
+        let place = |chat: &Chat| chat.block_at(&self.transcript.blocks, chat.place(turn)?);
+        let Some(at) = self.chat.as_ref().and_then(place) else {
             return;
         };
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
@@ -430,19 +433,21 @@ impl App {
     }
 
     fn step_from(&self, delta: isize) -> usize {
+        let Some(chat) = &self.chat else {
+            return 0;
+        };
         let (top, visible) = (self.transcript.top, usize::from(self.layout.transcript));
         let blocks = &self.transcript.blocks;
         let shown = |at: usize| {
             let start = blocks.start(at);
             start < top + visible && start + blocks.height(at) - 1 > top
         };
-        let marked = self.chat.as_ref().and_then(Chat::marked);
-        if let Some(marked) = marked.filter(|&marked| blocks.turn(marked).is_some_and(shown)) {
+        if let Some(marked) = chat.marked().filter(|&marked| chat.block_at(blocks, marked).is_some_and(shown)) {
             return marked;
         }
         let (above, _) = blocks.locate(top).unwrap_or_default();
         let at = turn_above(blocks, above);
-        at.map_or(0, |at| blocks.list()[at].at + usize::from(delta < 0 && blocks.start(at) < top))
+        at.map_or(0, |at| chat.turn_at(&blocks.list()[at]) + usize::from(delta < 0 && blocks.start(at) < top))
     }
 
     fn last_turn(&self) -> Option<usize> {
@@ -464,7 +469,7 @@ impl App {
         let visible = usize::from(self.layout.transcript);
         let mut blocks = std::mem::take(&mut self.transcript.blocks);
         let mut span = None;
-        if let (Some(chat), Some(at)) = (&self.chat, blocks.turn(turn)) {
+        if let Some((chat, at)) = self.chat.as_ref().and_then(|chat| Some((chat, chat.block_at(&blocks, turn)?))) {
             let rows = built(chat, &mut blocks, at, &self.look());
             blocks.settle();
             let start = blocks.start(at);
@@ -495,14 +500,17 @@ impl App {
         self.lay_out_transcript();
         let visible = usize::from(self.layout.transcript);
         let blocks = &self.transcript.blocks;
-        let (Some(last), Some(mark)) = (self.last_turn(), self.chat.as_ref().and_then(Chat::marked)) else {
+        let (Some(last), Some(chat)) = (self.last_turn(), self.chat.as_ref()) else {
             return;
         };
-        let Some(start) = blocks.turn(mark).map(|at| blocks.start(at)) else {
+        let Some((mark, start)) =
+            chat.marked().and_then(|mark| Some((mark, blocks.start(chat.block_at(blocks, mark)?))))
+        else {
             return;
         };
         let row = if up { start.saturating_sub(visible) } else { start + visible };
-        let held = blocks.locate(row).and_then(|(at, _)| turn_above(blocks, at)).map_or(0, |at| blocks.list()[at].at);
+        let above = blocks.locate(row).and_then(|(at, _)| turn_above(blocks, at));
+        let held = above.map_or(0, |at| chat.turn_at(&blocks.list()[at]));
         self.reveal(if up { held.min(mark.saturating_sub(1)) } else { held.max(mark + 1).min(last) });
     }
 
@@ -527,7 +535,7 @@ impl App {
             return;
         }
         chat.anchor = None;
-        chat.mark = Some(block.at);
+        chat.mark = Some(chat.turn_at(block));
     }
 
     fn reveal(&mut self, mark: usize) {
@@ -664,7 +672,7 @@ impl App {
             return;
         };
         let blocks = &self.transcript.blocks;
-        if let Some(at) = blocks.turn(turn) {
+        if let Some(at) = self.chat.as_ref().and_then(|chat| chat.block_at(blocks, turn)) {
             self.place_window(blocks.start(at));
         }
     }

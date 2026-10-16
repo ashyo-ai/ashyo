@@ -422,11 +422,11 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     let streaming = under(&mut app);
     assert_eq!(streaming, ["", "  error: Busy."], "a failure while a reply streams is drawn after it");
     reply.message.as_mut().unwrap().content = Arc::new("Once upon a time.".into());
-    app.handle_event(turn_event!(Finished, &id, reply));
+    app.handle_event(turn_event!(Finished, &id, reply.clone()));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
     assert_eq!(under(&mut app), streaming, "and stays after the reply kept");
-    assert_eq!(shown_chat(&app).view.turns[1].index, 1);
+    assert_eq!(shown_chat(&app).place(&reply.id), Some(1));
     assert_hides(&mut app, "Unseen.");
 }
 
@@ -603,7 +603,9 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     let place = |app: &App| (shown_chat(app).selection(), app.transcript.top);
-    let first_row = |app: &App, turn: usize| app.transcript.blocks.start(app.transcript.blocks.turn(turn).unwrap());
+    let first_row = |app: &App, turn: usize| {
+        app.transcript.blocks.start(shown_chat(app).block_at(&app.transcript.blocks, turn).unwrap())
+    };
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     let buffer = draw(&mut app, 80, 24);
     let barred = |text: &str| buffer[(0, row_of(&buffer, text))].symbol() == "┃";
@@ -724,7 +726,7 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
     let blocks = &app.transcript.blocks;
-    let turn = |k| blocks.start(blocks.turn(k).unwrap());
+    let turn = |k| blocks.start(shown_chat(&app).block_at(blocks, k).unwrap());
     let block = |key| blocks.start(blocks.position(&key).unwrap());
     let live = block(Key::Live);
     let cases = [
@@ -1003,7 +1005,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Down]);
     let blocks = &app.transcript.blocks;
-    app.place_window(blocks.start(blocks.turn(1).unwrap()) + 1);
+    app.place_window(blocks.start(shown_chat(&app).block_at(blocks, 1).unwrap()) + 1);
     press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
@@ -2205,8 +2207,14 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     let (mut app, _events) = start("arriving-above");
     let id = app.runtime.create_chat(None);
     for n in 1..=12 {
-        add_user_turn(&app, &id, &format!("message {n}{}", "\nline".repeat(8)));
+        let said = format!("message {n}{}", "\nline".repeat(8));
+        if n == 5 {
+            add_model_turn(&app, &id, &said, "Pondering.\nStill pondering.");
+        } else {
+            add_user_turn(&app, &id, &said);
+        }
     }
+    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
     open_chat(&mut app, &id);
     let partial = |app: &mut App, above: usize| {
         let mut view = app.runtime.chat_view(&id).unwrap();
@@ -2220,12 +2228,27 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     assert!(top(&mut app).starts_with("#10 "), "the topmost loaded message, numbered from the stored count");
     command(&mut app, "/new");
-    let laid = chat::LAID_BLOCKS.with(Cell::get);
+    let counts = || (chat::LAID_BLOCKS.with(Cell::get), chat::ESTIMATED_BODIES.with(Cell::get));
+    let before = counts();
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
-    assert_eq!(chat::LAID_BLOCKS.with(Cell::get) - laid, 9, "only the arrived turns laid, as they come while parked");
+    let parked = |app: &App| {
+        let (chat, transcript) = app.parked.iter().find(|(chat, _)| chat.id == id)?;
+        Some((chat.turns().len(), transcript.blocks.len()))
+    };
+    wait_until(&mut app, |app| parked(app) == Some((12, 12)));
+    let merged = counts();
+    let why =
+        "the arrived turns are estimated off the TUI thread, but for the newest reasoning, which opens as the last";
+    assert_eq!(merged, (before.0 + 1, before.1 + 1), "{why}");
     app.perform(Action::OpenChat(id.clone()));
     assert!(top(&mut app).starts_with("#10 "), "the view where it was");
-    assert_eq!(chat::LAID_BLOCKS.with(Cell::get) - laid, 9, "nothing laid again once shown");
+    assert_eq!(counts(), merged, "nothing laid again once shown");
+    let look = app.look();
+    shown_chat(&app).blocks(&look);
+    assert_eq!(counts().1, merged.1, "a full layout reads the profiles the worker cached");
+    let fresh = chat::Chat::open(&app.runtime, id.clone()).unwrap().blocks(&look);
+    let heights = |blocks: &chat::Blocks| (0..9).map(|at| blocks.height(at)).collect::<Vec<_>>();
+    assert_eq!(heights(&app.transcript.blocks), heights(&fresh), "with the heights a layout from scratch gives");
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
     assert!(top(&mut app).starts_with("#1 "), "the first message above it");
@@ -2234,10 +2257,17 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
         mark(&mut app, 0);
         assert!(screen(&mut app).contains(last), "a stale count shifts the numbers");
         app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
+        wait_until(&mut app, |app| shown_chat(app).turns().len() == 12);
         let shown = screen(&mut app);
         assert!(shown.contains("#12 ") && !shown.contains("#13 "), "until the whole path is in, from {above}");
         assert_eq!(shown_chat(&app).marked(), Some(9), "the mark on its message");
     }
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 2\n")]));
+    settle(&mut app);
+    press(&mut app, &[KeyCode::Home]);
+    let shown = screen(&mut app);
+    assert!(shown.contains("message 3") && !shown.contains("message 2 "), "a delete among the arrived turns");
+    assert_eq!(shown_chat(&app).marked(), Some(8), "the mark still on its message");
 }
 
 #[test]

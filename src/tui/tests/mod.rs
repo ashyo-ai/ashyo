@@ -698,7 +698,7 @@ fn mark_at_top(app: &mut App, index: usize) {
     mark(app, index);
     app.lay_out_transcript();
     let blocks = &app.transcript.blocks;
-    app.place_window(blocks.start(blocks.turn(index).unwrap()));
+    app.place_window(blocks.start(shown_chat(app).block_at(blocks, index).unwrap()));
 }
 
 fn popup(app: &App) -> Option<&Popup> {

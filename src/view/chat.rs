@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, TreeViewKind, Turn, authored};
@@ -10,7 +10,7 @@ pub struct ChatView {
     pub name: Option<String>,
     pub temporary: bool,
     pub can_continue: bool,
-    pub turns: Vec<TurnView>,
+    pub turns: VecDeque<TurnView>,
     pub above: usize,
     pub loading: Option<Loading>,
 }

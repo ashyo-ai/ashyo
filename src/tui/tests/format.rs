@@ -824,7 +824,7 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
         .count();
     assert_eq!(step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o')), reasoned, "the blocks with reasoning alone");
     step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf.clone())));
-    let newest = shown_chat(&app).turns().last().unwrap().id.clone();
+    let newest = shown_chat(&app).turns().back().unwrap().id.clone();
     let laid = step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest.clone()])));
     assert_eq!(laid, 1, "the turn that became the newest");
     let (top, low) = (turn_id(&app, "Turn 1 "), turn_id(&app, "Turn 30 "));

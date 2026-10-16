@@ -705,7 +705,7 @@ fn a_chat_view_lists_its_path_s_active_messages() {
     runtime.open_chat(c1.as_str()).unwrap();
     let view = runtime.chat_view(c1.as_str()).unwrap();
     assert_eq!((view.name.as_deref(), view.temporary, view.can_continue), (Some("Tea"), false, false));
-    let [first, second] = view.turns.as_slice() else { panic!("two turns on the path") };
+    let [first, second] = &Vec::from(view.turns)[..] else { panic!("two turns on the path") };
     assert_eq!(
         (first.id.as_str(), first.index, first.enabled, first.active_message, first.message_count),
         (t1.as_str(), 0, true, Some(0), 1)
