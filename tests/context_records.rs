@@ -110,7 +110,8 @@ fn sweep(store: &Path, chat: &mut Chat) {
 fn orphan_text(store: &Path, chat: &mut Chat, text: &str) -> String {
     let id = add_user_turn(chat, text);
     chat.save(store).unwrap();
-    chat.change_message(&id, |message| message.edit(String::new())).unwrap();
+    let turn = chat.message_turn(&id).unwrap().id.clone();
+    chat.change_message(&turn, &id, |message| message.edit(String::new())).unwrap();
     chat.save(store).unwrap();
     hash_context_content(text)
 }
@@ -499,7 +500,8 @@ fn gc_blob_scrubs_superseded_content() {
     let third = generate(&store, &config, &mut chat, "The dragon woke.");
     remove_messages(&store, &config, &mut chat, &[&second]);
     sweep(&store, &mut chat);
-    chat.edit_message(&config, &user, "Hello there, friend.").unwrap();
+    let turn = chat.message_turn(&user).unwrap().id.clone();
+    chat.edit_message(&config, &turn, &user, "Hello there, friend.").unwrap();
     sweep(&store, &mut chat);
     assert_eq!(count_texts(&store), 7);
     assert_eq!(find_content_blob(&store, "Hello there."), None);
@@ -755,7 +757,8 @@ fn itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_
         if !edited_on_its_branch {
             chat.switch_leaf(Some(&leaf)).unwrap();
         }
-        chat.edit_message(&config, &said[2], "Three, edited.").unwrap();
+        let third = chat.message_turn(&said[2]).unwrap().id.clone();
+        chat.edit_message(&config, &third, &said[2], "Three, edited.").unwrap();
         chat.save(&store).unwrap();
         let reopened = Chat::load(&store, &config).unwrap();
         let prompt = itemized(&store, &reopened, &reply);
@@ -778,7 +781,8 @@ fn itemization_marks_content_whose_blob_is_gone() {
     add_user_turn(&mut chat, "Tell me a story.");
     let (message, snapshot) = generate_priced(&store, &config, &mut chat, "Once upon a time.", &NoCounts, None);
     delete_text(&store, &hash_context_content("Hello there."));
-    chat.edit_message(&config, &user, "Hello there, friend.").unwrap();
+    let turn = chat.message_turn(&user).unwrap().id.clone();
+    chat.edit_message(&config, &turn, &user, "Hello there, friend.").unwrap();
     assert_eq!(itemized_contents(&store, &chat, &message)[1], "[content unavailable: superseded by a later edit]");
     let prompt = itemized(&store, &chat, &message);
     assert_eq!(prompt.items.len(), 4);
@@ -865,8 +869,8 @@ fn held(chat: &Chat) -> Vec<String> {
 #[test]
 fn a_held_snapshot_follows_its_message_onto_a_copy() {
     let mut config = config();
-    let (mut chat, _, [first, second]) = chat_holding_snapshots(&mut config);
-    chat.delete_message(&first).unwrap();
+    let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
+    chat.delete_message(&turn, &first).unwrap();
     let copy = chat.tail_turn().unwrap().alternates[0].id().to_owned();
     assert_eq!(held(&chat), sorted(vec![&first, &second, &copy]), "the original keeps both");
 }
@@ -874,11 +878,11 @@ fn a_held_snapshot_follows_its_message_onto_a_copy() {
 #[test]
 fn a_held_snapshot_leaves_with_its_replaced_message() {
     let mut config = config();
-    let (mut chat, _, [first, second]) = chat_holding_snapshots(&mut config);
+    let (mut chat, turn, [first, second]) = chat_holding_snapshots(&mut config);
     let replacement = model_message(&chat, "Hail.");
-    chat.change_message(&first, |message| *message = Message::Model(replacement)).unwrap();
+    chat.change_message(&turn, &first, |message| *message = Message::Model(replacement)).unwrap();
     assert_eq!(held(&chat), std::slice::from_ref(&second));
-    chat.change_message(&second, |message| {
+    chat.change_message(&turn, &second, |message| {
         if let Message::Model(message) = message {
             message.content = "Greetings, friend.".to_owned().into();
         }

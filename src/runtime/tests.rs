@@ -336,7 +336,10 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
 fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     let runtime = test_runtime("sweep", "written");
     let id = runtime.create_chat(None);
-    let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().message.unwrap().id;
+    let said = |text: &str| {
+        let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
+        (turn.id, turn.message.unwrap().id)
+    };
     let hello = said("Hello.");
     assert!(runtime.flush().is_empty());
     let path = runtime.catalog_entry(&id).unwrap().path;
@@ -356,7 +359,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     );
     runtime.sweep_open_chats();
     assert_eq!((count(records), count(free)), (1, 0), "its sweep returns the free pages and skips the scan");
-    runtime.edit_message(&id, &hello, "Goodbye.").unwrap();
+    runtime.edit_message(&id, &hello.0, &hello.1, "Goodbye.").unwrap();
     assert!(runtime.flush().is_empty());
     assert!(marked(), "an edit of a saved message marks the chat");
     runtime.sweep_open_chats();
@@ -364,7 +367,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     stale();
     runtime.sweep_open_chats();
     assert_eq!(count(records), 1, "not again until it is written");
-    runtime.edit_message(&id, &hello, "Farewell.").unwrap();
+    runtime.edit_message(&id, &hello.0, &hello.1, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
     let streaming = runtime.create_chat(None);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();

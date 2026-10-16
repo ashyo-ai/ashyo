@@ -428,10 +428,11 @@ fn a_rendering_is_cached_until_its_inputs_change() {
     assert_eq!(drawn(&mut app), 0, "cached");
     app.ui.highlight_dialogue = false;
     assert_eq!((drawn(&mut app), drawn(&mut app)), (3, 0), "a flag changed, then cached again");
-    let message = shown_chat(&app).turns()[0].message.clone().unwrap();
-    app.perform(Action::EditMessage(message.id.clone(), "One.\n\nThree.".to_owned()));
+    let turn = shown_chat(&app).turns()[0].clone();
+    let message = turn.message.unwrap().id;
+    app.perform(Action::EditMessage(turn.id.clone(), message.clone(), "One.\n\nThree.".to_owned()));
     assert_eq!((drawn(&mut app), drawn(&mut app)), (2, 0), "the content changed");
-    app.perform(Action::EditReasoning(message.id, "Thinks more.".to_owned()));
+    app.perform(Action::EditReasoning(turn.id, message, "Thinks more.".to_owned()));
     assert_eq!(drawn(&mut app), 1, "the reasoning changed");
     assert_shows(&mut app, "    Thinks more.");
 }
@@ -947,8 +948,12 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     app.ui.render_markdown = true;
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     assert_eq!(top(&mut app, 80), (0, true), "the timing lines under the first header");
-    let first = shown_chat(&app).turns()[1].message.clone().unwrap();
-    app.perform(Action::EditMessage(first.id, "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned()));
+    let first = shown_chat(&app).turns()[1].clone();
+    app.perform(Action::EditMessage(
+        first.id,
+        first.message.unwrap().id,
+        "One.\n\nTwo.\n\nThree.\n\nFour.\n\nFive.".to_owned(),
+    ));
     assert_eq!(top(&mut app, 80), (0, true), "an edit above");
     assert_eq!(top(&mut app, 100), (0, true), "a resize");
     assert_eq!(top(&mut app, 80), (0, true));

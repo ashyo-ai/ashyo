@@ -8,7 +8,7 @@ use std::time::Instant;
 use ashyo::chat::{Role, SYSTEM_NAME, Timestamp};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::runtime::{self, Branching, Direction, Runtime};
-use ashyo::view::{BranchView, ChatSettings, ChatView, ContextUsage, Loading, MessageView, ModelView, TurnView};
+use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, MessageView, ModelView, TurnView};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -821,19 +821,6 @@ fn blank(text: &str) -> bool {
     text.trim().is_empty()
 }
 
-fn connection(settings: &ChatSettings) -> (Option<String>, Option<String>) {
-    let provider = settings
-        .connection_provider
-        .and_then(|key| serde_json::to_value(key).ok())
-        .and_then(|key| key.as_str().map(str::to_owned));
-    let model = (settings.connection.connection_fields.iter())
-        .find(|field| field.key == "model")
-        .and_then(|field| field.value.value.as_str())
-        .filter(|model| !model.is_empty())
-        .map(str::to_owned);
-    (provider, model)
-}
-
 impl Chat {
     pub fn open(runtime: &Runtime, id: String) -> runtime::Result<Chat> {
         let view = runtime.chat_view(&id)?;
@@ -876,16 +863,15 @@ impl Chat {
     pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         #[cfg(test)]
         super::app::REFRESHED_CHATS.with(|count| count.set(count.get() + 1));
-        let settings = runtime.chat_settings(&self.id)?;
-        let (provider, model) = connection(&settings);
+        let status = runtime.chat_status(&self.id)?;
         self.status = Status {
-            participants: format!("{} / {}", settings.persona, settings.character),
-            provider,
-            model,
+            participants: format!("{} / {}", status.persona, status.character),
+            provider: status.provider.map(|key| key.name().to_owned()),
+            model: status.model,
             usage: runtime.context_usage(&self.id).ok(),
         };
-        self.character = settings.character;
-        self.view.can_continue = settings.can_continue;
+        self.character = status.character;
+        self.view.can_continue = status.can_continue;
         Ok(())
     }
 
@@ -1387,7 +1373,7 @@ impl Chat {
     pub fn deletion(&self, turns: &[String], action: MessageAction) -> Option<Action> {
         match (&self.find_all(turns)[..], action) {
             ([turn], MessageAction::DeleteSwipe) => {
-                (turn.message.as_ref()).map(|message| Action::DeleteMessage(message.id.clone()))
+                (turn.message.as_ref()).map(|message| Action::DeleteMessage(turn.id.clone(), message.id.clone()))
             }
             (found @ [_, ..], MessageAction::Delete) => {
                 Some(Action::DeleteTurns(found.iter().map(|turn| turn.id.clone()).collect()))
@@ -1415,11 +1401,11 @@ impl Chat {
         match key.code {
             KeyCode::Enter if plain => {
                 let text = edit.editor.text().to_owned();
-                let message = edit.message.clone();
+                let (turn, message) = (edit.turn.clone(), edit.message.clone());
                 Some(Command::Do(if edit.reasoning {
-                    Action::EditReasoning(message, text)
+                    Action::EditReasoning(turn, message, text)
                 } else {
-                    Action::EditMessage(message, text)
+                    Action::EditMessage(turn, message, text)
                 }))
             }
             KeyCode::Esc if plain => {

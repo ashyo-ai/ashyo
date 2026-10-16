@@ -623,15 +623,16 @@ fn editing_a_message_applies_the_context_formatting() {
     let mut chat = chat(&mut config, koboldcpp::KEY, None);
     add_user_turn(&mut chat, "Hello.");
     let id = add_model_turn(&mut chat, "A reply.");
-    chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ").unwrap();
+    let turn = chat.turns[1].id.clone();
+    chat.edit_message(&config, &turn, &id, "  spaced\n\n\n\nout reply  ").unwrap();
     assert_eq!(chat.find_message(&id).unwrap().content(), "spaced\n\nout reply");
     assert!(chat.time_modified.is_some());
     assert!(chat.turns[1].time_modified.is_some());
 
     stage_context(&mut config, json!({"normalize_whitespace": false}));
-    chat.edit_message(&config, &id, "  spaced\n\n\n\nout reply  ").unwrap();
+    chat.edit_message(&config, &turn, &id, "  spaced\n\n\n\nout reply  ").unwrap();
     assert_eq!(chat.find_message(&id).unwrap().content(), "spaced\n\n\n\nout reply");
-    assert!(matches!(chat.edit_message(&config, "zz", "x"), Err(chat::Error::MessageNotFound)));
+    assert!(matches!(chat.edit_message(&config, &turn, "zz", "x"), Err(chat::Error::MessageNotFound)));
 }
 
 #[test]

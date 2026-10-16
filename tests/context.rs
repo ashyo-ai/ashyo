@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Message};
+use ashyo::chat::Chat;
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
@@ -1592,8 +1592,8 @@ impl ProviderCounts for ChatCounts {
         self.per_message.map(overhead)
     }
 
-    fn store_count(&self, message: &Message, count: i64) {
-        self.stored.borrow_mut().push((message.id().to_owned(), count));
+    fn store_count(&self, item: &Candidate, count: i64) {
+        self.stored.borrow_mut().push((item.source_id.clone().unwrap(), count));
     }
 }
 

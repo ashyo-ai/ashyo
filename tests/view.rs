@@ -545,7 +545,7 @@ fn chat_settings_list_the_choices() {
     assert_eq!(settings.connection_preset.as_deref(), Some("Router"));
     assert_eq!(settings.connection_provider, Some(openrouter::KEY));
     assert_eq!(settings.connection_protocol, Some(Protocol::ChatCompletions));
-    assert!(!settings.prompt_serialized && !settings.can_continue);
+    assert!(!settings.prompt_serialized);
     assert_eq!(
         (settings.context_template.as_str(), settings.instruct_template.as_str()),
         ("Default", "Raw role labels")
@@ -606,7 +606,7 @@ fn a_text_completions_chat_serializes_its_prompt_and_continues() {
     let id = chat(&runtime, "Local");
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.prompt_serialized);
-    assert!(settings.can_continue);
+    assert!(runtime.chat_status(&id).unwrap().can_continue);
     assert_eq!(settings.connection_protocol, Some(Protocol::TextCompletions));
     assert!(runtime.chat_view(&id).unwrap().can_continue);
 }
@@ -906,10 +906,10 @@ fn the_frontend_view_hides_stale_counts() {
     };
     runtime.with_chat(c1.as_str(), stamp).unwrap();
     assert_eq!(tokens(), (Some(7), Some(3)));
-    runtime.edit_message(c1.as_str(), m2.as_str(), "An edited reply.").unwrap();
+    runtime.edit_message(c1.as_str(), t2.as_str(), m2.as_str(), "An edited reply.").unwrap();
     assert_eq!(tokens(), (None, Some(3)));
     let edit_reasoning = |chat: &mut ashyo::chat::Chat| {
-        chat.change_message(m2.as_str(), |message| {
+        chat.change_message(t2.as_str(), m2.as_str(), |message| {
             let Message::Model(message) = message else { unreachable!() };
             message.edit_reasoning("Edited thinking.".to_owned());
         })
@@ -936,7 +936,7 @@ fn a_human_message_hides_its_edited_content_count() {
         turn.message.unwrap().content_tokens
     };
     assert_eq!(count(), Some(2));
-    runtime.edit_message(c1.as_str(), m1.as_str(), "Goodbye.").unwrap();
+    runtime.edit_message(c1.as_str(), t1.as_str(), m1.as_str(), "Goodbye.").unwrap();
     assert_eq!(count(), None);
 }
 

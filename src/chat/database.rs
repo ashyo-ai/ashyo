@@ -1578,20 +1578,23 @@ mod tests {
         saved(&mut chat, &path, "an appended turn", (false, NOTHING));
         assert!(chat.stamp_message(&hello, 2, hash_context_content("Hello.")));
         saved(&mut chat, &path, "a token stamp", (false, NOTHING));
-        chat.edit_reasoning(&answer, "Hmm.".to_owned()).unwrap();
+        let turn = |chat: &Chat, message: &str| chat.message_turn(message).unwrap().id.clone();
+        let (answered, added) = (turn(&chat, &answer), turn(&chat, &more));
+        chat.edit_reasoning(&answered, &answer, "Hmm.".to_owned()).unwrap();
         saved(&mut chat, &path, "reasoning where there was none", (false, NOTHING));
-        chat.edit_reasoning(&answer, "Aha.".to_owned()).unwrap();
+        chat.edit_reasoning(&answered, &answer, "Aha.".to_owned()).unwrap();
         saved(&mut chat, &path, "reasoning replaced", (true, ONE_TEXT));
-        chat.edit_message(&config, &more, "Less.").unwrap();
+        chat.edit_message(&config, &added, &more, "Less.").unwrap();
         saved(&mut chat, &path, "a saved message edited", (true, ONE_TEXT));
         let other = Message::Human(HumanMessage::new(&chat, &config, "Other.".to_owned()));
-        *chat.find_message_mut(&more).unwrap() = other;
+        *chat.find_message_mut(&added, &more).unwrap().1 = other;
         saved(&mut chat, &path, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(&answer, prompt(&chat, &config));
         saved(&mut chat, &path, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
         let draft = say(&mut chat, &config, "Draft.");
         reply(&mut chat, &config, "Noted.");
-        chat.edit_message(&config, &draft, "Final.").unwrap();
+        let drafted = turn(&chat, &draft);
+        chat.edit_message(&config, &drafted, &draft, "Final.").unwrap();
         saved(&mut chat, &path, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
 
         let mut long = Chat::new(None);

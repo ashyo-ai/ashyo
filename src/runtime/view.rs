@@ -1,8 +1,27 @@
+use std::fs;
+use std::io;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
 use crate::chat::{self, Chat};
 use crate::config::{Kind, Protocol, ProviderKey};
-use crate::view::{self, ChatSettings, ChatView, LibraryItem, LoadView, TreeView, TurnView};
+use crate::view::{self, ChatSettings, ChatStatus, ChatView, LibraryItem, LoadView, TreeView, TurnView};
 
 use super::{CatalogEntry, Error, Result, Runtime};
+
+type Stat = Result<(i64, i64, u64, u32), io::ErrorKind>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Checked {
+    opening: u64,
+    revision: u64,
+    auth: Stat,
+}
+
+fn stat(path: &Path) -> Stat {
+    let metadata = fs::symlink_metadata(path).map_err(|error| error.kind())?;
+    Ok((metadata.mtime(), metadata.mtime_nsec(), metadata.size(), metadata.mode()))
+}
 
 pub(super) fn view_turn(chat: &Chat, turn_id: &str) -> chat::Result<TurnView> {
     Ok(TurnView::new(chat.find_turn(turn_id)?, chat.turn_position(turn_id)?))
@@ -60,12 +79,36 @@ impl Runtime {
         self.with_credential(settings)
     }
 
+    pub fn chat_status(&self, id: &str) -> Result<ChatStatus> {
+        let auth = stat(&self.paths.credentials_file);
+        let (checked, built) = {
+            let shared = self.lock();
+            let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;
+            let checked = Checked { opening: chat.opening, revision: shared.revision, auth };
+            let status = || ChatStatus::new(&chat.state, &shared.config);
+            if shared.checked.get(id) == Some(&checked) {
+                return Ok(status()?);
+            }
+            (checked, ChatSettings::new(&chat.state, &shared.config).and_then(|settings| Ok((settings, status()?))))
+        };
+        let status = (built.map_err(Error::from)).and_then(|(settings, status)| {
+            self.credential_row(settings.connection_provider, settings.connection_account())?;
+            Ok(status)
+        });
+        let mut shared = self.lock();
+        let shared = &mut *shared;
+        match status {
+            Ok(_) => shared.checked.insert(id.to_owned(), checked),
+            Err(_) => shared.checked.remove(id),
+        };
+        let (chats, temporary) = (&shared.registered_chats, &shared.temporary_chat);
+        shared.checked.retain(|id, _| chats.contains_key(id) || temporary.as_ref().is_some_and(|chat| chat.id == *id));
+        status
+    }
+
     pub fn participants(&self, id: &str) -> Result<String> {
         let shared = self.lock();
-        let chat = match &shared.temporary_chat {
-            Some(chat) if chat.id == id => chat,
-            _ => shared.registered_chats.get(id).ok_or(Error::ChatNotLoaded)?,
-        };
+        let chat = shared.chat(id).ok_or(Error::ChatNotLoaded)?;
         let (state, config) = (&chat.state, &shared.config);
         Ok(format!("{} / {}", state.persona(config)?.name, state.character(config)?.name))
     }

@@ -928,13 +928,14 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
     let said = |turn: &Turn| turn.alternates.iter().map(|message| message.content().to_owned()).collect::<Vec<_>>();
     for continued in [false, true] {
         let (runtime, id) = moved_chat(&format!("shared-target-{continued}"));
-        let tail = path(&runtime, &id)[3].alternates[0].id().to_owned();
+        let tail = path(&runtime, &id)[3].clone();
+        let tail = (tail.id, tail.alternates[0].id().to_owned());
         let spaced = |live: &mut Message| {
             if let Message::Model(message) = live {
                 message.content = "Hi.  \n".to_owned().into();
             }
         };
-        runtime.with_chat(&id, |chat| chat.change_message(&tail, spaced)).unwrap().unwrap();
+        runtime.with_chat(&id, |chat| chat.change_message(&tail.0, &tail.1, spaced)).unwrap().unwrap();
         let reply = path(&runtime, &id)[1].id.clone();
         runtime.branch(&id, &Branching::Delete(vec![reply])).unwrap();
         let shared = path(&runtime, &id).remove(2);
@@ -1714,7 +1715,7 @@ fn changes_during_a_continue_are_written_once_it_ends() {
             runtime.set_turns_enabled(&chat.id, std::slice::from_ref(&held.id), false).unwrap();
             runtime.label_turn(&chat.id, &Spot::owned(&held.id), "held").unwrap();
             runtime.label_turn(&chat.id, &Spot::owned(&first.id), "first").unwrap();
-            runtime.edit_message(&chat.id, first.alternates[0].id(), "Hello again.").unwrap();
+            runtime.edit_message(&chat.id, &first.id, first.alternates[0].id(), "Hello again.").unwrap();
         }),
     );
 }

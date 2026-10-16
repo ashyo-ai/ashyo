@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use crate::chat::Message;
 use crate::prompt::{Candidate, Inputs};
 use crate::report::Chain;
 use crate::tokenizer::{Vocabularies, Vocabulary};
@@ -33,7 +32,7 @@ pub trait ProviderCounts {
         None
     }
 
-    fn store_count(&self, _message: &Message, _count: i64) {}
+    fn store_count(&self, _item: &Candidate, _count: i64) {}
 
     fn count_prompt(&self, _snapshot: &Snapshot) -> Option<(i64, Method)> {
         None
@@ -134,10 +133,8 @@ impl Estimator<'_> {
     }
 
     fn store_content_count(&self, inputs: &Inputs, item: &Candidate, count: i64) {
-        if inputs.instruct.is_none()
-            && let Some(message) = &item.source_message
-        {
-            self.provider.store_count(message, count);
+        if inputs.instruct.is_none() && item.source_message.is_some() {
+            self.provider.store_count(item, count);
         }
     }
 

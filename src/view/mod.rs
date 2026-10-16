@@ -21,7 +21,8 @@ pub use library::{
 };
 pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
 pub use settings::{
-    ChatSettings, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption, setting_value,
+    ChatSettings, ChatStatus, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption,
+    setting_value,
 };
 
 pub(crate) use library::library_item;

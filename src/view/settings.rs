@@ -6,7 +6,7 @@ use super::library::{self, ItemValue, LibraryField};
 use super::sampler::{self, SamplerChatValue, SamplerFields};
 use crate::chat::{Result, Setting, State};
 use crate::config::node::fields;
-use crate::config::{Config, Kind, Protocol, ProviderKey};
+use crate::config::{Config, ConnectionPreset, Kind, Protocol, ProviderKey};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParticipantOption {
@@ -41,7 +41,6 @@ pub struct ChatSettings {
     pub connection_provider: Option<ProviderKey>,
     pub connection_protocol: Option<Protocol>,
     pub prompt_serialized: bool,
-    pub can_continue: bool,
     pub context_template: String,
     pub instruct_template: String,
     pub system_prompt_preset: Option<String>,
@@ -65,6 +64,32 @@ pub struct ChatSettings {
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
     pub samplers: SamplerFields<SamplerChatValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatStatus {
+    pub persona: String,
+    pub character: String,
+    pub provider: Option<ProviderKey>,
+    pub model: Option<String>,
+    pub can_continue: bool,
+}
+
+impl ChatStatus {
+    pub(crate) fn new(state: &State, config: &Config) -> Result<ChatStatus> {
+        let provider = state.provider(config);
+        let model = match provider.is_some_and(|key| ConnectionPreset::persists("model", config.provider(key))) {
+            true => state.setting(config, Kind::Connection, "model")?.value.as_str().map(str::to_owned),
+            false => None,
+        };
+        Ok(ChatStatus {
+            persona: state.persona(config)?.name.clone(),
+            character: state.character(config)?.name.clone(),
+            provider,
+            model: model.filter(|model| !model.is_empty()),
+            can_continue: state.protocol(config).is_some_and(Protocol::continues_message),
+        })
+    }
 }
 
 impl ChatSettings {
@@ -111,7 +136,6 @@ impl ChatSettings {
             connection_provider: provider_key,
             connection_protocol: protocol,
             prompt_serialized: protocol.is_some_and(Protocol::serializes_prompt),
-            can_continue: protocol.is_some_and(Protocol::continues_message),
             context_template: state.context_template(config)?.name.clone(),
             instruct_template: state.instruct_template(config)?.name.clone(),
             system_prompt_preset: state.selection(Kind::SystemPrompt).map(str::to_owned),

@@ -1928,11 +1928,15 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     let y = row_of(&buffer, "needle 4");
     let x = column_of(&row(&buffer, y), "needle 4");
     assert_eq!(buffer[(x, y)].bg, P.accent, "the current match stays current on its copy");
-    let edited = message(&app, "needle 3");
+    let (edited_turn, edited) = (turn_id(&app, "needle 3"), message(&app, "needle 3"));
     press(&mut app, &[KeyCode::Char('n')]);
     let found = |app: &App, id: &str| app.transcript.matches.iter().filter(|(_, message, _)| message == id).count();
     assert_eq!((app.transcript.matches.len(), found(&app, &deleted)), (4, 0), "the deleted message's are gone");
-    app.perform(Action::EditMessage(edited.clone(), "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
+    app.perform(Action::EditMessage(
+        edited_turn,
+        edited.clone(),
+        "One needle.\n\nNo match.\n\nTwo needles.".to_owned(),
+    ));
     let copy = shown_chat(&app).turns()[2].message.clone().unwrap().id;
     assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
@@ -1981,7 +1985,8 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     let (mut app, _events) = start("search-parked-copy");
     let id = app.runtime.create_chat(None);
     let first = add_user_turn(&app, &id, "first").id;
-    let said = add_model_turn(&app, &id, "needle here", "").message.unwrap().id;
+    let said = add_model_turn(&app, &id, "needle here", "");
+    let (said_turn, said) = (said.id, said.message.unwrap().id);
     app.runtime.with_chat(&id, |chat| chat.delete_turns(&[&first]).map(drop)).unwrap().unwrap();
     open_chat(&mut app, &id);
     draw(&mut app, 80, 24);
@@ -1989,7 +1994,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     find(&mut app, "needle");
     let other = app.runtime.create_chat(None);
     open_chat(&mut app, &other);
-    let copy = app.runtime.edit_message(&id, &said, "needle there").unwrap();
+    let copy = app.runtime.edit_message(&id, &said_turn, &said, "needle there").unwrap();
     assert!(copy.was.is_some());
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
     let (_, transcript) = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
@@ -2048,7 +2053,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     assert!(app.transcript.matches.is_empty());
     let turn = shown_chat(&app).turns()[3].clone();
     let message = turn.message.unwrap();
-    app.perform(Action::EditMessage(message.id.clone(), "A needle.".to_owned()));
+    app.perform(Action::EditMessage(turn.id.clone(), message.id.clone(), "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
     assert_eq!(app.transcript.matches, [(turn.id, message.id, 0)], "the edit's match is found");
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");

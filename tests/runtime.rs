@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Spot, Turn};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{ItemizationStatus, RequestType};
-use ashyo::provider::koboldcpp;
+use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{
     Answer, Branching, Direction, Error, HISTORY_LIMIT, History, HistoryEntry, Paths, Runtime, StreamEvent,
 };
@@ -351,8 +351,8 @@ fn operations_that_save_write_the_chat() {
     let bundle = saved(&runtime, &id);
     assert_eq!((bundle.turns.len(), bundle.state.leaf), (6, Some(copy.id.clone())), "beside the path it left");
 
-    let swipe = runtime.open_chat(&id).unwrap().tail_turn().unwrap().alternates[1].id().to_owned();
-    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(swipe)).unwrap();
+    let tail = runtime.open_chat(&id).unwrap().tail_turn().unwrap().clone();
+    let swiped = runtime.branch(&id, &Branching::DeleteSwipe(tail.id, tail.alternates[1].id().to_owned())).unwrap();
     assert_eq!((swiped.from, swiped.copies[0].1.message_count), (2, 1));
     assert_eq!(saved(&runtime, &id).turns.len(), 7);
 
@@ -501,13 +501,13 @@ fn editing_a_message_formats_it() {
     let id = runtime.create_chat(None);
     let [a, a1] = ["a", "a1"].map(uuid);
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
-    let turn = runtime.edit_message(&id, &a1, "  Hello.\n").unwrap();
+    let turn = runtime.edit_message(&id, &a, &a1, "  Hello.\n").unwrap();
     assert_eq!(turn, runtime.turn_view(&id, &a).unwrap());
     assert_eq!(turn.message.unwrap().content, "Hello.");
     let content = runtime.with_chat(&id, |chat| chat.find_message(&a1).unwrap().content().to_owned()).unwrap();
     assert_eq!(content, "Hello.");
-    assert!(matches!(runtime.edit_message(&id, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
-    assert!(matches!(runtime.edit_message("zz", &a1, "x"), Err(Error::ChatNotLoaded)));
+    assert!(matches!(runtime.edit_message(&id, &a, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.edit_message("zz", &a, &a1, "x"), Err(Error::ChatNotLoaded)));
 }
 
 #[test]
@@ -574,8 +574,9 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     assert!(twice.len() == 1 && !runtime.turn_view(&id, &a).unwrap().enabled, "a turn listed twice set once");
     runtime.set_turns_enabled(&id, std::slice::from_ref(&a), true).unwrap();
 
-    let edited = runtime.edit_reasoning(&id, &b1, "Thought it through.").unwrap();
-    assert_eq!(edited.id, runtime.open_chat(&id).unwrap().turns[1].id);
+    let b = runtime.open_chat(&id).unwrap().turns[1].id.clone();
+    let edited = runtime.edit_reasoning(&id, &b, &b1, "Thought it through.").unwrap();
+    assert_eq!(edited.id, b);
     assert_eq!(edited, runtime.turn_view(&id, &edited.id).unwrap());
     let model = edited.message.unwrap().model.unwrap();
     assert_eq!(model.reasoning, "Thought it through.");
@@ -586,9 +587,9 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
 
     let error = runtime.swipe_turn(&id, "zz", Direction::Left).unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::TurnNotFound)));
-    assert!(matches!(runtime.edit_reasoning(&id, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
+    assert!(matches!(runtime.edit_reasoning(&id, &b, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
     assert!(matches!(runtime.swipe_turn("zz", &a, Direction::Right), Err(Error::ChatNotLoaded)));
-    let error = runtime.edit_reasoning(&id, &a1, "Why.").unwrap_err();
+    let error = runtime.edit_reasoning(&id, &a, &a1, "Why.").unwrap_err();
     assert!(matches!(error, Error::Chat(chat::Error::ReasoningNotModel)));
     assert_eq!(error.to_string(), "Only a model message has reasoning.");
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
@@ -763,7 +764,8 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     add_user_turn(&runtime, &id, "Hello.");
     let reply = add_reply(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
-    runtime.edit_message(&id, &reply, "Still nothing.").unwrap();
+    let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id.clone();
+    runtime.edit_message(&id, &turn, &reply, "Still nothing.").unwrap();
     let first = runtime.open_chat(&id).unwrap().turns[0].id.clone();
     let moved = runtime.branch(&id, &Branching::Move(vec![first], 1)).unwrap();
     runtime.branch(&id, &Branching::Delete(vec![moved.copies[1].1.id.clone()])).unwrap();
@@ -1093,4 +1095,34 @@ fn past_its_limit_the_history_keeps_the_newest_entries() {
     assert_eq!(on_file.len(), HISTORY_LIMIT);
     assert_eq!((on_file.first().unwrap().as_str(), on_file.last().unwrap().as_str()), ("send 1", "send 1000"));
     assert_eq!(history.read().unwrap()[0].text, "send 1000");
+}
+
+#[test]
+fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_stat_change() {
+    let paths = scratch::paths("chat-status");
+    let runtime = scratch::prepare(paths.clone());
+    let id = runtime.create_chat(None);
+    let key = json!({"type": "api_key", "api_key": "stub-key"});
+    runtime.set_credential(openrouter::KEY, "Stub", key).unwrap();
+    let connection = map(json!({"model": "m", "account": "Stub"}));
+    let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
+    runtime.update_chat_settings(&id, &patch).unwrap();
+    let status = runtime.chat_status(&id).unwrap();
+    let named = (status.persona.as_str(), status.character.as_str(), status.model.as_deref(), status.can_continue);
+    assert_eq!(named, ("User", "Assistant", Some("m"), false));
+    let file = &paths.credentials_file;
+    let (text, modified) = (fs::read_to_string(file).unwrap(), fs::metadata(file).unwrap().modified().unwrap());
+    let rewrite = |contents: &str, at: std::time::SystemTime| {
+        fs::write(file, contents).unwrap();
+        fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
+    };
+    rewrite(&"x".repeat(text.len()), modified);
+    assert_eq!(runtime.chat_status(&id).unwrap(), status, "the auth file unread while its stat stands");
+    runtime.update_chat_settings(&id, &chat::SettingsPatch::default()).unwrap();
+    let (built, error) = (runtime.chat_settings(&id).unwrap_err(), runtime.chat_status(&id).unwrap_err());
+    assert_eq!((error.to_string(), error.is_refusal()), (built.to_string(), built.is_refusal()), "as the build");
+    rewrite(&text, modified);
+    assert_eq!(runtime.chat_status(&id).unwrap(), status, "a failure checked again whatever the stat");
+    rewrite(&"x".repeat(text.len()), modified + Duration::from_secs(1));
+    assert!(runtime.chat_status(&id).is_err(), "rechecked once the auth file changed");
 }

@@ -67,7 +67,7 @@ pub enum Direction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Branching {
     Delete(Vec<String>),
-    DeleteSwipe(String),
+    DeleteSwipe(String, String),
     Move(Vec<String>, usize),
 }
 
@@ -128,6 +128,8 @@ struct Shared {
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
     stream_events: Option<Sender<StreamEvent>>,
+    revision: u64,
+    checked: HashMap<String, view::Checked>,
 }
 
 impl Shared {
@@ -145,6 +147,17 @@ impl Shared {
         self.openings += 1;
         chat.opening = self.openings;
         chat
+    }
+
+    fn chat(&self, id: &str) -> Option<&Chat> {
+        match &self.temporary_chat {
+            Some(chat) if chat.id == id => Some(chat),
+            _ => self.registered_chats.get(id),
+        }
+    }
+
+    fn revise(&mut self) {
+        self.revision += 1;
     }
 
     fn open_chat(&mut self, id: &str) -> Option<&mut Chat> {
@@ -233,6 +246,7 @@ fn normalize_open_chat(shared: &mut Shared, id: &str) {
     } else if let Some(chat) = shared.registered_chats.get_mut(id) {
         chat.normalize_state(config);
     }
+    shared.revise();
 }
 
 fn ids(ids: &[String]) -> Vec<&str> {
@@ -240,10 +254,6 @@ fn ids(ids: &[String]) -> Vec<&str> {
 }
 
 type Opened = (Option<ChatView>, Option<(u64, chat::Reader)>);
-
-fn message_turn(chat: &Chat, message_id: &str) -> chat::Result<String> {
-    Ok(chat.message_turn(message_id)?.id.clone())
-}
 
 fn relabel(
     chat: &mut Chat,
@@ -320,6 +330,8 @@ impl Runtime {
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
                     stream_events: None,
+                    revision: 0,
+                    checked: HashMap::new(),
                 }),
                 endpoint_changed: Condvar::new(),
                 writer: Mutex::new(()),
@@ -360,6 +372,7 @@ impl Runtime {
             .find(|shipped| shipped.key == provider.key)
             .expect("every provider key is shipped");
         *shipped = provider;
+        shared.revise();
     }
 
     pub fn credentials(&self) -> &auth::Store {
@@ -720,7 +733,7 @@ impl Runtime {
             chat.check_streamable()?;
             let branched = match branching {
                 Branching::Delete(turns) => chat.delete_turns(&ids(turns))?,
-                Branching::DeleteSwipe(message) => chat.delete_message(message)?,
+                Branching::DeleteSwipe(turn, message) => chat.delete_message(turn, message)?,
                 Branching::Move(turns, index) => chat.move_turns(&ids(turns), *index)?,
             };
             BranchView::new(chat, branched)
@@ -797,18 +810,16 @@ impl Runtime {
         Ok(view_turn(chat, &turn_id)?)
     }
 
-    pub fn edit_message(&self, chat_id: &str, message_id: &str, content: &str) -> Result<TurnView> {
+    pub fn edit_message(&self, chat_id: &str, turn_id: &str, message_id: &str, content: &str) -> Result<TurnView> {
         let mut shared = self.lock();
         let config = shared.config.clone();
         let chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?;
-        let turn = message_turn(chat, message_id)?;
-        Ok(changed(chat, &turn, |chat| chat.edit_message(&config, message_id, content))?.1)
+        Ok(changed(chat, turn_id, |chat| chat.edit_message(&config, turn_id, message_id, content))?.1)
     }
 
-    pub fn edit_reasoning(&self, chat_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
+    pub fn edit_reasoning(&self, chat_id: &str, turn_id: &str, message_id: &str, reasoning: &str) -> Result<TurnView> {
         self.change_chat(chat_id, |chat| {
-            let turn = message_turn(chat, message_id)?;
-            Ok(changed(chat, &turn, |chat| chat.edit_reasoning(message_id, reasoning.to_owned()))?.1)
+            Ok(changed(chat, turn_id, |chat| chat.edit_reasoning(turn_id, message_id, reasoning.to_owned()))?.1)
         })
     }
 
@@ -865,6 +876,7 @@ impl Runtime {
         let open = shared.open_chat(chat_id).expect("the chat is open");
         chat.tally = std::mem::take(&mut open.tally);
         *open = chat;
+        shared.revise();
         Ok(result)
     }
 
@@ -939,6 +951,7 @@ impl Runtime {
         let result = change(&mut config).map_err(Into::into)?;
         config.save(&self.paths.config_file)?;
         shared.config = config;
+        shared.revise();
         Ok(result)
     }
 

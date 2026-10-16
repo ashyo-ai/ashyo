@@ -175,7 +175,7 @@ mod tests {
         check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
         check("a new reply");
-        let grow = |chat: &mut Chat| chat.find_message_mut(&id("b1")).unwrap().edit("Once upon".to_owned());
+        let grow = |chat: &mut Chat| chat.find_message_mut(&id("b"), &id("b1")).unwrap().1.edit("Once upon".to_owned());
         runtime.with_chat(&chat_id, grow).unwrap();
         check("a streamed reply growing");
         let path = runtime.catalog_entry(&chat_id).unwrap().path;
@@ -196,9 +196,9 @@ mod tests {
         check("a disabled turn");
         runtime.set_turns_enabled(&chat_id, &[id("a")], true).unwrap();
         check("an enabled turn");
-        runtime.edit_message(&chat_id, &id("a1"), "Edited.").unwrap();
+        runtime.edit_message(&chat_id, &id("a"), &id("a1"), "Edited.").unwrap();
         check("an edit");
-        runtime.edit_reasoning(&chat_id, &id("b1"), "Hmm.").unwrap();
+        runtime.edit_reasoning(&chat_id, &id("b"), &id("b1"), "Hmm.").unwrap();
         check("an edited reasoning");
         let alternate = |chat: &mut Chat| {
             let mut model = ModelMessage::new(chat, &Config::default());
@@ -209,7 +209,7 @@ mod tests {
         check("a new alternate");
         runtime.swipe_turn(&chat_id, &id("b"), Direction::Left).unwrap();
         check("a swipe");
-        runtime.branch(&chat_id, &Branching::DeleteSwipe(id("b2"))).unwrap();
+        runtime.branch(&chat_id, &Branching::DeleteSwipe(id("b"), id("b2"))).unwrap();
         check("a deleted alternate");
         runtime.label_turn(&chat_id, &crate::chat::Spot::owned(&id("a")), "start").unwrap();
         check("a label");

@@ -291,13 +291,22 @@ impl Chat {
         self.placed().branch().path.len() + self.above()
     }
 
+    fn placed_index(&self, id: &str) -> Option<usize> {
+        self.at().get(id).copied().filter(|&index| self.turns[index].id == id)
+    }
+
     pub(super) fn turn_index(&self, id: &str) -> Result<usize> {
-        let placed = |chat: &Chat| chat.at().get(id).copied().filter(|&index| chat.turns[index].id == id);
-        if let Some(index) = placed(self) {
+        if let Some(index) = self.placed_index(id) {
             return Ok(index);
         }
         self.displace();
-        placed(self).ok_or(Error::TurnNotFound)
+        self.placed_index(id).ok_or(Error::TurnNotFound)
+    }
+
+    pub(crate) fn placed_turn(&self, id: &str) -> Option<(&Turn, usize)> {
+        let index = self.placed_index(id)?;
+        let position = self.placed().branch().position(&self.turns, index)?;
+        Some((&self.turns[index], position))
     }
 
     pub fn find_turn(&self, id: &str) -> Result<&Turn> {
@@ -387,16 +396,37 @@ impl Chat {
         Ok(&self.turns[turn].alternates[message])
     }
 
-    pub fn find_message_mut(&mut self, id: &str) -> Result<&mut Message> {
-        let (turn, message) = self.message_position(id)?;
-        let index = self.own_turn(&self.turns[turn].id.clone())?;
-        self.unsaved.change(&self.turns[index].id);
-        Ok(&mut self.turns_mut()[index].alternates[message])
+    fn message_at(&self, turn: &str, id: &str) -> Result<(usize, usize)> {
+        let index = self.turn_index(turn)?;
+        let mut source = &self.turns[index];
+        for _ in 0..self.turns.len() {
+            if let Some(message) = source.message_index(id) {
+                return Ok((index, message));
+            }
+            let Some(copied) = source.copy_of.as_deref() else {
+                break;
+            };
+            source = self.find_turn(copied).map_err(|_| Error::MessageNotFound)?;
+        }
+        Err(Error::MessageNotFound)
     }
 
-    pub(crate) fn put_message(&mut self, message: Message) -> Result<()> {
-        let (turn, at) = self.message_position(message.id())?;
-        self.turns_mut()[turn].alternates[at] = message;
+    pub fn turn_message(&self, turn: &str, id: &str) -> Result<&Message> {
+        let (index, message) = self.message_at(turn, id)?;
+        Ok(&self.turns[index].alternates[message])
+    }
+
+    pub fn find_message_mut(&mut self, turn: &str, id: &str) -> Result<(&str, &mut Message)> {
+        let (_, message) = self.message_at(turn, id)?;
+        let index = self.own_turn(turn)?;
+        self.unsaved.change(&self.turns[index].id);
+        let owned = &mut self.turns_mut()[index];
+        Ok((&owned.id, &mut owned.alternates[message]))
+    }
+
+    pub(crate) fn put_message(&mut self, turn: &str, message: Message) -> Result<()> {
+        let (index, at) = self.message_at(turn, message.id())?;
+        self.turns_mut()[index].alternates[at] = message;
         Ok(())
     }
 
@@ -412,13 +442,13 @@ impl Chat {
         true
     }
 
-    pub fn stamp_content_tokens(&mut self, stamps: &HashMap<String, (u64, String)>) {
-        let stamped: Vec<(usize, usize, u64, &String)> = (self.turns.iter().enumerate())
-            .flat_map(|(turn, t)| {
-                (t.alternates.iter().enumerate()).filter_map(move |(message, m)| {
-                    let (tokens, hash) = stamps.get(m.id())?;
-                    (hash_context_content(m.content()) == *hash).then_some((turn, message, *tokens, hash))
-                })
+    pub fn stamp_content_tokens(&mut self, stamps: &HashMap<(String, String), (u64, String)>) {
+        let stamped: Vec<(usize, usize, u64, &String)> = (stamps.iter())
+            .filter_map(|((turn, id), (tokens, hash))| {
+                let index = self.placed_index(turn)?;
+                let message = self.turns[index].message_index(id)?;
+                let content = self.turns[index].alternates[message].content();
+                (hash_context_content(content) == *hash).then_some((index, message, *tokens, hash))
             })
             .collect();
         if stamped.is_empty() {
@@ -861,12 +891,11 @@ impl Chat {
         self.branch_off(from, items)
     }
 
-    pub fn delete_message(&mut self, id: &str) -> Result<Branched> {
-        let (index, message) = self.message_position(id)?;
-        let turn = self.turns[index].id.clone();
-        let from = self.position(&turn).ok_or(Error::TurnNotFound)?;
+    pub fn delete_message(&mut self, turn: &str, id: &str) -> Result<Branched> {
+        let (index, message) = self.message_at(turn, id)?;
+        let from = self.position(turn).ok_or(Error::TurnNotFound)?;
         if self.turns[index].item_count() == 1 {
-            return self.delete_turns(&[&turn]);
+            return self.delete_turns(&[turn]);
         }
         let mut copy = self.turns[index].clone();
         copy.delete_item(message);
@@ -1055,9 +1084,9 @@ impl Chat {
         self.change_turn(turn_id, |turn| turn.append_item(message))
     }
 
-    pub fn change_message<R>(&mut self, id: &str, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
-        let (turn, message) = self.message_position(id)?;
-        let index = self.own_turn(&self.turns[turn].id.clone())?;
+    pub fn change_message<R>(&mut self, turn: &str, id: &str, change: impl FnOnce(&mut Message) -> R) -> Result<R> {
+        let (_, message) = self.message_at(turn, id)?;
+        let index = self.own_turn(turn)?;
         let turn = &mut self.turns_mut()[index];
         let before = turn.alternates[message].id().to_owned();
         let result = change(&mut turn.alternates[message]);
@@ -1073,16 +1102,16 @@ impl Chat {
         Ok(result)
     }
 
-    pub fn edit_message(&mut self, config: &Config, id: &str, content: &str) -> Result<()> {
+    pub fn edit_message(&mut self, config: &Config, turn: &str, id: &str, content: &str) -> Result<()> {
         let content = apply_context_formatting(self.context_template(config)?, content, false);
-        self.change_message(id, |message| message.edit(content))
+        self.change_message(turn, id, |message| message.edit(content))
     }
 
-    pub fn edit_reasoning(&mut self, id: &str, reasoning: String) -> Result<()> {
-        if !matches!(self.find_message(id)?, Message::Model(_)) {
+    pub fn edit_reasoning(&mut self, turn: &str, id: &str, reasoning: String) -> Result<()> {
+        if !matches!(self.turn_message(turn, id)?, Message::Model(_)) {
             return Err(Error::ReasoningNotModel);
         }
-        self.change_message(id, |message| {
+        self.change_message(turn, id, |message| {
             if let Message::Model(message) = message {
                 message.edit_reasoning(reasoning);
             }
@@ -1237,7 +1266,9 @@ mod tests {
         assert_eq!(reopened.chain(Some(&leaf)).len(), before, "the file reopens with the branch whole");
     }
 
-    fn borrowed_through_unloaded_turns(name: &str) -> (Chat, crate::chat::Reader, String, String, std::path::PathBuf) {
+    type Borrowed = (Chat, crate::chat::Reader, String, (String, String), std::path::PathBuf);
+
+    fn borrowed_through_unloaded_turns(name: &str) -> Borrowed {
         let mut chat = Chat::new(None);
         for _ in 0..6 {
             chat.register_turn(said(&chat, None));
@@ -1255,30 +1286,29 @@ mod tests {
             read.merge(batch);
         }
         let message = read.find_turn(&ids[2]).unwrap().alternates[0].id().to_owned();
-        (read, reader, link, message, path)
+        (read, reader, link, (ids[2].clone(), message), path)
     }
 
     #[test]
     fn a_change_is_refused_while_the_path_or_the_turns_a_repoint_needs_are_still_loading() {
-        let (mut read, _reader, _, message, path) = borrowed_through_unloaded_turns("repoint-refused");
+        let (mut read, _reader, _, (turn, message), path) = borrowed_through_unloaded_turns("repoint-refused");
         let (rows, revision) = (read.turns.len(), read.revision());
-        let edited = read.edit_message(&Config::default(), &message, "Edited.");
+        let edited = read.edit_message(&Config::default(), &turn, &message, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "{edited:?}");
-        let turn = read.message_turn(&message).unwrap().id.clone();
         assert!(matches!(read.check_owning(&turn), Err(Error::StillLoading)), "a continue refused up front too");
         assert_eq!((read.turns.len(), read.revision()), (rows, revision), "refused before anything changed");
         let (mut early, _reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
-        let leaf = early.path().last().unwrap().alternates[0].id().to_owned();
-        let edited = early.edit_message(&Config::default(), &leaf, "Edited.");
+        let leaf = early.path().last().map(|turn| (turn.id.clone(), turn.alternates[0].id().to_owned())).unwrap();
+        let edited = early.edit_message(&Config::default(), &leaf.0, &leaf.1, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "before the path and its links are in: {edited:?}");
     }
 
     #[test]
     fn a_change_that_repoints_a_link_once_its_turns_load_keeps_the_file_readable() {
-        let (mut read, mut reader, link, message, path) = borrowed_through_unloaded_turns("repoint-loaded");
+        let (mut read, mut reader, link, (turn, message), path) = borrowed_through_unloaded_turns("repoint-loaded");
         while reader.branches(1).unwrap() {}
         read.finish_load(reader).unwrap();
-        read.edit_message(&Config::default(), &message, "Edited.").unwrap();
+        read.edit_message(&Config::default(), &turn, &message, "Edited.").unwrap();
         let first = read.find_turn(&link).unwrap().shares.clone().unwrap().first;
         let replaced = read.find_turn(&first).unwrap().copy_of.clone();
         assert_eq!(replaced, read.message_turn(&message).ok().map(|turn| turn.id.clone()), "starts at the copy");
@@ -1394,10 +1424,15 @@ mod tests {
         )
         .unwrap();
         chat.unsaved = Unsaved::default();
-        let id = |turn: usize, message: usize| chat.turns[turn].alternates[message].id().to_owned();
+        let id = |turn: usize, message: usize| {
+            (chat.turns[turn].id.clone(), chat.turns[turn].alternates[message].id().to_owned())
+        };
         let hi = hash_context_content("Hi.");
-        let stale =
-            HashMap::from([(id(2, 0), (5, hash_context_content("Bye."))), ("unknown".to_owned(), (6, hi.clone()))]);
+        let stale = HashMap::from([
+            (id(2, 0), (5, hash_context_content("Bye."))),
+            ((id(3, 0).0, "unknown".to_owned()), (6, hi.clone())),
+            (("draft".to_owned(), id(3, 0).1), (7, hi.clone())),
+        ]);
         let mut stamps = stale.clone();
         stamps.extend([(id(0, 0), (3, hi.clone())), (id(1, 0), (4, hi.clone()))]);
         let (shared, revision) = (chat.clone(), chat.revision());

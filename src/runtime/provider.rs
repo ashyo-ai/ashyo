@@ -79,7 +79,7 @@ pub struct Connection<'a> {
     pub(crate) chat: Chat,
     pub(crate) config: Config,
     pub(crate) key: ProviderKey,
-    stamps: RefCell<HashMap<String, (u64, String)>>,
+    stamps: RefCell<HashMap<(String, String), (u64, String)>>,
     urls: RefCell<HashMap<EndpointIntent, Option<String>>>,
 }
 
@@ -101,7 +101,7 @@ impl<'a> Connection<'a> {
     }
 
     pub(super) fn stamped(&self) -> HashSet<String> {
-        self.stamps.borrow().keys().cloned().collect()
+        self.stamps.borrow().keys().map(|(turn, _)| turn.clone()).collect()
     }
 
     pub(crate) fn url(&self, intent: EndpointIntent) -> Result<Option<String>> {
@@ -188,8 +188,12 @@ impl<'a> Connection<'a> {
     }
 
     pub fn stamp_counted(&self) {
+        let stamps = self.stamps.borrow();
+        if stamps.is_empty() {
+            return;
+        }
         if let Some(chat) = self.runtime.lock().open_chat(&self.chat.id) {
-            chat.stamp_content_tokens(&self.stamps.borrow());
+            chat.stamp_content_tokens(&stamps);
         }
     }
 
@@ -276,14 +280,21 @@ impl<'a> Connection<'a> {
         Ok(self.adapter().decode_model_list(self.runtime, &body))
     }
 
-    pub(crate) fn resolve_content_tokens(&self, message: &Message) -> Option<i64> {
+    pub(crate) fn resolve_content_tokens(&self, item: &Candidate) -> Option<i64> {
+        let message = item.source_message.as_ref()?;
         if let Some(count) = stamped_content_tokens(message) {
             return i64::try_from(count).ok();
         }
-        let content = message.content();
-        let count = self.adapter().count_content_tokens(self, content)?;
-        self.stamps.borrow_mut().insert(message.id().to_owned(), (stored_count(count), hash_context_content(content)));
+        let count = self.adapter().count_content_tokens(self, message.content())?;
+        self.stamp(item, message, count);
         Some(count)
+    }
+
+    fn stamp(&self, item: &Candidate, message: &Message, count: i64) {
+        if let Some(turn) = &item.parent_id {
+            let stamp = (stored_count(count), hash_context_content(message.content()));
+            self.stamps.borrow_mut().insert((turn.clone(), message.id().to_owned()), stamp);
+        }
     }
 }
 
@@ -300,10 +311,11 @@ impl ProviderCounts for Connection<'_> {
         self.adapter().count_envelope(self, inputs, item)
     }
 
-    fn store_count(&self, message: &Message, count: i64) {
-        if stamped_content_tokens(message).and_then(|stored| i64::try_from(stored).ok()) != Some(count) {
-            let hash = hash_context_content(message.content());
-            self.stamps.borrow_mut().insert(message.id().to_owned(), (stored_count(count), hash));
+    fn store_count(&self, item: &Candidate, count: i64) {
+        if let Some(message) = &item.source_message
+            && stamped_content_tokens(message).and_then(|stored| i64::try_from(stored).ok()) != Some(count)
+        {
+            self.stamp(item, message, count);
         }
     }
 
@@ -427,6 +439,7 @@ impl Runtime {
         if let Some(size) = size {
             let config = &connection.config;
             chat.set_setting(config, Kind::Connection, "context_size", &json!(size))?;
+            shared.revise();
         }
         let names = &mut shared.providers.model_provider_names;
         for provider in providers.into_iter().flatten() {

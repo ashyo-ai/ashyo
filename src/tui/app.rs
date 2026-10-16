@@ -135,10 +135,10 @@ pub enum Action {
     Generate(Generate),
     Inspect(Generate),
     Stop,
-    EditMessage(String, String),
-    EditReasoning(String, String),
+    EditMessage(String, String, String),
+    EditReasoning(String, String, String),
     SetTurnsEnabled(Vec<String>, bool),
-    DeleteMessage(String),
+    DeleteMessage(String, String),
     DeleteTurns(Vec<String>),
     MoveTurns(Vec<String>, usize),
     CycleTurn(String, Direction),
@@ -665,7 +665,7 @@ impl App {
             Action::Fail(failure) => return Err(failure),
             Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
                 if self.chat.as_ref().is_some_and(|chat| chat.busy() || chat.loading()) => {}
-            Action::DeleteMessage(_) | Action::DeleteTurns(_) | Action::MoveTurns(..)
+            Action::DeleteMessage(..) | Action::DeleteTurns(_) | Action::MoveTurns(..)
                 if self.chat.as_ref().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
                 if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
@@ -751,12 +751,12 @@ impl App {
                 self.boxes.push(Surface::Inspector(inspector));
             }
             Action::Stop => runtime.stop_streaming(&self.chat_id()?)?,
-            Action::EditMessage(message, content) => {
-                let turn = runtime.edit_message(&self.chat_id()?, &message, &content)?;
+            Action::EditMessage(turn, message, content) => {
+                let turn = runtime.edit_message(&self.chat_id()?, &turn, &message, &content)?;
                 self.put_edited(turn);
             }
-            Action::EditReasoning(message, reasoning) => {
-                let turn = runtime.edit_reasoning(&self.chat_id()?, &message, &reasoning)?;
+            Action::EditReasoning(turn, message, reasoning) => {
+                let turn = runtime.edit_reasoning(&self.chat_id()?, &turn, &message, &reasoning)?;
                 self.put_edited(turn);
             }
             Action::SetTurnsEnabled(turns, enabled) => {
@@ -764,7 +764,7 @@ impl App {
                     self.put(turn);
                 }
             }
-            Action::DeleteMessage(message) => self.branch(Branching::DeleteSwipe(message))?,
+            Action::DeleteMessage(turn, message) => self.branch(Branching::DeleteSwipe(turn, message))?,
             Action::DeleteTurns(turns) => self.branch(Branching::Delete(turns))?,
             Action::MoveTurns(turns, index) => self.branch(Branching::Move(turns, index))?,
             Action::CycleTurn(turn, direction) => {
