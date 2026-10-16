@@ -31,6 +31,17 @@ fn description(app: &App) -> String {
 }
 
 #[test]
+fn an_idle_frame_wraps_no_text_in_the_text_editor() {
+    use super::super::editor::LAID_TEXTS;
+    let (mut app, _events) = start("text-editor-idle");
+    open_description(&mut app, &"A description long enough to scroll. ".repeat(300));
+    draw(&mut app, 120, 30);
+    let laid = LAID_TEXTS.with(Cell::get);
+    draw(&mut app, 120, 30);
+    assert_eq!(LAID_TEXTS.with(Cell::get) - laid, 0, "the box's width and the width beside its scrollbar both kept");
+}
+
+#[test]
 fn a_text_area_opens_in_the_whole_box_and_ctrl_s_saves_it() {
     let (mut app, _events) = start("text-editor");
     new_chat(&mut app);

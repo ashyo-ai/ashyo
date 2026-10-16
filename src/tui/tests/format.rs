@@ -816,6 +816,49 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
 }
 
 #[test]
+fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
+    let (mut app, _events) = start("stream-rows");
+    app.ui.reading_format = ashyo::config::ReadingFormat::Narrow;
+    let words = |text: &str| text.split_inclusive(' ').map(str::to_owned).collect::<Vec<_>>();
+    let mut prose = Vec::new();
+    for n in 0..6 {
+        prose.extend(words(&format!("\n\nParagraph {n} says \"it goes on\" while *it* wraps.")));
+    }
+    prose.extend(words(&format!("\n\nOne paragraph that runs{}", " on and".repeat(40))));
+    prose.extend(["\n\n\u{200B} ", " hello"].map(str::to_owned));
+    for length in 36..48 {
+        prose.extend([format!("\n\n{}", "x".repeat(length)), " &amp".to_owned(), ";".to_owned(), " y".to_owned()]);
+    }
+    let code = format!("\n{}", "a wide line of code ".repeat(4));
+    let fence = ["\n\n```", "\nshort", "\nlonger line", &code, "\nback", "\n```", "\n\nAfter."].map(str::to_owned);
+    for markdown in [true, false] {
+        app.ui.render_markdown = markdown;
+        let id = app.runtime.create_chat(None);
+        let turn = add_model_turn(&app, &id, "It began.", "");
+        open_chat(&mut app, &id);
+        set_live(&mut app, Generate::Continue(turn.id.clone()));
+        app.handle_event(turn_event!(Start, &id, turn.clone()));
+        let mut most = 0;
+        for (n, piece) in prose.iter().chain(&fence).enumerate() {
+            app.handle_event(delta(&id, &turn.id, piece));
+            let (rows, built) = (chat::WRAPPED_ROWS.with(Cell::get), chat::BUILT_BLOCKS.with(Cell::get));
+            app.lay_out_transcript();
+            assert_eq!(chat::BUILT_BLOCKS.with(Cell::get), built, "the streamed block measured from its body");
+            draw(&mut app, 60, 30);
+            if (1..prose.len()).contains(&n) {
+                most = most.max(chat::WRAPPED_ROWS.with(Cell::get) - rows);
+            }
+            let streamed = all_rows(&app);
+            draw(&mut app, 61, 30);
+            draw(&mut app, 60, 30);
+            assert_eq!(all_rows(&app), streamed, "a full wrap after {piece:?}, Markdown {markdown}");
+        }
+        assert_eq!((all_rows(&app).len() > 60, most), (true, 3), "the rows a delta wraps, Markdown {markdown}");
+        shown_chat_mut(&mut app).live = None;
+    }
+}
+
+#[test]
 fn a_frame_lays_out_the_transcript_only_when_it_changes() {
     let costs = |(mut app, _events): (App, _), count: usize| {
         let id = app.runtime.create_chat(None);

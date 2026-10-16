@@ -1,4 +1,6 @@
+use std::cell::RefCell;
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::{Modifier, Style};
@@ -15,13 +17,36 @@ pub enum EditKind {
     Other,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+static CHANGES: AtomicU64 = AtomicU64::new(0);
+
+fn change() -> u64 {
+    CHANGES.fetch_add(1, Ordering::Relaxed) + 1
+}
+
+type Laid = (u64, usize, Vec<Range<usize>>);
+
+#[cfg(test)]
+thread_local! {
+    pub static LAID_TEXTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[derive(Debug, Clone, Default)]
 pub struct Editor {
     text: String,
     cursor: usize,
     anchor: Option<usize>,
     width: Option<usize>,
+    changed: u64,
+    laid: RefCell<Vec<Laid>>,
 }
+
+impl PartialEq for Editor {
+    fn eq(&self, other: &Editor) -> bool {
+        (&self.text, self.cursor, self.anchor, self.width) == (&other.text, other.cursor, other.anchor, other.width)
+    }
+}
+
+impl Eq for Editor {}
 
 fn space(c: char) -> bool {
     c.is_whitespace()
@@ -45,7 +70,7 @@ pub fn inserted(key: &KeyEvent) -> Option<char> {
 impl Editor {
     pub fn new(text: impl Into<String>) -> Editor {
         let text = text.into();
-        Editor { cursor: text.len(), text, ..Editor::default() }
+        Editor { cursor: text.len(), text, changed: change(), ..Editor::default() }
     }
 
     pub fn text(&self) -> &str {
@@ -56,9 +81,14 @@ impl Editor {
         self.cursor
     }
 
+    pub fn changed(&self) -> u64 {
+        self.changed
+    }
+
     pub fn take(&mut self) -> String {
         self.cursor = 0;
         self.anchor = None;
+        self.changed = change();
         std::mem::take(&mut self.text)
     }
 
@@ -66,6 +96,7 @@ impl Editor {
         self.cursor = cursor.min(text.len());
         self.text = text;
         self.anchor = None;
+        self.changed = change();
     }
 
     pub fn set_width(&mut self, width: usize) {
@@ -92,6 +123,7 @@ impl Editor {
         self.text.replace_range(range.clone(), "");
         self.cursor = range.start;
         self.anchor = None;
+        self.changed = change();
         true
     }
 
@@ -100,6 +132,7 @@ impl Editor {
         self.text.insert_str(self.cursor, text);
         self.cursor += text.len();
         self.anchor = None;
+        self.changed = change();
     }
 
     pub fn begin_selection(&mut self, at: usize) {
@@ -135,18 +168,37 @@ impl Editor {
         word.rfind(space).map_or(0, |i| i + word[i..].chars().next().map_or(1, char::len_utf8))
     }
 
+    fn laid<R>(&self, width: usize, read: impl FnOnce(&[Range<usize>]) -> R) -> R {
+        let mut laid = self.laid.borrow_mut();
+        laid.retain(|&(changed, ..)| changed == self.changed);
+        let at = match laid.iter().position(|&(_, at, _)| at == width) {
+            Some(at) => at,
+            None => {
+                #[cfg(test)]
+                LAID_TEXTS.with(|count| count.set(count.get() + 1));
+                if laid.len() > 1 {
+                    laid.remove(0);
+                }
+                laid.push((self.changed, width, wrap_ranges(&self.text, width)));
+                laid.len() - 1
+            }
+        };
+        read(&laid[at].2)
+    }
+
     pub fn layout(&self, width: usize) -> Vec<Range<usize>> {
-        wrap_ranges(&self.text, width)
+        self.laid(width, <[Range<usize>]>::to_vec)
     }
 
     pub fn rows(&self, width: usize) -> usize {
-        self.layout(width).len()
+        self.laid(width, <[Range<usize>]>::len)
     }
 
     pub fn place(&self, width: usize, at: usize) -> (usize, usize) {
-        let rows = self.layout(width);
-        let row = rows.iter().rposition(|range| range.start <= at).unwrap_or(0);
-        let range = &rows[row];
+        let (row, range) = self.laid(width, |rows| {
+            let row = rows.iter().rposition(|range| range.start <= at).unwrap_or(0);
+            (row, rows[row].clone())
+        });
         let end = at.clamp(range.start, range.end);
         (row, self::width(&self.text[range.start..end]))
     }
@@ -156,8 +208,7 @@ impl Editor {
     }
 
     pub fn position(&self, width: usize, row: usize, column: usize) -> usize {
-        let rows = self.layout(width);
-        let Some(range) = rows.get(row) else {
+        let Some(range) = self.laid(width, |rows| rows.get(row).cloned()) else {
             return self.text.len();
         };
         let mut at = range.start;
@@ -207,6 +258,7 @@ impl Editor {
         self.text.replace_range(range.clone(), "");
         self.cursor = range.start;
         self.anchor = None;
+        self.changed = change();
     }
 
     pub fn insertion(&self) -> (usize, &str) {
@@ -267,6 +319,7 @@ impl Editor {
             cursor: bullets(self.cursor),
             anchor: self.anchor.map(bullets),
             width: self.width,
+            ..Editor::default()
         }
     }
 
@@ -296,8 +349,9 @@ impl Editor {
     }
 
     fn cursor_starts_next(&self, at: usize) -> bool {
-        let width = self.width.unwrap_or(usize::MAX);
-        let rows = self.layout(width);
-        rows.windows(2).any(|pair| pair[0].end == at && pair[1].start == at)
+        let Some(width) = self.width else {
+            return false;
+        };
+        self.laid(width, |rows| rows.windows(2).any(|pair| pair[0].end == at && pair[1].start == at))
     }
 }

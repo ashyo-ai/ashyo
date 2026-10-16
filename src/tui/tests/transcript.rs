@@ -2164,6 +2164,42 @@ fn an_unchanged_frame_builds_no_block_and_a_click_reads_the_kept_window() {
 }
 
 #[test]
+fn a_draft_wraps_once_per_change_and_a_message_edit_keeps_the_window() {
+    use super::super::editor::LAID_TEXTS;
+    use super::chat::BUILT_BLOCKS;
+    fn edited(app: &mut App) -> &mut Editor {
+        &mut shown_chat_mut(app).edit.as_mut().unwrap().editor
+    }
+    let frame = |app: &mut App, act: &dyn Fn(&mut App)| {
+        let (laid, built) = (LAID_TEXTS.with(Cell::get), BUILT_BLOCKS.with(Cell::get));
+        act(app);
+        draw(app, 80, 24);
+        (LAID_TEXTS.with(Cell::get) - laid, BUILT_BLOCKS.with(Cell::get) - built)
+    };
+    let (mut app, _events) = start("draft-wraps");
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "first");
+    add_model_turn(&app, &id, &"A reply that wraps. ".repeat(40), "");
+    open_chat(&mut app, &id);
+    app.set_focus(Focus::Composer);
+    app.composer.editor = Editor::new("A draft that wraps. ".repeat(40));
+    draw(&mut app, 80, 24);
+    assert_eq!(frame(&mut app, &|_| {}), (0, 0), "an idle frame wraps no draft");
+    assert_eq!(frame(&mut app, &|app| type_text(app, "x")).0, 1, "a key wraps it once, however often it is read");
+    mark(&mut app, 1);
+    act(&mut app, "Edit");
+    draw(&mut app, 80, 24);
+    assert_eq!(frame(&mut app, &|_| {}), (0, 0), "an idle frame while a message is edited builds nothing");
+    assert!(frame(&mut app, &|app| edited(app).go(0, false)).1 > 0, "a cursor move builds the window");
+    let text = edited(&mut app).text().replacen('A', "B", 1);
+    assert!(frame(&mut app, &|app| edited(app).set(text.clone(), 0)).1 > 0, "so does a change to the text alone");
+    assert!(frame(&mut app, &|app| edited(app).go(text.len(), false)).1 > 0, "the cursor back at the end");
+    let all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    assert!(frame(&mut app, &|app| _ = edited(app).handle_key(all)).1 > 0, "and to the selection alone");
+    assert!(rows(&draw(&mut app, 80, 24)).iter().any(|row| row.contains("B reply")), "the window kept as drawn");
+}
+
+#[test]
 fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     let (mut app, _events) = start("arriving-above");
     let id = app.runtime.create_chat(None);

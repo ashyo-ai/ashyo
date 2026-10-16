@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -16,7 +17,7 @@ use ratatui::text::{Line, Span};
 use super::app::{Action, Command, Failure, Generate, Live, Report};
 use super::editor::Editor;
 use super::format::{self, wrap_ranges};
-use super::markdown::{self, Fenced, Flags, Rendering};
+use super::markdown::{self, Changed, Fenced, Flags, Rendering};
 use super::theme::{P, bold, fg};
 use super::transcript::{fold_into, folded};
 use super::tree::Kept;
@@ -26,6 +27,7 @@ pub const EDIT_HINT: &str = "editing (enter: save, esc: cancel)";
 #[cfg(test)]
 thread_local! {
     pub static WRAPPED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub static WRAPPED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static LAID_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static RENUMBERED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static COLLECTED_IDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -88,6 +90,7 @@ pub struct Rows {
     pub texts: Vec<String>,
     pub fences: Vec<Vec<Fenced>>,
     pub cursor: Option<usize>,
+    counted: Option<usize>,
 }
 
 impl Rows {
@@ -111,116 +114,20 @@ impl Rows {
         self.fences.push(Vec::new());
     }
 
-    fn lines(
-        &mut self,
-        text: &str,
-        lines: &[&markdown::Line],
-        indent: usize,
-        (width, page): (usize, Option<Page>),
-        searched: bool,
-    ) {
-        let index = self.texts.len();
-        let placed = figures(lines, indent, width, page);
-        for (at, line) in lines.iter().enumerate() {
-            let said = line.text();
-            let lead = line.lead_width();
-            let (indent, filled, room, x) = match (placed[at], page) {
-                (Some((left, wide)), Some(page)) => {
-                    let edge = page.screen.saturating_sub(2 + left);
-                    (0, wide.min(edge), edge, Some(left))
-                }
-                _ => (indent, width, width, None),
-            };
-            let columns = filled.saturating_sub(indent + lead);
-            let margin = Span::raw(" ".repeat(indent));
-            let source = line.source.clone().filter(|source| text.get(source.clone()).is_some());
-            if line.rule {
-                let mut spans = vec![margin];
-                spans.extend(line.lead.iter().cloned());
-                spans.push(Span::styled("─".repeat(columns), fg(P.border)));
-                self.push(Line::from(spans));
-                continue;
-            }
-            let chars: Vec<(usize, char)> = said.char_indices().collect();
-            let room = room.saturating_sub(indent + lead);
-            let cut = (line.cut && format::width(&said) > room).then_some(room);
-            let ranges = if line.cut { std::iter::once(0..said.len()).collect() } else { wrap_ranges(&said, columns) };
-            let last = ranges.len().saturating_sub(1);
-            let mut next = 0;
-            for (row, range) in ranges.into_iter().enumerate() {
-                let from = next + chars[next..].partition_point(|&(at, _)| at < range.start);
-                next = from + chars[from..].partition_point(|&(at, _)| at < range.end);
-                let mapped = |at: usize| at.min(line.map.len());
-                let (row_chars, row_map) = (&chars[from..next], &line.map[mapped(from)..mapped(next)]);
-                let mut spans = vec![margin.clone()];
-                spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
-                let start = format::spans_width(&spans);
-                let fit =
-                    range.start + cut.map_or(range.len(), |room| fitting(&said[range.clone()], room.saturating_sub(1)));
-                let kept = row_chars.partition_point(|&(at, _)| at < fit);
-                let end = row_chars.get(kept).map_or(range.end, |&(at, _)| at);
-                let mut shown = slice(&line.spans, range.start..end);
-                let ellipsis = cut.filter(|&room| room > 0).map(|room| {
-                    let style = line.fill.map_or(fg(P.border), |fill| Style::new().bg(fill));
-                    let taken = format::spans_width(&shown);
-                    shown.push(Span::styled(" ".repeat(room - 1 - taken), style));
-                    shown.push(Span::styled("…", style));
-                    (start + room - 1, room - taken)
-                });
-                let content = searched.then(|| Content {
-                    line: at,
-                    range: range.clone(),
-                    lead: start,
-                    cut: ellipsis.map(|(column, _)| column),
-                });
-                let taken = format::spans_width(&shown);
-                spans.extend(shown);
-                if let Some(fill) = line.fill {
-                    let pad = columns.saturating_sub(taken);
-                    spans.push(Span::styled(" ".repeat(pad), Style::new().bg(fill)));
-                }
-                let source = source.as_ref().map(|line_source| {
-                    let mut cells: Vec<(usize, Option<Range<usize>>)> = Vec::new();
-                    let mut member = 0;
-                    for (cluster, cluster_width) in format::clusters(&said[range.start..end]) {
-                        if member >= row_map.len() {
-                            break;
-                        }
-                        let count = said[range.start + cluster.start..range.start + cluster.end].chars().count();
-                        let mut spots = (member..member + count).filter_map(|i| {
-                            let at = (*row_map.get(i)?)?;
-                            Some(at..at + row_chars[i].1.len_utf8())
-                        });
-                        member += count;
-                        let spot =
-                            spots.next().map(|first| first.start..spots.next_back().map_or(first.end, |last| last.end));
-                        cells.push((cluster_width, spot));
-                    }
-                    if let Some((_, width)) = ellipsis {
-                        let rest = row_map.get(kept..).unwrap_or_default().iter().find_map(|said| *said);
-                        cells.push((width, Some(rest.unwrap_or(line_source.end)..line_source.end)));
-                    }
-                    let first = cells.iter().find_map(|(_, said)| said.clone());
-                    let final_ = cells.iter().rev().find_map(|(_, said)| said.clone());
-                    let start = match first {
-                        Some(said) if row > 0 => said.start,
-                        _ => line_source.start,
-                    };
-                    let end = match final_ {
-                        Some(said) if row < last => said.end,
-                        _ => line_source.end,
-                    };
-                    Source {
-                        text: index,
-                        range: start..end.max(start),
-                        indent: indent + lead,
-                        rendered: Some(Rendered { cells, line: line_source.clone() }),
-                    }
-                });
-                self.rows.push(Row { line: Line::from(spans), source, marked: false, content, x });
-            }
+    fn body(&mut self, wrapped: &Wrapped, text: &str, rendering: &Rendering) {
+        if let Some(counted) = &mut self.counted {
+            *counted += wrapped.rows.len();
+            return;
         }
+        let index = self.texts.len();
+        self.rows.extend(wrapped.rows.iter().cloned().map(|mut row| {
+            if let Some(source) = &mut row.source {
+                source.text = index;
+            }
+            row
+        }));
         self.texts.push(text.to_owned());
+        self.fences.push(rendering.fences());
     }
 
     fn field(&mut self, edit: &Edit, indent: usize, width: usize, cursor: bool) {
@@ -237,6 +144,219 @@ impl Rows {
         }
         let hint = format!("{}{EDIT_HINT}", " ".repeat(indent));
         self.push(Line::styled(hint, fg(P.muted)));
+    }
+}
+
+struct Wrap<'a> {
+    text: &'a str,
+    indent: usize,
+    width: usize,
+    page: Option<Page>,
+    searched: bool,
+}
+
+#[derive(Default)]
+struct Wrapped {
+    rows: Vec<Row>,
+    starts: Vec<usize>,
+    lines: Vec<usize>,
+    stale: Option<Changed>,
+}
+
+type Mapped = Option<Range<usize>>;
+
+fn sourced(cells: &[(usize, Mapped)], row: usize, last: bool, line: &Range<usize>) -> Range<usize> {
+    let first = cells.iter().find_map(|(_, said)| said.clone());
+    let final_ = cells.iter().rev().find_map(|(_, said)| said.clone());
+    let start = match first {
+        Some(said) if row > 0 => said.start,
+        _ => line.start,
+    };
+    let end = match final_ {
+        Some(said) if !last => said.end,
+        _ => line.end,
+    };
+    start..end.max(start)
+}
+
+fn word_start(said: &str, kept: usize) -> usize {
+    let head = &said[..kept];
+    let paragraph = head.rfind('\n').map_or(0, |at| at + 1);
+    let words = &head[paragraph..];
+    match words.rfind(' ') {
+        Some(space) if !words[..space].trim_start_matches(' ').is_empty() => paragraph + space + 1,
+        _ => paragraph,
+    }
+}
+
+impl Wrapped {
+    fn stale(&mut self, change: Changed) {
+        self.stale = Some(self.stale.map_or(change, |was| was.min(change)));
+    }
+
+    fn wrap(&mut self, lines: &[&markdown::Line], wrap: &Wrap) {
+        let from = match self.stale.take() {
+            Some(change) => self.forget(lines, change, wrap),
+            None => (self.lines.len(), 0, 0),
+        };
+        if from.0 >= lines.len() {
+            return;
+        }
+        #[cfg(test)]
+        WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
+        let placed = figures(&lines[from.0..], wrap.indent, wrap.width, wrap.page);
+        for (n, (line, placed)) in lines[from.0..].iter().zip(placed).enumerate() {
+            let (at, resume) = (from.0 + n, if n == 0 { (from.1, from.2) } else { (0, 0) });
+            if resume.1 == 0 {
+                self.lines.push(self.rows.len());
+            }
+            self.line(wrap, (at, line), placed, resume);
+        }
+    }
+
+    fn forget(&mut self, lines: &[&markdown::Line], change: Changed, wrap: &Wrap) -> (usize, usize, usize) {
+        let line = change.line.min(self.lines.len()).min(lines.len());
+        let mut first = line;
+        while first > 0 && wrap.page.is_some() && lines[first - 1].cut {
+            first -= 1;
+        }
+        let begin = self.lines.get(first).copied().unwrap_or(self.rows.len());
+        let keep = match lines.get(line) {
+            Some(said) if first == line && line < self.lines.len() && change.kept > 0 && !said.cut && !said.rule => {
+                let valid = said.source.as_ref().is_some_and(|source| wrap.text.get(source.clone()).is_some());
+                let end = self.lines.get(line + 1).copied().unwrap_or(self.rows.len());
+                let word = word_start(&said.text(), change.kept);
+                let before = self.starts[begin..end].iter().take_while(|&&start| start < word).count();
+                if self.rows[begin].source.is_some() == valid { before.saturating_sub(1) } else { 0 }
+            }
+            _ => 0,
+        };
+        let resume = if keep > 0 { self.starts[begin + keep] } else { 0 };
+        self.rows.truncate(begin + keep);
+        self.starts.truncate(begin + keep);
+        self.lines.truncate(first + usize::from(keep > 0));
+        (first, resume, keep)
+    }
+
+    fn push(&mut self, row: Row, start: usize) {
+        #[cfg(test)]
+        WRAPPED_ROWS.with(|count| count.set(count.get() + 1));
+        self.rows.push(row);
+        self.starts.push(start);
+    }
+
+    fn grown(&mut self, held: usize, line: &Range<usize>) {
+        let begin = self.rows.len() - held;
+        for (row, each) in self.rows[begin..].iter_mut().enumerate() {
+            if let Some(Source { range, rendered: Some(rendered), .. }) = &mut each.source {
+                rendered.line = line.clone();
+                *range = sourced(&rendered.cells, row, false, line);
+            }
+        }
+    }
+
+    fn line(
+        &mut self,
+        wrap: &Wrap,
+        (at, line): (usize, &markdown::Line),
+        placed: Option<(usize, usize)>,
+        (from, held): (usize, usize),
+    ) {
+        let said = line.text();
+        let lead = line.lead_width();
+        let (indent, filled, room, x) = match (placed, wrap.page) {
+            (Some((left, wide)), Some(page)) => {
+                let edge = page.screen.saturating_sub(2 + left);
+                (0, wide.min(edge), edge, Some(left))
+            }
+            _ => (wrap.indent, wrap.width, wrap.width, None),
+        };
+        let columns = filled.saturating_sub(indent + lead);
+        let margin = Span::raw(" ".repeat(indent));
+        let source = line.source.clone().filter(|source| wrap.text.get(source.clone()).is_some());
+        if line.rule {
+            let mut spans = vec![margin];
+            spans.extend(line.lead.iter().cloned());
+            spans.push(Span::styled("─".repeat(columns), fg(P.border)));
+            let row = Row { line: Line::from(spans), source: None, marked: false, content: None, x: None };
+            return self.push(row, 0);
+        }
+        if let Some(source) = source.as_ref().filter(|_| held > 0) {
+            self.grown(held, source);
+        }
+        let skipped = said[..from].chars().count();
+        let chars: Vec<(usize, char)> = said[from..].char_indices().map(|(at, c)| (from + at, c)).collect();
+        let room = room.saturating_sub(indent + lead);
+        let cut = (line.cut && format::width(&said) > room).then_some(room);
+        let ranges: Vec<Range<usize>> = if line.cut {
+            std::iter::once(0..said.len()).collect()
+        } else {
+            wrap_ranges(&said[from..], columns).into_iter().map(|range| from + range.start..from + range.end).collect()
+        };
+        let last = held + ranges.len().saturating_sub(1);
+        let mut next = 0;
+        for (row, range) in (held..).zip(ranges) {
+            let begin = next + chars[next..].partition_point(|&(at, _)| at < range.start);
+            next = begin + chars[begin..].partition_point(|&(at, _)| at < range.end);
+            let mapped = |at: usize| (skipped + at).min(line.map.len());
+            let (row_chars, row_map) = (&chars[begin..next], &line.map[mapped(begin)..mapped(next)]);
+            let mut spans = vec![margin.clone()];
+            spans.extend(if row == 0 { &line.lead } else { &line.hang }.iter().cloned());
+            let start = format::spans_width(&spans);
+            let fit =
+                range.start + cut.map_or(range.len(), |room| fitting(&said[range.clone()], room.saturating_sub(1)));
+            let kept = row_chars.partition_point(|&(at, _)| at < fit);
+            let end = row_chars.get(kept).map_or(range.end, |&(at, _)| at);
+            let mut shown = slice(&line.spans, range.start..end);
+            let ellipsis = cut.filter(|&room| room > 0).map(|room| {
+                let style = line.fill.map_or(fg(P.border), |fill| Style::new().bg(fill));
+                let taken = format::spans_width(&shown);
+                shown.push(Span::styled(" ".repeat(room - 1 - taken), style));
+                shown.push(Span::styled("…", style));
+                (start + room - 1, room - taken)
+            });
+            let content = wrap.searched.then(|| Content {
+                line: at,
+                range: range.clone(),
+                lead: start,
+                cut: ellipsis.map(|(column, _)| column),
+            });
+            let taken = format::spans_width(&shown);
+            spans.extend(shown);
+            if let Some(fill) = line.fill {
+                let pad = columns.saturating_sub(taken);
+                spans.push(Span::styled(" ".repeat(pad), Style::new().bg(fill)));
+            }
+            let source = source.as_ref().map(|line_source| {
+                let mut cells: Vec<(usize, Mapped)> = Vec::new();
+                let mut member = 0;
+                for (cluster, cluster_width) in format::clusters(&said[range.start..end]) {
+                    if member >= row_map.len() {
+                        break;
+                    }
+                    let count = said[range.start + cluster.start..range.start + cluster.end].chars().count();
+                    let mut spots = (member..member + count).filter_map(|i| {
+                        let at = (*row_map.get(i)?)?;
+                        Some(at..at + row_chars[i].1.len_utf8())
+                    });
+                    member += count;
+                    let spot =
+                        spots.next().map(|first| first.start..spots.next_back().map_or(first.end, |last| last.end));
+                    cells.push((cluster_width, spot));
+                }
+                if let Some((_, width)) = ellipsis {
+                    let rest = row_map.get(kept..).unwrap_or_default().iter().find_map(|said| *said);
+                    cells.push((width, Some(rest.unwrap_or(line_source.end)..line_source.end)));
+                }
+                Source {
+                    text: 0,
+                    range: sourced(&cells, row, row == last, line_source),
+                    indent: indent + lead,
+                    rendered: Some(Rendered { cells, line: line_source.clone() }),
+                }
+            });
+            self.push(Row { line: Line::from(spans), source, marked: false, content, x }, range.start);
+        }
     }
 }
 
@@ -560,7 +680,7 @@ struct Body {
     shape: Shape,
     height: usize,
     rendering: Option<Rendering>,
-    rows: Option<Vec<Row>>,
+    rows: Option<Wrapped>,
     profile: Option<Arc<Profile>>,
 }
 
@@ -699,13 +819,15 @@ type Which<'a> = (Option<&'a str>, bool);
 
 fn rendered<'a>(
     rendering: &'a mut Option<Rendering>,
-    wrapped: &mut Option<Vec<Row>>,
+    wrapped: &mut Option<Wrapped>,
     said: &Said,
     flags: Flags,
 ) -> &'a Rendering {
     let rendering = rendering.get_or_insert_with(|| Rendering::new(flags, said.base));
-    if rendering.update(said.text, said.base, flags, said.streaming) {
-        *wrapped = None;
+    if let Some(change) = rendering.update(said.text, said.base, flags, said.streaming)
+        && let Some(wrapped) = wrapped
+    {
+        wrapped.stale(change);
     }
     rendering
 }
@@ -1776,7 +1898,10 @@ impl Chat {
                 None => fixed(1),
             },
             Key::Empty => fixed(1),
-            _ => (self.block_rows(block, look).rows.len(), None),
+            _ => {
+                let rows = self.built(block, look, Rows { counted: Some(0), ..Rows::default() });
+                (rows.rows.len() + rows.counted.unwrap_or(0), None)
+            }
         }
     }
 
@@ -1800,7 +1925,10 @@ impl Chat {
     pub fn block_rows(&self, block: &Block, look: &Look) -> Rows {
         #[cfg(test)]
         BUILT_BLOCKS.with(|count| count.set(count.get() + 1));
-        let mut rows = Rows::default();
+        self.built(block, look, Rows::default())
+    }
+
+    fn built(&self, block: &Block, look: &Look, mut rows: Rows) -> Rows {
         let column = self.column(look.ui);
         match &block.key {
             Key::Note(i) => {
@@ -1975,28 +2103,12 @@ impl Chat {
                 *wrapped = None;
             }
             let rendering = rendered(rendering, wrapped, &said, flags);
-            let index = rows.texts.len();
-            match wrapped {
-                Some(wrapped) => {
-                    rows.rows.extend(wrapped.iter().cloned().map(|mut row| {
-                        if let Some(source) = &mut row.source {
-                            source.text = index;
-                        }
-                        row
-                    }));
-                    rows.texts.push(said.text.to_owned());
-                }
-                None => {
-                    #[cfg(test)]
-                    WRAPPED_BODIES.with(|count| count.set(count.get() + 1));
-                    let start = rows.rows.len();
-                    let searched = said.which.0.is_some() && !said.which.1;
-                    rows.lines(said.text, &rendering.lines(), indent, (shape.width, shape.page), searched);
-                    *height = rows.rows.len() - start;
-                    *wrapped = Some(rows.rows[start..].to_vec());
-                }
-            }
-            rows.fences.push(rendering.fences());
+            let searched = said.which.0.is_some() && !said.which.1;
+            let wrap = Wrap { text: said.text, indent, width: shape.width, page: shape.page, searched };
+            let wrapped = wrapped.get_or_insert_with(Wrapped::default);
+            wrapped.wrap(&rendering.lines(), &wrap);
+            *height = wrapped.rows.len();
+            rows.body(wrapped, said.text, rendering);
         });
     }
 
@@ -2044,15 +2156,15 @@ impl Chat {
         let (content, reasoning, durations, received) = match swiping {
             Some(live) => (
                 live_text(live, now),
-                live.reasoning.clone(),
+                live.reasoning.as_str(),
                 (live.content_duration, live.reasoning_duration),
                 live.reply_received_time,
             ),
             None => {
                 let model = message.model.as_ref();
                 (
-                    message.content.clone(),
-                    model.map_or_else(String::new, |model| model.reasoning.clone()),
+                    Cow::Borrowed(message.content.as_str()),
+                    model.map_or("", |model| model.reasoning.as_str()),
                     model.map_or((0.0, 0.0), |m| (m.content_duration, m.reasoning_duration)),
                     model.and_then(|model| model.reply_received_time),
                 )
@@ -2119,7 +2231,7 @@ impl Chat {
             if open && editing_reasoning.is_none() {
                 let said = Said {
                     which: (id, true),
-                    text: &reasoning,
+                    text: reasoning,
                     streaming: swiping.is_some() || streaming,
                     base: fg(P.muted),
                 };
@@ -2214,17 +2326,17 @@ struct Said<'a> {
     base: Style,
 }
 
-fn live_text(live: &Live, now: Instant) -> String {
+fn live_text(live: &Live, now: Instant) -> Cow<'_, str> {
     if live.received {
-        return live.content.clone();
+        return Cow::Borrowed(&live.content);
     }
     let seconds = now.saturating_duration_since(live.started).as_secs();
-    match seconds {
+    Cow::Owned(match seconds {
         0..3 => String::new(),
         3..8 => format!("Waiting for model... ({seconds}s)"),
         8..30 => format!("Still waiting for first response... ({seconds}s)"),
         _ => format!("Provider is taking unusually long... ({seconds}s)"),
-    }
+    })
 }
 
 fn note_rows(rows: &mut Rows, report: &Report, width: usize) {

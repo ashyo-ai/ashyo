@@ -139,6 +139,66 @@ static BLANK: Line = Line {
     map: Vec::new(),
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Changed {
+    pub line: usize,
+    pub kept: usize,
+}
+
+fn joined<'a>(blocks: impl Iterator<Item = &'a [Line]>, mut shown: bool) -> Vec<&'a Line> {
+    let mut lines = Vec::new();
+    for block in blocks.filter(|block| !block.is_empty()) {
+        if shown {
+            lines.push(&BLANK);
+        }
+        lines.extend(block);
+        shown = true;
+    }
+    lines
+}
+
+fn changed(old: &[&Line], new: &[&Line]) -> Changed {
+    let line = old.iter().zip(new).take_while(|(old, new)| old == new).count();
+    let kept = match (old.get(line), new.get(line)) {
+        (Some(old), Some(new)) => kept(old, new),
+        _ => 0,
+    };
+    Changed { line, kept }
+}
+
+fn kept(old: &Line, new: &Line) -> usize {
+    let start = |line: &Line| line.source.as_ref().map(|source| source.start);
+    let (frame, other) = ((old.fill, old.rule, old.cut, start(old)), (new.fill, new.rule, new.cut, start(new)));
+    if frame != other || old.lead != new.lead || old.hang != new.hang {
+        return 0;
+    }
+    let (mut bytes, mut chars) = (0, 0);
+    for (old, new) in old.spans.iter().zip(&new.spans) {
+        let (said, saying) = (old.content.as_ref(), new.content.as_ref());
+        if old.style != new.style {
+            break;
+        }
+        let length = if saying.starts_with(said) {
+            said.len()
+        } else if said.starts_with(saying) {
+            saying.len()
+        } else {
+            let found = said.char_indices().zip(saying.chars()).find(|((_, old), new)| old != new);
+            found.map_or(0, |((at, _), _)| at)
+        };
+        (bytes, chars) = (bytes + length, chars + said[..length].chars().count());
+        if length < said.len() || length < saying.len() {
+            break;
+        }
+    }
+    if old.map.get(..chars).is_some_and(|map| Some(map) == new.map.get(..chars)) {
+        return bytes;
+    }
+    let mapped = old.map.iter().zip(&new.map).take(chars).take_while(|(old, new)| old == new).count();
+    let text = format::spans_text(&new.spans);
+    text.char_indices().nth(mapped).map_or(text.len(), |(at, _)| at)
+}
+
 pub struct Rendering {
     flags: Flags,
     base: Style,
@@ -251,8 +311,9 @@ impl Markdown {
         }
     }
 
-    fn apply(&mut self, update: &Update, end: usize, settling: bool, look: (Flags, Style)) {
+    fn apply(&mut self, update: &Update, end: usize, settling: bool, look: (Flags, Style)) -> usize {
         self.adapter.apply_update(update);
+        let mut first = self.blocks.len();
         let normal = &self.normal;
         let rendered = |events: &[Event<'static>], range: Range<usize>| {
             let fences = normal.place_fences(fenced(events, (&normal.text, range.clone())), end);
@@ -267,8 +328,10 @@ impl Markdown {
         }
         for id in &update.invalidated {
             let events = self.adapter.committed_events(*id).unwrap_or(&[]);
-            if let Some((_, range, drawn)) = self.blocks.iter_mut().find(|(each, ..)| each == id) {
+            if let Some(at) = self.blocks.iter().position(|(each, ..)| each == id) {
+                let (_, range, drawn) = &mut self.blocks[at];
                 *drawn = rendered(events, range.clone());
+                first = first.min(at);
             }
         }
         self.pending = match &update.pending {
@@ -279,6 +342,23 @@ impl Markdown {
             }
             None => Default::default(),
         };
+        first
+    }
+
+    fn change(&self, first: usize, count: usize, pending: &Drawn) -> Changed {
+        let before = self.blocks[..first].iter().map(|(.., (lines, _))| lines.as_slice());
+        let (mut start, mut shown) = (0, false);
+        for block in before.filter(|block| !block.is_empty()) {
+            start += block.len() + usize::from(shown);
+            shown = true;
+        }
+        if first < count {
+            return Changed { line: start, kept: 0 };
+        }
+        let after = self.blocks[count..].iter().map(|(.., (lines, _))| lines.as_slice());
+        let new = joined(after.chain([self.pending.0.as_slice()]), shown);
+        let change = changed(&joined([pending.0.as_slice()].into_iter(), shown), &new);
+        Changed { line: start + change.line, ..change }
     }
 }
 
@@ -293,7 +373,7 @@ impl Rendering {
         }
     }
 
-    pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) -> bool {
+    pub fn update(&mut self, text: &str, base: Style, flags: Flags, streaming: bool) -> Option<Changed> {
         let grown = text.starts_with(self.text.as_str()) && !(self.finished && text != self.text);
         let fresh = flags != self.flags || base != self.base || !grown;
         if fresh {
@@ -301,49 +381,43 @@ impl Rendering {
         }
         let rest = &text[self.text.len()..];
         let finishing = !streaming && !self.finished && matches!(self.body, Body::Markdown(_));
-        match &mut self.body {
+        if !(fresh || !rest.is_empty() || finishing) {
+            return None;
+        }
+        let change = match &mut self.body {
             Body::Markdown(markdown) => {
+                let (count, pending) = (markdown.blocks.len(), std::mem::take(&mut markdown.pending));
+                let mut first = count;
                 if !rest.is_empty() {
                     markdown.normal.feed(rest, self.text.len());
                     let update = markdown.stream.append(rest);
-                    markdown.apply(&update, text.len(), !streaming, (self.flags, self.base));
+                    first = first.min(markdown.apply(&update, text.len(), !streaming, (self.flags, self.base)));
                 }
                 if !streaming && !self.finished {
                     markdown.normal.finish();
                     let update = markdown.stream.finalize();
-                    markdown.apply(&update, text.len(), false, (self.flags, self.base));
+                    first = first.min(markdown.apply(&update, text.len(), false, (self.flags, self.base)));
                     self.finished = true;
                 }
+                markdown.change(first, count, &pending)
             }
             Body::Plain(lines) => {
-                if !rest.is_empty() {
-                    *lines = plain(text, self.flags, self.base);
-                }
+                let old = std::mem::replace(lines, plain(text, self.flags, self.base));
+                changed(&old.iter().collect::<Vec<_>>(), &lines.iter().collect::<Vec<_>>())
             }
-        }
-        let changed = fresh || !rest.is_empty() || finishing;
-        if !rest.is_empty() {
-            self.text.push_str(rest);
-        }
-        changed
+        };
+        self.text.push_str(rest);
+        Some(change)
     }
 
     pub fn lines(&self) -> Vec<&Line> {
-        let blocks: Vec<&[Line]> = match &self.body {
-            Body::Plain(lines) => vec![lines],
-            Body::Markdown(markdown) => (markdown.blocks.iter())
-                .map(|(.., (lines, _))| lines.as_slice())
-                .chain([markdown.pending.0.as_slice()])
-                .collect(),
-        };
-        let mut lines = Vec::new();
-        for block in blocks.into_iter().filter(|block| !block.is_empty()) {
-            if !lines.is_empty() {
-                lines.push(&BLANK);
+        match &self.body {
+            Body::Plain(lines) => lines.iter().collect(),
+            Body::Markdown(markdown) => {
+                let blocks = markdown.blocks.iter().map(|(.., (lines, _))| lines.as_slice());
+                joined(blocks.chain([markdown.pending.0.as_slice()]), false)
             }
-            lines.extend(block);
         }
-        lines
     }
 
     pub fn line(&self, mut n: usize) -> Option<&Line> {

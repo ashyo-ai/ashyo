@@ -86,10 +86,13 @@ pub type Spot = (usize, usize);
 
 pub type Point = (usize, usize, usize);
 
+type Editing = (u64, usize, Option<Range<usize>>);
+
 #[derive(PartialEq)]
 pub struct Shown {
     chat: String,
     revised: u64,
+    edit: Option<Editing>,
     mark: Option<(usize, usize)>,
     open: Option<bool>,
     notes: usize,
@@ -237,11 +240,14 @@ impl App {
     }
 
     fn shown(&self, visible: usize) -> Option<Shown> {
-        let chat = self.chat.as_ref().filter(|chat| chat.live.is_none() && chat.edit.is_none())?;
+        let chat = self.chat.as_ref().filter(|chat| chat.live.is_none())?;
         let (view, look) = (&self.transcript, self.look());
+        let edit =
+            chat.edit.as_ref().map(|edit| (edit.editor.changed(), edit.editor.cursor(), edit.editor.selection()));
         Some(Shown {
             chat: chat.id.clone(),
             revised: chat.revised(),
+            edit,
             mark: chat.selection(),
             open: chat.open,
             notes: chat.notes.len(),
