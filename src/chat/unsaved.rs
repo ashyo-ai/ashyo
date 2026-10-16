@@ -58,10 +58,6 @@ impl Unsaved {
         &self.removed
     }
 
-    pub(super) fn is_changed(&self, id: &str) -> bool {
-        self.changed.contains(id)
-    }
-
     pub(super) fn is_appended(&self, id: &str) -> bool {
         self.appended.contains(id)
     }
@@ -146,7 +142,9 @@ impl Unsaved {
 pub(crate) struct Commit {
     pub(crate) meta: Meta,
     pub(crate) state: State,
+    pub(crate) whole: bool,
     pub(crate) turns: Arc<Vec<Turn>>,
+    pub(crate) removed: Vec<String>,
     pub(crate) unsaved: Unsaved,
     pub(crate) records: Vec<(String, String, String, Arc<Snapshot>)>,
     saved_before: Option<Timestamp>,
@@ -194,9 +192,9 @@ impl Chat {
     }
 
     pub fn save(&mut self, path: &Path) -> Result<()> {
-        let commit = self.take_commit();
+        let commit = self.take_commit(path);
         match super::database::commit(path, &commit) {
-            Ok(()) => {
+            Ok(_) => {
                 self.land_commit(&commit);
                 Ok(())
             }
@@ -207,7 +205,8 @@ impl Chat {
         }
     }
 
-    pub(crate) fn take_commit(&mut self) -> Commit {
+    pub(crate) fn take_commit(&mut self, path: &Path) -> Commit {
+        let whole = !path.exists();
         let saved_before = self.time_saved;
         self.time_saved = Some(Timestamp::now());
         let meta = self.meta();
@@ -221,7 +220,22 @@ impl Chat {
                 Some((id.clone(), made_for.to_owned(), turn.id.clone(), Arc::clone(snapshot)))
             })
             .collect();
-        Commit { meta, state: self.state.clone(), turns: Arc::clone(&self.turns), unsaved, records, saved_before }
+        let (turns, removed) = match whole {
+            true => (Arc::clone(&self.turns), Vec::new()),
+            false => self.touched_turns(&unsaved),
+        };
+        Commit { meta, state: self.state.clone(), whole, turns, removed, unsaved, records, saved_before }
+    }
+
+    fn touched_turns(&self, unsaved: &Unsaved) -> (Arc<Vec<Turn>>, Vec<String>) {
+        let mut touched: Vec<usize> = unsaved.touched().filter_map(|id| self.turn_index(id).ok()).collect();
+        touched.sort_unstable();
+        touched.dedup();
+        let at = self.at();
+        let present =
+            |id: &String| at.get(id).is_some_and(|&index| self.turns.get(index).is_some_and(|turn| turn.id == *id));
+        let removed = unsaved.removed().iter().filter(|id| !present(id)).cloned().collect();
+        (Arc::new(touched.into_iter().map(|index| self.turns[index].clone()).collect()), removed)
     }
 
     pub(crate) fn land_commit(&mut self, commit: &Commit) {
@@ -233,5 +247,48 @@ impl Chat {
             self.time_saved = commit.saved_before;
         }
         self.unsaved.restore(commit.unsaved);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+
+    use super::*;
+    use crate::chat::{Bundle, HumanMessage, Message};
+    use crate::config::Config;
+
+    #[test]
+    fn a_save_takes_only_the_touched_turns_and_leaves_the_chats_turn_list_its_own() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/touched");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("chat.db");
+        let mut chat = Chat::new(None);
+        let said = |chat: &mut Chat| {
+            chat.register_turn(Turn::new(Message::Human(HumanMessage::new(
+                chat,
+                &Config::default(),
+                "Hi.".to_owned(),
+            ))));
+            chat.turns.last().unwrap().id.clone()
+        };
+        let ids: Vec<String> = (0..4).map(|_| said(&mut chat)).collect();
+        chat.save(&path).unwrap();
+        chat.toggle_turn(&ids[3]).unwrap();
+        chat.toggle_turn(&ids[1]).unwrap();
+        let new = said(&mut chat);
+        chat.toggle_turn(&new).unwrap();
+        let taken = chat.take_commit(&path);
+        let written: Vec<&str> = taken.turns.iter().map(|turn| turn.id.as_str()).collect();
+        assert_eq!(written, [&ids[1], &ids[3], &new], "each touched turn once, in the chat's order");
+        let list = Arc::as_ptr(&chat.turns);
+        chat.toggle_turn(&ids[0]).unwrap();
+        assert_eq!(Arc::as_ptr(&chat.turns), list, "a change while the write is under way copies no turn list");
+        super::super::database::commit(&path, &taken).unwrap();
+        chat.land_commit(&taken);
+        chat.save(&path).unwrap();
+        assert_eq!(Bundle::open(&path).unwrap(), chat.to_bundle(), "the file reopens as the chat stands");
     }
 }

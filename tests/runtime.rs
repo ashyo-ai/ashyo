@@ -695,13 +695,17 @@ fn closing_a_chat_sweeps_its_context_records() {
     add_user_turn(&runtime, &id, "Continue.");
     let second = record_reply(&runtime, &id, "As you wish.");
     let path = scratch::saved(&runtime, &id);
+    assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
+    assert_eq!(runtime.flush(), Vec::<String>::new());
     add_stale_record(&path);
     assert_eq!(count_records(&path), 3);
 
-    assert!(!runtime.close_chat(&id).unwrap(), "written already, it closes at once");
+    runtime.open_chat(&id).unwrap();
+    add_user_turn(&runtime, &id, "Onward.");
+    assert!(runtime.close_chat(&id).unwrap(), "the new turn is left to the writer");
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)));
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(count_records(&path), 2);
+    assert_eq!(count_records(&path), 2, "a record left from before the chat was opened");
 
     runtime.open_chat(&id).unwrap();
     let itemization = runtime.read_message_itemization(&id, &second).unwrap();
@@ -717,9 +721,13 @@ fn the_context_gc_task_sweeps_the_records_of_open_chats() {
     let id = runtime.create_chat(None);
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Begin.");
-    record_reply(&runtime, &id, "Very well.");
+    let reply = record_reply(&runtime, &id, "Very well.");
+    scratch::saved(&runtime, &id);
+    let chat = runtime.open_chat(&id).unwrap();
+    let continued = full_snapshot(&chat, &runtime.config(), RequestType::CompletionContinue, None);
+    runtime.with_chat(&id, |chat| chat.keep_snapshot(&reply, continued)).unwrap();
     let path = scratch::saved(&runtime, &id);
-    add_stale_record(&path);
+    assert_eq!(count_records(&path), 2, "a reply recorded again, as a continue records it, leaves its old record");
     let looping = run_loop(&runtime);
     wait_until("the context-gc task never ran", || count_records(&path) == 1);
     runtime.stop();

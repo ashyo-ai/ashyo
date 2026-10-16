@@ -253,7 +253,7 @@ mod tests {
         };
         let held = (ItemizationStatus::InMemory, RequestType::CompletionContinue);
         assert_eq!(itemize(&chat), held, "the file holds the earlier prompt's record");
-        let commit = chat.take_commit();
+        let commit = chat.take_commit(&path);
         assert_eq!(itemize(&chat), held, "while its write is under way");
         chat::commit(&path, &commit).unwrap();
         chat.land_commit(&commit);
@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
         let (path, _, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
-        let commit = chat.take_commit();
+        let commit = chat.take_commit(&path);
         let reply_turn = chat.message_turn(&reply).unwrap().id.clone();
         chat.move_turns(&[&reply_turn], 0).unwrap();
         let copy = chat.path()[0].alternates[0].id().to_owned();
@@ -277,7 +277,7 @@ mod tests {
         let (path, _, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
         chat.save(&path).unwrap();
         moved(&mut chat, 2, 1);
-        let commit = chat.take_commit();
+        let commit = chat.take_commit(&path);
         let second = moved(&mut chat, 1, 0);
         chat.restore_commit(commit);
         chat.save(&path).unwrap();
@@ -290,7 +290,7 @@ mod tests {
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
         moved(&mut chat, 3, 1);
-        let commit = chat.take_commit();
+        let commit = chat.take_commit(&path);
         chat::commit(&path, &commit).unwrap();
         let second = moved(&mut chat, 1, 0);
         chat.land_commit(&commit);

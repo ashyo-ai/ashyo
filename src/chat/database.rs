@@ -361,6 +361,7 @@ pub(crate) struct Texts {
     newest: Option<(i64, i64)>,
     compressor: Compressor<'static>,
     untrainable: bool,
+    orphaning: bool,
 }
 
 impl Texts {
@@ -375,7 +376,8 @@ impl Texts {
             Some((_, _, data)) => Compressor::with_dictionary(LEVEL, data)?,
             None => Compressor::new(LEVEL)?,
         };
-        Ok(Texts { size, newest: newest.map(|(id, size, _)| (id, size)), compressor, untrainable: false })
+        let newest = newest.map(|(id, size, _)| (id, size));
+        Ok(Texts { size, newest, compressor, untrainable: false, orphaning: false })
     }
 
     pub(crate) fn put(&mut self, connection: &Connection, text: &str) -> Done<Option<i64>> {
@@ -383,12 +385,22 @@ impl Texts {
     }
 
     pub(crate) fn put_hashed(&mut self, connection: &Connection, text: &str, hash: [u8; 16]) -> Done<Option<i64>> {
+        Ok(self.store(connection, text, hash)?.map(|(id, _)| id))
+    }
+
+    pub(crate) fn put_unheld(&mut self, connection: &Connection, text: &str, hash: [u8; 16]) -> Done<()> {
+        let stored = self.store(connection, text, hash)?;
+        self.orphaning |= stored.is_some_and(|(_, added)| added);
+        Ok(())
+    }
+
+    fn store(&mut self, connection: &Connection, text: &str, hash: [u8; 16]) -> Done<Option<(i64, bool)>> {
         if text.is_empty() {
             return Ok(None);
         }
         let known = connection.query_row("SELECT id FROM text WHERE hash = ?1", [&hash[..]], |row| row.get(0));
         if let Some(id) = known.optional()? {
-            return Ok(Some(id));
+            return Ok(Some((id, false)));
         }
         let threshold = self.newest.map_or(FIRST_DICTIONARY, |(_, size)| size.saturating_mul(2));
         if self.size >= threshold && !self.untrainable {
@@ -401,7 +413,7 @@ impl Texts {
             params![&hash[..], size, self.newest.map(|(id, _)| id), data],
         )?;
         self.size += size;
-        Ok(Some(connection.last_insert_rowid()))
+        Ok(Some((connection.last_insert_rowid(), true)))
     }
 
     fn train(&mut self, connection: &Connection) -> Done<()> {
@@ -424,6 +436,7 @@ impl Texts {
                 connection
                     .execute("INSERT INTO dictionary (size, data) VALUES (?1, ?2)", params![self.size, &dictionary])?;
                 self.compressor = Compressor::with_dictionary(LEVEL, &dictionary)?;
+                self.orphaning |= self.newest.is_some();
                 self.newest = Some((connection.last_insert_rowid(), self.size));
                 info!("Trained a text dictionary from {} of {rows} texts holding {} bytes", samples.len(), self.size);
             }
@@ -518,9 +531,11 @@ struct Rows<'t> {
     update_turn: Statement<'t>,
     delete_turn: Statement<'t>,
     upsert_message: Statement<'t>,
+    stored_texts: Statement<'t>,
     messages_of: Statement<'t>,
     delete_message: Statement<'t>,
     delete_messages_of: Statement<'t>,
+    orphaning: bool,
 }
 
 impl<'t> Rows<'t> {
@@ -542,9 +557,11 @@ impl<'t> Rows<'t> {
             )?,
             delete_turn: connection.prepare("DELETE FROM turn WHERE id = ?1")?,
             upsert_message: connection.prepare(&upsert)?,
+            stored_texts: connection.prepare("SELECT content, reasoning FROM message WHERE id = ?1")?,
             messages_of: connection.prepare("SELECT id FROM message WHERE turn = ?1")?,
             delete_message: connection.prepare("DELETE FROM message WHERE id = ?1")?,
             delete_messages_of: connection.prepare("DELETE FROM message WHERE turn = ?1")?,
+            orphaning: false,
         })
     }
 
@@ -579,7 +596,7 @@ impl<'t> Rows<'t> {
 
     fn delete(&mut self, id: &str) -> Done<()> {
         let id = uuid(id)?;
-        self.delete_messages_of.execute([&id[..]])?;
+        self.orphaning |= self.delete_messages_of.execute([&id[..]])? > 0;
         self.delete_turn.execute([&id[..]])?;
         Ok(())
     }
@@ -595,6 +612,13 @@ impl<'t> Rows<'t> {
                 Message::Model(model) => Some(model),
             };
             let reasoning = model.map(|model| texts.put(connection, &model.reasoning)).transpose()?.flatten();
+            if existing {
+                let stored = self.stored_texts.query_row([&id[..]], |row| Ok([row.get(0)?, row.get(1)?])).optional()?;
+                let replaced = |was: Option<i64>, now: Option<i64>| was.is_some_and(|was| Some(was) != now);
+                self.orphaning |= stored.is_some_and(|[content_was, reasoning_was]| {
+                    replaced(content_was, content) || replaced(reasoning_was, reasoning)
+                });
+            }
             let tokens = |tokens: Option<u64>| tokens.map(int).transpose();
             let model_tokens = |tokens: fn(&ModelMessage) -> u64| model.map(|model| int(tokens(model))).transpose();
             authored!(message, m => self.upsert_message.execute(params![
@@ -631,6 +655,7 @@ impl<'t> Rows<'t> {
                     Err(_) => true,
                 })
                 .collect::<rusqlite::Result<_>>()?;
+            self.orphaning |= !stale.is_empty();
             for id in stale {
                 self.delete_message.execute([id])?;
             }
@@ -639,7 +664,8 @@ impl<'t> Rows<'t> {
     }
 }
 
-fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
+fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
+    let whole = commit.whole;
     if whole {
         insert_chat(tx, &commit.meta, &commit.state)?;
     }
@@ -653,50 +679,45 @@ fn write_commit(tx: &Transaction, commit: &Commit, whole: bool) -> Done<()> {
             copied.push((uuid(copy)?, record));
         }
     }
-    drop(records);
     let mut rows = Rows::prepare(tx)?;
     let mut seq: i64 =
         if whole { 0 } else { tx.query_row("SELECT coalesce(max(seq) + 1, 0) FROM turn", [], |row| row.get(0))? };
     for turn in commit.turns.iter() {
-        if whole || unsaved.is_appended(&turn.id) {
+        if whole || unsaved.is_appended(&turn.id) || !rows.update_turn(turn)? {
             rows.insert_turn(turn, seq)?;
             seq += 1;
-        } else if unsaved.is_changed(&turn.id) {
-            if !rows.update_turn(turn)? {
-                rows.insert_turn(turn, seq)?;
-                seq += 1;
-            }
-        } else {
-            continue;
         }
         rows.write_messages(tx, &mut texts, turn, !whole)?;
     }
+    let mut orphaning = false;
     for (message, made_for, turn, snapshot) in &commit.records {
         let record = write_context_record(tx, &mut texts, made_for, turn, snapshot)?;
-        tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &uuid(message)?[..]])?;
+        let id = uuid(message)?;
+        let stored: Option<Option<i64>> = records.query_row([&id[..]], |row| row.get(0)).optional()?;
+        orphaning |= stored != Some(None);
+        tx.execute("UPDATE message SET record = ?1 WHERE id = ?2", params![record, &id[..]])?;
     }
     for (copy, record) in copied {
         let sql = "UPDATE message SET record = ?2 WHERE id = ?1 AND record IS NULL";
         tx.execute(sql, params![&copy[..], record])?;
     }
-    if !whole && !unsaved.removed().is_empty() {
-        let present: HashSet<&str> = commit.turns.iter().map(|turn| turn.id.as_str()).collect();
-        for id in unsaved.removed().iter().filter(|id| !present.contains(id.as_str())) {
-            rows.delete(id)?;
-        }
+    for id in &commit.removed {
+        rows.delete(id)?;
     }
+    orphaning |= rows.orphaning;
     drop(rows);
     if !whole {
         let bare = "NOT EXISTS (SELECT 1 FROM turn WHERE parent = ?1 OR first_turn = ?1 OR last_turn = ?1)";
         for id in unsaved.bare() {
-            tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [&uuid(id)?[..]])?;
+            orphaning |= tx.execute(&format!("DELETE FROM message WHERE turn = ?1 AND {bare}"), [&uuid(id)?[..]])? > 0;
             tx.execute(&format!("DELETE FROM turn WHERE id = ?1 AND {bare}"), [&uuid(id)?[..]])?;
         }
         let named = (!unsaved.bare().is_empty()).then(|| participants(tx)).transpose()?;
         let named = named.map(|[personas, characters]| Meta { personas, characters, ..commit.meta.clone() });
         update_chat(tx, named.as_ref().unwrap_or(&commit.meta), &commit.state)?;
     }
-    texts.finish(tx)
+    texts.finish(tx)?;
+    Ok(orphaning || texts.orphaning)
 }
 
 fn participants(connection: &Connection) -> Done<[Vec<String>; 2]> {
@@ -718,10 +739,10 @@ fn participants(connection: &Connection) -> Done<[Vec<String>; 2]> {
     Ok(names)
 }
 
-pub(crate) fn commit(path: &Path, commit: &Commit) -> Result<()> {
-    let written = match path.exists() {
-        true => update(path, |tx| write_commit(tx, commit, false)),
-        false => create(path, |tx| write_commit(tx, commit, true)),
+pub(crate) fn commit(path: &Path, commit: &Commit) -> Result<bool> {
+    let written = match commit.whole {
+        true => create(path, |tx| write_commit(tx, commit)),
+        false => update(path, |tx| write_commit(tx, commit)),
     };
     written.map_err(|fault| fault.at(path))
 }
@@ -752,23 +773,35 @@ pub(crate) fn rewrite_state(path: &Path, change: impl FnOnce(&mut State) -> bool
     rewritten.map_err(|fault| fault.at(path))
 }
 
+fn free_pages(connection: &Connection) -> Done<()> {
+    let mut vacuum = connection.prepare("PRAGMA incremental_vacuum")?;
+    let mut freed = vacuum.query([])?;
+    while freed.next()?.is_some() {}
+    Ok(())
+}
+
 pub fn sweep(path: &Path, id: &str) -> Result<()> {
     let swept = || -> Done<_> {
         let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = connection.transaction()?;
         let swept = sweep_chat_context(&tx)?;
         tx.commit()?;
-        {
-            let mut vacuum = connection.prepare("PRAGMA incremental_vacuum")?;
-            let mut freed = vacuum.query([])?;
-            while freed.next()?.is_some() {}
-        }
+        free_pages(&connection)?;
         close(connection)?;
         Ok(swept)
     };
     let swept = swept().map_err(|fault| fault.at(path))?;
     info!("Swept the context store of chat {id}: removed {swept}");
     Ok(())
+}
+
+pub(crate) fn vacuum(path: &Path) -> Result<()> {
+    let vacuumed = || -> Done<()> {
+        let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        free_pages(&connection)?;
+        close(connection)
+    };
+    vacuumed().map_err(|fault| fault.at(path))
 }
 
 const TURN_COLUMNS: &str =
@@ -1392,5 +1425,111 @@ impl Database {
             }
             Ok(records)
         })())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+    use crate::chat::{Chat, HumanMessage, ModelMessage, SettingsPatch};
+    use crate::config::{Config, ProviderKey};
+    use crate::context::{Plan, RequestType, Snapshot, Transcript, hash_context_content, sweep_chat_context};
+    use crate::prompt::Inputs;
+
+    const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
+    const ONE_TEXT: &str = "0 records, 0 items, 1 texts and 0 dictionaries";
+
+    fn file(name: &str) -> PathBuf {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/orphaning").join(name);
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("chat.db")
+    }
+
+    fn saved(chat: &mut Chat, path: &Path, what: &str, expected: (bool, &str)) {
+        let taken = chat.take_commit(path);
+        let orphaning = commit(path, &taken).unwrap();
+        chat.land_commit(&taken);
+        let mut connection = Connection::open(path).unwrap();
+        let tx = connection.transaction().unwrap();
+        let swept = sweep_chat_context(&tx).unwrap().to_string();
+        tx.commit().unwrap();
+        assert_eq!((orphaning, swept.as_str()), expected, "{what}");
+    }
+
+    fn say(chat: &mut Chat, config: &Config, text: &str) -> String {
+        let message = HumanMessage::new(chat, config, text.to_owned());
+        let id = message.id.clone();
+        chat.register_turn(Turn::new(Message::Human(message)));
+        id
+    }
+
+    fn reply(chat: &mut Chat, config: &Config, text: &str) -> String {
+        let prompt = prompt(chat, config);
+        let mut message = ModelMessage::new(chat, config);
+        message.content = text.to_owned().into();
+        let id = message.id.clone();
+        chat.register_turn(Turn::new(Message::Model(message)));
+        chat.keep_snapshot(&id, prompt);
+        id
+    }
+
+    fn prompt(chat: &Chat, config: &Config) -> Snapshot {
+        let inputs = Inputs::freeze(chat, config).unwrap();
+        let transcript = Transcript::new(chat, None, None);
+        let mut snapshot =
+            Snapshot::frame((chat, &transcript), config, inputs, None, RequestType::Completion, None).unwrap();
+        let mut candidates = std::mem::take(&mut snapshot.plan.candidates);
+        candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
+        snapshot.plan = Plan::new(candidates);
+        snapshot
+    }
+
+    #[test]
+    fn a_save_calls_for_a_scan_only_when_it_can_leave_rows_that_nothing_holds() {
+        let mut config = Config::default();
+        let mut chat = Chat::new(None);
+        let provider = SettingsPatch { connection_provider: Some(ProviderKey::all().next()), ..Default::default() };
+        chat.update_settings(&mut config, &provider).unwrap();
+        let path = file("changes");
+        let hello = say(&mut chat, &config, "Hello.");
+        let answer = reply(&mut chat, &config, "Hi.");
+        saved(&mut chat, &path, "a new chat with a recorded reply", (false, NOTHING));
+        let more = say(&mut chat, &config, "More.");
+        saved(&mut chat, &path, "an appended turn", (false, NOTHING));
+        assert!(chat.stamp_message(&hello, 2, hash_context_content("Hello.")));
+        saved(&mut chat, &path, "a token stamp", (false, NOTHING));
+        chat.edit_reasoning(&answer, "Hmm.".to_owned()).unwrap();
+        saved(&mut chat, &path, "reasoning where there was none", (false, NOTHING));
+        chat.edit_reasoning(&answer, "Aha.".to_owned()).unwrap();
+        saved(&mut chat, &path, "reasoning replaced", (true, ONE_TEXT));
+        chat.edit_message(&config, &more, "Less.").unwrap();
+        saved(&mut chat, &path, "a saved message edited", (true, ONE_TEXT));
+        let other = Message::Human(HumanMessage::new(&chat, &config, "Other.".to_owned()));
+        *chat.find_message_mut(&more).unwrap() = other;
+        saved(&mut chat, &path, "a saved message replaced", (true, ONE_TEXT));
+        chat.keep_snapshot(&answer, prompt(&chat, &config));
+        saved(&mut chat, &path, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
+        let draft = say(&mut chat, &config, "Draft.");
+        reply(&mut chat, &config, "Noted.");
+        chat.edit_message(&config, &draft, "Final.").unwrap();
+        saved(&mut chat, &path, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
+
+        let mut long = Chat::new(None);
+        let path = file("dictionary");
+        let dictionaries = || -> i64 {
+            Connection::open(&path).unwrap().query_row("SELECT count(*) FROM dictionary", [], |row| row.get(0)).unwrap()
+        };
+        for (seeds, trained, expected) in [(0..240, 1, (false, NOTHING)), (240..480, 2, (true, NOTHING))] {
+            for seed in seeds {
+                let words: Vec<String> =
+                    (0..1200_u64).map(|n| (seed * 7919 + n * 104_729 % 1_000_003).to_string()).collect();
+                say(&mut long, &config, &words.join(" "));
+            }
+            saved(&mut long, &path, &format!("a save that trains dictionary {trained}"), expected);
+            assert_eq!(dictionaries(), trained);
+        }
     }
 }

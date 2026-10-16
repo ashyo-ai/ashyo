@@ -82,10 +82,12 @@ pub(crate) fn sweep_chat_context(connection: &Connection) -> Done<Swept> {
                 hashes.insert(hash.to_owned());
             }
         }
+        let mut live: HashSet<i64> = HashSet::new();
         let mut statement = connection.prepare("SELECT content, reasoning FROM message")?;
-        let texts = statement.query_map([], |row| Ok([row.get::<_, Option<i64>>(0)?, row.get(1)?]))?;
-        let mut live: HashSet<i64> =
-            texts.collect::<rusqlite::Result<Vec<_>>>()?.into_iter().flatten().flatten().collect();
+        let mut texts = statement.query([])?;
+        while let Some(row) = texts.next()? {
+            live.extend([row.get::<_, Option<i64>>(0)?, row.get(1)?].into_iter().flatten());
+        }
         for key in hashes.iter().filter_map(|hash| hash_bytes(hash)) {
             let sql = "SELECT id FROM text WHERE hash = ?1";
             live.extend(connection.query_row(sql, [&key[..]], |row| row.get::<_, i64>(0)).optional()?);

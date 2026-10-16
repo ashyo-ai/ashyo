@@ -1333,9 +1333,15 @@ mod tests {
                     read.close_load();
                 }
             }
-            read.save(&path).unwrap();
-            let reopened = Chat::load(&path, &config).unwrap();
             let kept = hung || ending == "failed";
+            let taken = read.take_commit(&path);
+            assert_eq!(
+                crate::chat::commit(&path, &taken).unwrap(),
+                !kept,
+                "{what}: a scan called for when the greeting's rows go"
+            );
+            read.land_commit(&taken);
+            let reopened = Chat::load(&path, &config).unwrap();
             assert_eq!(reopened.find_turn(&greeting).is_ok(), kept, "{what}: as a reopen reads it");
             let (stored, meta) = (crate::chat::listing(&path).unwrap(), reopened.meta());
             assert_eq!((stored.personas, stored.characters), (meta.personas, meta.characters), "{what}: its names");

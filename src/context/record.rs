@@ -222,7 +222,11 @@ pub(crate) fn write_context_record(
     let mut seqs = Vec::new();
     for item in snapshot.plan.selected_items() {
         let key = hash(&item.content);
-        texts.put_hashed(connection, &item.content, key)?;
+        if item.kind == CandidateKind::ChatMessage {
+            texts.put_unheld(connection, &item.content, key)?;
+        } else {
+            texts.put_hashed(connection, &item.content, key)?;
+        }
         let entry = ItemEntry::of(&item, hex(&key));
         seqs.push(item_seq(connection, &serde_json::to_string(&entry).expect("an item entry encodes as JSON"))?);
     }

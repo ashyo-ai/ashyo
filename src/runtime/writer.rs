@@ -71,7 +71,8 @@ impl Runtime {
             let commits: Vec<(PathBuf, Commit)> = (paths.into_iter())
                 .filter_map(|(id, path)| {
                     let chat = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
-                    Some((path, chat.take_commit()))
+                    let commit = chat.take_commit(&path);
+                    Some((path, commit))
                 })
                 .collect();
             shared.writing.extend(commits.iter().map(|(_, commit)| commit.meta.id.clone()));
@@ -116,10 +117,13 @@ impl Runtime {
         let shared = &mut *guard;
         shared.writing.retain(|writing| *writing != id);
         match written {
-            Ok(()) => {
+            Ok(orphaning) => {
                 info!("Saved chat {id}");
                 shared.failing.remove(&id);
                 shared.unswept.insert(id.clone());
+                if orphaning {
+                    shared.orphaned.insert(id.clone());
+                }
                 if let Some(chat) = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
                     chat.land_commit(&commit);
                 }
@@ -209,7 +213,7 @@ impl Runtime {
 
     fn sweep_written(&self, ids: &[String]) -> usize {
         for (index, id) in ids.iter().enumerate() {
-            let path = {
+            let (path, scan) = {
                 let mut shared = self.lock();
                 if shared.streams() {
                     return index;
@@ -219,14 +223,22 @@ impl Runtime {
                     continue;
                 }
                 shared.sweeping.push(id.clone());
-                shared.catalog.get(id).map(|entry| entry.path.clone())
+                (shared.catalog.get(id).map(|entry| entry.path.clone()), shared.orphaned.remove(id))
             };
-            if let Some(path) = path.filter(|path| path.is_file())
-                && let Err(failure) = chat::sweep(&path, id)
-            {
+            let swept = match path.filter(|path| path.is_file()) {
+                Some(path) if scan => chat::sweep(&path, id),
+                Some(path) => chat::vacuum(&path),
+                None => Ok(()),
+            };
+            let failed = swept.is_err();
+            if let Err(failure) = swept {
                 error!("Could not sweep the context store of chat {id}: {}", Chain(&failure));
             }
-            self.lock().sweeping.retain(|sweeping| sweeping != id);
+            let mut shared = self.lock();
+            if failed && scan {
+                shared.orphaned.insert(id.clone());
+            }
+            shared.sweeping.retain(|sweeping| sweeping != id);
         }
         ids.len()
     }

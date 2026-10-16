@@ -333,35 +333,68 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
 }
 
 #[test]
-fn only_a_chat_written_since_its_last_sweep_is_swept_again() {
+fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
     let runtime = test_runtime("sweep", "written");
     let id = runtime.create_chat(None);
-    runtime.rename_chat(&id, "Tea").unwrap();
+    let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().message.unwrap().id;
+    let hello = said("Hello.");
     assert!(runtime.flush().is_empty());
     let path = runtime.catalog_entry(&id).unwrap().path;
-    let stale = || {
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.execute("INSERT INTO record (data) VALUES ('{\"version\":0}')", []).unwrap();
-    };
-    let records = || -> i64 {
-        let connection = rusqlite::Connection::open(&path).unwrap();
-        connection.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap()
-    };
+    let run = |sql: &str| rusqlite::Connection::open(&path).unwrap().execute_batch(sql).unwrap();
+    let count =
+        |sql: &str| -> i64 { rusqlite::Connection::open(&path).unwrap().query_row(sql, [], |row| row.get(0)).unwrap() };
+    let stale = || run("INSERT INTO record (data) VALUES ('{\"version\":0}')");
+    let (records, free) = ("SELECT count(*) FROM record", "PRAGMA freelist_count");
+    let marked = || runtime.lock().orphaned.contains(&id);
+    stale();
+    run("CREATE TABLE junk (data); INSERT INTO junk VALUES (zeroblob(1048576)); DROP TABLE junk;");
+    said("Again.");
+    assert!(runtime.flush().is_empty());
+    assert!(
+        !marked() && count(free) > 0,
+        "a save that only appends leaves the chat unmarked, with free pages to return"
+    );
+    runtime.sweep_open_chats();
+    assert_eq!((count(records), count(free)), (1, 0), "its sweep returns the free pages and skips the scan");
+    runtime.edit_message(&id, &hello, "Goodbye.").unwrap();
+    assert!(runtime.flush().is_empty());
+    assert!(marked(), "an edit of a saved message marks the chat");
+    runtime.sweep_open_chats();
+    assert_eq!((count(records), marked()), (0, false), "its sweep scans");
     stale();
     runtime.sweep_open_chats();
-    assert_eq!(records(), 0, "swept after its write");
-    stale();
-    runtime.sweep_open_chats();
-    assert_eq!(records(), 1, "not again until it is written");
-    runtime.rename_chat(&id, "Coffee").unwrap();
+    assert_eq!(count(records), 1, "not again until it is written");
+    runtime.edit_message(&id, &hello, "Farewell.").unwrap();
     assert!(runtime.flush().is_empty());
     let streaming = runtime.create_chat(None);
     runtime.with_chat(&streaming, |chat| chat.streaming = true).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(records(), 1, "not while a reply streams");
+    assert_eq!(count(records), 1, "not while a reply streams");
     runtime.with_chat(&streaming, |chat| chat.streaming = false).unwrap();
     runtime.sweep_open_chats();
-    assert_eq!(records(), 0, "swept after the next write, once the reply ends");
+    assert_eq!(count(records), 0, "swept after the next write, once the reply ends");
+}
+
+#[test]
+fn a_settings_change_keeps_the_chats_tally() {
+    let read = |count: usize| {
+        let runtime = test_runtime("settings", &format!("tally-{count}"));
+        let id = runtime.create_chat(None);
+        for _ in 0..count {
+            runtime.add_message(&id, chat::Role::User, "Hi.").unwrap();
+        }
+        assert!(runtime.flush().is_empty());
+        runtime.with_chat(&id, |chat| chat.meta()).unwrap();
+        let before = chat::READ_TURNS.with(std::cell::Cell::get);
+        runtime.update_chat_settings(&id, &chat::SettingsPatch::default()).unwrap();
+        runtime.with_chat(&id, |chat| chat.meta()).unwrap();
+        chat::READ_TURNS.with(std::cell::Cell::get) - before
+    };
+    assert_eq!(
+        read(20),
+        read(200),
+        "the names after a settings change read as many turns in a short chat as in a long one"
+    );
 }
 
 #[test]

@@ -118,6 +118,7 @@ struct Shared {
     loading: Vec<String>,
     failing: HashSet<String>,
     unswept: HashSet<String>,
+    orphaned: HashSet<String>,
     next_write: Instant,
     openings: u64,
     requests: u64,
@@ -309,6 +310,7 @@ impl Runtime {
                     loading: Vec::new(),
                     failing: HashSet::new(),
                     unswept: HashSet::new(),
+                    orphaned: HashSet::new(),
                     next_write: Instant::now() + writer::WRITE_INTERVAL,
                     openings: 0,
                     requests: 0,
@@ -602,6 +604,7 @@ impl Runtime {
             let chat = shared.opening(chat);
             opening = chat.opening;
             shared.registered_chats.insert(id.to_owned(), chat);
+            shared.orphaned.insert(id.to_owned());
             info!("Opened chat {id}");
         }
         self.start_connection_metadata_refresh(id);
@@ -692,6 +695,7 @@ impl Runtime {
         shared.catalog.remove(id);
         shared.cleanups.retain(|cleanup| cleanup != id);
         shared.unswept.remove(id);
+        shared.orphaned.remove(id);
         shared.failing.remove(id);
         shared.rewrites.retain(|rewrite| rewrite.id != id);
         chat::remove_files(&path).map_err(io_error(&path))?;
@@ -848,7 +852,6 @@ impl Runtime {
     ) -> Result<R> {
         let mut shared = self.lock();
         let shared = &mut *shared;
-        let temporary = shared.is_temporary(chat_id);
         let mut chat = shared.open_chat(chat_id).ok_or(Error::ChatNotLoaded)?.clone();
         let mut config = shared.config.clone();
         let result = change(&mut chat, &mut config)?;
@@ -859,11 +862,9 @@ impl Runtime {
             config.save(&self.paths.config_file)?;
             shared.config = config;
         }
-        if temporary {
-            shared.temporary_chat = Some(chat);
-        } else {
-            *shared.registered_chats.get_mut(chat_id).expect("the chat is open") = chat;
-        }
+        let open = shared.open_chat(chat_id).expect("the chat is open");
+        chat.tally = std::mem::take(&mut open.tally);
+        *open = chat;
         Ok(result)
     }
 

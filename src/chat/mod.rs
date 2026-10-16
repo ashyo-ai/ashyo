@@ -31,7 +31,7 @@ use serde_json::{Map, Value};
 
 pub use database::{Database, sweep};
 pub(crate) use database::{
-    Done, Reader, Texts, commit, file_name, hash, hash_bytes, hex, listing, remove_files, rewrite_state,
+    Done, Reader, Texts, commit, file_name, hash, hash_bytes, hex, listing, remove_files, rewrite_state, vacuum,
 };
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
