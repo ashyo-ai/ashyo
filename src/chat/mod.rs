@@ -9,6 +9,7 @@ macro_rules! authored {
 pub(crate) use authored;
 
 mod container;
+mod content;
 mod database;
 mod domain;
 mod error;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+pub use content::Text;
 pub use database::{Database, sweep};
 pub(crate) use database::{
     Done, Reader, Texts, commit, file_name, hash, hash_bytes, hex, listing, remove_files, rewrite_state, vacuum,
@@ -197,7 +199,7 @@ pub struct HumanMessage {
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub content: Arc<String>,
+    pub content: Arc<Text>,
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
     pub moved: bool,
@@ -210,7 +212,7 @@ pub struct ModelMessage {
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub content: Arc<String>,
+    pub content: Arc<Text>,
     pub content_tokens: Option<u64>,
     pub content_hash: Option<String>,
     pub provider: Option<String>,

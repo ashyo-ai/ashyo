@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::chat::{self, Branched, Chat, Message, Role, Timestamp, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, TreeViewKind, Turn, authored};
 use crate::config::Config;
 use crate::context::hash_context_content;
 
@@ -42,7 +42,7 @@ pub struct TreeTurnView {
     pub parent: Option<usize>,
     pub shares: Option<TreeLink>,
     pub role: Option<Role>,
-    pub content: Arc<String>,
+    pub content: Arc<Text>,
     pub label: Option<String>,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
@@ -94,7 +94,7 @@ pub struct MessageView {
     pub participant: String,
     pub time_created: Timestamp,
     pub time_modified: Option<Timestamp>,
-    pub content: String,
+    pub content: Arc<Text>,
     pub content_tokens: Option<u64>,
     pub generated: bool,
     pub model: Option<ModelView>,
@@ -122,8 +122,8 @@ fn current(count: Option<u64>, current: bool) -> Option<u64> {
 
 impl MessageView {
     pub(crate) fn new(message: &Message) -> MessageView {
-        let (content_tokens, content_hash) = message.content_tokens();
-        let content_current = count_current(content_hash, message.content());
+        let (content_tokens, _) = message.content_tokens();
+        let content_current = message.content_current();
         let model = match message {
             Message::Human(_) => None,
             Message::Model(message) => {
@@ -153,7 +153,7 @@ impl MessageView {
             participant: participant.clone(),
             time_created,
             time_modified,
-            content: message.content().to_owned(),
+            content: Arc::clone(message.text()),
             content_tokens: current(content_tokens, content_current),
             generated: model.is_some(),
             model,
@@ -177,9 +177,14 @@ impl TurnView {
 
 impl BranchView {
     pub(crate) fn new(chat: &Chat, branched: Branched) -> chat::Result<BranchView> {
-        let from = branched.from;
+        let path = if branched.copies.is_empty() { Vec::new() } else { chat.path() };
+        let (from, above) = (branched.from, chat.above());
         let copies = (branched.copies.into_iter().enumerate())
-            .map(|(at, (original, copy))| Ok((original, TurnView::new(chat.find_turn(&copy)?, from + at))))
+            .map(|(at, (original, copy))| {
+                let placed = (from + at).checked_sub(above).and_then(|at| path.get(at).copied());
+                let placed = placed.filter(|turn| turn.id == copy);
+                Ok((original, TurnView::new(placed.map_or_else(|| chat.find_turn(&copy), Ok)?, from + at)))
+            })
             .collect::<chat::Result<_>>()?;
         Ok(BranchView { from, copies })
     }
@@ -243,7 +248,7 @@ impl TreeView {
         }
         let find = |id: &str| at.get(id).map(|&index| placed[index]);
         let mut names = Vec::new();
-        let empty = Arc::new(String::new());
+        let empty = Arc::new(Text::default());
         let turns = (order.iter().map(|&index| &chat.turns[index]))
             .map(|turn| {
                 let message = turn.active();

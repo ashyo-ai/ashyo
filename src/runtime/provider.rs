@@ -9,8 +9,7 @@ use crate::chat::{self, Chat, Message};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderKey};
 use crate::context::{
     Calibration, Collector, Estimate, Estimator, Method, Overhead, ParityDeltas, Plan, ProviderCounts, RequestType,
-    Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, hash_context_content,
-    stamped_content_tokens,
+    Snapshot, collect_system_prompt_candidate, fetch_chat_connection_context_size, stamped_content_tokens,
 };
 use crate::prompt::{Candidate, CandidateKind, Inputs, Role};
 use crate::provider::{self, Adapter, Model, ModelProvider, Recovery};
@@ -292,7 +291,7 @@ impl<'a> Connection<'a> {
 
     fn stamp(&self, item: &Candidate, message: &Message, count: i64) {
         if let Some(turn) = &item.parent_id {
-            let stamp = (stored_count(count), hash_context_content(message.content()));
+            let stamp = (stored_count(count), message.text().hex());
             self.stamps.borrow_mut().insert((turn.clone(), message.id().to_owned()), stamp);
         }
     }

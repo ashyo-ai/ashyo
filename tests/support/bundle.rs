@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::sync::Arc;
 
 use ashyo::chat::{
     Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
@@ -31,7 +32,7 @@ pub fn human(id: &str, role: Role, participant: &str) -> HumanMessage {
         participant: participant.to_owned(),
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
-        content: format!("{id} says hi").into(),
+        content: Arc::new(format!("{id} says hi").into()),
         content_tokens: None,
         content_hash: None,
         moved: false,
@@ -53,7 +54,7 @@ pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelM
         participant: "Assistant".to_owned(),
         time_created: ts("2026-08-02T10:00:00.000000Z"),
         time_modified: None,
-        content: format!("{id} says hi").into(),
+        content: Arc::new(format!("{id} says hi").into()),
         content_tokens: None,
         content_hash: None,
         provider: Some("koboldcpp".to_owned()),

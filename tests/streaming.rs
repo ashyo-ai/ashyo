@@ -317,7 +317,7 @@ fn a_send_emits_its_turn_events_in_order() {
     let started = turn_of(&events, 2, "start");
     assert_eq!((started.index, started.message_count), (5, 1));
     let message = started.message.as_ref().unwrap();
-    assert_eq!(message.content, "");
+    assert_eq!(*message.content, "");
     let model = message.model.as_ref().unwrap();
     assert_eq!(model.provider.as_deref(), Some("KoboldCPP"));
     assert_eq!(model.model.as_deref(), Some("stub-model"));
@@ -328,7 +328,7 @@ fn a_send_emits_its_turn_events_in_order() {
     }
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, reply).unwrap());
-    assert_eq!(finished.message.as_ref().unwrap().content, "Hello there.");
+    assert_eq!(*finished.message.as_ref().unwrap().content, "Hello there.");
 }
 
 #[test]
@@ -692,7 +692,7 @@ fn a_swipe_streams_from_its_preview_to_the_swiped_turn() {
     let preview = turn_of(&events, 0, "start");
     assert_eq!((preview.index, preview.active_message, preview.message_count), (3, Some(1), 2));
     let message = preview.message.as_ref().unwrap();
-    assert_eq!(message.content, "");
+    assert_eq!(*message.content, "");
     assert_ne!(message.id, source.message.as_ref().unwrap().id);
     for (index, turn) in earlier.iter().enumerate() {
         let updated = turn_of(&events, 1 + index, "update");
@@ -701,7 +701,7 @@ fn a_swipe_streams_from_its_preview_to_the_swiped_turn() {
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, swiped).unwrap());
     assert_eq!(finished.message.as_ref().unwrap().id, message.id);
-    assert_eq!(finished.message.as_ref().unwrap().content, "Another take.");
+    assert_eq!(*finished.message.as_ref().unwrap().content, "Another take.");
 }
 
 #[test]
@@ -797,7 +797,7 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     add_user_turn(&runtime, &id, "Hello there.");
     let message_id = add_turn(&runtime, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = "  Some.  \n".to_owned().into();
+        message.content = Arc::new("  Some.  \n".into());
         message.content_duration = 5.0;
         message.completion_tokens = 7;
         Message::Model(message)
@@ -838,7 +838,7 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     assert_eq!(sequence(&events), expected);
     let started = turn_of(&events, 0, "start");
     assert_eq!((started.index, started.message_count), (4, 1));
-    let mut shown = started.message.as_ref().unwrap().content.clone();
+    let mut shown = started.message.as_ref().unwrap().content.to_string();
     assert_eq!(shown, "It was late.");
     for (content, _) in deltas(&events) {
         shown.push_str(content);
@@ -846,7 +846,7 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     assert_eq!(shown, "It was late. The dawn lingered.");
     let finished = turn_of(&events, events.len() - 1, "finished");
     assert_eq!(finished, &runtime.turn_view(&id, continued).unwrap());
-    assert_eq!(finished.message.as_ref().unwrap().content, shown);
+    assert_eq!(*finished.message.as_ref().unwrap().content, *shown);
 }
 
 fn moved_chat(name: &str) -> (Runtime, String) {
@@ -932,7 +932,7 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
         let tail = (tail.id, tail.alternates[0].id().to_owned());
         let spaced = |live: &mut Message| {
             if let Message::Model(message) = live {
-                message.content = "Hi.  \n".to_owned().into();
+                message.content = Arc::new("Hi.  \n".into());
             }
         };
         runtime.with_chat(&id, |chat| chat.change_message(&tail.0, &tail.1, spaced)).unwrap().unwrap();
@@ -949,7 +949,7 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
         if continued {
             let at = events.iter().rposition(|event| matches!(event, StreamEvent::Start { .. })).unwrap();
             let StreamEvent::Start { turn: copy, .. } = &events[at] else { unreachable!() };
-            let mut shown = copy.message.clone().unwrap().content;
+            let mut shown = copy.message.clone().unwrap().content.to_string();
             for event in &events[at..] {
                 if let StreamEvent::Delta { content, .. } = event {
                     shown.push_str(content);

@@ -13,7 +13,7 @@ use super::{
     State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, builtin};
-use crate::context::{Snapshot, hash_context_content};
+use crate::context::Snapshot;
 use crate::prompt::apply_context_formatting;
 use crate::text::{WHITESPACE, trim_whitespace, width};
 use crate::transport::Request;
@@ -373,13 +373,13 @@ impl Chat {
 
     pub(crate) fn chain(&self, end: Option<&str>) -> Vec<usize> {
         let at = self.at();
-        let node = |id: &String| {
-            let index = *at.get(id)?;
+        let node = |id: &&str| {
+            let index = *at.get(*id)?;
             let turn = &self.turns[index];
-            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
-            Some((index, turn.parent.clone(), stretch))
+            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.as_str(), stretch.last.as_str()));
+            Some((index, turn.parent.as_deref(), stretch))
         };
-        walk::walk(Walker::chain(end.map(str::to_owned)), self.turns.len(), node)
+        walk::walk(Walker::chain(end), self.turns.len(), node)
     }
 
     fn message_position(&self, id: &str) -> Result<(usize, usize)> {
@@ -434,7 +434,7 @@ impl Chat {
         let Ok((turn, message)) = self.message_position(id) else {
             return false;
         };
-        if hash_context_content(self.turns[turn].alternates[message].content()) != hash {
+        if !self.turns[turn].alternates[message].text().matches(&hash) {
             return false;
         }
         self.unsaved.change(&self.turns[turn].id);
@@ -447,8 +447,8 @@ impl Chat {
             .filter_map(|((turn, id), (tokens, hash))| {
                 let index = self.placed_index(turn)?;
                 let message = self.turns[index].message_index(id)?;
-                let content = self.turns[index].alternates[message].content();
-                (hash_context_content(content) == *hash).then_some((index, message, *tokens, hash))
+                let text = self.turns[index].alternates[message].text();
+                text.matches(hash).then_some((index, message, *tokens, hash))
             })
             .collect();
         if stamped.is_empty() {
@@ -810,7 +810,7 @@ impl Chat {
     pub(super) fn rejoin(&mut self) {
         let joins = {
             let placed = self.placed();
-            let mut remembered = Remembered { turns: &self.turns, at: &placed.at, branch: placed.branch() };
+            let mut remembered = Remembered::new(&self.turns, &placed.at, placed.branch());
             let limit = self.turns.len();
             (self.turns.iter())
                 .filter_map(|turn| {
@@ -1032,16 +1032,21 @@ impl Chat {
         let at = chain.iter().position(|&index| self.turns[index].id == spot.turn).ok_or(Error::TurnNotFound)?;
         chain.truncate(at + 1);
         let mut parent = None;
-        let turns = (chain.into_iter())
+        let mut placed = Placed::straight(chain.len());
+        let turns: Vec<Turn> = (chain.into_iter())
             .map(|index| {
                 let turn = Turn { parent: parent.take(), ..self.turns[index].clone() };
+                placed.add(&turn.id, true);
                 parent = Some(turn.id.clone());
                 turn
             })
             .collect();
+        let tally = Tally::of(&turns);
         Ok(Chat {
             state: State { leaf: Some(spot.turn.clone()), ..self.state.clone() },
             turns: Arc::new(turns),
+            placement: Placement(std::cell::RefCell::new(Some(Arc::new(placed)))),
+            tally,
             ..Chat::new(self.name.clone())
         })
     }
@@ -1134,6 +1139,7 @@ mod tests {
     use super::super::place::PLACEMENTS;
     use super::*;
     use crate::chat::HumanMessage;
+    use crate::context::hash_context_content;
 
     fn said(chat: &Chat, parent: Option<&str>) -> Turn {
         let turn = Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hi.".to_owned())));
@@ -1187,6 +1193,78 @@ mod tests {
         chat.register_turn(said(&chat, None));
         assert_eq!(PLACEMENTS.with(std::cell::Cell::get) - before, 1, "a switch walks the new branch once");
         check(&chat, 0, "a switched placement extended");
+    }
+
+    fn sharing_one_tail() -> Chat {
+        let mut chat = Chat::new(None);
+        for _ in 0..12 {
+            chat.register_turn(said(&chat, None));
+        }
+        let ids: Vec<String> = chat.turns.iter().map(|turn| turn.id.clone()).collect();
+        let leaf = chat.leaf().unwrap().to_owned();
+        for at in [1, 3, 5] {
+            chat.switch_leaf(Some(&leaf)).unwrap();
+            chat.delete_turns(&[&ids[at]]).unwrap();
+        }
+        chat.delete_turns(&[&ids[8]]).unwrap();
+        chat
+    }
+
+    #[test]
+    fn links_climbing_through_the_same_turns_join_as_each_would_alone() {
+        let mut chat = sharing_one_tail();
+        let ends: Vec<String> = chat.turns.iter().map(|turn| turn.id.clone()).collect();
+        for end in ends {
+            chat.switch_leaf(Some(&end)).unwrap();
+            let alone: std::collections::BTreeMap<String, Join> = {
+                let placed = chat.placed();
+                (chat.turns.iter())
+                    .filter_map(|turn| {
+                        let stretch = turn.shares.as_ref()?;
+                        let mut remembered = Remembered::new(&chat.turns, &placed.at, placed.branch());
+                        let join = walk::join(&stretch.first, &stretch.last, &mut remembered, chat.turns.len());
+                        Some((turn.id.clone(), join.ok().flatten()?))
+                    })
+                    .collect()
+            };
+            assert_eq!(chat.joins.0, alone, "switched to {end}");
+        }
+    }
+
+    #[test]
+    fn a_path_first_load_joins_links_climbing_through_the_same_turns_as_memory_does() {
+        let mut chat = sharing_one_tail();
+        let path = saved(&mut chat, "shared-climbs");
+        let ends: Vec<String> = chat.turns.iter().map(|turn| turn.id.clone()).collect();
+        for end in ends {
+            chat.switch_leaf(Some(&end)).unwrap();
+            chat.save(&path).unwrap();
+            let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+            if let Some(mut reader) = reader {
+                while let Some(batch) = reader.next(2).unwrap() {
+                    read.merge(batch);
+                }
+            }
+            assert_eq!(read.joins, chat.joins, "read up to {end}");
+        }
+    }
+
+    #[test]
+    fn a_fork_carries_its_placement_and_tally_as_a_rebuild_makes_them() {
+        let mut chat = Chat::new(None);
+        for _ in 0..6 {
+            chat.register_turn(said(&chat, None));
+        }
+        let ids: Vec<String> = chat.turns.iter().map(|turn| turn.id.clone()).collect();
+        chat.delete_turns(&[&ids[1]]).unwrap();
+        let spot = chat.spot(&ids[4]).unwrap();
+        assert!(spot.via.is_some(), "forked from a turn read through a link");
+        let fork = chat.fork(&spot).unwrap();
+        check(&fork, 0, "the fork's placement, walking nothing");
+        let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
+        let meta = fork.meta();
+        assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "the fork's tally, reading nothing");
+        assert_eq!((meta.personas, meta.characters), (fork.clone().meta().personas, fork.clone().meta().characters));
     }
 
     fn saved(chat: &mut Chat, name: &str) -> std::path::PathBuf {

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use ashyo::chat::{LABEL_LIMIT, Role, Spot, TreeViewKind, collapse_extra_whitespace};
+use ashyo::chat::{LABEL_LIMIT, Role, Spot, Text, TreeViewKind, collapse_extra_whitespace};
 use ashyo::view::{TreeLink, TreeTurnView, TreeView};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -336,7 +336,7 @@ struct Slot {
 impl Slot {
     fn lowered(&self, tree: &TreeView) -> Option<&Lowered> {
         let lowered = || {
-            let mut seen: HashMap<*const String, usize> = HashMap::new();
+            let mut seen: HashMap<*const Text, usize> = HashMap::new();
             let mut texts = Vec::new();
             let mut text = Vec::with_capacity(tree.turns.len());
             for turn in &tree.turns {
@@ -1031,7 +1031,7 @@ mod tests {
             parent: None,
             shares: None,
             role: None,
-            content: Arc::new(text.to_owned()),
+            content: Arc::new(text.into()),
             label: None,
             time_created: Timestamp::now(),
             time_modified: None,

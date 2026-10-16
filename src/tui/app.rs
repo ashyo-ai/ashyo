@@ -1399,7 +1399,7 @@ impl App {
             return Ok(());
         };
         if let Some(removed) = change.removed {
-            chat.remove_all(&[removed]);
+            chat.remove(&removed);
         }
         if let Some(turn) = change.seeded {
             self.put(turn);

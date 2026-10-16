@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+use std::sync::Arc;
+
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Turn};
 use ashyo::config::Config;
 
@@ -7,7 +9,7 @@ pub const SYSTEM_PROMPT: &str = "You are a concise, imaginative storyteller.\nKe
 
 pub fn model_message(chat: &Chat, content: &str) -> ModelMessage {
     let mut message = ModelMessage::new(chat, &Config::default());
-    message.content = content.to_owned().into();
+    message.content = Arc::new(content.into());
     message
 }
 

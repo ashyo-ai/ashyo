@@ -1,4 +1,5 @@
 use std::fs;
+use std::sync::Arc;
 
 use ashyo::chat::{
     Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
@@ -68,7 +69,7 @@ fn human(role: Role, participant: &str, content: &str) -> Message {
         participant: participant.to_owned(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
         time_modified: Some(ts("2026-08-02T10:04:16.000001Z")),
-        content: content.to_owned().into(),
+        content: Arc::new(content.into()),
         content_tokens: Some(4),
         content_hash: Some("ab".repeat(16)),
         moved: false,
@@ -82,7 +83,7 @@ fn generated(content: &str) -> Message {
         participant: "Assistant".to_owned(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
         time_modified: Some(ts("2026-08-02T10:04:16.000001Z")),
-        content: content.to_owned().into(),
+        content: Arc::new(content.into()),
         content_tokens: Some(4),
         content_hash: Some("ab".repeat(16)),
         provider: Some("KoboldCpp".to_owned()),
@@ -134,7 +135,7 @@ fn null_bundle() -> Bundle {
         participant: "Assistant".to_owned(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
         time_modified: None,
-        content: String::new().into(),
+        content: Arc::default(),
         content_tokens: None,
         content_hash: None,
         moved: false,
@@ -145,7 +146,7 @@ fn null_bundle() -> Bundle {
         participant: "Assistant".to_owned(),
         time_created: ts("2026-08-02T10:04:15.289931Z"),
         time_modified: None,
-        content: String::new().into(),
+        content: Arc::default(),
         content_tokens: None,
         content_hash: None,
         provider: None,

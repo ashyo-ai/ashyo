@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
@@ -274,9 +275,9 @@ fn rename_collapses_whitespace_and_requires_a_name() {
 fn excerpt_is_the_tail_turns_active_content_collapsed() {
     assert_eq!(Chat::new(None).meta().last_message_excerpt, "");
     assert_eq!(chat(vec![turn("t", Vec::new(), 0)]).meta().last_message_excerpt, "");
-    let first = Message::Human(HumanMessage { content: "first".to_owned().into(), ..human("a", Role::User, "User") });
+    let first = Message::Human(HumanMessage { content: Arc::new("first".into()), ..human("a", Role::User, "User") });
     let active = Message::Human(HumanMessage {
-        content: "  Hello,\n\n  there. ".to_owned().into(),
+        content: Arc::new("  Hello,\n\n  there. ".into()),
         ..human("b", Role::User, "User")
     });
     let chat = chat(vec![turn("s", vec![first.clone()], 0), turn("t", vec![first, active], 1)]);
@@ -678,7 +679,7 @@ fn transcript() -> Vec<Turn> {
             vec![
                 message("m3", Role::Assistant, "Aria"),
                 generated("m4", 0.0, 0.0),
-                Message::Model(ModelMessage { content: " Last\n reply ".to_owned().into(), ..model("m5", 2.0, 0.5) }),
+                Message::Model(ModelMessage { content: Arc::new(" Last\n reply ".into()), ..model("m5", 2.0, 0.5) }),
             ],
             2,
         ),

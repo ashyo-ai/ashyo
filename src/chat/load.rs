@@ -95,6 +95,12 @@ struct Named {
     firsts: Vec<String>,
 }
 
+impl Tally {
+    pub(super) fn of(turns: &[Turn]) -> Tally {
+        Tally(RefCell::new(Some(Tallied::new(turns))))
+    }
+}
+
 impl Clone for Tally {
     fn clone(&self) -> Tally {
         Tally::default()

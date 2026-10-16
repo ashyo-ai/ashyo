@@ -3,7 +3,7 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 use super::container;
-use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Stretch, Timestamp, Turn};
+use super::{Chat, HumanMessage, Message, ModelMessage, Role, SYSTEM_NAME, Stretch, Text, Timestamp, Turn};
 use crate::config::{Config, Kind};
 
 pub(crate) fn participant(chat: &Chat, config: &Config, role: Role) -> String {
@@ -30,7 +30,7 @@ impl HumanMessage {
             participant,
             time_created: Timestamp::now(),
             time_modified: None,
-            content: Arc::new(content),
+            content: Arc::new(Text::new(content)),
             content_tokens: None,
             content_hash: None,
             moved: false,
@@ -102,6 +102,14 @@ impl Message {
         authored!(self, message => &message.content)
     }
 
+    pub fn text(&self) -> &Arc<Text> {
+        authored!(self, message => &message.content)
+    }
+
+    pub fn content_current(&self) -> bool {
+        authored!(self, message => message.content_hash.as_deref().is_none_or(|hash| message.content.matches(hash)))
+    }
+
     pub fn content_tokens(&self) -> (Option<u64>, Option<&str>) {
         authored!(self, message => (message.content_tokens, message.content_hash.as_deref()))
     }
@@ -126,7 +134,7 @@ impl Message {
 
     pub fn edit(&mut self, content: String) {
         authored!(self, message => {
-            message.content = Arc::new(content);
+            message.content = Arc::new(Text::new(content));
             message.mark_modified();
         })
     }

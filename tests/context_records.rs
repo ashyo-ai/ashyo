@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ashyo::chat::{Chat, Database, Message, Turn};
 use ashyo::config::Protocol;
@@ -224,6 +225,30 @@ fn delete_text(store: &Path, hash: &str) {
 fn the_content_hash_is_xxh3_128() {
     assert_eq!(hash_context_content(""), "99aa06d3014798d86001c324468d497f");
     assert_eq!(hash_context_content("abc"), "06b05ab6733a618578af5f94892f3950");
+}
+
+#[test]
+fn every_texts_key_is_its_hash_and_a_load_keeps_that_hash_with_the_message() {
+    let store = scratch("text-keys");
+    let mut chat = Chat::new(None);
+    for said in ["Hello there.", "Hello there.", ""] {
+        add_user_turn(&mut chat, said);
+    }
+    transcript::add_turn(&mut chat, |chat| Message::Model(model_message(chat, "General Kenobi.")));
+    chat.save(&store).unwrap();
+    let keys: Vec<String> = (connection(&store).prepare("SELECT lower(hex(hash)) FROM text").unwrap())
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(keys.len(), 2, "one row for each distinct non-empty text");
+    for key in &keys {
+        assert_eq!(hash_context_content(&text(&store, key).unwrap()), *key);
+    }
+    let loaded = Chat::load(&store, &config()).unwrap();
+    for message in loaded.turns.iter().flat_map(|turn| &turn.alternates) {
+        assert_eq!(message.text().hex(), hash_context_content(message.content()), "{:?}", message.content());
+    }
 }
 
 #[test]
@@ -884,7 +909,7 @@ fn a_held_snapshot_leaves_with_its_replaced_message() {
     assert_eq!(held(&chat), std::slice::from_ref(&second));
     chat.change_message(&turn, &second, |message| {
         if let Message::Model(message) = message {
-            message.content = "Greetings, friend.".to_owned().into();
+            message.content = Arc::new("Greetings, friend.".into());
         }
     })
     .unwrap();

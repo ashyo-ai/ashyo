@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn, participant};
+use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Turn, participant};
 use crate::config::{Config, Ui};
 use crate::prompt::apply_context_formatting;
 
@@ -275,7 +275,7 @@ fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Times
     Message::Model(ModelMessage {
         participant: name,
         time_created: created,
-        content: Arc::new(content),
+        content: Arc::new(Text::new(content)),
         provider: said.provider,
         model: said.model,
         reasoning: said.reasoning.unwrap_or_default(),

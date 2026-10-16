@@ -764,12 +764,76 @@ fn a_delete_move_or_insert_rebuilds_no_surviving_body() {
     app.drain_events();
     assert_eq!(costs(&mut app, 80, 24), (3, 1), "the inserted block's body alone");
     assert_shows(&mut app, "#200 Assistant");
-    let counters = [&chat::RENUMBERED_TURNS, &chat::COLLECTED_IDS];
-    let before = counters.map(|counter| counter.with(Cell::get));
+    let renumbered = chat::RENUMBERED_TURNS.with(Cell::get);
     command(&mut app, "/delete 196-198");
     settle(&mut app);
-    let after = counters.map(|counter| counter.with(Cell::get));
-    assert_eq!([after[0] - before[0], after[1] - before[1]], [197, 0], "three turns gone in one reindex");
+    assert_eq!(chat::RENUMBERED_TURNS.with(Cell::get) - renumbered, 2, "three gone, the two below renumbered");
+}
+
+#[test]
+fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would() {
+    let (mut app, _events) = start("virtual-relay");
+    let id = app.runtime.create_chat(None);
+    for n in 0..40 {
+        match n % 3 {
+            0 => drop(add_user_turn(&app, &id, &format!("Turn {n} asks.\n\nAt length."))),
+            1 => drop(add_model_turn(&app, &id, &format!("Turn {n} answers."), "")),
+            _ => drop(add_model_turn(&app, &id, &format!("Turn {n} thinks it over."), &format!("Turn {n} reasons."))),
+        }
+    }
+    open_chat(&mut app, &id);
+    to_transcript(&mut app);
+    draw(&mut app, 80, 24);
+    let spot = |app: &App, said: &str| {
+        let turn = turn_id(app, said);
+        app.runtime.with_chat(&id, |chat| chat.spot(&turn).unwrap()).unwrap()
+    };
+    let leaf = Some(spot(&app, "Turn 39 "));
+    let step = |app: &mut App, why: &str, change: &dyn Fn(&mut App)| {
+        let laid = chat::LAID_BLOCKS.with(Cell::get);
+        change(app);
+        settle(app);
+        draw(app, 80, 24);
+        let laid = chat::LAID_BLOCKS.with(Cell::get) - laid;
+        let shown = |blocks: &chat::Blocks| -> Vec<_> {
+            (0..blocks.len()).map(|at| (blocks.list()[at].clone(), blocks.height(at))).collect()
+        };
+        let whole = shown_chat(app).blocks(&app.look());
+        assert_eq!(shown(&app.transcript.blocks), shown(&whole), "{why}: as a whole layout leaves it");
+        laid
+    };
+    let third = turn_id(&app, "Turn 3 ");
+    assert_eq!(
+        step(&mut app, "a delete near the top", &|app| app.perform(Action::DeleteTurns(vec![third.clone()]))),
+        0
+    );
+    let moved = turn_id(&app, "Turn 10 ");
+    let laid = step(&mut app, "a move down by one", &|app| app.perform(Action::MoveTurns(vec![moved.clone()], 10)));
+    assert_eq!(laid, 2, "the two turns that traded places");
+    let failure = Report::Failure("It failed.".to_owned());
+    assert_eq!(step(&mut app, "a failure note", &|app| app.show(failure.clone())), 1, "the note alone");
+    let back =
+        step(&mut app, "a switch back to the first branch", &|app| app.perform(Action::SwitchLeaf(leaf.clone())));
+    assert_eq!(back, 10, "the nine turns between the shared ends, and the note now before the last turn");
+    let middle = spot(&app, "Turn 20 ");
+    step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle.clone()))));
+    let reasoned = shown_chat(&app)
+        .turns()
+        .iter()
+        .filter(|turn| turn.message.as_ref().is_some_and(|m| m.model.as_ref().is_some_and(|m| !m.reasoning.is_empty())))
+        .count();
+    assert_eq!(step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o')), reasoned, "the blocks with reasoning alone");
+    step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf.clone())));
+    let newest = shown_chat(&app).turns().last().unwrap().id.clone();
+    let laid = step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest.clone()])));
+    assert_eq!(laid, 1, "the turn that became the newest");
+    let (top, low) = (turn_id(&app, "Turn 1 "), turn_id(&app, "Turn 30 "));
+    let laid = step(&mut app, "a delete and a move with no frame between", &|app| {
+        app.perform(Action::DeleteTurns(vec![top.clone()]));
+        settle(app);
+        app.perform(Action::MoveTurns(vec![low.clone()], 25));
+    });
+    assert_eq!(laid, 30, "both changes and the turns between them, laid as one range");
 }
 
 #[test]
@@ -803,7 +867,7 @@ fn a_delta_rewraps_only_the_live_block_at_any_length() {
         app.handle_event(delta(&id, &reply.id, content));
         assert_eq!(costs(&mut app, 80, 24).1, 1, "the live card's body alone after {content:?}");
     }
-    reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
+    reply.message.as_mut().unwrap().content = Arc::new("Once upon a time.".into());
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     costs(&mut app, 80, 24);
     set_live(&mut app, Generate::Continue(reply.id.clone()));
@@ -859,13 +923,37 @@ fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
 }
 
 #[test]
+fn a_send_that_streamed_reasoning_and_then_failed_expands_the_last_reasoning_kept() {
+    let (mut app, _events) = start("reasoning-failed");
+    app.ui.reasoning_display = ashyo::config::ReasoningDisplay::LastExpanded;
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "First.");
+    add_model_turn(&app, &id, "Answered.", "Kept thought.");
+    add_user_turn(&app, &id, "Second.");
+    open_chat(&mut app, &id);
+    let elsewhere = app.runtime.create_chat(None);
+    let reply = add_model_turn(&app, &elsewhere, "", "");
+    set_live(&mut app, Generate::Send(String::new()));
+    app.handle_event(turn_event!(Start, &id, reply.clone()));
+    let mut thought = delta(&id, &reply.id, "");
+    if let StreamEvent::Delta { reasoning, .. } = &mut thought {
+        *reasoning = "Live thought.".to_owned();
+    }
+    app.handle_event(thought);
+    assert_shows(&mut app, "Live thought.");
+    assert_hides(&mut app, "Kept thought.");
+    app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
+    assert_shows(&mut app, "Kept thought.");
+}
+
+#[test]
 fn a_frame_lays_out_the_transcript_only_when_it_changes() {
     let costs = |(mut app, _events): (App, _), count: usize| {
         let id = app.runtime.create_chat(None);
         add_long_turns(&app, &id, 0..count);
         let tail = add_turn(&app, &id, |chat| {
             let mut message = ModelMessage::new(chat, &Config::default());
-            message.content = "Swiped.".to_owned().into();
+            message.content = Arc::new("Swiped.".into());
             Message::Model(message)
         });
         app.runtime
@@ -876,12 +964,12 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
             .unwrap();
         let mut spent = Vec::new();
         let mut step = |app: &mut App, why: &'static str, change: &dyn Fn(&mut App)| {
-            let counters = [&chat::RENUMBERED_TURNS, &chat::COLLECTED_IDS, &chat::LAID_BLOCKS];
+            let counters = [&chat::RENUMBERED_TURNS, &chat::LAID_BLOCKS];
             let before = counters.map(|counter| counter.with(Cell::get));
             change(app);
             draw(app, 80, 24);
             let after = counters.map(|counter| counter.with(Cell::get));
-            spent.push((why, [0, 1, 2].map(|n| after[n] - before[n])));
+            spent.push((why, [0, 1].map(|n| after[n] - before[n])));
         };
         step(&mut app, "opened", &|app| open_chat(app, &id));
         step(&mut app, "idle", &|_| {});
@@ -927,23 +1015,23 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
     assert_eq!(
         long,
         [
-            ("opened", [0, 0, 0]),
-            ("idle", [0, 0, 0]),
-            ("typing, a click and a scroll", [0, 0, 0]),
-            ("a disable", [0, 0, 1]),
-            ("an enable", [0, 0, 1]),
-            ("a swipe", [0, 0, 1]),
-            ("an edit opened", [0, 0, 1]),
-            ("a key in it", [0, 0, 0]),
-            ("the edit saved", [0, 0, 1]),
-            ("a continue starts", [0, 0, 1]),
-            ("a chunk grows the newest turn", [0, 0, 0]),
-            ("the continue finishes", [0, 0, 1]),
-            ("a send", [0, 0, 3]),
-            ("its live card", [0, 0, 1]),
-            ("a chunk grows the live card", [0, 0, 0]),
-            ("the reply appended", [0, 0, 2]),
-            ("idle after", [0, 0, 0]),
+            ("opened", [0, 0]),
+            ("idle", [0, 0]),
+            ("typing, a click and a scroll", [0, 0]),
+            ("a disable", [0, 1]),
+            ("an enable", [0, 1]),
+            ("a swipe", [0, 1]),
+            ("an edit opened", [0, 1]),
+            ("a key in it", [0, 0]),
+            ("the edit saved", [0, 1]),
+            ("a continue starts", [0, 1]),
+            ("a chunk grows the newest turn", [0, 0]),
+            ("the continue finishes", [0, 1]),
+            ("a send", [0, 3]),
+            ("its live card", [0, 1]),
+            ("a chunk grows the live card", [0, 0]),
+            ("the reply appended", [0, 2]),
+            ("idle after", [0, 0]),
         ]
     );
 }
@@ -1084,7 +1172,7 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
     app.ui.highlight_dialogue = false;
     assert_eq!(costs(&mut app, 100, 24), (9, 3), "a flag renders them again");
     ctrl(&mut app, 'o');
-    assert_eq!(costs(&mut app, 100, 24), (3, 6), "Ctrl-O renders the reasoning shown and rewraps the window");
+    assert_eq!(costs(&mut app, 100, 24), (3, 3), "Ctrl-O renders and wraps the reasoning shown, no message body");
     let (mut app, _events) = start("virtual-rewrap-estimate");
     let id = app.runtime.create_chat(None);
     for n in 0..100 {

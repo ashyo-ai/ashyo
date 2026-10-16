@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use super::Turn;
-use super::walk::{Held, Join, Joined, Jump, Visit, Walker};
+use super::walk::{Held, Join, Joined, Jump, Reached, Walker};
 
 pub(super) const NONE: usize = usize::MAX;
 
@@ -30,6 +30,26 @@ struct Resume {
     awaiting: Vec<usize>,
 }
 
+fn resolved<'a>(
+    known: &mut Option<(&'a str, Option<usize>)>,
+    at: &HashMap<String, usize>,
+    id: Option<&'a str>,
+    own: usize,
+) -> usize {
+    let Some(id) = id else {
+        return own;
+    };
+    let found = match *known {
+        Some((was, found)) if std::ptr::eq(was, id) => found,
+        _ => {
+            let found = at.get(id).copied();
+            *known = Some((id, found));
+            found
+        }
+    };
+    found.unwrap_or(own)
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct Branch {
     pub(super) path: Vec<usize>,
@@ -47,37 +67,40 @@ impl Branch {
     }
 
     fn go(&mut self, turns: &[Turn], at: &HashMap<String, usize>, resume: Resume, fresh: bool) -> bool {
-        let Resume { mut walker, mut awaiting } = resume;
-        let mut events: Vec<(usize, Visit<String>)> = Vec::new();
-        while let Some(index) = walker.next().and_then(|id| at.get(id)).copied() {
+        let Resume { walker: kept, mut awaiting } = resume;
+        let mut walker = kept.map(String::as_str);
+        let (mut frames, mut tops) = (None, None);
+        let mut events: Vec<(usize, Met, Vec<&str>)> = Vec::new();
+        while let Some(index) = walker.next().and_then(|id| at.get(*id)).copied() {
             if events.len() > turns.len() || self.met[index].met() {
                 walker = Walker::chain(None);
                 break;
             }
             let turn = &turns[index];
-            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.clone(), stretch.last.clone()));
-            events.push((index, walker.visit(turn.id.clone(), turn.parent.clone(), stretch)));
+            let stretch = turn.shares.as_ref().map(|stretch| (stretch.first.as_str(), stretch.last.as_str()));
+            let visit = walker.visit(turn.id.as_str(), turn.parent.as_deref(), stretch);
+            let (frame, top) =
+                (resolved(&mut frames, at, visit.frame, NONE), resolved(&mut tops, at, visit.top, index));
+            events.push((index, Met { level: visit.level, frame, top, ..UNMET }, visit.closed));
         }
-        let count = events.iter().filter(|(index, _)| turns[*index].shares.is_none()).count();
+        let count = events.iter().filter(|(index, ..)| turns[*index].shares.is_none()).count();
         if !fresh && count > self.above {
             return false;
         }
         let mut next = if fresh { self.above + count } else { self.above };
-        let resolve = |id: Option<String>, own: usize| id.and_then(|id| at.get(&id).copied()).unwrap_or(own);
         let mut found = Vec::with_capacity(count);
-        for (index, visit) in events {
-            let (frame, top) = (resolve(visit.frame, NONE), resolve(visit.top, index));
+        for (index, met, closed) in events {
             if turns[index].shares.is_some() {
-                self.met[index] = Met { start: NONE, end: NONE, level: visit.level, frame, top };
+                self.met[index] = met;
                 awaiting.push(index);
                 continue;
             }
             next -= 1;
-            self.met[index] = Met { start: next, end: next, level: visit.level, frame, top };
+            self.met[index] = Met { start: next, end: next, ..met };
             for link in awaiting.drain(..) {
                 self.met[link].end = next;
             }
-            for link in visit.closed.iter().filter_map(|id| at.get(id)) {
+            for link in closed.into_iter().filter_map(|id| at.get(id)) {
                 self.met[*link].start = next;
             }
             found.push(index);
@@ -85,7 +108,7 @@ impl Branch {
         found.reverse();
         self.path.splice(0..0, found);
         self.above = next;
-        self.resume = walker.next().is_some().then_some(Resume { walker, awaiting });
+        self.resume = walker.next().is_some().then(|| Resume { walker: walker.map(|id| (*id).to_owned()), awaiting });
         true
     }
 
@@ -149,6 +172,11 @@ impl Placed {
         Placed { count, at, leaf: None, branch: None }
     }
 
+    pub(super) fn straight(count: usize) -> Placed {
+        let branch = Branch { path: Vec::with_capacity(count), above: 0, met: Vec::with_capacity(count), resume: None };
+        Placed { count: 0, at: HashMap::with_capacity(count), leaf: None, branch: Some(Arc::new(branch)) }
+    }
+
     pub(super) fn branch(&self) -> &Branch {
         self.branch.as_ref().expect("the branch was walked")
     }
@@ -201,12 +229,40 @@ impl PartialEq for Placement {
 pub struct Joins(pub(super) BTreeMap<String, Join>);
 
 pub(super) struct Remembered<'a> {
-    pub(super) turns: &'a [Turn],
-    pub(super) at: &'a HashMap<String, usize>,
-    pub(super) branch: &'a Branch,
+    turns: &'a [Turn],
+    at: &'a HashMap<String, usize>,
+    branch: &'a Branch,
+    climbs: Vec<Option<(usize, usize)>>,
 }
 
-impl Remembered<'_> {
+impl<'a> Remembered<'a> {
+    pub(super) fn new(turns: &'a [Turn], at: &'a HashMap<String, usize>, branch: &'a Branch) -> Remembered<'a> {
+        Remembered { turns, at, branch, climbs: Vec::new() }
+    }
+
+    pub(super) fn held(&self, node: &str) -> Option<Held> {
+        self.held_at(*self.at.get(node)?)
+    }
+
+    fn held_at(&self, index: usize) -> Option<Held> {
+        let met = self.branch.met(index);
+        if !met.met() {
+            return None;
+        }
+        let jump = (met.level > 0).then(|| self.jump(met.frame)).flatten();
+        Some(Held { top: met.level == 0, end: met.end, jump })
+    }
+
+    pub(super) fn node(&self, id: &str) -> Option<(Option<String>, Option<String>)> {
+        let turn = &self.turns[*self.at.get(id)?];
+        Some((turn.parent.clone(), turn.shares.as_ref().map(|stretch| stretch.first.clone())))
+    }
+
+    fn below(&self, index: usize) -> String {
+        let turn = &self.turns[index];
+        turn.shares.as_ref().map_or_else(|| turn.id.clone(), |stretch| stretch.first.clone())
+    }
+
     fn jump(&self, frame: usize) -> Option<Jump> {
         let start = self.branch.met(frame).start;
         let mut node = self.branch.turn_at(start)?;
@@ -216,9 +272,7 @@ impl Remembered<'_> {
                 return None;
             }
             if met.frame == frame {
-                let turn = &self.turns[node];
-                let below = turn.shares.as_ref().map_or_else(|| turn.id.clone(), |stretch| stretch.first.clone());
-                return Some(Jump { start, next: turn.parent.clone(), below });
+                return Some(Jump { start, next: self.turns[node].parent.clone(), below: self.below(node) });
             }
             node = met.frame;
         }
@@ -233,18 +287,33 @@ impl Joined for Remembered<'_> {
         self.at.get(turn).and_then(|&index| self.branch.position(self.turns, index))
     }
 
-    fn held(&self, node: &str) -> Option<Held> {
-        let met = self.branch.met(*self.at.get(node)?);
-        if !met.met() {
-            return None;
+    fn reach(&mut self, from: &str, limit: usize) -> Result<Reached, ()> {
+        let mut node = *self.at.get(from).ok_or(())?;
+        let mut climbed = Vec::new();
+        let (reached, last) = loop {
+            if self.branch.met(node).met() {
+                break (node, climbed.last().copied());
+            }
+            if let Some((reached, last)) = self.climbs.get(node).copied().flatten() {
+                break (reached, Some(last));
+            }
+            if climbed.len() > limit {
+                return Err(());
+            }
+            climbed.push(node);
+            match self.turns[node].parent.as_deref() {
+                Some(parent) => node = *self.at.get(parent).ok_or(())?,
+                None => break (NONE, Some(node)),
+            }
+        };
+        if let Some(last) = last.filter(|_| !climbed.is_empty()) {
+            self.climbs.resize(self.turns.len(), None);
+            for &each in &climbed {
+                self.climbs[each] = Some((reached, last));
+            }
         }
-        let jump = (met.level > 0).then(|| self.jump(met.frame)).flatten();
-        Some(Held { top: met.level == 0, end: met.end, jump })
-    }
-
-    fn node(&mut self, id: &str) -> Result<(Option<String>, Option<String>), ()> {
-        let turn = &self.turns[*self.at.get(id).ok_or(())?];
-        Ok((turn.parent.clone(), turn.shares.as_ref().map(|stretch| stretch.first.clone())))
+        let held = if reached == NONE { None } else { self.held_at(reached) };
+        Ok(Reached { held, below: last.map(|last| self.below(last)), steps: climbed.len() })
     }
 
     fn endless(&self) -> Self::Error {}

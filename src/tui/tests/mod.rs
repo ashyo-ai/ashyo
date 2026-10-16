@@ -636,7 +636,7 @@ fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
 fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnView {
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = content.to_owned().into();
+        message.content = Arc::new(content.into());
         message.reasoning = reasoning.to_owned();
         Message::Model(message)
     })
@@ -662,7 +662,7 @@ fn delta(chat_id: &str, turn_id: &str, content: &str) -> StreamEvent {
 
 fn transcript(app: &App) -> Vec<String> {
     let turns = &shown_chat(app).view.turns;
-    turns.iter().map(|turn| turn.message.as_ref().map_or_else(String::new, |m| m.content.clone())).collect()
+    turns.iter().map(|turn| turn.message.as_ref().map_or_else(String::new, |m| m.content.to_string())).collect()
 }
 
 fn chat_with_turns(app: &mut App, count: usize) -> String {
@@ -1260,7 +1260,7 @@ fn queued() -> ashyo::chat::Timestamp {
 fn add_figured_turn(app: &App, id: &str, figures: Figures) {
     add_turn(app, id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = "Answer.".to_owned().into();
+        message.content = Arc::new("Answer.".into());
         message.provider = Some("koboldcpp".to_owned());
         message.model = Some("m".to_owned());
         message.time_created = queued();

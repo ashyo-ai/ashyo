@@ -421,7 +421,7 @@ fn a_sent_reply_is_patched_in_from_its_events_alone() {
     };
     let streaming = under(&mut app);
     assert_eq!(streaming, ["", "  error: Busy."], "a failure while a reply streams is drawn after it");
-    reply.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
+    reply.message.as_mut().unwrap().content = Arc::new("Once upon a time.".into());
     app.handle_event(turn_event!(Finished, &id, reply));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Hi.", "Once upon a time."]);
@@ -444,7 +444,7 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
     app.scroll_transcript(-10);
     let (top, row) = (app.transcript.top, app.transcript.anchor.as_ref().unwrap().1);
     assert_eq!(app.transcript.anchor.as_ref().unwrap().0, chat::Key::Live);
-    reply.message.as_mut().unwrap().content = content;
+    reply.message.as_mut().unwrap().content = Arc::new(content.into());
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     draw(&mut app, 80, 24);
     assert_eq!(app.transcript.anchor, Some((chat::Key::Turn(reply.id), row)));
@@ -459,7 +459,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let mut preview = greetings.clone();
     preview.message_count = 3;
     preview.active_message = Some(2);
-    preview.message.as_mut().unwrap().content = String::new();
+    preview.message.as_mut().unwrap().content = Arc::default();
     set_live(&mut app, Generate::Swipe(greetings.id.clone()));
     assert_shows(&mut app, "‹ 3/3 ›");
     app.handle_event(turn_event!(Start, &id, preview.clone()));
@@ -475,7 +475,7 @@ fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     app.handle_event(turn_event!(Start, &id, preview.clone()));
     app.handle_event(delta(&id, &greetings.id, "Howdy."));
     let mut kept = preview;
-    kept.message.as_mut().unwrap().content = "Howdy.".to_owned();
+    kept.message.as_mut().unwrap().content = Arc::new("Howdy.".into());
     app.handle_event(turn_event!(Stopped, &id, kept));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app), ["Howdy."]);
@@ -491,7 +491,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     open_chat(&mut app, &id);
     set_live(&mut app, Generate::Continue(continued.id.clone()));
     let mut start = continued.clone();
-    start.message.as_mut().unwrap().content = "It was late.".to_owned();
+    start.message.as_mut().unwrap().content = Arc::new("It was late.".into());
     app.handle_event(turn_event!(Start, &id, start));
     for content in [" The dawn", " lingered."] {
         app.handle_event(delta(&id, &continued.id, content));
@@ -714,11 +714,12 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
 
 #[test]
 fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
-    use super::chat::{Key, Note};
+    use super::chat::Key;
     let (mut app, _events) = start("mark-off-screen");
     chat_with_turns(&mut app, 30);
-    let note = |after, words| Note { after, report: Report::Failure("boom ".repeat(words)) };
-    shown_chat_mut(&mut app).notes.extend([note(0, 1), note(10, 1), note(10, 1), note(31, 400)]);
+    for (after, words) in [(0, 1), (10, 1), (10, 1), (31, 400)] {
+        shown_chat_mut(&mut app).note_at(after, Report::Failure("boom ".repeat(words)));
+    }
     set_live(&mut app, Generate::Send(String::new()));
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
@@ -1533,7 +1534,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     assert_eq!(added, expected, "the argument spans lines");
     let reply = add_turn(&app, &id, |chat| {
         let mut message = ModelMessage::with_role(chat, &Config::default(), Role::System);
-        message.content = "The storm passes.".to_owned().into();
+        message.content = Arc::new("The storm passes.".into());
         Message::Model(message)
     });
     shown_chat_mut(&mut app).put(reply);
@@ -1573,7 +1574,7 @@ fn a_cards_text_starts_at_its_roles_column() {
     );
     let reply = add_turn(&app, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = "Here's a story.".to_owned().into();
+        message.content = Arc::new("Here's a story.".into());
         message.reasoning = "Hmm.".to_owned();
         message.content_duration = 1.5;
         Message::Model(message)
@@ -1687,7 +1688,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     add_long_turns(&app, &id, 0..198);
     let figured = add_turn(&app, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = "Answer.".to_owned().into();
+        message.content = Arc::new("Answer.".into());
         message.reasoning = "Pondering deeply.".to_owned();
         message.provider = Some("koboldcpp".to_owned());
         message.model = Some("modelname".to_owned());
@@ -1700,7 +1701,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     add_user_turn(&app, &id, "The last word.");
     open_chat(&mut app, &id);
     app.perform(Action::SetTurnsEnabled(vec![figured.id], false));
-    shown_chat_mut(&mut app).notes.push(super::chat::Note { after: 50, report: Report::Failure("boom".to_owned()) });
+    shown_chat_mut(&mut app).note_at(50, Report::Failure("boom".to_owned()));
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
@@ -1960,7 +1961,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     let reply = add_model_turn(&app, &id, "other words", "").id;
     let swiped = app.runtime.with_chat(&id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = "needle here".to_owned().into();
+        message.content = Arc::new("needle here".into());
         chat.append_message(&reply, Message::Model(message)).unwrap();
         chat.delete_turns(&[&first]).unwrap();
     });
@@ -1973,7 +1974,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     app.perform(Action::CycleTurn(reply, ashyo::runtime::Direction::Left));
     settle(&mut app);
     let shown = shown_chat(&app).turns()[0].message.clone().unwrap();
-    assert_eq!(shown.content, "other words");
+    assert_eq!(*shown.content, "other words");
     assert!(
         app.transcript.matches.iter().all(|(_, message, _)| *message != shown.id),
         "no match on the shown alternate"
@@ -2010,11 +2011,11 @@ fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
     open_chat(&mut app, &id);
     set_live(&mut app, Generate::Continue(reply.id.clone()));
     let mut trimmed = reply.clone();
-    trimmed.message.as_mut().unwrap().content = "It was late.".to_owned();
+    trimmed.message.as_mut().unwrap().content = Arc::new("It was late.".into());
     app.handle_event(turn_event!(Start, &id, trimmed));
     app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
     let shown = shown_chat(&app).turns().iter().find(|turn| turn.id == reply.id).cloned();
-    assert_eq!(shown.unwrap().message.unwrap().content, "It was late.  \n");
+    assert_eq!(*shown.unwrap().message.unwrap().content, "It was late.  \n");
 }
 
 #[test]

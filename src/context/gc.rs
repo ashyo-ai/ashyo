@@ -88,7 +88,7 @@ pub(crate) fn sweep_chat_context(connection: &Connection) -> Done<Swept> {
         while let Some(row) = texts.next()? {
             live.extend([row.get::<_, Option<i64>>(0)?, row.get(1)?].into_iter().flatten());
         }
-        for key in hashes.iter().filter_map(|hash| hash_bytes(hash)) {
+        for key in hashes.iter().filter_map(hash_bytes) {
             let sql = "SELECT id FROM text WHERE hash = ?1";
             live.extend(connection.query_row(sql, [&key[..]], |row| row.get::<_, i64>(0)).optional()?);
         }

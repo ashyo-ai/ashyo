@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,7 +30,6 @@ thread_local! {
     pub static WRAPPED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static LAID_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static RENUMBERED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    pub static COLLECTED_IDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static ESTIMATED_BODIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static SEARCHED_TURNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static BUILT_BLOCKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -424,9 +423,7 @@ struct Basis {
     width: usize,
     page: Option<Page>,
     ui: Ui,
-    open: Option<bool>,
     column: usize,
-    notes: Vec<usize>,
 }
 
 impl Basis {
@@ -467,12 +464,39 @@ pub struct Stamp {
     edit: Edited,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Splice {
+    from: usize,
+    gone: usize,
+    laid: usize,
+}
+
+impl Splice {
+    fn then(self, next: Splice) -> Splice {
+        let end = (self.from + self.laid).max(next.from + next.gone);
+        let from = self.from.min(next.from);
+        Splice { from, gone: end - self.laid + self.gone - from, laid: end - next.gone + next.laid - from }
+    }
+
+    fn moved(self, at: usize) -> Option<usize> {
+        match at {
+            at if at < self.from => Some(at),
+            at if at >= self.from + self.gone => Some(at - self.gone + self.laid),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Change {
     Turn(usize),
     Tail(usize),
     Raise(usize),
+    Splice(Splice),
+    Open,
 }
+
+type Reused = VecDeque<(usize, Block, Height)>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Blocks {
@@ -519,41 +543,47 @@ impl Blocks {
 
     fn raise(&mut self, laid: Vec<(Block, Height, bool)>, last: Option<usize>) {
         let count = laid.len();
-        self.touch();
         for block in &mut self.list {
             if let Key::Turn(_) = block.key {
                 block.at += count;
             }
         }
-        for at in &mut self.remeasured {
-            *at += count;
-        }
         self.last = last;
+        self.replace(0..0, laid);
+    }
+
+    fn replace(&mut self, range: Range<usize>, laid: Vec<(Block, Height, bool)>) {
+        self.touch();
+        let (start, end, count) = (range.start, range.end, laid.len());
+        self.remeasured.retain(|at| !range.contains(at));
+        for at in self.remeasured.iter_mut().filter(|at| **at >= end) {
+            *at = *at - (end - start) + count;
+        }
         let mut list = Vec::with_capacity(count);
         let (mut heights, mut sizes) = (Vec::with_capacity(count), Vec::with_capacity(count));
-        for (at, (block, (height, size), remeasured)) in laid.into_iter().enumerate() {
+        for (offset, (block, (height, size), remeasured)) in laid.into_iter().enumerate() {
             if remeasured {
-                self.remeasured.push(at);
+                self.remeasured.push(start + offset);
             }
             list.push(block);
             heights.push(height);
             sizes.push(size);
         }
-        self.list.splice(0..0, list);
-        self.heights.splice(0..0, heights);
-        self.sizes.splice(0..0, sizes);
-        self.unsettle(0);
+        self.list.splice(range.clone(), list);
+        self.heights.splice(range.clone(), heights);
+        self.sizes.splice(range, sizes);
+        self.unsettle(start);
     }
 
-    fn truncate(&mut self, at: usize) {
-        if at < self.list.len() {
-            self.touch();
-            self.list.truncate(at);
-            self.heights.truncate(at);
-            self.sizes.truncate(at);
-            self.remeasured.retain(|&each| each < at);
-            self.unsettle(at);
+    fn cut(&mut self, at: usize) -> Vec<(Block, Height)> {
+        if at >= self.list.len() {
+            return Vec::new();
         }
+        self.touch();
+        let (list, heights, sizes) = (self.list.split_off(at), self.heights.split_off(at), self.sizes.split_off(at));
+        self.remeasured.retain(|&each| each < at);
+        self.unsettle(at);
+        list.into_iter().zip(heights.into_iter().zip(sizes)).collect()
     }
 
     fn unsettle(&mut self, at: usize) {
@@ -670,7 +700,6 @@ struct Shape {
     width: usize,
     page: Option<Page>,
     column: usize,
-    open: bool,
     markdown: bool,
     dialogue: bool,
     code: bool,
@@ -1041,8 +1070,10 @@ impl Chat {
             note.after += count;
         }
         for (_, change) in &mut self.changes {
-            if let Change::Turn(at) | Change::Tail(at) = change {
-                *at += count;
+            match change {
+                Change::Turn(at) | Change::Tail(at) => *at += count,
+                Change::Splice(splice) => splice.from += count,
+                Change::Raise(_) | Change::Open => {}
             }
         }
         if empty {
@@ -1076,19 +1107,41 @@ impl Chat {
     }
 
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let view = runtime.chat_view(&self.id)?;
-        let old: HashMap<&str, &TurnView> = self.view.turns.iter().map(|turn| (turn.id.as_str(), turn)).collect();
-        let changed: Vec<String> = (view.turns.iter())
-            .filter(|turn| old.get(turn.id.as_str()).is_none_or(|old| !same(old, turn)))
-            .map(|turn| turn.id.clone())
-            .collect();
-        self.view = view;
-        self.reindex();
+        let ChatView { name, temporary, can_continue, turns: mut fresh, above, loading } =
+            runtime.chat_view(&self.id)?;
+        let old = &self.view.turns;
+        let prefix = old.iter().zip(&fresh).take_while(|(old, new)| old.id == new.id).count();
+        let pairs = old[prefix..].iter().rev().zip(fresh[prefix..].iter().rev());
+        let suffix = pairs.take_while(|(old, new)| old.id == new.id).count();
+        let shifted = fresh.split_off(fresh.len() - suffix);
+        let middle = fresh.split_off(prefix);
+        let gone = old.len() - suffix - prefix;
+        let changed: Vec<String> = {
+            let was: HashMap<&str, &TurnView> =
+                old[prefix..prefix + gone].iter().map(|turn| (turn.id.as_str(), turn)).collect();
+            (middle.iter())
+                .filter(|turn| was.get(turn.id.as_str()).is_none_or(|old| !same(old, turn)))
+                .map(|turn| turn.id.clone())
+                .collect()
+        };
+        let count = middle.len();
+        let removed = self.splice(prefix, gone, middle);
+        self.forget(removed, prefix..prefix + count);
         for id in &changed {
             self.revise(id);
         }
+        for turn in fresh.into_iter().chain(shifted) {
+            if !same(&self.view.turns[turn.index], &turn) {
+                self.put_in_place(turn);
+            }
+        }
+        (self.view.name, self.view.temporary, self.view.can_continue, self.view.loading) =
+            (name, temporary, can_continue, loading);
+        if self.view.above != above {
+            self.view.above = above;
+            self.reshape();
+        }
         self.bound_notes();
-        self.prune();
         Ok(())
     }
 
@@ -1097,16 +1150,46 @@ impl Chat {
         self.revisions.insert(turn.to_owned(), self.revised);
     }
 
-    fn prune(&mut self) {
-        let shown: HashSet<&str> = (self.view.turns.iter())
-            .filter_map(|turn| turn.message.as_ref())
-            .map(|message| message.id.as_str())
-            .collect();
-        self.bodies.borrow_mut().retain(|id, _| shown.contains(id.as_str()));
-        let turns: HashSet<&str> = self.view.turns.iter().map(|turn| turn.id.as_str()).collect();
-        #[cfg(test)]
-        COLLECTED_IDS.with(|count| count.set(count.get() + shown.len() + turns.len()));
-        self.revisions.retain(|id, _| turns.contains(id.as_str()));
+    fn splice(&mut self, from: usize, gone: usize, laid: Vec<TurnView>) -> Vec<TurnView> {
+        let (before, count) = (self.view.turns.len(), laid.len());
+        let removed: Vec<TurnView> = self.view.turns.splice(from..from + gone, laid).collect();
+        let numbered = |turns: &[TurnView]| turns.iter().filter(|turn| turn.message.is_some()).count();
+        self.numbered = self.numbered + numbered(&self.view.turns[from..from + count]) - numbered(&removed);
+        for turn in &removed {
+            self.places.remove(&turn.id);
+        }
+        let end = if count == gone { from + count } else { self.view.turns.len() };
+        let (turns, places) = (&mut self.view.turns, &mut self.places);
+        for (at, turn) in turns.iter_mut().enumerate().take(end).skip(from) {
+            #[cfg(test)]
+            RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
+            turn.index = at;
+            match places.get_mut(&turn.id) {
+                Some(place) => *place = at,
+                None => drop(places.insert(turn.id.clone(), at)),
+            }
+        }
+        let spliced = match from.checked_sub(1).filter(|_| from + gone == before) {
+            Some(above) => Splice { from: above, gone: gone + 1, laid: count + 1 },
+            None => Splice { from, gone, laid: count },
+        };
+        self.spliced(spliced);
+        removed
+    }
+
+    fn forget(&mut self, removed: Vec<TurnView>, kept: Range<usize>) {
+        let shown = &self.view.turns[kept];
+        let turns: HashSet<&str> = shown.iter().map(|turn| turn.id.as_str()).collect();
+        let said: HashSet<&str> = shown.iter().filter_map(|turn| Some(turn.message.as_ref()?.id.as_str())).collect();
+        let bodies = self.bodies.get_mut();
+        for turn in removed {
+            if !turns.contains(turn.id.as_str()) {
+                self.revisions.remove(&turn.id);
+            }
+            if let Some(message) = turn.message.filter(|message| !said.contains(message.id.as_str())) {
+                bodies.remove(&message.id);
+            }
+        }
     }
 
     pub fn place(&self, id: &str) -> Option<usize> {
@@ -1128,13 +1211,22 @@ impl Chat {
             Some(Generate::Swipe(id) | Generate::Continue(id)) => self.place(id).map_or(turns.len(), |at| at + 1),
             None => turns.len(),
         };
+        self.note_at(after, report);
+    }
+
+    pub(super) fn note_at(&mut self, after: usize, report: Report) {
         self.notes.push(Note { after, report });
+        self.change(Change::Tail(after));
     }
 
     pub fn bound_notes(&mut self) {
         let bound = self.bound();
-        for note in &mut self.notes {
-            note.after = note.after.min(bound);
+        let mut moved = false;
+        for note in self.notes.iter_mut().filter(|note| note.after > bound) {
+            (note.after, moved) = (bound, true);
+        }
+        if moved {
+            self.change(Change::Tail(bound));
         }
     }
 
@@ -1196,14 +1288,15 @@ impl Chat {
             Some(was) if was == at => self.put_in_place(turn),
             None if at == self.turns().len() => self.append(turn),
             was => {
-                let old = was.map(|was| self.view.turns.remove(was));
-                if old.is_none_or(|old| !same(&old, &turn)) {
+                let old = was.and_then(|was| self.splice(was, 1, Vec::new()).pop());
+                if old.as_ref().is_none_or(|old| !same(old, &turn)) {
                     self.revise(&turn.id);
                 }
-                let turns = &mut self.view.turns;
-                turns.insert(at.min(turns.len()), turn);
-                self.reindex();
-                self.prune();
+                let said = |turn: &TurnView| turn.message.as_ref().map(|message| message.id.clone());
+                if let Some(was) = old.as_ref().and_then(said).filter(|was| said(&turn).as_ref() != Some(was)) {
+                    self.bodies.get_mut().remove(&was);
+                }
+                self.splice(at.min(self.view.turns.len()), 0, vec![turn]);
             }
         }
     }
@@ -1247,6 +1340,28 @@ impl Chat {
         }
     }
 
+    fn spliced(&mut self, splice: Splice) {
+        let applied = self.changes.partition_point(|&(revision, _)| revision <= self.applied.get());
+        self.changes.drain(..applied);
+        let mut merged = splice;
+        self.changes.retain_mut(|(_, change)| {
+            match change {
+                Change::Splice(earlier) => {
+                    merged = earlier.then(merged);
+                    return false;
+                }
+                Change::Turn(at) => match splice.moved(*at) {
+                    Some(moved) => *at = moved,
+                    None => return false,
+                },
+                Change::Tail(at) => *at = splice.moved(*at).unwrap_or(splice.from),
+                Change::Raise(_) | Change::Open => {}
+            }
+            true
+        });
+        self.change(Change::Splice(merged));
+    }
+
     fn reshape(&mut self) {
         self.revised += 1;
         self.reshaped = self.revised;
@@ -1259,43 +1374,47 @@ impl Chat {
         }
     }
 
-    pub fn remove_all(&mut self, ids: &[String]) {
-        let ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
-        let bodies = self.bodies.get_mut();
-        self.view.turns.retain(|turn| {
-            let removed = ids.contains(turn.id.as_str());
-            if let Some(message) = turn.message.as_ref().filter(|_| removed) {
-                bodies.remove(&message.id);
-            }
-            !removed
-        });
-        if self.edit.as_ref().is_some_and(|edit| ids.contains(edit.turn.as_str())) {
+    pub fn remove(&mut self, id: &str) {
+        if let Some(at) = self.place(id) {
+            let removed = self.splice(at, 1, Vec::new());
+            self.forget(removed, 0..0);
+        }
+        if self.edit.as_ref().is_some_and(|edit| edit.turn == id) {
             self.edit = None;
         }
-        for &id in &ids {
-            self.revisions.remove(id);
-        }
-        self.reindex();
     }
 
     pub fn branched(&mut self, branch: BranchView) -> HashMap<String, String> {
         let id = |at: Option<usize>| at.and_then(|at| self.turns().get(at)).map(|turn| turn.id.clone());
         let (first, anchor, mark) = (self.selection().map(|(first, _)| first), id(self.anchor), id(self.marked()));
-        let from = branch.from.min(self.view.turns.len());
-        let mut gone: HashMap<String, TurnView> =
-            self.view.turns.split_off(from).into_iter().map(|turn| (turn.id.clone(), turn)).collect();
-        if self.edit.as_ref().is_some_and(|edit| gone.contains_key(&edit.turn)) {
+        let (from, before) = (branch.from.min(self.view.turns.len()), self.view.turns.len());
+        if self.edit.as_ref().is_some_and(|edit| self.place(&edit.turn).is_some_and(|at| at >= from)) {
             self.edit = None;
         }
+        let mut copies = branch.copies;
+        let pairs = copies.iter().rev().zip(self.view.turns[from..].iter().rev());
+        let suffix = pairs.take_while(|((original, copy), old)| copy.id == *original && old.id == *original).count();
+        let shifted = copies.split_off(copies.len() - suffix);
+        let gone = before - suffix - from;
+        let found: Vec<(Option<String>, bool)> = {
+            let olds: HashMap<&str, &TurnView> =
+                self.view.turns[from..from + gone].iter().map(|turn| (turn.id.as_str(), turn)).collect();
+            (copies.iter_mut())
+                .map(|(original, copy)| {
+                    let old = olds.get(original.as_str());
+                    let said = old.and_then(|old| Some(old.message.as_ref()?.id.clone()));
+                    (said, old.is_some_and(|old| alike(old, copy)))
+                })
+                .collect()
+        };
         let mut renamed = HashMap::new();
-        for (original, mut copy) in branch.copies {
-            let old = gone.remove(&original);
-            let alike = old.as_ref().is_some_and(|old| alike(old, &mut copy));
-            let said = old.and_then(|old| old.message).map(|message| message.id);
+        for ((original, copy), (said, alike)) in copies.iter().zip(found) {
             let body = said.as_ref().and_then(|said| self.bodies.get_mut().remove(said));
-            let revision = self.revisions.remove(&original);
+            let revision = self.revisions.remove(original);
             if alike {
-                if let (Some(said), Some(message)) = (said, &copy.message) {
+                if let (Some(said), Some(message)) = (said, &copy.message)
+                    && said != message.id
+                {
                     renamed.insert(said, message.id.clone());
                 }
                 if let (Some(body), Some(message)) = (body, &copy.message) {
@@ -1307,16 +1426,18 @@ impl Chat {
             } else {
                 self.revise(&copy.id);
             }
-            renamed.insert(original, copy.id.clone());
-            self.view.turns.push(copy);
-        }
-        for (id, turn) in gone {
-            self.revisions.remove(&id);
-            if let Some(message) = turn.message {
-                self.bodies.get_mut().remove(&message.id);
+            if *original != copy.id {
+                renamed.insert(original.clone(), copy.id.clone());
             }
         }
-        self.reindex();
+        let count = copies.len();
+        let removed = self.splice(from, gone, copies.into_iter().map(|(_, copy)| copy).collect());
+        self.forget(removed, from..from + count);
+        for (_, turn) in shifted {
+            if !same(&self.view.turns[turn.index], &turn) {
+                self.put_in_place(turn);
+            }
+        }
         let place = |id: String| self.place(renamed.get(&id).unwrap_or(&id));
         match (anchor.map(place), mark.map(place)) {
             (anchor @ (Some(Some(_)) | None), Some(Some(at))) => {
@@ -1379,7 +1500,7 @@ impl Chat {
         let Some(message) = at.and_then(|at| self.view.turns[at].message.as_mut()) else {
             return;
         };
-        message.content.push_str(content);
+        Arc::make_mut(&mut message.content).push_str(content);
         if let Some(model) = &mut message.model {
             model.reasoning.push_str(reasoning);
             model.content_duration = content_duration;
@@ -1391,6 +1512,7 @@ impl Chat {
     pub fn toggle_reasoning(&mut self, display: ReasoningDisplay) {
         let open = (self.open).unwrap_or(display == ReasoningDisplay::AlwaysExpanded);
         self.open = Some(!open);
+        self.change(Change::Open);
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
@@ -1511,7 +1633,7 @@ impl Chat {
         let text = if reasoning {
             message.model.as_ref().map_or_else(String::new, |model| model.reasoning.clone())
         } else {
-            message.content.clone()
+            message.content.to_string()
         };
         self.edit =
             Some(Edit { turn: turn_id.to_owned(), message: message.id.clone(), reasoning, editor: Editor::new(text) });
@@ -1584,19 +1706,27 @@ impl Chat {
         self.sent_reasoning().or_else(|| (0..self.turns().len()).rev().find(|&at| self.reasoned(at)))
     }
 
-    fn relast(&self, old: Option<usize>, touched: &[usize], from: usize) -> Option<usize> {
+    fn relast(
+        &self,
+        (old, lost): (Option<usize>, Option<usize>),
+        touched: &[usize],
+        fresh: &[Range<usize>],
+    ) -> Option<usize> {
         if let Some(at) = self.sent_reasoning() {
             return Some(at);
         }
-        if let Some(at) = (from..self.turns().len()).rev().find(|&at| self.reasoned(at)) {
-            return Some(at);
-        }
-        let found = touched.iter().copied().filter(|&at| at < from && self.reasoned(at)).max();
-        match old.filter(|&at| at < from) {
-            Some(at) if self.reasoned(at) => found.max(Some(at)),
-            Some(at) if found.is_some_and(|found| found > at) => found,
-            None if old.is_none() => found,
-            _ => self.last_reasoning(),
+        let within = |at: usize| fresh.iter().find(|range| range.contains(&at)).map(|range| range.start);
+        let found = (fresh.iter()).filter_map(|range| range.clone().rev().find(|&at| self.reasoned(at))).max();
+        let found = found.max(touched.iter().copied().filter(|&at| within(at).is_none() && self.reasoned(at)).max());
+        let lost = lost.or_else(|| within(old?));
+        match (old, lost) {
+            (_, Some(start)) if found.is_some_and(|found| found >= start) => found,
+            (_, Some(_)) => self.last_reasoning(),
+            (None, None) => found,
+            (Some(at), None) if at >= self.turns().len() => self.last_reasoning(),
+            (Some(at), None) if self.reasoned(at) => found.max(Some(at)),
+            (Some(at), None) if found.is_some_and(|found| found > at) => found,
+            (Some(_), None) => self.last_reasoning(),
         }
     }
 
@@ -1649,9 +1779,7 @@ impl Chat {
             width: look.width,
             page: look.page,
             ui: look.ui.clone(),
-            open: self.open,
             column: self.column(look.ui),
-            notes: self.notes.iter().map(|note| note.after).collect(),
         }
     }
 
@@ -1715,21 +1843,12 @@ impl Chat {
         let mut number = self.view.above;
         let laid = (self.turns()[..count].iter().enumerate())
             .map(|(at, turn)| {
-                #[cfg(test)]
-                LAID_BLOCKS.with(|count| count.set(count.get() + 1));
                 number += usize::from(turn.message.is_some());
                 let block = Block { key: Key::Turn(turn.id.clone()), at, number, last: last == Some(at) };
-                let height = self.height(&block, look, column);
-                let remeasured = self.remeasured(&block.key);
-                (block, height, remeasured)
+                self.laid(block, look, column)
             })
             .collect();
         blocks.raise(laid, last);
-        if let Some(basis) = &mut blocks.basis {
-            for after in &mut basis.notes {
-                *after += count;
-            }
-        }
     }
 
     fn rescale(&self, blocks: &mut Blocks, look: &Look, column: usize) {
@@ -1751,6 +1870,7 @@ impl Chat {
         let len = self.turns().len();
         let mut touched = Vec::new();
         let mut tail: Option<usize> = None;
+        let (mut splice, mut open) = (None, false);
         let mut cut = |at: usize| tail = Some(tail.map_or(at, |from| from.min(at)));
         for &(revision, change) in &self.changes {
             match change {
@@ -1758,6 +1878,8 @@ impl Chat {
                 Change::Turn(at) => touched.push(at),
                 Change::Tail(at) => cut(at),
                 Change::Raise(_) => {}
+                Change::Splice(found) => splice = Some(found),
+                Change::Open => open = true,
             }
         }
         if blocks.live != live {
@@ -1776,16 +1898,43 @@ impl Chat {
                 touched.extend(self.place(id));
             }
         }
+        let relaid = tail;
+        let (mut was, mut lost) = (blocks.last, None);
+        if let Some(splice) = splice {
+            (was, lost) = match blocks.last.map(|at| splice.moved(at)) {
+                Some(None) => (None, Some(splice.from)),
+                moved => (moved.flatten(), None),
+            };
+        }
+        let shifted = (splice.filter(|splice| relaid.is_none_or(|at| at > splice.from)))
+            .and_then(|splice| Some((splice, self.shifts(blocks, splice)?)));
+        let mut fresh = Vec::new();
+        let lowest = match (splice, shifted) {
+            (Some(splice), Some(_)) => {
+                fresh.push(splice.from..splice.from + splice.laid);
+                Some(len)
+            }
+            (Some(splice), None) => Some(splice.from),
+            _ => None,
+        };
+        tail = tail.into_iter().chain(lowest).min();
         let from = tail.unwrap_or(len);
-        let last = self.relast(blocks.last, &touched, from);
-        if last != blocks.last {
-            touched.extend(blocks.last.into_iter().chain(last));
+        fresh.push(from..len);
+        let last = self.relast((was, lost), &touched, &fresh);
+        if let Some(last) = last.filter(|_| open) {
+            touched.extend((0..len.min(last + 1)).filter(|&at| self.reasoned(at)));
+        }
+        if last != was {
+            touched.extend(was.into_iter().chain(last));
         }
         touched.sort_unstable();
         touched.dedup();
         blocks.last = last;
         let column = self.column(look.ui);
-        for at in touched.into_iter().filter(|&at| at < from) {
+        if let Some((splice, start)) = shifted {
+            self.shift(blocks, splice, start, look, column);
+        }
+        for at in touched.iter().copied().filter(|at| !fresh.iter().any(|range| range.contains(at))) {
             let (Some(place), Some(turn)) = (blocks.turn(at), self.turns().get(at)) else {
                 continue;
             };
@@ -1793,7 +1942,7 @@ impl Chat {
             let block = Block { key: Key::Turn(turn.id.clone()), at, number, last: last == Some(at) };
             self.lay(blocks, place, block, look, column);
         }
-        if let Some(from) = tail {
+        if tail.is_some() {
             let bound = self.bound();
             let after = |i: usize| self.notes.get(i).map_or(0, |note| note.after.min(bound));
             let mut kept = blocks.len();
@@ -1809,11 +1958,66 @@ impl Chat {
             let number = (blocks.list[..kept].iter().rev())
                 .find(|block| matches!(block.key, Key::Turn(_)))
                 .map_or(self.view.above, |block| block.number);
-            blocks.truncate(kept);
-            self.fill(blocks, from, number, look);
+            let removed = blocks.cut(kept);
+            let reused = match splice.filter(|_| shifted.is_none()) {
+                Some(splice) => {
+                    let (start, end) = (splice.from + splice.laid, relaid.unwrap_or(usize::MAX));
+                    let moved = |block: &Block| match block.key {
+                        Key::Turn(_) => splice.moved(block.at).filter(|&at| at >= start && at < end),
+                        _ => None,
+                    };
+                    (removed.into_iter())
+                        .filter_map(|(block, height)| Some((moved(&block)?, block, height)))
+                        .filter(|(at, ..)| touched.binary_search(at).is_err())
+                        .collect()
+                }
+                None => Reused::new(),
+            };
+            self.fill(blocks, from, number, look, reused);
         }
         (blocks.revised, blocks.live, blocks.edit) = (self.revised, live, edit);
         self.applied.set(self.revised);
+    }
+
+    fn shifts(&self, blocks: &Blocks, splice: Splice) -> Option<usize> {
+        let (len, bound) = (self.turns().len(), self.bound());
+        if self.notes.iter().any(|note| (splice.from..len).contains(&note.after.min(bound))) {
+            return None;
+        }
+        let before = len - splice.laid + splice.gone;
+        let start = match splice.from.checked_sub(1) {
+            Some(above) => blocks.turn(above)? + 1,
+            None => 0,
+        };
+        let end = start + before - splice.from;
+        let turn = |index: usize, at: usize| {
+            blocks.list.get(index).is_some_and(|block| matches!(block.key, Key::Turn(_)) && block.at == at)
+        };
+        (end == start || (turn(start, splice.from) && turn(end - 1, before - 1))).then_some(start)
+    }
+
+    fn shift(&self, blocks: &mut Blocks, splice: Splice, start: usize, look: &Look, column: usize) {
+        let turns = self.turns();
+        let before = turns.len() - splice.laid + splice.gone;
+        let above = start.checked_sub(1).map(|at| &blocks.list[at]);
+        let number =
+            above.filter(|block| matches!(block.key, Key::Turn(_))).map_or(self.view.above, |block| block.number);
+        let ended = splice.gone.checked_sub(1).map_or(number, |gone| blocks.list[start + gone].number);
+        let (last, mut next) = (blocks.last, number);
+        let laid = (splice.from..splice.from + splice.laid)
+            .map(|at| {
+                let turn = &turns[at];
+                next += usize::from(turn.message.is_some());
+                let block = Block { key: Key::Turn(turn.id.clone()), at, number: next, last: last == Some(at) };
+                self.laid(block, look, column)
+            })
+            .collect();
+        blocks.replace(start..start + splice.gone, laid);
+        let moved = start + splice.laid..start + splice.laid + before - splice.from - splice.gone;
+        for block in &mut blocks.list[moved] {
+            block.at = block.at - splice.gone + splice.laid;
+            block.number = block.number - ended + next;
+        }
     }
 
     pub fn blocks(&self, look: &Look) -> Blocks {
@@ -1828,19 +2032,24 @@ impl Chat {
             edit: self.edited(),
             ..Blocks::default()
         };
-        self.fill(&mut blocks, 0, self.view.above, look);
+        self.fill(&mut blocks, 0, self.view.above, look, Reused::new());
         blocks
     }
 
-    fn lay(&self, blocks: &mut Blocks, at: usize, block: Block, look: &Look, column: usize) {
+    fn laid(&self, block: Block, look: &Look, column: usize) -> (Block, Height, bool) {
         #[cfg(test)]
         LAID_BLOCKS.with(|count| count.set(count.get() + 1));
         let height = self.height(&block, look, column);
         let remeasured = self.remeasured(&block.key);
+        (block, height, remeasured)
+    }
+
+    fn lay(&self, blocks: &mut Blocks, at: usize, block: Block, look: &Look, column: usize) {
+        let (block, height, remeasured) = self.laid(block, look, column);
         blocks.put(at, block, height, remeasured);
     }
 
-    fn fill(&self, blocks: &mut Blocks, from: usize, mut number: usize, look: &Look) {
+    fn fill(&self, blocks: &mut Blocks, from: usize, mut number: usize, look: &Look, mut reused: Reused) {
         let turns = self.turns();
         let last = blocks.last;
         let bound = self.bound();
@@ -1851,26 +2060,38 @@ impl Chat {
         notes.sort_unstable();
         let mut notes = notes.into_iter().peekable();
         let column = self.column(look.ui);
-        let mut add = |block: Block| self.lay(blocks, blocks.len(), block, look, column);
+        let add = |blocks: &mut Blocks, block: Block| self.lay(blocks, blocks.len(), block, look, column);
         for at in from..=turns.len() {
             while let Some((_, i)) = notes.next_if(|&(after, _)| after == at) {
-                add(Block { key: Key::Note(i), at: i, number: 0, last: false });
+                add(blocks, Block { key: Key::Note(i), at: i, number: 0, last: false });
             }
             let Some(turn) = turns.get(at) else {
                 break;
             };
             number += usize::from(turn.message.is_some());
-            add(Block { key: Key::Turn(turn.id.clone()), at, number, last: last == Some(at) });
+            let last = last == Some(at);
+            while reused.pop_front_if(|(was, ..)| *was < at).is_some() {}
+            let kept = |(was, block, _): &mut (usize, Block, Height)| {
+                *was == at && block.last == last && matches!(&block.key, Key::Turn(id) if *id == turn.id)
+            };
+            match reused.pop_front_if(kept) {
+                Some((_, block, height)) => {
+                    let block = Block { at, number, ..block };
+                    let remeasured = self.remeasured(&block.key);
+                    blocks.put(blocks.len(), block, height, remeasured);
+                }
+                None => add(blocks, Block { key: Key::Turn(turn.id.clone()), at, number, last }),
+            }
         }
         if self.sending() {
             let at = turns.len();
-            add(Block { key: Key::Live, at, number: number + 1, last: last == Some(at) });
+            add(blocks, Block { key: Key::Live, at, number: number + 1, last: last == Some(at) });
             for (_, i) in notes {
-                add(Block { key: Key::Note(i), at: i, number: 0, last: false });
+                add(blocks, Block { key: Key::Note(i), at: i, number: 0, last: false });
             }
         }
         if turns.is_empty() && self.live.is_none() {
-            add(Block { key: Key::Empty, at: 0, number: 0, last: false });
+            add(blocks, Block { key: Key::Empty, at: 0, number: 0, last: false });
         }
     }
 
@@ -1984,25 +2205,24 @@ impl Chat {
         rows.push(Line::from(header));
         let text = live_text(live, look.now);
         let said = Said { which: (None, false), text: &text, streaming: live.received, base: Style::new() };
-        self.body(rows, said, self.shape("", false, look, column), Flags::new(look.ui));
+        self.body(rows, said, self.shape("", look, column), Flags::new(look.ui));
     }
 
-    fn shape(&self, turn: &str, open: bool, look: &Look, column: usize) -> Shape {
+    fn shape(&self, turn: &str, look: &Look, column: usize) -> Shape {
         Shape {
             revision: self.revisions.get(turn).copied().unwrap_or(0),
             width: look.width,
             page: look.page,
             column,
-            open,
             markdown: look.ui.render_markdown,
             dialogue: look.ui.highlight_dialogue,
             code: look.ui.highlight_code_syntax,
         }
     }
 
-    fn card_shape(&self, turn: &str, last: bool, look: &Look, column: usize) -> Shape {
+    fn card_shape(&self, turn: &str, last: bool, look: &Look, column: usize) -> (Shape, bool) {
         let editing_reasoning = self.edit.as_ref().is_some_and(|edit| edit.turn == turn && edit.reasoning);
-        self.shape(turn, self.opened(last, look.ui) || editing_reasoning, look, column)
+        (self.shape(turn, look, column), self.opened(last, look.ui) || editing_reasoning)
     }
 
     fn opened(&self, last: bool, ui: &Ui) -> bool {
@@ -2062,8 +2282,7 @@ impl Chat {
         }
         let edit = self.edit.as_ref().filter(|edit| edit.turn == turn.id);
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let shape = self.card_shape(&turn.id, last, look, column);
-        let open = shape.open;
+        let (shape, open) = self.card_shape(&turn.id, last, look, column);
         let id = Some(message.id.as_str());
         let reasoning = model.map_or("", |model| model.reasoning.as_str());
         let mut height = 0;
@@ -2211,8 +2430,7 @@ impl Chat {
         };
         let id = swiping.is_none().then_some(message.id.as_str());
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
-        let shape = self.card_shape(&turn.id, last, look, column);
-        let open = shape.open;
+        let (shape, open) = self.card_shape(&turn.id, last, look, column);
         if !reasoning.is_empty() {
             let (content_duration, reasoning_duration) = durations;
             let summary = if swiping.is_some() && blank(&content) {

@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 
-use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Timestamp, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Turn};
 use crate::config::Kind;
 use crate::context::{RequestType, Snapshot, effective_context_size, ensure_chat_context_size, hash_context_content};
 use crate::prompt::{apply_context_formatting, trim_whitespace};
@@ -159,7 +159,7 @@ fn stream_into(
     chat.hold(&copy)?;
     let mut before = message.clone();
     if let Some(kept) = before.content.strip_suffix(chunk.0.as_str()) {
-        before.content = Arc::new(kept.to_owned());
+        before.content = Arc::new(Text::from(kept));
     }
     if let Some(kept) = before.reasoning.strip_suffix(chunk.1.as_str()) {
         before.reasoning = kept.to_owned();
@@ -523,14 +523,14 @@ impl<'a> Connection<'a> {
     fn count_sent_message(&self, chat_id: &str, message_id: &str) {
         let content = self
             .runtime
-            .with_chat(chat_id, |chat| chat.find_message(message_id).map(|message| message.content().to_owned()).ok());
+            .with_chat(chat_id, |chat| chat.find_message(message_id).map(|message| Arc::clone(message.text())).ok());
         let Ok(Some(content)) = content else {
             return;
         };
         let Some(count) = self.adapter().count_content_tokens(self, &content) else {
             return;
         };
-        let hash = hash_context_content(&content);
+        let hash = content.hex();
         let runtime = self.runtime;
         if !runtime.stamp_content_tokens(chat_id, message_id, stored_count(count), hash) {
             return;
@@ -557,7 +557,7 @@ impl<'a> Connection<'a> {
     fn continued(&self, chat_id: &str, turn_id: &str, message_id: &str) -> Result<ModelMessage> {
         self.runtime.with_chat(chat_id, |chat| match chat.turn_message(turn_id, message_id)? {
             Message::Model(message) => {
-                let content = Arc::new(trim_whitespace(&message.content).to_owned());
+                let content = Arc::new(Text::from(trim_whitespace(&message.content)));
                 Ok(ModelMessage { content, ..message.clone() })
             }
             Message::Human(_) => Err(chat::Error::MessageNotFound.into()),
@@ -780,10 +780,10 @@ impl<'a> Connection<'a> {
             finalized?;
         }
         let template = self.chat.context_template(&self.config)?;
-        message.content = Arc::new(apply_context_formatting(template, &message.content, true));
+        message.content = Arc::new(Text::new(apply_context_formatting(template, &message.content, true)));
         message.content_tokens = (self.adapter()).count_content_tokens(self, &message.content).map(stored_count);
         if message.content_tokens.is_some() || message.completion_tokens > 0 {
-            message.content_hash = Some(hash_context_content(&message.content));
+            message.content_hash = Some(message.content.hex());
         }
         if message.reasoning_tokens > 0 {
             message.reasoning_hash = Some(hash_context_content(&message.reasoning));

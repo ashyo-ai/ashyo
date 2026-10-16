@@ -686,7 +686,7 @@ fn openrouter_reasoning_is_not_counted_twice() {
     let snapshot = freeze(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat, &Config::default());
-    message.content = "OK.".to_owned().into();
+    message.content = Arc::new("OK.".into());
     message.completion_tokens = 142;
     message.reasoning_tokens = 30;
     let adapter = runtime.connection(&id).unwrap();
@@ -829,7 +829,7 @@ fn koboldcpp_counts_the_generated_content_and_reasoning() {
     let snapshot = freeze(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat, &Config::default());
-    message.content = "Hi.".to_owned().into();
+    message.content = Arc::new("Hi.".into());
     message.reasoning = "Greet.".to_owned();
     let connection = runtime.connection(&id).unwrap();
     finalize(&connection, &mut message, 0, &snapshot);

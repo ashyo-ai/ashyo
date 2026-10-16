@@ -727,7 +727,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         "a failure in a parked chat is its transcript's row"
     );
     let mut kept = reply;
-    kept.message.as_mut().unwrap().content = "Once upon a time.".to_owned();
+    kept.message.as_mut().unwrap().content = Arc::new("Once upon a time.".into());
     app.handle_event(turn_event!(Finished, &long, kept));
     assert!(app.live().is_none());
     assert_eq!(transcript(&app).last().unwrap(), "Once upon a time.");

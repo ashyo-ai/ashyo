@@ -503,7 +503,7 @@ fn editing_a_message_formats_it() {
     runtime.with_chat(&id, |chat| chat.register_turn(user_turn("a", &["a1"]))).unwrap();
     let turn = runtime.edit_message(&id, &a, &a1, "  Hello.\n").unwrap();
     assert_eq!(turn, runtime.turn_view(&id, &a).unwrap());
-    assert_eq!(turn.message.unwrap().content, "Hello.");
+    assert_eq!(*turn.message.unwrap().content, "Hello.");
     let content = runtime.with_chat(&id, |chat| chat.find_message(&a1).unwrap().content().to_owned()).unwrap();
     assert_eq!(content, "Hello.");
     assert!(matches!(runtime.edit_message(&id, &a, "zz", "x"), Err(Error::Chat(chat::Error::MessageNotFound))));
@@ -524,7 +524,10 @@ fn an_added_message_takes_its_role_and_the_formatting() {
         let turn = runtime.add_message(&id, role, text).unwrap();
         assert_eq!(turn, runtime.turn_view(&id, &turn.id).unwrap());
         let message = turn.message.unwrap();
-        assert_eq!((message.role, message.participant, message.content), (role, participant, content.to_owned()));
+        assert_eq!(
+            (message.role, message.participant, message.content.to_string()),
+            (role, participant, content.to_owned())
+        );
         assert!(!message.generated && message.content_tokens.is_none(), "{role:?}: written, counted later");
     }
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
@@ -619,12 +622,12 @@ fn a_settings_patch_returns_the_greetings_turn_it_swaps() {
     let turn_id = runtime.open_chat(&id).unwrap().turns[0].id.clone();
     assert_eq!(seeded, runtime.turn_view(&id, &turn_id).unwrap());
     assert_eq!((seeded.index, seeded.message_count), (0, 2));
-    assert_eq!(seeded.message.unwrap().content, "Hi.");
+    assert_eq!(*seeded.message.unwrap().content, "Hi.");
     assert_eq!(runtime.update_chat_settings(&id, &character("Nyx")).unwrap(), unchanged);
     let change = runtime.update_chat_settings(&id, &character("Hoot")).unwrap();
     assert_eq!(change.removed.as_deref(), Some(turn_id.as_str()));
     let seeded = change.seeded.unwrap();
-    assert_eq!(seeded.message.unwrap().content, "Hoo.");
+    assert_eq!(*seeded.message.unwrap().content, "Hoo.");
     let change = runtime.update_chat_settings(&id, &character("Assistant")).unwrap();
     assert_eq!(change.removed, Some(seeded.id));
     assert_eq!(change.seeded, None);
@@ -654,7 +657,7 @@ fn add_reply(runtime: &Runtime, id: &str, content: &str) -> String {
     runtime
         .with_chat(id, |chat| {
             let mut message = ModelMessage::new(chat, &Config::default());
-            message.content = content.to_owned().into();
+            message.content = Arc::new(content.into());
             let message_id = message.id.clone();
             chat.register_turn(Turn::new(Message::Model(message)));
             message_id

@@ -17,9 +17,9 @@ use zstd::bulk::{Compressor, Decompressor};
 
 use super::place::{Branch, Joins, Remembered};
 use super::unsaved::Commit;
-use super::walk::{self, Joined, Linked, Shape, Walker};
+use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
-    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Stretch, Timestamp, Turn,
+    Bundle, Error, HumanMessage, Message, Meta, ModelMessage, Result, Role, State, Stretch, Text, Timestamp, Turn,
     parse_state, state_to_string,
 };
 use crate::context::{sweep_chat_context, write_context_record};
@@ -187,13 +187,13 @@ pub(crate) fn hash(text: &str) -> [u8; 16] {
     xxh3_128(text.as_bytes()).to_be_bytes()
 }
 
-pub(crate) fn hash_bytes(hex: &str) -> Option<[u8; 16]> {
+pub(crate) fn hash_bytes(hex: impl AsRef<[u8]>) -> Option<[u8; 16]> {
     let digit = |byte: u8| match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),
         _ => None,
     };
-    let bytes = hex.as_bytes();
+    let bytes = hex.as_ref();
     if bytes.len() != 32 {
         return None;
     }
@@ -204,12 +204,23 @@ pub(crate) fn hash_bytes(hex: &str) -> Option<[u8; 16]> {
     Some(out)
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
+fn digit_pair(byte: u8) -> [u8; 2] {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    [DIGITS[usize::from(byte >> 4)], DIGITS[usize::from(byte & 15)]]
+}
+
+pub(crate) fn digits(hash: [u8; 16]) -> [u8; 32] {
+    let mut digits = [0; 32];
+    for (at, byte) in hash.into_iter().enumerate() {
+        [digits[2 * at], digits[2 * at + 1]] = digit_pair(byte);
+    }
+    digits
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
     let mut text = String::with_capacity(2 * bytes.len());
-    for byte in bytes {
-        text.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        text.push(char::from(DIGITS[usize::from(byte & 15)]));
+    for &byte in bytes {
+        text.extend(digit_pair(byte).map(char::from));
     }
     text
 }
@@ -606,7 +617,7 @@ impl<'t> Rows<'t> {
         let mut kept = Vec::new();
         for (position, message) in turn.alternates.iter().enumerate() {
             let id = uuid(message.id())?;
-            let content = texts.put(connection, message.content())?;
+            let content = texts.put_hashed(connection, message.content(), message.text().hash())?;
             let model = match message {
                 Message::Human(_) => None,
                 Message::Model(model) => Some(model),
@@ -868,9 +879,9 @@ type Placed = Vec<Vec<(i64, Message)>>;
 #[derive(Default)]
 struct Messages {
     decoder: Decoder,
-    shared: HashMap<i64, Arc<String>>,
+    shared: HashMap<i64, Arc<Text>>,
     unread: Vec<(usize, usize, i64)>,
-    pending: Arc<String>,
+    pending: Arc<Text>,
     read: usize,
 }
 
@@ -896,10 +907,12 @@ impl Messages {
         ids.sort_unstable();
         ids.dedup();
         let (decoder, shared) = (&mut self.decoder, &mut self.shared);
-        let sql = |marks: &str| format!("SELECT id, size, dictionary, data FROM text WHERE id IN ({marks})");
+        let sql = |marks: &str| format!("SELECT id, size, dictionary, data, hash FROM text WHERE id IN ({marks})");
         each_listed(connection, sql, &ids, |row| {
             let data: Vec<u8> = row.get(3)?;
-            shared.insert(row.get(0)?, Arc::new(decoder.text(connection, row.get(2)?, row.get(1)?, &data)?));
+            let text = decoder.text(connection, row.get(2)?, row.get(1)?, &data)?;
+            let hash = row.get::<_, Vec<u8>>(4)?.try_into().map_err(|_| corrupt("a hash"))?;
+            shared.insert(row.get(0)?, Arc::new(Text::hashed(text, hash)));
             Ok(())
         })?;
         for (slot, at, id) in self.unread.drain(..) {
@@ -909,7 +922,7 @@ impl Messages {
         Ok(())
     }
 
-    fn read(&mut self, connection: &Connection, row: &rusqlite::Row, content: Arc<String>) -> Done<(i64, Message)> {
+    fn read(&mut self, connection: &Connection, row: &rusqlite::Row, content: Arc<Text>) -> Done<(i64, Message)> {
         self.read += 1;
         let reasoning = match row.get::<_, Option<i64>>(14)? {
             None => String::new(),
@@ -1152,6 +1165,7 @@ struct Fetching<'a> {
     remembered: Remembered<'a>,
     connection: &'a Connection,
     fetched: HashMap<String, (Option<String>, Option<String>)>,
+    climbs: HashMap<String, (Option<String>, String)>,
 }
 
 impl Joined for Fetching<'_> {
@@ -1161,12 +1175,45 @@ impl Joined for Fetching<'_> {
         self.remembered.position(turn)
     }
 
-    fn held(&self, node: &str) -> Option<walk::Held> {
-        self.remembered.held(node)
+    fn reach(&mut self, from: &str, limit: usize) -> Done<Reached> {
+        let (mut id, mut climbed, mut below) = (from.to_owned(), Vec::new(), None);
+        let reached = loop {
+            if self.remembered.held(&id).is_some() {
+                break Some(id);
+            }
+            if let Some((reached, last)) = self.climbs.get(&id) {
+                below = Some(last.clone());
+                break reached.clone();
+            }
+            if climbed.len() > limit {
+                return Err(self.endless());
+            }
+            let (parent, shared) = self.node(&id)?;
+            below = Some(shared.unwrap_or_else(|| id.clone()));
+            climbed.push(id);
+            match parent {
+                Some(parent) => id = parent,
+                None => break None,
+            }
+        };
+        let steps = climbed.len();
+        if let Some(last) = below.as_ref() {
+            for each in climbed {
+                self.climbs.insert(each, (reached.clone(), last.clone()));
+            }
+        }
+        let held = reached.as_deref().and_then(|reached| self.remembered.held(reached));
+        Ok(Reached { held, below, steps })
     }
 
+    fn endless(&self) -> Fault {
+        corrupt("a link's stretch")
+    }
+}
+
+impl Fetching<'_> {
     fn node(&mut self, id: &str) -> Done<(Option<String>, Option<String>)> {
-        if let Ok(known) = self.remembered.node(id) {
+        if let Some(known) = self.remembered.node(id) {
             return Ok(known);
         }
         if let Some(known) = self.fetched.get(id) {
@@ -1181,10 +1228,6 @@ impl Joined for Fetching<'_> {
         let found = (parent.as_deref().map(id_text).transpose()?, first.as_deref().map(id_text).transpose()?);
         self.fetched.insert(id.to_owned(), found.clone());
         Ok(found)
-    }
-
-    fn endless(&self) -> Fault {
-        corrupt("a link's stretch")
     }
 }
 
@@ -1375,8 +1418,9 @@ impl Reader {
         let shapes: Vec<Turn> = self.walked.iter().map(|(_, id, parent, shares)| shape(id, parent, shares)).collect();
         let at: HashMap<String, usize> = (shapes.iter().enumerate()).map(|(at, turn)| (turn.id.clone(), at)).collect();
         let branch = Branch::walk(&shapes, &at, self.leaf.as_deref(), 0);
-        let remembered = Remembered { turns: &shapes, at: &at, branch: &branch };
-        let mut fetching = Fetching { remembered, connection: &self.connection, fetched: HashMap::new() };
+        let remembered = Remembered::new(&shapes, &at, &branch);
+        let mut fetching =
+            Fetching { remembered, connection: &self.connection, fetched: HashMap::new(), climbs: HashMap::new() };
         let mut joins = std::collections::BTreeMap::new();
         for (id, stretch) in links {
             if let Some(join) = walk::join(&stretch.first, &stretch.last, &mut fetching, self.total)? {
@@ -1546,7 +1590,7 @@ mod tests {
     fn reply(chat: &mut Chat, config: &Config, text: &str) -> String {
         let prompt = prompt(chat, config);
         let mut message = ModelMessage::new(chat, config);
-        message.content = text.to_owned().into();
+        message.content = Arc::new(text.into());
         let id = message.id.clone();
         chat.register_turn(Turn::new(Message::Model(message)));
         chat.keep_snapshot(&id, prompt);

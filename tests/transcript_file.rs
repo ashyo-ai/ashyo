@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ashyo::chat::{Chat, HumanMessage, Message, ModelMessage, Role, State, Timestamp, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::transcript::{self, Format, Include, Part};
@@ -21,7 +23,7 @@ fn said(role: Role, name: &str, content: &str, second: &str) -> Message {
 
 fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Option<&str>) -> Message {
     let mut message = ModelMessage::new(chat, &Config::default());
-    message.content = content.to_owned().into();
+    message.content = Arc::new(content.into());
     message.reasoning = reasoning.to_owned();
     (message.provider, message.model) = (Some("openrouter".to_owned()), Some("m-1".to_owned()));
     (message.time_created, message.reply_received_time) = (at(second), reply.map(at));

@@ -28,6 +28,17 @@ impl<K: Clone + PartialEq> Walker<K> {
         Walker { next: Some(last), frames: vec![Frame { link, first, parent: None }], bounded: true }
     }
 
+    pub(super) fn map<'a, J>(&'a self, map: impl Fn(&'a K) -> J) -> Walker<J> {
+        let frames = (self.frames.iter())
+            .map(|frame| Frame {
+                link: map(&frame.link),
+                first: map(&frame.first),
+                parent: frame.parent.as_ref().map(&map),
+            })
+            .collect();
+        Walker { next: self.next.as_ref().map(&map), frames, bounded: self.bounded }
+    }
+
     pub(super) fn next(&self) -> Option<&K> {
         self.next.as_ref()
     }
@@ -113,14 +124,18 @@ pub(super) struct Held {
     pub(super) jump: Option<Jump>,
 }
 
+pub(super) struct Reached {
+    pub(super) held: Option<Held>,
+    pub(super) below: Option<String>,
+    pub(super) steps: usize,
+}
+
 pub(super) trait Joined {
     type Error;
 
     fn position(&self, turn: &str) -> Option<usize>;
 
-    fn held(&self, node: &str) -> Option<Held>;
-
-    fn node(&mut self, id: &str) -> Result<(Option<String>, Option<String>), Self::Error>;
+    fn reach(&mut self, from: &str, limit: usize) -> Result<Reached, Self::Error>;
 
     fn endless(&self) -> Self::Error;
 }
@@ -129,29 +144,29 @@ pub(super) fn join<B: Joined>(first: &str, last: &str, branch: &mut B, limit: us
     let Some(from) = branch.position(first) else {
         return Ok(None);
     };
-    let (mut step, mut below) = (Some(last.to_owned()), None);
-    for _ in 0..=limit {
-        let Some(id) = step else {
+    let (mut step, mut below, mut steps) = (Some(last.to_owned()), None, 0);
+    while let Some(id) = step {
+        let reached = branch.reach(&id, limit.saturating_sub(steps))?;
+        steps += reached.steps + 1;
+        if steps > limit + 1 {
+            return Err(branch.endless());
+        }
+        below = reached.below.or(below);
+        let Some(held) = reached.held else {
             return Ok(None);
         };
-        if let Some(held) = branch.held(&id) {
-            if held.top {
-                return Ok((from <= held.end).then_some(Join { first: from, end: held.end, below }));
-            }
-            let Some(jump) = held.jump else {
-                return Err(branch.endless());
-            };
-            if (jump.start..=held.end).contains(&from) {
-                return Ok(None);
-            }
-            (step, below) = (jump.next, Some(jump.below));
-            continue;
+        if held.top {
+            return Ok((from <= held.end).then_some(Join { first: from, end: held.end, below }));
         }
-        let (parent, shared) = branch.node(&id)?;
-        below = Some(shared.unwrap_or(id));
-        step = parent;
+        let Some(jump) = held.jump else {
+            return Err(branch.endless());
+        };
+        if (jump.start..=held.end).contains(&from) {
+            return Ok(None);
+        }
+        (step, below) = (jump.next, Some(jump.below));
     }
-    Err(branch.endless())
+    Ok(None)
 }
 
 pub(super) trait Linked {

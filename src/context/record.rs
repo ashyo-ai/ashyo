@@ -6,7 +6,7 @@ use crate::chat::{Chat, Database, Done, Result, Texts, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Role};
 
-use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot, hash_context_content};
+use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot};
 
 const CONTEXT_RECORD_VERSION: u64 = 0;
 
@@ -256,7 +256,7 @@ fn resolve_context_item_content(database: &Database, chat: &Chat, entry: &ItemEn
     let message = entry.source_id.as_deref().and_then(|id| chat.find_message(id).ok());
     Ok(match message {
         None => DELETED_CONTENT,
-        Some(message) if hash_context_content(message.content()) == entry.content_hash => UNAVAILABLE_CONTENT,
+        Some(message) if message.text().matches(&entry.content_hash) => UNAVAILABLE_CONTENT,
         Some(_) => SUPERSEDED_CONTENT,
     }
     .to_owned())

@@ -171,7 +171,10 @@ mod tests {
                 let text = format!("Message {index} tells a long story about the old lighthouse keeper.");
                 let message = match index % 2 {
                     0 => Message::Human(HumanMessage::new(&chat, &config, text)),
-                    _ => Message::Model(ModelMessage { content: Arc::new(text), ..ModelMessage::new(&chat, &config) }),
+                    _ => Message::Model(ModelMessage {
+                        content: Arc::new(text.into()),
+                        ..ModelMessage::new(&chat, &config)
+                    }),
                 };
                 chat.register_turn(Turn::new(message));
             }
