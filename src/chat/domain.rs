@@ -950,13 +950,7 @@ impl Chat {
         let leaf = self.state.leaf.replace(via.clone());
         let named = self.name_through(index, via);
         self.state.leaf = leaf;
-        match named {
-            Ok(named) => self.switch_leaf(Some(&named)),
-            Err(error) => {
-                self.rejoin();
-                Err(error)
-            }
-        }
+        self.switch_leaf(Some(&named?))
     }
 
     fn name_through(&mut self, index: usize, via: &str) -> Result<String> {
