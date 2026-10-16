@@ -15,7 +15,7 @@ fn files(app: &mut App) -> &mut Files {
 
 fn listing(app: &mut App) -> Vec<String> {
     settle(app);
-    let rows = picker_box(app).1;
+    let rows = box_at(app, 240, 30).1;
     rows.into_iter().take_while(|row| !row.is_empty()).collect()
 }
 
@@ -61,7 +61,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     let gone = format!("Cannot open {}: No such file or directory (os error 2).", cards.join("gone").display());
     assert_eq!(listing(&mut app)[2], "❯ gone/", "the listing as it was");
     assert_eq!(files(&mut app).note.as_deref(), Some(gone.as_str()));
-    assert!(note_row(&mut app).starts_with("Cannot open "), "on the note line");
+    assert!(note_row(&mut app).starts_with("Cannot open"), "on the note line");
     for c in "jkhl".chars() {
         press(&mut app, &[KeyCode::Char(c)]);
     }
