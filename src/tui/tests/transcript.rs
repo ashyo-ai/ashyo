@@ -1196,6 +1196,33 @@ fn a_selection_leaves_with_its_chat_while_another_opens() {
 }
 
 #[test]
+fn a_drag_selects_nothing_once_its_start_is_gone() {
+    let (mut app, _events) = start("drag-start-gone");
+    let parked = app.runtime.create_chat(None);
+    add_user_turn(&app, &parked, "Parked here");
+    open_chat(&mut app, &parked);
+    let id = app.runtime.create_chat(None);
+    add_user_turn(&app, &id, "The quick brown fox");
+    open_chat(&mut app, &id);
+    let y = row_of(&draw(&mut app, 40, 20), "The quick");
+    let copies = |app: &mut App| {
+        mouse(app, MouseEventKind::Drag(MouseButton::Left), 14, y);
+        mouse(app, MouseEventKind::Up(MouseButton::Left), 14, y);
+        ctrl(app, 'c');
+        advance(1000);
+        !app.output.is_empty()
+    };
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, y);
+    let error = Error::NotLoaded { chat: "Fox".to_owned(), source: Box::new(Error::ChatNotLoaded) };
+    app.handle_event(StreamEvent::LoadFailed { chat_id: id, error });
+    assert_eq!(shown_chat(&app).id, parked);
+    assert!(!copies(&mut app), "its chat replaced mid-drag, ctrl+c copies nothing");
+    mouse(&mut app, MouseEventKind::Down(MouseButton::Left), 9, y);
+    draw(&mut app, 41, 20);
+    assert!(!copies(&mut app), "nor after a resize mid-drag");
+}
+
+#[test]
 fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
     let (mut app, _events) = start("activity-click");
     chat_with_turns(&mut app, 30);

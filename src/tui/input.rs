@@ -943,6 +943,9 @@ impl App {
                 self.composer.edit(EditKind::Other, |editor| editor.extend_selection(at));
             }
             Some(Drag::Transcript) => {
+                if self.shown.as_ref().is_none_or(|session| session.selection.anchor.is_none()) {
+                    return;
+                }
                 let bottom = self.layout.transcript;
                 let y = if y >= bottom {
                     if let Some((session, look, visible)) = self.session() {
