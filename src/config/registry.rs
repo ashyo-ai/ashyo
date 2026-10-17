@@ -4,6 +4,7 @@ use serde::Serialize;
 use serde::de;
 use strum::VariantArray;
 
+use super::error;
 use super::item::Kind;
 use super::refusal::Number;
 use super::schema::*;
@@ -89,6 +90,19 @@ impl Kind {
             Kind::LoreBook => LoreBook::FIELDS,
         }
     }
+}
+
+pub(crate) fn field_label(field: &error::Field) -> Option<String> {
+    let (kind, key) = match field {
+        error::Field::Item(kind, key) => (Some(*kind), key.as_str()),
+        error::Field::Ui(key) => (None, key.as_str()),
+    };
+    let entries = if kind == Some(Kind::LoreBook) { LoreEntry::FIELDS } else { &[] };
+    let labeled = |row: &&Field| row.shown() || (kind == Some(Kind::Connection) && row.key != "name");
+    (kind.map_or(Ui::FIELDS, Kind::fields).iter().chain(entries))
+        .filter(labeled)
+        .find(|row| row.key == key)
+        .map(Field::label)
 }
 
 pub(crate) trait Shape {

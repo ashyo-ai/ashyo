@@ -29,17 +29,3 @@ pub(crate) use library::library_item;
 pub(crate) use listing::list_chats;
 
 pub use crate::config::Number;
-use crate::config::{Field, Kind, LoreEntry, Ui, registry};
-
-pub(crate) fn field_label(field: &Field) -> Option<String> {
-    let (kind, key) = match field {
-        Field::Item(kind, key) => (Some(*kind), key.as_str()),
-        Field::Ui(key) => (None, key.as_str()),
-    };
-    let entries = if kind == Some(Kind::LoreBook) { LoreEntry::FIELDS } else { &[] };
-    let labeled = |row: &&registry::Field| row.shown() || (kind == Some(Kind::Connection) && row.key != "name");
-    (kind.map_or(Ui::FIELDS, Kind::fields).iter().chain(entries))
-        .filter(labeled)
-        .find(|row| row.key == key)
-        .map(registry::Field::label)
-}

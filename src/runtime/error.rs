@@ -2,7 +2,7 @@ use std::io;
 use std::path::PathBuf;
 
 use crate::config::{ProviderKey, Refusal};
-use crate::{auth, chat, config, transport, view};
+use crate::{auth, chat, config, transport};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -72,7 +72,7 @@ fn worded(error: &config::Error) -> Option<String> {
     let config::Error::InvalidValue { reason, field: Some(field), .. } = error else {
         return None;
     };
-    let label = view::field_label(field)?;
+    let label = config::field_label(field)?;
     Some(match reason {
         Refusal::Required => format!("{label} is required."),
         Refusal::NotOneOf(options) => format!("{label} must be one of: {}.", options.join(", ")),
