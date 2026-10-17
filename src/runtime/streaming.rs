@@ -3,6 +3,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::thread;
 
 use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
@@ -77,6 +78,19 @@ impl Shared {
         for turn in turns {
             self.publish_turn(TurnEvent::Update, chat_id, turn);
         }
+    }
+
+    fn publish_failure(&mut self, chat_id: String, error: Error) {
+        let stopped = (self.generation_stops.get(&chat_id)).is_some_and(|stop| stop.load(Ordering::SeqCst));
+        let event = if stopped {
+            info!("Generation in chat {chat_id} discarded: stopped before it streamed; {}", Chain(&error));
+            StreamEvent::Discarded { chat_id: chat_id.clone(), turn: None }
+        } else {
+            log_failure(&chat_id, &error);
+            StreamEvent::Failed { chat_id: chat_id.clone(), error }
+        };
+        Runtime::end_generation(self, &chat_id);
+        self.publish(event);
     }
 }
 
@@ -261,25 +275,44 @@ impl Runtime {
         Runtime::claim_generation(&mut shared, chat_id, intent)
     }
 
+    pub fn start_stream(&self, generation: Generation) {
+        self.spawn_stream(generation, Runtime::stream);
+    }
+
+    pub(super) fn spawn_stream(
+        &self,
+        generation: Generation,
+        stream: impl FnOnce(&Runtime, Generation) + Send + 'static,
+    ) {
+        let chat_id = generation.chat_id.clone();
+        let mut shared = self.lock();
+        let stop = shared.generation_stops.get(&chat_id).cloned();
+        let previous = shared.generation_threads.remove(&chat_id);
+        let work = move |runtime: &Runtime| {
+            if let Some(previous) = previous {
+                let _ = previous.join();
+            }
+            stream(runtime, generation);
+        };
+        let ended = chat_id.clone();
+        let done = move |runtime: &Runtime, streamed: Option<()>| {
+            let mut shared = runtime.lock();
+            let this = thread::current().id();
+            shared.generation_threads.retain(|_, stream| stream.thread().id() != this);
+            let own = |current: &Arc<AtomicBool>| stop.as_ref().is_some_and(|stop| Arc::ptr_eq(current, stop));
+            if streamed.is_none() && shared.generation_stops.get(&ended).is_some_and(own) {
+                shared.publish_failure(ended, Error::Panicked("stream"));
+            }
+        };
+        let streaming = self.spawn_worker("stream", work, done);
+        shared.generation_threads.insert(chat_id, streaming);
+    }
+
     pub fn stream(&self, generation: Generation) {
         match self.connection(&generation.chat_id) {
             Ok(connection) => connection.stream(generation),
-            Err(error) => self.publish_failure(generation.chat_id, error),
+            Err(error) => self.lock().publish_failure(generation.chat_id, error),
         }
-    }
-
-    fn publish_failure(&self, chat_id: String, error: Error) {
-        let mut shared = self.lock();
-        let stopped = (shared.generation_stops.get(&chat_id)).is_some_and(|stop| stop.load(Ordering::SeqCst));
-        let event = if stopped {
-            info!("Generation in chat {chat_id} discarded: stopped before it streamed; {}", Chain(&error));
-            StreamEvent::Discarded { chat_id: chat_id.clone(), turn: None }
-        } else {
-            log_failure(&chat_id, &error);
-            StreamEvent::Failed { chat_id: chat_id.clone(), error }
-        };
-        Runtime::end_generation(&mut shared, &chat_id);
-        shared.publish(event);
     }
 
     pub fn cancel_streaming(&self, chat_id: &str) -> Result<bool> {
@@ -392,7 +425,7 @@ impl<'a> Connection<'a> {
         let started = self.start(&chat_id, intent);
         stop_calls_on_this_thread(None);
         if let Err(error) = started {
-            self.runtime.publish_failure(chat_id, error);
+            self.runtime.lock().publish_failure(chat_id, error);
         }
     }
 

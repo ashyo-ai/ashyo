@@ -3,7 +3,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use log::{error, info};
 use ratatui_explorer::FileExplorer;
@@ -81,7 +81,7 @@ impl Runtime {
         name: &'static str,
         work: impl FnOnce(&Runtime) -> T + Send + 'static,
         done: impl FnOnce(&Runtime, Option<T>) + Send + 'static,
-    ) {
+    ) -> JoinHandle<()> {
         let runtime = self.handle();
         thread::Builder::new()
             .name(format!("ashyo-worker {name}"))
@@ -94,7 +94,7 @@ impl Runtime {
                     .ok();
                 done(&runtime, worked);
             })
-            .expect("the OS starts a thread");
+            .expect("the OS starts a thread")
     }
 
     pub fn start_request(

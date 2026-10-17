@@ -242,7 +242,6 @@ pub struct App {
     pub ui: Ui,
     pub shown: Option<Session>,
     pub parked: Vec<Session>,
-    streams: HashMap<String, JoinHandle<()>>,
     laying: Vec<(String, JoinHandle<Laid>)>,
     estimating: Option<(Sender<Batch>, Receiver<Batch>)>,
     pub pending: HashMap<u64, Awaiting>,
@@ -362,7 +361,6 @@ impl App {
             ui,
             shown: None,
             parked: Vec::new(),
-            streams: HashMap::new(),
             laying: Vec::new(),
             estimating: None,
             pending: HashMap::new(),
@@ -1441,12 +1439,7 @@ impl App {
             chat.edit = None;
             chat.live = Some(Live::new(generate, started));
         }
-        let runtime = Arc::clone(&self.runtime);
-        let stream = thread::Builder::new()
-            .name("stream".to_owned())
-            .spawn(move || runtime.stream(generation))
-            .expect("failed to spawn the stream thread");
-        self.streams.insert(id, stream);
+        self.runtime.start_stream(generation);
         Ok(())
     }
 
@@ -1722,9 +1715,6 @@ impl App {
             chat.live = None;
             chat.bound_notes();
         }
-        if let Some(stream) = self.streams.remove(chat_id) {
-            let _ = stream.join();
-        }
         self.refresh();
         self.close_failed();
     }
@@ -1788,9 +1778,6 @@ impl App {
             }
         }
         self.runtime.stop();
-        for (_, stream) in self.streams.drain() {
-            let _ = stream.join();
-        }
         let mut result = Ok(());
         for chat in chats {
             if let Err(e) = self.runtime.close_chat(&chat.id) {

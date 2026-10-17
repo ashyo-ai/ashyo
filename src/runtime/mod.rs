@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use log::{error, info};
@@ -125,6 +125,7 @@ struct Shared {
     requests: u64,
     stops: HashMap<u64, Arc<AtomicBool>>,
     generation_stops: HashMap<String, Arc<AtomicBool>>,
+    generation_threads: HashMap<String, JoinHandle<()>>,
     endpoints: transport::Endpoints,
     context_gc_last_run: Option<Instant>,
     providers: provider::ProviderState,
@@ -323,6 +324,7 @@ impl Runtime {
                     requests: 0,
                     stops: HashMap::new(),
                     generation_stops: HashMap::new(),
+                    generation_threads: HashMap::new(),
                     endpoints: transport::Endpoints::default(),
                     context_gc_last_run: None,
                     providers: provider::ProviderState::default(),
@@ -353,6 +355,10 @@ impl Runtime {
         self.lock().endpoints.close();
         self.state.endpoint_changed.notify_all();
         let was_running = !self.stopped.swap(true, Ordering::SeqCst);
+        let streams = std::mem::take(&mut self.lock().generation_threads);
+        for stream in streams.into_values() {
+            let _ = stream.join();
+        }
         if was_running {
             info!("Stopped the runtime");
         }

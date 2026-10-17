@@ -434,3 +434,30 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
     expected.sort();
     assert_eq!(listed, expected, "a chat written meanwhile kept, a stale listing passed over, a deleted one left out");
 }
+
+#[test]
+fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() {
+    let runtime = loopback_runtime("stream-panic", serve(|_| (500, String::new())));
+    let events = runtime.stream_events();
+    let id = openrouter_chat(&runtime);
+    let generation = runtime.prepare_chat_send(&id, "Hi.").unwrap();
+    runtime.spawn_stream(generation, |_, _| panic!("a stream panicked on purpose"));
+    let failed = awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));
+    assert!(matches!(&failed, StreamEvent::Failed { chat_id, error: Error::Panicked("stream") } if *chat_id == id));
+    assert!(runtime.lock().generation_threads.is_empty(), "the ended stream's thread is let go");
+    let generation = runtime.prepare_chat_send(&id, "Again.").unwrap();
+    let tailed = Arc::new(AtomicBool::new(false));
+    let tail = Arc::clone(&tailed);
+    runtime.spawn_stream(generation, move |runtime, generation| {
+        runtime.stream(generation);
+        thread::sleep(Duration::from_millis(50));
+        tail.store(true, Ordering::SeqCst);
+        panic!("a stream panicked after its generation ended");
+    });
+    awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));
+    let generation = runtime.prepare_chat_send(&id, "Once more.").unwrap();
+    runtime.spawn_stream(generation, |_, _| ());
+    runtime.stop();
+    assert!(tailed.load(Ordering::SeqCst), "the stop waited for the chat's earlier stream as well");
+    assert!(runtime.with_chat(&id, |chat| chat.streaming).unwrap(), "whose panic left the next generation alone");
+}
