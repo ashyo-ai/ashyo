@@ -36,20 +36,20 @@ fn the_library_lists_the_kinds_over_the_item_s_rows() {
     press(&mut app, &[KeyCode::Right]);
     assert!(drawn_rows(&mut app)[0].starts_with("❯ Connection preset "), "the chevron's blank alone");
     assert_eq!(footer(&mut app), "enter: change, tab: actions, esc: close");
-    let labels: Vec<String> = (library(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
+    let labels: Vec<String> = (board(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
     assert!(
         labels.contains(&"Account".to_owned()) && !labels.iter().any(|row| row == "API key" || row == "Credential"),
         "an account row, no key or credential row"
     );
     select_row(&mut app, "Port", 0);
     assert!(note_row(&mut app).starts_with("min 1 · max 65535"), "the field's note in the description rows");
-    let before = (library(&mut app).category, library(&mut app).cursor);
+    let before = (board(&mut app).category, board(&mut app).cursor);
     for c in "qhjklnirxm".chars() {
         press(&mut app, &[KeyCode::Char(c)]);
         assert!(on_rows(&mut app), "{c} asks nothing");
     }
-    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))), "q closes nothing");
-    assert_eq!((library(&mut app).category, library(&mut app).cursor), before, "no letter moves");
+    assert!(app.boxes.last().and_then(content::<Library>).is_some(), "q closes nothing");
+    assert_eq!((board(&mut app).category, board(&mut app).cursor), before, "no letter moves");
     highlight_kind(&mut app, Kind::Persona);
     press(&mut app, &[KeyCode::Down]);
     let drawn = drawn_rows(&mut app);
@@ -70,7 +70,7 @@ fn the_item_row_chooses_the_item_shown_in_place() {
     (app.runtime).save_library_object(Kind::Connection, None, "Router", values.as_object().unwrap()).unwrap();
     command(&mut app, "/library");
     press(&mut app, &[KeyCode::Right]);
-    assert_eq!(library(&mut app).current().unwrap().label, "Connection preset");
+    assert_eq!(board(&mut app).current().unwrap().label, "Connection preset");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), ["Local", "Router"]);
     assert_eq!(box_list(&mut app).cursor, 0, "on the item shown");
@@ -80,7 +80,7 @@ fn the_item_row_chooses_the_item_shown_in_place() {
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Router");
     assert!(on_rows(&mut app) && shown(&mut app) == "Router");
-    assert!((library(&mut app).rows.iter()).any(|row| row.label == "Model"), "the chosen item's fields");
+    assert!((board(&mut app).rows.iter()).any(|row| row.label == "Model"), "the chosen item's fields");
     press(&mut app, &[KeyCode::Left, KeyCode::Down, KeyCode::Up, KeyCode::Right]);
     assert_eq!(shown(&mut app), "Router", "each kind keeps the item it shows");
 }
@@ -203,7 +203,7 @@ fn an_empty_kind_reads_two_lines_over_its_new_item() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(failure(&mut app).is_none() && shown(&mut app) == "Warm");
     assert_eq!(
-        library(&mut app).current().unwrap().label,
+        board(&mut app).current().unwrap().label,
         "Sampler preset",
         "the item row, the highlight kept on the first row"
     );
@@ -215,7 +215,7 @@ fn a_character_s_greetings_are_checkboxes_edited_in_place() {
     let (mut app, _events) = start("greeting-checkboxes");
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
-    library(&mut app).show(Kind::Character, "Aria".to_owned());
+    board(&mut app).show(Kind::Character, "Aria".to_owned());
     app.refresh();
     press(&mut app, &[KeyCode::Right]);
     let drawn = drawn_rows(&mut app);
@@ -261,7 +261,7 @@ fn a_character_s_examples_are_entries_each_edited_whole_in_the_text_editor() {
     app.runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", examples.as_object().unwrap()).unwrap();
     command(&mut app, "/library");
     highlight_kind(&mut app, Kind::Character);
-    library(&mut app).show(Kind::Character, "Aria".to_owned());
+    board(&mut app).show(Kind::Character, "Aria".to_owned());
     app.refresh();
     let drawn = drawn_rows(&mut app);
     let at = drawn.iter().position(|row| row.contains("Example messages ")).unwrap();
@@ -304,8 +304,8 @@ fn a_lore_book_s_entries_are_checkboxes_each_edited_on_a_board_of_its_own() {
     assert!(!entries(&mut app)[0].enabled, "enter flips the entry's checkbox");
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     assert_eq!(entries(&mut app)[1], LoreEntry::default(), "a new entry with the new-entry values");
-    assert_eq!(library(&mut app).rows[0].label, "Entry 2", "its board open");
-    assert_eq!(library(&mut app).current().unwrap().label, "Comment", "on its first field");
+    assert_eq!(board(&mut app).rows[0].label, "Entry 2", "its board open");
+    assert_eq!(board(&mut app).current().unwrap().label, "Comment", "on its first field");
     assert_eq!(footer(&mut app), "enter: change, esc: back");
     set_field(&mut app, "Comment", 0, "Dragons");
     set_field(&mut app, "Keys", 0, "dragon, /wyrms?/i");

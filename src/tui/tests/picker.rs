@@ -183,7 +183,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
         ("Connecting".to_owned(), Some(P.warning))
     );
     press(&mut app, &[KeyCode::Up]);
-    assert_ne!(settings(&mut app).current().unwrap().label, "Connection", "keys are taken meanwhile");
+    assert_ne!(board(&mut app).current().unwrap().label, "Connection", "keys are taken meanwhile");
     held.release();
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connected");

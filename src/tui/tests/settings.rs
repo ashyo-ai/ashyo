@@ -54,7 +54,7 @@ fn a_number_steps_on_its_grid_within_its_limits() {
 #[test]
 fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     let (mut app, _events) = start("settings-box");
-    new_chat(&mut app);
+    let id = new_chat(&mut app);
     command(&mut app, "/settings");
     let (title, rows) = picker_box(&mut app);
     assert_eq!(title, "Settings");
@@ -103,36 +103,40 @@ fn the_settings_box_draws_its_lists_over_the_settings_rows() {
     );
     assert_eq!(app.box_content().0.height, lists + 1, "the lists grow into the note's row");
     press(&mut app, &[KeyCode::Down, KeyCode::Down, KeyCode::Down]);
-    assert_eq!(settings(&mut app).current().unwrap().label, "Connection", "headings are stepped over");
+    assert_eq!(board(&mut app).current().unwrap().label, "Connection", "headings are stepped over");
     press(&mut app, &[KeyCode::Down]);
-    assert_eq!(settings(&mut app).current().unwrap().label, "Connection", "the last row stops");
+    assert_eq!(board(&mut app).current().unwrap().label, "Connection", "the last row stops");
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     let buffer = draw(&mut app, 80, 24);
     let (_, _, window) = app.box_areas();
-    assert!(settings(&mut app).rows.len() + 2 > usize::from(app.box_content().0.height), "the rows overflow");
+    assert!(board(&mut app).rows.len() + 2 > usize::from(app.box_content().0.height), "the rows overflow");
     let lined = LINED_ROWS.with(Cell::get);
     draw(&mut app, 80, 24);
-    let rows = settings(&mut app).rows.len();
+    let rows = board(&mut app).rows.len();
     assert_eq!(LINED_ROWS.with(Cell::get) - lined, rows, "an overflowing tab builds each row once a frame");
-    let cursor = settings(&mut app).cursor;
+    let cursor = board(&mut app).cursor;
     press(&mut app, &[KeyCode::PageDown]);
     draw(&mut app, 80, 24);
-    assert!(settings(&mut app).cursor == cursor && settings(&mut app).offset > 0, "a page leaves the highlight");
+    assert!(board(&mut app).cursor == cursor && board(&mut app).offset > 0, "a page leaves the highlight");
     press(&mut app, &[KeyCode::PageUp]);
     draw(&mut app, 80, 24);
-    assert_eq!(settings(&mut app).offset, 0);
+    assert_eq!(board(&mut app).offset, 0);
     mouse(&mut app, MouseEventKind::ScrollDown, window.x + 20, window.y + 1);
     draw(&mut app, 80, 24);
-    assert_eq!(settings(&mut app).offset, 3, "the wheel scrolls the rows under it");
+    assert_eq!(board(&mut app).offset, 3, "the wheel scrolls the rows under it");
     mouse(&mut app, MouseEventKind::ScrollDown, window.x + 1, window.y + 1);
     draw(&mut app, 80, 24);
     assert_eq!(
-        (settings(&mut app).offset, settings(&mut app).category_offset),
+        (board(&mut app).offset, board(&mut app).category_offset),
         (3, 0),
         "the categories fit and do not scroll"
     );
     let bar = cells(&buffer, window.y, window.right() - 1, window.right());
     assert!(bar == "█" || bar == "│", "the rows' bar: {bar:?}");
+    open_category(&mut app, Category::Samplers);
+    app.runtime.update_chat_settings(&id, &settings_patch!(connection_preset: Some(None))).unwrap();
+    app.refresh();
+    assert_eq!(settings_category(&mut app), Category::Connection, "the highlight leaves a tab no longer offered");
     press(&mut app, &[KeyCode::Esc]);
     assert!(app.boxes.is_empty());
 }
@@ -203,7 +207,7 @@ fn the_settings_rows_edit_values_and_manage_presets_in_place() {
     assert_shows(&mut app, "Preset (Text Completions)");
     set_field(&mut app, "Top P", 0, "9");
     assert!(refused(&mut app).is_some(), "out of range, as the runtime says");
-    let BoardMode::Edit(editor) = &settings(&mut app).mode else { panic!("the refused value stays in the field") };
+    let BoardMode::Edit(editor) = &board(&mut app).mode else { panic!("the refused value stays in the field") };
     assert_eq!(editor.text(), "9");
     press(&mut app, &[KeyCode::Esc]);
     set_field(&mut app, "Temperature", 0, "1..2");
@@ -504,7 +508,7 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert!(!value_of(&mut app, "Temperature", 0).1, "reset all");
     assert_shows(&mut app, "No unsaved changes.");
     run_act(&mut app, "Neutralize");
-    let changes = settings(&mut app).content.changes_in(Category::Samplers).unwrap();
+    let changes = settings(&mut app).changes_in(Category::Samplers).unwrap();
     assert!(changes > 0, "every sampler set to its default");
     assert_eq!(value_of(&mut app, "Temperature", 0), ("1.0".to_owned(), true));
     set_field(&mut app, "Top P", 0, "0.5");
@@ -539,8 +543,8 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
         (format!("Disconnected — {}", Error::ApiKeyRequired), Some(P.error)),
         "in the error role"
     );
-    settings(&mut app).content.judge(Ok(()));
-    settings(&mut app).rebuild();
+    settings(&mut app).judge(Ok(()));
+    board(&mut app).rebuild();
     assert_eq!(
         (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
         ("Connected".to_owned(), Some(P.success)),
@@ -550,14 +554,14 @@ fn the_title_row_runs_the_samplers_and_connection_actions() {
     assert!(live(&mut app), "live again on a change");
     select_row(&mut app, "Connection", 0);
     press(&mut app, &[KeyCode::Enter]);
-    let stale = settings(&mut app).content.testing.expect("a test in flight");
+    let stale = settings(&mut app).testing.expect("a test in flight");
     assert_eq!(value_of(&mut app, "Connection", 0).0, "Connecting");
     app.perform(Action::Set(Target::Connection("model"), json!("test/third")));
     assert!(with_row(&mut app, "Connection", 0, |row| row.runs.is_some()), "a change drops the test in flight");
     events.send(StreamEvent::Answered { request: stale, answer: Answer::ConnectionTested }).unwrap();
     app.drain_events();
     assert_eq!(
-        (settings(&mut app).content.verdict.clone(), failure(&mut app)),
+        (settings(&mut app).verdict.clone(), failure(&mut app)),
         (None, None),
         "the superseded answer sets nothing"
     );
@@ -596,10 +600,10 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
         std::thread::sleep(Duration::from_millis(2));
         app.refresh();
     }
-    assert!(settings(&mut app).content.testing.is_some(), "a re-read before the answer keeps the test");
+    assert!(settings(&mut app).testing.is_some(), "a re-read before the answer keeps the test");
     settle(&mut app);
     assert_eq!(value_of(&mut app, "Connection", 0), ("Connected".to_owned(), false));
-    assert_eq!(settings(&mut app).content.verdict, Some(Ok(())), "the verdict, not the live status");
+    assert_eq!(settings(&mut app).verdict, Some(Ok(())), "the verdict, not the live status");
     std::thread::sleep(Duration::from_millis(300));
     app.drain_events();
     app.tick();
@@ -712,7 +716,7 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
     choose(&mut app, "Terse");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(value_of(&mut app, "Preset", 0).0, "Terse");
-    assert_eq!(settings(&mut app).content.settings.system_prompt, None, "discard and switch");
+    assert_eq!(settings(&mut app).settings.system_prompt, None, "discard and switch");
     edit(&mut app, "Saved first.");
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, &selected);
@@ -744,8 +748,8 @@ fn a_switch_over_unsaved_changes_asks_in_a_popup() {
 fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
     let (mut app, _events) = start("settings-defaults");
     command(&mut app, "/settings");
-    assert!(matches!(app.boxes.last(), Some(Surface::Settings(_))));
-    assert_eq!(settings(&mut app).content.chat_id, None);
+    assert!(app.boxes.last().and_then(content::<Settings>).is_some());
+    assert_eq!(settings(&mut app).chat_id, None);
     open_category(&mut app, Category::Connection);
     pick(&mut app, "Preset", 0, "Local · KoboldCPP · Text Completions");
     assert_eq!(failure(&mut app), None);
@@ -761,7 +765,7 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
     press(&mut app, &[KeyCode::Esc]);
     let id = new_chat(&mut app);
     command(&mut app, "/settings");
-    assert_eq!(settings(&mut app).content.chat_id, Some(id), "with a chat shown, the chat's own");
+    assert_eq!(settings(&mut app).chat_id, Some(id), "with a chat shown, the chat's own");
 }
 
 #[test]
@@ -770,7 +774,7 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
     reply_chat(&mut app, "Hello.");
     command(&mut app, "/settings");
     press(&mut app, &[KeyCode::Right]);
-    let labels: Vec<String> = (settings(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
+    let labels: Vec<String> = (board(&mut app).rows.iter()).map(|row| row.label.clone()).collect();
     assert_eq!(
         labels,
         [
@@ -789,7 +793,7 @@ fn the_appearance_rows_edit_the_preferences_in_place() {
             "Code block syntax highlighting",
         ]
     );
-    assert!(settings(&mut app).content.changes_in(Category::Appearance).is_none(), "no status row");
+    assert!(settings(&mut app).changes_in(Category::Appearance).is_none(), "no status row");
     assert_eq!(value_of(&mut app, "Show message timestamps", 0).0, "[x]");
     select_row(&mut app, "Show message timestamps", 0);
     press(&mut app, &[KeyCode::Enter]);
@@ -830,14 +834,14 @@ fn the_test_row_reads_its_endpoint_s_live_status_each_tick() {
     };
     ticks_to(&mut app, "Disconnected — connection refused", "the refusal never arrived");
     assert_eq!(color_of(&mut app, "Connection"), Some(P.error));
-    let rows = &settings(&mut app).rows;
+    let rows = &board(&mut app).rows;
     assert_eq!(rows.last().unwrap().label, "Connection", "the category ends at the Test row");
     for (status, read, color) in
         [(Status::Probing, "Connecting", P.warning), (Status::Connected, "Connected", P.success)]
     {
-        settings(&mut app).content.transport.endpoints =
+        settings(&mut app).transport.endpoints =
             vec![EndpointReport { label: label.clone(), status, cause_message: None }];
-        settings(&mut app).rebuild();
+        board(&mut app).rebuild();
         assert_eq!(
             (value_of(&mut app, "Connection", 0).0, color_of(&mut app, "Connection")),
             (read.to_owned(), Some(color))
@@ -860,25 +864,25 @@ fn the_verdict_waits_out_a_probe_and_yields_only_to_a_settled_change() {
     new_chat(&mut app);
     on_koboldcpp(&mut app, port::closed_port());
     open_settings(&mut app, Category::Connection);
-    let label = settings(&mut app).content.endpoint.clone().expect("an endpoint");
+    let label = settings(&mut app).endpoint.clone().expect("an endpoint");
     let report = |label: &str, status| EndpointReport { label: label.to_owned(), status, cause_message: None };
     let observe = |app: &mut App, endpoints: Vec<EndpointReport>| {
-        settings(app).content.observe(TransportStatus { endpoints });
-        settings(app).content.verdict.is_some()
+        settings(app).observe(TransportStatus { endpoints });
+        settings(app).verdict.is_some()
     };
     let own = |status| vec![report(&label, status)];
     observe(&mut app, own(Status::Refused));
-    settings(&mut app).content.judge(Err("connection refused".to_owned()));
-    assert_eq!(settings(&mut app).content.judged, Some(Status::Refused), "the status is recorded beside the verdict");
+    settings(&mut app).judge(Err("connection refused".to_owned()));
+    assert_eq!(settings(&mut app).judged, Some(Status::Refused), "the status is recorded beside the verdict");
     assert!(observe(&mut app, own(Status::Probing)), "a probe leaves the verdict");
     assert!(observe(&mut app, own(Status::Refused)), "and so does the refusal it settles back into");
     let elsewhere = vec![report(&label, Status::Refused), report("127.0.0.1:1", Status::Connected)];
     assert!(observe(&mut app, elsewhere), "another endpoint's change leaves it");
     assert!(!observe(&mut app, own(Status::Connected)), "a settled change takes it");
     observe(&mut app, own(Status::Probing));
-    settings(&mut app).content.judge(Err("no answer".to_owned()));
+    settings(&mut app).judge(Err("no answer".to_owned()));
     assert!(observe(&mut app, own(Status::Connected)), "a test judged mid-probe stands wherever the probe settles");
-    assert_eq!(settings(&mut app).content.judged, Some(Status::Connected), "and is judged against that from then on");
+    assert_eq!(settings(&mut app).judged, Some(Status::Connected), "and is judged against that from then on");
     assert!(!observe(&mut app, own(Status::Unverified)), "until it changes");
 }
 
@@ -1081,12 +1085,12 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app)[8..], ["Ashyo Dark", "Ashyo Light"], "after the eight");
     assert_eq!(
-        settings(&mut app).previewed_scheme(),
+        board(&mut app).previewed_scheme(),
         Some(ColorScheme::BlueGraphite),
         "the list opens on the scheme in force"
     );
     press(&mut app, &[KeyCode::Down]);
-    assert_eq!(settings(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist), "the hook follows the highlight");
+    assert_eq!(board(&mut app).previewed_scheme(), Some(ColorScheme::BlueMist), "the hook follows the highlight");
     assert_eq!(
         footer_rows(&mut app)[1..],
         ["Choose the color scheme.", "↑↓: preview, enter: choose, esc: cancel"],
@@ -1102,14 +1106,14 @@ fn the_scheme_list_previews_the_highlight_on_the_next_frame() {
     press(&mut app, &[KeyCode::Esc]);
     let buffer = draw(&mut app, 120, 30);
     assert_eq!(
-        (settings(&mut app).previewed_scheme(), base_of(&buffer)),
+        (board(&mut app).previewed_scheme(), base_of(&buffer)),
         (None, palette(ColorScheme::BlueGraphite).base),
         "esc puts the scheme back"
     );
     press(&mut app, &[KeyCode::Enter]);
     choose(&mut app, "Violet Graphite");
     let buffer = draw(&mut app, 120, 30);
-    assert_eq!((settings(&mut app).previewed_scheme(), app.ui.color_scheme), (None, ColorScheme::VioletGraphite));
+    assert_eq!((board(&mut app).previewed_scheme(), app.ui.color_scheme), (None, ColorScheme::VioletGraphite));
     assert_eq!(value_of(&mut app, "Theme colors", 0).0, "Violet Graphite");
     assert_eq!(buffer[(border.x, border.y)].fg, palette(ColorScheme::VioletGraphite).border_accent, "enter keeps it");
     press(&mut app, &[KeyCode::Enter, KeyCode::Up, KeyCode::Esc]);
@@ -1227,7 +1231,7 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
     assert_eq!(list_labels(&mut app), [LOG_OUT]);
     press(&mut app, &[KeyCode::Esc]);
     let login = Login { request: u64::MAX, provider: codex::KEY, account: "Work".to_owned(), note: None };
-    settings(&mut app).show_login(Some(&login));
+    board(&mut app).show_login(Some(&login));
     assert_eq!(
         (value_of(&mut app, "Login", 0).0, color_of(&mut app, "Login")),
         ("Logging in…".to_owned(), Some(P.muted))
@@ -1235,7 +1239,7 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), [CANCEL_LOGIN]);
     press(&mut app, &[KeyCode::Esc]);
-    assert!((settings(&mut app).rows.iter()).all(|row| row.label != "API key"), "a login provider has no key row");
+    assert!((board(&mut app).rows.iter()).all(|row| row.label != "API key"), "a login provider has no key row");
 }
 
 #[test]
@@ -1279,7 +1283,7 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
     choose(&mut app, LOG_IN_DEVICE);
     wait_for_login_note(&mut app);
     press(&mut app, &[KeyCode::Esc]);
-    assert!(!app.boxes.iter().any(|surface| matches!(surface, Surface::Settings(_))));
+    assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
     open_settings(&mut app, Category::Connection);
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logging in…");
     let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
@@ -1288,7 +1292,7 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), [CANCEL_LOGIN], "no second login to start");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
-    assert!(!app.boxes.iter().any(|surface| matches!(surface, Surface::Settings(_))));
+    assert!(!app.boxes.iter().any(|surface| content::<Settings>(surface).is_some()));
     app.runtime.cancel_request(app.login().unwrap().request);
     wait_until(&mut app, |app| app.login().is_none());
     assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."), "reported with no box open");
@@ -1308,10 +1312,9 @@ fn logging_out_reads_logged_out_once_the_revoke_answers() {
     assert_eq!(issuer.arrived(), "/oauth/revoke");
     assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in", "until it answers");
     issuer.release();
-    wait_until(
-        &mut app,
-        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if settings.content.logging_out.is_none()),
-    );
+    wait_until(&mut app, |app| {
+        app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| settings.logging_out.is_none())
+    });
     assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
     assert!(failure(&mut app).is_none() && issuer.holding());
 }
@@ -1393,7 +1396,7 @@ fn only_one_login_is_pending_at_a_time() {
     assert!(list_labels(&mut app).is_empty(), "no log-in choice");
     assert_eq!(note_row(&mut app).trim(), under_way);
     press(&mut app, &[KeyCode::Enter]);
-    assert!(matches!(settings(&mut app).mode, BoardMode::List(_)), "nothing to choose");
+    assert!(matches!(board(&mut app).mode, BoardMode::List(_)), "nothing to choose");
     press(&mut app, &[KeyCode::Esc]);
     app.perform(Action::Login {
         provider: codex::KEY,

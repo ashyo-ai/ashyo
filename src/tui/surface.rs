@@ -14,14 +14,12 @@ use super::field::Field;
 use super::files::Files;
 use super::frame::Footer;
 use super::inspector::{Inspector, Itemization};
-use super::library::Library;
 use super::picker::{Entry, Picker};
-use super::settings::{Login, Settings};
+use super::settings::Login;
 use super::tree::{Kept, Tree};
 
 pub enum Surface {
-    Settings(Box<Board<Settings>>),
-    Library(Box<Board<Library>>),
+    Board(Box<Board>),
     Inspector(Inspector),
     Itemization(Box<Itemization>),
     Picker(Picker),
@@ -45,8 +43,7 @@ fn kept(result: runtime::Result<()>) -> Answered {
 impl Surface {
     pub fn name(&self) -> &str {
         match self {
-            Surface::Settings(settings) => settings.name(),
-            Surface::Library(library) => library.name(),
+            Surface::Board(board) => board.name(),
             Surface::Inspector(inspector) => inspector.name(),
             Surface::Itemization(itemization) => itemization.name(),
             Surface::Picker(picker) => picker.name(),
@@ -57,8 +54,7 @@ impl Surface {
 
     pub fn footer(&self) -> Footer {
         match self {
-            Surface::Settings(settings) => settings.footer(),
-            Surface::Library(library) => library.footer(),
+            Surface::Board(board) => board.footer(),
             Surface::Inspector(inspector) => inspector.footer(),
             Surface::Itemization(itemization) => itemization.footer(),
             Surface::Picker(picker) => picker.footer(),
@@ -69,8 +65,7 @@ impl Surface {
 
     pub fn render(&mut self, buffer: &mut Buffer, window: Rect) {
         match self {
-            Surface::Settings(settings) => settings.render(buffer, window),
-            Surface::Library(library) => library.render(buffer, window),
+            Surface::Board(board) => board.render(buffer, window),
             Surface::Inspector(inspector) => inspector.render(buffer, window),
             Surface::Itemization(itemization) => itemization.render(buffer, window),
             Surface::Picker(picker) => picker.render(buffer, window),
@@ -81,8 +76,7 @@ impl Surface {
 
     pub fn handle_key(&mut self, key: KeyEvent, visible: usize) -> Command {
         match self {
-            Surface::Settings(settings) => settings.handle_key(key, visible),
-            Surface::Library(library) => library.handle_key(key, visible),
+            Surface::Board(board) => board.handle_key(key, visible),
             Surface::Inspector(inspector) => inspector.handle_key(key, visible),
             Surface::Itemization(itemization) => itemization.handle_key(key, visible),
             Surface::Picker(picker) => picker.handle_key(key, visible),
@@ -93,8 +87,7 @@ impl Surface {
 
     pub fn takes_text(&self) -> bool {
         match self {
-            Surface::Settings(settings) => settings.takes_text(),
-            Surface::Library(library) => library.takes_text(),
+            Surface::Board(board) => board.takes_text(),
             Surface::Picker(picker) => picker.takes_text(),
             Surface::Tree(tree) => tree.takes_text(),
             Surface::Files(files) => files.takes_text(),
@@ -104,8 +97,7 @@ impl Surface {
 
     pub fn takes_input(&self) -> bool {
         match self {
-            Surface::Settings(settings) => settings.takes_input(),
-            Surface::Library(library) => library.takes_input(),
+            Surface::Board(board) => board.takes_input(),
             Surface::Tree(tree) => tree.popup().is_some(),
             _ => false,
         }
@@ -113,8 +105,7 @@ impl Surface {
 
     pub fn paste(&mut self, text: &str) -> bool {
         match self {
-            Surface::Settings(settings) => settings.paste(text),
-            Surface::Library(library) => library.paste(text),
+            Surface::Board(board) => board.paste(text),
             Surface::Picker(picker) => picker.paste(text),
             Surface::Tree(tree) => {
                 tree.paste(text);
@@ -129,8 +120,7 @@ impl Surface {
     pub fn text(&self) -> Option<&str> {
         match self {
             Surface::Itemization(itemization) => itemization.selected_text(),
-            Surface::Settings(settings) => settings.selected_text(),
-            Surface::Library(library) => library.selected_text(),
+            Surface::Board(board) => board.selected_text(),
             _ => None,
         }
     }
@@ -138,16 +128,14 @@ impl Surface {
     pub fn clear_selection(&mut self) {
         match self {
             Surface::Itemization(itemization) => itemization.clear(),
-            Surface::Settings(settings) => settings.clear_selection(),
-            Surface::Library(library) => library.clear_selection(),
+            Surface::Board(board) => board.clear_selection(),
             _ => {}
         }
     }
 
     pub fn cut(&mut self) -> Option<String> {
         match self {
-            Surface::Settings(settings) => settings.cut(),
-            Surface::Library(library) => library.cut(),
+            Surface::Board(board) => board.cut(),
             _ => None,
         }
     }
@@ -155,8 +143,7 @@ impl Surface {
     pub fn wheel(&mut self, x: u16, y: u16, rows: isize, window: Rect) -> Option<KeyEvent> {
         let visible = usize::from(window.height);
         match self {
-            Surface::Settings(settings) => settings.wheel(x, y, rows, window),
-            Surface::Library(library) => library.wheel(x, y, rows, window),
+            Surface::Board(board) => board.wheel(x, y, rows, window),
             Surface::Picker(picker) => picker.scroll(rows, visible),
             Surface::Tree(tree) => tree.scroll(rows, visible),
             Surface::Files(files) => files.scroll(rows, visible),
@@ -173,8 +160,7 @@ impl Surface {
                 (dragging, if tab_row { itemization.click_tab(x, window) } else { Command::None })
             }
             Surface::Tree(tree) if tab_row => (false, tree.click_tab(x, window)),
-            Surface::Settings(settings) => (settings.click(x, y), Command::None),
-            Surface::Library(library) => (library.click(x, y), Command::None),
+            Surface::Board(board) => (board.click(x, y), Command::None),
             _ => (false, Command::None),
         }
     }
@@ -182,8 +168,7 @@ impl Surface {
     pub fn drag_to(&mut self, x: u16, y: u16, window: Rect) {
         match self {
             Surface::Itemization(itemization) => itemization.extend_to(x, y, window),
-            Surface::Settings(settings) => settings.drag(x, y),
-            Surface::Library(library) => library.drag(x, y),
+            Surface::Board(board) => board.drag(x, y),
             _ => {}
         }
     }
@@ -192,8 +177,7 @@ impl Surface {
     pub fn popup(&self) -> Option<&super::popup::Popup> {
         use super::files::Asking;
         match self {
-            Surface::Settings(settings) => settings.popup(),
-            Surface::Library(library) => library.popup(),
+            Surface::Board(board) => board.popup(),
             Surface::Picker(picker) => picker.popup(),
             Surface::Tree(tree) => tree.popup(),
             Surface::Files(files) => match &files.asking {
@@ -206,8 +190,7 @@ impl Surface {
 
     pub fn refuse(&mut self, text: &str) -> bool {
         match self {
-            Surface::Settings(settings) => settings.refuse(text),
-            Surface::Library(library) => library.refuse(text),
+            Surface::Board(board) => board.refuse(text),
             Surface::Tree(tree) => tree.refuse(text),
             _ => false,
         }
@@ -215,7 +198,7 @@ impl Surface {
 
     pub fn tick(&mut self, runtime: &Runtime) {
         match self {
-            Surface::Settings(settings) => settings.tick(runtime),
+            Surface::Board(board) => board.tick(runtime),
             Surface::Picker(picker) => picker.saving = runtime.saving(),
             _ => {}
         }
@@ -223,7 +206,7 @@ impl Surface {
 
     pub fn scheme(&self) -> Option<ColorScheme> {
         match self {
-            Surface::Settings(settings) => settings.previewed_scheme(),
+            Surface::Board(board) => board.previewed_scheme(),
             _ => None,
         }
     }
@@ -236,8 +219,7 @@ impl Surface {
         ui: &Ui,
     ) -> runtime::Result<()> {
         match self {
-            Surface::Settings(settings) => settings.refresh(runtime),
-            Surface::Library(library) => library.refresh(runtime),
+            Surface::Board(board) => board.refresh(runtime),
             Surface::Picker(picker) => {
                 if let Some((open, disk)) = entries {
                     picker.refresh(open.clone(), disk.clone(), ui);
@@ -266,59 +248,79 @@ impl Surface {
     }
 
     pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
-        match self {
-            Surface::Settings(settings) => settings.list_loading(choosing, request),
-            Surface::Library(library) => library.list_loading(choosing, request),
-            _ => {}
+        if let Surface::Board(board) = self {
+            board.list_loading(choosing, request);
         }
     }
 
     pub fn list_accounts(&mut self, field: Field, accounts: Vec<String>) {
-        match self {
-            Surface::Settings(settings) => settings.list_accounts(field, accounts),
-            Surface::Library(library) => library.list_accounts(field, accounts),
-            _ => {}
+        if let Surface::Board(board) = self {
+            board.list_accounts(field, accounts);
         }
     }
 
     pub fn settle(&mut self, asking: impl Fn(&Mode) -> bool) {
-        match self {
-            Surface::Settings(settings) => settings.settle(asking),
-            Surface::Library(library) => library.settle(asking),
-            _ => {}
+        if let Surface::Board(board) = self {
+            board.settle(asking);
         }
     }
 
     pub fn open_entry(&mut self, added: usize, lore: bool) {
         match self {
-            Surface::Library(library) if lore => library.open_entry(added),
-            Surface::Library(library) => library.open_text(Some("text"), String::new()),
+            Surface::Board(board) if lore => board.open_entry(added),
+            Surface::Board(board) => board.open_text(Some("text"), String::new()),
             _ => {}
         }
     }
 
     pub fn dirty(&self, kind: Kind) -> bool {
         match self {
-            Surface::Settings(settings) => settings.content.dirty(kind),
+            Surface::Board(board) => board.content.dirty(kind),
             _ => false,
         }
     }
 
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
-        if let Surface::Settings(settings) = self {
-            settings.ask_switch(kind, name);
+        if let Surface::Board(board) = self {
+            board.ask_switch(kind, name);
         }
     }
 
     pub fn show_login(&mut self, login: Option<&Login>) {
-        if let Surface::Settings(settings) = self {
-            settings.show_login(login);
+        if let Surface::Board(board) = self {
+            board.show_login(login);
+        }
+    }
+
+    pub fn testing(&mut self) -> Option<&mut Option<u64>> {
+        match self {
+            Surface::Board(board) => board.content.testing(),
+            _ => None,
+        }
+    }
+
+    pub fn logging_out(&mut self) -> Option<&mut Option<u64>> {
+        match self {
+            Surface::Board(board) => board.content.logging_out(),
+            _ => None,
+        }
+    }
+
+    pub fn tested(&mut self, request: u64, verdict: &Result<(), String>) {
+        if let Surface::Board(board) = self {
+            board.tested(request, verdict);
         }
     }
 
     pub fn show(&mut self, kind: Kind, name: String) {
-        if let Surface::Library(library) = self {
-            library.show(kind, name);
+        if let Surface::Board(board) = self {
+            board.show(kind, name);
+        }
+    }
+
+    pub fn reveal(&mut self, kind: Kind, name: String) {
+        if let Surface::Board(board) = self {
+            board.reveal(kind, name);
         }
     }
 
@@ -351,8 +353,7 @@ impl Surface {
 
     pub fn awaits(&self, request: u64) -> bool {
         match self {
-            Surface::Settings(settings) => settings.awaits(request),
-            Surface::Library(library) => library.awaits(request),
+            Surface::Board(board) => board.awaits(request),
             Surface::Inspector(inspector) => inspector.awaits(request),
             Surface::Tree(tree) => tree.awaits(request),
             Surface::Files(files) => files.awaits(request),
@@ -362,8 +363,7 @@ impl Surface {
 
     pub fn answer(&mut self, runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
         match self {
-            Surface::Settings(settings) => kept(settings.answer(answer)),
-            Surface::Library(library) => kept(library.answer(answer)),
+            Surface::Board(board) => kept(board.answer(answer)),
             Surface::Inspector(inspector) => inspector.answer(answer),
             Surface::Tree(tree) => {
                 tree.answered(match answer {

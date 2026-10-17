@@ -89,7 +89,7 @@ fn the_file_dialog_browses_with_its_own_keys_over_the_files_its_caller_takes() {
     assert_eq!(parent[0], format!("  {}", cards.parent().unwrap().display()), "../ opens the parent");
     assert!(parent.contains(&"❯ cards/".to_owned()), "on the directory just left: {parent:?}");
     press(&mut app, &[KeyCode::Esc]);
-    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))), "esc returns to the caller");
+    assert!(app.boxes.last().and_then(content::<Library>).is_some(), "esc returns to the caller");
     assert_eq!(app.runtime.file_dialog().directory, Some(cards), "browsing moves no start");
 }
 
@@ -127,8 +127,7 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
     assert!(failure(&mut app).is_some(), "a start that cannot be remembered is reported");
     fs::remove_dir(&remembered).unwrap();
-    let library = library(&mut app);
-    let kind = library.content.kinds[library.category].key;
+    let kind = library_kind(&mut app);
     assert_eq!((kind, shown(&mut app)), (Kind::ChatCompletions, "Warm".to_owned()), "and the pick still lands");
     assert!(on_rows(&mut app));
     fs::remove_dir_all(&cards).unwrap();
@@ -149,7 +148,7 @@ fn exports_in(app: &App, directory: &str) -> PathBuf {
 fn export_ada(app: &mut App) {
     command(app, "/library");
     highlight_kind(app, Kind::Persona);
-    library(app).show(Kind::Persona, "Ada".to_owned());
+    board(app).show(Kind::Persona, "Ada".to_owned());
     app.refresh();
     run_act(app, "Export");
     settle(app);
@@ -181,7 +180,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     assert!(matches!(app.boxes.last(), Some(Surface::Files(_))), "the dialog stays while the export writes");
     settle(&mut app);
     let file = exports.join("old/Ada.json");
-    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))), "the dialog closed");
+    assert!(app.boxes.last().and_then(content::<Library>).is_some(), "the dialog closed");
     assert_eq!(app.notice, Some(Report::Notice(format!("Exported to {}.", file.display()))));
     let exported = |app: &App| app.runtime.config().export_item(Kind::Persona, "Ada").unwrap();
     assert_eq!(fs::read_to_string(&file).unwrap(), exported(&app));
@@ -205,7 +204,7 @@ fn an_export_names_its_file_in_a_popup_and_asks_before_replacing_one() {
     settle(&mut app);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
     settle(&mut app);
-    assert!(matches!(app.boxes.last(), Some(Surface::Library(_))));
+    assert!(app.boxes.last().and_then(content::<Library>).is_some());
     assert_eq!(fs::read_to_string(&file).unwrap(), exported(&app), "replaced");
     run_act(&mut app, "Export");
     settle(&mut app);

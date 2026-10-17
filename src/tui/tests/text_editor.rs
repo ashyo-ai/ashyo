@@ -6,7 +6,7 @@ fn open_description(app: &mut App, text: &str) {
     app.runtime.save_library_object(Kind::Persona, Some("Ada"), "Ada", values.as_object().unwrap()).unwrap();
     command(app, "/library");
     highlight_kind(app, Kind::Persona);
-    library(app).show(Kind::Persona, "Ada".to_owned());
+    board(app).show(Kind::Persona, "Ada".to_owned());
     app.refresh();
     select_row(app, "Description", 0);
     press(app, &[KeyCode::Enter]);

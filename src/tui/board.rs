@@ -1,7 +1,9 @@
+use std::any::Any;
+
 use ashyo::auth::Method;
 use ashyo::config::{ColorScheme, Kind, ProviderKey};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime;
+use ashyo::runtime::{self, Runtime};
 use ashyo::view::{Control, EntryAction, ListEntry};
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
@@ -19,7 +21,7 @@ use super::frame::Footer;
 use super::popup::{self, Outcome, Popup};
 use super::scroll::{LIST_CHROME, MARKER_WIDTH, box_columns, draw_list, fitted, follow_row, nearest_row};
 use super::search::Search;
-use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING};
+use super::settings::{LOGIN_BLOCKED, LOGIN_DONE, LOGIN_PENDING, Login};
 use super::text_editor::{TextEditor, Typed};
 use super::theme::{P, band, bold, fg};
 
@@ -56,8 +58,8 @@ thread_local! {
     pub static LINED_ROWS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub trait Content {
-    const NAME: &'static str;
+pub trait Content: Any {
+    fn name(&self) -> &'static str;
 
     fn categories(&self) -> Vec<&'static str>;
 
@@ -86,6 +88,54 @@ pub trait Content {
     fn back(&mut self) -> Option<usize> {
         None
     }
+
+    fn chat_id(&self) -> Option<&str> {
+        None
+    }
+
+    fn refresh(&mut self, _runtime: &Runtime) -> Reread {
+        Reread::Cleanly
+    }
+
+    fn tick(&mut self, _runtime: &Runtime) -> bool {
+        false
+    }
+
+    fn show(&mut self, _kind: Kind, _name: String) -> bool {
+        false
+    }
+
+    fn reveal(&self, _kind: Kind) -> Option<usize> {
+        None
+    }
+
+    fn dirty(&self, _kind: Kind) -> bool {
+        false
+    }
+
+    fn ask_switch(&self, _kind: Kind, _name: Option<String>) -> Option<Mode> {
+        None
+    }
+
+    fn show_login(&mut self, _login: Option<&Login>) -> bool {
+        false
+    }
+
+    fn testing(&mut self) -> Option<&mut Option<u64>> {
+        None
+    }
+
+    fn logging_out(&mut self) -> Option<&mut Option<u64>> {
+        None
+    }
+
+    fn judge(&mut self, _verdict: Result<(), String>) {}
+}
+
+pub enum Reread {
+    Nothing(runtime::Error),
+    WithFailure(runtime::Error),
+    Cleanly,
 }
 
 pub enum Run {
@@ -410,8 +460,8 @@ pub enum Mode {
     Text(Box<TextEditor>),
 }
 
-pub struct Board<C> {
-    pub content: C,
+pub struct Board {
+    pub content: Box<dyn Content>,
     pub category: usize,
     pub category_offset: usize,
     pub on_rows: bool,
@@ -520,10 +570,10 @@ fn row_line(row: &Row, nested: bool, columns: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-impl<C: Content> Board<C> {
-    pub fn new(content: C) -> Board<C> {
+impl Board {
+    pub fn new(content: impl Content) -> Board {
         let mut this = Board {
-            content,
+            content: Box::new(content),
             category: 0,
             category_offset: 0,
             on_rows: false,
@@ -558,6 +608,60 @@ impl<C: Content> Board<C> {
         self.offset = 0;
         self.rebuild();
         self.cursor = self.first();
+    }
+
+    pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
+        let reread = match self.content.refresh(runtime) {
+            Reread::Nothing(error) => return Err(error),
+            Reread::WithFailure(error) => Err(error),
+            Reread::Cleanly => Ok(()),
+        };
+        if self.content.offered(self.category) {
+            self.rebuild();
+        } else {
+            let above = (0..self.category).rev().find(|&index| self.content.offered(index));
+            self.highlight(above.unwrap_or(0));
+        }
+        reread
+    }
+
+    pub fn tick(&mut self, runtime: &Runtime) {
+        if self.content.tick(runtime) {
+            self.rebuild();
+        }
+    }
+
+    pub fn show(&mut self, kind: Kind, name: String) {
+        if self.content.show(kind, name) {
+            self.cursor = 0;
+        }
+    }
+
+    pub fn reveal(&mut self, kind: Kind, name: String) {
+        if let Some(index) = self.content.reveal(kind) {
+            self.highlight(index);
+            self.show(kind, name);
+        }
+    }
+
+    pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
+        if let Some(mode) = self.content.ask_switch(kind, name) {
+            self.mode = mode;
+        }
+    }
+
+    pub fn show_login(&mut self, login: Option<&Login>) {
+        if self.content.show_login(login) {
+            self.rebuild();
+        }
+    }
+
+    pub fn tested(&mut self, request: u64, verdict: &Result<(), String>) {
+        let testing = self.content.testing();
+        if testing.is_some_and(|testing| testing.take_if(|testing| *testing == request).is_some()) {
+            self.content.judge(verdict.clone());
+            self.rebuild();
+        }
     }
 
     fn first(&self) -> usize {
@@ -1218,7 +1322,7 @@ impl<C: Content> Board<C> {
     pub fn name(&self) -> &str {
         match &self.mode {
             Mode::Text(text) => &text.title,
-            _ => C::NAME,
+            _ => self.content.name(),
         }
     }
 

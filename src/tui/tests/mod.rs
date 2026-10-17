@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::cell::Cell;
 use std::fs;
 use std::net::TcpListener;
@@ -34,8 +35,8 @@ use super::app::{
     Action, App, Awaiting, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, VIEWED_TREES,
 };
 use super::board::{
-    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER, LOG_IN_DEVICE,
-    LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
+    ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
+    LOG_IN_DEVICE, LOG_OUT, List, Mode as BoardMode, NAME_REQUIRED, NOTHING_TO_ADD,
 };
 use super::chat::{self, EDIT_HINT};
 use super::clipboard;
@@ -354,26 +355,33 @@ fn assert_refused(app: &mut App, why: &str) {
 fn refused(app: &mut App) -> Option<String> {
     assert_eq!(take_report(app), None, "a refusal next to its input is no notice");
     let board = match app.boxes.last() {
-        Some(Surface::Settings(settings)) => settings.refusal.clone(),
-        Some(Surface::Library(library)) => library.refusal.clone(),
+        Some(Surface::Board(board)) => board.refusal.clone(),
         Some(_) => None,
         None => app.refusal.clone(),
     };
     board.or_else(|| popup(app)?.error.clone())
 }
 
-fn settings(app: &mut App) -> &mut Board<Settings> {
+fn board(app: &mut App) -> &mut Board {
     match app.boxes.last_mut() {
-        Some(Surface::Settings(settings)) => settings,
-        _ => panic!("the settings are open"),
+        Some(Surface::Board(board)) => board,
+        _ => panic!("neither the settings nor the library is open"),
     }
 }
 
-fn library(app: &mut App) -> &mut Board<Library> {
-    match app.boxes.last_mut() {
-        Some(Surface::Library(library)) => library,
-        _ => panic!("the library is open"),
+fn content<C: Content>(surface: &Surface) -> Option<&C> {
+    match surface {
+        Surface::Board(board) => (&*board.content as &dyn Any).downcast_ref(),
+        _ => None,
     }
+}
+
+fn settings(app: &mut App) -> &mut Settings {
+    (&mut *board(app).content as &mut dyn Any).downcast_mut().expect("the settings are open")
+}
+
+fn library(app: &mut App) -> &mut Library {
+    (&mut *board(app).content as &mut dyn Any).downcast_mut().expect("the library is open")
 }
 
 fn chat_with_greetings(app: &mut App) -> String {
@@ -386,27 +394,18 @@ fn chat_with_greetings(app: &mut App) -> String {
 }
 
 fn settings_category(app: &mut App) -> Category {
-    CATEGORIES[settings(app).category]
+    CATEGORIES[board(app).category]
 }
 
 fn select_row(app: &mut App, label: &str, nth: usize) {
-    let (rows, cursor) = match app.boxes.last_mut().unwrap() {
-        Surface::Settings(settings) => {
-            settings.on_rows = true;
-            (&settings.rows, &mut settings.cursor)
-        }
-        Surface::Library(library) => {
-            library.on_rows = true;
-            (&library.rows, &mut library.cursor)
-        }
-        _ => panic!("no rows"),
-    };
-    let found = (rows.iter().enumerate())
+    let board = board(app);
+    board.on_rows = true;
+    let found = (board.rows.iter().enumerate())
         .filter(|(_, row)| row.label == label && !row.is_heading())
         .nth(nth)
         .unwrap_or_else(|| panic!("no row {label:?}"))
         .0;
-    *cursor = found;
+    board.cursor = found;
 }
 
 fn set_field(app: &mut App, label: &str, nth: usize, text: &str) {
@@ -457,12 +456,7 @@ fn open_category(app: &mut App, category: Category) {
 }
 
 fn with_row<R>(app: &mut App, label: &str, nth: usize, f: impl FnOnce(&super::field::Row) -> R) -> R {
-    let rows = match app.boxes.last() {
-        Some(Surface::Settings(settings)) => &settings.rows,
-        Some(Surface::Library(library)) => &library.rows,
-        _ => panic!("neither the settings nor the library is open"),
-    };
-    let row = (rows.iter().filter(|row| row.label == label && !row.is_heading()).nth(nth))
+    let row = (board(app).rows.iter().filter(|row| row.label == label && !row.is_heading()).nth(nth))
         .unwrap_or_else(|| panic!("no row {label:?}"));
     f(row)
 }
@@ -476,11 +470,7 @@ fn color_of(app: &mut App, label: &str) -> Option<Color> {
 }
 
 fn board_mode(app: &mut App) -> &mut BoardMode {
-    match app.boxes.last_mut() {
-        Some(Surface::Settings(settings)) => &mut settings.mode,
-        Some(Surface::Library(library)) => &mut library.mode,
-        _ => panic!("neither the settings nor the library is open"),
-    }
+    &mut board(app).mode
 }
 
 fn on_rows(app: &mut App) -> bool {
@@ -593,12 +583,7 @@ fn backs_to_menu(app: &mut App, act: &str) {
 }
 
 fn acts(app: &mut App) -> Vec<String> {
-    let acts = match app.boxes.last() {
-        Some(Surface::Settings(settings)) => settings.actions(),
-        Some(Surface::Library(library)) => library.actions(),
-        _ => panic!("neither the settings nor the library is open"),
-    };
-    acts.iter().map(|act| act.label()).collect()
+    board(app).actions().iter().map(|act| act.label()).collect()
 }
 
 fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
@@ -835,29 +820,30 @@ fn view(app: &mut App) -> ItemizationView {
     }
 }
 
+fn library_kind(app: &mut App) -> Kind {
+    let category = board(app).category;
+    library(app).kinds[category].key
+}
+
 fn highlight_kind(app: &mut App, kind: Kind) {
-    let highlighted = |app: &mut App| {
-        let library = library(app);
-        library.content.kinds[library.category].key
-    };
     press(app, &[KeyCode::Left]);
-    let count = library(app).content.kinds.len();
+    let count = library(app).kinds.len();
     for _ in 0..count {
         press(app, &[KeyCode::Up]);
     }
     for _ in 0..count {
-        if highlighted(app) == kind {
+        if library_kind(app) == kind {
             break;
         }
         press(app, &[KeyCode::Down]);
     }
-    assert_eq!(highlighted(app), kind);
+    assert_eq!(library_kind(app), kind);
     press(app, &[KeyCode::Right]);
 }
 
 fn shown(app: &mut App) -> String {
-    let library = library(app);
-    library.content.shown[library.category].clone().unwrap_or_default()
+    let category = board(app).category;
+    library(app).shown[category].clone().unwrap_or_default()
 }
 
 fn right_rows(app: &mut App) -> Vec<String> {
@@ -1360,26 +1346,19 @@ fn device_issuer() -> Held {
 
 fn wait_for_login_note(app: &mut App) {
     let noted = |login: &Option<Login>| login.as_ref().is_some_and(|login| login.note.is_some());
-    wait_until(
-        app,
-        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if noted(&settings.content.login)),
-    );
+    wait_until(app, |app| {
+        app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| noted(&settings.login))
+    });
 }
 
 fn wait_for_login_end(app: &mut App) {
-    wait_until(
-        app,
-        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if settings.content.login.is_none()),
-    );
+    wait_until(app, |app| {
+        app.boxes.last().and_then(content::<Settings>).is_some_and(|settings| settings.login.is_none())
+    });
 }
 
 fn entry_text(app: &mut App) -> Option<String> {
-    let row = match app.boxes.last() {
-        Some(Surface::Settings(settings)) => settings.current(),
-        Some(Surface::Library(library)) => library.current(),
-        _ => panic!("neither the settings nor the library is open"),
-    };
-    row.and_then(|row| row.entry.as_ref()).map(|entry| entry.text.clone())
+    board(app).current().and_then(|row| row.entry.as_ref()).map(|entry| entry.text.clone())
 }
 
 fn drawn_rows(app: &mut App) -> Vec<String> {

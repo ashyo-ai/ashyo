@@ -8,7 +8,8 @@ use serde_json::{Value, json};
 
 use super::app::Action;
 use super::board::{
-    Act, Ask, Board, Content, Run, account_actions, account_deletion, account_named, account_run, removal, removals,
+    Act, Ask, Board, Content, Reread, Run, account_actions, account_deletion, account_named, account_run, removal,
+    removals,
 };
 use super::field::{self, Field, Row, Section, Target, limits};
 use super::files::Pick;
@@ -30,7 +31,7 @@ pub struct Library {
     entry: Option<usize>,
 }
 
-impl Board<Library> {
+impl Board {
     pub fn library(runtime: &Runtime) -> Self {
         let kinds = library_kinds();
         let count = kinds.len();
@@ -45,27 +46,6 @@ impl Board<Library> {
         };
         let _ = library.load(runtime);
         Board::new(library)
-    }
-
-    pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let loaded = self.content.load(runtime);
-        self.rebuild();
-        loaded
-    }
-
-    pub fn show(&mut self, kind: Kind, name: String) {
-        if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
-            self.content.shown[index] = Some(name);
-            self.content.entry = None;
-            self.cursor = 0;
-        }
-    }
-
-    pub fn reveal(&mut self, kind: Kind, name: String) {
-        if let Some(index) = self.content.kinds.iter().position(|k| k.key == kind) {
-            self.highlight(index);
-            self.show(kind, name);
-        }
     }
 }
 
@@ -121,7 +101,9 @@ fn naming(row: &Row) -> Option<(Kind, String)> {
 }
 
 impl Content for Library {
-    const NAME: &'static str = "Library";
+    fn name(&self) -> &'static str {
+        "Library"
+    }
 
     fn categories(&self) -> Vec<&'static str> {
         self.kinds.iter().map(|kind| kind.label).collect()
@@ -224,6 +206,26 @@ impl Content for Library {
 
     fn back(&mut self) -> Option<usize> {
         self.entry.take()
+    }
+
+    fn refresh(&mut self, runtime: &Runtime) -> Reread {
+        match self.load(runtime) {
+            Ok(()) => Reread::Cleanly,
+            Err(error) => Reread::WithFailure(error),
+        }
+    }
+
+    fn show(&mut self, kind: Kind, name: String) -> bool {
+        let Some(index) = self.reveal(kind) else {
+            return false;
+        };
+        self.shown[index] = Some(name);
+        self.entry = None;
+        true
+    }
+
+    fn reveal(&self, kind: Kind) -> Option<usize> {
+        self.kinds.iter().position(|k| k.key == kind)
     }
 }
 

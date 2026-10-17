@@ -807,7 +807,7 @@ impl App {
             }
             Action::OpenSettings => {
                 let chat = self.chat.as_ref().map(|chat| chat.id.clone());
-                let mut settings = Surface::Settings(Box::new(Board::settings(&runtime, chat)?));
+                let mut settings = Surface::Board(Box::new(Board::settings(&runtime, chat)?));
                 settings.show_login(self.login());
                 self.boxes.push(settings);
             }
@@ -864,10 +864,8 @@ impl App {
                 runtime.delete_preset(kind, &name)?;
             }
             Action::PickModel(target) => {
-                let library = matches!(self.boxes.last(), Some(Surface::Library(_)));
-                let subject = if library { None } else { self.subject()? };
-                let listing = match (target, subject) {
-                    (Target::Item(_, name, _), _) if library => Listing::Preset(name),
+                let listing = match (target, self.subject()?) {
+                    (Target::Item(_, name, _), _) => Listing::Preset(name),
                     (_, Some(id)) => Listing::Chat(id),
                     _ => Listing::Defaults,
                 };
@@ -921,7 +919,7 @@ impl App {
                 self.answered(|mode| matches!(mode, Mode::Edit(_)));
             }
             Action::Login { provider, account, method } => {
-                if !matches!(self.boxes.last(), Some(Surface::Settings(_))) {
+                if !matches!(self.boxes.last(), Some(Surface::Board(_))) {
                     return Ok(());
                 }
                 if let Some(login) = self.login() {
@@ -932,12 +930,12 @@ impl App {
                 self.show_login();
             }
             Action::Logout { provider, account } => {
-                let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
+                let Some(logging_out) = self.boxes.last_mut().and_then(Surface::logging_out) else {
                     return Ok(());
                 };
                 let request = runtime.start_logout(provider, &account);
                 self.pending.insert(request, Awaiting::Logout);
-                settings.content.logging_out = Some(request);
+                *logging_out = Some(request);
             }
             Action::CancelLogin => {
                 if let Some(login) = self.login() {
@@ -946,7 +944,7 @@ impl App {
             }
             Action::TestConnection => {
                 let subject = self.subject()?;
-                let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
+                let Some(testing) = self.boxes.last_mut().and_then(Surface::testing) else {
                     return Ok(());
                 };
                 let request = runtime.start_request("connection test", move |runtime| {
@@ -957,13 +955,12 @@ impl App {
                     .map(|()| Answer::ConnectionTested)
                 });
                 self.pending.insert(request, Awaiting::Test);
-                settings.content.testing = Some(request);
+                *testing = Some(request);
             }
             Action::ResetSamplers => self.patch(settings_patch!(discard_sampler_overrides: true))?,
             Action::Neutralize => self.patch(settings_patch!(use_sampler_defaults: true))?,
             Action::OpenLibrary => {
-                let library = Board::library(&runtime);
-                self.boxes.push(Surface::Library(Box::new(library)));
+                self.boxes.push(Surface::Board(Box::new(Board::library(&runtime))));
             }
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
@@ -1362,7 +1359,7 @@ impl App {
 
     fn subject(&self) -> Result<Option<String>, Failure> {
         match self.boxes.last() {
-            Some(Surface::Settings(settings)) => Ok(settings.content.chat_id.clone()),
+            Some(Surface::Board(board)) => Ok(board.content.chat_id().map(str::to_owned)),
             _ => self.chat_id().map(Some),
         }
     }
@@ -1421,8 +1418,8 @@ impl App {
             }
             Target::Participant(_, key) => settings_patch!(character_overrides: one(key, value)),
             Target::Shown(kind) => {
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.show(kind, decode(value)?);
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.show(kind, decode(value)?);
                 }
                 return Ok(());
             }
@@ -1692,9 +1689,7 @@ impl App {
             Awaiting::Logout => {
                 let mut awaited = false;
                 for surface in &mut self.boxes {
-                    if let Surface::Settings(settings) = surface {
-                        awaited |= settings.content.logging_out.take_if(|out| *out == request).is_some();
-                    }
+                    awaited |= surface.logging_out().is_some_and(|out| out.take_if(|out| *out == request).is_some());
                 }
                 if awaited {
                     self.logged(answer);
@@ -1720,8 +1715,8 @@ impl App {
             Answered::Transcribed(imported) => self.transcribed(at, imported),
             Answered::Imported(kind, name) => {
                 self.boxes.remove(at);
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.reveal(kind, name);
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.reveal(kind, name);
                 }
                 self.refresh();
             }
@@ -1736,22 +1731,14 @@ impl App {
     }
 
     fn tested(&mut self, request: u64, answer: runtime::Result<Answer>) {
-        let testing = self
-            .boxes
-            .iter()
-            .any(|surface| matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request)));
-        if !testing {
+        let testing = |surface: &mut Surface| surface.testing().is_some_and(|testing| *testing == Some(request));
+        if !self.boxes.iter_mut().any(testing) {
             return;
         }
         self.refresh();
+        let verdict = answer.as_ref().map(|_| ()).map_err(ToString::to_string);
         for surface in &mut self.boxes {
-            if let Surface::Settings(settings) = surface
-                && settings.content.testing == Some(request)
-            {
-                settings.content.testing = None;
-                settings.content.judge(answer.as_ref().map(|_| ()).map_err(ToString::to_string));
-                settings.rebuild();
-            }
+            surface.tested(request, &verdict);
         }
     }
 

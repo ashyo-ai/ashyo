@@ -845,7 +845,7 @@ fn a_scheme_change_restyles_the_window_and_keeps_every_height() {
     open_settings(&mut app, Category::Appearance);
     select_row(&mut app, "Theme colors", 0);
     press(&mut app, &[KeyCode::Enter, KeyCode::Down]);
-    assert!(settings(&mut app).previewed_scheme().is_some_and(|scheme| scheme != ColorScheme::RoseGraphite));
+    assert!(board(&mut app).previewed_scheme().is_some_and(|scheme| scheme != ColorScheme::RoseGraphite));
     let total = before.1;
     assert_eq!(costs(&mut app, 80, 24), (9, 3), "the preview renders the window's bodies alone");
     assert_eq!(app.transcript.blocks.total(), total);

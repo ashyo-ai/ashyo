@@ -13,7 +13,7 @@ use strum::IntoStaticStr;
 
 use super::app::Action;
 use super::board::{
-    Act, Answer, Ask, Board, Content, Mode, Run, account_actions, account_deletion, account_named, account_run,
+    Act, Answer, Ask, Board, Content, Mode, Reread, Run, account_actions, account_deletion, account_named, account_run,
     removal, removals,
 };
 use super::field::{self, Field, Row, Section, Target, limits, notes, truncate};
@@ -132,7 +132,7 @@ fn status_line(changes: usize) -> Line<'static> {
     }
 }
 
-impl Board<Settings> {
+impl Board {
     pub fn settings(runtime: &Runtime, chat_id: Option<String>) -> runtime::Result<Self> {
         let (settings, descriptions, ui, endpoint) = read(runtime, chat_id.as_deref())?;
         Ok(Board::new(Settings {
@@ -149,56 +149,12 @@ impl Board<Settings> {
             logging_out: None,
         }))
     }
-
-    pub fn refresh(&mut self, runtime: &Runtime) -> runtime::Result<()> {
-        let (settings, descriptions, ui, endpoint) = read(runtime, self.content.chat_id.as_deref())?;
-        let content = &mut self.content;
-        if settings != content.settings {
-            content.verdict = None;
-            if content.testing.is_some() && without_learned(&settings) != without_learned(&content.settings) {
-                content.testing = None;
-            }
-        }
-        content.settings = settings;
-        content.descriptions = descriptions;
-        content.ui = ui;
-        content.endpoint = endpoint;
-        content.observe(runtime.transport_status());
-        if !content.offered(self.category) {
-            self.highlight(1);
-        } else {
-            self.rebuild();
-        }
-        Ok(())
-    }
-
-    pub fn tick(&mut self, runtime: &Runtime) {
-        if self.content.observe(runtime.transport_status()) {
-            self.rebuild();
-        }
-    }
-
-    pub fn show_login(&mut self, login: Option<&Login>) {
-        self.content.login = login.cloned();
-        self.rebuild();
-    }
-
-    pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
-        let answers = self.content.answers(kind);
-        let shown = name.as_deref().unwrap_or("None");
-        let detail = if answers.contains(&Answer::SaveThen) {
-            format!("Switching to {shown} will discard the current changes unless you save them first.")
-        } else {
-            format!("Switching to {shown} will discard the current changes. No selected item to save into.")
-        };
-        let labels = answers.iter().map(|answer| answer.label().to_owned()).collect();
-        let popup = Popup::choice(UNSAVED_CHANGES, Some(detail), labels);
-        self.mode = Mode::Switch { kind, name, answers, popup };
-    }
 }
 
 impl Content for Settings {
-    const NAME: &'static str = "Settings";
+    fn name(&self) -> &'static str {
+        "Settings"
+    }
 
     fn categories(&self) -> Vec<&'static str> {
         CATEGORIES.iter().map(|category| category.name()).collect()
@@ -292,6 +248,68 @@ impl Content for Settings {
 
     fn provider(&self) -> Option<ProviderKey> {
         self.settings.connection_provider
+    }
+
+    fn chat_id(&self) -> Option<&str> {
+        self.chat_id.as_deref()
+    }
+
+    fn refresh(&mut self, runtime: &Runtime) -> Reread {
+        let (settings, descriptions, ui, endpoint) = match read(runtime, self.chat_id.as_deref()) {
+            Ok(read) => read,
+            Err(error) => return Reread::Nothing(error),
+        };
+        if settings != self.settings {
+            self.verdict = None;
+            if self.testing.is_some() && without_learned(&settings) != without_learned(&self.settings) {
+                self.testing = None;
+            }
+        }
+        self.settings = settings;
+        self.descriptions = descriptions;
+        self.ui = ui;
+        self.endpoint = endpoint;
+        self.observe(runtime.transport_status());
+        Reread::Cleanly
+    }
+
+    fn tick(&mut self, runtime: &Runtime) -> bool {
+        self.observe(runtime.transport_status())
+    }
+
+    fn dirty(&self, kind: Kind) -> bool {
+        self.changes(kind) > 0
+    }
+
+    fn ask_switch(&self, kind: Kind, name: Option<String>) -> Option<Mode> {
+        let answers = self.answers(kind);
+        let shown = name.as_deref().unwrap_or("None");
+        let detail = if answers.contains(&Answer::SaveThen) {
+            format!("Switching to {shown} will discard the current changes unless you save them first.")
+        } else {
+            format!("Switching to {shown} will discard the current changes. No selected item to save into.")
+        };
+        let labels = answers.iter().map(|answer| answer.label().to_owned()).collect();
+        let popup = Popup::choice(UNSAVED_CHANGES, Some(detail), labels);
+        Some(Mode::Switch { kind, name, answers, popup })
+    }
+
+    fn show_login(&mut self, login: Option<&Login>) -> bool {
+        self.login = login.cloned();
+        true
+    }
+
+    fn testing(&mut self) -> Option<&mut Option<u64>> {
+        Some(&mut self.testing)
+    }
+
+    fn logging_out(&mut self) -> Option<&mut Option<u64>> {
+        Some(&mut self.logging_out)
+    }
+
+    fn judge(&mut self, verdict: Result<(), String>) {
+        self.judged = self.status();
+        self.verdict = Some(verdict);
     }
 }
 
@@ -395,15 +413,6 @@ impl Settings {
             Kind::Persona => usize::from(self.descriptions[0].overridden),
             Kind::Character => usize::from(self.descriptions[1].overridden),
         }
-    }
-
-    pub fn dirty(&self, kind: Kind) -> bool {
-        self.changes(kind) > 0
-    }
-
-    pub fn judge(&mut self, verdict: Result<(), String>) {
-        self.judged = self.status();
-        self.verdict = Some(verdict);
     }
 
     pub fn observe(&mut self, transport: TransportStatus) -> bool {
