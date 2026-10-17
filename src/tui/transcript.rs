@@ -473,7 +473,7 @@ impl App {
     }
 
     fn last_turn(&self) -> Option<usize> {
-        self.chat()?.turns().len().checked_sub(1)
+        self.chat()?.turns.len().checked_sub(1)
     }
 
     fn jump_message(&mut self, delta: isize) {
@@ -569,7 +569,7 @@ impl App {
         match (chat.anchor, &chat.edit) {
             (Some(_), None) => return self.extend_to(first),
             (None, _) if chat.mark.is_some() => {
-                chat.mark = chat.turns().len().checked_sub(1).map(|last| if first { 0 } else { last });
+                chat.mark = chat.turns.len().checked_sub(1).map(|last| if first { 0 } else { last });
             }
             _ => {}
         }

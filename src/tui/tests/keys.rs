@@ -380,7 +380,7 @@ fn the_dock_lists_narrows_completes_runs_and_closes() {
     }
     replace(&mut app, "/chat te");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(shown_chat(&app).view.temporary, "enter takes the value and sends");
+    assert!(shown_chat(&app).temporary, "enter takes the value and sends");
 }
 
 #[test]
@@ -648,7 +648,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
         assert!(refused(&mut app).as_deref() == Some(NO_CHAT) && composer(&app).is_empty(), "{text}");
     }
     let first = new_chat(&mut app);
-    assert!(app.boxes.is_empty() && shown_chat(&app).view.name.is_none(), "unnamed");
+    assert!(app.boxes.is_empty() && shown_chat(&app).name.is_none(), "unnamed");
     for (text, usage) in [
         ("/new now", "usage: /new"),
         ("/close now", "usage: /close"),
@@ -662,7 +662,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     }
     command(&mut app, "/rename   Tea   time ");
     assert_eq!(refused(&mut app), None);
-    assert_eq!(shown_chat(&app).view.name.as_deref(), Some("Tea time"), "collapsed, and the transcript patched");
+    assert_eq!(shown_chat(&app).name.as_deref(), Some("Tea time"), "collapsed, and the transcript patched");
     assert_eq!(row(&draw(&mut app, 80, 24), 23), "Tea time");
     command(&mut app, "/rename    ");
     assert!(refused(&mut app).is_some(), "a name is required");
@@ -677,7 +677,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     assert_eq!(shown_chat(&app).id, first, "the one shown before");
 
     command(&mut app, "/chat temp");
-    assert!(shown_chat(&app).view.temporary);
+    assert!(shown_chat(&app).temporary);
     draw(&mut app, 80, 24);
     type_text(&mut app, "/");
     assert!(
@@ -687,7 +687,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     type_text(&mut app, "rename Tea");
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app).as_deref(), Some("unknown command /rename"), "typed anyway it is unknown");
-    assert!(composer(&app).is_empty() && shown_chat(&app).view.name.is_none());
+    assert!(composer(&app).is_empty() && shown_chat(&app).name.is_none());
     command(&mut app, "/close");
     assert!(shown_chat(&app).id == first && app.parked.is_empty(), "closed, it is gone");
     command(&mut app, "/chat temp");

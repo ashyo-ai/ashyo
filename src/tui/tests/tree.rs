@@ -447,7 +447,7 @@ fn a_label_on_a_row_read_through_a_link_keeps_the_highlight_on_its_row() {
     type_text(&mut app, "theirs");
     press(&mut app, &[KeyCode::Enter]);
     let path: Vec<Uuid> = app.runtime.with_chat(&id, |chat| chat.path().iter().map(|turn| turn.id).collect()).unwrap();
-    let shown: Vec<Uuid> = shown_chat(&app).turns().iter().map(|turn| turn.id).collect();
+    let shown: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
     assert_eq!(shown, path, "a label on the other branch's turn renames the active branch's copy of it as it was");
 }
 

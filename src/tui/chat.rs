@@ -1119,7 +1119,12 @@ impl Edit {
 
 pub struct Chat {
     pub id: String,
-    pub view: ChatView,
+    pub name: Option<String>,
+    pub temporary: bool,
+    can_continue: bool,
+    pub turns: VecDeque<TurnView>,
+    above: usize,
+    pub loading: Option<Loading>,
     pub character: String,
     pub mark: Option<usize>,
     pub anchor: Option<usize>,
@@ -1163,10 +1168,16 @@ impl Chat {
     }
 
     pub fn viewed(runtime: &Runtime, id: String, view: ChatView) -> runtime::Result<Chat> {
+        let ChatView { name, temporary, can_continue, turns, above, loading } = view;
         let mut chat = Chat {
             id,
             misnumbered: false,
-            view,
+            name,
+            temporary,
+            can_continue,
+            turns,
+            above,
+            loading,
             character: String::new(),
             mark: None,
             anchor: None,
@@ -1209,18 +1220,18 @@ impl Chat {
             usage: runtime.context_usage(&self.id).ok(),
         };
         self.character = status.character;
-        self.view.can_continue = status.can_continue;
+        self.can_continue = status.can_continue;
         Ok(())
     }
 
     pub fn name(&self) -> &str {
-        self.view.name.as_deref().unwrap_or(&self.status.participants)
+        self.name.as_deref().unwrap_or(&self.status.participants)
     }
 
     pub fn sync(&mut self, runtime: &Runtime, look: &Look) -> Option<Batch> {
         let top = match self.sent.back() {
             Some(&(_, top)) => top,
-            None => self.turns().front().map(|turn| turn.id),
+            None => self.turns.front().map(|turn| turn.id),
         };
         let loaded = runtime.load_view(&self.id, top)?;
         if loaded.turns.is_empty() && self.sent.is_empty() {
@@ -1247,7 +1258,7 @@ impl Chat {
         self.sent.pop_front();
         let Batch { turns, loading, sizing, laid, bodies, .. } = batch;
         let room = turns.len() + if let Some(Loading::Path(read, total)) = loading { total - read } else { 0 };
-        self.view.turns.reserve(room);
+        self.turns.reserve(room);
         self.places.reserve(room);
         let shape = sizing.shape;
         let held = self.bodies.get_mut();
@@ -1267,10 +1278,10 @@ impl Chat {
     }
 
     fn loaded(&mut self, loading: Option<Loading>) {
-        self.view.loading = loading;
+        self.loading = loading;
         let path = !matches!(loading, Some(Loading::Path(..)));
-        if path && (self.view.above > 0 || self.misnumbered) {
-            (self.view.above, self.misnumbered) = (0, false);
+        if path && (self.above > 0 || self.misnumbered) {
+            (self.above, self.misnumbered) = (0, false);
             self.reshape();
         }
     }
@@ -1278,14 +1289,14 @@ impl Chat {
     fn raise(&mut self, turns: Vec<TurnView>, prepared: Option<(Sizing, Vec<Height>)>) {
         let count = turns.len();
         let numbered = numbered(&turns);
-        self.misnumbered |= numbered > self.view.above;
-        self.view.above = self.view.above.saturating_sub(numbered);
+        self.misnumbered |= numbered > self.above;
+        self.above = self.above.saturating_sub(numbered);
         self.numbered += numbered;
-        let empty = self.view.turns.is_empty();
+        let empty = self.turns.is_empty();
         self.base -= row(count);
         for (at, turn) in turns.into_iter().enumerate().rev() {
             self.places.insert(turn.id, self.base + row(at));
-            self.view.turns.push_front(turn);
+            self.turns.push_front(turn);
         }
         self.mark = self.mark.map(|mark| mark + count);
         self.anchor = self.anchor.map(|anchor| anchor + count);
@@ -1314,11 +1325,11 @@ impl Chat {
     }
 
     pub fn partial(&self) -> bool {
-        matches!(self.view.loading, Some(Loading::Path(..))) || self.failed.is_some()
+        matches!(self.loading, Some(Loading::Path(..))) || self.failed.is_some()
     }
 
     pub fn loading(&self) -> bool {
-        self.view.loading.is_some() || self.failed.is_some()
+        self.loading.is_some() || self.failed.is_some()
     }
 
     pub fn failure_notice(&self) -> Option<String> {
@@ -1335,7 +1346,7 @@ impl Chat {
     pub fn reproject(&mut self, runtime: &Runtime) -> runtime::Result<()> {
         let ChatView { name, temporary, can_continue, turns: mut fresh, above, loading } =
             runtime.chat_view(&self.id)?;
-        let old = &self.view.turns;
+        let old = &self.turns;
         let prefix = old.iter().zip(&fresh).take_while(|(old, new)| old.id == new.id).count();
         let pairs = old.range(prefix..).rev().zip(fresh.range(prefix..).rev());
         let suffix = pairs.take_while(|(old, new)| old.id == new.id).count();
@@ -1356,14 +1367,13 @@ impl Chat {
             self.revise(id);
         }
         for turn in fresh.into_iter().chain(shifted) {
-            if !same(&self.view.turns[turn.index as usize], &turn) {
+            if !same(&self.turns[turn.index as usize], &turn) {
                 self.put_in_place(turn);
             }
         }
-        (self.view.name, self.view.temporary, self.view.can_continue, self.view.loading) =
-            (name, temporary, can_continue, loading);
-        if self.view.above != above {
-            self.view.above = above;
+        (self.name, self.temporary, self.can_continue, self.loading) = (name, temporary, can_continue, loading);
+        if self.above != above {
+            self.above = above;
             self.reshape();
         }
         self.bound_notes();
@@ -1376,14 +1386,14 @@ impl Chat {
     }
 
     fn splice(&mut self, from: usize, gone: usize, laid: Vec<TurnView>) -> Vec<TurnView> {
-        let (before, count) = (self.view.turns.len(), laid.len());
-        let removed = replace_range(&mut self.view.turns, from..from + gone, laid);
-        self.numbered = self.numbered + numbered(self.view.turns.range(from..from + count)) - numbered(&removed);
+        let (before, count) = (self.turns.len(), laid.len());
+        let removed = replace_range(&mut self.turns, from..from + gone, laid);
+        self.numbered = self.numbered + numbered(self.turns.range(from..from + count)) - numbered(&removed);
         for turn in &removed {
             self.places.remove(&turn.id);
         }
-        let end = if count == gone { from + count } else { self.view.turns.len() };
-        let (turns, places) = (&self.view.turns, &mut self.places);
+        let end = if count == gone { from + count } else { self.turns.len() };
+        let (turns, places) = (&self.turns, &mut self.places);
         for (at, turn) in (from..end).zip(turns.range(from..end)) {
             #[cfg(test)]
             RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
@@ -1401,7 +1411,7 @@ impl Chat {
     }
 
     fn forget(&mut self, removed: Vec<TurnView>, kept: Range<usize>) {
-        let shown = || self.view.turns.range(kept.clone());
+        let shown = || self.turns.range(kept.clone());
         let turns: HashSet<Uuid> = shown().map(|turn| turn.id).collect();
         let said: HashSet<Uuid> = shown().filter_map(|turn| Some(turn.message.as_ref()?.id)).collect();
         let bodies = self.bodies.get_mut();
@@ -1420,11 +1430,7 @@ impl Chat {
     }
 
     fn find(&self, id: Uuid) -> Option<&TurnView> {
-        self.turns().get(self.place(id)?)
-    }
-
-    pub fn turns(&self) -> &VecDeque<TurnView> {
-        &self.view.turns
+        self.turns.get(self.place(id)?)
     }
 
     pub fn block_at(&self, blocks: &Blocks, turn: usize) -> Option<usize> {
@@ -1436,7 +1442,7 @@ impl Chat {
     }
 
     pub fn note(&mut self, report: Report) {
-        let turns = self.turns();
+        let turns = &self.turns;
         let after = match self.live.as_ref().map(|live| &live.generate) {
             Some(Generate::Send(_) | Generate::Sysgen(_)) => turns.len() + 1,
             Some(Generate::Swipe(id) | Generate::Continue(id)) => self.place(*id).map_or(turns.len(), |at| at + 1),
@@ -1462,7 +1468,7 @@ impl Chat {
     }
 
     fn bound(&self) -> usize {
-        self.turns().len() + usize::from(self.sending())
+        self.turns.len() + usize::from(self.sending())
     }
 
     fn sending(&self) -> bool {
@@ -1481,7 +1487,7 @@ impl Chat {
         let at = self.place(was).expect("the replaced turn is shown");
         let id = copy.id;
         let mut renamed = HashMap::from([(was, id)]);
-        let shown = &mut self.view.turns[at];
+        let shown = &mut self.turns[at];
         shown.id = id;
         if let (Some(said), Some(message)) = (&mut shown.message, &copy.message)
             && shown.active_message == copy.active_message
@@ -1517,7 +1523,7 @@ impl Chat {
         let at = turn.index as usize;
         match self.place(turn.id) {
             Some(was) if was == at => self.put_in_place(turn),
-            None if at == self.turns().len() => self.append(turn),
+            None if at == self.turns.len() => self.append(turn),
             was => {
                 let old = was.and_then(|was| self.splice(was, 1, Vec::new()).pop());
                 if old.as_ref().is_none_or(|old| !same(old, &turn)) {
@@ -1527,15 +1533,15 @@ impl Chat {
                 if let Some(was) = old.as_ref().and_then(said).filter(|was| said(&turn).as_ref() != Some(was)) {
                     self.bodies.get_mut().remove(&was);
                 }
-                self.splice(at.min(self.view.turns.len()), 0, vec![turn]);
+                self.splice(at.min(self.turns.len()), 0, vec![turn]);
             }
         }
     }
 
     fn put_in_place(&mut self, turn: TurnView) {
         let at = turn.index as usize;
-        let old = std::mem::replace(&mut self.view.turns[at], turn);
-        let new = &self.view.turns[at];
+        let old = std::mem::replace(&mut self.turns[at], turn);
+        let new = &self.turns[at];
         let (was, now) = (old.message.as_ref().map(|m| m.id), new.message.as_ref().map(|m| m.id));
         if !same(&old, new) {
             self.revise(old.id);
@@ -1556,7 +1562,7 @@ impl Chat {
         let id = turn.id;
         self.numbered += usize::from(turn.message.is_some());
         self.places.insert(id, self.base + row(at));
-        self.view.turns.push_back(turn);
+        self.turns.push_back(turn);
         self.revise(id);
         self.change(Change::Tail(at.saturating_sub(1)));
     }
@@ -1616,20 +1622,20 @@ impl Chat {
     }
 
     pub fn branched(&mut self, branch: BranchView) -> HashMap<Uuid, Uuid> {
-        let id = |at: Option<usize>| at.and_then(|at| self.turns().get(at)).map(|turn| turn.id);
+        let id = |at: Option<usize>| at.and_then(|at| self.turns.get(at)).map(|turn| turn.id);
         let (first, anchor, mark) = (self.selection().map(|(first, _)| first), id(self.anchor), id(self.marked()));
-        let (from, before) = (branch.from.min(self.view.turns.len()), self.view.turns.len());
+        let (from, before) = (branch.from.min(self.turns.len()), self.turns.len());
         if self.edit.as_ref().is_some_and(|edit| self.place(edit.turn).is_some_and(|at| at >= from)) {
             self.edit = None;
         }
         let mut copies = branch.copies;
-        let pairs = copies.iter().rev().zip(self.view.turns.range(from..).rev());
+        let pairs = copies.iter().rev().zip(self.turns.range(from..).rev());
         let suffix = pairs.take_while(|((original, copy), old)| copy.id == *original && old.id == *original).count();
         let shifted = copies.split_off(copies.len() - suffix);
         let gone = before - suffix - from;
         let found: Vec<(Option<Uuid>, bool)> = {
             let olds: HashMap<Uuid, &TurnView> =
-                self.view.turns.range(from..from + gone).map(|turn| (turn.id, turn)).collect();
+                self.turns.range(from..from + gone).map(|turn| (turn.id, turn)).collect();
             (copies.iter_mut())
                 .map(|(original, copy)| {
                     let old = olds.get(original);
@@ -1665,7 +1671,7 @@ impl Chat {
         let removed = self.splice(from, gone, copies.into_iter().map(|(_, copy)| copy).collect());
         self.forget(removed, from..from + count);
         for (_, turn) in shifted {
-            if !same(&self.view.turns[turn.index as usize], &turn) {
+            if !same(&self.turns[turn.index as usize], &turn) {
                 self.put_in_place(turn);
             }
         }
@@ -1683,7 +1689,7 @@ impl Chat {
     fn reindex(&mut self) {
         (self.numbered, self.base) = (0, ORIGIN);
         self.places.clear();
-        for (at, turn) in self.view.turns.iter().enumerate() {
+        for (at, turn) in self.turns.iter().enumerate() {
             #[cfg(test)]
             RENUMBERED_TURNS.with(|count| count.set(count.get() + 1));
             self.numbered += usize::from(turn.message.is_some());
@@ -1697,18 +1703,18 @@ impl Chat {
     }
 
     pub fn marked(&self) -> Option<usize> {
-        let last = self.turns().len().checked_sub(1)?;
+        let last = self.turns.len().checked_sub(1)?;
         self.mark.map(|mark| mark.min(last))
     }
 
     pub fn reset_mark(&mut self, focused: bool) {
         self.anchor = None;
-        self.mark = self.turns().len().checked_sub(1).filter(|_| focused);
+        self.mark = self.turns.len().checked_sub(1).filter(|_| focused);
     }
 
     pub fn selection(&self) -> Option<(usize, usize)> {
         let mark = self.marked()?;
-        let anchor = self.anchor.map_or(mark, |anchor| anchor.min(self.turns().len() - 1));
+        let anchor = self.anchor.map_or(mark, |anchor| anchor.min(self.turns.len() - 1));
         Some((anchor.min(mark), anchor.max(mark)))
     }
 
@@ -1716,12 +1722,12 @@ impl Chat {
         let Some((first, last)) = self.selection() else {
             return Vec::new();
         };
-        self.turns().range(first..=last).map(|turn| turn.id).collect()
+        self.turns.range(first..=last).map(|turn| turn.id).collect()
     }
 
     pub fn append_delta(&mut self, turn_id: Uuid, (content, reasoning): (&str, &str), timing: Timing) {
         let at = self.place(turn_id);
-        let Some(message) = at.and_then(|at| self.view.turns[at].message.as_mut()) else {
+        let Some(message) = at.and_then(|at| self.turns[at].message.as_mut()) else {
             return;
         };
         Arc::make_mut(&mut message.content).push_str(content);
@@ -1738,12 +1744,12 @@ impl Chat {
     }
 
     fn swipeable(&self) -> Option<&TurnView> {
-        self.turns().back().filter(|turn| turn.message.as_ref().is_some_and(|m| m.role == Role::Assistant))
+        self.turns.back().filter(|turn| turn.message.as_ref().is_some_and(|m| m.role == Role::Assistant))
     }
 
     fn continuable(&self, turn: &TurnView) -> bool {
-        self.view.can_continue
-            && self.turns().back().is_some_and(|last| last.id == turn.id)
+        self.can_continue
+            && self.turns.back().is_some_and(|last| last.id == turn.id)
             && turn.message.as_ref().is_some_and(|message| message.generated && !blank(&message.content))
     }
 
@@ -1764,7 +1770,7 @@ impl Chat {
     }
 
     fn find_all(&self, turns: &[Uuid]) -> Vec<(usize, &TurnView)> {
-        turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns()[at]))).collect()
+        turns.iter().filter_map(|&id| self.place(id).map(|at| (at, &self.turns[at]))).collect()
     }
 
     pub fn actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
@@ -1783,7 +1789,7 @@ impl Chat {
         if first > 0 {
             actions.push(MessageAction::MoveUp);
         }
-        if last + 1 < self.turns().len() {
+        if last + 1 < self.turns.len() {
             actions.push(MessageAction::MoveDown);
         }
         let Some(message) = single else {
@@ -1910,11 +1916,11 @@ impl Chat {
     fn sent_reasoning(&self) -> Option<usize> {
         let live = self.live.as_ref();
         let sending = live.filter(|live| self.sending() && live.turn.is_some());
-        sending.filter(|live| !live.reasoning.is_empty()).map(|_| self.turns().len())
+        sending.filter(|live| !live.reasoning.is_empty()).map(|_| self.turns.len())
     }
 
     fn reasoned(&self, at: usize) -> bool {
-        let turn = &self.turns()[at];
+        let turn = &self.turns[at];
         match self.swiping(turn.id) {
             Some(live) => !live.reasoning.is_empty(),
             None => (turn.message.as_ref())
@@ -1924,7 +1930,7 @@ impl Chat {
     }
 
     fn last_reasoning(&self) -> Option<usize> {
-        self.sent_reasoning().or_else(|| (0..self.turns().len()).rev().find(|&at| self.reasoned(at)))
+        self.sent_reasoning().or_else(|| (0..self.turns.len()).rev().find(|&at| self.reasoned(at)))
     }
 
     fn relast(
@@ -1944,7 +1950,7 @@ impl Chat {
             (_, Some(start)) if found.is_some_and(|found| found >= start) => found,
             (_, Some(_)) => self.last_reasoning(),
             (None, None) => found,
-            (Some(at), None) if at >= self.turns().len() => self.last_reasoning(),
+            (Some(at), None) if at >= self.turns.len() => self.last_reasoning(),
             (Some(at), None) if self.reasoned(at) => found.max(Some(at)),
             (Some(at), None) if found.is_some_and(|found| found > at) => found,
             (Some(_), None) => self.last_reasoning(),
@@ -1968,7 +1974,7 @@ impl Chat {
         let flags = Flags::new(ui);
         let mut bodies = self.bodies.borrow_mut();
         let mut found = Vec::new();
-        for turn in self.turns() {
+        for turn in &self.turns {
             #[cfg(test)]
             SEARCHED_TURNS.with(|count| count.set(count.get() + 1));
             let Some(message) = &turn.message else {
@@ -2068,8 +2074,8 @@ impl Chat {
             }
         }
         let last = blocks.last.map(|at| at + count).or_else(|| (0..count).rev().find(|&at| self.reasoned(at)));
-        let mut number = self.view.above;
-        let laid = (self.turns().range(..count).zip(heights).enumerate())
+        let mut number = self.above;
+        let laid = (self.turns.range(..count).zip(heights).enumerate())
             .map(|(at, (turn, height))| {
                 number += usize::from(turn.message.is_some());
                 let block = Block { key: Key::Turn(turn.id), at: self.base + row(at), number, last: last == Some(at) };
@@ -2079,7 +2085,7 @@ impl Chat {
                 }
             })
             .collect();
-        let room = if let Some(Loading::Path(read, total)) = self.view.loading { total - read } else { 0 };
+        let room = if let Some(Loading::Path(read, total)) = self.loading { total - read } else { 0 };
         blocks.raise(laid, last, room);
     }
 
@@ -2099,7 +2105,7 @@ impl Chat {
         if blocks.revised == self.revised && blocks.live == live && blocks.edit == edit {
             return;
         }
-        let len = self.turns().len();
+        let len = self.turns.len();
         let mut touched = Vec::new();
         let mut tail: Option<usize> = None;
         let (mut splice, mut open) = (None, false);
@@ -2167,7 +2173,7 @@ impl Chat {
             self.shift(blocks, splice, start, look, column);
         }
         for at in touched.iter().copied().filter(|at| !fresh.iter().any(|range| range.contains(at))) {
-            let (Some(place), Some(turn)) = (self.block_at(blocks, at), self.turns().get(at)) else {
+            let (Some(place), Some(turn)) = (self.block_at(blocks, at), self.turns.get(at)) else {
                 continue;
             };
             let number = blocks.list[place].number;
@@ -2189,7 +2195,7 @@ impl Chat {
             }
             let number = (blocks.list.range(..kept).rev())
                 .find(|block| matches!(block.key, Key::Turn(_)))
-                .map_or(self.view.above, |block| block.number);
+                .map_or(self.above, |block| block.number);
             let removed = blocks.cut(kept);
             let reused = match splice.filter(|_| shifted.is_none()) {
                 Some(splice) => {
@@ -2212,7 +2218,7 @@ impl Chat {
     }
 
     fn shifts(&self, blocks: &Blocks, splice: Splice) -> Option<usize> {
-        let (len, bound) = (self.turns().len(), self.bound());
+        let (len, bound) = (self.turns.len(), self.bound());
         if self.notes.iter().any(|note| (splice.from..len).contains(&note.after.min(bound))) {
             return None;
         }
@@ -2232,11 +2238,10 @@ impl Chat {
     }
 
     fn shift(&self, blocks: &mut Blocks, splice: Splice, start: usize, look: &Look, column: usize) {
-        let turns = self.turns();
+        let turns = &self.turns;
         let before = turns.len() - splice.laid + splice.gone;
         let above = start.checked_sub(1).map(|at| &blocks.list[at]);
-        let number =
-            above.filter(|block| matches!(block.key, Key::Turn(_))).map_or(self.view.above, |block| block.number);
+        let number = above.filter(|block| matches!(block.key, Key::Turn(_))).map_or(self.above, |block| block.number);
         let ended = splice.gone.checked_sub(1).map_or(number, |gone| blocks.list[start + gone].number);
         let (last, mut next) = (blocks.last, number);
         let laid = (splice.from..splice.from + splice.laid)
@@ -2269,7 +2274,7 @@ impl Chat {
             edit: self.edited(),
             ..Blocks::default()
         };
-        self.fill(&mut blocks, 0, self.view.above, look, Reused::new());
+        self.fill(&mut blocks, 0, self.above, look, Reused::new());
         blocks
     }
 
@@ -2287,7 +2292,7 @@ impl Chat {
     }
 
     fn fill(&self, blocks: &mut Blocks, from: usize, mut number: usize, look: &Look, mut reused: Reused) {
-        let turns = self.turns();
+        let turns = &self.turns;
         let last = blocks.last;
         let bound = self.bound();
         let mut notes: Vec<(usize, usize)> = (self.notes.iter().enumerate())
@@ -2336,7 +2341,7 @@ impl Chat {
         if !ui.show_message_indices {
             return 0;
         }
-        let highest = self.view.above + self.numbered + usize::from(self.sending());
+        let highest = self.above + self.numbered + usize::from(self.sending());
         format!("#{highest} ").len()
     }
 
@@ -2374,7 +2379,7 @@ impl Chat {
         let Key::Turn(id) = &block.key else {
             return None;
         };
-        let placed = block.at.checked_sub(self.base).and_then(|at| self.turns().get(at as usize));
+        let placed = block.at.checked_sub(self.base).and_then(|at| self.turns.get(at as usize));
         placed.filter(|turn| turn.id == *id).or_else(|| self.find(*id))
     }
 

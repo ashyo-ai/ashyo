@@ -477,10 +477,10 @@ impl App {
 
     fn picker_entries(&self) -> (Vec<Entry>, Vec<Entry>) {
         let open: Vec<Entry> = (self.open_chats())
-            .filter(|chat| !chat.view.temporary)
+            .filter(|chat| !chat.temporary)
             .map(|chat| Entry {
                 id: chat.id.clone(),
-                label: (chat.view.name.clone())
+                label: (chat.name.clone())
                     .or_else(|| self.runtime.participants(&chat.id).ok())
                     .unwrap_or_else(|| chat.name().to_owned()),
                 entry: self.runtime.catalog_entry(&chat.id),
@@ -690,7 +690,7 @@ impl App {
                 let id = self.chat_id()?;
                 let renamed = runtime.rename_chat(&id, &name)?;
                 if let Some(chat) = self.chat_mut() {
-                    chat.view.name = Some(renamed);
+                    chat.name = Some(renamed);
                 }
             }
             Action::DeleteChat(id) => {
@@ -705,7 +705,7 @@ impl App {
             }
             Action::CloseChat => {
                 let id = self.chat_id()?;
-                if self.chat().is_some_and(|chat| chat.view.temporary) {
+                if self.chat().is_some_and(|chat| chat.temporary) {
                     runtime.discard_temporary_chat(&id)?;
                 } else {
                     runtime.close_chat(&id)?;
@@ -1065,7 +1065,7 @@ impl App {
     }
 
     fn start_opening(&mut self, id: String) {
-        if let Some(mut session) = self.shown.take_if(|session| session.chat.view.temporary) {
+        if let Some(mut session) = self.shown.take_if(|session| session.chat.temporary) {
             session.park();
             self.temporary = Some(session);
         } else if self.shown.is_some() {
@@ -1252,7 +1252,7 @@ impl App {
 
     fn park(&mut self) {
         for mut session in self.shown.take().into_iter().chain(self.temporary.take()) {
-            if session.chat.view.temporary {
+            if session.chat.temporary {
                 if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
                     self.fail(e.into());
                 }

@@ -234,7 +234,7 @@ impl App {
             (None, None) => {
                 let chat = self.chat()?;
                 let count = |turns: usize| status::count(turns as i64);
-                match (chat.failure_notice(), chat.view.loading) {
+                match (chat.failure_notice(), chat.loading) {
                     (Some(failure), _) => (failure, P.error),
                     (None, Some(Loading::Path(read, total))) => {
                         (format!("loading {}/{} messages", count(read), count(total)), P.muted)

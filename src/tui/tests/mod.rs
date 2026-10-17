@@ -639,7 +639,7 @@ fn delta(chat_id: &str, turn_id: Uuid, content: &str) -> StreamEvent {
 }
 
 fn transcript(app: &App) -> Vec<String> {
-    let turns = &shown_chat(app).view.turns;
+    let turns = &shown_chat(app).turns;
     turns.iter().map(|turn| turn.message.as_ref().map_or_else(String::new, |m| m.content.to_string())).collect()
 }
 
@@ -1269,7 +1269,7 @@ fn header(app: &App) -> String {
 }
 
 fn participant_and_time(app: &App) -> (String, String) {
-    let message = shown_chat(app).view.turns[0].message.clone().unwrap();
+    let message = shown_chat(app).turns[0].message.clone().unwrap();
     (message.participant.to_string(), super::format::time(message.time_created))
 }
 
@@ -1401,7 +1401,7 @@ fn costs(app: &mut App, width: u16, height: u16) -> (usize, usize) {
 }
 
 fn turn_id(app: &App, said: &str) -> Uuid {
-    let turns = shown_chat(app).turns();
+    let turns = &shown_chat(app).turns;
     let turn = turns.iter().find(|turn| turn.message.as_ref().is_some_and(|message| message.content.contains(said)));
     turn.unwrap_or_else(|| panic!("no turn says {said:?}")).id
 }

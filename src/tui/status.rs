@@ -55,7 +55,7 @@ pub fn line(chat: Option<&Chat>, columns: usize) -> Line<'static> {
     let mut right = None;
     if let Some(chat) = chat {
         let mut name = vec![Span::styled(chat.name().to_owned(), fg(P.user))];
-        if chat.view.temporary {
+        if chat.temporary {
             name.push(Span::styled(" (temp)", fg(P.text)));
         }
         left.push(name);

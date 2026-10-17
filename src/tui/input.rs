@@ -438,7 +438,7 @@ impl App {
 
     fn derive_dock(&mut self) {
         let open = self.dock.is_some();
-        let temporary = self.chat().is_some_and(|chat| chat.view.temporary);
+        let temporary = self.chat().is_some_and(|chat| chat.temporary);
         let inspector = self.chat().is_some_and(|chat| chat.inspector);
         let source = self.dock.take().map(|dock| dock.source);
         let text = self.composer.text();
@@ -743,7 +743,7 @@ impl App {
             let argument = text[name.len()..].trim();
             let usage = |usage: &str| Failure::refusal(format!("usage: {usage}"));
             let (open, temporary) = match self.chat() {
-                Some(chat) => (true, chat.view.temporary),
+                Some(chat) => (true, chat.temporary),
                 None => (false, false),
             };
             return match name {
@@ -817,7 +817,7 @@ impl App {
             return;
         };
         let messages: Vec<Uuid> =
-            (chat.turns().iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id).collect();
+            (chat.turns.iter()).filter(|turn| turn.message.is_some()).map(|turn| turn.id).collect();
         let turns = match message_numbers(argument, messages.len()) {
             Ok(numbers) => numbers.into_iter().map(|number| messages[number - 1]).collect(),
             Err(Unnumbered::Malformed) => return self.refuse_command(usage_hinted(name)),

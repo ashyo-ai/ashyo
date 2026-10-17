@@ -196,7 +196,7 @@ fn the_status_line_reads_the_chat_model_and_context() {
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
     app.runtime.rename_chat(&id, "Picnic").unwrap();
-    shown_chat_mut(&mut app).view.name = Some("Picnic".to_owned());
+    shown_chat_mut(&mut app).name = Some("Picnic".to_owned());
     app.refresh();
     assert_eq!(shown_chat(&app).status.usage, Some(ContextUsage { used: None, size: Some(8192) }));
     let buffer = draw(&mut app, 80, 24);
@@ -456,7 +456,7 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
 fn a_swipe_previews_until_its_outcome_turn_takes_its_place() {
     let (mut app, _events) = start("swipe-events");
     let id = chat_with_greetings(&mut app);
-    let greetings = shown_chat(&app).view.turns[0].clone();
+    let greetings = shown_chat(&app).turns[0].clone();
     let mut preview = greetings.clone();
     preview.message_count = 3;
     preview.active_message = Some(2);
@@ -498,7 +498,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
         app.handle_event(delta(&id, continued.id, content));
     }
     assert_eq!(transcript(&app), ["Go on.", "It was late. The dawn lingered."]);
-    let model = shown_chat(&app).view.turns[1].message.clone().unwrap();
+    let model = shown_chat(&app).turns[1].message.clone().unwrap();
     assert_eq!(model.model.unwrap().timing.content_duration, 0.5);
     assert_shows(&mut app, "  It was late. The dawn lingered.");
 }
@@ -689,7 +689,7 @@ fn tab_and_delete_on_a_range_act_on_all_its_messages() {
     mark(&mut app, 1);
     chord(&mut app, KeyCode::Down, KeyModifiers::SHIFT);
     assert_eq!(offered(&mut app), ["Disable", "Delete", "Move up", "Move down"]);
-    let enabled = |app: &App| shown_chat(app).turns().iter().map(|turn| turn.enabled).collect::<Vec<_>>();
+    let enabled = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.enabled).collect::<Vec<_>>();
     act(&mut app, "Disable");
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(enabled(&app), [true, false, false, true, true]);
@@ -773,7 +773,7 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("find / MESSAGE 1".to_owned(), P.accent));
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
-    let (blocks, turns) = (&shown_transcript(&app).blocks, shown_chat(&app).turns());
+    let (blocks, turns) = (&shown_transcript(&app).blocks, &shown_chat(&app).turns);
     let block = |message: &Uuid| {
         let turn = turns.iter().find(|turn| turn.message.as_ref().unwrap().id == *message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
@@ -878,10 +878,10 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
     act(&mut app, "Disable");
     assert!(app.menu().is_none() && app.focus == Focus::Transcript, "enter runs it and closes the menu");
     assert_shows(&mut app, "· Disabled");
-    assert!(!shown_chat(&app).view.turns[0].enabled, "the transcript patched from the action's return");
+    assert!(!shown_chat(&app).turns[0].enabled, "the transcript patched from the action's return");
     act(&mut app, "Enable");
     assert_hides(&mut app, "· Disabled");
-    let originals: Vec<Uuid> = shown_chat(&app).turns().iter().map(|turn| turn.id).collect();
+    let originals: Vec<Uuid> = shown_chat(&app).turns.iter().map(|turn| turn.id).collect();
     act(&mut app, "Move down");
     press(&mut app, &[KeyCode::Tab]);
     assert!(app.menu().is_none() && transcript(&app)[0] == "first", "busy until the move's answer lands");
@@ -891,7 +891,7 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
         (vec!["second".to_owned(), "first".to_owned(), "Answer.".to_owned()], Some(1)),
         "the mark goes along"
     );
-    let shown: Vec<bool> = shown_chat(&app).turns().iter().map(|turn| originals.contains(&turn.id)).collect();
+    let shown: Vec<bool> = shown_chat(&app).turns.iter().map(|turn| originals.contains(&turn.id)).collect();
     assert_eq!(shown, [false, false, true], "the moved pair copied, the rest shared");
     mark(&mut app, 0);
     act(&mut app, "Delete");
@@ -1131,7 +1131,7 @@ fn the_number_commands_delete_disable_and_enable_messages_by_number() {
     assert_eq!((row(&buffer, above + 1), app.layout.transcript), ("─".repeat(80), 19), "a row from the transcript");
     press(&mut app, &[KeyCode::Esc]);
     assert!(refused(&mut app).is_none() && app.boxes.is_empty(), "esc clears it and does nothing else");
-    let enabled = |app: &App| shown_chat(app).turns().iter().map(|turn| turn.enabled).collect::<Vec<_>>();
+    let enabled = |app: &App| shown_chat(app).turns.iter().map(|turn| turn.enabled).collect::<Vec<_>>();
     command(&mut app, "/disable 4, 2 - 3,3");
     assert_eq!(enabled(&app), [true, false, false, false, true]);
     command(&mut app, "/enable 5-3");
@@ -1475,7 +1475,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
         }
         assert_eq!(header(&app), expected, "{why}");
     }
-    let model = shown_chat_mut(&mut app).view.turns[0].message.as_mut().unwrap().model.as_mut().unwrap();
+    let model = shown_chat_mut(&mut app).turns[0].message.as_mut().unwrap().model.as_mut().unwrap();
     (model.timing.content_duration, model.timing.reasoning_duration) = (0.0, -1.0);
     assert_eq!(header(&app), format!("{name} · koboldcpp · m · 15t"), "no duration above zero, none shown");
     app.ui.show_message_duration = false;
@@ -1506,7 +1506,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     let queued_at = timing_stamp(queued());
     assert_eq!(card_rows(&app)[1], "   Answer.", "hidden by default");
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
-    let model = shown_chat(&app).view.turns[0].message.as_ref().unwrap().model.as_ref().unwrap();
+    let model = shown_chat(&app).turns[0].message.as_ref().unwrap().model.as_ref().unwrap();
     let received = model.timing.reply_received_time;
     let received_at = timing_stamp(received.unwrap());
     assert_eq!(
@@ -1540,7 +1540,7 @@ fn the_timing_lines_are_drawn_under_the_header() {
     figured_chat(&mut app, Figures::default());
     assert_eq!(card_rows(&app)[1], "   Answer.", "no duration, no timing lines");
     open_chat(&mut app, &id);
-    let turn = shown_chat(&app).view.turns[0].id;
+    let turn = shown_chat(&app).turns[0].id;
     set_live(&mut app, Generate::Continue(turn));
     let later = ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs(4)).unwrap();
     app.handle_event(StreamEvent::Delta {
@@ -1597,7 +1597,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     app.handle_input(Event::Paste("/sys Night\nfalls.".to_owned()));
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(refused(&mut app), None);
-    let added: Vec<(Role, &str)> = (shown_chat(&app).view.turns.iter())
+    let added: Vec<(Role, &str)> = (shown_chat(&app).turns.iter())
         .map(|turn| turn.message.as_ref().unwrap())
         .map(|message| (message.role, message.content.as_str()))
         .collect();
@@ -1617,7 +1617,7 @@ fn the_message_commands_add_a_message_under_their_role() {
     assert_eq!(fg_at(&buffer, column_of(&row(&buffer, y), "System"), y), P.system, "the reply streams as the system");
     command(&mut app, "/send More.");
     assert_eq!(refused(&mut app), None);
-    assert_eq!((composer(&app), shown_chat(&app).view.turns.len()), ("/send More.", 4), "nothing, the text kept");
+    assert_eq!((composer(&app), shown_chat(&app).turns.len()), ("/send More.", 4), "nothing, the text kept");
 }
 
 #[test]
@@ -1901,7 +1901,7 @@ fn a_search_finds_the_lines_a_full_rendering_holds_under_each_setting() {
     draw(&mut app, 80, 24);
     let lines = |app: &App| {
         let flags = Flags::new(&app.ui);
-        let turns = shown_chat(app).turns().iter();
+        let turns = shown_chat(app).turns.iter();
         let lines = turns.map(|turn| {
             let message = turn.message.as_ref().unwrap();
             let mut rendering = Rendering::new(flags, Style::new());
@@ -1998,7 +1998,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     to_transcript(&mut app);
     find(&mut app, "needle");
     let message = |app: &App, said: &str| {
-        let turn = shown_chat(app).turns().iter().find(|turn| turn.id == turn_id(app, said)).cloned();
+        let turn = shown_chat(app).turns.iter().find(|turn| turn.id == turn_id(app, said)).cloned();
         turn.unwrap().message.unwrap().id
     };
     let deleted = message(&app, "needle 2");
@@ -2015,7 +2015,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         |app: &App, id: Uuid| shown_transcript(app).matches.iter().filter(|(_, message, _)| *message == id).count();
     assert_eq!((shown_transcript(&app).matches.len(), found(&app, deleted)), (4, 0), "the deleted message's are gone");
     app.perform(Action::EditMessage(edited_turn, edited, "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
-    let copy = shown_chat(&app).turns()[2].message.clone().unwrap().id;
+    let copy = shown_chat(&app).turns[2].message.clone().unwrap().id;
     assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
     assert_eq!(shown_transcript(&app).matches.len(), 5);
@@ -2024,7 +2024,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         press(&mut app, &[KeyCode::Char('n')]);
         let (_, message, line) = shown_transcript(&app).matches[shown_transcript(&app).current];
         let buffer = draw(&mut app, 80, 24);
-        let said = &shown_chat(&app).turns().iter().find_map(|turn| turn.message.clone().filter(|m| m.id == message));
+        let said = &shown_chat(&app).turns.iter().find_map(|turn| turn.message.clone().filter(|m| m.id == message));
         let first = said.as_ref().unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
         assert!(rows(&buffer).iter().any(|row| row.ends_with(&first)), "{first:?} shown");
     }
@@ -2050,7 +2050,7 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     assert_eq!(shown_transcript(&app).matches.len(), 1);
     app.perform(Action::CycleTurn(reply, ashyo::runtime::Direction::Left));
     settle(&mut app);
-    let shown = shown_chat(&app).turns()[0].message.clone().unwrap();
+    let shown = shown_chat(&app).turns[0].message.clone().unwrap();
     assert_eq!(*shown.content, "other words");
     assert!(
         shown_transcript(&app).matches.iter().all(|(_, message, _)| *message != shown.id),
@@ -2091,7 +2091,7 @@ fn a_continue_that_fails_shows_its_message_as_the_chat_keeps_it() {
     trimmed.message.as_mut().unwrap().content = Arc::new("It was late.".into());
     app.handle_event(turn_event!(Start, &id, trimmed));
     app.handle_event(StreamEvent::Failed { chat_id: id.clone(), error: Error::ApiKeyRequired });
-    let shown = shown_chat(&app).turns().iter().find(|turn| turn.id == reply.id).cloned();
+    let shown = shown_chat(&app).turns.iter().find(|turn| turn.id == reply.id).cloned();
     assert_eq!(*shown.unwrap().message.unwrap().content, "It was late.  \n");
 }
 
@@ -2129,7 +2129,7 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     to_transcript(&mut app);
     find(&mut app, "needle");
     assert!(shown_transcript(&app).matches.is_empty());
-    let turn = shown_chat(&app).turns()[3].clone();
+    let turn = shown_chat(&app).turns[3].clone();
     let message = turn.message.unwrap();
     app.perform(Action::EditMessage(turn.id, message.id, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
@@ -2308,7 +2308,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     let parked = |app: &App| {
         let Session { chat, transcript, .. } = app.parked.iter().find(|session| session.chat.id == id)?;
-        Some((chat.turns().len(), transcript.blocks.len()))
+        Some((chat.turns.len(), transcript.blocks.len()))
     };
     wait_until(&mut app, |app| parked(app) == Some((12, 12)));
     let merged = counts();
@@ -2336,7 +2336,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
         mark(&mut app, 0);
         assert!(screen(&mut app).contains(last), "a stale count shifts the numbers");
         app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
-        wait_until(&mut app, |app| shown_chat(app).turns().len() == 12);
+        wait_until(&mut app, |app| shown_chat(app).turns.len() == 12);
         let shown = screen(&mut app);
         assert!(shown.contains("#12 ") && !shown.contains("#13 "), "until the whole path is in, from {above}");
         assert_eq!(shown_chat(&app).marked(), Some(9), "the mark on its message");
@@ -2356,7 +2356,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     add_user_turn(&app, &id, "Hello there.");
     add_model_turn(&app, &id, "Reply.", "");
     open_chat(&mut app, &id);
-    shown_chat_mut(&mut app).view.loading = Some(Loading::Path(3, 12_345));
+    shown_chat_mut(&mut app).loading = Some(Loading::Path(3, 12_345));
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row(&buffer, 19), fg_at(&buffer, 2, 19)), ("  loading 3/12.3k messages".to_owned(), P.muted));
     for text in ["Hello", "/tree"] {
@@ -2374,13 +2374,13 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     assert_eq!(picker(&mut app).chosen().map(|entry| entry.id.clone()), Some(id.clone()));
     app.perform(Action::StartExport);
     assert!(matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "no export");
-    let loading = shown_chat_mut(&mut app).view.loading.take();
+    let loading = shown_chat_mut(&mut app).loading.take();
     app.opening.push((id.clone(), String::new()));
     app.perform(Action::StartExport);
     assert!(matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "nor while it opens");
-    (app.opening, shown_chat_mut(&mut app).view.loading) = (Vec::new(), loading);
+    (app.opening, shown_chat_mut(&mut app).loading) = (Vec::new(), loading);
     press(&mut app, &[KeyCode::Esc]);
-    shown_chat_mut(&mut app).view.loading = Some(Loading::Branches);
+    shown_chat_mut(&mut app).loading = Some(Loading::Branches);
     assert_eq!(row(&draw(&mut app, 80, 24), 19), "  loading other branches", "the path in");
     command(&mut app, "/tree");
     assert_eq!((composer(&app), app.boxes.is_empty()), ("/tree", true), "no tree until the branches are in");
@@ -2394,7 +2394,7 @@ fn a_loading_chat_shows_its_progress_and_takes_no_change() {
     assert!(!matches!(picker(&mut app).mode, super::super::picker::Mode::Rows), "an export");
     app.boxes.clear();
     command(&mut app, "/send Hello");
-    assert_eq!(shown_chat(&app).turns().len(), 3, "and a change goes through");
+    assert_eq!(shown_chat(&app).turns.len(), 3, "and a change goes through");
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     assert!(!screen(&mut app).contains("loading"), "the progress gone once the load is in");
     command(&mut app, "/new");

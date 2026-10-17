@@ -428,7 +428,7 @@ fn a_rendering_is_cached_until_its_inputs_change() {
     assert_eq!(drawn(&mut app), 0, "cached");
     app.ui.highlight_dialogue = false;
     assert_eq!((drawn(&mut app), drawn(&mut app)), (3, 0), "a flag changed, then cached again");
-    let turn = shown_chat(&app).turns()[0].clone();
+    let turn = shown_chat(&app).turns[0].clone();
     let message = turn.message.unwrap().id;
     app.perform(Action::EditMessage(turn.id, message, "One.\n\nThree.".to_owned()));
     assert_eq!((drawn(&mut app), drawn(&mut app)), (2, 0), "the content changed");
@@ -814,13 +814,13 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
     let middle = spot(&app, "Turn 20 ");
     step(&mut app, "a switch into the middle", &|app| app.perform(Action::SwitchLeaf(Some(middle))));
     let reasoned = shown_chat(&app)
-        .turns()
+        .turns
         .iter()
         .filter(|turn| turn.message.as_ref().is_some_and(|m| m.model.as_ref().is_some_and(|m| !m.reasoning.is_empty())))
         .count();
     assert_eq!(step(&mut app, "Ctrl+O", &|app| ctrl(app, 'o')), reasoned, "the blocks with reasoning alone");
     step(&mut app, "a switch back to the leaf", &|app| app.perform(Action::SwitchLeaf(leaf)));
-    let newest = shown_chat(&app).turns().back().unwrap().id;
+    let newest = shown_chat(&app).turns.back().unwrap().id;
     let laid = step(&mut app, "deleting the newest", &|app| app.perform(Action::DeleteTurns(vec![newest])));
     assert_eq!(laid, 1, "the turn that became the newest");
     let (top, low) = (turn_id(&app, "Turn 1 "), turn_id(&app, "Turn 30 "));
@@ -1042,7 +1042,7 @@ fn only_changes_no_frame_applied_fill_the_log_to_a_whole_relayout() {
     let laid = |app: &mut App, toggles: usize| {
         let before = chat::LAID_BLOCKS.with(Cell::get);
         for _ in 0..toggles {
-            let enabled = shown_chat(app).turns()[199].enabled;
+            let enabled = shown_chat(app).turns[199].enabled;
             app.perform(Action::SetTurnsEnabled(vec![tail], !enabled));
         }
         draw(app, 80, 24);
@@ -1076,7 +1076,7 @@ fn the_window_holds_its_rows_through_height_changes_above_it() {
     app.ui.render_markdown = true;
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
     assert_eq!(top(&mut app, 80), (0, true), "the timing lines under the first header");
-    let first = shown_chat(&app).turns()[1].clone();
+    let first = shown_chat(&app).turns[1].clone();
     app.perform(Action::EditMessage(
         first.id,
         first.message.unwrap().id,
@@ -1111,7 +1111,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "Turn 30 ")]));
     settle(&mut app);
     assert_eq!(top(&mut app), "Turn 32 opens.", "deleted, the next surviving card's first row");
-    let last = shown_chat(&app).turns().len() - 1;
+    let last = shown_chat(&app).turns.len() - 1;
     mark_at_top(&mut app, last);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!((row_of(&buffer, "Assistant"), row_of(&buffer, "Taller 0.")), (0, 1), "the last card on top");
