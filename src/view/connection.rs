@@ -1,13 +1,14 @@
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, NamedOption, Spec, display, grouped, valued};
+use super::field::{Control, Group, NamedOption, display, grouped, sections, step, valued};
 use crate::chat::{Result, State};
+use crate::config::registry::Field;
 use crate::config::{Config, ConnectionPreset, Kind, Number, Provider};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConnectionField<V> {
     pub key: &'static str,
-    pub label: &'static str,
+    pub label: String,
     pub control: Control,
     pub integer: bool,
     pub min: Option<Number>,
@@ -37,55 +38,18 @@ pub struct ConnectionFields<V> {
     pub connection_fields: Vec<ConnectionField<V>>,
 }
 
-fn field(key: &'static str, label: &'static str, control: Control) -> ConnectionField<()> {
+fn connection(field: &Field) -> ConnectionField<()> {
     ConnectionField {
-        key,
-        label,
-        control,
-        integer: false,
-        min: None,
-        max: None,
-        step: None,
+        key: field.key,
+        label: field.label(),
+        control: field.control,
+        integer: field.integer,
+        min: field.min,
+        max: field.max,
+        step: step(field),
         options: Vec::new(),
         value: (),
     }
-}
-
-fn integer(key: &'static str, label: &'static str, min: i64, max: Option<i64>) -> ConnectionField<()> {
-    ConnectionField {
-        integer: true,
-        min: Some(Number::Integer(min)),
-        max: max.map(Number::Integer),
-        step: Some(Number::Integer(1)),
-        ..field(key, label, Control::Number)
-    }
-}
-
-fn spec() -> Spec<ConnectionField<()>> {
-    vec![
-        ("Endpoint", vec![field("address", "Address", Control::Text), integer("port", "Port", 1, Some(65535))]),
-        ("Authentication", vec![field("account", "Account", Control::Account)]),
-        ("Model", vec![field("model", "Model", Control::ModelPicker)]),
-        (
-            "Routing",
-            vec![
-                field("model_providers", "Model providers", Control::ModelProviderPicker),
-                field("model_quantizations", "Model quantizations", Control::MultiSelect),
-                field("allow_fallback_providers", "Allow fallback providers", Control::Boolean),
-            ],
-        ),
-        (
-            "Context",
-            vec![
-                integer("context_size", "Context size", 1, None),
-                field("context_size_auto_update", "Auto-update on connect", Control::Boolean),
-            ],
-        ),
-    ]
-}
-
-pub(super) fn field_label(key: &str) -> Option<&'static str> {
-    spec().into_iter().flat_map(|(_, fields)| fields).find(|field| field.key == key).map(|field| field.label)
 }
 
 pub(super) fn connection_fields<V>(
@@ -94,7 +58,7 @@ pub(super) fn connection_fields<V>(
 ) -> Result<ConnectionFields<V>> {
     let persists =
         |field: &ConnectionField<()>| provider.is_some_and(|provider| ConnectionPreset::persists(field.key, provider));
-    let mut spec = spec();
+    let mut spec = sections(ConnectionPreset::FIELDS, connection);
     if let Some(provider) = provider {
         let adapter = provider.key.adapter();
         for field in spec.iter_mut().flat_map(|(_, fields)| fields) {

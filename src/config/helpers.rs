@@ -12,10 +12,8 @@ impl Ui {
 }
 
 impl Provider {
-    pub fn connection_fields(&self) -> Vec<&'static str> {
-        let mut fields = self.category.connection_fields().to_vec();
-        fields.extend(self.key.adapter().connection_fields());
-        fields
+    pub fn connection_fields(&self) -> &'static [&'static str] {
+        self.key.adapter().connection_fields()
     }
 
     pub fn endpoint(&self, intent: EndpointIntent) -> Option<&ProviderEndpoint> {

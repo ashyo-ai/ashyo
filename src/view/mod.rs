@@ -29,29 +29,17 @@ pub(crate) use library::library_item;
 pub(crate) use listing::list_chats;
 
 pub use crate::config::Number;
-use crate::config::{Field, Kind, Protocol};
+use crate::config::{Field, Kind, LoreEntry, Ui, registry};
 
 pub(crate) fn field_label(field: &Field) -> Option<String> {
     let (kind, key) = match field {
-        Field::Item(kind, key) => (*kind, key.as_str()),
-        Field::Ui(key) => {
-            return appearance_fields().iter().find(|field| field.key == key).map(|field| field.label.to_owned());
-        }
+        Field::Item(kind, key) => (Some(*kind), key.as_str()),
+        Field::Ui(key) => (None, key.as_str()),
     };
-    let sampler = |protocol| sampler::sampler_field(protocol, key).map(|field| field.label);
-    match kind {
-        Kind::Connection => match key {
-            "provider" => Some("Provider".to_owned()),
-            "protocol" => Some("Protocol".to_owned()),
-            _ => connection::field_label(key).map(str::to_owned),
-        },
-        Kind::ChatCompletions => sampler(Protocol::ChatCompletions),
-        Kind::TextCompletions => sampler(Protocol::TextCompletions),
-        Kind::LoreBook => (library::library_fields(kind).into_iter().chain(library::lore_entry_spec()))
-            .find(|field| field.key == key)
-            .map(|field| field.label.to_owned()),
-        _ => {
-            library::library_fields(kind).into_iter().find(|field| field.key == key).map(|field| field.label.to_owned())
-        }
-    }
+    let entries = if kind == Some(Kind::LoreBook) { LoreEntry::FIELDS } else { &[] };
+    let labeled = |row: &&registry::Field| row.shown() || (kind == Some(Kind::Connection) && row.key != "name");
+    (kind.map_or(Ui::FIELDS, Kind::fields).iter().chain(entries))
+        .filter(labeled)
+        .find(|row| row.key == key)
+        .map(registry::Field::label)
 }

@@ -24,7 +24,7 @@ const PSEUDO_MODELS: &[&str] = &["openrouter/auto", "openrouter/free"];
 pub const MODEL_QUANTIZATIONS: &[&str] =
     &["int4", "int8", "fp4", "mxfp4", "nvfp4", "fp6", "fp8", "mxfp8", "fp16", "bf16", "fp32", "unknown"];
 
-const FIELDS: &[&str] = &["model_providers", "model_quantizations", "allow_fallback_providers"];
+const FIELDS: &[&str] = &["model", "model_providers", "model_quantizations", "allow_fallback_providers"];
 
 const SAMPLERS: &[(&str, &str)] = &[
     ("frequency_penalty", "frequency_penalty"),

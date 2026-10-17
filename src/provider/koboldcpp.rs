@@ -172,6 +172,10 @@ impl Adapter for Koboldcpp {
         }
     }
 
+    fn connection_fields(&self) -> &'static [&'static str] {
+        &["address", "port"]
+    }
+
     fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
         match protocol {
             Protocol::TextCompletions => SAMPLERS,

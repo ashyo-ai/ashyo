@@ -274,10 +274,6 @@ pub fn notes<const N: usize>(parts: [Option<String>; N]) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(" · "))
 }
 
-pub fn named_options<'a>(labels: impl IntoIterator<Item = &'a str>) -> Vec<(Value, String)> {
-    labels.into_iter().map(|label| (Value::from(label), label.to_owned())).collect()
-}
-
 pub trait Choice {
     fn choice(&self) -> (Value, String);
 }
@@ -303,7 +299,7 @@ pub fn sampler_options<V>(field: &SamplerField<V>) -> Vec<(Value, String)> {
         return Vec::new();
     }
     let unset = field.nullable.then(|| (Value::Null, "Unset".to_owned()));
-    unset.into_iter().chain(named_options(field.options.iter().copied())).collect()
+    unset.into_iter().chain(choices(&field.options)).collect()
 }
 
 pub fn step(rows: &[Row], cursor: usize, forward: bool) -> usize {

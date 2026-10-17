@@ -6,6 +6,7 @@ use super::field::{Control, EntryAction, LabeledOption, ListEntry, NamedOption, 
 use super::sampler::{self, SamplerFields, SamplerLibraryValue};
 use crate::chat::Result;
 use crate::config::node::{fields, load_vec};
+use crate::config::registry::Field;
 use crate::config::value as v;
 use crate::config::{
     Config, ContextRow, ContextSection, Greeting, Kind, LORE_BOOK, LoreEntry, Number, Protocol, Provider, ProviderKey,
@@ -50,11 +51,11 @@ impl ContextSection {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LibraryField<V> {
     pub key: &'static str,
-    pub label: &'static str,
+    pub label: String,
     pub control: Control,
     pub text_only: bool,
     pub chat_only: bool,
-    pub options: &'static [LabeledOption],
+    pub options: Vec<LabeledOption>,
     pub min: Option<Number>,
     pub value: V,
 }
@@ -67,108 +68,30 @@ pub struct ItemValue {
     pub choices: Option<Vec<String>>,
 }
 
-fn field(key: &'static str, label: &'static str, control: Control) -> LibraryField<()> {
-    LibraryField { key, label, control, text_only: false, chat_only: false, options: &[], min: None, value: () }
+const TEXT_ONLY: &[&str] = &["example_separator", "chat_start", "separators_as_stop_strings", "names_as_stop_strings"];
+
+const CHAT_ONLY: &[&str] = &["squash_system_messages", "prompt_post_processing"];
+
+fn shown(fields: &[Field]) -> Vec<LibraryField<()>> {
+    (fields.iter().filter(|field| field.shown()))
+        .map(|field| LibraryField {
+            key: field.key,
+            label: field.label(),
+            control: field.control,
+            text_only: TEXT_ONLY.contains(&field.key),
+            chat_only: CHAT_ONLY.contains(&field.key),
+            options: field.options(),
+            min: field.min,
+            value: (),
+        })
+        .collect()
 }
-
-fn text_only(field: LibraryField<()>) -> LibraryField<()> {
-    LibraryField { text_only: true, ..field }
-}
-
-fn chat_only(field: LibraryField<()>) -> LibraryField<()> {
-    LibraryField { chat_only: true, ..field }
-}
-
-const fn option(value: &'static str, label: &'static str) -> LabeledOption {
-    LabeledOption { value, label }
-}
-
-const PROMPT_POST_PROCESSING: &[LabeledOption] = &[
-    option("none", "None"),
-    option("merge_consecutive", "Merge consecutive"),
-    option("semi_strict", "Semi-strict"),
-    option("strict", "Strict"),
-    option("single_user", "Single user message"),
-];
-
-const INCLUDE_NAMES: &[LabeledOption] =
-    &[option("always", "Always"), option("never", "Never"), option("past_participants", "Past participants")];
-
-const LORE_POSITIONS: &[LabeledOption] =
-    &[option("before_char", "Before character"), option("after_char", "After character")];
 
 pub(super) fn library_fields(kind: Kind) -> Vec<LibraryField<()>> {
-    use Control::{Boolean, Enum, Text, TextArea};
     match kind {
         Kind::Connection | Kind::ChatCompletions | Kind::TextCompletions => Vec::new(),
-        Kind::SystemPrompt => vec![field("content", "System prompt", TextArea)],
-        Kind::ContextTemplate => vec![
-            field("rows", "Rows", Control::CheckboxList),
-            chat_only(field("squash_system_messages", "Squash system messages", Boolean)),
-            chat_only(LibraryField {
-                options: PROMPT_POST_PROCESSING,
-                ..field("prompt_post_processing", "Prompt post-processing", Enum)
-            }),
-            text_only(field("example_separator", "Example separator", Text)),
-            text_only(field("chat_start", "Chat start", Text)),
-            text_only(field("separators_as_stop_strings", "Separators as stop strings", Boolean)),
-            text_only(field("names_as_stop_strings", "Names as stop strings", Boolean)),
-            field("normalize_whitespace", "Normalize whitespace", Boolean),
-            field("trim_spaces", "Trim spaces", Boolean),
-            field("trim_incomplete_sentences", "Trim incomplete sentences", Boolean),
-        ],
-        Kind::Persona => vec![field("display_name", "Name", Text), field("description", "Description", TextArea)],
-        Kind::Character => vec![
-            field("display_name", "Name", Text),
-            field("description", "Description", TextArea),
-            field("personality", "Personality", TextArea),
-            field("scenario", "Scenario", TextArea),
-            field("greetings", "Greetings", Control::CheckboxList),
-            field("example_messages", "Example messages", Control::TextList),
-            field(LORE_BOOK, "Lore book", Enum),
-        ],
-        Kind::LoreBook => vec![
-            LibraryField { min: Some(Number::Integer(0)), ..field("scan_depth", "Scan depth", Control::Number) },
-            field("entries", "Entries", Control::CheckboxList),
-        ],
-        Kind::InstructTemplate => vec![
-            field("sequences_as_stop_strings", "Sequences as stop strings", Boolean),
-            field("wrap_sequences_with_newlines", "Wrap sequences in newlines", Boolean),
-            LibraryField { options: INCLUDE_NAMES, ..field("include_names", "Include names", Enum) },
-            field("system_uses_user_format", "System uses the same format as user", Boolean),
-            field("user_prefix", "User prefix", Text),
-            field("user_suffix", "User suffix", Text),
-            field("user_filler_message", "User filler message", TextArea),
-            field("assistant_prefix", "Assistant prefix", Text),
-            field("assistant_suffix", "Assistant suffix", Text),
-            field("turn_end_assistant_prefix", "Assistant prefix for turn end", Text),
-            field("system_prefix", "System prefix", Text),
-            field("system_suffix", "System suffix", Text),
-            field("story_string_prefix", "Story string prefix", Text),
-            field("story_string_suffix", "Story string suffix", Text),
-            field("stop_sequence", "Stop sequence", Text),
-            field("reasoning_prefix", "Reasoning prefix", Text),
-            field("reasoning_suffix", "Reasoning suffix", Text),
-            field("generation_emits_empty_reasoning", "Emit empty reasoning at turn end", Boolean),
-        ],
+        _ => shown(kind.fields()),
     }
-}
-
-pub(super) fn lore_entry_spec() -> Vec<LibraryField<()>> {
-    use Control::{Boolean, Enum, Keys, Number, Text, TextArea};
-    vec![
-        field("comment", "Comment", Text),
-        field("keys", "Keys", Keys),
-        field("secondary_keys", "Secondary keys", Keys),
-        field("selective", "Selective", Boolean),
-        field("constant", "Constant", Boolean),
-        field("case_sensitive", "Case-sensitive", Boolean),
-        field("enabled", "Enabled", Boolean),
-        field("insertion_order", "Insertion order", Number),
-        field("priority", "Priority", Number),
-        LibraryField { options: LORE_POSITIONS, ..field("position", "Position", Enum) },
-        field("content", "Content", TextArea),
-    ]
 }
 
 valued! { LibraryField { key, label, control, text_only, chat_only, options, min } }
@@ -183,14 +106,14 @@ pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &L
         _ => (value, Vec::new()),
     };
     let choices = (field.key == LORE_BOOK).then(|| config.item_names(Kind::LoreBook));
-    ItemValue { display: display(&value, field.control, field.options, &[]), value, entries, choices }
+    ItemValue { display: display(&value, field.control, &field.options, &[]), value, entries, choices }
 }
 
 pub fn lore_entry_fields(entry: &Value) -> Vec<LibraryField<ItemValue>> {
-    (lore_entry_spec().into_iter())
+    (shown(LoreEntry::FIELDS).into_iter())
         .map(|field| {
             let value = entry.get(field.key).cloned().unwrap_or(Value::Null);
-            let display = display(&value, field.control, field.options, &[]);
+            let display = display(&value, field.control, &field.options, &[]);
             field.with_value(ItemValue { value, display, entries: Vec::new(), choices: None })
         })
         .collect()

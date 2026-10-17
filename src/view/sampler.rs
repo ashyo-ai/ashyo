@@ -1,11 +1,9 @@
 use serde_json::{Map, Value};
 
-use super::field::{Control, Group, Spec, display, grouped, valued};
+use super::field::{Control, Group, LabeledOption, display, grouped, sections, step, valued};
 use crate::chat::{Result, State};
 use crate::config::registry::Field;
-use crate::config::{
-    ChatCompletionsSamplers, Config, Kind, Number, Protocol, TextCompletionsSamplers, request_sampler_value,
-};
+use crate::config::{Config, Kind, Number, Protocol, request_sampler_value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Related {
@@ -25,7 +23,7 @@ pub struct SamplerField<V> {
     pub min: Option<Number>,
     pub max: Option<Number>,
     pub step: Option<Number>,
-    pub options: &'static [&'static str],
+    pub options: Vec<LabeledOption>,
     pub order: &'static [&'static str],
     related: Option<Related>,
     pub value: V,
@@ -54,16 +52,7 @@ pub struct SamplerFields<V> {
 
 const SAMPLER_ORDER: &[&str] = &["Top K", "Top A", "Top P", "TFS", "Typical P", "Temperature", "Repetition penalty"];
 
-fn options(key: &str) -> &'static [&'static str] {
-    match key {
-        "reasoning_effort" => &["none", "minimal", "low", "medium", "high", "xhigh"],
-        "verbosity" => &["low", "medium", "high"],
-        _ => &[],
-    }
-}
-
 fn sampler(field: &Field) -> SamplerField<()> {
-    let step = if field.integer { Number::Integer(1) } else { Number::Real(0.01) };
     SamplerField {
         key: field.key,
         label: field.label(),
@@ -72,26 +61,12 @@ fn sampler(field: &Field) -> SamplerField<()> {
         nullable: field.nullable,
         min: field.min,
         max: field.max,
-        step: (field.control == Control::Number).then_some(step),
-        options: options(field.key),
+        step: step(field),
+        options: field.options(),
         order: if field.key == "sampler_order" { SAMPLER_ORDER } else { &[] },
         related: (field.key == "banned_tokens").then_some(GLOBAL_BANNED_TOKENS),
         value: (),
     }
-}
-
-fn spec(protocol: Protocol) -> Spec<SamplerField<()>> {
-    let fields = match protocol {
-        Protocol::ChatCompletions => ChatCompletionsSamplers::FIELDS,
-        Protocol::TextCompletions => TextCompletionsSamplers::FIELDS,
-    };
-    (fields.chunk_by(|a, b| a.category == b.category))
-        .filter_map(|group| Some((group.first()?.category?, group.iter().map(sampler).collect())))
-        .collect()
-}
-
-pub(super) fn sampler_field(protocol: Protocol, key: &str) -> Option<SamplerField<()>> {
-    spec(protocol).into_iter().flat_map(|(_, fields)| fields).find(|field| field.key == key)
 }
 
 valued! {
@@ -105,7 +80,8 @@ pub(super) fn sampler_fields<V>(
     protocol: Protocol,
     value: impl FnMut(&SamplerField<()>) -> Result<V>,
 ) -> Result<SamplerFields<V>> {
-    let (sampler_groups, sampler_fields) = grouped(spec(protocol), |_| true, value)?;
+    let spec = sections(Kind::samplers(protocol).fields(), sampler);
+    let (sampler_groups, sampler_fields) = grouped(spec, |_| true, value)?;
     Ok(SamplerFields { sampler_groups, sampler_fields })
 }
 

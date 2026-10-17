@@ -1353,7 +1353,7 @@ fn the_registry_lists_each_provider_once_with_what_it_needs() {
             }
         }
         for &field in adapter.connection_fields() {
-            assert!(ConnectionPreset::is_known_field(field), "{key:?}: {field}");
+            assert!(ConnectionPreset::FIELDS.iter().any(|row| row.key == field && row.shown()), "{key:?}: {field}");
             assert!(!ConnectionPreset::is_universal_field(field), "{key:?}: {field}");
         }
     }

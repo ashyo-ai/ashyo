@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use strum::IntoStaticStr;
+use strum::{IntoStaticStr, VariantArray};
 
 use super::node::{
     DISPLAY_NAME, Node, as_array, field_path, fields, invalid, is_known, load_node, load_vec, nodes, sparse_elements,
@@ -22,11 +22,12 @@ pub enum Protocol {
     TextCompletions,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum IncludeNames {
     Always,
     Never,
+    #[strum(serialize = "Past participants")]
     PastParticipants,
 }
 
@@ -76,19 +77,23 @@ pub enum ProviderCategory {
     OauthSubscription,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum PromptPostProcessing {
     #[default]
     None,
+    #[strum(serialize = "Merge consecutive")]
     MergeConsecutive,
+    #[strum(serialize = "Semi-strict")]
     SemiStrict,
     Strict,
+    #[strum(serialize = "Single user message")]
     SingleUser,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum ReasoningEffort {
     None,
     Minimal,
@@ -98,16 +103,18 @@ pub enum ReasoningEffort {
     Xhigh,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum Verbosity {
     Low,
     Medium,
     High,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
+#[strum(serialize_all = "title_case")]
 pub enum ColorScheme {
     BlueGraphite,
     BlueMist,
@@ -121,28 +128,37 @@ pub enum ColorScheme {
     AshyoLight,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum ReasoningDisplay {
+    #[strum(serialize = "Always expanded")]
     AlwaysExpanded,
+    #[strum(serialize = "Always collapsed")]
     AlwaysCollapsed,
+    #[strum(serialize = "Only last expanded")]
     LastExpanded,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum MessageTimingDisplay {
     Hidden,
+    #[strum(serialize = "Under header")]
     UnderHeader,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum ReadingFormat {
+    #[strum(serialize = "Full width")]
     FullWidth,
+    #[strum(serialize = "Narrow (45)")]
     Narrow,
+    #[strum(serialize = "Classic (66)")]
     Classic,
+    #[strum(serialize = "Accessible (80)")]
     Accessible,
+    #[strum(serialize = "Fast (100)")]
     Fast,
 }
 
@@ -158,7 +174,7 @@ impl ReadingFormat {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatSortBy {
     #[strum(serialize = "Name")]
@@ -198,49 +214,65 @@ fn s(text: &str) -> String {
     text.to_owned()
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Ui {
-    pub chat_sort_ascending: bool,
-    pub chat_sort_by: ChatSortBy,
-    pub color_scheme: ColorScheme,
-    pub export_diagnostics: bool,
-    pub export_disabled_messages: bool,
-    pub export_metadata: bool,
-    pub export_reasoning: bool,
-    pub export_swipes: bool,
-    pub highlight_code_syntax: bool,
-    pub highlight_dialogue: bool,
-    pub message_timing_display: MessageTimingDisplay,
-    pub reading_format: ReadingFormat,
-    pub reasoning_display: ReasoningDisplay,
-    pub render_markdown: bool,
-    pub show_message_duration: bool,
-    pub show_message_indices: bool,
-    pub show_message_timestamps: bool,
-    pub show_message_token_count: bool,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct Ui {
+        "Appearance" {
+            color_scheme: ColorScheme => Enum "Theme colors" "Choose the color scheme.",
+            chat_sort_by: ChatSortBy => Enum "Chat sort criteria" "Choose the default ordering for the chat picker.",
+            chat_sort_ascending: bool => Boolean "Sort chats ascending"
+                "Choose the default sort direction for the chat picker.",
+            reading_format: ReadingFormat => Enum "Reading format"
+                "Center the transcript at a line length from typography and accessibility standards.",
+            show_message_timestamps: bool => Boolean "Show message timestamps"
+                "Show the timestamp in each message header.",
+            show_message_indices: bool => Boolean "Show message indices"
+                "Show the numeric message index in each message header.",
+            show_message_token_count: bool => Boolean "Show message token count"
+                "Show generated token counts when available.",
+            show_message_duration: bool => Boolean "Show message duration" "Show generation duration when available.",
+            message_timing_display: MessageTimingDisplay => Enum "Message timing"
+                "Draw the timing lines under each message header when available.",
+            render_markdown: bool => Boolean "Render markdown"
+                "Enable markdown rendering for message and reasoning text.",
+            reasoning_display: ReasoningDisplay => Enum "Reasoning display"
+                "Control the default expansion behavior of reasoning blocks.",
+            highlight_dialogue: bool => Boolean "Highlight dialogue"
+                "Render dialogue in a distinct color from prose and action text.",
+            highlight_code_syntax: bool => Boolean "Code block syntax highlighting"
+                "Enable syntax highlighting for code blocks.",
+        }
+        _ {
+            export_disabled_messages: bool => Boolean,
+            export_reasoning: bool => Boolean,
+            export_metadata: bool => Boolean,
+            export_swipes: bool => Boolean,
+            export_diagnostics: bool => Boolean,
+        }
+    }
 }
 
 impl Default for Ui {
     fn default() -> Self {
         Ui {
-            chat_sort_ascending: false,
-            chat_sort_by: ChatSortBy::TimeModified,
             color_scheme: ColorScheme::AshyoDark,
-            export_diagnostics: false,
-            export_disabled_messages: false,
-            export_metadata: false,
-            export_reasoning: false,
-            export_swipes: false,
-            highlight_code_syntax: true,
-            highlight_dialogue: true,
-            message_timing_display: MessageTimingDisplay::Hidden,
+            chat_sort_by: ChatSortBy::TimeModified,
+            chat_sort_ascending: false,
             reading_format: ReadingFormat::FullWidth,
-            reasoning_display: ReasoningDisplay::AlwaysCollapsed,
-            render_markdown: true,
-            show_message_duration: false,
-            show_message_indices: true,
             show_message_timestamps: true,
+            show_message_indices: true,
             show_message_token_count: false,
+            show_message_duration: false,
+            message_timing_display: MessageTimingDisplay::Hidden,
+            render_markdown: true,
+            reasoning_display: ReasoningDisplay::AlwaysCollapsed,
+            highlight_dialogue: true,
+            highlight_code_syntax: true,
+            export_disabled_messages: false,
+            export_reasoning: false,
+            export_metadata: false,
+            export_swipes: false,
+            export_diagnostics: false,
         }
     }
 }
@@ -276,24 +308,38 @@ pub struct Provider {
     pub endpoints: Vec<ProviderEndpoint>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConnectionPreset {
-    pub name: String,
-    pub provider: ProviderKey,
-    pub protocol: Protocol,
-    #[serde(deserialize_with = "v::optional_string")]
-    pub account: Option<String>,
-    pub address: Option<String>,
-    #[serde(deserialize_with = "v::port_or_null")]
-    pub port: Option<i64>,
-    #[serde(deserialize_with = "v::optional_string")]
-    pub model: Option<String>,
-    #[serde(deserialize_with = "v::positive_integer_or_null")]
-    pub context_size: Option<i64>,
-    pub context_size_auto_update: bool,
-    pub model_providers: Vec<String>,
-    pub model_quantizations: Vec<String>,
-    pub allow_fallback_providers: bool,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ConnectionPreset {
+        _ {
+            name: String => Text,
+            provider: ProviderKey => Enum,
+            protocol: Protocol => Enum,
+        }
+        "Endpoint" {
+            address: Option<String> => Text,
+            #[serde(deserialize_with = "v::port_or_null")]
+            port: Option<i64> => Number(1..=65535),
+        }
+        "Authentication" {
+            #[serde(deserialize_with = "v::optional_string")]
+            account: Option<String> => Account,
+        }
+        "Model" {
+            #[serde(deserialize_with = "v::optional_string")]
+            model: Option<String> => ModelPicker,
+        }
+        "Routing" {
+            model_providers: Vec<String> => ModelProviderPicker,
+            model_quantizations: Vec<String> => MultiSelect,
+            allow_fallback_providers: bool => Boolean,
+        }
+        "Context" {
+            #[serde(deserialize_with = "v::positive_integer_or_null")]
+            context_size: Option<i64> => Number(1..),
+            context_size_auto_update: bool => Boolean "Auto-update on connect",
+        }
+    }
 }
 
 impl Default for ConnectionPreset {
@@ -302,15 +348,15 @@ impl Default for ConnectionPreset {
             name: String::new(),
             provider: ProviderKey::all().next().expect("a provider is registered"),
             protocol: Protocol::TextCompletions,
-            account: None,
             address: None,
             port: None,
+            account: None,
             model: None,
-            context_size: None,
-            context_size_auto_update: false,
             model_providers: Vec::new(),
             model_quantizations: Vec::new(),
             allow_fallback_providers: true,
+            context_size: None,
+            context_size_auto_update: false,
         }
     }
 }
@@ -562,25 +608,34 @@ impl ContextRow {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ContextTemplate {
-    pub name: String,
-    pub example_separator: String,
-    pub chat_start: String,
-    pub separators_as_stop_strings: bool,
-    pub names_as_stop_strings: bool,
-    pub normalize_whitespace: bool,
-    pub trim_spaces: bool,
-    pub trim_incomplete_sentences: bool,
-    pub squash_system_messages: bool,
-    pub prompt_post_processing: PromptPostProcessing,
-    pub rows: Vec<ContextRow>,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct ContextTemplate {
+        _ {
+            name: String => Text,
+        }
+        "Context template" {
+            rows: Vec<ContextRow> => CheckboxList,
+            squash_system_messages: bool => Boolean,
+            prompt_post_processing: PromptPostProcessing => Enum "Prompt post-processing",
+            example_separator: String => Text,
+            chat_start: String => Text,
+            separators_as_stop_strings: bool => Boolean,
+            names_as_stop_strings: bool => Boolean,
+            normalize_whitespace: bool => Boolean,
+            trim_spaces: bool => Boolean,
+            trim_incomplete_sentences: bool => Boolean,
+        }
+    }
 }
 
 impl Default for ContextTemplate {
     fn default() -> Self {
         ContextTemplate {
             name: String::new(),
+            rows: Vec::new(),
+            squash_system_messages: true,
+            prompt_post_processing: PromptPostProcessing::None,
             example_separator: String::new(),
             chat_start: String::new(),
             separators_as_stop_strings: false,
@@ -588,9 +643,6 @@ impl Default for ContextTemplate {
             normalize_whitespace: false,
             trim_spaces: true,
             trim_incomplete_sentences: false,
-            squash_system_messages: true,
-            prompt_post_processing: PromptPostProcessing::None,
-            rows: Vec::new(),
         }
     }
 }
@@ -611,34 +663,39 @@ impl Node for ContextTemplate {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct InstructTemplate {
-    pub name: String,
-    pub stop_sequence: Option<StopSequence>,
-    pub sequences_as_stop_strings: bool,
-    pub wrap_sequences_with_newlines: bool,
-    pub include_names: IncludeNames,
-    pub system_uses_user_format: bool,
-    pub user_prefix: String,
-    pub user_suffix: String,
-    pub user_filler_message: String,
-    pub assistant_prefix: String,
-    pub assistant_suffix: String,
-    pub turn_end_assistant_prefix: String,
-    pub system_prefix: String,
-    pub system_suffix: String,
-    pub story_string_prefix: String,
-    pub story_string_suffix: String,
-    pub reasoning_prefix: String,
-    pub reasoning_suffix: String,
-    pub generation_emits_empty_reasoning: bool,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct InstructTemplate {
+        _ {
+            name: String => Text,
+        }
+        "Instruct template" {
+            sequences_as_stop_strings: bool => Boolean,
+            wrap_sequences_with_newlines: bool => Boolean "Wrap sequences in newlines",
+            include_names: IncludeNames => Enum,
+            system_uses_user_format: bool => Boolean "System uses the same format as user",
+            user_prefix: String => Text,
+            user_suffix: String => Text,
+            user_filler_message: String => TextArea,
+            assistant_prefix: String => Text,
+            assistant_suffix: String => Text,
+            turn_end_assistant_prefix: String => Text "Assistant prefix for turn end",
+            system_prefix: String => Text,
+            system_suffix: String => Text,
+            story_string_prefix: String => Text,
+            story_string_suffix: String => Text,
+            stop_sequence: Option<StopSequence> => Text,
+            reasoning_prefix: String => Text,
+            reasoning_suffix: String => Text,
+            generation_emits_empty_reasoning: bool => Boolean "Emit empty reasoning at turn end",
+        }
+    }
 }
 
 impl Default for InstructTemplate {
     fn default() -> Self {
         InstructTemplate {
             name: String::new(),
-            stop_sequence: Some(StopSequence::Text(String::new())),
             sequences_as_stop_strings: true,
             wrap_sequences_with_newlines: false,
             include_names: IncludeNames::PastParticipants,
@@ -653,6 +710,7 @@ impl Default for InstructTemplate {
             system_suffix: String::new(),
             story_string_prefix: String::new(),
             story_string_suffix: String::new(),
+            stop_sequence: Some(StopSequence::Text(String::new())),
             reasoning_prefix: String::new(),
             reasoning_suffix: String::new(),
             generation_emits_empty_reasoning: false,
@@ -660,17 +718,29 @@ impl Default for InstructTemplate {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct SystemPrompt {
-    pub name: String,
-    pub content: String,
+fields! {
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct SystemPrompt {
+        _ {
+            name: String => Text,
+        }
+        "System prompt" {
+            content: String => TextArea "System prompt",
+        }
+    }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Persona {
-    pub name: String,
-    pub display_name: String,
-    pub description: String,
+fields! {
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct Persona {
+        _ {
+            name: String => Text,
+        }
+        "Persona" {
+            display_name: String => Text "Name",
+            description: String => TextArea,
+        }
+    }
 }
 
 impl Node for Persona {
@@ -702,18 +772,24 @@ impl Default for Greeting {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct Character {
-    pub name: String,
-    pub display_name: String,
-    pub description: String,
-    pub personality: String,
-    pub scenario: String,
-    pub example_messages: Vec<String>,
-    #[serde(deserialize_with = "v::swipe_list")]
-    pub greetings: Vec<Greeting>,
-    #[serde(deserialize_with = "v::optional_string")]
-    pub lore_book: Option<String>,
+fields! {
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    pub struct Character {
+        _ {
+            name: String => Text,
+        }
+        "Character" {
+            display_name: String => Text "Name",
+            description: String => TextArea,
+            personality: String => TextArea,
+            scenario: String => TextArea,
+            #[serde(deserialize_with = "v::swipe_list")]
+            greetings: Vec<Greeting> => CheckboxList,
+            example_messages: Vec<String> => TextList,
+            #[serde(deserialize_with = "v::optional_string")]
+            lore_book: Option<String> => Enum,
+        }
+    }
 }
 
 impl Node for Character {
@@ -734,26 +810,32 @@ impl Node for Character {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum LorePosition {
+    #[strum(serialize = "Before character")]
     BeforeChar,
+    #[strum(serialize = "After character")]
     AfterChar,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LoreEntry {
-    pub comment: String,
-    pub keys: Vec<String>,
-    pub secondary_keys: Vec<String>,
-    pub selective: bool,
-    pub constant: bool,
-    pub case_sensitive: bool,
-    pub enabled: bool,
-    pub insertion_order: i64,
-    pub priority: Option<i64>,
-    pub position: LorePosition,
-    pub content: String,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct LoreEntry {
+        "Lore entry" {
+            comment: String => Text,
+            keys: Vec<String> => Keys,
+            secondary_keys: Vec<String> => Keys,
+            selective: bool => Boolean,
+            constant: bool => Boolean,
+            case_sensitive: bool => Boolean "Case-sensitive",
+            enabled: bool => Boolean,
+            insertion_order: i64 => Number,
+            priority: Option<i64> => Number,
+            position: LorePosition => Enum,
+            content: String => TextArea,
+        }
+    }
 }
 
 impl Default for LoreEntry {
@@ -774,12 +856,18 @@ impl Default for LoreEntry {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct LoreBook {
-    pub name: String,
-    #[serde(deserialize_with = "v::non_negative_integer")]
-    pub scan_depth: i64,
-    pub entries: Vec<LoreEntry>,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    pub struct LoreBook {
+        _ {
+            name: String => Text,
+        }
+        "Lore book" {
+            #[serde(deserialize_with = "v::non_negative_integer")]
+            scan_depth: i64 => Number(0..),
+            entries: Vec<LoreEntry> => CheckboxList,
+        }
+    }
 }
 
 impl Default for LoreBook {
@@ -820,18 +908,6 @@ nodes! {
     LoreEntry;
 }
 
-const SELF_HOSTED_FIELDS: &[&str] = &["address", "port"];
-const SUBSCRIPTION_FIELDS: &[&str] = &["model"];
-
-impl ProviderCategory {
-    pub fn connection_fields(self) -> &'static [&'static str] {
-        match self {
-            ProviderCategory::SelfHosted => SELF_HOSTED_FIELDS,
-            ProviderCategory::Subscription | ProviderCategory::OauthSubscription => SUBSCRIPTION_FIELDS,
-        }
-    }
-}
-
 impl ConnectionPreset {
     pub fn is_known_field(key: &str) -> bool {
         is_known::<Self>(key)
@@ -839,7 +915,6 @@ impl ConnectionPreset {
 
     pub fn is_universal_field(key: &str) -> bool {
         Self::is_known_field(key)
-            && ![SELF_HOSTED_FIELDS, SUBSCRIPTION_FIELDS].iter().any(|fields| fields.contains(&key))
             && !ProviderKey::all().any(|provider| provider.adapter().connection_fields().contains(&key))
     }
 

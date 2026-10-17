@@ -199,6 +199,10 @@ impl Adapter for Codex {
         }
     }
 
+    fn connection_fields(&self) -> &'static [&'static str] {
+        &["model"]
+    }
+
     fn supported_samplers(&self, protocol: Protocol) -> &'static [(&'static str, &'static str)] {
         match protocol {
             Protocol::ChatCompletions => SAMPLERS,

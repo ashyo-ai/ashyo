@@ -77,9 +77,7 @@ pub trait Adapter: Sync {
 
     fn shipped(&self) -> Provider;
 
-    fn connection_fields(&self) -> &'static [&'static str] {
-        &[]
-    }
+    fn connection_fields(&self) -> &'static [&'static str];
 
     fn credential_state(&self, runtime: &Runtime, account: &str) -> CredentialState;
 

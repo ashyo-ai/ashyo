@@ -200,7 +200,7 @@ fn chat_completions_sampler_fields_are_grouped_and_bounded() {
 #[test]
 fn every_control_displays_a_value_as_its_one_text() {
     use Control::*;
-    let names = [LabeledOption { value: "always", label: "Always" }];
+    let names = [LabeledOption { value: "always".to_owned(), label: "Always" }];
     let order = ["Top K", "Top A", "Temperature"];
     let rows = json!([{"section": "persona", "enabled": true}, {"section": "character", "enabled": false}]);
     let cases: [(Control, Value, &str); 28] = [
@@ -309,11 +309,11 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
     assert_eq!(keys(&book.fields), ["scan_depth", "entries"]);
     let depth = find(&book.fields, "scan_depth");
     assert_eq!(
-        (depth.label, depth.control, depth.min, depth.value.display.as_str()),
+        (depth.label.as_str(), depth.control, depth.min, depth.value.display.as_str()),
         ("Scan depth", Control::Number, Some(Number::Integer(0)), "2")
     );
     let list = find(&book.fields, "entries");
-    assert_eq!((list.label, list.value.display.as_str()), ("Entries", "1 of 2 enabled"));
+    assert_eq!((list.label.as_str(), list.value.display.as_str()), ("Entries", "1 of 2 enabled"));
     let rows: Vec<(Option<usize>, &str, &str, &[EntryAction])> = (list.value.entries.iter())
         .map(|entry| (entry.index, entry.checkbox.as_str(), entry.text.as_str(), entry.actions.as_slice()))
         .collect();
@@ -325,7 +325,7 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
         "the comment, or the keys when there is none"
     );
     let entry = lore_entry_fields(&list.value.value[1]);
-    let labels: Vec<(&str, Control)> = entry.iter().map(|field| (field.label, field.control)).collect();
+    let labels: Vec<(&str, Control)> = entry.iter().map(|field| (field.label.as_str(), field.control)).collect();
     assert_eq!(
         labels,
         [
@@ -373,9 +373,9 @@ fn the_library_kinds_name_their_items() {
 
 #[test]
 fn the_appearance_fields_offer_each_preference_with_its_options() {
-    let fields: Vec<(&str, Control, Vec<&str>)> = appearance_fields()
-        .iter()
-        .map(|field| (field.key, field.control, field.options.iter().map(|option| option.value).collect()))
+    let appearance = appearance_fields();
+    let fields: Vec<(&str, Control, Vec<&str>)> = (appearance.iter())
+        .map(|field| (field.key, field.control, field.options.iter().map(|option| option.value.as_str()).collect()))
         .collect();
     use Control::{Boolean, Enum};
     let schemes = vec![
@@ -419,7 +419,7 @@ fn the_appearance_fields_offer_each_preference_with_its_options() {
 fn every_appearance_option_saves_as_a_ui_preference() {
     let mut config = ashyo::config::Config::default();
     for field in appearance_fields() {
-        let values: Vec<Value> = match field.options {
+        let values: Vec<Value> = match field.options.as_slice() {
             [] => vec![json!(true), json!(false)],
             options => options.iter().map(|option| json!(option.value)).collect(),
         };
@@ -461,7 +461,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
         ]
     );
     let account = find(&settings.connection.connection_fields, "account");
-    assert_eq!((account.label, account.control), ("Account", Control::Account));
+    assert_eq!((account.label.as_str(), account.control), ("Account", Control::Account));
     assert_eq!((&account.value.value, account.value.overridden), (&json!("Work"), true));
     assert_eq!((account.value.display.as_str(), account.value.inherited_display.as_str()), ("Work", "Personal"));
     assert_eq!(settings.connection_credential, Some(CredentialRow::Key { account: "Work".to_owned(), present: true }));
@@ -597,18 +597,18 @@ fn chat_settings_list_the_choices() {
         *find(&settings.context_template_fields, "chat_start"),
         LibraryField {
             key: "chat_start",
-            label: "Chat start",
+            label: "Chat start".to_owned(),
             control: Control::Text,
             text_only: true,
             chat_only: false,
-            options: &[],
+            options: Vec::new(),
             min: None,
             value: ItemValue { value: json!(""), display: "None".to_owned(), entries: Vec::new(), choices: None },
         }
     );
     assert_eq!(
         find(&settings.context_template_fields, "prompt_post_processing").options[1],
-        LabeledOption { value: "merge_consecutive", label: "Merge consecutive" }
+        LabeledOption { value: "merge_consecutive".to_owned(), label: "Merge consecutive" }
     );
     assert_eq!(settings.instruct_template_fields.len(), 18);
 }
@@ -994,38 +994,13 @@ fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
 }
 
 #[test]
-fn every_spec_field_is_a_field_of_its_kind() {
-    let (_, runtime) = runtime("spec-keys");
-    let config = runtime.config();
-    for kind in library_kinds().into_iter().map(|kind| kind.key) {
-        let known = config.current_fields(kind, None).unwrap();
-        let providers = match kind {
-            Kind::Connection => vec![Some(Some(koboldcpp::KEY)), Some(Some(openrouter::KEY))],
-            _ => vec![None],
-        };
-        for provider in providers {
-            let item = runtime.library_item(kind, None, provider, None).unwrap();
-            let keys: Vec<&str> = match &item {
-                LibraryItem::Connection(item) => keys(&item.fields.connection_fields),
-                LibraryItem::Samplers(_) => continue,
-                LibraryItem::Fields(item) => keys(&item.fields),
-            };
-            assert!(!keys.is_empty(), "{kind:?}");
-            for key in keys {
-                assert!(known.contains_key(key), "{kind:?} {key}");
-            }
-        }
-    }
-}
-
-#[test]
 fn a_chat_shows_the_connection_fields_its_provider_takes() {
     let (_, runtime) = runtime("gating");
     let local = runtime.chat_settings(&chat(&runtime, "Local")).unwrap();
     let fields = &local.connection.connection_fields;
     assert_eq!(keys(fields), ["address", "port", "account", "context_size", "context_size_auto_update"]);
     let auto_update = find(fields, "context_size_auto_update");
-    assert_eq!((auto_update.control, auto_update.label), (Control::Boolean, "Auto-update on connect"));
+    assert_eq!((auto_update.control, auto_update.label.as_str()), (Control::Boolean, "Auto-update on connect"));
     assert_eq!(auto_update.value.value, json!(false));
     let router = runtime.chat_settings(&chat(&runtime, "Router")).unwrap();
     let fields = &router.connection.connection_fields;

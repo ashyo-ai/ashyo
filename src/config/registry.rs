@@ -1,7 +1,14 @@
 use std::collections::BTreeMap;
 
+use serde::Serialize;
+use strum::VariantArray;
+
+use super::item::Kind;
 use super::refusal::Number;
-use super::schema::{ReasoningEffort, Verbosity};
+use super::schema::*;
+use super::value::encode;
+use crate::json::plain;
+use crate::provider::ProviderKey;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -24,16 +31,24 @@ pub enum Control {
     TextList,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabeledOption {
+    pub value: String,
+    pub label: &'static str,
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct Field {
     pub key: &'static str,
     pub(super) label: Option<&'static str>,
+    pub description: Option<&'static str>,
     pub category: Option<&'static str>,
     pub control: Control,
     pub min: Option<Number>,
     pub max: Option<Number>,
     pub nullable: bool,
     pub integer: bool,
+    pub(super) options: fn() -> Vec<LabeledOption>,
 }
 
 impl Field {
@@ -45,11 +60,39 @@ impl Field {
         let mut chars = text.chars();
         chars.next().map(|first| first.to_uppercase().chain(chars).collect()).unwrap_or_default()
     }
+
+    pub fn shown(&self) -> bool {
+        self.category.is_some()
+    }
+
+    pub fn options(&self) -> Vec<LabeledOption> {
+        (self.options)()
+    }
+}
+
+impl Kind {
+    pub fn fields(self) -> &'static [Field] {
+        match self {
+            Kind::Connection => ConnectionPreset::FIELDS,
+            Kind::ChatCompletions => ChatCompletionsSamplers::FIELDS,
+            Kind::TextCompletions => TextCompletionsSamplers::FIELDS,
+            Kind::SystemPrompt => SystemPrompt::FIELDS,
+            Kind::ContextTemplate => ContextTemplate::FIELDS,
+            Kind::InstructTemplate => InstructTemplate::FIELDS,
+            Kind::Persona => Persona::FIELDS,
+            Kind::Character => Character::FIELDS,
+            Kind::LoreBook => LoreBook::FIELDS,
+        }
+    }
 }
 
 pub(crate) trait Shape {
     const NULLABLE: bool = false;
     const INTEGER: bool = false;
+
+    fn options() -> Vec<LabeledOption> {
+        Vec::new()
+    }
 }
 
 impl Shape for i64 {
@@ -59,6 +102,10 @@ impl Shape for i64 {
 impl<T: Shape> Shape for Option<T> {
     const NULLABLE: bool = true;
     const INTEGER: bool = T::INTEGER;
+
+    fn options() -> Vec<LabeledOption> {
+        T::options()
+    }
 }
 
 impl Shape for f64 {}
@@ -66,8 +113,40 @@ impl Shape for bool {}
 impl Shape for String {}
 impl<T> Shape for Vec<T> {}
 impl<K, V> Shape for BTreeMap<K, V> {}
-impl Shape for ReasoningEffort {}
-impl Shape for Verbosity {}
+impl Shape for ProviderKey {}
+impl Shape for Protocol {}
+impl Shape for StopSequence {}
+
+fn variants<T: VariantArray + Serialize + Copy + Into<&'static str>>() -> Vec<LabeledOption> {
+    (T::VARIANTS.iter())
+        .map(|&variant| LabeledOption { value: plain(&encode(&variant)), label: variant.into() })
+        .collect()
+}
+
+macro_rules! choices {
+    ($($type:ty),* $(,)?) => {
+        $(
+            impl Shape for $type {
+                fn options() -> Vec<LabeledOption> {
+                    variants::<$type>()
+                }
+            }
+        )*
+    };
+}
+
+choices! {
+    IncludeNames,
+    PromptPostProcessing,
+    ReasoningEffort,
+    Verbosity,
+    ColorScheme,
+    ReasoningDisplay,
+    MessageTimingDisplay,
+    ReadingFormat,
+    ChatSortBy,
+    LorePosition,
+}
 
 pub(crate) const fn bound(integer: bool, value: f64) -> Number {
     if integer { Number::Integer(value as i64) } else { Number::Real(value) }
@@ -76,8 +155,8 @@ pub(crate) const fn bound(integer: bool, value: f64) -> Number {
 macro_rules! fields {
     (@category _) => { None };
     (@category $title:literal) => { Some($title) };
-    (@label) => { None };
-    (@label $label:literal) => { Some($label) };
+    (@some) => { None };
+    (@some $text:literal) => { Some($text) };
     (@bound $type:ty;) => { None };
     (@bound $type:ty; $value:literal) => {
         Some($crate::config::registry::bound(<$type as $crate::config::registry::Shape>::INTEGER, $value as f64))
@@ -89,7 +168,8 @@ macro_rules! fields {
                 $(
                     $(#[$attr:meta])*
                     $field:ident: $type:ty => $control:ident
-                        $(($($min:literal)? $(..)? $(..= $max:literal)?))? $($label:literal)?
+                        $(($($min:literal)? $(..)? $(..= $max:literal)?))?
+                        $($label:literal $($description:literal)?)?
                 ),* $(,)?
             })*
         }
@@ -103,13 +183,15 @@ macro_rules! fields {
             pub const FIELDS: &'static [$crate::config::registry::Field] = &[$($(
                 $crate::config::registry::Field {
                     key: stringify!($field),
-                    label: $crate::config::registry::fields!(@label $($label)?),
+                    label: $crate::config::registry::fields!(@some $($label)?),
+                    description: $crate::config::registry::fields!(@some $($($description)?)?),
                     category: $crate::config::registry::fields!(@category $category),
                     control: $crate::config::registry::Control::$control,
                     min: $crate::config::registry::fields!(@bound $type; $($($min)?)?),
                     max: $crate::config::registry::fields!(@bound $type; $($($max)?)?),
                     nullable: <$type as $crate::config::registry::Shape>::NULLABLE,
                     integer: <$type as $crate::config::registry::Shape>::INTEGER,
+                    options: <$type as $crate::config::registry::Shape>::options,
                 },
             )*)*];
         }

@@ -7,6 +7,7 @@ use ashyo::config::{
     join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
+use ashyo::view::appearance_fields;
 use serde_json::{Map, Value, json};
 
 use crate::json::map;
@@ -176,6 +177,8 @@ fn the_ui_preferences_round_trip_and_write_only_what_differs() {
     assert_eq!(config.ui.message_timing_display, MessageTimingDisplay::UnderHeader);
     assert_eq!(config.ui.reading_format, ReadingFormat::Classic);
     assert_eq!(config.to_value(), every);
+    let shown: Vec<&str> = appearance_fields().iter().map(|field| field.key).collect();
+    assert_eq!(keys(&config.to_value()["ui"]), shown, "saved in the order the Appearance screen shows");
     let mut config = Config::default();
     config.ui.show_message_token_count = true;
     config.ui.reasoning_display = ReasoningDisplay::AlwaysCollapsed;

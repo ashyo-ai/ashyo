@@ -8,7 +8,7 @@ use ashyo::prompt::Inputs;
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
-use ashyo::view::{LibraryItem, Number, appearance_fields};
+use ashyo::view::{LabeledOption, LibraryItem, Number, appearance_fields};
 use serde_json::{Map, Value, json};
 
 use crate::json;
@@ -967,7 +967,7 @@ fn write(runtime: &Runtime, chat: &str, via: &str, (kind, item): (Kind, &str), k
     result.err().map(|error| error.to_string()).unwrap_or_default()
 }
 
-fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]) -> Vec<(Value, String)> {
+fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[LabeledOption]) -> Vec<(Value, String)> {
     let refusal = match (min, max) {
         (Some(min), Some(max)) => format!("{label} must be between {min} and {max}."),
         (Some(min), None) => format!("{label} must be {min} or higher."),
@@ -979,6 +979,7 @@ fn cases(label: &str, min: Option<Number>, max: Option<Number>, options: &[&str]
         Number::Real(bound) => [json!(bound + by as f64 / 100.0), json!(bound)],
     };
     let bounds = [min.map(|min| step(min, -1)), max.map(|max| step(max, 1))].into_iter().flatten();
+    let options: Vec<&str> = options.iter().map(|option| option.value.as_str()).collect();
     let one_of = format!("{label} must be one of: {}.", options.join(", "));
     let options = (options.first().into_iter())
         .flat_map(|first| [json!("not-an-option"), json!(5)].map(|outside| ([outside, json!(first)], one_of.clone())));
@@ -1005,9 +1006,9 @@ fn every_refusal_uses_its_field_label_through_every_path() {
             panic!("a connection and a sampler preset")
         };
         let connection = (connection.fields.connection_fields.iter())
-            .map(|field| ((Kind::Connection, preset), field.key, cases(field.label, field.min, field.max, &[])));
+            .map(|field| ((Kind::Connection, preset), field.key, cases(&field.label, field.min, field.max, &[])));
         let samplers = (sampler.fields.sampler_fields.iter())
-            .map(|field| ((samplers, presets), field.key, cases(&field.label, field.min, field.max, field.options)));
+            .map(|field| ((samplers, presets), field.key, cases(&field.label, field.min, field.max, &field.options)));
         for (item, key, cases) in connection.chain(samplers) {
             for via in ["chat", "defaults", "library"] {
                 for (value, refusal) in &cases {
@@ -1042,21 +1043,29 @@ fn every_refusal_uses_its_field_label_through_every_path() {
     ] {
         assert_eq!(write(&runtime, &chat, "chat", (Kind::TextCompletions, ""), key, &value), refusal, "{key}");
     }
+    for (key, refusal) in [
+        ("provider", "Invalid value for Provider."),
+        ("protocol", "Protocol must be one of: chat_completions, text_completions."),
+    ] {
+        for via in ["chat", "defaults", "library"] {
+            let written = write(&runtime, &chat, via, (Kind::Connection, "Local"), key, &json!("nope"));
+            assert_eq!(written, refusal, "{key} via {via}");
+            checked += 1;
+        }
+    }
     for kind in [Kind::ContextTemplate, Kind::InstructTemplate] {
         let name = kind.default_name().unwrap();
         let LibraryItem::Fields(fields) = item(kind, name) else { panic!("a library item") };
         for field in &fields.fields {
-            let options: Vec<&str> = field.options.iter().map(|option| option.value).collect();
-            for (value, refusal) in cases(field.label, None, None, &options) {
+            for (value, refusal) in cases(&field.label, None, None, &field.options) {
                 assert_eq!(write(&runtime, "", "library", (kind, name), field.key, &value), refusal, "{}", field.key);
                 checked += 1;
             }
         }
     }
     for field in appearance_fields() {
-        let options: Vec<&str> = field.options.iter().map(|option| option.value).collect();
-        let mut cases = cases(field.label, None, None, &options);
-        if options.is_empty() {
+        let mut cases = cases(&field.label, None, None, &field.options);
+        if field.options.is_empty() {
             cases.push((json!("yes"), format!("{} must be true or false.", field.label)));
         }
         for (value, refusal) in cases {

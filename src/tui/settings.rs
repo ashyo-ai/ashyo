@@ -82,7 +82,7 @@ pub struct Settings {
     pub settings: ChatSettings,
     pub descriptions: [ChatValue; 2],
     pub transport: TransportStatus,
-    pub ui: Vec<(&'static AppearanceField, ItemValue)>,
+    pub ui: Vec<(AppearanceField, ItemValue)>,
     pub endpoint: Option<String>,
     pub verdict: Option<Result<(), String>>,
     pub judged: Option<Status>,
@@ -91,7 +91,7 @@ pub struct Settings {
     pub logging_out: Option<u64>,
 }
 
-type Read = (ChatSettings, [ChatValue; 2], Vec<(&'static AppearanceField, ItemValue)>, Option<String>);
+type Read = (ChatSettings, [ChatValue; 2], Vec<(AppearanceField, ItemValue)>, Option<String>);
 
 fn read(runtime: &Runtime, chat_id: Option<&str>) -> runtime::Result<Read> {
     let config = runtime.config();
@@ -336,8 +336,8 @@ impl Settings {
         (self.ui.iter())
             .map(|(spec, value)| {
                 let edit = Field::new(Target::Ui(spec.key), spec.control, value.value.clone())
-                    .options(field::choices(spec.options));
-                Row::field(spec.label, value.display.clone(), edit).note(spec.description)
+                    .options(field::choices(&spec.options));
+                Row::field(spec.label.clone(), value.display.clone(), edit).note(spec.description)
             })
             .collect()
     }
@@ -514,7 +514,7 @@ impl Settings {
                 let edit = Field::new(Target::Connection(field.key), field.control, value.value.clone())
                     .integer(field.integer, field.min, field.max, field.step)
                     .options(options);
-                let row = Row::field(field.label, value.display.clone(), edit)
+                let row = Row::field(field.label.clone(), value.display.clone(), edit)
                     .kind(Kind::Connection)
                     .overridden(value.overridden);
                 rows.push(row.note_if(notes([inherited, limits(field.min, field.max, field.step), hint])));
@@ -698,6 +698,6 @@ fn template_row(kind: Kind, name: &str, spec: &LibraryField<ItemValue>) -> Row {
         None
     };
     let target = Target::Item(kind, name.to_owned(), spec.key.to_owned());
-    let edit = Field::new(target, spec.control, spec.value.value.clone()).options(field::choices(spec.options));
-    Row::field(spec.label, spec.value.display.clone(), edit).kind(kind).note_if(applies)
+    let edit = Field::new(target, spec.control, spec.value.value.clone()).options(field::choices(&spec.options));
+    Row::field(spec.label.clone(), spec.value.display.clone(), edit).kind(kind).note_if(applies)
 }

@@ -2,7 +2,9 @@ use serde_json::Value;
 use strum::IntoStaticStr;
 
 use crate::chat::Result;
-pub use crate::config::registry::Control;
+use crate::config::Number;
+use crate::config::registry::Field;
+pub use crate::config::registry::{Control, LabeledOption};
 use crate::json::plain;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr)]
@@ -51,12 +53,6 @@ pub struct NamedOption<T> {
     pub name: &'static str,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LabeledOption {
-    pub value: &'static str,
-    pub label: &'static str,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Group {
     pub title: &'static str,
@@ -64,6 +60,17 @@ pub struct Group {
 }
 
 pub(super) type Spec<F> = Vec<(&'static str, Vec<F>)>;
+
+pub(super) fn sections<F>(fields: &[Field], each: impl Fn(&Field) -> F) -> Spec<F> {
+    (fields.chunk_by(|a, b| a.category == b.category))
+        .filter_map(|group| Some((group.first()?.category?, group.iter().map(&each).collect())))
+        .collect()
+}
+
+pub(super) fn step(field: &Field) -> Option<Number> {
+    let step = if field.integer { Number::Integer(1) } else { Number::Real(0.01) };
+    (field.control == Control::Number).then_some(step)
+}
 
 pub(super) trait Valued {
     type With<V>;
@@ -124,7 +131,7 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
     match (control, value) {
         (Control::Enum, _) if !options.is_empty() => options
             .iter()
-            .find(|option| value.as_str() == Some(option.value))
+            .find(|option| value.as_str() == Some(option.value.as_str()))
             .map_or_else(|| plain(value), |option| option.label.to_owned()),
         (Control::TextList, _) => match value.as_array().map_or(0, Vec::len) {
             0 => "None".to_owned(),
