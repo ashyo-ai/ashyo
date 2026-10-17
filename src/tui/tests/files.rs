@@ -121,11 +121,15 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     fs::write(cards.join("warm.json"), preset.to_string()).unwrap();
     run_act(&mut app, "Import");
     settle(&mut app);
+    let remembered = cards.with_file_name("file-dialog.json");
+    fs::remove_file(&remembered).unwrap();
+    fs::create_dir(&remembered).unwrap();
     press(&mut app, &[KeyCode::End, KeyCode::Enter]);
-    settle(&mut app);
+    assert!(failure(&mut app).is_some(), "a start that cannot be remembered is reported");
+    fs::remove_dir(&remembered).unwrap();
     let library = library(&mut app);
     let kind = library.content.kinds[library.category].key;
-    assert_eq!((kind, shown(&mut app)), (Kind::ChatCompletions, "Warm".to_owned()), "its kind, the item shown");
+    assert_eq!((kind, shown(&mut app)), (Kind::ChatCompletions, "Warm".to_owned()), "and the pick still lands");
     assert!(on_rows(&mut app));
     fs::remove_dir_all(&cards).unwrap();
     run_act(&mut app, "Import");

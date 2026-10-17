@@ -1,6 +1,7 @@
 use std::ops::Range;
 
 use ashyo::context::{self, ItemizedPrompt, Overview};
+use ashyo::runtime::{self, Answer};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -13,6 +14,7 @@ use super::format::{self, clusters, wrap, wrap_ranges};
 use super::frame::Footer;
 use super::scroll::{box_columns, draw_rows, fitted, follow_row, moved};
 use super::status::bar;
+use super::surface::Answered;
 use super::tabs;
 use super::theme::{P, band, bold, fg};
 
@@ -98,6 +100,21 @@ impl Inspector {
 
     pub fn new(inspection: ItemizedPrompt, generate: Generate) -> Inspector {
         Inspector { artifact: inspection.artifact, generate, offset: 0, loading: None, rows: Rows::default() }
+    }
+
+    pub fn awaits(&self, request: u64) -> bool {
+        self.loading == Some(request)
+    }
+
+    pub fn answer(&mut self, answer: runtime::Result<Answer>) -> Answered {
+        match answer {
+            Ok(Answer::Inspection(inspection)) => {
+                *self = Inspector::new(*inspection, self.generate.clone());
+                Answered::Kept
+            }
+            Ok(_) => Answered::Kept,
+            Err(e) => Answered::Closed(e),
+        }
     }
 
     pub fn name(&self) -> &'static str {

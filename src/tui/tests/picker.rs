@@ -213,6 +213,16 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty() && app.live().is_some(), "enter sends once it is there");
 
+    let (mut app, _events) = start("never-blocks-branch-parked");
+    let id = chat_with_turns(&mut app, 3);
+    app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 1")]));
+    new_chat(&mut app);
+    settle(&mut app);
+    let (parked, _) = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
+    let said: Vec<&str> =
+        (parked.view.turns.iter()).filter_map(|turn| Some(&**turn.message.as_ref()?.content)).collect();
+    assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
+
     let (mut app, _events) = start("never-blocks-open");
     let held = serve_held(koboldcpp_backend);
     let id = new_chat(&mut app);
@@ -359,7 +369,7 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     let id = new_chat(&mut app);
     on_openrouter(&mut app, "test/model-3");
     ctrl(&mut app, 'p');
-    let Some(Source::Loading(request, _)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
+    let Some(Source::Loading(request)) = app.dock.as_ref().map(|dock| dock.source.clone()) else {
         panic!("the picker is loading")
     };
     press(&mut app, &[KeyCode::Esc]);
@@ -426,6 +436,20 @@ fn a_closed_surface_drops_its_answer_and_failures_are_reported() {
     held.release();
     let reported = failure(&mut app);
     assert!(app.boxes.is_empty() && reported.is_some(), "a failed inspection closes the inspector and is reported");
+
+    let (mut app, _events) = start("never-blocks-logout-dropped");
+    new_chat(&mut app);
+    let issuer = serve_held(|_| (500, String::new()));
+    on_codex(&mut app, issuer.port);
+    stage_codex_login(&app.runtime);
+    app.refresh();
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, LOG_OUT);
+    press(&mut app, &[KeyCode::Esc]);
+    assert!(app.boxes.is_empty());
+    issuer.release();
+    assert_eq!(failure(&mut app), None, "a logout that fails after its box closed is dropped");
 }
 
 #[test]

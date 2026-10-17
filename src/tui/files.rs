@@ -17,6 +17,7 @@ use super::format::{clusters, truncate, width};
 use super::frame::Footer;
 use super::popup::{Outcome, Popup};
 use super::scroll::{MARKER_WIDTH, box_columns, drag_row, draw_empty, draw_window, follow_row, moved};
+use super::surface::Answered;
 use super::theme::{P, band, bold, fg};
 
 pub const IMPORT_KEYS: &str = "enter: open or pick, backspace: parent, alt+h: hidden files, esc: back";
@@ -226,7 +227,39 @@ impl Files {
         self.loading == Some(request)
     }
 
-    pub fn listed(&mut self, listed: Result<Box<FileExplorer>, (PathBuf, io::Error)>) {
+    pub fn answer(&mut self, runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
+        (self.loading, self.writing) = (None, false);
+        match answer {
+            Ok(Answer::Listed(listed)) => {
+                let hidden = self.state.hidden;
+                self.listed(listed);
+                if self.state.hidden != hidden
+                    && let Err(e) = runtime.save_file_dialog(&self.state)
+                {
+                    return Answered::Failed(e);
+                }
+                Answered::Kept
+            }
+            Ok(Answer::Saved(saved)) => self.saved(saved).map_or(Answered::Kept, Answered::Exported),
+            Ok(Answer::Transcribed(imported)) => imported.map_or_else(|e| self.refused(e), Answered::Transcribed),
+            Ok(Answer::Read(body)) => match body.and_then(|body| runtime.import_item(&body)) {
+                Ok((kind, name)) => Answered::Imported(kind, name),
+                Err(e) => self.refused(e),
+            },
+            Ok(_) => Answered::Kept,
+            Err(e) => Answered::Failed(e),
+        }
+    }
+
+    fn refused(&mut self, error: runtime::Error) -> Answered {
+        if !error.is_refusal() {
+            return Answered::Failed(error);
+        }
+        self.note = Some(error.to_string());
+        Answered::Kept
+    }
+
+    fn listed(&mut self, listed: Result<Box<FileExplorer>, (PathBuf, io::Error)>) {
         let wanted = self.wanted.take();
         match listed {
             Ok(mut explorer) => {
@@ -270,7 +303,7 @@ impl Files {
         request
     }
 
-    pub fn pick(&mut self, runtime: &Runtime, path: PathBuf) -> runtime::Result<u64> {
+    pub fn pick(&mut self, runtime: &Runtime, path: PathBuf) -> (u64, runtime::Result<()>) {
         self.state.directory = path.parent().map(Path::to_owned);
         self.writing = self.pick == Pick::ImportTranscript;
         let request = match self.pick {
@@ -278,20 +311,18 @@ impl Files {
             _ => runtime.start_request("file read", read(path)),
         };
         self.loading = Some(request);
-        runtime.save_file_dialog(&self.state)?;
-        Ok(request)
+        (request, runtime.save_file_dialog(&self.state))
     }
 
-    pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> runtime::Result<u64> {
+    pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> (u64, runtime::Result<()>) {
         self.state.directory = path.parent().map(Path::to_owned);
         self.writing = true;
         let request = runtime.start_request("export", export(self.pick.clone(), path, replace));
         self.loading = Some(request);
-        runtime.save_file_dialog(&self.state)?;
-        Ok(request)
+        (request, runtime.save_file_dialog(&self.state))
     }
 
-    pub fn saved(&mut self, saved: Saved) -> Option<PathBuf> {
+    fn saved(&mut self, saved: Saved) -> Option<PathBuf> {
         match saved {
             Saved::Written(path) => return Some(path),
             Saved::Exists(path) => {

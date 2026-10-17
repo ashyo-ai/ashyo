@@ -28,7 +28,7 @@ pub enum Source {
     Commands,
     History,
     Models(Vec<Model>, Option<String>),
-    Loading(u64, Option<String>),
+    Loading(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,8 +96,12 @@ impl Dock {
         Dock::open(Source::Models(models, current), rows)
     }
 
-    pub fn loading(request: u64, current: Option<String>) -> Dock {
-        Dock::open(Source::Loading(request, current), Vec::new())
+    pub fn loading(request: u64) -> Dock {
+        Dock::open(Source::Loading(request), Vec::new())
+    }
+
+    pub fn awaits(&self, request: u64) -> bool {
+        self.source == Source::Loading(request)
     }
 
     pub fn height(&self) -> usize {

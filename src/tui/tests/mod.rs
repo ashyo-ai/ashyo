@@ -31,8 +31,7 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::app::{
-    Action, App, DROPPED_SEARCHES, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report,
-    VIEWED_TREES,
+    Action, App, Awaiting, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, VIEWED_TREES,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER, LOG_IN_DEVICE,
@@ -313,22 +312,7 @@ fn assert_hides(app: &mut App, text: &str) {
 }
 
 fn awaiting(app: &App) -> bool {
-    let picker = (app.dock.as_ref()).is_some_and(|dock| matches!(dock.source, Source::Loading(..)));
-    let boxes = app.boxes.iter().any(|surface| match surface {
-        Surface::Settings(settings) => {
-            settings.content.testing.is_some()
-                || matches!(&settings.mode, BoardMode::List(list) if list.loading.is_some())
-        }
-        Surface::Library(library) => {
-            matches!(&library.mode, BoardMode::List(list) if list.loading.is_some())
-        }
-        Surface::Inspector(inspector) => inspector.loading.is_some(),
-        Surface::Files(files) => files.loading.is_some(),
-        _ => false,
-    });
-    let held = app.parked.iter().chain(&app.temporary).map(|(chat, _)| chat);
-    let branching = app.chat.iter().chain(held).any(|chat| chat.pending.is_some());
-    picker || boxes || branching
+    app.pending.values().any(|awaiting| !matches!(awaiting, Awaiting::Login(_)))
 }
 
 fn wait_until(app: &mut App, done: impl Fn(&App) -> bool) {

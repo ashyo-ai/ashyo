@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::board::{Board, Choosing, Mode};
 use super::chat::{self, Batch, Blocks, Chat, Key, Look, Match, Stamp};
-use super::completion::{Dock, Source};
+use super::completion::Dock;
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
@@ -29,7 +29,7 @@ use super::inspector::{Inspector, Itemization};
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
 use super::settings::{PendingLogin, Settings, login_under_way};
-use super::surface::Surface;
+use super::surface::{Answered, Surface};
 use super::transcript::Kept;
 use super::tree::Tree;
 
@@ -235,6 +235,16 @@ pub enum Capture {
     Arriving(String),
 }
 
+#[derive(Debug)]
+pub enum Awaiting {
+    Box,
+    Branch(String),
+    Dock(Option<String>),
+    Login(PendingLogin),
+    Logout,
+    Test,
+}
+
 pub struct App {
     pub runtime: Arc<Runtime>,
     events: Receiver<StreamEvent>,
@@ -245,6 +255,7 @@ pub struct App {
     streams: HashMap<String, JoinHandle<()>>,
     laying: Vec<(String, JoinHandle<Laid>)>,
     estimating: Option<(Sender<Batch>, Receiver<Batch>)>,
+    pub pending: HashMap<u64, Awaiting>,
     pub boxes: Vec<Surface>,
     pub composer: Composer,
     pub composer_offset: usize,
@@ -290,7 +301,6 @@ type Outcome = Result<(), Failure>;
 
 #[cfg(test)]
 thread_local! {
-    pub static DROPPED_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static VIEWED_TREES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static REFRESHED_CHATS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -364,6 +374,7 @@ impl App {
             streams: HashMap::new(),
             laying: Vec::new(),
             estimating: None,
+            pending: HashMap::new(),
             boxes: Vec::new(),
             composer: Composer::default(),
             composer_offset: 0,
@@ -726,6 +737,7 @@ impl App {
                     }
                     .map(|inspection| Answer::Inspection(Box::new(inspection)))
                 });
+                self.pending.insert(request, Awaiting::Box);
                 let inspector = Inspector::loading(generate, request);
                 self.boxes.push(Surface::Inspector(inspector));
             }
@@ -850,6 +862,7 @@ impl App {
                     _ => Listing::Defaults,
                 };
                 let request = self.start_listing(listing);
+                self.pending.insert(request, Awaiting::Box);
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.list_loading(Choosing::Models, request);
                 }
@@ -870,6 +883,7 @@ impl App {
                 let request = runtime.start_request("model-provider listing", move |runtime| {
                     list(runtime, provider).map(Answer::ModelProviders)
                 });
+                self.pending.insert(request, Awaiting::Box);
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.list_loading(Choosing::Providers, request);
                 }
@@ -905,6 +919,7 @@ impl App {
                 }
                 let request = runtime.start_login(provider, &account, method);
                 let login = PendingLogin { request, provider, account };
+                self.pending.insert(request, Awaiting::Login(login.clone()));
                 settings.content.logging_in = Some(login.clone());
                 settings.content.login_note = None;
                 self.login = Some(login);
@@ -914,7 +929,9 @@ impl App {
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
                     return Ok(());
                 };
-                settings.content.logging_out = Some(runtime.start_logout(provider, &account));
+                let request = runtime.start_logout(provider, &account);
+                self.pending.insert(request, Awaiting::Logout);
+                settings.content.logging_out = Some(request);
             }
             Action::CancelLogin => {
                 if let Some(login) = &self.login {
@@ -933,6 +950,7 @@ impl App {
                     }
                     .map(|()| Answer::ConnectionTested)
                 });
+                self.pending.insert(request, Awaiting::Test);
                 settings.content.testing = Some(request);
             }
             Action::ResetSamplers => self.patch(settings_patch!(discard_sampler_overrides: true))?,
@@ -956,21 +974,26 @@ impl App {
                 };
                 let listing = files::list(dir, fallback, state.hidden, pick.extensions());
                 let request = runtime.start_request("directory listing", listing);
+                self.pending.insert(request, Awaiting::Box);
                 self.boxes.push(Surface::Files(Box::new(Files::new(pick, state, request))));
             }
             Action::Browse(dir, hidden) => {
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.browse(&runtime, dir, hidden);
+                if let Some(request) = self.boxes.last_mut().and_then(|surface| surface.browse(&runtime, dir, hidden)) {
+                    self.pending.insert(request, Awaiting::Box);
                 }
             }
             Action::Pick(path) => {
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.pick(&runtime, path)?;
+                let picking = self.boxes.last_mut().and_then(|surface| surface.pick(&runtime, path));
+                if let Some((request, remembered)) = picking {
+                    self.pending.insert(request, Awaiting::Box);
+                    remembered?;
                 }
             }
             Action::Save(path, replace) => {
-                if let Some(surface) = self.boxes.last_mut() {
-                    surface.save(&runtime, path, replace)?;
+                let saving = self.boxes.last_mut().and_then(|surface| surface.save(&runtime, path, replace));
+                if let Some((request, remembered)) = saving {
+                    self.pending.insert(request, Awaiting::Box);
+                    remembered?;
                 }
             }
             Action::ImportTranscript => {
@@ -1007,21 +1030,21 @@ impl App {
         if let Some(chat) = &mut self.chat {
             chat.pending = Some((request, branching));
         }
+        self.pending.insert(request, Awaiting::Branch(id));
         Ok(())
     }
 
-    fn branched(&mut self, request: u64, answer: runtime::Result<Answer>) {
-        let awaits = |chat: &Chat| chat.pending.as_ref().is_some_and(|(awaited, _)| *awaited == request);
-        let shown = self.chat.as_ref().is_some_and(awaits);
+    fn branched(&mut self, chat_id: &str, request: u64, answer: runtime::Result<Answer>) {
+        let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
         let mut held = self.parked.iter_mut().chain(&mut self.temporary).map(|(chat, transcript)| (chat, transcript));
         let found = match self.chat.as_mut().filter(|_| shown) {
             Some(chat) => Some((chat, &mut self.transcript)),
-            None => held.find(|(chat, _)| awaits(chat)),
+            None => held.find(|(chat, _)| chat.id == chat_id),
         };
         let Some((chat, transcript)) = found else {
             return;
         };
-        let Some((_, branching)) = chat.pending.take() else {
+        let Some((_, branching)) = chat.pending.take_if(|(awaited, _)| *awaited == request) else {
             return;
         };
         let branch = match answer {
@@ -1484,6 +1507,7 @@ impl App {
                 && let Some(job) = tree.job()
             {
                 let request = self.runtime.start_request("tree search", move |_| Ok(job()));
+                self.pending.insert(request, Awaiting::Box);
                 tree.started(request);
                 started = Some((request, tree.patience()));
             }
@@ -1495,7 +1519,7 @@ impl App {
 
     fn await_search(&mut self, request: u64, patience: Duration) {
         let deadline = Instant::now() + patience;
-        while self.searching(request) {
+        while self.pending.contains_key(&request) {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 return;
             };
@@ -1510,10 +1534,6 @@ impl App {
                 Err(_) => return,
             }
         }
-    }
-
-    fn searching(&self, request: u64) -> bool {
-        (self.boxes.iter()).any(|surface| matches!(surface, Surface::Tree(tree) if tree.awaits(request)))
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
@@ -1642,173 +1662,106 @@ impl App {
     }
 
     pub fn answer(&mut self, request: u64, answer: runtime::Result<Answer>) {
-        if self.open_chats().any(|chat| chat.pending.as_ref().is_some_and(|(awaited, _)| *awaited == request)) {
-            return self.branched(request, answer);
-        }
-        for surface in &mut self.boxes {
-            if let Surface::Tree(tree) = surface
-                && tree.awaits(request)
-            {
-                let rows = match answer {
-                    Ok(Answer::Searched(rows)) => rows,
-                    _ => None,
-                };
-                return tree.answered(rows);
-            }
-        }
-        let browsing =
-            (self.boxes.iter()).position(|surface| matches!(surface, Surface::Files(files) if files.awaits(request)));
-        if let Some(at) = browsing {
-            return self.browsed(at, answer);
-        }
-        if let Ok(Answer::Searched(_)) = answer {
-            #[cfg(test)]
-            DROPPED_SEARCHES.with(|count| count.set(count.get() + 1));
+        let Some(awaiting) = self.pending.remove(&request) else {
             return;
-        }
-        if let Some(Dock { source: Source::Loading(awaited, current), .. }) = &self.dock
-            && *awaited == request
-        {
-            let current = current.clone();
-            self.dock = None;
-            match answer {
-                Ok(Answer::Models(models)) => {
-                    self.dock = Some(Dock::models(models, current, self.composer.text()));
-                }
-                Ok(_) => {}
-                Err(e) => self.fail(e.into()),
-            }
-            return;
-        }
-        let inspecting = self
-            .boxes
-            .iter()
-            .position(|surface| matches!(surface, Surface::Inspector(inspector) if inspector.loading == Some(request)));
-        if let Some(at) = inspecting {
-            let Surface::Inspector(inspector) = &self.boxes[at] else {
-                return;
-            };
-            let generate = inspector.generate.clone();
-            let inspected = match answer {
-                Ok(Answer::Inspection(inspection)) => Ok(Inspector::new(*inspection, generate)),
-                Ok(_) => return,
-                Err(message) => Err(message),
-            };
-            match inspected {
-                Ok(inspector) => self.boxes[at] = Surface::Inspector(inspector),
-                Err(e) => {
-                    self.boxes.remove(at);
-                    self.fail(e.into());
+        };
+        match awaiting {
+            Awaiting::Box => {
+                if let Some(at) = self.boxes.iter().rposition(|surface| surface.awaits(request)) {
+                    let answered = self.boxes[at].answer(&self.runtime, answer);
+                    self.box_answered(at, answered);
                 }
             }
-            return;
-        }
-        let login = |settings: &Settings| pending(settings, request) || settings.logging_out == Some(request);
-        let ours = self.login.as_ref().is_some_and(|login| login.request == request);
-        let logging = ours
-            || (self.boxes.iter()).any(|surface| matches!(surface, Surface::Settings(board) if login(&board.content)));
-        if logging {
-            if ours {
+            Awaiting::Branch(chat_id) => self.branched(&chat_id, request, answer),
+            Awaiting::Dock(current) => {
+                if !self.dock.as_ref().is_some_and(|dock| dock.awaits(request)) {
+                    return;
+                }
+                self.dock = None;
+                match answer {
+                    Ok(Answer::Models(models)) => {
+                        self.dock = Some(Dock::models(models, current, self.composer.text()));
+                    }
+                    Ok(_) => {}
+                    Err(e) => self.fail(e.into()),
+                }
+            }
+            Awaiting::Login(login) => {
                 self.login = None;
                 self.login_note = None;
+                self.logged(answer, |settings| settings.logging_in.as_ref() == Some(&login));
             }
-            for surface in &mut self.boxes {
-                if let Surface::Settings(settings) = surface
-                    && login(&settings.content)
-                {
-                    settings.content.logging_in = None;
-                    settings.content.logging_out = None;
-                    settings.content.login_note = None;
+            Awaiting::Logout => {
+                let out = |settings: &Settings| settings.logging_out == Some(request);
+                if self.boxes.iter().any(|surface| matches!(surface, Surface::Settings(board) if out(&board.content))) {
+                    self.logged(answer, out);
                 }
             }
-            self.refresh();
-            if let Err(e) = answer {
+            Awaiting::Test => self.tested(request, answer),
+        }
+    }
+
+    fn box_answered(&mut self, at: usize, answered: Answered) {
+        match answered {
+            Answered::Kept => {}
+            Answered::Failed(e) => self.fail(e.into()),
+            Answered::Closed(e) => {
+                self.boxes.remove(at);
                 self.fail(e.into());
             }
-            return;
-        }
-        let testing = self
-            .boxes
-            .iter()
-            .any(|surface| matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request)));
-        if testing {
-            self.refresh();
-            for surface in &mut self.boxes {
-                if let Surface::Settings(settings) = surface
-                    && settings.content.testing == Some(request)
-                {
-                    settings.content.testing = None;
-                    settings.content.judge(answer.as_ref().map(|_| ()).map_err(ToString::to_string));
-                    settings.rebuild();
-                }
+            Answered::Exported(path) => {
+                self.boxes.remove(at);
+                self.refresh();
+                self.show(Report::Notice(format!("Exported to {}.", path.display())));
             }
-            return;
+            Answered::Transcribed(imported) => self.transcribed(at, imported),
+            Answered::Imported(kind, name) => {
+                self.boxes.remove(at);
+                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
+                    library.reveal(kind, name);
+                }
+                self.refresh();
+            }
         }
-        let mut answered = None;
+    }
+
+    fn logged(&mut self, answer: runtime::Result<Answer>, holds: impl Fn(&Settings) -> bool) {
         for surface in &mut self.boxes {
-            let result = match surface {
-                Surface::Settings(board) if board.awaits(request) => board.answer(answer),
-                Surface::Library(board) if board.awaits(request) => board.answer(answer),
-                _ => continue,
-            };
-            answered = Some(result);
-            break;
+            if let Surface::Settings(settings) = surface
+                && holds(&settings.content)
+            {
+                settings.content.logging_in = None;
+                settings.content.logging_out = None;
+                settings.content.login_note = None;
+            }
         }
-        if let Some(Err(e)) = answered {
+        self.refresh();
+        if let Err(e) = answer {
             self.fail(e.into());
         }
     }
 
-    fn browsed(&mut self, at: usize, answer: runtime::Result<Answer>) {
-        let Surface::Files(files) = &mut self.boxes[at] else {
+    fn tested(&mut self, request: u64, answer: runtime::Result<Answer>) {
+        let testing = self
+            .boxes
+            .iter()
+            .any(|surface| matches!(surface, Surface::Settings(settings) if settings.content.testing == Some(request)));
+        if !testing {
             return;
-        };
-        (files.loading, files.writing) = (None, false);
-        match answer {
-            Ok(Answer::Listed(listed)) => {
-                let hidden = files.state.hidden;
-                files.listed(listed);
-                if files.state.hidden != hidden
-                    && let Err(e) = self.runtime.save_file_dialog(&files.state)
-                {
-                    self.fail(e.into());
-                }
+        }
+        self.refresh();
+        for surface in &mut self.boxes {
+            if let Surface::Settings(settings) = surface
+                && settings.content.testing == Some(request)
+            {
+                settings.content.testing = None;
+                settings.content.judge(answer.as_ref().map(|_| ()).map_err(ToString::to_string));
+                settings.rebuild();
             }
-            Ok(Answer::Saved(saved)) => {
-                if let Some(path) = files.saved(saved) {
-                    self.boxes.remove(at);
-                    self.refresh();
-                    self.show(Report::Notice(format!("Exported to {}.", path.display())));
-                }
-            }
-            Ok(Answer::Transcribed(imported)) => self.transcribed(at, imported),
-            Ok(Answer::Read(body)) => match body.and_then(|body| self.runtime.import_item(&body)) {
-                Ok((kind, name)) => {
-                    self.boxes.remove(at);
-                    if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                        library.reveal(kind, name);
-                    }
-                    self.refresh();
-                }
-                Err(e) => self.refused(at, e.into()),
-            },
-            Ok(_) => {}
-            Err(e) => self.fail(e.into()),
         }
     }
 
-    fn refused(&mut self, at: usize, failure: Failure) {
-        match &mut self.boxes[at] {
-            Surface::Files(files) if failure.refusal => files.note = Some(failure.text),
-            _ => self.fail(failure),
-        }
-    }
-
-    fn transcribed(&mut self, at: usize, imported: runtime::Result<runtime::Imported>) {
-        let imported = match imported {
-            Ok(imported) => imported,
-            Err(e) => return self.refused(at, e.into()),
-        };
+    fn transcribed(&mut self, at: usize, imported: runtime::Imported) {
         self.boxes.remove(at);
         self.refresh();
         if let (Some(Surface::Picker(picker)), Some(first)) = (self.boxes.last_mut(), imported.chats.first()) {

@@ -592,9 +592,8 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     press(&mut app, &[KeyCode::Esc]);
     assert!(!tree(&mut app).searching(), "esc ends the search at once");
     assert_eq!(tree_box(&mut app).1, TREE_ROWS, "and brings the tree back");
-    let dropped = DROPPED_SEARCHES.with(Cell::get);
     drop(held);
-    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) == dropped + 5);
+    settle(&mut app);
     assert_eq!(tree_box(&mut app).1, TREE_ROWS, "cleared, its result arrives and is dropped");
     assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 5, "every search stopped before its rows");
 
@@ -647,9 +646,8 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     type_text(&mut app, "first");
     app.perform(Action::SwitchLeaf(Some(Spot::owned(turns[6]))));
     assert!(app.boxes.is_empty(), "the tree closed while it searched");
-    let dropped = DROPPED_SEARCHES.with(Cell::get);
     drop(held);
-    wait_until(&mut app, |_| DROPPED_SEARCHES.with(Cell::get) == dropped + 5);
+    settle(&mut app);
     assert!(app.boxes.is_empty(), "its result arrives and is dropped");
     assert_eq!(stopped.load(std::sync::atomic::Ordering::SeqCst), 5, "every search stopped with the tree");
     command(&mut app, "/tree");
@@ -658,21 +656,23 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let (mut app, events) = start("tree-searching-strays");
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
-    let dropped = DROPPED_SEARCHES.with(Cell::get);
+    let strays = [u64::MAX - 1, u64::MAX];
     let stray = |request| StreamEvent::Answered { request, answer: Answer::Searched(None) };
-    for error in [Error::ChatNotLoaded, Error::ApiKeyRequired] {
+    for (error, request) in [Error::ChatNotLoaded, Error::ApiKeyRequired].into_iter().zip(strays) {
+        app.pending.insert(request, Awaiting::Box);
         events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error }).unwrap();
-        events.send(stray(0)).unwrap();
+        events.send(stray(request)).unwrap();
     }
+    let unanswered = |app: &App| strays.iter().filter(|request| app.pending.contains_key(request)).count();
     type_text(&mut app, "first");
     assert_eq!(tree_box(&mut app).1[1..], ["❯   user: first question", "    assistant: first answer"]);
     assert_eq!(
-        (app.notice.clone(), DROPPED_SEARCHES.with(Cell::get) - dropped),
-        (None, 0),
+        (app.notice.clone(), unanswered(&app)),
+        (None, 2),
         "the events that came while it waited are not handled inside the key"
     );
     app.drain_events();
-    assert_eq!(DROPPED_SEARCHES.with(Cell::get) - dropped, 2, "none lost");
+    assert_eq!(unanswered(&app), 0, "none lost");
     assert_eq!(
         app.notice,
         Some(Report::Failure(Error::ApiKeyRequired.to_string())),

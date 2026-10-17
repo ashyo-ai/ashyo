@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use ashyo::config::{ColorScheme, Kind, Ui};
-use ashyo::runtime::{self, Runtime};
+use ashyo::runtime::{self, Answer, Runtime};
 use ashyo::transcript::Include;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
@@ -27,6 +27,19 @@ pub enum Surface {
     Picker(Picker),
     Tree(Box<Tree>),
     Files(Box<Files>),
+}
+
+pub enum Answered {
+    Kept,
+    Failed(runtime::Error),
+    Closed(runtime::Error),
+    Exported(PathBuf),
+    Transcribed(runtime::Imported),
+    Imported(Kind, String),
+}
+
+fn kept(result: runtime::Result<()>) -> Answered {
+    result.map_or_else(Answered::Failed, |()| Answered::Kept)
 }
 
 impl Surface {
@@ -316,17 +329,45 @@ impl Surface {
         }
     }
 
-    pub fn pick(&mut self, runtime: &Runtime, path: PathBuf) -> runtime::Result<Option<u64>> {
+    pub fn pick(&mut self, runtime: &Runtime, path: PathBuf) -> Option<(u64, runtime::Result<()>)> {
         match self {
-            Surface::Files(files) => files.pick(runtime, path).map(Some),
-            _ => Ok(None),
+            Surface::Files(files) => Some(files.pick(runtime, path)),
+            _ => None,
         }
     }
 
-    pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> runtime::Result<Option<u64>> {
+    pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> Option<(u64, runtime::Result<()>)> {
         match self {
-            Surface::Files(files) => files.save(runtime, path, replace).map(Some),
-            _ => Ok(None),
+            Surface::Files(files) => Some(files.save(runtime, path, replace)),
+            _ => None,
+        }
+    }
+
+    pub fn awaits(&self, request: u64) -> bool {
+        match self {
+            Surface::Settings(settings) => settings.awaits(request),
+            Surface::Library(library) => library.awaits(request),
+            Surface::Inspector(inspector) => inspector.awaits(request),
+            Surface::Tree(tree) => tree.awaits(request),
+            Surface::Files(files) => files.awaits(request),
+            Surface::Itemization(_) | Surface::Picker(_) => false,
+        }
+    }
+
+    pub fn answer(&mut self, runtime: &Runtime, answer: runtime::Result<Answer>) -> Answered {
+        match self {
+            Surface::Settings(settings) => kept(settings.answer(answer)),
+            Surface::Library(library) => kept(library.answer(answer)),
+            Surface::Inspector(inspector) => inspector.answer(answer),
+            Surface::Tree(tree) => {
+                tree.answered(match answer {
+                    Ok(Answer::Searched(rows)) => rows,
+                    _ => None,
+                });
+                Answered::Kept
+            }
+            Surface::Files(files) => files.answer(runtime, answer),
+            Surface::Itemization(_) | Surface::Picker(_) => Answered::Kept,
         }
     }
 }

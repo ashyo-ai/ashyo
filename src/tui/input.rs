@@ -7,7 +7,9 @@ use ratatui::layout::Rect;
 use serde_json::Value;
 use uuid::Uuid;
 
-use super::app::{Action, App, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection};
+use super::app::{
+    Action, App, Awaiting, Capture, Command, Drag, End, Failure, Focus, Generate, Input, Listing, Selection,
+};
 use super::chat::{Chat, Rows};
 use super::clipboard;
 use super::commands::{
@@ -435,7 +437,7 @@ impl App {
         self.dock = match source {
             Some(Source::History) => Dock::history(&self.history, text, self.wall_now()),
             Some(Source::Models(models, current)) => Some(Dock::models(models, current, text)),
-            Some(Source::Loading(request, current)) => Some(Dock::loading(request, current)),
+            Some(Source::Loading(request)) => Some(Dock::loading(request)),
             _ => Dock::derive(text, temporary, inspector),
         };
         if !open && self.dock_room() == 0 {
@@ -472,7 +474,8 @@ impl App {
         }
         let (id, current) = (chat.id.clone(), chat.status.model.clone());
         let request = self.start_listing(Listing::Chat(id));
-        self.dock = Some(Dock::loading(request, current));
+        self.pending.insert(request, Awaiting::Dock(current));
+        self.dock = Some(Dock::loading(request));
     }
 
     fn history_key(&mut self, up: bool) -> bool {
