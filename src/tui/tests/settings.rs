@@ -1226,9 +1226,8 @@ fn the_login_row_shows_the_login_state_and_its_choices() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(list_labels(&mut app), [LOG_OUT]);
     press(&mut app, &[KeyCode::Esc]);
-    settings(&mut app).content.logging_in =
-        Some(PendingLogin { request: u64::MAX, provider: codex::KEY, account: "Work".to_owned() });
-    settings(&mut app).rebuild();
+    let login = Login { request: u64::MAX, provider: codex::KEY, account: "Work".to_owned(), note: None };
+    settings(&mut app).show_login(Some(&login));
     assert_eq!(
         (value_of(&mut app, "Login", 0).0, color_of(&mut app, "Login")),
         ("Logging in…".to_owned(), Some(P.muted))
@@ -1290,8 +1289,8 @@ fn a_pending_login_outlives_its_box_and_shows_on_reopening() {
     assert_eq!(list_labels(&mut app), [CANCEL_LOGIN], "no second login to start");
     press(&mut app, &[KeyCode::Esc, KeyCode::Esc]);
     assert!(!app.boxes.iter().any(|surface| matches!(surface, Surface::Settings(_))));
-    app.runtime.cancel_request(app.login.as_ref().unwrap().request);
-    wait_until(&mut app, |app| app.login.is_none());
+    app.runtime.cancel_request(app.login().unwrap().request);
+    wait_until(&mut app, |app| app.login().is_none());
     assert_eq!(failure(&mut app).as_deref(), Some("Login cancelled."), "reported with no box open");
 }
 

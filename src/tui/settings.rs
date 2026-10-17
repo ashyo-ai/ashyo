@@ -69,11 +69,12 @@ impl Category {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingLogin {
+#[derive(Debug, Clone)]
+pub struct Login {
     pub request: u64,
     pub provider: ProviderKey,
     pub account: String,
+    pub note: Option<String>,
 }
 
 pub struct Settings {
@@ -86,8 +87,7 @@ pub struct Settings {
     pub verdict: Option<Result<(), String>>,
     pub judged: Option<Status>,
     pub testing: Option<u64>,
-    pub logging_in: Option<PendingLogin>,
-    pub login_note: Option<String>,
+    pub login: Option<Login>,
     pub logging_out: Option<u64>,
 }
 
@@ -145,8 +145,7 @@ impl Board<Settings> {
             verdict: None,
             judged: None,
             testing: None,
-            logging_in: None,
-            login_note: None,
+            login: None,
             logging_out: None,
         }))
     }
@@ -177,6 +176,11 @@ impl Board<Settings> {
         if self.content.observe(runtime.transport_status()) {
             self.rebuild();
         }
+    }
+
+    pub fn show_login(&mut self, login: Option<&Login>) {
+        self.content.login = login.cloned();
+        self.rebuild();
     }
 
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
@@ -533,7 +537,7 @@ impl Settings {
                 Row::field(API_KEY, shown, edit).note(KEY_NOTE)
             }
             CredentialRow::Login { account, logged_in } => {
-                let login = self.logging_in.as_ref();
+                let login = self.login.as_ref();
                 let pending = login.is_some_and(|login| login.provider == provider && login.account == *account);
                 let (shown, state) = match (login, pending, logged_in) {
                     (_, true, _) => (LOGGING_IN, LOGIN_PENDING),
@@ -545,7 +549,7 @@ impl Settings {
                 let edit = Field::new(target, Control::Login, json!(state));
                 let row = Row::field(LOGIN, shown, edit);
                 match login {
-                    Some(_) if pending => row.note_if(self.login_note.clone()).color(P.muted),
+                    Some(login) if pending => row.note_if(login.note.clone()).color(P.muted),
                     Some(login) => row.note(login_under_way(&login.account)),
                     None => row,
                 }

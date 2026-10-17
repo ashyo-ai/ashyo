@@ -16,7 +16,7 @@ use super::frame::Footer;
 use super::inspector::{Inspector, Itemization};
 use super::library::Library;
 use super::picker::{Entry, Picker};
-use super::settings::Settings;
+use super::settings::{Login, Settings};
 use super::tree::{Kept, Tree};
 
 pub enum Surface {
@@ -307,6 +307,12 @@ impl Surface {
     pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
         if let Surface::Settings(settings) = self {
             settings.ask_switch(kind, name);
+        }
+    }
+
+    pub fn show_login(&mut self, login: Option<&Login>) {
+        if let Surface::Settings(settings) = self {
+            settings.show_login(login);
         }
     }
 

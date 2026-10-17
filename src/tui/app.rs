@@ -28,7 +28,7 @@ use super::files::{self, ChatExport, Files, Pick};
 use super::inspector::{Inspector, Itemization};
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
-use super::settings::{PendingLogin, Settings, login_under_way};
+use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
 use super::transcript::Kept;
 use super::tree::Tree;
@@ -240,7 +240,7 @@ pub enum Awaiting {
     Box,
     Branch(String),
     Dock(Option<String>),
-    Login(PendingLogin),
+    Login(Login),
     Logout,
     Test,
 }
@@ -278,8 +278,6 @@ pub struct App {
     pub notice: Option<Report>,
     pub notice_drawn: bool,
     pub refusal: Option<String>,
-    pub login: Option<PendingLogin>,
-    pub login_note: Option<String>,
     pub quit: bool,
     flushed: bool,
     pub saving: Vec<(String, String)>,
@@ -361,6 +359,13 @@ fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, Failure> {
     serde_json::from_value(value).map_err(|e| Failure::refusal(e.to_string()))
 }
 
+fn login_in(pending: &HashMap<u64, Awaiting>) -> Option<&Login> {
+    pending.values().find_map(|awaiting| match awaiting {
+        Awaiting::Login(login) => Some(login),
+        _ => None,
+    })
+}
+
 impl App {
     pub fn new(runtime: Arc<Runtime>, events: Receiver<StreamEvent>) -> App {
         let ui = runtime.config().ui;
@@ -397,8 +402,6 @@ impl App {
             notice: None,
             notice_drawn: false,
             refusal: None,
-            login: None,
-            login_note: None,
             quit: false,
             flushed: false,
             saving: Vec::new(),
@@ -602,6 +605,17 @@ impl App {
         (self.clock)()
     }
 
+    pub fn login(&self) -> Option<&Login> {
+        login_in(&self.pending)
+    }
+
+    fn show_login(&mut self) {
+        let login = login_in(&self.pending);
+        for surface in &mut self.boxes {
+            surface.show_login(login);
+        }
+    }
+
     pub fn run(&mut self, command: Command) {
         match command {
             Command::None => {}
@@ -793,13 +807,9 @@ impl App {
             }
             Action::OpenSettings => {
                 let chat = self.chat.as_ref().map(|chat| chat.id.clone());
-                let mut settings = Board::settings(&runtime, chat)?;
-                if self.login.is_some() {
-                    settings.content.logging_in = self.login.clone();
-                    settings.content.login_note = self.login_note.clone();
-                    settings.rebuild();
-                }
-                self.boxes.push(Surface::Settings(Box::new(settings)));
+                let mut settings = Surface::Settings(Box::new(Board::settings(&runtime, chat)?));
+                settings.show_login(self.login());
+                self.boxes.push(settings);
             }
             Action::Set(target, value) => {
                 self.set(target, value)?;
@@ -911,19 +921,15 @@ impl App {
                 self.answered(|mode| matches!(mode, Mode::Edit(_)));
             }
             Action::Login { provider, account, method } => {
-                let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
+                if !matches!(self.boxes.last(), Some(Surface::Settings(_))) {
                     return Ok(());
-                };
-                if let Some(login) = &self.login {
+                }
+                if let Some(login) = self.login() {
                     return Err(Failure::refusal(login_under_way(&login.account)));
                 }
                 let request = runtime.start_login(provider, &account, method);
-                let login = PendingLogin { request, provider, account };
-                self.pending.insert(request, Awaiting::Login(login.clone()));
-                settings.content.logging_in = Some(login.clone());
-                settings.content.login_note = None;
-                self.login = Some(login);
-                self.login_note = None;
+                self.pending.insert(request, Awaiting::Login(Login { request, provider, account, note: None }));
+                self.show_login();
             }
             Action::Logout { provider, account } => {
                 let Some(Surface::Settings(settings)) = self.boxes.last_mut() else {
@@ -934,7 +940,7 @@ impl App {
                 settings.content.logging_out = Some(request);
             }
             Action::CancelLogin => {
-                if let Some(login) = &self.login {
+                if let Some(login) = self.login() {
                     runtime.cancel_request(login.request);
                 }
             }
@@ -1601,16 +1607,9 @@ impl App {
             }
             StreamEvent::Answered { request, answer } => self.answer(request, Ok(answer)),
             StreamEvent::Notice { request, text } => {
-                if self.login.as_ref().is_some_and(|login| login.request == request) {
-                    self.login_note = Some(text.clone());
-                }
-                for surface in &mut self.boxes {
-                    if let Surface::Settings(settings) = surface
-                        && pending(&settings.content, request)
-                    {
-                        settings.content.login_note = Some(text.clone());
-                        settings.rebuild();
-                    }
+                if let Some(Awaiting::Login(login)) = self.pending.get_mut(&request) {
+                    login.note = Some(text);
+                    self.show_login();
                 }
             }
             StreamEvent::Refused { request, error } => self.answer(request, Err(error)),
@@ -1686,21 +1685,19 @@ impl App {
                     Err(e) => self.fail(e.into()),
                 }
             }
-            Awaiting::Login(login) => {
-                self.login = None;
-                self.login_note = None;
-                self.logged(answer, |settings| {
-                    if settings.logging_in.take_if(|pending| *pending == login).is_some() {
-                        settings.login_note = None;
-                    }
-                });
+            Awaiting::Login(_) => {
+                self.show_login();
+                self.logged(answer);
             }
             Awaiting::Logout => {
-                let out = |settings: &Settings| settings.logging_out == Some(request);
-                if self.boxes.iter().any(|surface| matches!(surface, Surface::Settings(board) if out(&board.content))) {
-                    self.logged(answer, |settings| {
-                        settings.logging_out.take_if(|out| *out == request);
-                    });
+                let mut awaited = false;
+                for surface in &mut self.boxes {
+                    if let Surface::Settings(settings) = surface {
+                        awaited |= settings.content.logging_out.take_if(|out| *out == request).is_some();
+                    }
+                }
+                if awaited {
+                    self.logged(answer);
                 }
             }
             Awaiting::Test => self.tested(request, answer),
@@ -1731,12 +1728,7 @@ impl App {
         }
     }
 
-    fn logged(&mut self, answer: runtime::Result<Answer>, end: impl Fn(&mut Settings)) {
-        for surface in &mut self.boxes {
-            if let Surface::Settings(settings) = surface {
-                end(&mut settings.content);
-            }
-        }
+    fn logged(&mut self, answer: runtime::Result<Answer>) {
         self.refresh();
         if let Err(e) = answer {
             self.fail(e.into());
@@ -1823,10 +1815,6 @@ fn rename_in(transcript: &mut Transcript, renamed: &HashMap<Uuid, Uuid>) {
             }
         }
     }
-}
-
-fn pending(settings: &Settings, request: u64) -> bool {
-    (settings.logging_in.as_ref()).is_some_and(|login| login.request == request)
 }
 
 fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<SettingsPatch, Failure> {

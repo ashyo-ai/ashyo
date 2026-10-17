@@ -54,7 +54,7 @@ use super::markdown::{Flags, Rendering};
 use super::picker::{EXPORT, IMPORT, Mode, Row};
 use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
-use super::settings::{CATEGORIES, Category, NO_ACCOUNT, PendingLogin, Settings};
+use super::settings::{CATEGORIES, Category, Login, NO_ACCOUNT, Settings};
 use super::surface::Surface;
 use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
@@ -1359,16 +1359,17 @@ fn device_issuer() -> Held {
 }
 
 fn wait_for_login_note(app: &mut App) {
+    let noted = |login: &Option<Login>| login.as_ref().is_some_and(|login| login.note.is_some());
     wait_until(
         app,
-        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if settings.content.login_note.is_some()),
+        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if noted(&settings.content.login)),
     );
 }
 
 fn wait_for_login_end(app: &mut App) {
     wait_until(
         app,
-        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if settings.content.logging_in.is_none()),
+        |app| matches!(app.boxes.last(), Some(Surface::Settings(settings)) if settings.content.login.is_none()),
     );
 }
 
