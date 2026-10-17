@@ -148,6 +148,10 @@ fn shown_transcript(app: &App) -> &Transcript {
     app.transcript().expect("a chat is shown")
 }
 
+fn shown_session(app: &App) -> &Session {
+    app.shown.as_ref().expect("a chat is shown")
+}
+
 fn set_live(app: &mut App, generate: Generate) {
     let started = app.now();
     shown_chat_mut(app).live = Some(Live::new(generate, started));
@@ -672,8 +676,8 @@ fn mark(app: &mut App, index: usize) {
 
 fn mark_at_top(app: &mut App, index: usize) {
     mark(app, index);
-    app.lay_out_transcript();
     let (session, look, visible) = app.session().expect("a chat is shown");
+    session.lay_out(&look, visible);
     let blocks = &session.transcript.blocks;
     let start = blocks.start(session.chat.block_at(blocks, index).unwrap());
     session.place_window(start, &look, visible);
@@ -682,7 +686,7 @@ fn mark_at_top(app: &mut App, index: usize) {
 fn popup(app: &App) -> Option<&Popup> {
     match app.boxes.last() {
         Some(surface) => surface.popup(),
-        None => app.menu.as_ref().map(|menu| &menu.popup),
+        None => app.menu().map(|menu| &menu.popup),
     }
 }
 
@@ -1416,7 +1420,9 @@ fn find(app: &mut App, query: &str) {
 }
 
 fn window_blocks(app: &mut App) -> usize {
-    let mut shown: Vec<usize> = app.window().iter().map(|((at, _), ..)| *at).collect();
+    let scheme = app.scheme();
+    let (session, look, visible) = app.session().expect("a chat is shown");
+    let mut shown: Vec<usize> = session.window(&look, visible, scheme).iter().map(|((at, _), ..)| *at).collect();
     shown.dedup();
     shown.len()
 }

@@ -19,7 +19,7 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::board::{Board, Choosing, Mode};
-use super::chat::{self, Batch, Blocks, Chat, Key, Look, Match, Stamp};
+use super::chat::{Batch, Blocks, Chat, Key, Look, Match, Stamp};
 use super::completion::Dock;
 use super::composer::Composer;
 use super::editor::Editor;
@@ -31,7 +31,6 @@ use super::popup::Popup;
 use super::session::Session;
 use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
-use super::transcript::Kept;
 use super::tree::Tree;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,11 +259,8 @@ pub struct App {
     pub recall: Option<(usize, String)>,
     history_failed: Option<String>,
     refresh_failed: Option<String>,
-    pub kept: Option<Kept>,
-    pub selection: Selection,
     pub drag: Option<Drag>,
     pub quit_prompt: Option<Focus>,
-    pub menu: Option<MessageMenu>,
     pub search: Option<Editor>,
     pub prompt_offset: usize,
     pub quit_armed: Option<Instant>,
@@ -383,11 +379,8 @@ impl App {
             recall: None,
             history_failed: None,
             refresh_failed: None,
-            kept: None,
-            selection: Selection::default(),
             drag: None,
             quit_prompt: None,
-            menu: None,
             search: None,
             prompt_offset: 0,
             quit_armed: None,
@@ -454,6 +447,10 @@ impl App {
 
     pub fn transcript_mut(&mut self) -> Option<&mut Transcript> {
         self.shown.as_mut().map(|session| &mut session.transcript)
+    }
+
+    pub fn menu(&self) -> Option<&MessageMenu> {
+        self.shown.as_ref()?.menu.as_ref()
     }
 
     pub fn live(&self) -> Option<&Live> {
@@ -531,22 +528,6 @@ impl App {
         if let (Some(kept), Some(chat)) = (surface.put_away(), self.chat_mut()) {
             chat.tree = Some(kept);
         }
-    }
-
-    fn reproject(&mut self) -> Outcome {
-        let focused = self.focus == Focus::Transcript;
-        let Some(Session { chat, transcript }) = &mut self.shown else {
-            return Ok(());
-        };
-        chat.reproject(&self.runtime)?;
-        chat.reset_mark(focused);
-        chat.edit = None;
-        transcript.anchor = None;
-        transcript.top = 0;
-        transcript.pinned = true;
-        self.menu = None;
-        self.selection = Selection::default();
-        Ok(())
     }
 
     fn close_picker(&mut self) {
@@ -797,12 +778,18 @@ impl App {
                 self.close_tree();
                 let id = self.chat_id()?;
                 runtime.switch_leaf(&id, spot.as_ref())?;
-                self.reproject()?;
+                let focused = self.focus == Focus::Transcript;
+                if let Some(session) = &mut self.shown {
+                    session.reproject(&runtime, focused)?;
+                }
             }
             Action::RestartChat => {
                 self.close_tree();
                 runtime.restart_chat(&self.chat_id()?)?;
-                self.reproject()?;
+                let focused = self.focus == Focus::Transcript;
+                if let Some(session) = &mut self.shown {
+                    session.reproject(&runtime, focused)?;
+                }
             }
             Action::LabelTurn(spot, label) => {
                 let labelled = runtime.label_turn(&self.chat_id()?, &spot, &label)?;
@@ -1051,41 +1038,26 @@ impl App {
     }
 
     fn branched(&mut self, chat_id: &str, request: u64, answer: runtime::Result<Answer>) {
-        let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
-        let Some(Session { chat, transcript }) = self.open_session_mut(chat_id) else {
+        let Some(session) = self.open_session_mut(chat_id) else {
             return;
         };
-        let Some((_, branching)) = chat.pending.take_if(|(awaited, _)| *awaited == request) else {
+        let Some((_, branching)) = session.chat.pending.take_if(|(awaited, _)| *awaited == request) else {
             return;
         };
         let branch = match answer {
             Ok(Answer::Branched(branch)) => *branch,
             Ok(_) => return,
             Err(error) => {
-                let id = chat.id.clone();
+                let id = session.chat.id.clone();
                 return self.report_on(&id, Failure::from(error).shown());
             }
         };
-        let renamed = chat.branched(branch);
-        rename_in(transcript, &renamed);
+        let renamed = session.chat.branched(branch);
+        session.rename(&renamed);
         if matches!(branching, Branching::Move(..)) {
-            transcript.follow = true;
-        }
-        if shown {
-            self.rename_shown(&renamed);
+            session.transcript.follow = true;
         }
         self.refresh();
-    }
-
-    fn rename_shown(&mut self, renamed: &HashMap<Uuid, Uuid>) {
-        for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
-            chat::rename(&mut end.key, renamed);
-        }
-        for turn in self.menu.iter_mut().flat_map(|menu| &mut menu.turns) {
-            if let Some(&copy) = renamed.get(turn) {
-                *turn = copy;
-            }
-        }
     }
 
     fn creatable(&mut self) -> bool {
@@ -1105,9 +1077,9 @@ impl App {
 
     fn start_opening(&mut self, id: String) {
         match self.shown.take() {
-            Some(session) if session.chat.view.temporary => {
+            Some(mut session) if session.chat.view.temporary => {
+                session.park();
                 self.temporary = Some(session);
-                self.selection = Selection::default();
             }
             shown => {
                 self.shown = shown;
@@ -1178,7 +1150,7 @@ impl App {
     fn lay_down(&mut self) {
         while let Some(at) = self.laying.iter().position(|(_, laying)| laying.is_finished()) {
             let (id, laying) = self.laying.remove(at);
-            self.kept = None;
+            self.shown.iter_mut().for_each(Session::unkeep);
             let laid = laying.join().unwrap_or(Err(runtime::Error::Panicked("layout")));
             self.laid(&id, laid.map_err(Failure::from));
         }
@@ -1211,7 +1183,8 @@ impl App {
 
     fn lay_parked(&mut self, chat_id: &str) {
         let (screen, now, ui) = (self.size.0, self.now(), &self.ui);
-        let Some(Session { chat, transcript }) = self.parked.iter_mut().find(|parked| parked.chat.id == chat_id) else {
+        let Some(Session { chat, transcript, .. }) = self.parked.iter_mut().find(|parked| parked.chat.id == chat_id)
+        else {
             return;
         };
         if let Some(next) = chat.arrange(&mut transcript.blocks, &look_at(chat, screen, now, ui)) {
@@ -1307,8 +1280,6 @@ impl App {
     fn show_chat(&mut self, session: Session) {
         self.drop_temporary();
         self.present(session);
-        self.selection = Selection::default();
-        self.menu = None;
         self.close_picker();
         self.set_focus(Focus::Composer);
     }
@@ -1320,22 +1291,20 @@ impl App {
     }
 
     fn leave_chat(&mut self) {
-        let Some(session) = self.shown.take() else {
+        let Some(mut session) = self.shown.take() else {
             return;
         };
-        self.selection = Selection::default();
         if session.chat.view.temporary {
             if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
                 self.fail(e.into());
             }
         } else {
+            session.park();
             self.parked.insert(0, session);
         }
     }
 
     fn show_next(&mut self) {
-        self.selection = Selection::default();
-        self.menu = None;
         self.set_focus(Focus::Composer);
         if !self.parked.is_empty() {
             let session = self.parked.remove(0);
@@ -1346,13 +1315,12 @@ impl App {
     }
 
     fn put(&mut self, turn: TurnView) {
-        let Some(Session { chat, transcript }) = &mut self.shown else {
+        let Some(session) = &mut self.shown else {
             return;
         };
-        let renamed = chat.put(turn);
+        let renamed = session.chat.put(turn);
         if !renamed.is_empty() {
-            rename_in(transcript, &renamed);
-            self.rename_shown(&renamed);
+            session.rename(&renamed);
         }
     }
 
@@ -1545,7 +1513,7 @@ impl App {
     }
 
     pub fn handle_event(&mut self, event: StreamEvent) {
-        self.kept = None;
+        self.shown.iter_mut().for_each(Session::unkeep);
         match event {
             StreamEvent::Start { chat_id, turn } => {
                 let Some(live) = self.open_chat_mut(&chat_id).and_then(|chat| chat.live.as_mut()) else {
@@ -1773,11 +1741,9 @@ impl App {
         let Some(turn) = turn else {
             return;
         };
-        if self.chat().is_some_and(|chat| chat.id == chat_id) {
-            return self.put(turn);
-        }
-        if let Some(Session { chat, transcript }) = self.open_session_mut(chat_id) {
-            rename_in(transcript, &chat.put(turn));
+        if let Some(session) = self.open_session_mut(chat_id) {
+            let renamed = session.chat.put(turn);
+            session.rename(&renamed);
         }
     }
 
@@ -1791,20 +1757,6 @@ impl App {
         }
         self.refresh();
         self.close_failed();
-    }
-}
-
-fn rename_in(transcript: &mut Transcript, renamed: &HashMap<Uuid, Uuid>) {
-    transcript.blocks.rename(renamed);
-    if let Some((key, _)) = &mut transcript.anchor {
-        chat::rename(key, renamed);
-    }
-    for (turn, message, _) in &mut transcript.matches {
-        for id in [turn, message] {
-            if let Some(&copy) = renamed.get(id) {
-                *id = copy;
-            }
-        }
     }
 }
 
@@ -1838,7 +1790,6 @@ impl App {
         let name = |id: &String| self.runtime.catalog_entry(id).map_or_else(|| id.clone(), |entry| entry.display_name);
         self.saving = self.runtime.unwritten().iter().map(|id| (id.clone(), name(id))).collect();
         self.boxes.clear();
-        self.menu = None;
         self.search = None;
         self.quit_prompt = None;
         if self.saving.is_empty() {

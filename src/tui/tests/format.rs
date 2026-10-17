@@ -902,7 +902,8 @@ fn a_delta_rewraps_only_the_rows_it_changed_into_the_rows_a_full_wrap_gives() {
         for (n, piece) in prose.iter().chain(&fence).enumerate() {
             app.handle_event(delta(&id, turn.id, piece));
             let (rows, built) = (chat::WRAPPED_ROWS.with(Cell::get), chat::BUILT_BLOCKS.with(Cell::get));
-            app.lay_out_transcript();
+            let (session, look, visible) = app.session().expect("a chat is shown");
+            session.lay_out(&look, visible);
             assert_eq!(chat::BUILT_BLOCKS.with(Cell::get), built, "the streamed block measured from its body");
             draw(&mut app, 60, 30);
             if (1..prose.len()).contains(&n) {

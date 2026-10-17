@@ -126,11 +126,11 @@ impl App {
             }
             _ => {}
         }
-        self.kept = None;
+        self.shown.iter_mut().for_each(Session::unkeep);
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
-        self.kept = None;
+        self.shown.iter_mut().for_each(Session::unkeep);
         if self.capture_key(&key) || self.too_small() {
             return;
         }
@@ -156,7 +156,7 @@ impl App {
         if self.focus == Focus::Composer && self.dock.is_some() && self.dock_key(&key) {
             return;
         }
-        if self.menu.is_some() && !control(&key, 'c') {
+        if self.menu().is_some() && !control(&key, 'c') {
             return self.menu_key(key);
         }
         if self.focus == Focus::Transcript && self.edit_key(&key) {
@@ -245,21 +245,23 @@ impl App {
         if !self.boxes.is_empty() {
             return self.boxes.last().and_then(Surface::text).is_some();
         }
-        self.selection.on || self.composer.editor.selection().is_some()
+        self.shown.as_ref().is_some_and(|session| session.selection.on) || self.composer.editor.selection().is_some()
     }
 
     pub fn selected_text(&self) -> Option<String> {
         if !self.boxes.is_empty() {
             return self.boxes.last().and_then(Surface::text).map(str::to_owned);
         }
-        if self.selection.on {
+        if self.shown.as_ref().is_some_and(|session| session.selection.on) {
             return Some(self.transcript_text());
         }
         self.composer.editor.selected_text().map(str::to_owned)
     }
 
     fn transcript_text(&self) -> String {
-        let (Some(Session { chat, transcript }), Some((start, end))) = (&self.shown, self.selection_bounds()) else {
+        let Some((Session { chat, transcript, .. }, (start, end))) =
+            self.shown.as_ref().and_then(|session| Some((session, session.selection_bounds()?)))
+        else {
             return String::new();
         };
         let blocks = &transcript.blocks;
@@ -315,7 +317,9 @@ impl App {
         match self.boxes.last_mut() {
             Some(surface) => surface.clear_selection(),
             None => {
-                self.selection = Selection::default();
+                if let Some(session) = &mut self.shown {
+                    session.selection = Selection::default();
+                }
                 self.composer.editor.clear_selection();
             }
         }
@@ -347,7 +351,9 @@ impl App {
                 self.composer.edit(EditKind::Other, |editor| {
                     editor.delete_selection();
                 });
-                self.selection = Selection::default();
+                if let Some(session) = &mut self.shown {
+                    session.selection = Selection::default();
+                }
                 self.derive_dock();
                 return true;
             }
@@ -584,7 +590,7 @@ impl App {
             editor.insert_str(&text.replace(['\r', '\n'], " "));
             return;
         }
-        if self.quit_prompt.is_some() || self.menu.is_some() {
+        if self.quit_prompt.is_some() || self.menu().is_some() {
             return;
         }
         let text = line_breaks(text);
@@ -831,7 +837,7 @@ impl App {
     }
 
     fn handle_mouse(&mut self, mouse: MouseEvent) {
-        if self.too_small() || self.menu.is_some() {
+        if self.too_small() || self.menu().is_some() {
             return;
         }
         let (x, y) = (mouse.column, mouse.row);
@@ -876,14 +882,15 @@ impl App {
     }
 
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
-        let view = self.transcript()?;
+        let session = self.shown.as_ref()?;
+        let view = &session.transcript;
         let blocks = &view.blocks;
         let (at, row) = blocks.locate((view.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
         let block = &blocks.list()[at];
-        let kept = self.kept().and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row)));
-        let placed = match kept {
+        let kept = session.kept(&self.look(), usize::from(self.layout.transcript), self.scheme());
+        let placed = match kept.and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row))) {
             Some((_, each, _)) => each.x,
-            None => self.chat().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
+            None => session.chat.block_rows(block, &self.look()).rows.get(row).and_then(|each| each.x),
         };
         let start = placed.map_or(self.transcript_left(), |x| x as u16);
         Some(End { key: block.key, at, row, column: usize::from(x.saturating_sub(start)) })
@@ -911,7 +918,9 @@ impl App {
             self.set_focus(Focus::Transcript);
             if let Some(cell) = cell {
                 self.mark_at(y);
-                self.selection = Selection { anchor: cell.clone(), head: cell, on: false };
+                if let Some(session) = &mut self.shown {
+                    session.selection = Selection { anchor: cell.clone(), head: cell, on: false };
+                }
                 self.drag = Some(Drag::Transcript);
             }
         } else if y < layout.refusal_top() {
@@ -943,8 +952,11 @@ impl App {
                 } else {
                     y
                 };
-                self.selection.head = self.transcript_cell(x, y);
-                self.selection.on = self.selection.anchor != self.selection.head;
+                let head = self.transcript_cell(x, y);
+                if let Some(Session { selection, .. }) = &mut self.shown {
+                    selection.head = head;
+                    selection.on = selection.anchor != selection.head;
+                }
             }
             Some(Drag::Box) => {
                 let window = self.box_content().0;
@@ -957,8 +969,10 @@ impl App {
     }
 
     fn release(&mut self) {
-        if self.drag.take() == Some(Drag::Transcript) {
-            self.selection.on = self.selection.anchor != self.selection.head;
+        if self.drag.take() == Some(Drag::Transcript)
+            && let Some(Session { selection, .. }) = &mut self.shown
+        {
+            selection.on = selection.anchor != selection.head;
         }
     }
 }

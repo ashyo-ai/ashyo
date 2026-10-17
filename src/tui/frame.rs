@@ -8,7 +8,7 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
-use super::app::{App, End, Focus, Report};
+use super::app::{App, Focus, Report, Selection};
 use super::chat::Page;
 use super::commands::{COMMANDS, argument_hint};
 use super::completion::{LIMIT, LOADING_MODELS, NO_MODELS, Source};
@@ -17,7 +17,6 @@ use super::scroll::{draw_lines, draw_list, follow_row, scrollbar};
 use super::status;
 use super::surface::Surface;
 use super::theme::{self, P, band, bold, fg};
-use super::transcript::Point;
 
 pub const MIN_WIDTH: u16 = 24;
 pub const MIN_HEIGHT: u16 = 12;
@@ -292,7 +291,9 @@ impl App {
         frame.buffer_mut().set_style(area, theme::screen());
         if (area.width, area.height) != self.size {
             self.size = (area.width, area.height);
-            self.selection = Default::default();
+            if let Some(session) = &mut self.shown {
+                session.selection = Selection::default();
+            }
         }
         if self.too_small() {
             return self.render_resize(frame);
@@ -338,7 +339,8 @@ impl App {
     fn render_transcript(&mut self, frame: &mut Frame) {
         let (w, _) = self.size;
         let region = Rect::new(0, 0, w, self.layout.transcript);
-        let Some(view) = self.transcript_mut() else {
+        let scheme = self.scheme();
+        let Some((session, look, visible)) = self.session() else {
             let waiting = match (self.saving.first(), self.opening.last()) {
                 (Some((_, name)), _) => Some(format!("Saving {name}…")),
                 (None, Some((_, name))) => Some(format!("Opening {name}…")),
@@ -350,25 +352,26 @@ impl App {
             }
             return;
         };
+        let view = &mut session.transcript;
         if view.current >= view.matches.len() {
             view.current = 0;
         }
         let follow = view.follow;
-        self.lay_out_transcript();
-        if follow && let Some((session, look, visible)) = self.session() {
+        session.lay_out(&look, visible);
+        if follow {
             session.follow(&look, visible);
         }
-        let mut shown = self.window();
-        if self.menu.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
-            self.show_marked();
-            shown = self.window();
+        let mut shown = session.window(&look, visible, scheme);
+        if session.menu.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
+            session.show_marked(&look, visible);
+            shown = session.window(&look, visible, scheme);
         }
+        let bounds = session.selection_bounds().filter(|_| session.selection.on);
+        let (top, total) = (session.transcript.top, session.transcript.blocks.total());
         let focused = self.focus == Focus::Transcript;
         let left = self.transcript_left();
         let bar = left - TRANSCRIPT_GUTTER;
         let text = self.transcript_width() as u16;
-        let bounds = self.selection_bounds().filter(|_| self.selection.on);
-        let (top, total) = self.transcript().map_or((0, 0), |view| (view.top, view.blocks.total()));
         let buffer = frame.buffer_mut();
         for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
@@ -403,15 +406,9 @@ impl App {
         }
         scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, top, total);
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
-        if let (Some(menu), Some(y)) = (&mut self.menu, anchor) {
+        if let (Some(menu), Some(y)) = (self.shown.as_mut().and_then(|session| session.menu.as_mut()), anchor) {
             menu.popup.draw(buffer, region, (left, y as u16));
         }
-    }
-
-    pub fn selection_bounds(&self) -> Option<(Point, Point)> {
-        let spot = |end: &Option<End>| end.as_ref().map(|end| (end.at, end.row, end.column));
-        let (a, b) = (spot(&self.selection.anchor)?, spot(&self.selection.head)?);
-        Some(if b < a { (b, a) } else { (a, b) })
     }
 
     fn render_activity(&self, frame: &mut Frame) {

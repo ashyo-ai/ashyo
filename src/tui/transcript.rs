@@ -6,7 +6,7 @@ use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
-use super::app::{App, Focus, MessageMenu, Selection};
+use super::app::{App, End, Focus, MessageMenu, Selection};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
 use super::format::{self, width};
@@ -92,7 +92,6 @@ type Editing = (u64, usize, Option<Range<usize>>);
 
 #[derive(PartialEq)]
 pub struct Shown {
-    chat: String,
     revised: u64,
     edit: Option<Editing>,
     mark: Option<(usize, usize)>,
@@ -146,6 +145,10 @@ fn turn_above(blocks: &Blocks, block: usize) -> Option<usize> {
     (0..=block).rev().find(|&at| matches!(list[at].key, Key::Turn(_)))
 }
 
+fn action_labels(chat: &Chat, turns: &[Uuid]) -> Vec<String> {
+    chat.actions(turns).iter().map(|action| action.label().to_owned()).collect()
+}
+
 fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
     let rows = chat.block_rows(&blocks.list()[at], look);
     blocks.measure(at, rows.rows.len());
@@ -153,8 +156,8 @@ fn built(chat: &Chat, blocks: &mut Blocks, at: usize, look: &Look) -> Rows {
 }
 
 impl Session {
-    pub fn lay_out(&mut self, look: &Look, visible: usize, selection: &mut Selection) {
-        let (chat, view) = (&self.chat, &mut self.transcript);
+    pub fn lay_out(&mut self, look: &Look, visible: usize) {
+        let (chat, view, selection) = (&self.chat, &mut self.transcript, &mut self.selection);
         let blocks = &mut view.blocks;
         let hint = blocks.locate(view.top).map_or(0, |(at, _)| at);
         let was = (view.anchor.as_ref()).and_then(|(key, row)| Some((blocks.place(key, hint)?, *row)));
@@ -227,14 +230,13 @@ impl Session {
     }
 
     fn shown(&self, look: &Look, visible: usize, scheme: ColorScheme) -> Option<Shown> {
-        let Session { chat, transcript: view } = self;
+        let Session { chat, transcript: view, .. } = self;
         if chat.live.is_some() {
             return None;
         }
         let edit =
             chat.edit.as_ref().map(|edit| (edit.editor.changed(), edit.editor.cursor(), edit.editor.selection()));
         Some(Shown {
-            chat: chat.id.clone(),
             revised: chat.revised(),
             edit,
             mark: chat.selection(),
@@ -255,7 +257,7 @@ impl Session {
     }
 
     fn highlighted(&self, shown: Vec<(Spot, Row)>) -> Vec<Drawn> {
-        let Session { chat, transcript: view } = self;
+        let Session { chat, transcript: view, .. } = self;
         let current = view.matches.get(view.current);
         let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
         let mut drawn = Vec::with_capacity(shown.len());
@@ -284,7 +286,15 @@ impl Session {
         drawn
     }
 
-    fn window(&mut self, look: &Look, visible: usize) -> Vec<Drawn> {
+    pub fn kept(&self, look: &Look, visible: usize, scheme: ColorScheme) -> Option<&[Drawn]> {
+        let (shown, rows) = self.kept.as_ref()?;
+        (self.shown(look, visible, scheme).as_ref() == Some(shown)).then_some(rows)
+    }
+
+    pub fn window(&mut self, look: &Look, visible: usize, scheme: ColorScheme) -> Vec<Drawn> {
+        if let Some(rows) = self.kept(look, visible, scheme) {
+            return rows.to_vec();
+        }
         let (chat, view) = (&self.chat, &mut self.transcript);
         let blocks = &mut view.blocks;
         let mut shown = VecDeque::new();
@@ -323,7 +333,9 @@ impl Session {
         view.anchor = first.map(|(at, row)| (blocks.list()[at].key, row));
         view.top = first.map_or(0, |(at, row)| blocks.start(at) + row);
         shown.truncate(visible);
-        self.highlighted(shown.into())
+        let drawn = self.highlighted(shown.into());
+        self.kept = self.shown(look, visible, scheme).map(|key| (key, drawn.clone()));
+        drawn
     }
 
     fn place_match(&mut self, look: &Look, visible: usize) {
@@ -381,6 +393,23 @@ impl Session {
         view.anchor = blocks.locate(view.top).map(|(at, row)| (blocks.list()[at].key, row));
     }
 
+    pub fn show_marked(&mut self, look: &Look, visible: usize) {
+        let Some(turn) = self.chat.marked() else {
+            return;
+        };
+        let blocks = &self.transcript.blocks;
+        if let Some(at) = self.chat.block_at(blocks, turn) {
+            let start = blocks.start(at);
+            self.place_window(start, look, visible);
+        }
+    }
+
+    pub fn selection_bounds(&self) -> Option<(Point, Point)> {
+        let spot = |end: &Option<End>| end.as_ref().map(|end| (end.at, end.row, end.column));
+        let (a, b) = (spot(&self.selection.anchor)?, spot(&self.selection.head)?);
+        Some(if b < a { (b, a) } else { (a, b) })
+    }
+
     fn bring_into_view(&mut self, turn: usize, look: &Look, visible: usize) {
         let (chat, view) = (&self.chat, &mut self.transcript);
         let Some(at) = chat.block_at(&view.blocks, turn) else {
@@ -413,48 +442,20 @@ impl App {
         Some((self.shown.as_mut()?, Look { width, page, focused, now, ui: &self.ui }, visible))
     }
 
-    pub fn lay_out_transcript(&mut self) {
-        let mut selection = std::mem::take(&mut self.selection);
-        if let Some((session, look, visible)) = self.session() {
-            session.lay_out(&look, visible, &mut selection);
-        }
-        self.selection = selection;
-    }
-
-    pub fn kept(&self) -> Option<&[Drawn]> {
-        let (shown, rows) = self.kept.as_ref()?;
-        let key = self.shown.as_ref()?.shown(&self.look(), usize::from(self.layout.transcript), self.scheme());
-        (key.as_ref() == Some(shown)).then_some(rows)
-    }
-
-    pub fn window(&mut self) -> Vec<Drawn> {
-        if let Some(rows) = self.kept() {
-            return rows.to_vec();
-        }
-        let scheme = self.scheme();
-        let Some((session, look, visible)) = self.session() else {
-            self.kept = None;
-            return Vec::new();
-        };
-        let drawn = session.window(&look, visible);
-        let key = session.shown(&look, visible, scheme);
-        self.kept = key.map(|key| (key, drawn.clone()));
-        drawn
-    }
-
     fn find(&mut self, query: &str) {
-        if !query.is_empty() {
-            self.lay_out_transcript();
-        }
-        let Some((Session { chat, transcript: view }, look, _)) = self.session() else {
+        let Some((session, look, visible)) = self.session() else {
             return;
         };
+        if !query.is_empty() {
+            session.lay_out(&look, visible);
+        }
+        let Session { chat, transcript: view, .. } = session;
         view.found = chat.stamp(look.ui);
         view.matches = if query.is_empty() { Vec::new() } else { chat.found(query, look.ui) };
     }
 
     fn step_from(&self, delta: isize) -> usize {
-        let Some(Session { chat, transcript: view }) = &self.shown else {
+        let Some(Session { chat, transcript: view, .. }) = &self.shown else {
             return 0;
         };
         let (top, visible) = (view.top, usize::from(self.layout.transcript));
@@ -476,7 +477,9 @@ impl App {
     }
 
     fn jump_message(&mut self, delta: isize) {
-        self.lay_out_transcript();
+        if let Some((session, look, visible)) = self.session() {
+            session.lay_out(&look, visible);
+        }
         let from = self.step_from(delta);
         let (Some(last), Some((session, look, visible))) = (self.last_turn(), self.session()) else {
             return;
@@ -487,7 +490,9 @@ impl App {
     }
 
     fn select(&mut self, delta: isize) {
-        self.lay_out_transcript();
+        if let Some((session, look, visible)) = self.session() {
+            session.lay_out(&look, visible);
+        }
         let from = self.step_from(delta);
         let (Some(last), Some(chat)) = (self.last_turn(), self.chat_mut()) else {
             return;
@@ -501,9 +506,11 @@ impl App {
     }
 
     pub fn page_mark(&mut self, up: bool) {
-        self.lay_out_transcript();
+        if let Some((session, look, visible)) = self.session() {
+            session.lay_out(&look, visible);
+        }
         let visible = usize::from(self.layout.transcript);
-        let (Some(last), Some(Session { chat, transcript })) = (self.last_turn(), &self.shown) else {
+        let (Some(last), Some(Session { chat, transcript, .. })) = (self.last_turn(), &self.shown) else {
             return;
         };
         let blocks = &transcript.blocks;
@@ -519,14 +526,16 @@ impl App {
     }
 
     fn extend_to(&mut self, first: bool) {
-        self.lay_out_transcript();
+        if let Some((session, look, visible)) = self.session() {
+            session.lay_out(&look, visible);
+        }
         if let Some(last) = self.last_turn() {
             self.reveal(if first { 0 } else { last });
         }
     }
 
     pub fn mark_at(&mut self, y: u16) {
-        let Some(Session { chat, transcript }) = &mut self.shown else {
+        let Some(Session { chat, transcript, .. }) = &mut self.shown else {
             return;
         };
         let blocks = &transcript.blocks;
@@ -569,8 +578,8 @@ impl App {
 
     fn scroll_end(&mut self, top: bool) {
         if top {
-            self.lay_out_transcript();
             if let Some((session, look, visible)) = self.session() {
+                session.lay_out(&look, visible);
                 session.place_window(0, &look, visible);
             }
         } else if let Some(view) = self.transcript_mut() {
@@ -658,40 +667,21 @@ impl App {
         session.place_match(&look, visible);
     }
 
-    pub fn docked_actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
-        self.chat().map_or_else(Vec::new, |chat| chat.actions(turns))
-    }
-
-    fn action_labels(&self, turns: &[Uuid]) -> Vec<String> {
-        self.docked_actions(turns).iter().map(|action| action.label().to_owned()).collect()
-    }
-
     pub fn relist_menu(&mut self) {
-        let Some(turns) = self.menu.as_ref().map(|menu| menu.turns.clone()) else {
+        let Some(Session { chat, menu, .. }) = &mut self.shown else {
             return;
         };
-        let labels = self.action_labels(&turns);
-        match &mut self.menu {
-            _ if labels.is_empty() => self.menu = None,
+        let Some(turns) = menu.as_ref().map(|menu| &menu.turns) else {
+            return;
+        };
+        let labels = action_labels(chat, turns);
+        match menu {
+            _ if labels.is_empty() => *menu = None,
             Some(menu) if menu.pending.is_none() => {
                 menu.popup.cursor = menu.popup.cursor.min(labels.len() - 1);
                 menu.popup.items = labels;
             }
             _ => {}
-        }
-    }
-
-    pub fn show_marked(&mut self) {
-        let Some((session, look, visible)) = self.session() else {
-            return;
-        };
-        let Some(turn) = session.chat.marked() else {
-            return;
-        };
-        let blocks = &session.transcript.blocks;
-        if let Some(at) = session.chat.block_at(blocks, turn) {
-            let start = blocks.start(at);
-            session.place_window(start, &look, visible);
         }
     }
 
@@ -701,9 +691,12 @@ impl App {
 
     fn open_actions(&mut self) {
         let turns = self.selected();
-        let labels = self.action_labels(&turns);
+        let Some(Session { chat, menu, .. }) = &mut self.shown else {
+            return;
+        };
+        let labels = action_labels(chat, &turns);
         if !labels.is_empty() {
-            self.menu = Some(MessageMenu { turns, popup: Popup::menu(labels), pending: None });
+            *menu = Some(MessageMenu { turns, popup: Popup::menu(labels), pending: None });
         }
     }
 
@@ -712,39 +705,45 @@ impl App {
     }
 
     fn confirm_deletion(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
-        if let Some(deletion) = self.chat().and_then(|chat| chat.deletion(&turns, action)) {
+        let Some(Session { chat, menu, .. }) = &mut self.shown else {
+            return;
+        };
+        if let Some(deletion) = chat.deletion(&turns, action) {
             let title = match turns.len() {
                 1 => "Delete?".to_owned(),
                 count => format!("Delete {}?", format::count(count, "message")),
             };
             let popup = Popup::confirm(title, None);
-            self.menu = Some(MessageMenu { turns, popup, pending: Some((deletion, back)) });
+            *menu = Some(MessageMenu { turns, popup, pending: Some((deletion, back)) });
         }
     }
 
     pub fn menu_key(&mut self, key: KeyEvent) {
-        let Some(menu) = &mut self.menu else {
+        let Some(Session { chat, menu: open, .. }) = &mut self.shown else {
+            return;
+        };
+        let Some(menu) = open else {
             return;
         };
         match (menu.popup.handle_key(key), menu.pending.take()) {
             (Outcome::None | Outcome::Gave(_), pending) => menu.pending = pending,
             (Outcome::Back, Some((_, Some(back)))) => {
                 let turns = menu.turns.clone();
-                let labels = self.action_labels(&turns);
+                let labels = action_labels(chat, &turns);
                 let cursor = back.min(labels.len().saturating_sub(1));
                 let popup = Popup { cursor, ..Popup::menu(labels) };
-                self.menu = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
+                *open = (!popup.items.is_empty()).then_some(MessageMenu { turns, popup, pending: None });
             }
             (Outcome::Chose(popup::DELETE), Some((action, _))) => {
-                self.menu = None;
+                *open = None;
                 self.perform(action);
             }
-            (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => self.menu = None,
+            (Outcome::Back, _) | (Outcome::Chose(_), Some(_)) => *open = None,
             (Outcome::Chose(index), None) => {
                 let turns = menu.turns.clone();
-                match self.docked_actions(&turns).get(index) {
+                match chat.actions(&turns).get(index) {
                     Some(&action) => self.run_action(turns, action, index),
-                    None => self.menu = None,
+                    None => *open = None,
                 }
             }
         }
@@ -754,11 +753,11 @@ impl App {
         if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
             return self.confirm_deletion(turns, action, Some(index));
         }
-        let Some(Session { chat, transcript }) = &mut self.shown else {
+        let Some(Session { chat, transcript, menu, .. }) = &mut self.shown else {
             return;
         };
         let command = chat.act(&turns, action);
-        self.menu = None;
+        *menu = None;
         if matches!(action, MessageAction::Edit | MessageAction::EditReasoning) {
             transcript.follow = true;
             self.set_focus(Focus::Transcript);
@@ -768,7 +767,7 @@ impl App {
 
     pub fn edit_key(&mut self, key: &KeyEvent) -> bool {
         let width = self.transcript_width();
-        let Some(Session { chat, transcript }) = &mut self.shown else {
+        let Some(Session { chat, transcript, .. }) = &mut self.shown else {
             return false;
         };
         let column = chat.column(&self.ui);

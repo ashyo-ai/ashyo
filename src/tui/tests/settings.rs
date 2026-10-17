@@ -943,7 +943,7 @@ fn each_scheme_paints_its_base_text_and_selection_band() {
     open_chat(&mut app, &id);
     for (scheme, base, text, selection) in SCHEMES {
         app.ui.color_scheme = scheme;
-        app.selection = Default::default();
+        app.shown.as_mut().expect("a chat is shown").selection = Default::default();
         let buffer = draw(&mut app, 40, 20);
         let y = row_of(&buffer, "The quick");
         let bands = [base, palette(scheme).selected_bg, selection];
