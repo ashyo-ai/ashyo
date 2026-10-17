@@ -1,4 +1,4 @@
-use ashyo::chat::{self, Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Turn};
+use ashyo::chat::{self, Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Timing, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Paths, Runtime};
@@ -654,9 +654,11 @@ fn model(id: Uuid, content: &str) -> ModelMessage {
         completion_tokens: 3,
         reasoning_tokens: 0,
         reasoning_hash: None,
-        content_duration: 1.5,
-        reasoning_duration: 0.0,
-        reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
+        timing: Timing {
+            content_duration: 1.5,
+            reasoning_duration: 0.0,
+            reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
+        },
         finish_reason: Some("stop".to_owned()),
         moved: false,
     }
@@ -740,9 +742,11 @@ fn a_chat_view_lists_its_path_s_active_messages() {
             reasoning: Arc::default(),
             completion_tokens: Some(3),
             reasoning_tokens: Some(0),
-            content_duration: 1.5,
-            reasoning_duration: 0.0,
-            reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
+            timing: Timing {
+                content_duration: 1.5,
+                reasoning_duration: 0.0,
+                reply_received_time: Some(ts("2026-08-02T10:02:01.500000Z")),
+            },
         })
     );
     let turn = runtime.turn_view(&c1, t1).unwrap();

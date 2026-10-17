@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Turn, participant};
+use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Timing, Turn, participant};
 use crate::config::{Config, Ui};
 use crate::prompt::apply_context_formatting;
 
@@ -160,7 +160,7 @@ impl Said {
             Message::Human(human) => said.created = metadata.then_some(human.time_created),
             Message::Model(model) => {
                 said.reasoning = include.has(Part::Reasoning).then(|| model.reasoning.to_string());
-                let replied = model.reply_received_time;
+                let replied = model.timing.reply_received_time;
                 if metadata {
                     (said.created, said.started) = (Some(model.time_created), Some(model.time_created));
                     said.finished = replied.and_then(|replied| replied.later_by(model.duration()));
@@ -171,7 +171,7 @@ impl Said {
                 if diagnostics {
                     let tokens = u64::from(model.completion_tokens) + u64::from(model.reasoning_tokens);
                     said.tokens = (tokens > 0).then_some(tokens);
-                    let reasoning_ms = (model.reasoning_duration * 1000.0).round() as u64;
+                    let reasoning_ms = (model.timing.reasoning_duration * 1000.0).round() as u64;
                     said.reasoning_ms = (reasoning_ms > 0).then_some(reasoning_ms);
                 }
                 if metadata || diagnostics {
@@ -280,7 +280,7 @@ fn message(said: Said, chat: &Chat, config: &Config, content: String, now: Times
         provider: said.provider.map(Arc::from),
         model: said.model.map(Arc::from),
         reasoning: said.reasoning.map_or_else(Text::empty, |reasoning| Arc::new(Text::new(reasoning))),
-        reply_received_time: said.replied,
+        timing: Timing { reply_received_time: said.replied, ..Timing::default() },
         ..ModelMessage::new(chat, config)
     }))
 }

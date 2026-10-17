@@ -129,7 +129,7 @@ fn constructors_stamp_the_selected_persona_and_character_or_the_fixed_system_nam
     assert_eq!(model.reasoning_tokens, 0);
     assert_eq!(model.reasoning_hash, None);
     assert_eq!(model.duration(), 0.0);
-    assert_eq!(model.reply_received_time, None);
+    assert_eq!(model.timing.reply_received_time, None);
     assert_eq!(model.finish_reason, None);
 
     let system = HumanMessage::system("The storm passes.".to_owned());

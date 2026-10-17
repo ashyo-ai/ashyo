@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use ashyo::chat::{
     Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
-    parse_state, state_to_string,
+    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Timing, TreeViewKind,
+    Turn, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -97,9 +97,11 @@ fn generated(content: &str) -> Message {
         completion_tokens: 12,
         reasoning_tokens: 3,
         reasoning_hash: Some([0xcd; 16]),
-        content_duration: 1.25,
-        reasoning_duration: 0.5,
-        reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
+        timing: Timing {
+            content_duration: 1.25,
+            reasoning_duration: 0.5,
+            reply_received_time: Some(ts("2026-08-02T10:04:17.123456Z")),
+        },
         finish_reason: Some("stop".to_owned()),
         moved: false,
     }))
@@ -160,9 +162,7 @@ fn null_bundle() -> Bundle {
         completion_tokens: 0,
         reasoning_tokens: 0,
         reasoning_hash: None,
-        content_duration: 0.0,
-        reasoning_duration: 0.0,
-        reply_received_time: None,
+        timing: Timing::default(),
         finish_reason: None,
         moved: false,
     };
@@ -259,8 +259,8 @@ fn a_summed_duration_round_trips_to_the_same_bits() {
     let Message::Model(model) = &mut Arc::make_mut(&mut bundle.turns[2]).alternates[0] else {
         panic!("a generated message");
     };
-    model.content_duration = 1.4004539999999999;
-    model.reasoning_duration = 0.1 + 0.2;
+    model.timing.content_duration = 1.4004539999999999;
+    model.timing.reasoning_duration = 0.1 + 0.2;
     round_trip("summed-durations", &bundle);
 }
 

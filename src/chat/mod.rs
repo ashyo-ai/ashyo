@@ -226,11 +226,16 @@ pub struct ModelMessage {
     pub completion_tokens: u32,
     pub reasoning_tokens: u32,
     pub reasoning_hash: Option<Hash>,
+    pub timing: Timing,
+    pub finish_reason: Option<String>,
+    pub moved: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Timing {
     pub content_duration: f64,
     pub reasoning_duration: f64,
     pub reply_received_time: Option<Timestamp>,
-    pub finish_reason: Option<String>,
-    pub moved: bool,
 }
 
 pub fn default_chats_dir() -> Result<PathBuf> {

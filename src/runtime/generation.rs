@@ -94,8 +94,8 @@ impl GenerationState {
     }
 
     pub(super) fn seed(&mut self, message: &ModelMessage) {
-        self.content_duration_base = message.content_duration;
-        self.reasoning_duration_base = message.reasoning_duration;
+        self.content_duration_base = message.timing.content_duration;
+        self.reasoning_duration_base = message.timing.reasoning_duration;
         self.completion_tokens_base = message.completion_tokens;
         self.reasoning_tokens_base = message.reasoning_tokens;
     }
@@ -114,15 +114,15 @@ impl GenerationState {
             }
             (Some(start), None) => content += seconds_between(now, start),
         }
-        message.content_duration = content;
-        message.reasoning_duration = reasoning;
+        message.timing.content_duration = content;
+        message.timing.reasoning_duration = reasoning;
     }
 
     fn time_chunk(&mut self, message: &mut ModelMessage, content: &str, reasoning: &str) {
         let now = Timestamp::now();
         if self.generation_start.is_none() && !(content.is_empty() && reasoning.is_empty()) {
             self.generation_start = Some(now);
-            message.reply_received_time.get_or_insert(now);
+            message.timing.reply_received_time.get_or_insert(now);
         }
         if !reasoning.is_empty() {
             self.seen_reasoning = true;
@@ -182,8 +182,8 @@ impl GenerationState {
     }
 
     pub(super) fn finish(&self, message: &mut ModelMessage) {
-        if message.reply_received_time.is_none() {
-            message.reply_received_time = self.generation_start;
+        if message.timing.reply_received_time.is_none() {
+            message.timing.reply_received_time = self.generation_start;
         }
         self.update_durations(message, Timestamp::now());
     }

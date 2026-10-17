@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
-use ashyo::chat::{Role, SYSTEM_NAME, Timestamp};
+use ashyo::chat::{Role, SYSTEM_NAME, Timestamp, Timing};
 use ashyo::config::{MessageTimingDisplay, ReasoningDisplay, Ui};
 use ashyo::runtime::{self, Branching, Direction, Runtime};
 use ashyo::view::{BranchView, ChatView, ContextUsage, Loading, MessageView, ModelView, TurnView};
@@ -847,9 +847,9 @@ fn card_size(
     };
     let (width, column) = (look.width, shape.column);
     let model = message.model.as_ref();
-    let durations = model.map_or((0.0, 0.0), |m| (m.content_duration, m.reasoning_duration));
+    let timing = model.map_or(Timing::default(), |model| model.timing);
     let mut rows = 1;
-    if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(durations).is_some() {
+    if look.ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured(timing).is_some() {
         rows += 5 + usize::from(generation_tokens(model).is_some());
     }
     let editing_reasoning = edit.filter(|edit| edit.reasoning);
@@ -1719,13 +1719,7 @@ impl Chat {
         self.turns().range(first..=last).map(|turn| turn.id).collect()
     }
 
-    pub fn append_delta(
-        &mut self,
-        turn_id: Uuid,
-        (content, reasoning): (&str, &str),
-        (content_duration, reasoning_duration): (f64, f64),
-        received: Option<Timestamp>,
-    ) {
+    pub fn append_delta(&mut self, turn_id: Uuid, (content, reasoning): (&str, &str), timing: Timing) {
         let at = self.place(turn_id);
         let Some(message) = at.and_then(|at| self.view.turns[at].message.as_mut()) else {
             return;
@@ -1733,9 +1727,7 @@ impl Chat {
         Arc::make_mut(&mut message.content).push_str(content);
         if let Some(model) = &mut message.model {
             Arc::make_mut(&mut model.reasoning).push_str(reasoning);
-            model.content_duration = content_duration;
-            model.reasoning_duration = reasoning_duration;
-            model.reply_received_time = received.or(model.reply_received_time);
+            model.timing = timing;
         }
     }
 
@@ -2561,24 +2553,18 @@ impl Chat {
             let piece = format!("{}{provider} · {name}", apart(&header));
             header.push(Span::styled(piece, fg(P.muted)));
         }
-        let (content, reasoning, durations, received) = match swiping {
-            Some(live) => (
-                live_text(live, now),
-                live.reasoning.as_str(),
-                (live.content_duration, live.reasoning_duration),
-                live.reply_received_time,
-            ),
+        let (content, reasoning, timing) = match swiping {
+            Some(live) => (live_text(live, now), live.reasoning.as_str(), live.timing),
             None => {
                 let model = message.model.as_ref();
                 (
                     Cow::Borrowed(message.content.as_str()),
                     model.map_or("", |model| model.reasoning.as_str()),
-                    model.map_or((0.0, 0.0), |m| (m.content_duration, m.reasoning_duration)),
-                    model.and_then(|model| model.reply_received_time),
+                    model.map_or(Timing::default(), |model| model.timing),
                 )
             }
         };
-        let measured = measured(durations);
+        let measured = measured(timing);
         let mut figures = Vec::new();
         if ui.show_message_token_count
             && let Some(tokens) = token_count(message)
@@ -2602,13 +2588,7 @@ impl Chat {
         }
         rows.push(Line::from(header));
         if ui.message_timing_display == MessageTimingDisplay::UnderHeader && measured.is_some() {
-            let timing = Timing {
-                queued: message.time_created,
-                received,
-                durations,
-                tokens: generation_tokens(message.model.as_ref()),
-            };
-            for line in timing.lines() {
+            for line in timing_lines(message.time_created, timing, generation_tokens(message.model.as_ref())) {
                 rows.push(Line::styled(format!("{}{line}", " ".repeat(column)), fg(P.dim)));
             }
         }
@@ -2621,13 +2601,12 @@ impl Chat {
         let editing_reasoning = edit.filter(|edit| edit.reasoning);
         let (shape, open) = self.card_shape(turn.id, last, look, column);
         if !reasoning.is_empty() {
-            let (content_duration, reasoning_duration) = durations;
             let summary = if swiping.is_some() && blank(&content) {
                 "Thinking...".to_owned()
-            } else if reasoning_duration > 0.0 {
-                let seconds = reasoning_duration.round() as usize;
+            } else if timing.reasoning_duration > 0.0 {
+                let seconds = timing.reasoning_duration.round() as usize;
                 format!("Thought for {}", format::count(seconds, "second"))
-            } else if content_duration > 0.0 {
+            } else if timing.content_duration > 0.0 {
                 "Thought for some time".to_owned()
             } else {
                 "Thinking...".to_owned()
@@ -2679,8 +2658,8 @@ fn positive(seconds: f64) -> Option<f64> {
     (seconds > 0.0).then_some(seconds)
 }
 
-fn measured((content, reasoning): (f64, f64)) -> Option<f64> {
-    let total = positive(content).unwrap_or(0.0) + positive(reasoning).unwrap_or(0.0);
+fn measured(timing: Timing) -> Option<f64> {
+    let total = positive(timing.content_duration).unwrap_or(0.0) + positive(timing.reasoning_duration).unwrap_or(0.0);
     positive(total)
 }
 
@@ -2698,32 +2677,23 @@ fn token_count(message: &MessageView) -> Option<u64> {
     }
 }
 
-struct Timing {
-    queued: Timestamp,
-    received: Option<Timestamp>,
-    durations: (f64, f64),
-    tokens: Option<u64>,
-}
-
-impl Timing {
-    fn lines(&self) -> Vec<String> {
-        let (content, reasoning) = self.durations;
-        let first_token = (self.received)
-            .map(|received| received.jiff().duration_since(self.queued.jiff()).as_secs_f64())
-            .filter(|&seconds| seconds >= 0.0);
-        let mut lines = vec![
-            format!("Generation queued: {}", format::timestamp(Some(self.queued))),
-            format!("Reply received: {}", format::timestamp(self.received)),
-            format!("Time to first token: {}", format::seconds(first_token)),
-            format!("Generation time: {}", format::seconds(positive(content))),
-            format!("Thinking time: {}", format::seconds(positive(reasoning))),
-        ];
-        if let (Some(tokens), Some(seconds)) = (self.tokens, measured(self.durations)) {
-            let rate = format::fixed(tokens as f64 / seconds, 1);
-            lines.push(format!("Token rate: {rate} t/s"));
-        }
-        lines
+fn timing_lines(queued: Timestamp, timing: Timing, tokens: Option<u64>) -> Vec<String> {
+    let received = timing.reply_received_time;
+    let first_token = received
+        .map(|received| received.jiff().duration_since(queued.jiff()).as_secs_f64())
+        .filter(|&seconds| seconds >= 0.0);
+    let mut lines = vec![
+        format!("Generation queued: {}", format::timestamp(Some(queued))),
+        format!("Reply received: {}", format::timestamp(received)),
+        format!("Time to first token: {}", format::seconds(first_token)),
+        format!("Generation time: {}", format::seconds(positive(timing.content_duration))),
+        format!("Thinking time: {}", format::seconds(positive(timing.reasoning_duration))),
+    ];
+    if let (Some(tokens), Some(seconds)) = (tokens, measured(timing)) {
+        let rate = format::fixed(tokens as f64 / seconds, 1);
+        lines.push(format!("Token rate: {rate} t/s"));
     }
+    lines
 }
 
 struct Said<'a> {

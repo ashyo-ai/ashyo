@@ -27,10 +27,10 @@ fn replied(chat: &Chat, content: &str, reasoning: &str, second: &str, reply: Opt
     message.content = Arc::new(content.into());
     message.reasoning = Arc::new(reasoning.into());
     (message.provider, message.model) = (Some("openrouter".into()), Some("m-1".into()));
-    (message.time_created, message.reply_received_time) = (at(second), reply.map(at));
+    (message.time_created, message.timing.reply_received_time) = (at(second), reply.map(at));
     if reply.is_some() {
         (message.completion_tokens, message.reasoning_tokens) = (10, 5);
-        (message.content_duration, message.reasoning_duration) = (1.0, 0.25);
+        (message.timing.content_duration, message.timing.reasoning_duration) = (1.0, 0.25);
         message.finish_reason = Some("stop".to_owned());
     }
     Message::Model(Box::new(message))
@@ -262,17 +262,17 @@ fn a_foreign_sillytavern_file_keeps_what_ashyo_has_and_drops_the_rest() {
         "an out-of-range swipe_id shows the first"
     );
     let Message::Model(welcome) = shown(1) else { panic!("an assistant message is model-written") };
-    let replied = (welcome.time_created, welcome.reply_received_time);
+    let replied = (welcome.time_created, welcome.timing.reply_received_time);
     let why = "an unreadable send_date takes gen_started, and no time_to_first_token gives no reply time";
     assert_eq!(replied, (ts("2026-10-12T09:00:00.123000Z"), None), "{why}");
     let Message::Model(hello) = &greeting.alternates[1] else { panic!("model-written") };
-    let replied = (hello.time_created, hello.reply_received_time);
+    let replied = (hello.time_created, hello.timing.reply_received_time);
     assert_eq!(replied, (at("05.000000"), Some(at("07.000000"))), "an unreadable gen_started takes send_date");
     let Message::Model(hidden) = shown(4) else { panic!("model-written") };
     let fields =
         (hidden.provider.as_deref(), hidden.model.as_deref(), hidden.reasoning.as_str(), hidden.completion_tokens);
     assert_eq!(fields, (Some("kobold"), Some("m"), "Hmm.", 0));
-    let replied = (hidden.time_created, hidden.reply_received_time);
+    let replied = (hidden.time_created, hidden.timing.reply_received_time);
     assert_eq!(replied, (at("02.000000"), Some(at("03.500000"))), "gen_started before send_date, never gen_finished");
 }
 

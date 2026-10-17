@@ -499,7 +499,7 @@ fn a_continue_appends_its_deltas_to_the_shown_message() {
     }
     assert_eq!(transcript(&app), ["Go on.", "It was late. The dawn lingered."]);
     let model = shown_chat(&app).view.turns[1].message.clone().unwrap();
-    assert_eq!(model.model.unwrap().content_duration, 0.5);
+    assert_eq!(model.model.unwrap().timing.content_duration, 0.5);
     assert_shows(&mut app, "  It was late. The dawn lingered.");
 }
 
@@ -1476,7 +1476,7 @@ fn the_card_header_follows_its_switches_and_its_token_figures() {
         assert_eq!(header(&app), expected, "{why}");
     }
     let model = shown_chat_mut(&mut app).view.turns[0].message.as_mut().unwrap().model.as_mut().unwrap();
-    (model.content_duration, model.reasoning_duration) = (0.0, -1.0);
+    (model.timing.content_duration, model.timing.reasoning_duration) = (0.0, -1.0);
     assert_eq!(header(&app), format!("{name} · koboldcpp · m · 15t"), "no duration above zero, none shown");
     app.ui.show_message_duration = false;
     for (figures, count, why) in [
@@ -1506,7 +1506,8 @@ fn the_timing_lines_are_drawn_under_the_header() {
     let queued_at = timing_stamp(queued());
     assert_eq!(card_rows(&app)[1], "   Answer.", "hidden by default");
     app.ui.message_timing_display = ashyo::config::MessageTimingDisplay::UnderHeader;
-    let received = shown_chat(&app).view.turns[0].message.as_ref().unwrap().model.as_ref().unwrap().reply_received_time;
+    let model = shown_chat(&app).view.turns[0].message.as_ref().unwrap().model.as_ref().unwrap();
+    let received = model.timing.reply_received_time;
     let received_at = timing_stamp(received.unwrap());
     assert_eq!(
         card_rows(&app)[1..8],
@@ -1543,17 +1544,25 @@ fn the_timing_lines_are_drawn_under_the_header() {
     set_live(&mut app, Generate::Continue(turn));
     let later = ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs(4)).unwrap();
     app.handle_event(StreamEvent::Delta {
-        chat_id: id,
+        chat_id: id.clone(),
         turn_id: turn,
         content: " More.".to_owned(),
         reasoning: String::new(),
-        content_duration: 2.0,
-        reasoning_duration: 0.25,
-        reply_received_time: Some(later),
+        timing: Timing { content_duration: 2.0, reasoning_duration: 0.25, reply_received_time: Some(later) },
     });
     let rows = card_rows(&app);
     assert_eq!(rows[2], format!("   Reply received: {}", timing_stamp(later)));
     assert_eq!(rows[3..5], ["   Time to first token: 4.00s", "   Generation time: 2.00s"]);
+    set_live(&mut app, Generate::Swipe(turn));
+    app.handle_event(StreamEvent::Delta {
+        chat_id: id,
+        turn_id: turn,
+        content: "Again.".to_owned(),
+        reasoning: String::new(),
+        timing: Timing { content_duration: 3.0, reasoning_duration: 0.5, reply_received_time: Some(later) },
+    });
+    let rows = card_rows(&app);
+    assert_eq!(rows[4..6], ["   Generation time: 3.00s", "   Thinking time: 0.50s"], "a swipe shows its live timing");
 }
 
 #[test]
@@ -1638,7 +1647,7 @@ fn a_cards_text_starts_at_its_roles_column() {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new("Here's a story.".into());
         message.reasoning = Arc::new("Hmm.".into());
-        message.content_duration = 1.5;
+        message.timing.content_duration = 1.5;
         Message::Model(Box::new(message))
     });
     events.send(turn_event!(Append, &id, reply)).unwrap();
@@ -1757,8 +1766,8 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
         message.model = Some("modelname".into());
         message.time_created = queued();
         message.completion_tokens = 20;
-        message.content_duration = 2.0;
-        message.reasoning_duration = 3.0;
+        message.timing.content_duration = 2.0;
+        message.timing.reasoning_duration = 3.0;
         Message::Model(Box::new(message))
     });
     add_user_turn(&app, &id, "The last word.");
@@ -1944,7 +1953,8 @@ fn a_continued_message_is_searched_as_it_streams_and_as_it_ends() {
     let found = |app: &App, query: &str| shown_chat(app).found(query, &app.ui).len();
     assert_eq!(found(&app, "tail"), 1);
     set_live(&mut app, Generate::Continue(reply.id));
-    shown_chat_mut(&mut app).append_delta(reply.id, (" holds a needle", ""), (1.0, 0.0), None);
+    let timing = Timing { content_duration: 1.0, ..Timing::default() };
+    shown_chat_mut(&mut app).append_delta(reply.id, (" holds a needle", ""), timing);
     assert_eq!(found(&app, "needle"), 1, "as it streams");
     shown_chat_mut(&mut app).live = None;
     assert_eq!(found(&app, "needle"), 1, "once it ends with no change to its turn");

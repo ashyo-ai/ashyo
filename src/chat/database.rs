@@ -20,7 +20,7 @@ use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
     Bundle, Error, Hash, HumanMessage, Message, Meta, ModelMessage, Result, Role, SWIPE_LIMIT, State, Stretch, Text,
-    Timestamp, Turn, parse_state, state_to_string, token_count,
+    Timestamp, Timing, Turn, parse_state, state_to_string, token_count,
 };
 use crate::context::{sweep_chat_context, write_context_record};
 
@@ -652,9 +652,9 @@ impl<'t> Rows<'t> {
                 model_tokens(|model| model.completion_tokens),
                 model_tokens(|model| model.reasoning_tokens),
                 model.map_or(Column::Null, |model| hash_column(&model.reasoning_hash)),
-                model.map(|model| model.content_duration),
-                model.map(|model| model.reasoning_duration),
-                model.and_then(|model| model.reply_received_time).map(Timestamp::as_microsecond),
+                model.map(|model| model.timing.content_duration),
+                model.map(|model| model.timing.reasoning_duration),
+                model.and_then(|model| model.timing.reply_received_time).map(Timestamp::as_microsecond),
                 model.and_then(|model| model.finish_reason.clone()),
             ]))?;
             kept.push(id);
@@ -984,9 +984,11 @@ impl Messages {
                 completion_tokens: tokens(row.get(15)?)?,
                 reasoning_tokens: tokens(row.get(16)?)?,
                 reasoning_hash: stored_hash(row.get(17)?)?,
-                content_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
-                reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
-                reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
+                timing: Timing {
+                    content_duration: row.get::<_, Option<f64>>(18)?.unwrap_or_default(),
+                    reasoning_duration: row.get::<_, Option<f64>>(19)?.unwrap_or_default(),
+                    reply_received_time: row.get::<_, Option<i64>>(20)?.map(time).transpose()?,
+                },
                 finish_reason: row.get(21)?,
                 moved,
             })),

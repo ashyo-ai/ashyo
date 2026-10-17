@@ -8,7 +8,7 @@ use log::{Level, debug, info, log, trace, warn};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timestamp, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, ModelMessage, Role, Text, Timing, Turn};
 use crate::config::Kind;
 use crate::context::{RequestType, Snapshot, effective_context_size, ensure_chat_context_size};
 use crate::prompt::{apply_context_formatting, trim_whitespace};
@@ -23,92 +23,28 @@ use super::{Answer, Connection, Error, Result, Runtime, Shared, changed, view_tu
 
 #[derive(Debug)]
 pub enum StreamEvent {
-    Start {
-        chat_id: String,
-        turn: TurnView,
-    },
-    Append {
-        chat_id: String,
-        turn: TurnView,
-    },
-    Update {
-        chat_id: String,
-        turn: TurnView,
-    },
-    Delta {
-        chat_id: String,
-        turn_id: Uuid,
-        content: String,
-        reasoning: String,
-        content_duration: f64,
-        reasoning_duration: f64,
-        reply_received_time: Option<Timestamp>,
-    },
-    Finished {
-        chat_id: String,
-        turn: TurnView,
-    },
-    Stopped {
-        chat_id: String,
-        turn: TurnView,
-    },
-    Discarded {
-        chat_id: String,
-        turn: Option<TurnView>,
-    },
-    Failed {
-        chat_id: String,
-        error: Error,
-    },
-    Answered {
-        request: u64,
-        answer: Answer,
-    },
-    Refused {
-        request: u64,
-        error: Error,
-    },
-    Refreshed {
-        chat_id: String,
-    },
-    Notice {
-        request: u64,
-        text: String,
-    },
-    RefreshFailed {
-        chat_id: String,
-        error: Error,
-    },
-    Saved {
-        chat_id: String,
-    },
-    WriteFailed {
-        chat_id: String,
-        error: Error,
-    },
-    Flushed {
-        failures: Vec<String>,
-    },
+    Start { chat_id: String, turn: TurnView },
+    Append { chat_id: String, turn: TurnView },
+    Update { chat_id: String, turn: TurnView },
+    Delta { chat_id: String, turn_id: Uuid, content: String, reasoning: String, timing: Timing },
+    Finished { chat_id: String, turn: TurnView },
+    Stopped { chat_id: String, turn: TurnView },
+    Discarded { chat_id: String, turn: Option<TurnView> },
+    Failed { chat_id: String, error: Error },
+    Answered { request: u64, answer: Answer },
+    Refused { request: u64, error: Error },
+    Refreshed { chat_id: String },
+    Notice { request: u64, text: String },
+    RefreshFailed { chat_id: String, error: Error },
+    Saved { chat_id: String },
+    WriteFailed { chat_id: String, error: Error },
+    Flushed { failures: Vec<String> },
     Rescanned,
-    Opened {
-        chat_id: String,
-        view: Box<ChatView>,
-    },
-    OpenFailed {
-        chat_id: String,
-        error: Error,
-    },
-    Loaded {
-        chat_id: String,
-    },
-    LoadFailed {
-        chat_id: String,
-        error: Error,
-    },
-    BranchesFailed {
-        chat_id: String,
-        error: Error,
-    },
+    Opened { chat_id: String, view: Box<ChatView> },
+    OpenFailed { chat_id: String, error: Error },
+    Loaded { chat_id: String },
+    LoadFailed { chat_id: String, error: Error },
+    BranchesFailed { chat_id: String, error: Error },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -381,9 +317,7 @@ impl Runtime {
             turn_id: target.turn_id(),
             content: chunk.0,
             reasoning: chunk.1,
-            content_duration: message.content_duration,
-            reasoning_duration: message.reasoning_duration,
-            reply_received_time: message.reply_received_time,
+            timing: message.timing,
         });
     }
 
@@ -650,8 +584,8 @@ impl<'a> Connection<'a> {
             message.completion_tokens,
             message.reasoning_tokens,
             message.content_tokens.map_or_else(|| "uncounted".to_owned(), |tokens| tokens.to_string()),
-            message.content_duration,
-            message.reasoning_duration,
+            message.timing.content_duration,
+            message.timing.reasoning_duration,
         );
         let generated = generated.or_else(|error| {
             if !request.stop_requested() {

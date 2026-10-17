@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Spot, TreeViewKind, Turn};
+use ashyo::chat::{HumanMessage, LABEL_LIMIT, Message, ModelMessage, Spot, Timing, TreeViewKind, Turn};
 use ashyo::config::{Backend, ChatSortBy, ColorScheme, Config, ContextRow, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{
     self, Budget, Collector, Estimate, Eviction, EvictionRun, Item, ItemizationStatus, ItemizedPrompt, Method, Origin,
@@ -634,9 +634,7 @@ fn delta(chat_id: &str, turn_id: Uuid, content: &str) -> StreamEvent {
         turn_id,
         content: content.to_owned(),
         reasoning: String::new(),
-        content_duration: 0.5,
-        reasoning_duration: 0.0,
-        reply_received_time: None,
+        timing: Timing { content_duration: 0.5, ..Timing::default() },
     }
 }
 
@@ -1243,11 +1241,14 @@ fn add_figured_turn(app: &App, id: &str, figures: Figures) {
         message.content_tokens = figures.content_tokens;
         message.completion_tokens = figures.completion_tokens;
         message.reasoning_tokens = figures.reasoning_tokens;
-        message.content_duration = figures.content_duration;
-        message.reasoning_duration = figures.reasoning_duration;
-        message.reply_received_time = figures.received.map(|seconds| {
-            ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs_f64(seconds)).unwrap()
-        });
+        message.timing = Timing {
+            content_duration: figures.content_duration,
+            reasoning_duration: figures.reasoning_duration,
+            reply_received_time: figures.received.map(|seconds| {
+                ashyo::chat::Timestamp::from_jiff(queued().jiff() + jiff::SignedDuration::from_secs_f64(seconds))
+                    .unwrap()
+            }),
+        };
         Message::Model(Box::new(message))
     });
 }

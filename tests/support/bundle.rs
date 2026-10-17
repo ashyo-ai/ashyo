@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ashyo::chat::{
     Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
-    Samplers, Selection, State, TemplateSelection, Timestamp, TreeViewKind, Turn,
+    Samplers, Selection, State, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
 };
 use ashyo::runtime::Paths;
 use serde_json::Map;
@@ -74,9 +74,7 @@ pub fn model(id: &str, content_duration: f64, reasoning_duration: f64) -> ModelM
         completion_tokens: 0,
         reasoning_tokens: 0,
         reasoning_hash: None,
-        content_duration,
-        reasoning_duration,
-        reply_received_time: None,
+        timing: Timing { content_duration, reasoning_duration, reply_received_time: None },
         finish_reason: None,
         moved: false,
     }

@@ -280,8 +280,8 @@ fn a_send_streams_a_new_turn_and_finalizes_it() {
     assert_eq!(message.content_tokens, Some(12));
     assert!(message.content_hash.is_some());
     assert_eq!((message.reasoning_tokens, message.reasoning_hash), (0, None));
-    assert!(message.reply_received_time.is_some());
-    assert!(message.content_duration >= 0.0);
+    assert!(message.timing.reply_received_time.is_some());
+    assert!(message.timing.content_duration >= 0.0);
     assert_eq!(message.finish_reason, None);
     assert_idle(&runtime, &id);
     let record = read_record(&runtime, &id, message.id).unwrap();
@@ -540,15 +540,13 @@ fn reasoning_is_split_from_the_content_and_both_are_timed() {
     assert_eq!(message.reasoning.as_str(), "Plan it.");
     assert_eq!(message.reasoning_tokens, 9);
     assert!(message.reasoning_hash.is_some());
-    assert!(message.reasoning_duration >= 0.1, "{message:?}");
-    assert!(message.content_duration >= 0.1, "{message:?}");
+    assert!(message.timing.reasoning_duration >= 0.1, "{message:?}");
+    assert!(message.timing.content_duration >= 0.1, "{message:?}");
     let reasoning = events.iter().find_map(|event| match event {
-        StreamEvent::Delta { reasoning_duration, reply_received_time, .. } => {
-            Some((*reasoning_duration, *reply_received_time))
-        }
+        StreamEvent::Delta { timing, .. } => Some((timing.reasoning_duration, timing.reply_received_time)),
         _ => None,
     });
-    assert_eq!(reasoning, Some((0.0, message.reply_received_time)));
+    assert_eq!(reasoning, Some((0.0, message.timing.reply_received_time)));
 }
 
 #[test]
@@ -793,7 +791,7 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     let message_id = add_turn(&runtime, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
         message.content = Arc::new("  Some.  \n".into());
-        message.content_duration = 5.0;
+        message.timing.content_duration = 5.0;
         message.completion_tokens = 7;
         Message::Model(Box::new(message))
     });
@@ -803,11 +801,11 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.id, message_id);
     assert_eq!(*message.content, "Some. More.");
-    assert!(message.content_duration >= 5.0);
+    assert!(message.timing.content_duration >= 5.0);
     assert_eq!(message.completion_tokens, "Some. More.".chars().count() as u32 + 1);
     let delta = events.iter().find(|event| matches!(event, StreamEvent::Delta { .. }));
     match delta {
-        Some(StreamEvent::Delta { content_duration, .. }) => assert!(*content_duration >= 5.0),
+        Some(StreamEvent::Delta { timing, .. }) => assert!(timing.content_duration >= 5.0),
         event => panic!("{event:?}"),
     }
 }

@@ -4,7 +4,8 @@ use uuid::Uuid;
 
 use super::container;
 use super::{
-    Chat, Hash, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Turn,
+    Chat, Hash, HumanMessage, Message, ModelMessage, Role, SWIPE_LIMIT, SYSTEM_NAME, Stretch, Text, Timestamp, Timing,
+    Turn,
 };
 use crate::config::{Config, Kind};
 
@@ -69,16 +70,14 @@ impl ModelMessage {
             completion_tokens: 0,
             reasoning_tokens: 0,
             reasoning_hash: None,
-            content_duration: 0.0,
-            reasoning_duration: 0.0,
-            reply_received_time: None,
+            timing: Timing::default(),
             finish_reason: None,
             moved: false,
         }
     }
 
     pub fn duration(&self) -> f64 {
-        self.content_duration + self.reasoning_duration
+        self.timing.content_duration + self.timing.reasoning_duration
     }
 
     pub fn mark_modified(&mut self) {

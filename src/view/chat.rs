@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use uuid::Uuid;
 
-use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, TreeViewKind, Turn, authored};
+use crate::chat::{self, Branched, Chat, Message, Role, Text, Timestamp, Timing, TreeViewKind, Turn, authored};
 use crate::config::Config;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,9 +108,7 @@ pub struct ModelView {
     pub reasoning: Arc<Text>,
     pub completion_tokens: Option<u32>,
     pub reasoning_tokens: Option<u32>,
-    pub content_duration: f64,
-    pub reasoning_duration: f64,
-    pub reply_received_time: Option<Timestamp>,
+    pub timing: Timing,
 }
 
 fn current(count: Option<u32>, current: bool) -> Option<u32> {
@@ -134,9 +132,7 @@ impl MessageView {
                         Some(message.reasoning_tokens),
                         stored.is_none_or(|stored| message.reasoning.matches(&stored)),
                     ),
-                    content_duration: message.content_duration,
-                    reasoning_duration: message.reasoning_duration,
-                    reply_received_time: message.reply_received_time,
+                    timing: message.timing,
                 })
             }
         };
