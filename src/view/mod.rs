@@ -17,7 +17,7 @@ pub use library::{
     ItemValue, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibraryKind, LibrarySamplers, NEW_ENTRY,
     NEW_EXAMPLE, library_kinds, lore_entry_fields,
 };
-pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue};
+pub use sampler::{SamplerChatValue, SamplerField, SamplerFields, SamplerLibraryValue, UNSET};
 pub use settings::{
     ChatSettings, ChatStatus, ConnectionPresetOption, CredentialRow, ParticipantOption, SystemPromptOption,
     setting_value,

@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, CredentialState, Model, ModelProvider, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
-    endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer, request_samplers, value,
+    endpoint, finalize_from_usage, key_credential_state, maybe_parse, non_empty, parse_answer, place_samplers, value,
 };
 use crate::chat::{Chat, ModelMessage, Result};
 use crate::config::{Config, EndpointIntent, Kind, Protocol, Provider, ProviderCategory};
@@ -32,6 +32,7 @@ const SAMPLERS: &[(&str, &str)] = &[
     ("max_tokens", "max_tokens"),
     ("min_p", "min_p"),
     ("presence_penalty", "presence_penalty"),
+    ("reasoning_effort", "reasoning.effort"),
     ("repetition_penalty", "repetition_penalty"),
     ("seed", "seed"),
     ("stop", "stop"),
@@ -79,7 +80,12 @@ fn encode_chat_request(snapshot: &Snapshot) -> String {
     let mut body = Map::new();
     body.insert("stream".to_owned(), Value::Bool(true));
     body.insert("model".to_owned(), json!(inputs.model));
-    body.extend(request_samplers(inputs));
+    place_samplers(&mut body, inputs);
+    if let Some(reasoning) = body.get_mut("reasoning")
+        && reasoning["effort"] == "none"
+    {
+        *reasoning = json!({"enabled": false});
+    }
     if !inputs.routing.is_empty() {
         let routing: Map<String, Value> = inputs.routing.iter().cloned().collect();
         body.insert("provider".to_owned(), Value::Object(routing));

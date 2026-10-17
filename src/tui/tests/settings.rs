@@ -362,7 +362,7 @@ fn each_control_edits_its_value_in_its_row() {
     press(&mut app, &[KeyCode::Enter]);
     assert_eq!(box_list(&mut app).cursor, 5, "the highlight on the value");
     choose(&mut app, "Unset");
-    assert_eq!(value_of(&mut app, "Reasoning effort", 0).0, "None");
+    assert_eq!(value_of(&mut app, "Reasoning effort", 0).0, "Unset");
 }
 
 #[test]

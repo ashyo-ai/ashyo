@@ -526,6 +526,21 @@ fn the_context_size_never_reaches_the_openrouter_request() {
 }
 
 #[test]
+fn openrouter_sends_a_set_reasoning_effort_and_none_turns_reasoning_off() {
+    let runtime = runtime("openrouter-reasoning");
+    stage(&runtime, json!({}));
+    let id = test_model_chat(&runtime, None, json!({}));
+    add_user_turn(&runtime, &id, "Hello there.");
+    let reasoning = |effort: Value| {
+        set_samplers(&runtime, &id, json!({"reasoning_effort": effort}));
+        decode(&encode(&runtime, &id)).get("reasoning").cloned()
+    };
+    assert_eq!(reasoning(json!("high")), Some(json!({"effort": "high"})));
+    assert_eq!(reasoning(json!("none")), Some(json!({"enabled": false})));
+    assert_eq!(reasoning(Value::Null), None, "an unset effort leaves reasoning to the model");
+}
+
+#[test]
 fn each_provider_reads_its_error_message() {
     let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
     let koboldcpp = |json: &Value| koboldcpp::KEY.adapter().parse_error(json);

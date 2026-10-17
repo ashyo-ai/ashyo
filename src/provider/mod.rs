@@ -244,6 +244,22 @@ fn request_samplers(inputs: &Inputs) -> Map<String, Value> {
         .collect()
 }
 
+fn place_samplers(body: &mut Map<String, Value>, inputs: &Inputs) {
+    for (name, value) in request_samplers(inputs) {
+        let Some((object, key)) = name.split_once('.') else {
+            body.insert(name, value);
+            continue;
+        };
+        if value.is_null() {
+            continue;
+        }
+        let object = body.entry(object).or_insert_with(|| Value::Object(Map::new()));
+        if let Some(object) = object.as_object_mut() {
+            object.insert(key.to_owned(), value);
+        }
+    }
+}
+
 pub(crate) fn render_text_completions_prompt(snapshot: &Snapshot) -> String {
     snapshot
         .inputs

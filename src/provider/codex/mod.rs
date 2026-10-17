@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Adapter, CredentialState, Model, ProviderKey, Recovery, calibrated_overhead, count_chat_prompt,
-    finalize_from_usage, fragments::canonical_fragment, non_empty, parse_answer, request_samplers, value,
+    finalize_from_usage, fragments::canonical_fragment, non_empty, parse_answer, place_samplers, value,
 };
 use crate::auth::{self, Issuer, Method, Oauth, OauthClient, Tokens};
 use crate::chat::ModelMessage;
@@ -135,13 +135,7 @@ fn encode_responses_request(snapshot: &Snapshot) -> String {
     body.insert("stream".to_owned(), Value::Bool(true));
     body.insert("store".to_owned(), Value::Bool(false));
     body.insert("reasoning".to_owned(), Value::Object(Map::new()));
-    for (name, value) in request_samplers(inputs).into_iter().filter(|(_, v)| !v.is_null()) {
-        let (object, key) = name.split_once('.').unwrap_or((&name, ""));
-        let object = body.entry(object).or_insert_with(|| Value::Object(Map::new()));
-        if let Some(object) = object.as_object_mut() {
-            object.insert(key.to_owned(), value);
-        }
-    }
+    place_samplers(&mut body, inputs);
     body["reasoning"]["summary"] = json!("auto");
     Value::Object(body).to_string()
 }

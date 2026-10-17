@@ -11,6 +11,8 @@ pub struct Related {
     pub control: Control,
 }
 
+pub const UNSET: &str = "Unset";
+
 const GLOBAL_BANNED_TOKENS: Related = Related { label: "Global bans", control: Control::BannedTokens };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +29,12 @@ pub struct SamplerField<V> {
     pub order: &'static [&'static str],
     related: Option<Related>,
     pub value: V,
+}
+
+impl<V> SamplerField<V> {
+    pub fn unsettable(&self) -> bool {
+        self.nullable && !self.options.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -133,5 +141,8 @@ pub(super) fn library_value(
 }
 
 fn shown(field: &SamplerField<()>, value: &Value) -> String {
-    display(value, field.control, &[], field.order)
+    match value {
+        Value::Null if field.unsettable() => UNSET.to_owned(),
+        _ => display(value, field.control, &[], field.order),
+    }
 }

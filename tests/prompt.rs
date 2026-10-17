@@ -464,7 +464,7 @@ fn openrouter_samplers_are_the_active_ones_it_takes() {
     let inputs = Inputs::freeze(&chat, &config).unwrap();
     let expected = json!({
         "frequency_penalty": 0, "logit_bias": null, "max_tokens": 1024, "min_p": 0,
-        "presence_penalty": 0, "repetition_penalty": 1, "temperature": 1, "top_a": 0,
+        "presence_penalty": 0, "reasoning.effort": null, "repetition_penalty": 1, "temperature": 1, "top_a": 0,
         "top_k": 0, "top_p": 1, "verbosity": null
     });
     assert_eq!(sampler_pairs(&inputs), expected);
