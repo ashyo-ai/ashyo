@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
+use serde::de;
 use strum::VariantArray;
 
 use super::item::Kind;
 use super::refusal::Number;
 use super::schema::*;
-use super::value::encode;
+use super::value::{encode, out_of_range};
 use crate::json::plain;
 use crate::provider::ProviderKey;
 
@@ -68,6 +69,10 @@ impl Field {
     pub fn options(&self) -> Vec<LabeledOption> {
         (self.options)()
     }
+
+    fn holds(&self, number: f64) -> bool {
+        self.min.is_none_or(|min| number >= min.as_f64()) && self.max.is_none_or(|max| number <= max.as_f64())
+    }
 }
 
 impl Kind {
@@ -93,10 +98,24 @@ pub(crate) trait Shape {
     fn options() -> Vec<LabeledOption> {
         Vec::new()
     }
+
+    fn number(&self) -> Option<f64> {
+        None
+    }
 }
 
 impl Shape for i64 {
     const INTEGER: bool = true;
+
+    fn number(&self) -> Option<f64> {
+        Some(*self as f64)
+    }
+}
+
+impl Shape for f64 {
+    fn number(&self) -> Option<f64> {
+        Some(*self)
+    }
 }
 
 impl<T: Shape> Shape for Option<T> {
@@ -106,9 +125,12 @@ impl<T: Shape> Shape for Option<T> {
     fn options() -> Vec<LabeledOption> {
         T::options()
     }
+
+    fn number(&self) -> Option<f64> {
+        self.as_ref().and_then(T::number)
+    }
 }
 
-impl Shape for f64 {}
 impl Shape for bool {}
 impl Shape for String {}
 impl<T> Shape for Vec<T> {}
@@ -152,6 +174,13 @@ pub(crate) const fn bound(integer: bool, value: f64) -> Number {
     if integer { Number::Integer(value as i64) } else { Number::Real(value) }
 }
 
+pub(crate) fn check<E: de::Error>(fields: &[Field], numbers: &[Option<f64>]) -> Result<(), E> {
+    match fields.iter().zip(numbers).find(|(field, number)| number.is_some_and(|number| !field.holds(number))) {
+        Some((field, _)) => Err(out_of_range(field.min, field.max)),
+        None => Ok(()),
+    }
+}
+
 macro_rules! fields {
     (@category _) => { None };
     (@category $title:literal) => { Some($title) };
@@ -178,6 +207,23 @@ macro_rules! fields {
         $vis struct $name {
             $($($(#[$attr])* pub $field: $type,)*)*
         }
+
+        const _: () = {
+            #[derive(::serde::Deserialize)]
+            struct Unchecked {
+                $($($(#[$attr])* $field: $type,)*)*
+            }
+
+            impl<'de> ::serde::Deserialize<'de> for $name {
+                fn deserialize<D: ::serde::Deserializer<'de>>(
+                    deserializer: D,
+                ) -> ::core::result::Result<Self, D::Error> {
+                    let Unchecked { $($($field,)*)* } = <Unchecked as ::serde::Deserialize>::deserialize(deserializer)?;
+                    let numbers = [$($($crate::config::registry::Shape::number(&$field),)*)*];
+                    $crate::config::registry::check(Self::FIELDS, &numbers).map(|()| $name { $($($field,)*)* })
+                }
+            }
+        };
 
         impl $name {
             pub const FIELDS: &'static [$crate::config::registry::Field] = &[$($(

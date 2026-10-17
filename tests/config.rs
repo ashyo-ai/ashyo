@@ -3,8 +3,8 @@ use std::fs;
 use ashyo::chat::Chat;
 use ashyo::config::{
     ChatCompletionsPreset, ChatSortBy, ColorScheme, Config, ConnectionPreset, Error, Greeting, InstructTemplate, Kind,
-    MessageTimingDisplay, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, StopSequence, Ui, builtin,
-    join_keys, split_keys,
+    MessageTimingDisplay, Number, Persona, Protocol, ReadingFormat, ReasoningDisplay, Refusal, StopSequence, Ui,
+    builtin, join_keys, split_keys,
 };
 use ashyo::provider::koboldcpp;
 use ashyo::view::appearance_fields;
@@ -545,7 +545,6 @@ fn numbers_keep_their_types() {
 #[test]
 fn invalid_values_name_their_path() {
     let cases = [
-        (json!({"backend": {"connect_timeout": 0}}), "config.backend.connect_timeout"),
         (json!({"backend": "fast"}), "config.backend"),
         (json!({"ui": {"color_scheme": "red"}}), "config.ui.color_scheme"),
         (json!({"ui": {"reasoning_display": "always-expanded"}}), "config.ui.reasoning_display"),
@@ -592,6 +591,22 @@ fn invalid_values_name_their_path() {
         assert!(matches!(error, Error::InvalidValue { .. }), "{error}");
         assert_eq!(path, expected);
     }
+}
+
+#[test]
+fn the_backend_timeouts_and_a_lore_books_scan_depth_refuse_a_value_under_their_minimum() {
+    let under = |min| Refusal::OutOfRange { min: Some(Number::Integer(min)), max: None };
+    for (file, expected, refusal) in [
+        (json!({"backend": {"connect_timeout": 0}}), "config.backend.connect_timeout", under(1)),
+        (json!({"backend": {"read_timeout": 0}}), "config.backend.read_timeout", under(1)),
+        (json!({"lore_books": [{"name": "World", "scan_depth": -1}]}), "config.lore_books[0].scan_depth", under(0)),
+    ] {
+        let (error, path) = error_path(file);
+        assert_eq!(path, expected);
+        assert!(matches!(error, Error::InvalidValue { reason, .. } if reason == refusal), "{path}");
+    }
+    let config = load(json!({"backend": {"connect_timeout": 1, "read_timeout": 1}})).unwrap();
+    assert_eq!((config.backend.connect_timeout, config.backend.read_timeout), (1, 1));
 }
 
 #[test]
@@ -694,8 +709,6 @@ fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     let (error, path) = error_path(json!({"characters": [nyx], "lore_books": [{"name": "Other"}]}));
     assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
     assert_eq!(path, "config.characters[0].lore_book", "a character naming a missing book is refused");
-    let (_, path) = error_path(json!({"lore_books": [{"name": "World", "scan_depth": -1}]}));
-    assert_eq!(path, "config.lore_books[0].scan_depth");
 }
 
 #[test]

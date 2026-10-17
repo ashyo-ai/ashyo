@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use serde::Serialize;
-use serde::de::{Deserialize, DeserializeOwned, Deserializer, Error as _};
+use serde::de::{self, Deserialize, DeserializeOwned, Deserializer, Error as _};
 use serde_json::Value;
 
 use super::refusal::{Number, Refusal, refuse};
@@ -44,78 +44,18 @@ pub(crate) fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Res
     Option::<String>::deserialize(deserializer).map(|value| value.filter(|text| !is_blank(text)))
 }
 
-trait Bounded {
-    fn numbers(&self) -> Vec<f64>;
-}
-
-impl Bounded for i64 {
-    fn numbers(&self) -> Vec<f64> {
-        vec![*self as f64]
-    }
-}
-
-impl Bounded for f64 {
-    fn numbers(&self) -> Vec<f64> {
-        vec![*self]
-    }
-}
-
-impl Bounded for Option<i64> {
-    fn numbers(&self) -> Vec<f64> {
-        self.iter().map(|value| *value as f64).collect()
-    }
-}
-
-impl Bounded for Option<BTreeMap<String, f64>> {
-    fn numbers(&self) -> Vec<f64> {
-        self.iter().flat_map(|biases| biases.values().copied()).collect()
-    }
-}
-
-fn bounded<'de, D: Deserializer<'de>, T: Deserialize<'de> + Bounded>(
-    deserializer: D,
-    min: Option<Number>,
-    max: Option<Number>,
-) -> Result<T, D::Error> {
-    let value = T::deserialize(deserializer)?;
-    let within =
-        |number: f64| min.is_none_or(|min| number >= min.as_f64()) && max.is_none_or(|max| number <= max.as_f64());
-    if value.numbers().into_iter().all(within) {
-        return Ok(value);
-    }
+pub(crate) fn out_of_range<E: de::Error>(min: Option<Number>, max: Option<Number>) -> E {
     refuse(Refusal::OutOfRange { min, max });
-    Err(D::Error::custom("outside the field's range"))
+    E::custom("outside the field's range")
 }
 
-const fn int(value: i64) -> Option<Number> {
-    Some(Number::Integer(value))
-}
-
-const fn real(value: f64) -> Option<Number> {
-    Some(Number::Real(value))
-}
-
-macro_rules! validators {
-    ($($name:ident: $type:ty => $min:expr, $max:expr;)*) => {
-        $(
-            pub(crate) fn $name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<$type, D::Error> {
-                bounded(deserializer, $min, $max)
-            }
-        )*
-    };
-}
-
-validators! {
-    positive_integer: i64 => int(1), None;
-    positive_integer_or_null: Option<i64> => int(1), None;
-    port_or_null: Option<i64> => int(1), int(65535);
-    non_negative_integer: i64 => int(0), None;
-    non_negative_real: f64 => real(0.0), None;
-    at_least_minus_one: i64 => int(-1), None;
-    mirostat_mode: i64 => int(0), int(2);
-    unit_interval: f64 => real(0.0), real(1.0);
-    zero_to_two: f64 => real(0.0), real(2.0);
-    openai_penalty: f64 => real(-2.0), real(2.0);
-    adaptive_target: f64 => None, real(1.0);
-    logit_bias: Option<BTreeMap<String, f64>> => real(-100.0), real(100.0);
+pub(crate) fn logit_bias<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<BTreeMap<String, f64>>, D::Error> {
+    const BOUND: f64 = 100.0;
+    let biases = Option::<BTreeMap<String, f64>>::deserialize(deserializer)?;
+    if biases.iter().flat_map(BTreeMap::values).all(|bias| (-BOUND..=BOUND).contains(bias)) {
+        return Ok(biases);
+    }
+    Err(out_of_range(Some(Number::Real(-BOUND)), Some(Number::Real(BOUND))))
 }

@@ -215,7 +215,7 @@ fn s(text: &str) -> String {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct Ui {
         "Appearance" {
             color_scheme: ColorScheme => Enum "Theme colors" "Choose the color scheme.",
@@ -277,12 +277,14 @@ impl Default for Ui {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Backend {
-    #[serde(deserialize_with = "v::positive_integer")]
-    pub connect_timeout: i64,
-    #[serde(deserialize_with = "v::positive_integer")]
-    pub read_timeout: i64,
+fields! {
+    #[derive(Debug, Clone, PartialEq, Serialize)]
+    pub struct Backend {
+        _ {
+            connect_timeout: i64 => Number(1..),
+            read_timeout: i64 => Number(1..),
+        }
+    }
 }
 
 impl Default for Backend {
@@ -309,7 +311,7 @@ pub struct Provider {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct ConnectionPreset {
         _ {
             name: String => Text,
@@ -318,7 +320,6 @@ fields! {
         }
         "Endpoint" {
             address: Option<String> => Text,
-            #[serde(deserialize_with = "v::port_or_null")]
             port: Option<i64> => Number(1..=65535),
         }
         "Authentication" {
@@ -335,7 +336,6 @@ fields! {
             allow_fallback_providers: bool => Boolean,
         }
         "Context" {
-            #[serde(deserialize_with = "v::positive_integer_or_null")]
             context_size: Option<i64> => Number(1..),
             context_size_auto_update: bool => Boolean "Auto-update on connect",
         }
@@ -367,33 +367,24 @@ pub struct SamplerGlobals {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct TextCompletionsSamplers {
         "Output" {
-            #[serde(deserialize_with = "v::positive_integer")]
             max_tokens: i64 => Number(1..) "Max length",
-            #[serde(deserialize_with = "v::at_least_minus_one")]
             seed: i64 => Number(-1..),
         }
         "Sampling" {
             temperature: f64 => Number,
-            #[serde(deserialize_with = "v::unit_interval")]
             min_p: f64 => Number(0.0..=1.0) "Min P",
-            #[serde(deserialize_with = "v::unit_interval")]
             top_p: f64 => Number(0.0..=1.0) "Top P",
             top_k: i64 => Number "Top K",
-            #[serde(deserialize_with = "v::unit_interval")]
             top_a: f64 => Number(0.0..=1.0) "Top A",
-            #[serde(deserialize_with = "v::unit_interval")]
             typical_p: f64 => Number(0.0..=1.0) "Typical P",
-            #[serde(deserialize_with = "v::unit_interval")]
             tfs: f64 => Number(0.0..=1.0) "TFS",
             top_n_sigma: f64 => Number "Top N sigma",
         }
         "XTC" {
-            #[serde(deserialize_with = "v::unit_interval")]
             xtc_threshold: f64 => Number(0.0..=1.0) "XTC threshold",
-            #[serde(deserialize_with = "v::unit_interval")]
             xtc_probability: f64 => Number(0.0..=1.0) "XTC probability",
         }
         "DRY" {
@@ -410,7 +401,6 @@ fields! {
             stop: Vec<String> => Json,
         }
         "Mirostat" {
-            #[serde(deserialize_with = "v::mirostat_mode")]
             mirostat_mode: i64 => Number(0..=2),
             mirostat_tau: f64 => Number,
             mirostat_eta: f64 => Number,
@@ -426,13 +416,10 @@ fields! {
             smoothing_curve: f64 => Number,
         }
         "Adaptive" {
-            #[serde(deserialize_with = "v::adaptive_target")]
             adaptive_target: f64 => Number(..=1.0),
-            #[serde(deserialize_with = "v::unit_interval")]
             adaptive_decay: f64 => Number(0.0..=1.0),
         }
         "Dynamic temperature" {
-            #[serde(deserialize_with = "v::non_negative_real")]
             dynamic_temperature_range: f64 => Number(0.0..),
             dynamic_temperature_exponent: f64 => Number,
         }
@@ -502,32 +489,22 @@ impl Default for TextCompletionsSamplers {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct ChatCompletionsSamplers {
         "Output" {
-            #[serde(deserialize_with = "v::positive_integer")]
             max_tokens: i64 => Number(1..),
-            #[serde(deserialize_with = "v::at_least_minus_one")]
             seed: i64 => Number(-1..),
         }
         "Sampling" {
-            #[serde(deserialize_with = "v::unit_interval")]
             min_p: f64 => Number(0.0..=1.0) "Min P",
-            #[serde(deserialize_with = "v::zero_to_two")]
             temperature: f64 => Number(0.0..=2.0),
-            #[serde(deserialize_with = "v::unit_interval")]
             top_a: f64 => Number(0.0..=1.0) "Top A",
-            #[serde(deserialize_with = "v::non_negative_integer")]
             top_k: i64 => Number(0..) "Top K",
-            #[serde(deserialize_with = "v::unit_interval")]
             top_p: f64 => Number(0.0..=1.0) "Top P",
         }
         "Penalties" {
-            #[serde(deserialize_with = "v::openai_penalty")]
             frequency_penalty: f64 => Number(-2.0..=2.0),
-            #[serde(deserialize_with = "v::openai_penalty")]
             presence_penalty: f64 => Number(-2.0..=2.0),
-            #[serde(deserialize_with = "v::zero_to_two")]
             repetition_penalty: f64 => Number(0.0..=2.0),
         }
         "Model behavior" {
@@ -609,7 +586,7 @@ impl ContextRow {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct ContextTemplate {
         _ {
             name: String => Text,
@@ -664,7 +641,7 @@ impl Node for ContextTemplate {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct InstructTemplate {
         _ {
             name: String => Text,
@@ -719,7 +696,7 @@ impl Default for InstructTemplate {
 }
 
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
     pub struct SystemPrompt {
         _ {
             name: String => Text,
@@ -731,7 +708,7 @@ fields! {
 }
 
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
     pub struct Persona {
         _ {
             name: String => Text,
@@ -773,7 +750,7 @@ impl Default for Greeting {
 }
 
 fields! {
-    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, Default, PartialEq, Serialize)]
     pub struct Character {
         _ {
             name: String => Text,
@@ -820,7 +797,7 @@ pub enum LorePosition {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreEntry {
         "Lore entry" {
             comment: String => Text,
@@ -857,13 +834,12 @@ impl Default for LoreEntry {
 }
 
 fields! {
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[derive(Debug, Clone, PartialEq, Serialize)]
     pub struct LoreBook {
         _ {
             name: String => Text,
         }
         "Lore book" {
-            #[serde(deserialize_with = "v::non_negative_integer")]
             scan_depth: i64 => Number(0..),
             entries: Vec<LoreEntry> => CheckboxList,
         }
