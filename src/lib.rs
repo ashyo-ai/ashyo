@@ -16,3 +16,19 @@ pub mod tokenizer;
 pub mod transcript;
 pub mod transport;
 pub mod view;
+
+#[cfg(test)]
+extern crate self as ashyo;
+
+#[cfg(test)]
+#[path = "../tests/support"]
+mod support {
+    pub(crate) mod bundle;
+    #[path = "codex.rs"]
+    pub(crate) mod codex_support;
+    pub(crate) mod http;
+    pub(crate) mod json;
+    pub(crate) mod scratch;
+    pub(crate) mod staging;
+    pub(crate) mod transcript;
+}

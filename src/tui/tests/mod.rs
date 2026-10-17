@@ -1,7 +1,6 @@
 use std::any::Any;
 use std::cell::Cell;
 use std::fs;
-use std::net::TcpListener;
 use std::panic;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -63,6 +62,9 @@ use super::terminal;
 use super::text_editor::{ANSWERS, CLOSING, KEYS, SELECTED_KEYS, TextEditor};
 use super::theme::{self, P, palette};
 use super::tree::{DRAWN_ROWS, LAID_TREES, LINEAGES, LOWERED_TEXTS, Tree};
+use support::staging::{self, STUB_ACCOUNT, loopback_openrouter_config, stage_stub_account};
+use support::transcript::{model_message, tail_turn_id};
+use support::{http, port};
 
 fn config() -> Value {
     json!({
@@ -596,27 +598,24 @@ fn acts(app: &mut App) -> Vec<String> {
     board(app).actions().iter().map(|act| act.label()).collect()
 }
 
-fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
-    let turn = app
-        .runtime
-        .with_chat(id, |chat| {
-            let turn = Turn::new(message(chat));
-            let turn_id = turn.id;
-            chat.register_turn(turn);
-            turn_id
-        })
-        .unwrap();
+fn tail_view(app: &App, id: &str) -> TurnView {
+    let turn = app.runtime.with_chat(id, |chat| tail_turn_id(chat)).unwrap();
     app.runtime.turn_view(id, turn).unwrap()
 }
 
+fn add_turn(app: &App, id: &str, message: impl FnOnce(&ashyo::chat::Chat) -> Message) -> TurnView {
+    staging::add_turn(&app.runtime, id, message);
+    tail_view(app, id)
+}
+
 fn add_user_turn(app: &App, id: &str, content: &str) -> TurnView {
-    add_turn(app, id, |chat| Message::Human(HumanMessage::new(chat, &Config::default(), content.to_owned())))
+    staging::add_user_turn(&app.runtime, id, content);
+    tail_view(app, id)
 }
 
 fn add_model_turn(app: &App, id: &str, content: &str, reasoning: &str) -> TurnView {
     add_turn(app, id, |chat| {
-        let mut message = ModelMessage::new(chat, &Config::default());
-        message.content = Arc::new(content.into());
+        let mut message = model_message(chat, content);
         message.reasoning = Arc::new(reasoning.into());
         Message::Model(Box::new(message))
     })
@@ -915,47 +914,7 @@ fn dock_values(app: &mut App) -> Vec<String> {
 }
 
 fn serve(status: u16, body: String) -> u16 {
-    serve_paths(move |_| (status, body.clone()))
-}
-
-fn serve_paths(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
-    serve_on(TcpListener::bind("127.0.0.1:0").unwrap(), answer)
-}
-
-fn serve_on(listener: TcpListener, answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
-    let port = listener.local_addr().unwrap().port();
-    let answer = Arc::new(answer);
-    std::thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let answer = Arc::clone(&answer);
-            std::thread::spawn(move || {
-                let mut reader = std::io::BufReader::new(&stream);
-                let mut line = String::new();
-                let _ = std::io::BufRead::read_line(&mut reader, &mut line);
-                let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
-                let mut length = 0;
-                loop {
-                    line.clear();
-                    let read = std::io::BufRead::read_line(&mut reader, &mut line).unwrap_or(0);
-                    if read == 0 || line == "\r\n" {
-                        break;
-                    }
-                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        length = value.trim().parse().unwrap_or(0);
-                    }
-                }
-                let mut body = vec![0; length];
-                let _ = std::io::Read::read_exact(&mut reader, &mut body);
-                let (status, body) = answer(&path);
-                let head =
-                    format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = std::io::Write::write_all(&mut stream, head.as_bytes());
-                let _ = std::io::Write::write_all(&mut stream, body.as_bytes());
-            });
-        }
-    });
-    port
+    http::serve(move |_, _| (status, body.clone())).0
 }
 
 #[derive(Clone, Default)]
@@ -1003,10 +962,7 @@ fn serve_held(answer: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) ->
     let arrive = Mutex::new(arrive);
     let waited_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (held, flag) = (gate.clone(), Arc::clone(&waited_out));
-    let port = serve_paths(move |path| {
-        if path.is_empty() {
-            return (200, String::new());
-        }
+    let (port, _) = http::serve(move |path, _| {
         let _ = arrive.lock().unwrap().send(path.to_owned());
         if !held.pass() {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -1037,11 +993,7 @@ fn on_koboldcpp(app: &mut App, port: u16) {
 
 fn loopback_models(port: u16) -> ListModels {
     Arc::new(move |runtime, listing| {
-        let mut config = runtime.config();
-        let provider = (config.providers.iter_mut()).find(|provider| provider.key == openrouter::KEY).unwrap();
-        provider.address = "127.0.0.1".to_owned();
-        provider.port = Some(port.into());
-        provider.ssl = false;
+        let config = loopback_openrouter_config(runtime, port);
         let chat = match listing {
             Listing::Chat(id) => runtime.with_chat(id, |chat| chat.clone())?,
             Listing::Defaults => {
@@ -1066,8 +1018,6 @@ const MODELS: &str = r#"{"data":[
     {"id":"test/model-3","name":"Model Three","context_length":8192}
 ]}"#;
 
-const STUB_ACCOUNT: &str = "Stub";
-
 fn chmod_auth(test: &str, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/tui").join(test).join("auth.json");
@@ -1076,8 +1026,7 @@ fn chmod_auth(test: &str, mode: u32) {
 
 fn on_openrouter(app: &mut App, model: &str) {
     let id = shown_chat(app).id.clone();
-    let credential = json!({"type": "api_key", "api_key": "stub-key"});
-    app.runtime.set_credential(openrouter::KEY, STUB_ACCOUNT, credential).unwrap();
+    stage_stub_account(&app.runtime);
     let connection = json!({"model": model, "account": STUB_ACCOUNT}).as_object().unwrap().clone();
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
     app.runtime.update_chat_settings(&id, &patch).unwrap();
@@ -1085,8 +1034,7 @@ fn on_openrouter(app: &mut App, model: &str) {
 }
 
 fn on_openrouter_defaults(app: &App) {
-    let credential = json!({"type": "api_key", "api_key": "stub-key"});
-    app.runtime.set_credential(openrouter::KEY, STUB_ACCOUNT, credential).unwrap();
+    stage_stub_account(&app.runtime);
     let account = Map::from_iter([("account".to_owned(), json!(STUB_ACCOUNT))]);
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: account);
     app.runtime.update_defaults(&patch).unwrap();
@@ -1481,6 +1429,17 @@ fn each_test_stages_its_own_runtime_directory() {
     assert!(shared.is_empty(), "tests sharing a runtime directory race on it: {shared:?}");
 }
 
+#[path = "../../../tests/support"]
+mod support {
+    #[path = "codex.rs"]
+    pub(crate) mod codex_support;
+    pub(crate) mod http;
+    pub(crate) mod json;
+    pub(crate) mod port;
+    pub(crate) mod staging;
+    pub(crate) mod transcript;
+}
+
 mod files;
 #[path = "format.rs"]
 mod formats;
@@ -1488,8 +1447,6 @@ mod inspector;
 mod keys;
 mod library;
 mod picker;
-#[path = "../../../tests/support/port.rs"]
-mod port;
 mod settings;
 mod text_editor;
 mod transcript;

@@ -8,7 +8,7 @@ use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
 use uuid::Uuid;
 
-pub use crate::scratch::vocabularies;
+pub use super::scratch::vocabularies;
 
 pub struct NoCounts;
 

@@ -610,13 +610,8 @@ fn a_quit_names_each_chat_until_it_is_saved() {
 fn quitting_while_a_send_gathers_its_metadata_exits_at_once() {
     let (mut app, _events) = start("quit-gathering");
     new_chat(&mut app);
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let mut _filling = Vec::new();
-    while let Ok(stream) = std::net::TcpStream::connect_timeout(&address, Duration::from_millis(200)) {
-        _filling.push(stream);
-    }
-    on_koboldcpp(&mut app, address.port());
+    let (listener, _filling) = http::unanswering_listener();
+    on_koboldcpp(&mut app, listener.local_addr().unwrap().port());
     type_text(&mut app, "Hi");
     press(&mut app, &[KeyCode::Enter]);
     command(&mut app, "/quit");

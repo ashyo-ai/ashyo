@@ -6,7 +6,7 @@ use ashyo::provider::openrouter;
 use ashyo::settings_patch;
 use serde_json::{Value, json};
 
-use crate::json::map;
+use super::json::map;
 
 pub fn config(rows: Value) -> Config {
     let mut config = Config::default();

@@ -396,11 +396,7 @@ mod tests {
 
     use super::*;
     use crate::config::Backend;
-    use crate::runtime::test_runtime;
-
-    fn runtime(name: &str) -> Runtime {
-        test_runtime("transport", name)
-    }
+    use crate::support::scratch::runtime;
 
     fn request() -> Request {
         let url = "http://127.0.0.1:9/x";

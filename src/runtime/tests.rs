@@ -1,75 +1,32 @@
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, json};
+use serde_json::json;
 
-use super::{Catalog, CatalogEntry, Error, Runtime, StreamEvent, catalog, test_runtime};
+use super::{Catalog, CatalogEntry, Error, Runtime, StreamEvent, catalog};
 use crate::chat::{self, Chat, Store};
 use crate::config::Kind;
-use crate::provider::openrouter;
 use crate::settings_patch;
+use crate::support::http::serve;
+use crate::support::scratch::runtime;
+use crate::support::staging::{loopback_openrouter_config, test_model_chat};
 use crate::transcript::{Format, Include};
 use crate::view::Loading;
 
 const PROVIDERS: &str = r#"{"data":[{"slug":"chutes","name":"Chutes"}]}"#;
 
 fn loopback_runtime(name: &str, port: u16) -> Runtime {
-    let runtime = test_runtime("provider", name);
-    let mut shared = runtime.lock();
-    let provider = (shared.config.providers.iter_mut()).find(|provider| provider.key == openrouter::KEY).unwrap();
-    provider.address = "127.0.0.1".to_owned();
-    provider.port = Some(port.into());
-    provider.ssl = false;
-    drop(shared);
+    let runtime = runtime(name);
+    runtime.lock().config = loopback_openrouter_config(&runtime, port);
     runtime
-}
-
-fn openrouter_chat(runtime: &Runtime) -> String {
-    let id = runtime.create_chat(None);
-    let patch = settings_patch!(
-        connection_provider: Some(Some(openrouter::KEY)),
-        connection_overrides: Map::from_iter([("model".to_owned(), json!("test/model-1"))]),
-    );
-    runtime.update_chat_settings(&id, &patch).unwrap();
-    id
-}
-
-fn serve(handler: impl Fn(&str) -> (u16, String) + Send + Sync + 'static) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let handler = Arc::new(handler);
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            let handler = Arc::clone(&handler);
-            thread::spawn(move || {
-                let mut reader = BufReader::new(&stream);
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let path = line.split(' ').nth(1).unwrap_or_default().to_owned();
-                let mut header = String::new();
-                while reader.read_line(&mut header).unwrap() > 0 && header != "\r\n" {
-                    header.clear();
-                }
-                let (status, body) = handler(&path);
-                let head =
-                    format!("HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-                let _ = stream.write_all(head.as_bytes());
-                let _ = stream.write_all(body.as_bytes());
-            });
-        }
-    });
-    port
 }
 
 #[test]
 fn an_open_reads_and_parses_the_chat_off_the_lock_and_answers_with_an_event() {
-    let runtime = test_runtime("open", "off-lock");
+    let runtime = runtime("off-lock");
     let id = runtime.create_chat(None);
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.close_chat(&id).unwrap();
@@ -116,7 +73,7 @@ fn awaited(events: &std::sync::mpsc::Receiver<StreamEvent>, done: impl Fn(&Strea
 
 #[test]
 fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_what_is_pending() {
-    let runtime = test_runtime("open", "in-parts");
+    let runtime = runtime("in-parts");
     let events = runtime.stream_events();
     let values = json!({"description": "Gone soon."});
     runtime.save_library_object(Kind::Persona, None, "Ghost", values.as_object().unwrap()).unwrap();
@@ -193,7 +150,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
 
 #[test]
 fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_open_when_they_fail() {
-    let runtime = test_runtime("open", "branches");
+    let runtime = runtime("branches");
     let events = runtime.stream_events();
     let id = runtime.create_chat(None);
     let said = |text: &str| runtime.add_message(&id, chat::Role::User, text).unwrap().id;
@@ -246,8 +203,8 @@ fn a_chat_whose_path_is_in_takes_its_changes_while_the_branches_load_and_stays_o
 
 #[test]
 fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_unloaded_turns() {
-    let runtime = test_runtime("open", "swipe-loading");
-    let id = openrouter_chat(&runtime);
+    let runtime = runtime("swipe-loading");
+    let id = test_model_chat(&runtime, None, json!({}));
     let first = runtime.add_message(&id, chat::Role::User, "First.").unwrap().id;
     let turn = runtime.add_message(&id, chat::Role::Assistant, "Second.").unwrap().id;
     runtime.add_message(&id, chat::Role::User, "Third.").unwrap();
@@ -264,7 +221,7 @@ fn a_swipe_is_refused_up_front_while_a_link_starting_at_its_turn_reads_through_u
 
 #[test]
 fn a_delete_refuses_while_the_chat_saves() {
-    let runtime = test_runtime("delete", "saving");
+    let runtime = runtime("saving");
     let id = runtime.create_chat(None);
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.flush();
@@ -302,7 +259,7 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
     let chat_id: Arc<OnceLock<String>> = Arc::default();
     let (reopener, id_cell) = (Arc::clone(&runtime), Arc::clone(&chat_id));
     let listings = AtomicUsize::new(0);
-    let port = serve(move |path| {
+    let (port, _) = serve(move |path, _| {
         if path != "/api/v1/providers" {
             return (500, String::new());
         }
@@ -319,7 +276,7 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
         }
     });
     let runtime = runtime.get_or_init(|| loopback_runtime("names-reopened", port));
-    let id = openrouter_chat(runtime);
+    let id = test_model_chat(runtime, None, json!({}));
     chat_id.set(id.clone()).unwrap();
     let events = runtime.stream_events();
     runtime.refresh_chat_connection_metadata(&id).unwrap();
@@ -333,7 +290,7 @@ fn a_chat_reopened_mid_fetch_records_no_provider_names() {
 
 #[test]
 fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
-    let runtime = test_runtime("sweep", "written");
+    let runtime = runtime("written");
     let id = runtime.create_chat(None);
     let said = |text: &str| {
         let turn = runtime.add_message(&id, chat::Role::User, text).unwrap();
@@ -380,7 +337,7 @@ fn only_a_save_that_can_orphan_rows_has_the_next_sweep_scan_for_them() {
 #[test]
 fn a_settings_change_keeps_the_chats_tally() {
     let read = |count: usize| {
-        let runtime = test_runtime("settings", &format!("tally-{count}"));
+        let runtime = runtime(&format!("tally-{count}"));
         let id = runtime.create_chat(None);
         for _ in 0..count {
             runtime.add_message(&id, chat::Role::User, "Hi.").unwrap();
@@ -401,7 +358,7 @@ fn a_settings_change_keeps_the_chats_tally() {
 
 #[test]
 fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
-    let runtime = test_runtime("sweep", "close");
+    let runtime = runtime("close");
     let id = runtime.create_chat(None);
     runtime.rename_chat(&id, "Tea").unwrap();
     assert!(runtime.flush().is_empty());
@@ -412,7 +369,7 @@ fn a_clean_close_while_the_chat_is_swept_is_not_saving() {
 
 #[test]
 fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
-    let runtime = test_runtime("catalog", "rescan-merge");
+    let runtime = runtime("rescan-merge");
     let saved = |name: &str| {
         let id = runtime.create_chat(None);
         runtime.rename_chat(&id, name).unwrap();
@@ -437,9 +394,9 @@ fn a_rescan_keeps_what_was_written_or_deleted_while_it_scanned() {
 
 #[test]
 fn a_panicking_stream_ends_its_own_generation_alone_and_the_stop_waits_for_it() {
-    let runtime = loopback_runtime("stream-panic", serve(|_| (500, String::new())));
+    let runtime = loopback_runtime("stream-panic", serve(|_, _| (500, String::new())).0);
     let events = runtime.stream_events();
-    let id = openrouter_chat(&runtime);
+    let id = test_model_chat(&runtime, None, json!({}));
     let generation = runtime.prepare_chat_send(&id, "Hi.").unwrap();
     runtime.spawn_stream(generation, |_, _| panic!("a stream panicked on purpose"));
     let failed = awaited(&events, |event| matches!(event, StreamEvent::Failed { .. }));

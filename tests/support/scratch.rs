@@ -10,10 +10,15 @@ use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
 use serde_json::Value;
 
+const TMPDIR: &str = match option_env!("CARGO_TARGET_TMPDIR") {
+    Some(dir) => dir,
+    None => concat!(env!("CARGO_MANIFEST_DIR"), "/target/tmp"),
+};
+
 #[track_caller]
 fn root(name: &str) -> PathBuf {
     let file = Path::new(Location::caller().file()).file_stem().unwrap();
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(file).join(name)
+    PathBuf::from(TMPDIR).join(file).join(name)
 }
 
 fn layout(root: &Path) -> Paths {

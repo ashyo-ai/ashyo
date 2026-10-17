@@ -56,14 +56,16 @@ mod tests {
     use log::{Level, Log, Metadata, Record};
     use rusqlite::params;
     use serde_json::json;
-    use uuid::Uuid;
 
     use super::*;
-    use crate::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, Store, TreeViewKind, Turn};
-    use crate::config::{Config, Kind};
+    use crate::chat::{self, Bundle, Chat, Store, TreeViewKind, Turn};
+    use crate::config::Kind;
     use crate::runtime::writer::WRITE_INTERVAL;
-    use crate::runtime::{Branching, Direction, StreamEvent, test_runtime};
+    use crate::runtime::{Branching, Direction, StreamEvent};
     use crate::settings_patch;
+    use crate::support::bundle::{generated, turn, uuid};
+    use crate::support::scratch::runtime;
+    use crate::support::staging::populate;
 
     static ENTRIES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -88,10 +90,6 @@ mod tests {
             log::set_logger(&Capture).unwrap();
             log::set_max_level(Level::Trace.to_level_filter());
         });
-    }
-
-    fn runtime(name: &str) -> Runtime {
-        test_runtime("tasks", name)
     }
 
     fn panic_holding_lock(runtime: &Runtime) -> Result<()> {
@@ -128,30 +126,12 @@ mod tests {
         assert_eq!(panic_message(&42), "Box<dyn Any>");
     }
 
-    fn id(name: &str) -> Uuid {
-        let mut bytes = [0; 16];
-        bytes[..name.len()].copy_from_slice(name.as_bytes());
-        Uuid::from_bytes(bytes)
-    }
-
-    fn add_turn(runtime: &Runtime, chat_id: &str, turn: &str, messages: &[&str], parent: Option<&str>) {
-        runtime
-            .with_chat(chat_id, |chat| {
-                let messages = messages.iter().map(|message| {
-                    let mut model = ModelMessage::new(chat, &Config::default());
-                    model.id = id(message);
-                    Message::Model(Box::new(model))
-                });
-                let mut made =
-                    Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hello.".to_owned())));
-                made.id = id(turn);
-                made.alternates = messages.collect();
-                match parent {
-                    Some(parent) => chat.register_reply(Turn { parent: Some(id(parent)), ..made }),
-                    None => chat.register_turn(made),
-                }
-            })
-            .unwrap();
+    fn add_turn(runtime: &Runtime, chat_id: &str, name: &str, messages: &[&str], parent: Option<&str>) {
+        let made = turn(name, messages.iter().map(|message| generated(message, 0.0, 0.0)).collect(), 0);
+        populate(runtime, chat_id, |chat| match parent {
+            Some(parent) => chat.register_reply(Turn { parent: Some(uuid(parent)), ..made }),
+            None => chat.register_turn(made),
+        });
     }
 
     fn saved(runtime: &Runtime, chat_id: &str) -> Bundle {
@@ -175,48 +155,45 @@ mod tests {
         check("a new turn");
         add_turn(&runtime, &chat_id, "b", &["b1"], None);
         check("a new reply");
-        let grow = |chat: &mut Chat| chat.find_message_mut(id("b"), id("b1")).unwrap().1.edit("Once upon".to_owned());
+        let grow =
+            |chat: &mut Chat| chat.find_message_mut(uuid("b"), uuid("b1")).unwrap().1.edit("Once upon".to_owned());
         runtime.with_chat(&chat_id, grow).unwrap();
         check("a streamed reply growing");
         let path = runtime.catalog_entry(&chat_id).unwrap().path;
         let label = |label: Option<&str>| {
             let connection = rusqlite::Connection::open(&path).unwrap();
-            let turn = id("b");
+            let turn = uuid("b");
             connection
                 .execute("UPDATE turn SET label = ?1 WHERE id = ?2", params![label, &turn.as_bytes()[..]])
                 .unwrap();
         };
         label(Some("untouched"));
-        runtime.set_turns_enabled(&chat_id, &[id("a")], false).unwrap();
+        runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();
         runtime.flush();
         let turns = saved(&runtime, &chat_id).turns;
-        let turn = |name: &str| turns.iter().find(|turn| turn.id == id(name)).unwrap();
+        let turn = |name: &str| turns.iter().find(|turn| turn.id == uuid(name)).unwrap();
         assert!(!turn("a").enabled && turn("b").label.as_deref() == Some("untouched"), "the toggled turn alone");
         label(None);
         check("a disabled turn");
-        runtime.set_turns_enabled(&chat_id, &[id("a")], true).unwrap();
+        runtime.set_turns_enabled(&chat_id, &[uuid("a")], true).unwrap();
         check("an enabled turn");
-        runtime.edit_message(&chat_id, id("a"), id("a1"), "Edited.").unwrap();
+        runtime.edit_message(&chat_id, uuid("a"), uuid("a1"), "Edited.").unwrap();
         check("an edit");
-        runtime.edit_reasoning(&chat_id, id("b"), id("b1"), "Hmm.").unwrap();
+        runtime.edit_reasoning(&chat_id, uuid("b"), uuid("b1"), "Hmm.").unwrap();
         check("an edited reasoning");
-        let alternate = |chat: &mut Chat| {
-            let mut model = ModelMessage::new(chat, &Config::default());
-            model.id = id("b2");
-            chat.append_message(id("b"), Message::Model(Box::new(model))).unwrap();
-        };
+        let alternate = |chat: &mut Chat| chat.append_message(uuid("b"), generated("b2", 0.0, 0.0)).unwrap();
         runtime.with_chat(&chat_id, alternate).unwrap();
         check("a new alternate");
-        runtime.swipe_turn(&chat_id, id("b"), Direction::Left).unwrap();
+        runtime.swipe_turn(&chat_id, uuid("b"), Direction::Left).unwrap();
         check("a swipe");
-        runtime.branch(&chat_id, &Branching::DeleteSwipe(id("b"), id("b2"))).unwrap();
+        runtime.branch(&chat_id, &Branching::DeleteSwipe(uuid("b"), uuid("b2"))).unwrap();
         check("a deleted alternate");
-        runtime.label_turn(&chat_id, &crate::chat::Spot::owned(id("a")), "start").unwrap();
+        runtime.label_turn(&chat_id, &crate::chat::Spot::owned(uuid("a")), "start").unwrap();
         check("a label");
-        runtime.clear_label(&chat_id, &crate::chat::Spot::owned(id("a"))).unwrap();
+        runtime.clear_label(&chat_id, &crate::chat::Spot::owned(uuid("a"))).unwrap();
         check("a cleared label");
         let modified = runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap();
-        assert!(runtime.stamp_content_tokens(&chat_id, id("a1"), 3, crate::chat::hash("Edited.")));
+        assert!(runtime.stamp_content_tokens(&chat_id, uuid("a1"), 3, crate::chat::hash("Edited.")));
         assert_eq!(
             runtime.with_chat(&chat_id, |chat| chat.time_modified).unwrap(),
             modified,
@@ -226,7 +203,7 @@ mod tests {
         add_turn(&runtime, &chat_id, "c", &["c1"], None);
         add_turn(&runtime, &chat_id, "d", &["d1"], None);
         add_turn(&runtime, &chat_id, "x", &["x1"], Some("c"));
-        runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(id("x")))).unwrap();
+        runtime.switch_leaf(&chat_id, Some(&crate::chat::Spot::owned(uuid("x")))).unwrap();
         runtime.set_tree_view(&chat_id, TreeViewKind::ActiveBranch).unwrap();
         check("a switched leaf and tree view");
         runtime.update_chat_settings(&chat_id, &settings_patch!(character: Some("Nyx".to_owned()))).unwrap();
@@ -254,7 +231,7 @@ mod tests {
             }
             runtime.flush();
             let before = chat::READ_TURNS.with(std::cell::Cell::get);
-            runtime.set_turns_enabled(&chat_id, &[id(&format!("t{}", count - 1))], false).unwrap();
+            runtime.set_turns_enabled(&chat_id, &[uuid(&format!("t{}", count - 1))], false).unwrap();
             runtime.flush();
             chat::READ_TURNS.with(std::cell::Cell::get) - before
         };
@@ -284,7 +261,7 @@ mod tests {
         let chat_id = runtime.create_chat(None);
         add_turn(&runtime, &chat_id, "a", &["a1"], None);
         runtime.flush();
-        runtime.set_turns_enabled(&chat_id, &[id("a")], false).unwrap();
+        runtime.set_turns_enabled(&chat_id, &[uuid("a")], false).unwrap();
         assert!(runtime.close_chat(&chat_id).unwrap(), "a close leaves the toggle to the writer");
         assert_eq!(runtime.saving(), std::slice::from_ref(&chat_id));
         let loads = || chat::LOADS.load(std::sync::atomic::Ordering::SeqCst);

@@ -574,10 +574,7 @@ fn a_test_learning_the_context_size_keeps_its_verdict() {
     let answering = Arc::new(AtomicBool::new(false));
     let asked = Arc::new(AtomicUsize::new(0));
     let (switch, count) = (Arc::clone(&answering), Arc::clone(&asked));
-    let port = serve_paths(move |path| {
-        if path.is_empty() {
-            return (200, String::new());
-        }
+    let (port, _) = http::serve(move |path, _| {
         if path.ends_with("true_max_context_length") {
             count.fetch_add(1, SeqCst);
             if switch.load(SeqCst) { (200, r#"{"value":13312}"#.to_owned()) } else { (500, String::new()) }
@@ -1325,8 +1322,7 @@ fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
     new_chat(&mut app);
     let (release, released) = mpsc::channel::<()>();
     let released = Mutex::new(released);
-    let port = serve_paths(move |path| match path {
-        "" => (200, String::new()),
+    let (port, _) = http::serve(move |path, _| match path {
         "/oauth/revoke" => {
             let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(10));
             (500, String::new())

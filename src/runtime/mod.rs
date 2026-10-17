@@ -229,19 +229,6 @@ fn create_parent(path: &Path) -> Result<()> {
     }
 }
 
-#[cfg(test)]
-fn test_runtime(module: &str, name: &str) -> Runtime {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp").join(module).join(name);
-    let _ = fs::remove_dir_all(&root);
-    Runtime::prepare(Paths {
-        config_file: root.join("config").join("ashyo.json"),
-        chats_dir: root.join("chats"),
-        credentials_file: root.join(auth::FILE),
-        shipped_tokenizers_dir: tokenizer::shipped_tokenizers_dir(),
-    })
-    .unwrap()
-}
-
 fn normalize_open_chat(shared: &mut Shared, id: &str) {
     let config = &shared.config;
     if let Some(chat) = shared.temporary_chat.as_mut().filter(|chat| chat.id == id) {

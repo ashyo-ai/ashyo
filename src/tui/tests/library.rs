@@ -90,8 +90,7 @@ fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
     let (mut app, _events) = start("library-lists");
     app.list_models = loopback_models(serve(200, MODELS.to_owned()));
     app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
-    let credential = json!({"type": "api_key", "api_key": "stub-key"});
-    app.runtime.set_credential(openrouter::KEY, STUB_ACCOUNT, credential).unwrap();
+    stage_stub_account(&app.runtime);
     app.runtime.add_account(openrouter::KEY, "Work").unwrap();
     let values = json!({"provider": "openrouter", "protocol": "chat_completions", "account": STUB_ACCOUNT});
     (app.runtime).save_library_object(Kind::Connection, None, "Router", values.as_object().unwrap()).unwrap();
