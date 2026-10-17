@@ -22,6 +22,26 @@ pub enum Protocol {
     TextCompletions,
 }
 
+impl Protocol {
+    pub fn label(self) -> &'static str {
+        self.into()
+    }
+
+    pub fn serializes_prompt(self) -> bool {
+        match self {
+            Protocol::ChatCompletions => false,
+            Protocol::TextCompletions => true,
+        }
+    }
+
+    pub fn continues_message(self) -> bool {
+        match self {
+            Protocol::ChatCompletions => false,
+            Protocol::TextCompletions => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr, VariantArray)]
 #[serde(rename_all = "snake_case")]
 pub enum IncludeNames {

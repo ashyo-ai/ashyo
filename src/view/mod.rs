@@ -4,7 +4,6 @@ mod connection;
 mod field;
 mod library;
 mod listing;
-mod protocol;
 mod sampler;
 mod settings;
 
