@@ -318,7 +318,7 @@ fn the_runtime_imports_each_conversation_as_a_saved_chat_with_the_defaults() {
         "characters": [{"name": "Aria", "description": "Her.", "greetings": ["Hi."]}],
         "defaults": {"participants": {"persona": {"preset": "Ada"}, "character": {"preset": "Aria"}}}
     });
-    let (_, runtime) = scratch::seeded("transcript-runtime", &config.to_string());
+    let (_, runtime) = scratch::seeded("transcript-runtime", &config);
     let two = json!([
         {"conversations": [{"from": "human", "value": "Hi."}, {"from": "gpt", "value": "Hello."}]},
         {"conversations": [{"from": "human", "value": "Again."}]}

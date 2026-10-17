@@ -23,25 +23,21 @@ use crate::chats;
 use crate::estimate;
 use crate::json;
 use crate::scratch;
+use crate::staging;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, estimate_every_item, estimator, full_snapshot};
+use estimate::{NoCounts, candidates, estimate_every_item, estimator, full_snapshot};
 use json::map;
 use scratch::vocabularies;
+use staging::{LLAMA, fixture};
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
     populate_long_transcript, populate_standard_transcript, tail_turn_id,
 };
 
-const LLAMA: &str = "meta-llama/llama-3.1-8b-instruct";
-
 fn set_character(chat: &mut Chat, config: &Config, key: &str, value: Value) {
     chat.set_setting(config, Kind::Character, key, &value).unwrap();
-}
-
-fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
-    full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
 }
 
 fn snapshot(chat: &Chat, config: &Config, request_type: RequestType) -> Snapshot {
@@ -375,9 +371,7 @@ fn an_imported_card_renders_through_the_character_rows() {
         {"section": "character", "prefix": "About {{char}}:\n"},
         {"section": "scenario", "prefix": "Scenario: "}
     ]));
-    let body =
-        std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards/v2.json")).unwrap();
-    let name = config.import_character_card(&body).unwrap();
+    let name = config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Stay in character."));
     let patch = settings_patch!(character: Some(name));
     chat.update_settings(&mut config, &patch).unwrap();

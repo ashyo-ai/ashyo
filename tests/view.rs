@@ -1,7 +1,7 @@
 use ashyo::chat::{self, Bundle, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Timing, Tokens, Turn};
 use ashyo::config::{Kind, Protocol, ProviderKey};
 use ashyo::provider::{koboldcpp, openrouter};
-use ashyo::runtime::{Branching, Error, Paths, Runtime};
+use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
     ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
@@ -16,9 +16,12 @@ use uuid::Uuid;
 use crate::bundle;
 use crate::json;
 use crate::scratch;
+use crate::staging;
 
 use bundle::{participants_state, shared, ts, uuid, write};
 use json::map;
+use scratch::seeded;
+use staging::stage_account;
 
 fn config_value() -> Value {
     json!({
@@ -39,10 +42,6 @@ fn config_value() -> Value {
         "characters": [{"name": "Aria", "description": "Her.",
                         "greetings": ["Hi.", {"text": "Hello.", "enabled": false}]}]
     })
-}
-
-fn runtime(name: &str) -> (Paths, Runtime) {
-    scratch::seeded(name, &config_value().to_string())
 }
 
 fn chat(runtime: &Runtime, preset: &str) -> String {
@@ -109,7 +108,7 @@ fn fields_item(runtime: &Runtime, kind: Kind, name: Option<&str>) -> LibraryFiel
 
 #[test]
 fn connection_fields_agree_between_a_chat_and_the_library() {
-    let (_, runtime) = runtime("connection-agreement");
+    let (_, runtime) = seeded("connection-agreement", &config_value());
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
     let item = connection_item(&runtime, None, Some(Some(openrouter::KEY)));
@@ -121,7 +120,7 @@ fn connection_fields_agree_between_a_chat_and_the_library() {
 
 #[test]
 fn model_quantizations_offer_the_vocabulary() {
-    let (_, runtime) = runtime("quantizations");
+    let (_, runtime) = seeded("quantizations", &config_value());
     let id = chat(&runtime, "Router");
     let settings = runtime.chat_settings(&id).unwrap();
     let item = connection_item(&runtime, None, Some(Some(openrouter::KEY)));
@@ -134,7 +133,7 @@ fn model_quantizations_offer_the_vocabulary() {
 
 #[test]
 fn the_port_is_an_integer_field() {
-    let (_, runtime) = runtime("integer-flag");
+    let (_, runtime) = seeded("integer-flag", &config_value());
     let item = connection_item(&runtime, Some("Local"), None);
     let port = find(&item.fields.connection_fields, "port");
     assert!(port.integer);
@@ -146,7 +145,7 @@ fn the_port_is_an_integer_field() {
 
 #[test]
 fn a_connection_without_a_provider_has_no_fields() {
-    let (_, runtime) = runtime("no-provider");
+    let (_, runtime) = seeded("no-provider", &config_value());
     let item = connection_item(&runtime, Some("Local"), Some(None));
     assert!(item.fields.connection_groups.is_empty());
     assert!(item.fields.connection_fields.is_empty());
@@ -162,7 +161,7 @@ fn a_connection_without_a_provider_has_no_fields() {
 
 #[test]
 fn chat_sampler_fields_are_grouped_and_related() {
-    let (_, runtime) = runtime("sampler-structure");
+    let (_, runtime) = seeded("sampler-structure", &config_value());
     let id = chat(&runtime, "Local");
     let settings = runtime.chat_settings(&id).unwrap();
     let fields = &settings.samplers.sampler_fields;
@@ -176,7 +175,7 @@ fn chat_sampler_fields_are_grouped_and_related() {
 
 #[test]
 fn library_sampler_fields_display_their_values() {
-    let (_, runtime) = runtime("sampler-library");
+    let (_, runtime) = seeded("sampler-library", &config_value());
     let item = samplers_item(&runtime, Kind::TextCompletions);
     assert_eq!(group_keys(&item.fields.sampler_groups), keys(&item.fields.sampler_fields));
     let temperature = find(&item.fields.sampler_fields, "temperature");
@@ -186,7 +185,7 @@ fn library_sampler_fields_display_their_values() {
 
 #[test]
 fn chat_completions_sampler_fields_are_grouped_and_bounded() {
-    let (_, runtime) = runtime("chat-completions-samplers");
+    let (_, runtime) = seeded("chat-completions-samplers", &config_value());
     let fields = samplers_item(&runtime, Kind::ChatCompletions).fields;
     let titles: Vec<&str> = fields.sampler_groups.iter().map(|group| group.title).collect();
     assert_eq!(titles, ["Output", "Sampling", "Penalties", "Model behavior", "Misc."]);
@@ -250,7 +249,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
             locked,
             actions: actions.to_vec(),
         };
-    let (_, runtime) = runtime("checkbox-lists");
+    let (_, runtime) = seeded("checkbox-lists", &config_value());
     let item = fields_item(&runtime, Kind::ContextTemplate, Some("Story"));
     let rows = find(&item.fields, "rows");
     assert_eq!((rows.control, rows.value.display.as_str()), (Control::CheckboxList, "1 of 1 enabled"));
@@ -302,7 +301,7 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
 #[test]
 fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
     use EntryAction::{Delete, Edit, MoveDown, MoveUp};
-    let (_, runtime) = runtime("lore-book");
+    let (_, runtime) = seeded("lore-book", &config_value());
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
     runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
     let book = fields_item(&runtime, Kind::LoreBook, Some("World"));
@@ -432,21 +431,20 @@ fn every_appearance_option_saves_as_a_ui_preference() {
 
 #[test]
 fn an_unknown_library_item_is_refused() {
-    let (_, runtime) = runtime("unknown-item");
+    let (_, runtime) = seeded("unknown-item", &config_value());
     let error = runtime.library_item(Kind::Persona, Some("Nobody"), None, None).unwrap_err();
     assert_eq!(error.to_string(), "No persona is named \"Nobody\".");
 }
 
 #[test]
 fn chat_connection_fields_carry_their_override_and_inherited_values() {
-    let (_, runtime) = runtime("chat-connection");
+    let (_, runtime) = seeded("chat-connection", &config_value());
     let id = chat(&runtime, "Router");
     let patch = settings_patch!(
         connection_overrides: map(json!({"model": "m/two", "account": "Work"})),
     );
     runtime.update_chat_settings(&id, &patch).unwrap();
-    let credential = json!({"type": "api_key", "api_key": "work-key"});
-    runtime.set_credential(openrouter::KEY, "Work", credential).unwrap();
+    stage_account(&runtime, openrouter::KEY, "Work", "work-key");
     let settings = runtime.chat_settings(&id).unwrap();
     assert_eq!(
         group_keys(&settings.connection.connection_groups),
@@ -475,7 +473,7 @@ fn chat_connection_fields_carry_their_override_and_inherited_values() {
 
 #[test]
 fn chat_sampler_fields_carry_the_preset_and_override_values() {
-    let (_, runtime) = runtime("chat-samplers");
+    let (_, runtime) = seeded("chat-samplers", &config_value());
     let id = chat(&runtime, "Local");
     let patch = settings_patch!(
         sampler_preset: Some(Some("Precise".to_owned())),
@@ -546,7 +544,7 @@ fn chat_sampler_fields_carry_the_preset_and_override_values() {
 
 #[test]
 fn chat_settings_list_the_choices() {
-    let (_, runtime) = runtime("chat-settings");
+    let (_, runtime) = seeded("chat-settings", &config_value());
     let id = chat(&runtime, "Router");
     let patch = settings_patch!(
         system_prompt_preset: Some(Some("Neutral".to_owned())),
@@ -615,7 +613,7 @@ fn chat_settings_list_the_choices() {
 
 #[test]
 fn a_text_completions_chat_serializes_its_prompt_and_continues() {
-    let (_, runtime) = runtime("text-settings");
+    let (_, runtime) = seeded("text-settings", &config_value());
     let id = chat(&runtime, "Local");
     let settings = runtime.chat_settings(&id).unwrap();
     assert!(settings.prompt_serialized);
@@ -708,7 +706,7 @@ fn bundle(id: &str, mut turns: Vec<Turn>) -> Bundle {
 fn a_chat_view_lists_its_path_s_active_messages() {
     let c1 = uuid("c1").to_string();
     let [t1, t2, m1, m2, m3] = ["t1", "t2", "m1", "m2", "m3"].map(uuid);
-    let (paths, runtime) = runtime("chat-view");
+    let (paths, runtime) = seeded("chat-view", &config_value());
     let turns = vec![
         turn(t1, vec![human(m1, "Hello.")]),
         turn(t2, vec![Message::Model(Box::new(model(m2, "Hi."))), Message::Model(Box::new(model(m3, "Hey.")))]),
@@ -758,7 +756,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
     let c1 = uuid("c1").to_string();
     let [t0, t1, t2, t3, x1, m0, m1, m2, m3, m4, m5] =
         ["t0", "t1", "t2", "t3", "x1", "m0", "m1", "m2", "m3", "m4", "m5"].map(uuid);
-    let (paths, runtime) = runtime("tree-view");
+    let (paths, runtime) = seeded("tree-view", &config_value());
     let mut empty = turn(t0, vec![human(m0, "unused")]);
     empty.alternates.clear();
     empty.active_message = None;
@@ -847,7 +845,7 @@ fn the_tree_lists_every_branch_and_the_leaf() {
 
 #[test]
 fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
-    let (_, runtime) = runtime("tree-cut-order");
+    let (_, runtime) = seeded("tree-cut-order", &config_value());
     let id = runtime.create_chat(None);
     let names = ["t1", "t2", "t3", "t4", "t5", "n"];
     let ids = names.map(uuid);
@@ -887,7 +885,7 @@ fn a_cut_keeps_its_branch_in_its_place_among_its_siblings() {
 
 #[test]
 fn the_temporary_chat_is_marked() {
-    let (_, runtime) = runtime("temporary");
+    let (_, runtime) = seeded("temporary", &config_value());
     let id = runtime.create_temporary_chat(None);
     let view = runtime.chat_view(&id).unwrap();
     assert!(view.temporary);
@@ -899,7 +897,7 @@ fn the_temporary_chat_is_marked() {
 fn the_frontend_view_hides_stale_counts() {
     let c1 = uuid("c1").to_string();
     let [t1, t2, m1, m2] = ["t1", "t2", "m1", "m2"].map(uuid);
-    let (paths, runtime) = runtime("stale-counts");
+    let (paths, runtime) = seeded("stale-counts", &config_value());
     let mut message = model(m2, "A reply.");
     message.completion_tokens = 7;
     message.reasoning = Arc::new("Thinking.".into());
@@ -943,7 +941,7 @@ fn the_frontend_view_hides_stale_counts() {
 fn a_human_message_hides_its_edited_content_count() {
     let c1 = uuid("c1").to_string();
     let [t1, m1] = ["t1", "m1"].map(uuid);
-    let (paths, runtime) = runtime("stale-human");
+    let (paths, runtime) = seeded("stale-human", &config_value());
     write(&paths, &bundle(&c1, vec![turn(t1, vec![human(m1, "Hello.")])]));
     drop(runtime);
     let runtime = scratch::prepare(paths);
@@ -959,7 +957,7 @@ fn a_human_message_hides_its_edited_content_count() {
 
 #[test]
 fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
-    let (paths, runtime) = runtime("chat-list");
+    let (paths, runtime) = seeded("chat-list", &config_value());
     drop(runtime);
     let chats = [
         ("a", "Cherry", 1, 50, 100),
@@ -998,7 +996,7 @@ fn the_chat_list_follows_the_chosen_sort_ties_breaking_on_the_id() {
 
 #[test]
 fn a_chat_shows_the_connection_fields_its_provider_takes() {
-    let (_, runtime) = runtime("gating");
+    let (_, runtime) = seeded("gating", &config_value());
     let local = runtime.chat_settings(&chat(&runtime, "Local")).unwrap();
     let fields = &local.connection.connection_fields;
     assert_eq!(keys(fields), ["address", "port", "account", "context_size", "context_size_auto_update"]);
@@ -1025,7 +1023,7 @@ fn a_chat_shows_the_connection_fields_its_provider_takes() {
 
 #[test]
 fn a_saved_routing_preset_shows_its_routing() {
-    let (_, runtime) = runtime("routing-preset");
+    let (_, runtime) = seeded("routing-preset", &config_value());
     let values = map(json!({
         "provider": "openrouter",
         "protocol": "chat_completions",
@@ -1042,7 +1040,7 @@ fn a_saved_routing_preset_shows_its_routing() {
 
 #[test]
 fn context_template_fields_mark_their_protocol() {
-    let (_, runtime) = runtime("template-fields");
+    let (_, runtime) = seeded("template-fields", &config_value());
     let settings = runtime.chat_settings(&runtime.create_chat(None)).unwrap();
     let marked = |marker: fn(&LibraryField<ItemValue>) -> bool| -> Vec<&str> {
         settings.context_template_fields.iter().filter(|field| marker(field)).map(|field| field.key).collect()

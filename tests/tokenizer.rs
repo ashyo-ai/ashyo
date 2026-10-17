@@ -8,6 +8,7 @@ use ashyo::tokenizer::{
 };
 
 use crate::scratch;
+use crate::staging;
 
 use scratch::vocabularies;
 
@@ -205,8 +206,7 @@ fn check_shipped(vocabularies: &Vocabularies, name: &str, added: [&str; 3]) -> R
         rendered.push_str(&ids.join(" "));
         rendered.push('\n');
     }
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens").join(format!("tokenizer_{name}.golden"));
-    if rendered != fs::read_to_string(&path).unwrap() {
+    if rendered != staging::golden(&format!("tokenizer_{name}")) {
         return Err(format!("{name} mismatches its golden"));
     }
     Ok(())

@@ -3,7 +3,7 @@
 use ashyo::chat::Chat;
 use ashyo::config::Config;
 use ashyo::context::{Estimator, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
-use ashyo::prompt::Inputs;
+use ashyo::prompt::{Candidate, Inputs};
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
 use uuid::Uuid;
@@ -38,6 +38,10 @@ pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, sk
     candidates.extend((0..transcript.len()).map(|index| transcript.candidate(index)));
     snapshot.plan = Plan::new(candidates);
     snapshot
+}
+
+pub fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
+    full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
 }
 
 pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {

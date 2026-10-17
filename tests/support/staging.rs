@@ -7,12 +7,13 @@ use std::time::Duration;
 
 use ashyo::chat::{Chat, Message};
 use ashyo::config::{Config, Kind, ProviderKey};
-use ashyo::provider::openrouter;
+use ashyo::provider::{codex, koboldcpp, openrouter};
 use ashyo::runtime::{Runtime, StreamEvent};
 use ashyo::settings_patch;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::codex_support;
 use crate::json::map;
 use crate::transcript;
 
@@ -22,9 +23,12 @@ pub const STUB_ACCOUNT: &str = "Stub";
 
 pub const STUB_KEY: &str = "stub-key";
 
+pub fn api_key(key: &str) -> Value {
+    json!({"type": "api_key", "api_key": key})
+}
+
 pub fn stage_account(runtime: &Runtime, provider: ProviderKey, account: &str, key: &str) {
-    let credential = json!({"type": "api_key", "api_key": key});
-    runtime.set_credential(provider, account, credential).unwrap();
+    runtime.set_credential(provider, account, api_key(key)).unwrap();
 }
 
 pub fn stage_stub_account(runtime: &Runtime) {
@@ -33,8 +37,8 @@ pub fn stage_stub_account(runtime: &Runtime) {
 
 pub const KOBOLDCPP_ERROR_BODY: &str = r#"{"detail":{"msg":"Model failed to load.","type":"service_unavailable"}}"#;
 
-pub fn fixture(name: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openrouter").join(name);
+pub fn fixture(path: &str) -> String {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(path);
     fs::read_to_string(path).unwrap()
 }
 
@@ -88,6 +92,48 @@ pub fn open_chat(runtime: &Runtime, provider: ProviderKey, system_prompt: Option
     runtime.update_chat_settings(&id, &patch).unwrap();
     set_connection(runtime, &id, connection);
     id
+}
+
+fn merged(defaults: Value, values: Value) -> Value {
+    let mut merged = map(defaults);
+    merged.extend(map(values));
+    Value::Object(merged)
+}
+
+pub fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> String {
+    open_chat(runtime, koboldcpp::KEY, system_prompt, json!({"address": "127.0.0.1", "port": port}))
+}
+
+pub fn brief_koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
+    let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
+    open_chat(runtime, koboldcpp::KEY, Some("Be brief."), connection)
+}
+
+pub fn openrouter_chat(runtime: &Runtime, model: &str, system_prompt: Option<&str>, connection: Value) -> String {
+    open_chat(runtime, openrouter::KEY, system_prompt, merged(json!({"model": model}), connection))
+}
+
+pub fn test_model_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
+    openrouter_chat(runtime, "test/model-1", system_prompt, connection)
+}
+
+pub fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
+    let connection = merged(json!({"model": "gpt-5.3-codex", "account": codex_support::ACCOUNT}), connection);
+    open_chat(runtime, codex::KEY, system_prompt, connection)
+}
+
+pub fn stub_openrouter_chat(runtime: &Runtime, model: &str) -> String {
+    stage_stub_account(runtime);
+    openrouter_chat(runtime, model, Some("Be brief."), json!({"account": STUB_ACCOUNT, "context_size": 8192}))
+}
+
+pub fn logged_in_codex_chat(runtime: &Runtime) -> String {
+    codex_support::stage_login(runtime, codex_support::ACCOUNT, 3600);
+    codex_chat(runtime, Some("Be brief."), json!({"context_size": 8192}))
+}
+
+pub fn live_chat(runtime: &Runtime, id: &str) -> Chat {
+    runtime.with_chat(id, |chat| chat.clone()).unwrap()
 }
 
 pub fn loopback_openrouter_config(runtime: &Runtime, port: u16) -> Config {

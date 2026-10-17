@@ -8,7 +8,7 @@ use std::time::Duration;
 use ashyo::chat::{self, Chat, Message, ModelMessage, Records, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType};
-use ashyo::provider::{codex, koboldcpp, openrouter};
+use ashyo::provider::koboldcpp;
 use ashyo::runtime::{Branching, Connection, Direction, Error, Generation, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::TurnView;
@@ -28,9 +28,9 @@ use json::map;
 use port::closed_port;
 use scratch::runtime;
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, STUB_KEY, add_model_turn, add_turn, add_user_turn, fixture,
-    loopback_openrouter_config, open_chat, populate, set_connection, stage, stage_context, stage_instruct,
-    stage_stub_account, wait_refreshed,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_KEY, add_model_turn, add_turn, add_user_turn, brief_koboldcpp_chat, fixture,
+    koboldcpp_chat, live_chat, logged_in_codex_chat, loopback_openrouter_config, populate, set_connection, stage,
+    stage_context, stage_instruct, stub_openrouter_chat, wait_refreshed,
 };
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
@@ -125,7 +125,7 @@ fn openrouter(
 ) -> (u16, Receiver<(String, String)>, Arc<AtomicUsize>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&calls);
-    let providers = fixture("providers.json");
+    let providers = fixture("openrouter/providers.json");
     let (port, requests) = serve(move |path, _| match path {
         "/api/v1/providers" => Answer::Body(200, providers.clone()),
         _ => generate(counted.fetch_add(1, Ordering::SeqCst) + 1),
@@ -133,24 +133,8 @@ fn openrouter(
     (port, requests, calls)
 }
 
-fn koboldcpp_chat(runtime: &Runtime, port: u16) -> String {
-    let connection = json!({"address": "127.0.0.1", "port": port, "context_size": 8192});
-    open_chat(runtime, koboldcpp::KEY, Some("Be brief."), connection)
-}
-
-fn openrouter_chat(runtime: &Runtime, model: &str, connection: Value) -> String {
-    stage_stub_account(runtime);
-    let mut values = map(json!({"model": model, "account": STUB_ACCOUNT, "context_size": 8192}));
-    values.extend(map(connection));
-    open_chat(runtime, openrouter::KEY, Some("Be brief."), Value::Object(values))
-}
-
-fn chat(runtime: &Runtime, id: &str) -> Chat {
-    runtime.with_chat(id, |chat| chat.clone()).unwrap()
-}
-
 fn tail_turn(runtime: &Runtime, id: &str) -> Turn {
-    Turn::clone(chat(runtime, id).turns.last().unwrap())
+    Turn::clone(live_chat(runtime, id).turns.last().unwrap())
 }
 
 fn tail_model_message(runtime: &Runtime, id: &str) -> ModelMessage {
@@ -176,7 +160,7 @@ fn send_openrouter(runtime: &Runtime, id: &str, port: u16) -> Vec<StreamEvent> {
     let config = loopback_openrouter_config(runtime, port);
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Connection::new(runtime, &chat(runtime, id), &config).unwrap().stream(generation);
+    Connection::new(runtime, &live_chat(runtime, id), &config).unwrap().stream(generation);
     events.try_iter().collect()
 }
 
@@ -227,7 +211,7 @@ fn turn_of<'a>(events: &'a [StreamEvent], index: usize, name: &str) -> &'a TurnV
 }
 
 fn turn_ids(runtime: &Runtime, id: &str) -> Vec<Uuid> {
-    chat(runtime, id).turns.iter().map(|turn| turn.id).collect()
+    live_chat(runtime, id).turns.iter().map(|turn| turn.id).collect()
 }
 
 fn outcome(events: &[StreamEvent]) -> &StreamEvent {
@@ -237,7 +221,7 @@ fn outcome(events: &[StreamEvent]) -> &StreamEvent {
 }
 
 fn assert_idle(runtime: &Runtime, id: &str) {
-    let chat = chat(runtime, id);
+    let chat = live_chat(runtime, id);
     assert!(!chat.streaming);
     assert!(chat.active_request.is_none());
 }
@@ -248,10 +232,10 @@ fn a_send_streams_a_new_turn_and_finalizes_it() {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_tokens(&["Hello", " there."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hi.");
     assert_eq!(deltas(&events), [("Hello", ""), (" there.", "")]);
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     let turn = chat.turns.last().unwrap();
     match outcome(&events) {
         StreamEvent::Finished { chat_id, turn: finished } => {
@@ -297,7 +281,7 @@ fn a_send_emits_its_turn_events_in_order() {
     let runtime = runtime("send-events");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Hello", " there."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, populate_standard_transcript);
     let events = send(&runtime, &id, "Hi.");
     let ids = turn_ids(&runtime, &id);
@@ -342,9 +326,9 @@ fn a_send_formats_the_sent_content_and_the_reply() {
     });
     stage_context(&runtime, values);
     let (port, _requests) = koboldcpp_tokens(&["All done. And th", "en"]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "  first\n\n\n\nsecond  ");
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     assert_eq!(chat.turns[0].alternates[0].content(), "first\n\nsecond");
     assert_eq!(*tail_model_message(&runtime, &id).content, "All done.");
 }
@@ -354,11 +338,11 @@ fn a_send_with_nothing_to_send_replies_to_the_transcript() {
     let runtime = runtime("send-empty");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Go on."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     let events = send(&runtime, &id, "");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     assert_eq!(chat.item_count(), 2);
     assert_eq!(chat.turns[1].alternates[0].content(), "Go on.");
 }
@@ -369,14 +353,14 @@ fn a_sysgen_replies_as_the_system_to_a_prompt_it_does_not_keep() {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_tokens(&["The storm ", "passes."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello.");
     let events = run(&runtime, runtime.prepare_chat_sysgen(&id, "Describe the {{char}}.").unwrap());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     let body = requests.try_iter().find(|(path, _)| path == "/api/extra/generate/stream").unwrap().1;
     let prompt = serde_json::from_str::<Value>(&body).unwrap()["prompt"].as_str().unwrap().to_owned();
     assert!(prompt.contains("System:\nDescribe the Assistant.\n\n"), "{prompt}");
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     assert_eq!(chat.item_count(), 2, "the prompt is not kept");
     let message = tail_model_message(&runtime, &id);
     assert_eq!(
@@ -395,7 +379,7 @@ fn a_send_needs_a_provider() {
     let id = runtime.create_chat(None);
     let error = runtime.prepare_chat_send(&id, "Hi.").unwrap_err();
     assert_eq!(error.to_string(), "Choose a connection provider first.");
-    assert_eq!(chat(&runtime, &id).item_count(), 0);
+    assert_eq!(live_chat(&runtime, &id).item_count(), 0);
 }
 
 #[test]
@@ -403,14 +387,14 @@ fn an_empty_reply_is_discarded() {
     let runtime = runtime("discard");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp(|| events(vec!["data: [DONE]\n\n".to_owned()]));
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert!(deltas(&events).is_empty());
     assert!(matches!(outcome(&events), StreamEvent::Discarded { chat_id, turn: None } if *chat_id == id));
     let sent = tail_turn(&runtime, &id).id;
     let reply = turn_of(&events, 2, "start").id;
     assert_eq!(sequence(&events), [("append", sent), ("update", sent), ("start", reply), ("discarded", Uuid::nil())]);
-    assert_eq!(chat(&runtime, &id).item_count(), 1);
+    assert_eq!(live_chat(&runtime, &id).item_count(), 1);
     assert_idle(&runtime, &id);
 }
 
@@ -443,11 +427,11 @@ fn a_generated_prompt_is_held_until_the_chat_closes() {
     let runtime = runtime("held-snapshot");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let message = tail_model_message(&runtime, &id);
-    assert!(chat(&runtime, &id).prompt_snapshots.contains_key(&message.id));
+    assert!(live_chat(&runtime, &id).prompt_snapshots.contains_key(&message.id));
     assert_eq!(itemize(&runtime, &id, message.id).status, ItemizationStatus::InMemory, "until it is written");
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(itemize(&runtime, &id, message.id).status, ItemizationStatus::Recorded);
@@ -469,7 +453,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     let id = runtime.create_chat(None);
     let usage = runtime.context_usage(&id).unwrap();
     assert_eq!((usage.used, usage.size), (None, None));
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let usage = runtime.context_usage(&id).unwrap();
     assert_eq!((usage.used, usage.size), (None, Some(8192)));
     send(&runtime, &id, "Hello there.");
@@ -479,7 +463,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     assert_eq!((earlier.used, earlier.size), (total(first.id), Some(8192)));
     send(&runtime, &id, "And again, at more length than before.");
     let second = tail_model_message(&runtime, &id);
-    let asked = chat(&runtime, &id).turns.iter().rev().nth(1).unwrap().active().unwrap().id();
+    let asked = live_chat(&runtime, &id).turns.iter().rev().nth(1).unwrap().active().unwrap().id();
     assert!(total(second.id) > total(first.id));
     let before = runtime.context_usage(&id).unwrap();
     assert_eq!(before.used, total(second.id));
@@ -487,7 +471,7 @@ fn the_context_usage_measures_the_last_prompt_against_the_window() {
     assert!(runtime.context_usage(&id).is_err());
     assert_eq!(runtime.flush(), Vec::<String>::new());
     runtime.open_chat(&id).unwrap();
-    assert!(chat(&runtime, &id).prompt_snapshots.is_empty());
+    assert!(live_chat(&runtime, &id).prompt_snapshots.is_empty());
     assert_eq!(
         runtime.context_usage(&id).unwrap(),
         before,
@@ -532,7 +516,7 @@ fn reasoning_is_split_from_the_content_and_both_are_timed() {
         let chunks = chunks.iter().map(|chunk| (delay, chunk.clone()));
         Answer::Events(chunks.collect(), Duration::ZERO)
     });
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("", "Plan"), ("", " it."), ("Answer.", "")]);
     let message = tail_model_message(&runtime, &id);
@@ -555,7 +539,7 @@ fn a_partial_delimiter_is_flushed_when_the_stream_ends() {
     stage(&runtime, json!({}));
     stage_instruct(&runtime, json!({"reasoning_prefix": "<think>", "reasoning_suffix": "</think>"}));
     let (port, _requests) = koboldcpp_tokens(&["Hi <th"]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(deltas(&events), [("Hi ", ""), ("<th", "")]);
     assert_eq!(*tail_model_message(&runtime, &id).content, "Hi <th");
@@ -567,7 +551,7 @@ fn reasoning_is_not_split_without_both_delimiters() {
     stage(&runtime, json!({}));
     stage_instruct(&runtime, json!({"reasoning_prefix": "<think>"}));
     let (port, _requests) = koboldcpp_tokens(&["<think>Plan."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "Hello there.");
     let message = tail_model_message(&runtime, &id);
     assert_eq!((message.content.as_str(), message.reasoning.as_str()), ("<think>Plan.", ""));
@@ -578,7 +562,7 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     let runtime = runtime("write-failure");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Kept."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let path = scratch::saved(&runtime, &id);
     scratch::writable(&path, false);
     let events = send(&runtime, &id, "Hi.");
@@ -599,20 +583,20 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     let reported = events.try_iter().any(|event| matches!(event, StreamEvent::WriteFailed { .. }));
     assert!(!reported, "and reported once until a write succeeds");
     assert_eq!(logs::reports_since(mark, &id).len(), 1, "and logged once");
-    assert!(chat(&runtime, &id).unsaved(), "kept to retry");
+    assert!(live_chat(&runtime, &id).unsaved(), "kept to retry");
     scratch::writable(&path, true);
     assert!(read_record(&runtime, &id, message.id).is_some(), "written on the next try");
-    assert_eq!(Store::new(&path).open().unwrap(), chat(&runtime, &id).to_bundle());
+    assert_eq!(Store::new(&path).open().unwrap(), live_chat(&runtime, &id).to_bundle());
 }
 
 #[test]
 fn a_refused_generation_is_logged_once_without_the_api_key() {
     let runtime = runtime("refusal-log");
     stage(&runtime, json!({}));
-    let error = fixture("error.json");
+    let error = fixture("openrouter/error.json");
     let (port, _requests, _calls) = openrouter(move |_| Answer::Body(404, error.clone()));
     let mark = logs::mark();
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
     let events = send_openrouter(&runtime, &id, port);
     let message = "No endpoints found matching your data policy.";
     assert_eq!(failure(&events), message);
@@ -626,7 +610,7 @@ fn a_down_endpoint_is_warned_of_once_across_sends() {
     let runtime = runtime("refused-endpoint-log");
     stage(&runtime, json!({}));
     let port = closed_port();
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let mark = logs::mark();
     send(&runtime, &id, "Hello there.");
     send(&runtime, &id, "Are you there?");
@@ -643,7 +627,7 @@ fn a_swipe_generates_another_alternate_of_the_tail_turn() {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_tokens(&["Another take."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
     let turn = tail_turn(&runtime, &id);
@@ -669,7 +653,7 @@ fn a_swipe_streams_from_its_preview_to_the_swiped_turn() {
     let runtime = runtime("swipe-events");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Another", " take."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, populate_standard_transcript);
     let ids = turn_ids(&runtime, &id);
     let &[ref earlier @ .., swiped] = &ids[..] else {
@@ -702,7 +686,7 @@ fn a_discarded_swipe_carries_the_swiped_turn_as_it_stands() {
     let runtime = runtime("swipe-discard");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp(|| events(vec!["data: [DONE]\n\n".to_owned()]));
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
     let turn = tail_turn(&runtime, &id);
@@ -720,13 +704,13 @@ fn a_swipe_keeps_the_role_of_the_message_it_replaces() {
     let runtime = runtime("swipe-role");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Rephrased."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     let turn = tail_turn(&runtime, &id);
     run(&runtime, runtime.prepare_chat_swipe(&id, turn.id).unwrap());
     let message = tail_model_message(&runtime, &id);
     assert_eq!(message.role, Role::User);
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     assert_eq!(&*message.participant, chat.state.participants.persona.preset);
 }
 
@@ -735,7 +719,7 @@ fn a_swipe_no_longer_at_the_tail_finishes_unsent() {
     let runtime = runtime("swipe-not-tail");
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_tokens(&["Unused."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "First take.");
     let turn = tail_turn(&runtime, &id);
@@ -748,7 +732,7 @@ fn a_swipe_no_longer_at_the_tail_finishes_unsent() {
         }
         events => panic!("{events:?}"),
     }
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     assert_eq!(chat.find_turn(turn.id).unwrap().item_count(), 1);
     assert!(paths(&requests).is_empty());
 }
@@ -759,11 +743,11 @@ fn a_continue_appends_to_the_target_message_in_place() {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, populate_standard_transcript);
     let turn = tail_turn(&runtime, &id);
     let before = tail_model_message(&runtime, &id);
-    let turn_count = chat(&runtime, &id).item_count();
+    let turn_count = live_chat(&runtime, &id).item_count();
     let generation = runtime.prepare_chat_continue(&id, turn.id).unwrap();
     let events = run(&runtime, generation);
     assert!(matches!(outcome(&events), StreamEvent::Finished { turn: kept, .. } if kept.id == turn.id));
@@ -775,7 +759,7 @@ fn a_continue_appends_to_the_target_message_in_place() {
     );
     assert_eq!(message.id, before.id);
     assert!(message.time_modified.is_some());
-    assert_eq!(chat(&runtime, &id).item_count(), turn_count);
+    assert_eq!(live_chat(&runtime, &id).item_count(), turn_count);
     assert_eq!(tail_turn(&runtime, &id).item_count(), 1);
     let record = read_record(&runtime, &id, message.id).unwrap();
     assert_eq!(record["request_type"], "completion_continue");
@@ -786,7 +770,7 @@ fn a_continue_trims_the_message_and_grows_its_usage() {
     let runtime = runtime("continue-bases");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&[" More."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     let message_id = add_turn(&runtime, &id, |chat| {
         let mut message = ModelMessage::new(chat, &Config::default());
@@ -815,7 +799,7 @@ fn a_continue_streams_on_from_the_trimmed_turn() {
     let runtime = runtime("continue-events");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&[" The dawn ", "lingered."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, populate_standard_transcript);
     add_model_turn(&runtime, &id, "  It was late.  \n");
     let ids = turn_ids(&runtime, &id);
@@ -845,7 +829,7 @@ fn moved_chat(name: &str) -> (Runtime, String) {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Hi."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     send(&runtime, &id, "Hello.");
     send(&runtime, &id, "Again.");
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -853,7 +837,7 @@ fn moved_chat(name: &str) -> (Runtime, String) {
 }
 
 fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
-    chat(runtime, id).path().into_iter().map(|turn| Turn::clone(turn)).collect()
+    live_chat(runtime, id).path().into_iter().map(|turn| Turn::clone(turn)).collect()
 }
 
 fn saved_marks(runtime: &Runtime, id: &str) -> Vec<(Uuid, bool)> {
@@ -906,7 +890,7 @@ fn a_moved_reply_stays_marked_until_a_new_generation() {
     assert!(!swipe.moved, "a swipe is a new message");
     let swiped = read_record(&runtime, &id, swipe.id).unwrap();
     assert_eq!((&swiped["request_type"], &swiped["message_id"]), (&json!("completion_swipe"), &json!(swipe.id)));
-    assert!(chat(&runtime, &id).find_message(copy_id).unwrap().moved());
+    assert!(live_chat(&runtime, &id).find_message(copy_id).unwrap().moved());
 
     runtime.swipe_turn(&id, copy, Direction::Left).unwrap();
     run(&runtime, runtime.prepare_chat_continue(&id, copy).unwrap());
@@ -950,7 +934,7 @@ fn a_swipe_or_continue_of_a_shared_turn_changes_only_the_active_branch_s_copy() 
             assert_eq!((copy.was, shown.as_str()), (Some(shared.id), "Hi.Hi."), "the copy shown");
             assert_eq!(said(&own), ["Hi.Hi."]);
         }
-        let left = chat(&runtime, &id).find_turn(shared.id).unwrap().clone();
+        let left = live_chat(&runtime, &id).find_turn(shared.id).unwrap().clone();
         assert_eq!(said(&left), said(&shared), "continued {continued}: the branch it was shared with as it was");
     }
 }
@@ -964,12 +948,12 @@ fn continue_failure(runtime: &Runtime, id: &str) -> String {
 fn a_continue_refuses_an_unsupported_connection_or_message() {
     let runtime = runtime("continue-refusals");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, LLAMA, json!({}));
+    let id = stub_openrouter_chat(&runtime, LLAMA);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(continue_failure(&runtime, &id), "Continuing a message requires a text-completions connection.");
-    let id = koboldcpp_chat(&runtime, 5001);
+    let id = brief_koboldcpp_chat(&runtime, 5001);
     populate(&runtime, &id, populate_standard_transcript);
-    let older = chat(&runtime, &id).turns[1].id;
+    let older = live_chat(&runtime, &id).turns[1].id;
     let error = runtime.prepare_chat_continue(&id, older).unwrap_err();
     assert_eq!(error.to_string(), "Only the newest message can be continued.");
     add_user_turn(&runtime, &id, "One more question.");
@@ -1022,10 +1006,10 @@ fn stopping_keeps_the_partial_reply_and_aborts_the_backend() {
     let runtime = Arc::new(runtime(name));
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_holding(&["Partial reply."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     let mut received = until_delta(&events);
-    let streaming = chat(&runtime, &id);
+    let streaming = live_chat(&runtime, &id);
     assert!(streaming.streaming);
     assert!(streaming.active_request.is_some());
     assert_eq!(streaming.item_count(), 1);
@@ -1055,7 +1039,7 @@ fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
     let runtime = Arc::new(runtime("switch-streaming"));
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_holding(&["Partial reply."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Earlier.");
     let earlier = tail_turn(&runtime, &id).id;
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
@@ -1069,7 +1053,7 @@ fn a_switch_or_restart_mid_reply_is_refused_and_the_reply_lands_at_the_leaf() {
     let received: Vec<StreamEvent> = events.try_iter().collect();
     let reply = turn_of(&received, received.len() - 1, "stopped");
     assert_eq!(reply.index, 2);
-    let chat = chat(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     assert_eq!(chat.find_turn(reply.id).unwrap().parent, Some(sent));
     assert_eq!(chat.leaf(), Some(reply.id), "the reply the leaf");
     assert_idle(&runtime, &id);
@@ -1080,7 +1064,7 @@ fn stopping_before_any_text_discards_the_reply() {
     let runtime = Arc::new(runtime("stop-empty"));
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_holding(&[]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     let mut received = Vec::new();
     while !matches!(received.last(), Some(StreamEvent::Start { .. })) {
@@ -1095,7 +1079,7 @@ fn stopping_before_any_text_discards_the_reply() {
         event => panic!("{event:?}"),
     };
     assert_eq!(sequence(&events), [("append", sent), ("update", sent), ("start", reply), ("discarded", Uuid::nil())]);
-    assert_eq!(chat(&runtime, &id).item_count(), 1);
+    assert_eq!(live_chat(&runtime, &id).item_count(), 1);
 }
 
 #[test]
@@ -1104,13 +1088,13 @@ fn stopping_a_swipe_or_continue_still_preparing_sends_nothing_and_leaves_the_cha
         let runtime = runtime(&format!("stop-preparing-{continued}"));
         stage(&runtime, json!({}));
         let (port, requests) = koboldcpp_tokens(&["Another take."]);
-        let id = koboldcpp_chat(&runtime, port);
+        let id = brief_koboldcpp_chat(&runtime, port);
         add_user_turn(&runtime, &id, "Hello there.");
         add_model_turn(&runtime, &id, "First take.  \n");
         let first = path(&runtime, &id)[0].id;
         runtime.branch(&id, &Branching::Delete(vec![first])).unwrap();
         assert_eq!(runtime.flush(), Vec::<String>::new());
-        let before = chat(&runtime, &id).turns.clone();
+        let before = live_chat(&runtime, &id).turns.clone();
         let turn = path(&runtime, &id).remove(0);
         let generation = match continued {
             false => runtime.prepare_chat_swipe(&id, turn.id),
@@ -1119,8 +1103,8 @@ fn stopping_a_swipe_or_continue_still_preparing_sends_nothing_and_leaves_the_cha
         runtime.stop_streaming(&id).unwrap();
         let events = run(&runtime, generation.unwrap());
         assert!(matches!(outcome(&events), StreamEvent::Discarded { turn: Some(kept), .. } if kept.id == turn.id));
-        assert_eq!(chat(&runtime, &id).turns, before, "continued {continued}: the shared turn as it was");
-        assert!(!chat(&runtime, &id).unsaved(), "continued {continued}: nothing to write");
+        assert_eq!(live_chat(&runtime, &id).turns, before, "continued {continued}: the shared turn as it was");
+        assert!(!live_chat(&runtime, &id).unsaved(), "continued {continued}: nothing to write");
         assert!(requests.try_iter().all(|(path, _)| path != "/api/extra/generate/stream"));
         assert_idle(&runtime, &id);
     }
@@ -1131,7 +1115,7 @@ fn stopping_a_send_gathering_from_an_unanswering_backend_discards_it_at_once() {
     let runtime = Arc::new(runtime("stop-gathering"));
     stage(&runtime, json!({}));
     let (listener, _filling) = unanswering_listener();
-    let id = koboldcpp_chat(&runtime, listener.local_addr().unwrap().port());
+    let id = brief_koboldcpp_chat(&runtime, listener.local_addr().unwrap().port());
     let mark = logs::mark();
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     thread::sleep(Duration::from_millis(200));
@@ -1168,14 +1152,14 @@ fn stopping_a_send_while_its_prompt_is_planned_sends_nothing_and_discards_it() {
         }
         _ => events(koboldcpp_stream(&["Never sent."])),
     });
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, |chat| populate_long_transcript(chat, 2_000));
     *planning.lock().unwrap() = Some(id.clone());
     let events = send(&runtime, &id, "Hello there.");
     let sent = tail_turn(&runtime, &id).id;
     assert_eq!(sequence(&events), [("append", sent), ("update", sent), ("discarded", Uuid::nil())]);
     assert!(paths(&requests).iter().all(|path| path != "/api/extra/generate/stream"));
-    assert_eq!(chat(&runtime, &id).item_count(), 4_002);
+    assert_eq!(live_chat(&runtime, &id).item_count(), 4_002);
     assert_idle(&runtime, &id);
 }
 
@@ -1184,7 +1168,7 @@ fn a_send_copies_none_of_the_chats_turns() {
     let runtime = runtime("send-uncopied");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["Hello."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let stale = add_user_turn(&runtime, &id, "Earlier.");
     populate(&runtime, &id, |chat| {
         let turn = Arc::make_mut(&mut Arc::make_mut(&mut chat.turns)[0]);
@@ -1195,7 +1179,7 @@ fn a_send_copies_none_of_the_chats_turns() {
     let events = send(&runtime, &id, "Hi.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }), "{events:?}");
     assert_eq!(turns(&runtime), before, "the turns were copied on write");
-    let restamped = chat(&runtime, &id).find_message(stale).unwrap().content_tokens().0;
+    let restamped = live_chat(&runtime, &id).find_message(stale).unwrap().content_tokens().0;
     assert_eq!(restamped, Some(8));
 }
 
@@ -1204,7 +1188,7 @@ fn a_streaming_chat_refuses_another_generation_and_closing() {
     let runtime = Arc::new(runtime("streaming-refusals"));
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_holding(&["Partial."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     add_model_turn(&runtime, &id, "Hi.");
     let turn = tail_turn(&runtime, &id);
@@ -1232,7 +1216,7 @@ fn deleting_a_streaming_chat_stops_it_first() {
     let runtime = Arc::new(runtime("streaming-delete"));
     stage(&runtime, json!({}));
     let (port, requests) = koboldcpp_holding(&["Partial."]);
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     add_user_turn(&runtime, &id, "Hello there.");
     runtime.close_chat(&id).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
@@ -1264,7 +1248,7 @@ fn shutting_down_ends_a_stream_or_a_gathering_send_quietly() {
     for (name, port) in [("streaming-shutdown", streaming), ("gathering-shutdown", gathering)] {
         let runtime = Arc::new(runtime(name));
         stage(&runtime, json!({}));
-        let id = koboldcpp_chat(&runtime, port);
+        let id = brief_koboldcpp_chat(&runtime, port);
         let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
         if port == streaming {
             until_delta(&events);
@@ -1297,7 +1281,7 @@ fn shutting_down_ends_a_stopped_replys_count_on_a_dead_backend_at_once() {
         }
         koboldcpp_answer(path, body).unwrap_or_else(|| held_stream(&["Partial reply."]))
     });
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let (events, worker) = spawn_send(&runtime, &id, "Hello there.");
     until_delta(&events);
     dead.store(true, Ordering::SeqCst);
@@ -1344,15 +1328,15 @@ fn a_refusal_fails_the_generation_with_the_providers_message_unretried() {
         *counted.lock().unwrap() += 1;
         Answer::Body(400, KOBOLDCPP_ERROR_BODY.to_owned())
     });
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let events = send(&runtime, &id, "Hello there.");
     assert_eq!(failure(&events), "Model failed to load.");
     assert_eq!(*calls.lock().unwrap(), 1);
-    assert_eq!(chat(&runtime, &id).item_count(), 1);
+    assert_eq!(live_chat(&runtime, &id).item_count(), 1);
     assert_idle(&runtime, &id);
-    let error = fixture("error.json");
+    let error = fixture("openrouter/error.json");
     let (port, _requests, calls) = openrouter(move |_| Answer::Body(404, error.clone()));
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
     let events = send_openrouter(&runtime, &id, port);
     assert_eq!(failure(&events), "No endpoints found matching your data policy.");
     assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -1366,7 +1350,7 @@ fn an_unreadable_rejection_fails_naming_the_provider_and_status() {
     let runtime = runtime("failure-not-json");
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp(|| Answer::Body(501, HTML.to_owned()));
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     let mark = logs::mark();
     let message = "KoboldCPP answered 501 with no readable error.";
     assert_eq!(failure(&send(&runtime, &id, "Hello there.")), message);
@@ -1377,11 +1361,11 @@ fn an_unreadable_rejection_fails_naming_the_provider_and_status() {
     let line = log[..log.find(HTML).unwrap()].rsplit('\n').next().unwrap();
     assert!(line.starts_with("TRACE ashyo::transport::http POST "), "{line}");
     let (port, _requests, _calls) = openrouter(|_| Answer::Body(501, HTML.to_owned()));
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
     let message = "OpenRouter answered 501 with no readable error.";
     assert_eq!(failure(&send_openrouter(&runtime, &id, port)), message);
     let (backend, _requests) = codex_backend(|_| Answer::Body(501, HTML.to_owned()));
-    let id = codex_chat(&runtime);
+    let id = logged_in_codex_chat(&runtime);
     let message = "OpenAI Codex answered 501 with no readable error.";
     assert_eq!(failure(&send_codex(&runtime, &id, backend, closed_port())), message);
 }
@@ -1392,10 +1376,10 @@ fn a_send_fills_a_missing_context_size() {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (port, _requests) = koboldcpp_tokens(&["OK."]);
-    let id = open_chat(&runtime, koboldcpp::KEY, Some("Be brief."), json!({"address": "127.0.0.1", "port": port}));
+    let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     let events = send(&runtime, &id, "Hello there.");
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
-    let size = chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
+    let size = live_chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, json!(13312));
     let message = tail_model_message(&runtime, &id);
     let record = read_record(&runtime, &id, message.id).unwrap();
@@ -1411,10 +1395,10 @@ fn a_send_without_a_window_fails() {
         "/api/extra/true_max_context_length" => Answer::Body(200, "not json at all".to_owned()),
         _ => Answer::Body(404, String::new()),
     });
-    let id = open_chat(&runtime, koboldcpp::KEY, Some("Be brief."), json!({"address": "127.0.0.1", "port": port}));
+    let id = koboldcpp_chat(&runtime, port, Some("Be brief."));
     let events = send(&runtime, &id, "Hello there.");
     assert!(failure(&events).contains("context window"));
-    let size = chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
+    let size = live_chat(&runtime, &id).setting(&runtime.config(), Kind::Connection, "context_size").unwrap();
     assert_eq!(size.value, Value::Null);
     assert_idle(&runtime, &id);
 }
@@ -1432,7 +1416,7 @@ fn an_overflow_is_retried_once_and_recorded() {
         1 => rejection("Maximum context length exceeded.", 400),
         _ => events(openrouter_stream("Recovered.", None, None)),
     });
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
     let events = send_openrouter(&runtime, &id, port);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     assert_eq!(calls.load(Ordering::SeqCst), 2);
@@ -1464,7 +1448,7 @@ fn openrouter_usage_is_stored_with_the_record() {
         let usage = json!({"prompt_tokens": 112});
         events(openrouter_served("OK.", Some(usage), Some("DeepInfra"), Some("test/model-1b")))
     });
-    let id = openrouter_chat(&runtime, "test/model-1", json!({}));
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
     send_openrouter(&runtime, &id, port);
     let message = tail_model_message(&runtime, &id);
     let record = read_record(&runtime, &id, message.id).unwrap();
@@ -1523,21 +1507,11 @@ fn codex_issuer() -> (u16, Receiver<(String, String)>) {
     })
 }
 
-fn codex_chat(runtime: &Runtime) -> String {
-    codex_support::stage_login(runtime, codex_support::ACCOUNT, 3600);
-    let connection = json!({
-        "model": "gpt-5.3-codex",
-        "account": codex_support::ACCOUNT,
-        "context_size": 8192,
-    });
-    open_chat(runtime, codex::KEY, Some("Be brief."), connection)
-}
-
 fn send_codex(runtime: &Runtime, id: &str, backend: u16, issuer: u16) -> Vec<StreamEvent> {
     let config = codex_support::loopback_codex_config(runtime, backend, issuer);
     let events = runtime.stream_events();
     let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-    Connection::new(runtime, &chat(runtime, id), &config).unwrap().stream(generation);
+    Connection::new(runtime, &live_chat(runtime, id), &config).unwrap().stream(generation);
     events.try_iter().collect()
 }
 
@@ -1547,11 +1521,11 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     let runtime = runtime(name);
     stage(&runtime, json!({}));
     let (backend, requests) = codex_backend(|_| Answer::Body(200, codex_stream("Hi there.")));
-    let id = codex_chat(&runtime);
+    let id = logged_in_codex_chat(&runtime);
     let margin = |runtime: &Runtime| {
         let connection = runtime.connection(&id).unwrap();
         let snapshot =
-            connection.freeze_prompt_snapshot(&chat(runtime, &id), RequestType::Completion, None, None, false);
+            connection.freeze_prompt_snapshot(&live_chat(runtime, &id), RequestType::Completion, None, None, false);
         let snapshot = snapshot.unwrap();
         snapshot.budget.unwrap().margin
     };
@@ -1565,7 +1539,7 @@ fn a_codex_generation_streams_and_learns_from_the_usage() {
     assert_eq!(message.finish_reason.as_deref(), Some("stop"));
     assert_eq!((message.completion_tokens, message.reasoning_tokens), (15, 25));
     assert_eq!(message.model.as_deref(), Some("gpt-5.3-codex"));
-    let sent = chat(&runtime, &id)
+    let sent = live_chat(&runtime, &id)
         .turns
         .iter()
         .filter_map(|turn| turn.active())
@@ -1593,7 +1567,7 @@ fn a_codex_generation_ends_at_its_completed_event() {
         let chunks = vec![(Duration::ZERO, codex_stream("Held."))];
         Answer::Events(chunks, Duration::from_secs(30))
     });
-    let id = codex_chat(&runtime);
+    let id = logged_in_codex_chat(&runtime);
     let started = std::time::Instant::now();
     let events = send_codex(&runtime, &id, backend, closed_port());
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
@@ -1612,7 +1586,7 @@ fn a_codex_401_refreshes_the_login_and_resends_once() {
         2 => rejection("Your input exceeds the context window: context_length_exceeded.", 400),
         _ => Answer::Body(200, codex_stream("Recovered.")),
     });
-    let id = codex_chat(&runtime);
+    let id = logged_in_codex_chat(&runtime);
     let events = send_codex(&runtime, &id, backend, issuer);
     assert!(matches!(outcome(&events), StreamEvent::Finished { .. }));
     let bearers: Vec<Option<String>> = requests.try_iter().map(|r| r.bearer()).collect();
@@ -1630,7 +1604,7 @@ fn a_codex_401_after_its_resend_fails_the_generation() {
     stage(&runtime, json!({}));
     let (issuer, refreshes) = codex_issuer();
     let (backend, requests) = codex_backend(|_| rejection("Unauthorized.", 401));
-    let id = codex_chat(&runtime);
+    let id = logged_in_codex_chat(&runtime);
     let events = send_codex(&runtime, &id, backend, issuer);
     assert_eq!(failure(&events), "Unauthorized.");
     assert_eq!(requests.try_iter().count(), 2, "exactly one resend");
@@ -1663,7 +1637,7 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
         let gap = Duration::from_millis(400);
         Answer::Events(vec![(Duration::ZERO, token(" Brightly")), (gap, token(" glowing.")), (gap, last.clone())], gap)
     });
-    let id = koboldcpp_chat(&runtime, port);
+    let id = brief_koboldcpp_chat(&runtime, port);
     populate(&runtime, &id, populate_standard_transcript);
     let path = scratch::saved(&runtime, &id);
     let before = fs::read(&path).unwrap();
@@ -1675,7 +1649,7 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
     };
     until_delta(&events);
     if let Some(during) = during {
-        during(&runtime, &chat(&runtime, &id));
+        during(&runtime, &live_chat(&runtime, &id));
     }
     assert_eq!(runtime.flush(), Vec::<String>::new());
     assert!(fs::read(&path).unwrap() == before, "{name}: nothing written mid-stream");
@@ -1684,7 +1658,7 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
     }
     worker.join().unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(Store::new(&path).open().unwrap(), chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
+    assert_eq!(Store::new(&path).open().unwrap(), live_chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
 }
 
 #[test]

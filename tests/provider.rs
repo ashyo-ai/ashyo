@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
@@ -29,14 +29,14 @@ use crate::transcript;
 
 use codex_support::{ACCOUNT as CODEX_ACCOUNT, ACCOUNT_ID as CODEX_ACCOUNT_ID, loopback_codex_config, stage_login};
 use estimate::estimator;
-use http::{serve, serve_whole};
+use http::{received, serve, serve_whole};
 use json::map;
 use port::closed_port;
-use scratch::runtime;
+use scratch::{files, runtime};
 use staging::{
-    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, fixture, golden,
-    loopback_openrouter_config, open_chat, populate, set_connection, stage, stage_account, stage_instruct, stage_rows,
-    stage_stub_account,
+    KOBOLDCPP_ERROR_BODY, LLAMA, STUB_ACCOUNT, add_model_turn, add_user_turn, codex_chat, fixture, golden,
+    koboldcpp_chat, live_chat, loopback_openrouter_config, openrouter_chat, populate, set_connection, stage,
+    stage_account, stage_instruct, stage_rows, stage_stub_account, stub_openrouter_chat, test_model_chat,
 };
 use transcript::{
     SYSTEM_PROMPT, populate_greeting_first_transcript, populate_long_transcript, populate_past_participant_transcript,
@@ -46,10 +46,6 @@ use uuid::Uuid;
 
 fn static_fixture(name: &str) -> &'static str {
     Box::leak(fixture(name).into_boxed_str())
-}
-
-fn received(requests: &Receiver<(String, String)>) -> Vec<(String, String)> {
-    requests.try_iter().collect()
 }
 
 fn counted_prompt(body: &str) -> String {
@@ -94,17 +90,6 @@ fn stage_mistral(runtime: &Runtime) {
     );
 }
 
-fn koboldcpp_chat(runtime: &Runtime, port: u16, system_prompt: Option<&str>) -> String {
-    let connection = json!({"address": "127.0.0.1", "port": port});
-    open_chat(runtime, koboldcpp::KEY, system_prompt, connection)
-}
-
-fn openrouter_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
-    let mut values = map(json!({"model": "test/model-1"}));
-    values.extend(map(connection));
-    open_chat(runtime, openrouter::KEY, system_prompt, Value::Object(values))
-}
-
 fn update(runtime: &Runtime, id: &str, patch: SettingsPatch) {
     runtime.update_chat_settings(id, &patch).unwrap();
 }
@@ -113,14 +98,10 @@ fn estimated_candidates(snapshot: &Snapshot) -> i64 {
     snapshot.plan.candidates.iter().map(|item| item.estimate.value.unwrap()).sum()
 }
 
-fn live(runtime: &Runtime, id: &str) -> Chat {
-    runtime.with_chat(id, |chat| chat.clone()).unwrap()
-}
-
 fn freeze(runtime: &Runtime, id: &str) -> Snapshot {
     let adapter = runtime.connection(id).unwrap();
     let snapshot =
-        adapter.freeze_prompt_snapshot(&live(runtime, id), RequestType::Completion, None, None, false).unwrap();
+        adapter.freeze_prompt_snapshot(&live_chat(runtime, id), RequestType::Completion, None, None, false).unwrap();
     adapter.stamp_counted();
     snapshot
 }
@@ -138,7 +119,7 @@ fn encode_swipe(runtime: &Runtime, id: &str) -> String {
     let tail = tail_turn_id(runtime, id);
     let adapter = runtime.connection(id).unwrap();
     let snapshot = adapter
-        .freeze_prompt_snapshot(&live(runtime, id), RequestType::CompletionSwipe, Some(tail), None, false)
+        .freeze_prompt_snapshot(&live_chat(runtime, id), RequestType::CompletionSwipe, Some(tail), None, false)
         .unwrap();
     encode_request(&snapshot)
 }
@@ -414,7 +395,7 @@ fn koboldcpp_eviction_counted_by_the_backend_sends_as_its_golden() {
 fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
     let runtime = runtime("golden-openrouter-baseline");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("16_openrouter_chat_baseline_send"));
     assert_eq!(encode_swipe(&runtime, &id), golden("17_openrouter_chat_baseline_swipe"));
@@ -425,7 +406,7 @@ fn openrouter_baseline_sends_and_swipes_as_its_goldens() {
 fn openrouter_empty_system_prompt_sends_as_its_golden() {
     let runtime = runtime("golden-openrouter-empty-system");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, None, json!({}));
+    let id = test_model_chat(&runtime, None, json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("19_openrouter_chat_empty_system"));
 }
@@ -434,7 +415,7 @@ fn openrouter_empty_system_prompt_sends_as_its_golden() {
 fn openrouter_connection_test_sends_as_its_golden() {
     let runtime = runtime("golden-openrouter-connection-test");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     assert_eq!(encode_connection_test(&runtime, &id), golden("20_openrouter_chat_connection_test"));
 }
 
@@ -447,12 +428,12 @@ fn openrouter_routing_sends_as_its_goldens() {
         "model_quantizations": ["fp8"],
         "allow_fallback_providers": false,
     });
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), routing);
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), routing);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("23_openrouter_chat_routing_full"));
     assert_eq!(encode_connection_test(&runtime, &id), golden("24_openrouter_chat_routing_connection_test"));
     let routing = json!({"allow_fallback_providers": false});
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), routing);
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), routing);
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(encode(&runtime, &id), golden("25_openrouter_chat_routing_no_fallbacks"));
 }
@@ -477,7 +458,7 @@ fn pair(key: &str, value: Value) -> (String, Value) {
 fn routing_follows_the_api_shape() {
     let runtime = runtime("routing-shape");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, None, json!({}));
+    let id = test_model_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     set_connection(&runtime, &id, json!({"model_providers": ["chutes", "atlas-cloud"]}));
     assert_eq!(routing_pairs(&encode(&runtime, &id)), [pair("only", json!(["chutes", "atlas-cloud"]))]);
@@ -503,7 +484,7 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
         "model_quantizations": ["fp8"],
         "allow_fallback_providers": false,
     });
-    let id = openrouter_chat(&runtime, None, routing);
+    let id = test_model_chat(&runtime, None, routing);
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     let snapshot = freeze(&runtime, &id);
     let message = add_model_turn(&runtime, &id, "Mount Everest.");
@@ -532,7 +513,7 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
 fn the_context_size_never_reaches_the_openrouter_request() {
     let runtime = runtime("budget-request");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some("Answer in one sentence."), json!({}));
+    let id = test_model_chat(&runtime, Some("Answer in one sentence."), json!({}));
     add_user_turn(&runtime, &id, "What is the tallest mountain?");
     set_connection(&runtime, &id, json!({"context_size": 32768}));
     let budgeted = freeze(&runtime, &id);
@@ -548,7 +529,7 @@ fn the_context_size_never_reaches_the_openrouter_request() {
 fn each_provider_reads_its_error_message() {
     let openrouter = |json: &Value| openrouter::KEY.adapter().parse_error(json);
     let koboldcpp = |json: &Value| koboldcpp::KEY.adapter().parse_error(json);
-    assert_eq!(openrouter(&decode(&fixture("error.json"))), "No endpoints found matching your data policy.");
+    assert_eq!(openrouter(&decode(&fixture("openrouter/error.json"))), "No endpoints found matching your data policy.");
     assert_eq!(koboldcpp(&decode(KOBOLDCPP_ERROR_BODY)), "Model failed to load.");
     assert_eq!(openrouter(&json!({})), "");
     assert_eq!(koboldcpp(&json!({})), "KoboldCPP returned an error.");
@@ -577,9 +558,9 @@ fn the_connection_test_reports_its_refusals_and_the_providers_errors() {
     stage(&runtime, json!({}));
     let id = runtime.create_chat(None);
     assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "Choose a connection provider first.");
-    let id = openrouter_chat(&runtime, None, json!({}));
+    let id = test_model_chat(&runtime, None, json!({}));
     assert_eq!(runtime.test_chat_connection(&id).unwrap_err().to_string(), "API key is required.");
-    let (port, _requests) = serve(rejecting(404, static_fixture("error.json")));
+    let (port, _requests) = serve(rejecting(404, static_fixture("openrouter/error.json")));
     let config = loopback_openrouter_config(&runtime, port);
     stage_stub_account(&runtime);
     let chat = loopback_openrouter_chat(&config, json!({"model": "test/model-1", "account": STUB_ACCOUNT}));
@@ -621,7 +602,7 @@ fn the_connection_test_plans_without_a_budget() {
     set_connection(&runtime, &id, json!({"context_size": 1030}));
     set_samplers(&runtime, &id, json!({"max_tokens": 1024}));
     let adapter = runtime.connection(&id).unwrap();
-    let planned = adapter.freeze_prompt_snapshot(&live(&runtime, &id), RequestType::Completion, None, None, false);
+    let planned = adapter.freeze_prompt_snapshot(&live_chat(&runtime, &id), RequestType::Completion, None, None, false);
     assert!(planned.is_err());
     let snapshot = adapter.connection_test_snapshot().unwrap();
     assert_eq!(snapshot.budget, None);
@@ -640,7 +621,7 @@ fn rejection(status: u16) -> TransportError {
 fn only_a_routed_openrouter_400_is_a_recoverable_overflow() {
     let runtime = runtime("overflow-recognition");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, None, json!({}));
+    let id = test_model_chat(&runtime, None, json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let recovers =
@@ -660,12 +641,10 @@ fn only_a_routed_openrouter_400_is_a_recoverable_overflow() {
 fn a_recoverable_overflow_plans_again_within_one_margin_less() {
     let runtime = runtime("overflow-recovery");
     stage(&runtime, json!({}));
-    stage_stub_account(&runtime);
-    let connection = json!({"context_size": 8192, "account": STUB_ACCOUNT});
-    let id = openrouter_chat(&runtime, Some("Be brief."), connection);
+    let id = stub_openrouter_chat(&runtime, "test/model-1");
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
-    let chat = live(&runtime, &id);
+    let chat = live_chat(&runtime, &id);
     let (_, snapshot) = adapter.build_provider_request(&chat, RequestType::Completion, None, None, false).unwrap();
     assert_eq!(snapshot.overflow_retry, None);
     let recovered = adapter.recover(&chat, &rejection(400), &snapshot, None).unwrap();
@@ -681,7 +660,7 @@ fn a_recoverable_overflow_plans_again_within_one_margin_less() {
 fn openrouter_reasoning_is_not_counted_twice() {
     let runtime = runtime("usage-reasoning");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some("Be brief."), json!({}));
+    let id = test_model_chat(&runtime, Some("Be brief."), json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let snapshot = freeze(&runtime, &id);
     let chat = runtime.open_chat(&id).unwrap();
@@ -701,7 +680,7 @@ fn openrouter_reasoning_is_not_counted_twice() {
 fn openrouter_usage_teaches_the_prompt_shapes_margin() {
     let runtime = runtime("usage-parity");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some("Be brief."), json!({"context_size": 8192}));
+    let id = test_model_chat(&runtime, Some("Be brief."), json!({"context_size": 8192}));
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
     let mut snapshot = freeze(&runtime, &id);
@@ -718,7 +697,7 @@ fn openrouter_usage_teaches_the_prompt_shapes_margin() {
 fn openrouter_usage_calibrates_the_envelope() {
     let runtime = runtime("usage-calibration");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some("Be brief."), json!({"model": LLAMA}));
+    let id = openrouter_chat(&runtime, LLAMA, Some("Be brief."), json!({}));
     add_user_turn(&runtime, &id, "Hello there.");
     let adapter = runtime.connection(&id).unwrap();
     let chat = runtime.open_chat(&id).unwrap();
@@ -747,7 +726,7 @@ fn openrouter_usage_calibrates_the_envelope() {
 }
 
 fn sample_alpha_envelope(runtime: &Runtime) {
-    let id = openrouter_chat(runtime, Some("Be brief."), json!({"model": LLAMA}));
+    let id = openrouter_chat(runtime, LLAMA, Some("Be brief."), json!({}));
     add_user_turn(runtime, &id, "Hello there.");
     let chat = runtime.open_chat(&id).unwrap();
     let mut message = ModelMessage::new(&chat, &Config::default());
@@ -766,14 +745,9 @@ fn sample_alpha_envelope(runtime: &Runtime) {
 }
 
 fn pinned_alpha_chat(runtime: &Runtime) -> String {
-    let connection = json!({
-        "model": LLAMA,
-        "account": STUB_ACCOUNT,
-        "context_size": 8192,
-        "model_providers": ["alpha"],
-    });
+    let connection = json!({"account": STUB_ACCOUNT, "context_size": 8192, "model_providers": ["alpha"]});
     stage_stub_account(runtime);
-    let id = openrouter_chat(runtime, Some(SYSTEM_PROMPT), connection);
+    let id = openrouter_chat(runtime, LLAMA, Some(SYSTEM_PROMPT), connection);
     add_user_turn(runtime, &id, "Hello there.");
     id
 }
@@ -860,7 +834,7 @@ fn the_provider_names_the_model_it_serves() {
     let connection = runtime.connection(&id).unwrap();
     let model = koboldcpp::KEY.adapter().provider_model(&connection).unwrap();
     assert_eq!(model.as_deref(), Some("stub-model"));
-    let id = openrouter_chat(&runtime, None, json!({}));
+    let id = test_model_chat(&runtime, None, json!({}));
     let connection = runtime.connection(&id).unwrap();
     let model = openrouter::KEY.adapter().provider_model(&connection).unwrap();
     assert_eq!(model.as_deref(), Some("test/model-1"));
@@ -884,13 +858,13 @@ fn context_lengths(body: &str) -> Vec<Option<i64>> {
 
 #[test]
 fn openrouter_prefers_the_top_providers_window() {
-    assert_eq!(context_lengths(&fixture("models.json")), [Some(262144), Some(2000000), Some(8192)]);
+    assert_eq!(context_lengths(&fixture("openrouter/models.json")), [Some(262144), Some(2000000), Some(8192)]);
 }
 
 #[test]
 fn openrouter_reads_the_selected_models_window() {
     let runtime = runtime("retrieval-openrouter");
-    let models = static_fixture("models.json");
+    let models = static_fixture("openrouter/models.json");
     let (port, requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     stage_stub_account(&runtime);
@@ -1023,7 +997,7 @@ fn the_model_list_resolves_aliases() {
     let mut slugs = ModelSlugs::default();
     let model = "mistralai/mistral-large";
     assert_eq!(vocabulary(model, &slugs), None);
-    decode_model_list(&fixture("models-alias.json"), &mut slugs);
+    decode_model_list(&fixture("openrouter/models-alias.json"), &mut slugs);
     assert_eq!(canonicalize_model_name(model, &slugs), Some("mistral-large-2411"));
     assert_eq!(vocabulary(model, &slugs), Some("mistral"));
 }
@@ -1031,7 +1005,7 @@ fn the_model_list_resolves_aliases() {
 #[test]
 fn the_model_list_drops_unresolvable_aliases() {
     let mut slugs = ModelSlugs::default();
-    let models = decode_model_list(&fixture("models-tilde-alias.json"), &mut slugs);
+    let models = decode_model_list(&fixture("openrouter/models-tilde-alias.json"), &mut slugs);
     let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
     assert_eq!(ids, ["moonshotai/kimi-k3"]);
     let alias = "~moonshotai/kimi-latest";
@@ -1042,7 +1016,7 @@ fn the_model_list_drops_unresolvable_aliases() {
 fn listing_openrouter_models_records_their_slugs_for_counting() {
     let runtime = runtime("counts-openrouter-slugs");
     stage(&runtime, json!({}));
-    let models = static_fixture("models-alias.json");
+    let models = static_fixture("openrouter/models-alias.json");
     let (port, _requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     stage_stub_account(&runtime);
@@ -1061,7 +1035,7 @@ fn listing_openrouter_models_records_their_slugs_for_counting() {
 fn openrouter_counts_render_the_proxy_template() {
     let runtime = runtime("counts-openrouter-proxy");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     add_user_turn(&runtime, &id, "Hello.");
     assert_eq!(
         render_proxy_prompt(&freeze(&runtime, &id)),
@@ -1076,7 +1050,7 @@ fn openrouter_counts_render_the_proxy_template() {
 fn openrouter_counts_through_the_selected_vocabulary() {
     let runtime = runtime("counts-openrouter-vocabulary");
     stage(&runtime, json!({}));
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({"model": LLAMA}));
+    let id = openrouter_chat(&runtime, LLAMA, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     let snapshot = freeze(&runtime, &id);
     let vocabulary = runtime.vocabulary("llama3").unwrap();
@@ -1089,7 +1063,7 @@ fn openrouter_counts_through_the_selected_vocabulary() {
 #[test]
 fn openrouter_lists_its_models() {
     let runtime = runtime("listing-openrouter");
-    let models = static_fixture("models.json");
+    let models = static_fixture("openrouter/models.json");
     let (port, requests) = serve(move |_, _| (200, models.to_owned()));
     let config = loopback_openrouter_config(&runtime, port);
     stage_stub_account(&runtime);
@@ -1105,7 +1079,7 @@ fn openrouter_lists_its_models() {
 fn a_routed_send_learns_provider_names_once_for_the_listing() {
     let runtime = runtime("listing-model-providers");
     stage(&runtime, json!({}));
-    let providers = static_fixture("providers.json");
+    let providers = static_fixture("openrouter/providers.json");
     let reply =
         [r#"data: {"choices":[{"delta":{"content":"OK."},"finish_reason":"stop"}]}"#, "", "data: [DONE]", "", ""]
             .join("\n");
@@ -1117,13 +1091,12 @@ fn a_routed_send_learns_provider_names_once_for_the_listing() {
     stage_stub_account(&runtime);
     let generate = |id: &str| {
         let generation = runtime.prepare_chat_send(id, "Hello there.").unwrap();
-        let chat = runtime.with_chat(id, |chat| chat.clone()).unwrap();
-        Connection::new(&runtime, &chat, &config).unwrap().stream(generation);
+        Connection::new(&runtime, &live_chat(&runtime, id), &config).unwrap().stream(generation);
     };
-    let unrouted = openrouter_chat(&runtime, None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
+    let unrouted = test_model_chat(&runtime, None, json!({"account": STUB_ACCOUNT, "context_size": 8192}));
     generate(&unrouted);
     let routed = json!({"account": STUB_ACCOUNT, "context_size": 8192, "model_providers": ["chutes"]});
-    let routed = openrouter_chat(&runtime, None, routed);
+    let routed = test_model_chat(&runtime, None, routed);
     generate(&routed);
     generate(&routed);
     let paths: Vec<String> = received(&requests).into_iter().map(|(path, _)| path).collect();
@@ -1246,7 +1219,7 @@ fn inspecting_refuses_as_generating_does() {
     let bare = runtime.create_chat(None);
     let error = runtime.inspect_chat_send(&bare, "Hello.").unwrap_err();
     assert_eq!(error.to_string(), "Choose a connection provider first.");
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     let tail = tail_turn_id(&runtime, &id);
     let error = runtime.inspect_chat_continue(&id, tail).unwrap_err();
@@ -1271,7 +1244,7 @@ fn an_inspection_budgets_by_the_backends_count_over_the_estimate() {
     let measured = inspect(&runtime, &id);
     assert_eq!(measured.snapshot.measured_count, Some(Estimate::measured(1234, Method::TokenCount)));
     assert_eq!(measured.budget.unwrap().used, 1234);
-    let id = openrouter_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
+    let id = test_model_chat(&runtime, Some(SYSTEM_PROMPT), json!({}));
     populate(&runtime, &id, populate_standard_transcript);
     assert_eq!(inspect(&runtime, &id).snapshot.measured_count, None, "the estimate path");
 }
@@ -1375,19 +1348,6 @@ fn a_provider_key_is_its_registered_name() {
     assert!(serde_json::from_value::<ProviderKey>(json!("ollama")).is_err());
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.extend(files(&path));
-        } else {
-            found.push(path);
-        }
-    }
-    found
-}
-
 #[test]
 fn no_source_file_outside_the_provider_module_names_a_provider() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1414,7 +1374,7 @@ fn no_source_file_outside_the_provider_module_names_a_provider() {
 fn the_connection_test_and_the_model_listing_read_the_account() {
     let runtime = runtime("account-connection-test");
     stage(&runtime, json!({}));
-    let models = static_fixture("models.json");
+    let models = static_fixture("openrouter/models.json");
     let (port, requests) = serve_whole(move |path, _| match path {
         "/api/v1/models" => (200, models.to_owned()),
         _ => (200, "data: [DONE]\n\n".to_owned()),
@@ -1496,16 +1456,9 @@ fn each_provider_holds_its_own_kind_of_credential() {
     }
 }
 
-fn codex_chat(runtime: &Runtime, system_prompt: Option<&str>, connection: Value) -> String {
-    let mut values = map(json!({"model": "gpt-5.3-codex", "account": CODEX_ACCOUNT}));
-    values.extend(map(connection));
-    open_chat(runtime, codex::KEY, system_prompt, Value::Object(values))
-}
-
 fn codex_connection<'a>(runtime: &'a Runtime, id: &str, backend: u16, issuer: u16) -> Connection<'a> {
     let config = loopback_codex_config(runtime, backend, issuer);
-    let chat = runtime.with_chat(id, |chat| chat.clone()).unwrap();
-    Connection::new(runtime, &chat, &config).unwrap()
+    Connection::new(runtime, &live_chat(runtime, id), &config).unwrap()
 }
 
 #[test]

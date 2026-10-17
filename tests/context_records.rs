@@ -15,12 +15,14 @@ use rusqlite::params;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use crate::bundle;
 use crate::chats;
 use crate::estimate;
 use crate::json;
 use crate::scratch;
 use crate::transcript;
 
+use bundle::sorted;
 use chats::{chat, openrouter_chat, stage_instruct};
 use estimate::{NoCounts, estimator, vocabulary_knowing_no_slugs};
 use json::map;
@@ -195,11 +197,6 @@ fn record_ids(store: &Store) -> Vec<Uuid> {
     let mut statement = connection.prepare("SELECT id FROM message WHERE record IN (SELECT id FROM record)").unwrap();
     let ids = statement.query_map([], |row| row.get::<_, Vec<u8>>(0)).unwrap();
     let mut ids: Vec<Uuid> = ids.map(|id| Uuid::from_slice(&id.unwrap()).unwrap()).collect();
-    ids.sort();
-    ids
-}
-
-fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
     ids.sort();
     ids
 }

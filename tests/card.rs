@@ -1,17 +1,10 @@
-use std::fs;
-use std::path::PathBuf;
-
 use ashyo::config::{Character, Config, Error, Greeting, Kind, LoreEntry, LorePosition};
 use ashyo::runtime::{self};
 use serde_json::{Map, Value, json};
 
 use crate::json::map;
 use crate::scratch;
-
-fn fixture(name: &str) -> Vec<u8> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cards").join(name);
-    fs::read(path).unwrap()
-}
+use crate::staging::fixture;
 
 fn character<'a>(config: &'a Config, name: &str) -> &'a Character {
     config.characters.iter().find(|character| character.name == name).unwrap()
@@ -81,7 +74,7 @@ fn enabled(texts: &[&str]) -> Vec<Greeting> {
 
 #[test]
 fn a_v2_card_lands_the_canonical_fields() {
-    let (config, name) = import(&fixture("v2.json"));
+    let (config, name) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(name, "Nyx");
     let nyx = character(&config, "Nyx");
     assert_eq!(nyx.description, "A night-courier who knows every mountain pass. {{char}} rides at dusk.");
@@ -96,7 +89,7 @@ fn a_v2_card_lands_the_canonical_fields() {
 
 #[test]
 fn a_v1_card_has_its_fields_at_the_top_level() {
-    let (config, _) = import(&fixture("v1.json"));
+    let (config, _) = import(fixture("cards/v1.json").as_bytes());
     let nyx = character(&config, "Nyx");
     assert_eq!(nyx.personality, "Wry and watchful.");
     assert_eq!(nyx.example_messages, strings(&["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]));
@@ -105,7 +98,7 @@ fn a_v1_card_has_its_fields_at_the_top_level() {
 
 #[test]
 fn a_v3_card_lands_its_fields_and_nothing_else() {
-    let (config, name) = import(&fixture("v3.json"));
+    let (config, name) = import(fixture("cards/v3.json").as_bytes());
     assert_eq!(name, "Vesper");
     let vesper = character(&config, "Vesper");
     assert_eq!(vesper.description, "An archivist of drowned libraries.");
@@ -153,14 +146,15 @@ fn the_name_is_trimmed() {
 
 #[test]
 fn a_png_chara_chunk_lands_the_fields() {
-    let (config, name) = import(&png_card(&[("chara", &fixture("v2.json"))]));
+    let (config, name) = import(&png_card(&[("chara", fixture("cards/v2.json").as_bytes())]));
     assert_eq!(name, "Nyx");
     assert_eq!(character(&config, "Nyx").personality, "Wry and watchful.");
 }
 
 #[test]
 fn a_png_prefers_the_ccv3_chunk() {
-    let png = png_card(&[("chara", &fixture("v2.json")), ("ccv3", &fixture("v3.json"))]);
+    let png =
+        png_card(&[("chara", fixture("cards/v2.json").as_bytes()), ("ccv3", fixture("cards/v3.json").as_bytes())]);
     let (config, name) = import(&png);
     assert_eq!(name, "Vesper");
     assert!(!config.item_exists(Kind::Character, "Nyx"));
@@ -168,7 +162,7 @@ fn a_png_prefers_the_ccv3_chunk() {
 
 #[test]
 fn png_card_text_may_hold_base64_whitespace() {
-    let text = base64(&fixture("v1.json"));
+    let text = base64(fixture("cards/v1.json").as_bytes());
     let (head, tail) = text.split_at(10);
     let spaced = format!(" {head}\r\n\t{tail} \n");
     let (_, name) = import(&png_with_text(&[("chara", spaced.as_bytes())]));
@@ -226,10 +220,10 @@ fn a_nameless_card_is_an_error() {
 
 #[test]
 fn a_card_whose_name_is_taken_gets_a_suffix_and_keeps_its_display_name() {
-    let (mut config, _) = import(&fixture("v2.json"));
+    let (mut config, _) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(character(&config, "Nyx").display_name, "Nyx", "both names from the card");
-    assert_eq!(config.import_character_card(&fixture("v2.json")).unwrap(), "Nyx (2)");
-    assert_eq!(config.import_character_card(&fixture("v2.json")).unwrap(), "Nyx (3)");
+    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap(), "Nyx (2)");
+    assert_eq!(config.import_character_card(fixture("cards/v2.json").as_bytes()).unwrap(), "Nyx (3)");
     assert_eq!(character(&config, "Nyx (3)").display_name, "Nyx");
 }
 
@@ -304,9 +298,9 @@ fn a_card_s_book_is_named_after_its_character_unless_it_has_a_name_and_takes_a_f
 #[test]
 fn the_runtime_saves_an_imported_character_in_the_config() {
     let (paths, runtime) = scratch::prepared("import");
-    let imported = runtime.import_item(&png_card(&[("chara", &fixture("v2.json"))])).unwrap();
+    let imported = runtime.import_item(&png_card(&[("chara", fixture("cards/v2.json").as_bytes())])).unwrap();
     assert_eq!(imported, (Kind::Character, "Nyx".to_owned()));
-    let (expected, _) = import(&fixture("v2.json"));
+    let (expected, _) = import(fixture("cards/v2.json").as_bytes());
     assert_eq!(runtime.config(), expected);
     assert_eq!(Config::load(&paths.config_file).unwrap(), expected);
 }
@@ -323,7 +317,7 @@ fn a_failed_runtime_import_changes_nothing() {
 #[test]
 fn a_library_save_round_trips_the_greetings() {
     let (paths, runtime) = scratch::prepared("save-greetings");
-    let (_, name) = runtime.import_item(&fixture("v2.json")).unwrap();
+    let (_, name) = runtime.import_item(fixture("cards/v2.json").as_bytes()).unwrap();
     let values = serde_json::json!({"greetings": ["Well met."]});
     let saved =
         runtime.save_library_object(Kind::Character, Some(&name), "Nyx 2", values.as_object().unwrap()).unwrap();

@@ -1,6 +1,6 @@
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -9,25 +9,16 @@ use ashyo::provider::bearer;
 use ashyo::report::Chain;
 use ashyo::runtime::{Gate, Runtime};
 use ashyo::transport::{Cause, ContentType, Delta, Endpoint, Error, Request, Status, Stop, Verdict, probe_backoff};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::http;
 use crate::logs;
 use crate::port;
 use crate::scratch;
 
-use http::{fill_accept_queue, read_request, unanswering_listener};
+use http::{Answer, fill_accept_queue, serve_whole, unanswering_listener};
 use port::closed_port;
-
-fn runtime(name: &str, read_timeout: Option<i64>) -> Runtime {
-    match read_timeout {
-        Some(seconds) => {
-            let text = format!(r#"{{"backend": {{"read_timeout": {seconds}}}}}"#);
-            scratch::seeded(name, &text).1
-        }
-        None => scratch::runtime(name),
-    }
-}
+use scratch::runtime;
 
 #[test]
 fn a_closed_port_stays_closed_for_the_run() {
@@ -47,42 +38,8 @@ fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
     (result, start.elapsed())
 }
 
-fn serve(respond: impl Fn(&mut TcpStream) + Send + 'static) -> (u16, Receiver<String>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (sender, requests) = mpsc::channel();
-    thread::spawn(move || {
-        for stream in listener.incoming() {
-            let mut stream = stream.unwrap();
-            if let Some(request) = read_request(&stream) {
-                let _ = sender.send(request.head + &request.body);
-                respond(&mut stream);
-            }
-        }
-    });
-    (port, requests)
-}
-
-fn reply(status: &'static str, body: &'static str) -> impl Fn(&mut TcpStream) + Send + 'static {
-    move |stream| {
-        let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(body.as_bytes()).unwrap();
-    }
-}
-
-fn event_stream(events: &'static str, hold: Duration) -> impl Fn(&mut TcpStream) + Send + 'static {
-    move |stream| {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(events.as_bytes()).unwrap();
-        stream.flush().unwrap();
-        thread::sleep(hold);
-    }
-}
-
-fn silence(hold: Duration) -> impl Fn(&mut TcpStream) + Send + 'static {
-    move |_| thread::sleep(hold)
+fn silence(hold: Duration) -> Answer {
+    Answer::Raw(Box::new(move |_| thread::sleep(hold)))
 }
 
 fn parse_error(json: &Value) -> String {
@@ -101,7 +58,7 @@ fn status_of(runtime: &Runtime, port: u16) -> ashyo::transport::EndpointReport {
 
 #[test]
 fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
-    let runtime = runtime("gates", None);
+    let runtime = runtime("gates");
     let refused = url(closed_port());
     let (result, elapsed) = timed(|| runtime.claim_endpoint(&refused, Gate::Immediate));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
@@ -129,7 +86,7 @@ fn gates_fail_fast_on_refusal_and_pass_an_accepting_endpoint() {
 
 #[test]
 fn a_gate_stops_on_cancellation_and_rejects_an_invalid_url() {
-    let runtime = runtime("gate-refusals", None);
+    let runtime = runtime("gate-refusals");
     let stop = Stop::cancellable();
     stop.cancel();
     let gate = Gate::Wait(Duration::from_secs(30), &stop);
@@ -165,7 +122,7 @@ fn a_fresh_probe_result_sets_the_status_and_backoff() {
 
 #[test]
 fn a_refused_http_call_fails_under_a_second() {
-    let runtime = runtime("refused-http", None);
+    let runtime = runtime("refused-http");
     let (result, elapsed) = timed(|| runtime.http_get(&url(closed_port()), &[], "Failed.", &Stop::never()));
     assert!(matches!(result, Err(Error::EndpointRefused { .. })));
     assert!(elapsed < Duration::from_secs(1));
@@ -173,7 +130,7 @@ fn a_refused_http_call_fails_under_a_second() {
 
 #[test]
 fn the_report_shows_the_wait_and_why() {
-    let runtime = runtime("report", None);
+    let runtime = runtime("report");
     let (first, second) = (closed_port(), closed_port());
     let error = runtime.claim_endpoint(&url(second), Gate::Immediate).unwrap_err();
     assert_eq!(
@@ -193,7 +150,7 @@ fn the_report_shows_the_wait_and_why() {
 
 #[test]
 fn stop_retires_every_endpoint() {
-    let runtime = runtime("stop", None);
+    let runtime = runtime("stop");
     let _ = runtime.claim_endpoint(&url(closed_port()), Gate::Immediate);
     assert_eq!(runtime.transport_status().endpoints.len(), 1);
     runtime.stop();
@@ -202,11 +159,11 @@ fn stop_retires_every_endpoint() {
 
 #[test]
 fn a_get_returns_the_body_and_connects_the_endpoint() {
-    let runtime = runtime("get", None);
-    let (port, requests) = serve(reply("200 OK", r#"{"result":"m"}"#));
+    let runtime = runtime("get");
+    let (port, requests) = serve_whole(|_, _| (200, r#"{"result":"m"}"#.to_owned()));
     let body = runtime.http_get(&url(port), &bearer("key"), "Failed.", &Stop::never()).unwrap();
     assert_eq!(body, r#"{"result":"m"}"#);
-    let request = requests.recv().unwrap().to_ascii_lowercase();
+    let request = requests.recv().unwrap().head.to_ascii_lowercase();
     assert!(request.starts_with("get /x http/1.1\r\n"));
     assert!(request.contains("content-type: application/json\r\n"));
     assert!(request.contains("authorization: bearer key\r\n"));
@@ -216,30 +173,30 @@ fn a_get_returns_the_body_and_connects_the_endpoint() {
 
 #[test]
 fn a_blank_api_key_sends_no_authorization() {
-    let runtime = runtime("blank-key", None);
-    let (port, requests) = serve(reply("200 OK", "{}"));
+    let runtime = runtime("blank-key");
+    let (port, requests) = serve_whole(|_, _| (200, "{}".to_owned()));
     runtime.http_get(&url(port), &bearer(" "), "Failed.", &Stop::never()).unwrap();
-    let request = requests.recv().unwrap().to_ascii_lowercase();
+    let request = requests.recv().unwrap().head.to_ascii_lowercase();
     assert!(!request.contains("authorization"));
 }
 
 #[test]
 fn a_post_sends_the_content() {
-    let runtime = runtime("post", None);
-    let (port, requests) = serve(reply("200 OK", r#"{"value":3}"#));
+    let runtime = runtime("post");
+    let (port, requests) = serve_whole(|_, _| (200, r#"{"value":3}"#.to_owned()));
     let body = runtime
         .http_post(&url(port), &[], (ContentType::Json, r#"{"prompt":"hi"}"#), "Failed.", &Stop::never())
         .unwrap();
     assert_eq!(body, r#"{"value":3}"#);
     let request = requests.recv().unwrap();
-    assert!(request.to_ascii_lowercase().starts_with("post /x http/1.1\r\n"));
-    assert!(request.ends_with("\r\n\r\n{\"prompt\":\"hi\"}"));
+    assert!(request.head.to_ascii_lowercase().starts_with("post /x http/1.1\r\n"));
+    assert_eq!(request.body, r#"{"prompt":"hi"}"#);
 }
 
 #[test]
 fn a_rejected_call_fails_with_its_message_and_status() {
-    let runtime = runtime("rejected", None);
-    let (port, _requests) = serve(reply("500 Internal Server Error", "boom"));
+    let runtime = runtime("rejected");
+    let (port, _requests) = serve_whole(|_, _| (500, "boom".to_owned()));
     let error = runtime.http_get(&url(port), &[], "Model listing failed.", &Stop::never()).unwrap_err();
     assert_eq!(error.to_string(), "Model listing failed.");
     assert!(matches!(error, Error::RequestFailed { status: 500, .. }));
@@ -248,8 +205,8 @@ fn a_rejected_call_fails_with_its_message_and_status() {
 
 #[test]
 fn a_silent_server_times_the_call_out() {
-    let runtime = runtime("silent", Some(1));
-    let (port, _requests) = serve(silence(Duration::from_secs(3)));
+    let runtime = scratch::seeded("silent", &json!({"backend": {"read_timeout": 1}})).1;
+    let (port, _requests) = serve_whole(|_, _| silence(Duration::from_secs(3)));
     let mark = logs::mark();
     let error = runtime.http_get(&url(port), &[], "Failed.", &Stop::never()).unwrap_err();
     assert!(matches!(error, Error::Stalled), "{error:?}");
@@ -272,8 +229,8 @@ fn assert_one_stall(runtime: &Runtime, mark: u64, port: u16) {
 
 #[test]
 fn a_rejected_send_reads_the_providers_message() {
-    let runtime = runtime("rejected-send", None);
-    let (port, _requests) = serve(reply("400 Bad Request", r#"{"error":{"message":"too long"}}"#));
+    let runtime = runtime("rejected-send");
+    let (port, _requests) = serve_whole(|_, _| (400, r#"{"error":{"message":"too long"}}"#.to_owned()));
     let error = runtime.send_request(&request(port, 300)).err().unwrap();
     assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
     assert_eq!(error.to_string(), "too long");
@@ -281,9 +238,9 @@ fn a_rejected_send_reads_the_providers_message() {
 
 #[test]
 fn a_rejected_send_without_json_names_the_provider_and_status() {
-    let runtime = runtime("rejected-send-text", None);
+    let runtime = runtime("rejected-send-text");
     for body in ["<html>\n<body>busy</body>\n</html>", ""] {
-        let (port, _requests) = serve(reply("503 Service Unavailable", body));
+        let (port, _requests) = serve_whole(move |_, _| (503, body.to_owned()));
         let error = runtime.send_request(&request(port, 300)).err().unwrap();
         assert_eq!(error.to_string(), "Stub answered 503 with no readable error.");
         assert!(matches!(error, Error::RequestFailed { status: 503, body: kept, .. } if kept == body));
@@ -292,7 +249,7 @@ fn a_rejected_send_without_json_names_the_provider_and_status() {
 
 #[test]
 fn a_cancelled_send_stops_before_its_gate() {
-    let runtime = runtime("cancelled-send", None);
+    let runtime = runtime("cancelled-send");
     let request = request(closed_port(), 300);
     request.cancel();
     assert!(runtime.send_request(&request).unwrap().is_none());
@@ -301,7 +258,7 @@ fn a_cancelled_send_stops_before_its_gate() {
 
 #[test]
 fn a_stream_hands_back_each_delta_until_done() {
-    let runtime = runtime("stream", None);
+    let runtime = runtime("stream");
     let events = concat!(
         ": comment\n\n",
         "data: {\"token\":\"Hel\"}\n\n",
@@ -312,7 +269,7 @@ fn a_stream_hands_back_each_delta_until_done() {
         "data: [DONE]\n\n",
         "data: {\"token\":\"never\"}\n\n",
     );
-    let (port, requests) = serve(event_stream(events, Duration::ZERO));
+    let (port, requests) = serve_whole(move |_, _| http::events(vec![events.to_owned()]));
     let mut deltas = Vec::new();
     runtime.run_request_stream(&request(port, 300), |delta| deltas.push(delta.clone())).unwrap();
     assert_eq!(
@@ -332,14 +289,14 @@ fn a_stream_hands_back_each_delta_until_done() {
         ]
     );
     let request = requests.recv().unwrap();
-    assert!(request.to_ascii_lowercase().contains("authorization: bearer key\r\n"));
-    assert!(request.ends_with("{\"prompt\":\"hi\"}"));
+    assert!(request.head.to_ascii_lowercase().contains("authorization: bearer key\r\n"));
+    assert_eq!(request.body, r#"{"prompt":"hi"}"#);
 }
 
 #[test]
 fn a_stream_ends_at_the_end_of_the_body() {
-    let runtime = runtime("stream-eof", None);
-    let (port, _requests) = serve(event_stream("data: {\"token\":\"a\"}", Duration::ZERO));
+    let runtime = runtime("stream-eof");
+    let (port, _requests) = serve_whole(|_, _| http::events(vec!["data: {\"token\":\"a\"}".to_owned()]));
     let mut contents = Vec::new();
     runtime.run_request_stream(&request(port, 300), |delta| contents.push(delta.content.clone())).unwrap();
     assert_eq!(contents, ["a"]);
@@ -347,17 +304,17 @@ fn a_stream_ends_at_the_end_of_the_body() {
 
 #[test]
 fn a_stream_error_event_fails_the_stream() {
-    let runtime = runtime("stream-error", None);
+    let runtime = runtime("stream-error");
     let events = "data: {\"error\":{\"message\":\"overloaded\",\"code\":529}}\n\n";
-    let (port, _requests) = serve(event_stream(events, Duration::ZERO));
+    let (port, _requests) = serve_whole(move |_, _| http::events(vec![events.to_owned()]));
     let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
     assert_eq!(error.to_string(), "Error: overloaded (529)");
 }
 
 #[test]
 fn a_stream_event_that_is_not_json_fails_to_decode() {
-    let runtime = runtime("stream-decode", None);
-    let (port, _requests) = serve(event_stream("data: {oops\n\n", Duration::ZERO));
+    let runtime = runtime("stream-decode");
+    let (port, _requests) = serve_whole(|_, _| http::events(vec!["data: {oops\n\n".to_owned()]));
     let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
     assert!(matches!(error, Error::Decode(_)));
     assert_eq!(Chain(&error).to_string(), "Failed to decode JSON: key must be a string at line 1 column 2");
@@ -388,12 +345,14 @@ fn an_error_that_names_its_cause_chains_it_once() {
 
 #[test]
 fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
-    let runtime = runtime("stream-cut-off", None);
-    let (port, _requests) = serve(|stream| {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\n\r\n";
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
-        stream.flush().unwrap();
+    let runtime = runtime("stream-cut-off");
+    let (port, _requests) = serve_whole(|_, _| {
+        Answer::Raw(Box::new(|stream| {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 100\r\n\r\n";
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
+            stream.flush().unwrap();
+        }))
     });
     let mut contents = Vec::new();
     let error =
@@ -407,9 +366,10 @@ fn a_stream_cut_off_mid_body_says_so_and_keeps_its_cause() {
 
 #[test]
 fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
-    let runtime = runtime("stalled", None);
+    let runtime = runtime("stalled");
     let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) = serve(event_stream(events, Duration::from_secs(30)));
+    let (port, _requests) =
+        serve_whole(move |_, _| Answer::Events(vec![(Duration::ZERO, events.to_owned())], Duration::from_secs(30)));
     let mut contents = Vec::new();
     let mark = logs::mark();
     let (result, elapsed) =
@@ -423,8 +383,8 @@ fn a_stalled_stream_is_abandoned_and_marks_the_endpoint() {
 
 #[test]
 fn a_send_whose_read_times_out_stalls_and_logs_once() {
-    let runtime = runtime("send-stall-log", None);
-    let (port, _requests) = serve(silence(Duration::from_secs(3)));
+    let runtime = runtime("send-stall-log");
+    let (port, _requests) = serve_whole(|_, _| silence(Duration::from_secs(3)));
     let mark = logs::mark();
     let result = runtime.send_request(&request(port, 1));
     assert!(matches!(result, Err(Error::Stalled)), "{:?}", result.err());
@@ -433,9 +393,9 @@ fn a_send_whose_read_times_out_stalls_and_logs_once() {
 
 #[test]
 fn a_rejected_request_is_not_logged_where_it_is_raised() {
-    let runtime = runtime("rejected-log", None);
+    let runtime = runtime("rejected-log");
     let body = r#"{"error":{"message":"rejected by the stub"}}"#;
-    let (port, _requests) = serve(reply("400 Bad Request", body));
+    let (port, _requests) = serve_whole(move |_, _| (400, body.to_owned()));
     let mark = logs::mark();
     let error = runtime.run_request_stream(&request(port, 300), |_| {}).unwrap_err();
     assert!(matches!(error, Error::RequestFailed { status: 400, .. }));
@@ -454,9 +414,10 @@ fn a_requests_debug_form_leaves_out_its_api_key() {
 
 #[test]
 fn a_cancelled_stream_stops_promptly() {
-    let runtime = runtime("cancelled-stream", None);
+    let runtime = runtime("cancelled-stream");
     let events = "data: {\"token\":\"a\"}\n\n";
-    let (port, _requests) = serve(event_stream(events, Duration::from_secs(3)));
+    let (port, _requests) =
+        serve_whole(move |_, _| Answer::Events(vec![(Duration::ZERO, events.to_owned())], Duration::from_secs(3)));
     let request = request(port, 300);
     let (result, elapsed) = timed(|| runtime.run_request_stream(&request, |_| request.cancel()));
     result.unwrap();
@@ -466,17 +427,20 @@ fn a_cancelled_stream_stops_promptly() {
 
 #[test]
 fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
-    let runtime = runtime("abandoned-stream", None);
+    let runtime = runtime("abandoned-stream");
     let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve(move |stream| {
-        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
-        stream.write_all(head.as_bytes()).unwrap();
-        stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
-        stream.flush().unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let start = Instant::now();
-        let eof = matches!(stream.read(&mut [0; 1]), Ok(0));
-        let _ = closed.send((eof, start.elapsed()));
+    let (port, _requests) = serve_whole(move |_, _| {
+        let closed = closed.clone();
+        Answer::Raw(Box::new(move |stream| {
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+            stream.write_all(head.as_bytes()).unwrap();
+            stream.write_all(b"data: {\"token\":\"a\"}\n\n").unwrap();
+            stream.flush().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let start = Instant::now();
+            let eof = matches!(stream.read(&mut [0; 1]), Ok(0));
+            let _ = closed.send((eof, start.elapsed()));
+        }))
     });
     let result = runtime.run_request_stream(&request(port, 1), |_| {});
     assert!(matches!(result, Err(Error::Stalled)), "{result:?}");
@@ -485,26 +449,22 @@ fn an_abandoned_stream_closes_its_connection_within_the_read_timeout() {
     assert!(elapsed < Duration::from_secs(3));
 }
 
-fn silent_after(
-    head: &'static str,
-    ready: mpsc::Sender<()>,
-    closes: mpsc::Sender<(bool, Instant)>,
-) -> impl Fn(&mut TcpStream) + Send + 'static {
-    move |stream| {
+fn silent_after(head: &'static str, ready: mpsc::Sender<()>, closes: mpsc::Sender<(bool, Instant)>) -> Answer {
+    Answer::Raw(Box::new(move |stream| {
         stream.write_all(head.as_bytes()).unwrap();
         stream.flush().unwrap();
         stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         let _ = ready.send(());
         let eof = matches!(stream.read(&mut [0; 1]), Ok(0));
         let _ = closes.send((eof, Instant::now()));
-    }
+    }))
 }
 
 fn assert_cancel_releases_connection(name: &str, head: &'static str) {
-    let runtime = runtime(name, None);
+    let runtime = runtime(name);
     let (ready, readies) = mpsc::channel();
     let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve(silent_after(head, ready, closed));
+    let (port, _requests) = serve_whole(move |_, _| silent_after(head, ready.clone(), closed.clone()));
     let request = request(port, 300);
     let mut deltas = 0;
     let (result, cancelled) = thread::scope(|scope| {
@@ -536,10 +496,10 @@ fn a_cancelled_send_releases_its_connection_at_once() {
 
 #[test]
 fn a_cancelled_call_returns_and_releases_its_connection_at_once() {
-    let runtime = runtime("cancel-releases-call", None);
+    let runtime = runtime("cancel-releases-call");
     let (ready, readies) = mpsc::channel();
     let (closed, closes) = mpsc::channel();
-    let (port, _requests) = serve(silent_after("", ready, closed));
+    let (port, _requests) = serve_whole(move |_, _| silent_after("", ready.clone(), closed.clone()));
     let stop = Stop::cancellable();
     let (result, cancelled, returned) = thread::scope(|scope| {
         let call = scope.spawn(|| runtime.http_get(&url(port), &[], "Failed.", &stop));
@@ -559,7 +519,7 @@ fn a_cancelled_call_returns_and_releases_its_connection_at_once() {
 
 #[test]
 fn stop_ends_every_gate_without_re_creating_the_endpoint() {
-    let runtime = runtime("stop-waiting-gate", None);
+    let runtime = runtime("stop-waiting-gate");
     let (listener, _filling) = unanswering_listener();
     let url = url(listener.local_addr().unwrap().port());
     let stop = Stop::cancellable();
@@ -581,7 +541,7 @@ fn stop_ends_every_gate_without_re_creating_the_endpoint() {
 
 #[test]
 fn a_request_cancelled_while_connecting_sends_nothing_once_connected() {
-    let runtime = runtime("cancel-while-connecting", None);
+    let runtime = runtime("cancel-while-connecting");
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     runtime.claim_endpoint(&url(port), Gate::Immediate).unwrap();

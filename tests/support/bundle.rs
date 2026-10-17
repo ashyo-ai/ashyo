@@ -28,6 +28,11 @@ pub fn uuids(names: &[&str]) -> Vec<Uuid> {
     names.iter().map(|name| uuid(name)).collect()
 }
 
+pub fn sorted<T: Ord>(mut items: Vec<T>) -> Vec<T> {
+    items.sort();
+    items
+}
+
 pub fn shared(turns: Vec<Turn>) -> Vec<Arc<Turn>> {
     turns.into_iter().map(Arc::new).collect()
 }

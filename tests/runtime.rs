@@ -27,10 +27,12 @@ use crate::estimate;
 use crate::json;
 use crate::logs;
 use crate::scratch;
+use crate::staging;
 
-use bundle::{participant, participants_state, ts, user_turn, uuid, uuids, write};
+use bundle::{participant, participants_state, sorted, ts, user_turn, uuid, uuids, write};
 use estimate::full_snapshot;
 use json::map;
+use staging::{add_model_turn, add_user_turn, stage_stub_account};
 
 fn bundle(id: &str, name: Option<&str>) -> Bundle {
     Bundle {
@@ -682,32 +684,11 @@ fn connect(runtime: &Runtime, id: &str) {
     runtime.update_chat_settings(id, &patch).unwrap();
 }
 
-fn add_user_turn(runtime: &Runtime, id: &str, content: &str) {
-    runtime
-        .with_chat(id, |chat| {
-            let message = HumanMessage::new(chat, &Config::default(), content.to_owned());
-            chat.register_turn(Turn::new(Message::Human(message)));
-        })
-        .unwrap();
-}
-
-fn add_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
-    runtime
-        .with_chat(id, |chat| {
-            let mut message = ModelMessage::new(chat, &Config::default());
-            message.content = Arc::new(content.into());
-            let message_id = message.id;
-            chat.register_turn(Turn::new(Message::Model(Box::new(message))));
-            message_id
-        })
-        .unwrap()
-}
-
 fn record_reply(runtime: &Runtime, id: &str, content: &str) -> Uuid {
     let config = runtime.config();
     let chat = runtime.open_chat(id).unwrap();
     let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
-    let message_id = add_reply(runtime, id, content);
+    let message_id = add_model_turn(runtime, id, content);
     runtime.with_chat(id, |chat| chat.keep_snapshot(message_id, snapshot)).unwrap();
     message_id
 }
@@ -720,11 +701,6 @@ fn add_stale_record(path: &Path) {
 fn count_records(path: &Path) -> i64 {
     let connection = rusqlite::Connection::open(path).unwrap();
     connection.query_row("SELECT count(*) FROM record", [], |row| row.get(0)).unwrap()
-}
-
-fn sorted(mut ids: Vec<String>) -> Vec<String> {
-    ids.sort();
-    ids
 }
 
 #[test]
@@ -803,7 +779,7 @@ fn a_temporary_chat_is_never_saved_and_records_nothing() {
     assert_eq!(runtime.open_chat(&id).unwrap().name.as_deref(), Some("Scratch"));
     connect(&runtime, &id);
     add_user_turn(&runtime, &id, "Hello.");
-    let reply = add_reply(&runtime, &id, "Nothing persists.");
+    let reply = add_model_turn(&runtime, &id, "Nothing persists.");
     runtime.rename_chat(&id, "Other").unwrap();
     let turn = runtime.open_chat(&id).unwrap().tail_turn().unwrap().id;
     runtime.edit_message(&id, turn, reply, "Still nothing.").unwrap();
@@ -1143,8 +1119,7 @@ fn a_chat_s_status_reuses_a_passed_settings_check_until_they_or_the_auth_file_s_
     let paths = scratch::paths("chat-status");
     let runtime = scratch::prepare(paths.clone());
     let id = runtime.create_chat(None);
-    let key = json!({"type": "api_key", "api_key": "stub-key"});
-    runtime.set_credential(openrouter::KEY, "Stub", key).unwrap();
+    stage_stub_account(&runtime);
     let connection = map(json!({"model": "m", "account": "Stub"}));
     let patch = settings_patch!(connection_provider: Some(Some(openrouter::KEY)), connection_overrides: connection);
     runtime.update_chat_settings(&id, &patch).unwrap();

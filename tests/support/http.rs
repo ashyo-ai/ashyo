@@ -59,6 +59,7 @@ pub fn read_request(stream: &TcpStream) -> Option<Request> {
 pub enum Answer {
     Body(u16, String),
     Events(Vec<(Duration, String)>, Duration),
+    Raw(Box<dyn FnOnce(&mut TcpStream) + Send>),
 }
 
 impl From<(u16, String)> for Answer {
@@ -89,6 +90,7 @@ fn answer(stream: &mut TcpStream, answer: Answer) {
             }
             thread::sleep(hold);
         }
+        Answer::Raw(write) => write(stream),
     }
 }
 
@@ -140,6 +142,10 @@ pub fn serve_whole<R: Into<Answer>>(
         }
     });
     (port, requests)
+}
+
+pub fn received<T>(requests: &Receiver<T>) -> Vec<T> {
+    requests.try_iter().collect()
 }
 
 impl Request {

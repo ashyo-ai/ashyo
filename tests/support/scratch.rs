@@ -8,6 +8,7 @@ use std::sync::{Arc, LazyLock};
 
 use ashyo::runtime::{CatalogEntry, Paths, Runtime};
 use ashyo::tokenizer::{Vocabularies, shipped_tokenizers_dir};
+use serde_json::Value;
 
 #[track_caller]
 fn root(name: &str) -> PathBuf {
@@ -82,11 +83,37 @@ pub fn runtime(name: &str) -> Runtime {
     prepared(name).1
 }
 
+fn write_json(file: &Path, value: &Value) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, value.to_string()).unwrap();
+}
+
 #[track_caller]
-pub fn seeded(name: &str, config: &str) -> (Paths, Runtime) {
+pub fn seeded(name: &str, config: &Value) -> (Paths, Runtime) {
     let paths = paths(name);
-    fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();
-    fs::write(&paths.config_file, config).unwrap();
+    write_json(&paths.config_file, config);
     let runtime = prepare(paths.clone());
     (paths, runtime)
+}
+
+#[track_caller]
+pub fn seeded_credentials(name: &str, credentials: &Value) -> (Paths, Runtime) {
+    let paths = paths(name);
+    write_json(&paths.credentials_file, credentials);
+    fs::set_permissions(&paths.credentials_file, fs::Permissions::from_mode(0o600)).unwrap();
+    let runtime = prepare(paths.clone());
+    (paths, runtime)
+}
+
+pub fn files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
 }

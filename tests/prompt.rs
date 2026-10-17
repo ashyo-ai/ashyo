@@ -15,8 +15,9 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, stage_context};
-use estimate::full_snapshot;
+use estimate::candidates;
 use json::map;
+use staging::golden;
 use transcript::{
     SYSTEM_PROMPT, add_model_turn, add_system_turn, add_user_turn, populate_greeting_first_transcript,
     populate_long_transcript, populate_past_participant_transcript, populate_standard_transcript,
@@ -27,10 +28,6 @@ fn config() -> Config {
     let mut config = chats::config(json!([{"section": "system_prompt"}]));
     stage_context(&mut config, json!({"names_as_stop_strings": false}));
     config
-}
-
-fn golden(name: &str) -> String {
-    staging::golden(&format!("instruct/{name}"))
 }
 
 fn select_instruct_template(chat: &mut Chat, config: &mut Config, name: &str) {
@@ -47,10 +44,6 @@ fn set_instruct_value(chat: &Chat, config: &mut Config, key: &str, value: Value)
 
 fn set_examples(chat: &mut Chat, config: &Config, blocks: &[&str]) {
     chat.set_setting(config, Kind::Character, "example_messages", &json!(blocks)).unwrap();
-}
-
-fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
-    full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
 }
 
 fn render(chat: &Chat, config: &Config, continuing: bool) -> String {
@@ -90,7 +83,7 @@ fn check_goldens(
         let mut chat = chat(&mut config, koboldcpp::KEY, system_prompt);
         select_instruct_template(&mut chat, &mut config, name);
         setup(&mut chat, &mut config);
-        let golden_name = format!("{stem}.{case}");
+        let golden_name = format!("instruct/{stem}.{case}");
         if render(&chat, &config, continuing) != golden(&golden_name) {
             mismatches.push(golden_name);
         }
@@ -247,7 +240,7 @@ fn rows_render_in_row_order_with_prefixes_and_expanded_tokens() {
     }
     add_user_turn(&mut chat, "Hello.");
     set_examples(&mut chat, &config, &["{{user}}: Any rooms left?\n{{char}}: One, upstairs."]);
-    assert_eq!(render(&chat, &config, false), golden("rows.injection-order-and-newlines"));
+    assert_eq!(render(&chat, &config, false), golden("instruct/rows.injection-order-and-newlines"));
 }
 
 #[test]
@@ -261,7 +254,7 @@ fn disabled_and_empty_rows_render_nothing() {
     ]);
     let mut chat = rows_chat(&mut config, rows);
     add_user_turn(&mut chat, "Hello.");
-    assert_eq!(render(&chat, &config, false), golden("rows.disabled-and-empty-rows-emit-nothing"));
+    assert_eq!(render(&chat, &config, false), golden("instruct/rows.disabled-and-empty-rows-emit-nothing"));
 }
 
 #[test]
@@ -273,7 +266,7 @@ fn no_rendered_rows_leave_out_the_story_string_suffix() {
     ]);
     let mut chat = rows_chat(&mut config, rows);
     add_user_turn(&mut chat, "Hello.");
-    assert_eq!(render(&chat, &config, false), golden("rows.no-emitted-rows-suppress-wrap"));
+    assert_eq!(render(&chat, &config, false), golden("instruct/rows.no-emitted-rows-suppress-wrap"));
 }
 
 #[test]
@@ -388,7 +381,7 @@ fn frozen_inputs_ignore_later_changes() {
     set_instruct_value(&chat, &mut config, "user_prefix", json!("Human:\n"));
     stage_context(&mut config, json!({"rows": []}));
     let rendered = inputs.render_text_completions_prompt(&selected, RequestType::Completion).unwrap();
-    assert_eq!(rendered, golden("raw-role-labels.baseline"));
+    assert_eq!(rendered, golden("instruct/raw-role-labels.baseline"));
     assert_ne!(render(&chat, &config, false), rendered);
 }
 

@@ -21,12 +21,15 @@ use serde_json::{Value, json};
 use crate::codex_support;
 use crate::http;
 use crate::scratch;
+use crate::staging;
 
 use codex_support::{
     ACCOUNT, ACCOUNT_ID, CLIENT, fetch, issued, login_entry, loopback_provider, point_codex, query as codex_query,
     stage_login,
 };
-use http::serve;
+use http::{received, serve};
+use scratch::{files, seeded_credentials};
+use staging::api_key;
 
 struct Sha256;
 
@@ -44,25 +47,11 @@ fn read(path: &Path) -> Value {
     serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
-fn seeded(name: &str, value: &Value) -> (Paths, Runtime) {
-    let paths = scratch::paths(name);
-    let file = &paths.credentials_file;
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, value.to_string()).unwrap();
-    fs::set_permissions(file, fs::Permissions::from_mode(0o600)).unwrap();
-    let runtime = scratch::prepare(paths.clone());
-    (paths, runtime)
-}
-
 fn refused(runtime: &Runtime) -> auth::Error {
     match runtime.accounts(openrouter::KEY) {
         Err(Error::Auth(error)) => error,
         other => panic!("not refused: {other:?}"),
     }
-}
-
-fn key(key: &str) -> Value {
-    json!({"type": "api_key", "api_key": key})
 }
 
 #[test]
@@ -112,13 +101,13 @@ fn a_planted_symlink_neither_diverts_nor_blocks_a_save() {
     fs::write(&target, "planted").unwrap();
     let planted = file.with_extension("tmp");
     symlink(&target, &planted).unwrap();
-    runtime.set_credential(openrouter::KEY, "Personal", key("sk")).unwrap();
+    runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
     assert_eq!(fs::read_to_string(&target).unwrap(), "planted", "not followed");
     assert!(fs::symlink_metadata(&planted).unwrap().file_type().is_symlink());
     let metadata = fs::symlink_metadata(file).unwrap();
     assert!(metadata.file_type().is_file(), "no symlink renamed into place");
     assert_eq!(mode(file), 0o600);
-    assert_eq!(read(file)["accounts"]["openrouter"]["Personal"], key("sk"));
+    assert_eq!(read(file)["accounts"]["openrouter"]["Personal"], api_key("sk"));
 }
 
 #[test]
@@ -168,7 +157,7 @@ fn a_body_that_is_not_the_envelope_is_refused() {
         ),
     ];
     for (index, (value, at)) in cases.into_iter().enumerate() {
-        let (_, runtime) = seeded(&format!("envelope-{index}"), &value);
+        let (_, runtime) = seeded_credentials(&format!("envelope-{index}"), &value);
         match refused(&runtime) {
             auth::Error::Version { .. } => assert_eq!(at, "version"),
             auth::Error::Envelope { at: found, .. } => assert_eq!(found, at),
@@ -182,15 +171,15 @@ fn what_the_store_does_not_interpret_is_written_back_unchanged() {
     let go = json!({"openrouter": {"type": "api_key", "apiKey": "go-key"}});
     let gone = json!({"Old": {"type": "api_key", "api_key": "old-key", "note": 1}});
     let value = json!({"version": 1, "providers": go, "accounts": {"retired": gone}, "extra": [1]});
-    let (paths, runtime) = seeded("unknown", &value);
-    runtime.set_credential(openrouter::KEY, "Personal", key("sk")).unwrap();
+    let (paths, runtime) = seeded_credentials("unknown", &value);
+    runtime.set_credential(openrouter::KEY, "Personal", api_key("sk")).unwrap();
     let written = read(&paths.credentials_file);
     assert_eq!(written["providers"], go);
     assert_eq!(written["extra"], json!([1]));
     assert_eq!(written["accounts"]["retired"], gone);
-    assert_eq!(written["accounts"]["openrouter"]["Personal"], key("sk"));
+    assert_eq!(written["accounts"]["openrouter"]["Personal"], api_key("sk"));
     let go_only = json!({"version": 1, "providers": go});
-    let (paths, runtime) = seeded("unknown-go-only", &go_only);
+    let (paths, runtime) = seeded_credentials("unknown-go-only", &go_only);
     assert_eq!(runtime.accounts(openrouter::KEY).unwrap(), Vec::<String>::new());
     runtime.add_account(koboldcpp::KEY, "Home").unwrap();
     let written = read(&paths.credentials_file);
@@ -203,7 +192,7 @@ fn a_write_from_a_stale_generation_is_refused() {
     let (paths, runtime) = scratch::prepared("generations");
     let provider = openrouter::KEY;
     let read_at = runtime.credential_generation(provider, "Personal");
-    runtime.set_credential(provider, "Personal", key("one")).unwrap();
+    runtime.set_credential(provider, "Personal", api_key("one")).unwrap();
     let stale = runtime.remove_credential(provider, "Personal", read_at);
     assert!(matches!(stale, Err(Error::CredentialSuperseded)));
     assert_eq!(runtime.api_key(provider, "Personal").unwrap().as_deref(), Some("one"));
@@ -228,7 +217,7 @@ fn accounts_are_named_under_the_preset_name_rules() {
     assert!(matches!(taken, Error::Auth(auth::Error::NameTaken { .. })), "{taken}");
     let blank = runtime.add_account(provider, " \t ").unwrap_err();
     assert!(matches!(blank, Error::Auth(auth::Error::NameRequired)));
-    runtime.set_credential(provider, "Personal", key("sk")).unwrap();
+    runtime.set_credential(provider, "Personal", api_key("sk")).unwrap();
     assert_eq!(runtime.accounts(provider).unwrap(), ["My Work", "Personal"]);
     assert_eq!(runtime.credential(provider, "My Work").unwrap(), Some(json!({"type": "none"})));
     assert_eq!(runtime.api_key(provider, "My Work").unwrap(), None);
@@ -253,19 +242,6 @@ fn accounts_are_named_under_the_preset_name_rules() {
     );
 }
 
-fn files(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            found.extend(files(&path));
-        } else {
-            found.push(path);
-        }
-    }
-    found
-}
-
 #[test]
 fn only_the_allowed_source_files_read_the_environment() {
     const ALLOWED: [&str; 6] =
@@ -288,10 +264,6 @@ fn only_the_allowed_source_files_read_the_environment() {
 
 fn login<'a>(runtime: &'a Runtime, provider: &Provider) -> Oauth<'a> {
     Oauth { client: &CLIENT, ..codex::oauth(runtime, provider, ACCOUNT) }
-}
-
-fn arrived(requests: &Receiver<(String, String)>) -> Vec<(String, String)> {
-    requests.try_iter().collect()
 }
 
 fn form(body: &str) -> Vec<(String, String)> {
@@ -377,7 +349,7 @@ fn a_browser_login_saves_the_tokens_for_its_callback_code() {
         assert_eq!(codex_query(&authorize, key).as_deref(), Some(value), "{key}");
     }
     assert_eq!(codex_query(&authorize, "state").unwrap().len(), 43);
-    let sent = arrived(&requests);
+    let sent = received(&requests);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, "/oauth/token");
     let exchange = form(&sent[0].1);
@@ -416,7 +388,7 @@ fn forged_callbacks_are_refused_and_a_cancel_ends_the_login() {
         assert_eq!(fetch(&cancel).0, 200);
     });
     assert!(matches!(cancelled, Err(auth::Error::Cancelled)));
-    assert!(arrived(&requests).is_empty(), "no code was exchanged");
+    assert!(received(&requests).is_empty(), "no code was exchanged");
     let entry = runtime.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
     assert_eq!(entry, json!({"type": "none"}));
 }
@@ -471,7 +443,7 @@ fn a_device_login_polls_until_the_user_finishes() {
     let stop = Stop::cancellable();
     login(&runtime, &provider).device_login(&stop, &notify).unwrap();
     assert_eq!(*notices.lock().unwrap(), ["Open https://auth.openai.com/codex/device and enter code ABCD-1234"]);
-    let sent = arrived(&requests);
+    let sent = received(&requests);
     let paths: Vec<&str> = sent.iter().map(|(path, _)| path.as_str()).collect();
     assert_eq!(
         paths,
@@ -508,13 +480,13 @@ fn a_login_is_refreshed_only_once_it_is_due() {
     stage_login(&runtime, ACCOUNT, 3600);
     let tokens = login(&runtime, &provider).tokens(false).unwrap().unwrap();
     assert_eq!(tokens.access_token, "access-1");
-    assert!(arrived(&requests).is_empty(), "not yet due");
+    assert!(received(&requests).is_empty(), "not yet due");
     stage_login(&runtime, ACCOUNT, 60);
     let tokens = login(&runtime, &provider).tokens(false).unwrap().unwrap();
     assert_eq!(tokens.access_token, "access-2");
     assert_eq!(tokens.refresh_token, "refresh-2");
     assert_eq!(tokens.account_id, ACCOUNT_ID);
-    let sent = arrived(&requests);
+    let sent = received(&requests);
     assert_eq!(sent.len(), 1);
     assert_eq!(
         form(&sent[0].1),
@@ -527,7 +499,7 @@ fn a_login_is_refreshed_only_once_it_is_due() {
     let entry = runtime.credential(codex::KEY, ACCOUNT).unwrap().unwrap();
     assert_eq!(entry["access_token"], "access-2");
     login(&runtime, &provider).tokens(false).unwrap();
-    assert!(arrived(&requests).is_empty(), "refreshed for an hour");
+    assert!(received(&requests).is_empty(), "refreshed for an hour");
     runtime.add_account(codex::KEY, "Empty").unwrap();
     let empty = Oauth { account: "Empty", ..login(&runtime, &provider) };
     assert!(empty.tokens(false).unwrap().is_none(), "no login, no tokens");
@@ -588,7 +560,7 @@ fn a_logout_logs_out_even_when_the_revoke_fails() {
     let provider = loopback_provider(&runtime, 1, issuer);
     stage_login(&runtime, ACCOUNT, 3600);
     login(&runtime, &provider).logout().unwrap();
-    let sent = arrived(&requests);
+    let sent = received(&requests);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, "/oauth/revoke");
     assert_eq!(form(&sent[0].1), pairs(&[("token", "refresh-1"), ("client_id", "app_EMoamEEZ73f0CkXaXp7hrann"),]));
