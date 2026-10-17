@@ -1689,12 +1689,18 @@ impl App {
             Awaiting::Login(login) => {
                 self.login = None;
                 self.login_note = None;
-                self.logged(answer, |settings| settings.logging_in.as_ref() == Some(&login));
+                self.logged(answer, |settings| {
+                    if settings.logging_in.take_if(|pending| *pending == login).is_some() {
+                        settings.login_note = None;
+                    }
+                });
             }
             Awaiting::Logout => {
                 let out = |settings: &Settings| settings.logging_out == Some(request);
                 if self.boxes.iter().any(|surface| matches!(surface, Surface::Settings(board) if out(&board.content))) {
-                    self.logged(answer, out);
+                    self.logged(answer, |settings| {
+                        settings.logging_out.take_if(|out| *out == request);
+                    });
                 }
             }
             Awaiting::Test => self.tested(request, answer),
@@ -1725,14 +1731,10 @@ impl App {
         }
     }
 
-    fn logged(&mut self, answer: runtime::Result<Answer>, holds: impl Fn(&Settings) -> bool) {
+    fn logged(&mut self, answer: runtime::Result<Answer>, end: impl Fn(&mut Settings)) {
         for surface in &mut self.boxes {
-            if let Surface::Settings(settings) = surface
-                && holds(&settings.content)
-            {
-                settings.content.logging_in = None;
-                settings.content.logging_out = None;
-                settings.content.login_note = None;
+            if let Surface::Settings(settings) = surface {
+                end(&mut settings.content);
             }
         }
         self.refresh();

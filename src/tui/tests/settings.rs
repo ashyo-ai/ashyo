@@ -1318,6 +1318,55 @@ fn logging_out_reads_logged_out_once_the_revoke_answers() {
 }
 
 #[test]
+fn a_login_and_a_logout_under_way_together_each_end_on_their_own() {
+    let (mut app, _events) = start("settings-login-beside-logout");
+    new_chat(&mut app);
+    let (release, released) = mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let port = serve_paths(move |path| match path {
+        "" => (200, String::new()),
+        "/oauth/revoke" => {
+            let _ = released.lock().unwrap().recv_timeout(Duration::from_secs(10));
+            (500, String::new())
+        }
+        "/api/accounts/deviceauth/usercode" => {
+            (200, json!({"device_auth_id": "device-1", "user_code": "ABCD-1234", "interval": 1}).to_string())
+        }
+        _ => (403, String::new()),
+    });
+    on_codex(&mut app, port);
+    app.runtime.add_account(codex::KEY, "Home").unwrap();
+    stage_codex_login(&app.runtime);
+    app.refresh();
+    select_row(&mut app, "Login", 0);
+    press(&mut app, &[KeyCode::Enter]);
+    choose(&mut app, LOG_OUT);
+    let account = |name: &str| Action::Set(Target::Connection("account"), json!(name));
+    app.perform(account("Home"));
+    let method = ashyo::auth::Method::Device;
+    app.perform(Action::Login { provider: codex::KEY, account: "Home".to_owned(), method });
+    wait_for_login_note(&mut app);
+    release.send(()).unwrap();
+    let regardless = |reported: Option<String>| reported.is_some_and(|text| text.ends_with("logged out regardless."));
+    assert!(regardless(failure(&mut app)), "the logout's failure is reported");
+    let notice = "Open https://auth.openai.com/codex/device and enter code ABCD-1234";
+    assert_eq!(
+        (value_of(&mut app, "Login", 0).0, with_row(&mut app, "Login", 0, |row| row.note.clone())),
+        ("Logging in…".to_owned(), Some(notice.to_owned())),
+        "the logout's answer leaves the login under way"
+    );
+    stage_codex_login(&app.runtime);
+    app.perform(account("Work"));
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Logged in");
+    app.perform(Action::Logout { provider: codex::KEY, account: "Work".to_owned() });
+    app.perform(Action::CancelLogin);
+    wait_for_login_end(&mut app);
+    release.send(()).unwrap();
+    assert!(regardless(failure(&mut app)), "the login's answer leaves the logout under way");
+    assert_eq!(value_of(&mut app, "Login", 0).0, "Not logged in");
+}
+
+#[test]
 fn only_one_login_is_pending_at_a_time() {
     let (mut app, _events) = start("settings-login-one-at-a-time");
     new_chat(&mut app);
