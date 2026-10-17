@@ -482,6 +482,7 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
             UnknownKey,
             "state.samplers.text_completions.extra",
         ),
+        (&|v| v["samplers"]["extra"] = json!({}), UnknownKey, "state.samplers.extra"),
         (
             &|v| v["prompt"]["context_template"]["overrides"] = json!({}),
             UnknownKey,

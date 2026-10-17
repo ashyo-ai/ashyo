@@ -9,13 +9,13 @@ use uuid::Uuid;
 use super::database::{Batch, Read, Reader};
 use super::domain::{Revision, collapse_extra_whitespace};
 use super::place::{Links, id_hash};
-use super::settings::KINDS;
+use super::settings::SLOTS;
 use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
 use crate::config::{Config, Kind, builtin};
 
 impl State {
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
-        KINDS.into_iter().fold(false, |changed, kind| self.delete_selection(kind, config) | changed)
+        SLOTS.into_iter().fold(false, |changed, (kind, _)| self.delete_selection(kind, config) | changed)
     }
 
     pub(crate) fn delete_selection(&mut self, kind: Kind, config: &Config) -> bool {

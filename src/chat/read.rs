@@ -1,18 +1,23 @@
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+use super::settings::SLOTS;
 use super::{
     Error, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
     TemplateSelection, TreeViewKind,
 };
 use crate::config::Refusal;
 
-const SETTINGS_KEYS: &[&str] = &["connection", "samplers", "prompt", "participants"];
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
-const SAMPLERS_KEYS: &[&str] = &["chat_completions", "text_completions"];
-const PROMPT_KEYS: &[&str] = &["system_prompt", "context_template", "instruct_template"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
-const PARTICIPANTS_KEYS: &[&str] = &["persona", "character"];
+
+fn slot_keys(group: Option<&str>) -> Vec<&'static str> {
+    let below = |path: &'static str| match group {
+        None => path.split('.').next(),
+        Some(group) => path.strip_prefix(group)?.strip_prefix('.'),
+    };
+    SLOTS.iter().filter_map(|&(_, path)| below(path)).collect()
+}
 
 fn invalid(path: String) -> Error {
     Error::InvalidValue { path, reason: Refusal::WrongType }
@@ -61,6 +66,10 @@ impl<'a> Object<'a> {
 
     fn object(&self, key: &str, known: &[&str]) -> Result<Object<'a>> {
         Object::new(self.get(key)?, self.path(key), &[known])
+    }
+
+    fn group(&self, key: &str) -> Result<Object<'a>> {
+        self.object(key, &slot_keys(Some(key)))
     }
 
     fn kind(&self, kind: &str) -> Result<()> {
@@ -116,7 +125,7 @@ fn tree_view(value: &Value) -> Option<TreeViewKind> {
 }
 
 fn state(value: &Value) -> Result<State> {
-    let object = Object::new(value, "state".to_owned(), &[&["kind"], SETTINGS_KEYS, &["leaf", "tree_view"]])?;
+    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(None), &["leaf", "tree_view"]])?;
     object.kind("state")?;
     let leaf = object.optional("leaf", leaf)?;
     let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
@@ -125,18 +134,18 @@ fn state(value: &Value) -> Result<State> {
 
 fn settings(object: &Object<'_>) -> Result<State> {
     let connection = selection(object, "connection")?;
-    let samplers = object.object("samplers", SAMPLERS_KEYS)?;
+    let samplers = object.group("samplers")?;
     let samplers = Samplers {
         chat_completions: sampler_selection(&samplers, "chat_completions")?,
         text_completions: sampler_selection(&samplers, "text_completions")?,
     };
-    let prompt = object.object("prompt", PROMPT_KEYS)?;
+    let prompt = object.group("prompt")?;
     let prompt = Prompt {
         system_prompt: selection(&prompt, "system_prompt")?,
         context_template: template_selection(&prompt, "context_template")?,
         instruct_template: template_selection(&prompt, "instruct_template")?,
     };
-    let participants = object.object("participants", PARTICIPANTS_KEYS)?;
+    let participants = object.group("participants")?;
     let participants = Participants {
         persona: participant_selection(&participants, "persona")?,
         character: participant_selection(&participants, "character")?,
@@ -145,7 +154,7 @@ fn settings(object: &Object<'_>) -> Result<State> {
 }
 
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
-    settings(&Object::new(value, path.to_owned(), &[SETTINGS_KEYS])?)
+    settings(&Object::new(value, path.to_owned(), &[&slot_keys(None)])?)
 }
 
 pub fn parse_state(text: &str) -> Result<State> {

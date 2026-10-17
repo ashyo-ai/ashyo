@@ -56,29 +56,74 @@ macro_rules! settings_patch {
 
 const ACCOUNT: &str = "account";
 
-pub(super) const KINDS: [Kind; 8] = [
-    Kind::Connection,
-    Kind::ChatCompletions,
-    Kind::TextCompletions,
-    Kind::SystemPrompt,
-    Kind::ContextTemplate,
-    Kind::InstructTemplate,
-    Kind::Persona,
-    Kind::Character,
+pub(super) const SLOTS: [(Kind, &str); 8] = [
+    (Kind::Connection, "connection"),
+    (Kind::ChatCompletions, "samplers.chat_completions"),
+    (Kind::TextCompletions, "samplers.text_completions"),
+    (Kind::SystemPrompt, "prompt.system_prompt"),
+    (Kind::ContextTemplate, "prompt.context_template"),
+    (Kind::InstructTemplate, "prompt.instruct_template"),
+    (Kind::Persona, "participants.persona"),
+    (Kind::Character, "participants.character"),
 ];
 
 fn selection_path(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Connection => "connection",
-        Kind::ChatCompletions => "samplers.chat_completions",
-        Kind::TextCompletions => "samplers.text_completions",
-        Kind::SystemPrompt => "prompt.system_prompt",
-        Kind::ContextTemplate => "prompt.context_template",
-        Kind::InstructTemplate => "prompt.instruct_template",
-        Kind::Persona => "participants.persona",
-        Kind::Character => "participants.character",
-        Kind::LoreBook => "lore_book",
+    SLOTS.iter().find_map(|&(slot, path)| (slot == kind).then_some(path)).unwrap_or_else(|| kind.file_kind())
+}
+
+enum Preset<O, R> {
+    Optional(O),
+    Required(R),
+}
+
+impl<'a> Preset<&'a Option<String>, &'a String> {
+    fn name(self) -> Option<&'a str> {
+        match self {
+            Preset::Optional(name) => name.as_deref(),
+            Preset::Required(name) => Some(name),
+        }
     }
+}
+
+impl Preset<&mut Option<String>, &mut String> {
+    fn set(self, kind: Kind, name: Option<String>) {
+        match self {
+            Preset::Optional(preset) => *preset = name,
+            Preset::Required(preset) => {
+                *preset = name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned());
+            }
+        }
+    }
+}
+
+struct Slot<O, R, V> {
+    preset: Preset<O, R>,
+    overrides: Option<V>,
+}
+
+macro_rules! slot {
+    ($state:expr, $kind:expr, [$($mut:tt)?]) => {
+        match $kind {
+            Kind::Connection => slot!(@ [$($mut)?] Optional $state.connection, overrides),
+            Kind::ChatCompletions => slot!(@ [$($mut)?] Optional $state.samplers.chat_completions, overrides),
+            Kind::TextCompletions => slot!(@ [$($mut)?] Optional $state.samplers.text_completions, overrides),
+            Kind::SystemPrompt => slot!(@ [$($mut)?] Optional $state.prompt.system_prompt, overrides),
+            Kind::ContextTemplate => slot!(@ [$($mut)?] Optional $state.prompt.context_template),
+            Kind::InstructTemplate => slot!(@ [$($mut)?] Optional $state.prompt.instruct_template),
+            Kind::Persona => slot!(@ [$($mut)?] Required $state.participants.persona, overrides),
+            Kind::Character => slot!(@ [$($mut)?] Required $state.participants.character, overrides),
+            Kind::LoreBook => None,
+        }
+    };
+    (@ [$($mut:tt)?] $preset:ident $selection:expr, overrides) => {
+        Some(Slot {
+            preset: Preset::$preset(&$($mut)? $selection.preset),
+            overrides: Some(&$($mut)? $selection.overrides),
+        })
+    };
+    (@ [$($mut:tt)?] $preset:ident $selection:expr) => {
+        Some(Slot { preset: Preset::$preset(&$($mut)? $selection.preset), overrides: None })
+    };
 }
 
 fn state_path(kind: Kind) -> String {
@@ -120,63 +165,35 @@ fn collect_stop_value(strings: &mut Vec<String>, value: &Value) {
 }
 
 impl State {
+    fn slot(&self, kind: Kind) -> Option<Slot<&Option<String>, &String, &Overrides>> {
+        slot!(self, kind, [])
+    }
+
+    fn slot_mut(&mut self, kind: Kind) -> Option<Slot<&mut Option<String>, &mut String, &mut Overrides>> {
+        slot!(self, kind, [mut])
+    }
+
     pub fn selection(&self, kind: Kind) -> Option<&str> {
-        match kind {
-            Kind::Connection => self.connection.preset.as_deref(),
-            Kind::ChatCompletions => self.samplers.chat_completions.preset.as_deref(),
-            Kind::TextCompletions => self.samplers.text_completions.preset.as_deref(),
-            Kind::SystemPrompt => self.prompt.system_prompt.preset.as_deref(),
-            Kind::ContextTemplate => self.prompt.context_template.preset.as_deref(),
-            Kind::InstructTemplate => self.prompt.instruct_template.preset.as_deref(),
-            Kind::Persona => Some(&self.participants.persona.preset),
-            Kind::Character => Some(&self.participants.character.preset),
-            Kind::LoreBook => None,
-        }
+        self.slot(kind).and_then(|slot| slot.preset.name())
     }
 
     pub(super) fn select(&mut self, kind: Kind, name: Option<String>) {
-        let participant =
-            |name: Option<String>| name.unwrap_or_else(|| kind.default_name().unwrap_or_default().to_owned());
-        match kind {
-            Kind::Connection => self.connection.preset = name,
-            Kind::ChatCompletions => self.samplers.chat_completions.preset = name,
-            Kind::TextCompletions => self.samplers.text_completions.preset = name,
-            Kind::SystemPrompt => self.prompt.system_prompt.preset = name,
-            Kind::ContextTemplate => self.prompt.context_template.preset = name,
-            Kind::InstructTemplate => self.prompt.instruct_template.preset = name,
-            Kind::Persona => self.participants.persona.preset = participant(name),
-            Kind::Character => self.participants.character.preset = participant(name),
-            Kind::LoreBook => {}
+        if let Some(slot) = self.slot_mut(kind) {
+            slot.preset.set(kind, name);
         }
     }
 
     pub fn overrides(&self, kind: Kind) -> Option<&Overrides> {
-        match kind {
-            Kind::Connection => Some(&self.connection.overrides),
-            Kind::ChatCompletions => Some(&self.samplers.chat_completions.overrides),
-            Kind::TextCompletions => Some(&self.samplers.text_completions.overrides),
-            Kind::SystemPrompt => Some(&self.prompt.system_prompt.overrides),
-            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => None,
-            Kind::Persona => Some(&self.participants.persona.overrides),
-            Kind::Character => Some(&self.participants.character.overrides),
-        }
+        self.slot(kind).and_then(|slot| slot.overrides)
     }
 
     fn overrides_mut(&mut self, kind: Kind) -> Result<&mut Overrides> {
-        match kind {
-            Kind::Connection => Ok(&mut self.connection.overrides),
-            Kind::ChatCompletions => Ok(&mut self.samplers.chat_completions.overrides),
-            Kind::TextCompletions => Ok(&mut self.samplers.text_completions.overrides),
-            Kind::SystemPrompt => Ok(&mut self.prompt.system_prompt.overrides),
-            Kind::ContextTemplate | Kind::InstructTemplate | Kind::LoreBook => Err(Error::NoOverrides { kind }),
-            Kind::Persona => Ok(&mut self.participants.persona.overrides),
-            Kind::Character => Ok(&mut self.participants.character.overrides),
-        }
+        self.slot_mut(kind).and_then(|slot| slot.overrides).ok_or(Error::NoOverrides { kind })
     }
 
     pub(crate) fn validate(&mut self, config: &Config, root: &str) -> config::Result<()> {
-        for kind in KINDS {
-            let path = format!("{root}.{}", selection_path(kind));
+        for (kind, path) in SLOTS {
+            let path = format!("{root}.{path}");
             if let Some(name) = self.selection(kind)
                 && !config.item_exists(kind, name)
             {
