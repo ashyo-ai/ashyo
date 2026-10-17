@@ -1,12 +1,16 @@
-use ashyo::config::{ColorScheme, Ui};
+use std::path::PathBuf;
+
+use ashyo::config::{ColorScheme, Kind, Ui};
 use ashyo::runtime::{self, Runtime};
+use ashyo::transcript::Include;
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 
 use super::app::{Command, tree_view};
-use super::board::Board;
+use super::board::{Board, Choosing, Mode};
 use super::chat::Chat;
+use super::field::Field;
 use super::files::Files;
 use super::frame::Footer;
 use super::inspector::{Inspector, Itemization};
@@ -245,6 +249,84 @@ impl Surface {
         match self {
             Surface::Tree(tree) => Some(tree.kept()),
             _ => None,
+        }
+    }
+
+    pub fn list_loading(&mut self, choosing: Choosing, request: u64) {
+        match self {
+            Surface::Settings(settings) => settings.list_loading(choosing, request),
+            Surface::Library(library) => library.list_loading(choosing, request),
+            _ => {}
+        }
+    }
+
+    pub fn list_accounts(&mut self, field: Field, accounts: Vec<String>) {
+        match self {
+            Surface::Settings(settings) => settings.list_accounts(field, accounts),
+            Surface::Library(library) => library.list_accounts(field, accounts),
+            _ => {}
+        }
+    }
+
+    pub fn settle(&mut self, asking: impl Fn(&Mode) -> bool) {
+        match self {
+            Surface::Settings(settings) => settings.settle(asking),
+            Surface::Library(library) => library.settle(asking),
+            _ => {}
+        }
+    }
+
+    pub fn open_entry(&mut self, added: usize, lore: bool) {
+        match self {
+            Surface::Library(library) if lore => library.open_entry(added),
+            Surface::Library(library) => library.open_text(Some("text"), String::new()),
+            _ => {}
+        }
+    }
+
+    pub fn dirty(&self, kind: Kind) -> bool {
+        match self {
+            Surface::Settings(settings) => settings.content.dirty(kind),
+            _ => false,
+        }
+    }
+
+    pub fn ask_switch(&mut self, kind: Kind, name: Option<String>) {
+        if let Surface::Settings(settings) = self {
+            settings.ask_switch(kind, name);
+        }
+    }
+
+    pub fn show(&mut self, kind: Kind, name: String) {
+        if let Surface::Library(library) = self {
+            library.show(kind, name);
+        }
+    }
+
+    pub fn ask_format(&mut self, include: Include, loading: &[String]) {
+        if let Surface::Picker(picker) = self {
+            picker.ask_format(include, loading);
+        }
+    }
+
+    pub fn browse(&mut self, runtime: &Runtime, dir: PathBuf, hidden: bool) -> Option<u64> {
+        match self {
+            Surface::Files(files) => Some(files.browse(runtime, dir, hidden)),
+            _ => None,
+        }
+    }
+
+    pub fn pick(&mut self, runtime: &Runtime, path: PathBuf) -> runtime::Result<Option<u64>> {
+        match self {
+            Surface::Files(files) => files.pick(runtime, path).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> runtime::Result<Option<u64>> {
+        match self {
+            Surface::Files(files) => files.save(runtime, path, replace).map(Some),
+            _ => Ok(None),
         }
     }
 }

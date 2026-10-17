@@ -86,6 +86,26 @@ fn the_item_row_chooses_the_item_shown_in_place() {
 }
 
 #[test]
+fn a_connection_preset_s_model_provider_and_account_rows_list_in_place() {
+    let (mut app, _events) = start("library-lists");
+    app.list_models = loopback_models(serve(200, MODELS.to_owned()));
+    app.list_model_providers = Arc::new(|_, _| Ok(listed_providers()));
+    let credential = json!({"type": "api_key", "api_key": "stub-key"});
+    app.runtime.set_credential(openrouter::KEY, STUB_ACCOUNT, credential).unwrap();
+    app.runtime.add_account(openrouter::KEY, "Work").unwrap();
+    let values = json!({"provider": "openrouter", "protocol": "chat_completions", "account": STUB_ACCOUNT});
+    (app.runtime).save_library_object(Kind::Connection, None, "Router", values.as_object().unwrap()).unwrap();
+    command(&mut app, "/library");
+    pick(&mut app, "Connection preset", 0, "Router");
+    pick(&mut app, "Model", 0, "Auto Router");
+    assert_eq!(value_of(&mut app, "Model", 0).0, "openrouter/auto", "the preset's models, with no chat open");
+    pick(&mut app, "Model providers", 0, "Chutes · chutes");
+    assert_eq!(value_of(&mut app, "Model providers", 0).0, "chutes");
+    pick(&mut app, "Account", 0, "Work");
+    assert_eq!(value_of(&mut app, "Account", 0).0, "Work");
+}
+
+#[test]
 fn the_library_refuses_a_value_as_the_settings_box_does() {
     let (mut app, _events) = start("library-refusal");
     app.runtime.save_library_object(Kind::TextCompletions, None, "Cold", &Map::new()).unwrap();

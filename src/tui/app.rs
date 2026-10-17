@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -797,23 +797,15 @@ impl App {
                 let lore = matches!(target, Target::Item(Kind::LoreBook, ..));
                 let added = value.as_array().map_or(0, Vec::len).saturating_sub(1);
                 self.set(target, value)?;
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    if lore {
-                        library.open_entry(added);
-                    } else {
-                        library.open_text(Some("text"), String::new());
-                    }
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.open_entry(added, lore);
                 }
             }
             Action::Reset(target) => self.reset(target)?,
             Action::Select(kind, name, discard) => {
-                let dirty = !discard
-                    && match self.boxes.last() {
-                        Some(Surface::Settings(settings)) => settings.content.dirty(kind),
-                        _ => false,
-                    };
+                let dirty = !discard && self.boxes.last().is_some_and(|surface| surface.dirty(kind));
                 match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) if dirty => settings.ask_switch(kind, name),
+                    Some(surface) if dirty => surface.ask_switch(kind, name),
                     _ => self.patch(select_patch(kind, name, discard)?)?,
                 }
             }
@@ -842,8 +834,8 @@ impl App {
             Action::RenamePreset(kind, name, new_name) => {
                 runtime.rename_preset(kind, &name, &new_name)?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.show(kind, new_name);
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.show(kind, new_name);
                 }
             }
             Action::DeletePreset(kind, name) => {
@@ -858,14 +850,8 @@ impl App {
                     _ => Listing::Defaults,
                 };
                 let request = self.start_listing(listing);
-                match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => {
-                        settings.list_loading(Choosing::Models, request);
-                    }
-                    Some(Surface::Library(library)) => {
-                        library.list_loading(Choosing::Models, request);
-                    }
-                    _ => {}
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.list_loading(Choosing::Models, request);
                 }
             }
             Action::PickModelProvider(field) => {
@@ -884,22 +870,14 @@ impl App {
                 let request = runtime.start_request("model-provider listing", move |runtime| {
                     list(runtime, provider).map(Answer::ModelProviders)
                 });
-                match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => {
-                        settings.list_loading(Choosing::Providers, request);
-                    }
-                    Some(Surface::Library(library)) => {
-                        library.list_loading(Choosing::Providers, request);
-                    }
-                    _ => {}
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.list_loading(Choosing::Providers, request);
                 }
             }
             Action::PickAccount(provider, field) => {
                 let accounts = runtime.accounts(provider)?;
-                match self.boxes.last_mut() {
-                    Some(Surface::Settings(settings)) => settings.list_accounts(*field, accounts),
-                    Some(Surface::Library(library)) => library.list_accounts(*field, accounts),
-                    _ => {}
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.list_accounts(*field, accounts);
                 }
             }
             Action::AddAccount(provider, name, target) => {
@@ -966,8 +944,8 @@ impl App {
             Action::NewItem(kind, name) => {
                 let name = runtime.save_library_object(kind, None, &name, &Map::new())?;
                 self.answered(|mode| matches!(mode, Mode::Name { .. }));
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.show(kind, name);
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.show(kind, name);
                 }
             }
             Action::OpenFiles(pick) => {
@@ -981,34 +959,19 @@ impl App {
                 self.boxes.push(Surface::Files(Box::new(Files::new(pick, state, request))));
             }
             Action::Browse(dir, hidden) => {
-                if let Some(Surface::Files(files)) = self.boxes.last_mut() {
-                    let listing = files::list(dir, None, hidden, files.pick.extensions());
-                    files.loading = Some(runtime.start_request("directory listing", listing));
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.browse(&runtime, dir, hidden);
                 }
             }
             Action::Pick(path) => {
-                let Some(Surface::Files(files)) = self.boxes.last_mut() else {
-                    return Ok(());
-                };
-                files.state.directory = path.parent().map(Path::to_owned);
-                files.writing = files.pick == Pick::ImportTranscript;
-                files.loading = Some(match files.pick {
-                    Pick::ImportTranscript => {
-                        runtime.start_request("transcript import", files::import_transcript(path))
-                    }
-                    _ => runtime.start_request("file read", files::read(path)),
-                });
-                runtime.save_file_dialog(&files.state)?;
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.pick(&runtime, path)?;
+                }
             }
             Action::Save(path, replace) => {
-                let Some(Surface::Files(files)) = self.boxes.last_mut() else {
-                    return Ok(());
-                };
-                files.state.directory = path.parent().map(Path::to_owned);
-                files.writing = true;
-                let save = files::save(files.pick.clone(), path, replace);
-                files.loading = Some(runtime.start_request("export", save));
-                runtime.save_file_dialog(&files.state)?;
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.save(&runtime, path, replace)?;
+                }
             }
             Action::ImportTranscript => {
                 self.refuse_streaming()?;
@@ -1022,10 +985,8 @@ impl App {
                     .map(|chat| chat.id.clone())
                     .chain(opening)
                     .collect();
-                if let Some(Surface::Picker(picker)) = self.boxes.last_mut()
-                    && !picker.chosen().is_some_and(|entry| loading.contains(&entry.id))
-                {
-                    picker.ask_format(include);
+                if let Some(surface) = self.boxes.last_mut() {
+                    surface.ask_format(include, &loading);
                 }
             }
             Action::ExportTranscript(transcript) => {
@@ -1378,13 +1339,8 @@ impl App {
     }
 
     fn answered(&mut self, asking: impl Fn(&Mode) -> bool) {
-        let mode = match self.boxes.last_mut() {
-            Some(Surface::Settings(settings)) => &mut settings.mode,
-            Some(Surface::Library(library)) => &mut library.mode,
-            _ => return,
-        };
-        if asking(mode) {
-            *mode = Mode::Rows;
+        if let Some(surface) = self.boxes.last_mut() {
+            surface.settle(asking);
         }
     }
 

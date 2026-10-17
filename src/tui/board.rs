@@ -656,6 +656,12 @@ impl<C: Content> Board<C> {
         self.follow = true;
     }
 
+    pub fn settle(&mut self, asking: impl Fn(&Mode) -> bool) {
+        if asking(&self.mode) {
+            self.mode = Mode::Rows;
+        }
+    }
+
     pub fn awaits(&self, request: u64) -> bool {
         matches!(&self.mode, Mode::List(list) if list.loading == Some(request))
     }

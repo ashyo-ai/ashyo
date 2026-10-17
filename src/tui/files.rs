@@ -155,11 +155,11 @@ fn body(path: &Path) -> Result<Vec<u8>, Failure> {
     }
 }
 
-pub fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
+fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
     move |_| Ok(Answer::Worked(Worked(Box::new(Read(body(&path))))))
 }
 
-pub fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
+fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
     move |runtime| {
         let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
         let imported = body(&path).and_then(|body| runtime.import_transcript(&name, &body).map_err(Failure::from));
@@ -167,7 +167,7 @@ pub fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Res
     }
 }
 
-pub fn save(
+fn export(
     pick: Pick,
     path: PathBuf,
     replace: bool,
@@ -263,16 +263,43 @@ impl Files {
         }
     }
 
-    fn browse(&mut self, dir: PathBuf, hidden: bool, wanted: Option<PathBuf>) -> Command {
+    fn go_to(&mut self, dir: PathBuf, hidden: bool, wanted: Option<PathBuf>) -> Command {
         self.wanted = wanted;
         Command::Do(Action::Browse(dir, hidden))
     }
 
     fn parent(&mut self, cwd: PathBuf) -> Command {
         match cwd.parent().map(Path::to_owned) {
-            Some(parent) => self.browse(parent, self.state.hidden, Some(cwd)),
+            Some(parent) => self.go_to(parent, self.state.hidden, Some(cwd)),
             None => Command::None,
         }
+    }
+
+    pub fn browse(&mut self, runtime: &Runtime, dir: PathBuf, hidden: bool) -> u64 {
+        let request = runtime.start_request("directory listing", list(dir, None, hidden, self.pick.extensions()));
+        self.loading = Some(request);
+        request
+    }
+
+    pub fn pick(&mut self, runtime: &Runtime, path: PathBuf) -> runtime::Result<u64> {
+        self.state.directory = path.parent().map(Path::to_owned);
+        self.writing = self.pick == Pick::ImportTranscript;
+        let request = match self.pick {
+            Pick::ImportTranscript => runtime.start_request("transcript import", import_transcript(path)),
+            _ => runtime.start_request("file read", read(path)),
+        };
+        self.loading = Some(request);
+        runtime.save_file_dialog(&self.state)?;
+        Ok(request)
+    }
+
+    pub fn save(&mut self, runtime: &Runtime, path: PathBuf, replace: bool) -> runtime::Result<u64> {
+        self.state.directory = path.parent().map(Path::to_owned);
+        self.writing = true;
+        let request = runtime.start_request("export", export(self.pick.clone(), path, replace));
+        self.loading = Some(request);
+        runtime.save_file_dialog(&self.state)?;
+        Ok(request)
     }
 
     pub fn saved(&mut self, saved: Saved) -> Option<PathBuf> {
@@ -391,7 +418,7 @@ impl Files {
             KeyCode::PageDown => self.scroll(page, visible),
             KeyCode::Enter | KeyCode::Right => match highlighted {
                 Some(file) if file.name == PARENT => return self.parent(cwd),
-                Some(file) if file.is_dir => return self.browse(file.path, self.state.hidden, None),
+                Some(file) if file.is_dir => return self.go_to(file.path, self.state.hidden, None),
                 Some(file) if key.code == KeyCode::Enter => return self.chosen(file.path),
                 _ => {}
             },
@@ -402,7 +429,7 @@ impl Files {
             }
             KeyCode::Left | KeyCode::Backspace => return self.parent(cwd),
             KeyCode::Char('h') if key.modifiers == KeyModifiers::ALT => {
-                return self.browse(cwd, !self.state.hidden, highlighted.map(|file| file.path));
+                return self.go_to(cwd, !self.state.hidden, highlighted.map(|file| file.path));
             }
             _ => {}
         }

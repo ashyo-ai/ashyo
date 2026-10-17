@@ -152,8 +152,10 @@ impl Picker {
         self.place(Some(id.to_owned()));
     }
 
-    pub fn ask_format(&mut self, include: Include) {
-        self.mode = formats(Format::PlainText, include);
+    pub fn ask_format(&mut self, include: Include, loading: &[String]) {
+        if !self.chosen().is_some_and(|entry| loading.contains(&entry.id)) {
+            self.mode = formats(Format::PlainText, include);
+        }
     }
 
     fn menu(&self) -> Popup {
