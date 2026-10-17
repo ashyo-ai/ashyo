@@ -44,6 +44,8 @@ pub enum Error {
     ChatSaving,
     #[error("Not a transcript Ashyo can read.")]
     NotATranscript,
+    #[error("No file at {}.", .0.display())]
+    NoFile(PathBuf),
     #[error("The {0} panicked.")]
     Panicked(&'static str),
     #[error("Could not save {chat}: {source}")]
@@ -122,7 +124,8 @@ impl Error {
             | Error::NotStreaming
             | Error::ClosingWhileStreaming
             | Error::ChatSaving
-            | Error::NotATranscript => true,
+            | Error::NotATranscript
+            | Error::NoFile(_) => true,
             Error::Io { .. }
             | Error::ChatNotFound
             | Error::ChatNotLoaded

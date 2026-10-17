@@ -17,7 +17,7 @@ use ashyo::context::{
 use ashyo::prompt::{Candidate, CandidateKind, Inputs, Role};
 use ashyo::provider::ModelProvider;
 use ashyo::provider::{codex, koboldcpp, openrouter};
-use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent, Worked};
+use ashyo::runtime::{Answer, Error, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transport::{EndpointReport, Request, Status, TransportStatus};
 use ashyo::view::{ContextUsage, Control, Loading, Number, TurnView};

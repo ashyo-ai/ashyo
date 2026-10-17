@@ -10,7 +10,7 @@ use ashyo::auth::Method;
 use ashyo::chat::{Role, SettingsPatch, Spot, Timestamp, TreeViewKind};
 use ashyo::config::{Kind, Protocol, ProviderKey, Ui};
 use ashyo::provider::{Model, ModelProvider};
-use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Runtime, StreamEvent, Worked};
+use ashyo::runtime::{self, Answer, Branching, Direction, HistoryEntry, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::transcript::Include;
 use ashyo::view::{ChatView, TreeView, TurnView};
@@ -24,7 +24,7 @@ use super::completion::{Dock, Source};
 use super::composer::Composer;
 use super::editor::Editor;
 use super::field::{Field, Target};
-use super::files::{self, ChatExport, Files, Listed, Pick, Read, Saved, Transcribed};
+use super::files::{self, ChatExport, Files, Pick};
 use super::inspector::{Inspector, Itemization};
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
@@ -1483,7 +1483,7 @@ impl App {
             if let Surface::Tree(tree) = surface
                 && let Some(job) = tree.job()
             {
-                let request = self.runtime.start_request("tree search", move |_| Ok(Answer::Worked(Worked(job()))));
+                let request = self.runtime.start_request("tree search", move |_| Ok(job()));
                 tree.started(request);
                 started = Some((request, tree.patience()));
             }
@@ -1649,11 +1649,11 @@ impl App {
             if let Surface::Tree(tree) = surface
                 && tree.awaits(request)
             {
-                let found = match answer {
-                    Ok(Answer::Worked(Worked(found))) => Some(found),
+                let rows = match answer {
+                    Ok(Answer::Searched(rows)) => rows,
                     _ => None,
                 };
-                return tree.answered(found);
+                return tree.answered(rows);
             }
         }
         let browsing =
@@ -1661,7 +1661,7 @@ impl App {
         if let Some(at) = browsing {
             return self.browsed(at, answer);
         }
-        if let Ok(Answer::Worked(_)) = answer {
+        if let Ok(Answer::Searched(_)) = answer {
             #[cfg(test)]
             DROPPED_SEARCHES.with(|count| count.set(count.get() + 1));
             return;
@@ -1764,51 +1764,36 @@ impl App {
             return;
         };
         (files.loading, files.writing) = (None, false);
-        let worked = match answer {
-            Ok(Answer::Worked(Worked(worked))) => worked,
-            Ok(_) => return,
-            Err(e) => return self.fail(e.into()),
-        };
-        let worked = match worked.downcast::<Listed>() {
-            Ok(listed) => {
+        match answer {
+            Ok(Answer::Listed(listed)) => {
                 let hidden = files.state.hidden;
-                files.listed(*listed);
+                files.listed(listed);
                 if files.state.hidden != hidden
                     && let Err(e) = self.runtime.save_file_dialog(&files.state)
                 {
                     self.fail(e.into());
                 }
-                return;
             }
-            Err(worked) => worked,
-        };
-        let worked = match worked.downcast::<Saved>() {
-            Ok(saved) => {
-                if let Some(path) = files.saved(*saved) {
+            Ok(Answer::Saved(saved)) => {
+                if let Some(path) = files.saved(saved) {
                     self.boxes.remove(at);
                     self.refresh();
                     self.show(Report::Notice(format!("Exported to {}.", path.display())));
                 }
-                return;
             }
-            Err(worked) => worked,
-        };
-        let worked = match worked.downcast::<Transcribed>() {
-            Ok(transcribed) => return self.transcribed(at, transcribed.0),
-            Err(worked) => worked,
-        };
-        let Ok(read) = worked.downcast::<Read>() else {
-            return;
-        };
-        match read.0.and_then(|body| self.runtime.import_item(&body).map_err(Failure::from)) {
-            Ok((kind, name)) => {
-                self.boxes.remove(at);
-                if let Some(Surface::Library(library)) = self.boxes.last_mut() {
-                    library.reveal(kind, name);
+            Ok(Answer::Transcribed(imported)) => self.transcribed(at, imported),
+            Ok(Answer::Read(body)) => match body.and_then(|body| self.runtime.import_item(&body)) {
+                Ok((kind, name)) => {
+                    self.boxes.remove(at);
+                    if let Some(Surface::Library(library)) = self.boxes.last_mut() {
+                        library.reveal(kind, name);
+                    }
+                    self.refresh();
                 }
-                self.refresh();
-            }
-            Err(failure) => self.refused(at, failure),
+                Err(e) => self.refused(at, e.into()),
+            },
+            Ok(_) => {}
+            Err(e) => self.fail(e.into()),
         }
     }
 
@@ -1819,10 +1804,10 @@ impl App {
         }
     }
 
-    fn transcribed(&mut self, at: usize, imported: Result<runtime::Imported, Failure>) {
+    fn transcribed(&mut self, at: usize, imported: runtime::Result<runtime::Imported>) {
         let imported = match imported {
             Ok(imported) => imported,
-            Err(failure) => return self.refused(at, failure),
+            Err(e) => return self.refused(at, e.into()),
         };
         self.boxes.remove(at);
         self.refresh();

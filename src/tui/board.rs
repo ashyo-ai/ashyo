@@ -678,7 +678,11 @@ impl<C: Content> Board<C> {
             | runtime::Answer::LoggedIn
             | runtime::Answer::LoggedOut
             | runtime::Answer::Branched(_)
-            | runtime::Answer::Worked(_) => return Ok(()),
+            | runtime::Answer::Listed(_)
+            | runtime::Answer::Saved(_)
+            | runtime::Answer::Transcribed(_)
+            | runtime::Answer::Read(_)
+            | runtime::Answer::Searched(_) => return Ok(()),
         };
         if !list.search.is_empty() {
             filled.search = list.search;

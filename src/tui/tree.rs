@@ -1,10 +1,10 @@
-use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use ashyo::chat::{LABEL_LIMIT, Role, Spot, Text, TreeViewKind, collapse_extra_whitespace};
+use ashyo::runtime::{Answer, Fold, TreeRow};
 use ashyo::view::{TreeLink, TreeTurnView, TreeView};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -50,31 +50,12 @@ fn count(counter: &'static std::thread::LocalKey<std::cell::Cell<usize>>, by: us
     counter.with(|count| count.set(count.get() + by));
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fold {
-    None,
-    Closed,
-    Open,
-}
-
-impl Fold {
-    fn glyph(self) -> &'static str {
-        match self {
-            Fold::None => " ",
-            Fold::Closed => "▶",
-            Fold::Open => "▼",
-        }
+fn glyph(fold: Fold) -> &'static str {
+    match fold {
+        Fold::None => " ",
+        Fold::Closed => "▶",
+        Fold::Open => "▼",
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct TreeRow {
-    node: usize,
-    via: Option<usize>,
-    branch: bool,
-    rails: Vec<bool>,
-    on_path: bool,
-    fold: Fold,
 }
 
 type Mark = Option<Spot>;
@@ -92,12 +73,6 @@ impl At {
     fn is(self, other: At) -> bool {
         self.node == other.node && self.via == other.via
     }
-}
-
-struct Found {
-    rows: Vec<TreeRow>,
-    #[cfg(test)]
-    spent: [usize; 3],
 }
 
 struct Lists {
@@ -376,10 +351,13 @@ impl Drop for Stop {
     }
 }
 
+#[derive(Default)]
 struct Pending {
     request: Option<u64>,
     was: Option<Mark>,
     stop: Stop,
+    #[cfg(test)]
+    spent: Arc<OnceLock<[usize; 3]>>,
 }
 
 struct Searching {
@@ -596,10 +574,10 @@ impl Tree {
             return self.place(was);
         }
         self.rows = Vec::new();
-        self.searching = Some(Pending { request: None, was, stop: Stop::default() });
+        self.searching = Some(Pending { was, ..Pending::default() });
     }
 
-    pub fn job(&self) -> Option<impl FnOnce() -> Box<dyn Any + Send> + Send + 'static> {
+    pub fn job(&self) -> Option<impl FnOnce() -> Answer + Send + 'static> {
         let pending = self.searching.as_ref().filter(|search| search.request.is_none())?;
         let search = Searching {
             tree: Arc::clone(&self.tree),
@@ -610,20 +588,19 @@ impl Tree {
             stop: Arc::clone(&pending.stop.0),
         };
         #[cfg(test)]
-        let (hold, stopped) = (Arc::clone(&self.hold), Arc::clone(&self.stopped));
-        Some(move || -> Box<dyn Any + Send> {
+        let (hold, stopped, spent) = (Arc::clone(&self.hold), Arc::clone(&self.stopped), Arc::clone(&pending.spent));
+        Some(move || {
             #[cfg(test)]
             drop(hold.lock());
             let Some(rows) = search.run() else {
                 #[cfg(test)]
                 stopped.fetch_add(1, Ordering::SeqCst);
-                return Box::new(());
+                return Answer::Searched(None);
             };
-            Box::new(Found {
-                rows,
-                #[cfg(test)]
-                spent: [&LAID_TREES, &LOWERED_TEXTS, &LINEAGES].map(|counter| counter.with(std::cell::Cell::get)),
-            })
+            #[cfg(test)]
+            let _ =
+                spent.set([&LAID_TREES, &LOWERED_TEXTS, &LINEAGES].map(|counter| counter.with(std::cell::Cell::get)));
+            Answer::Searched(Some(rows))
         })
     }
 
@@ -647,17 +624,19 @@ impl Tree {
         if self.hold.try_lock().is_ok() { Duration::from_secs(10) } else { Duration::ZERO }
     }
 
-    pub fn answered(&mut self, found: Option<Box<dyn Any + Send>>) {
-        let was = self.searching.take().and_then(|search| search.was);
-        let Some(found) = found.and_then(|found| found.downcast::<Found>().ok()) else {
+    pub fn answered(&mut self, rows: Option<Vec<TreeRow>>) {
+        let search = self.searching.take();
+        let Some(rows) = rows else {
             return;
         };
         #[cfg(test)]
-        for (counter, spent) in [&LAID_TREES, &LOWERED_TEXTS, &LINEAGES].into_iter().zip(found.spent) {
-            count(counter, spent);
+        if let Some(spent) = search.as_ref().and_then(|search| search.spent.get()) {
+            for (counter, spent) in [&LAID_TREES, &LOWERED_TEXTS, &LINEAGES].into_iter().zip(*spent) {
+                count(counter, spent);
+            }
         }
-        self.rows = found.rows;
-        self.place(was);
+        self.rows = rows;
+        self.place(search.and_then(|search| search.was));
     }
 
     fn place(&mut self, was: Option<Mark>) {
@@ -888,7 +867,7 @@ impl Tree {
             (_, Some(Role::System)) => "system",
             (node, None) => self.turn(node).map_or("", |turn| turn.id.hyphenated().encode_lower(&mut buffer)),
         };
-        let mut spans = vec![Span::styled(format!("{} ", row.fold.glyph()), fg(color))];
+        let mut spans = vec![Span::styled(format!("{} ", glyph(row.fold)), fg(color))];
         spans.push(Span::styled(prefix(row), fg(P.muted)));
         let mut head = self.label_of(row.node).map(|label| format!("[{label}] ")).unwrap_or_default();
         head.push_str(name);

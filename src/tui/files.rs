@@ -3,7 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ashyo::config::Kind;
-use ashyo::runtime::{self, Answer, DialogState, Imported, Runtime, Worked};
+use ashyo::runtime::{self, Answer, DialogState, Runtime, Saved};
 use ashyo::transcript::{Format, Include};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::buffer::Buffer;
@@ -11,7 +11,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use ratatui_explorer::{File, FileExplorer, FileExplorerBuilder};
 
-use super::app::{Action, Command, Failure};
+use super::app::{Action, Command};
 use super::board::{LOADING, NAME_REQUIRED};
 use super::format::{clusters, truncate, width};
 use super::frame::Footer;
@@ -114,18 +114,6 @@ fn naming(name: String) -> Asking {
     Asking::Name(Popup::field(FILE_NAME, name))
 }
 
-pub struct Listed(Result<FileExplorer, (PathBuf, io::Error)>);
-
-pub struct Read(pub Result<Vec<u8>, Failure>);
-
-pub struct Transcribed(pub Result<Imported, Failure>);
-
-pub enum Saved {
-    Written(PathBuf),
-    Exists(PathBuf),
-    Failed(PathBuf, String),
-}
-
 pub fn list(
     dir: PathBuf,
     fallback: Option<PathBuf>,
@@ -137,33 +125,34 @@ pub fn list(
             (FileExplorerBuilder::default().working_dir(&dir).show_hidden(hidden))
                 .filter_map(move |file| lists(extensions, &file).then_some(file))
                 .build()
+                .map(Box::new)
                 .map_err(|error| (dir, error))
         };
         let listed = match (build(dir), fallback) {
             (Err(_), Some(fallback)) => build(fallback),
             (listed, _) => listed,
         };
-        Ok(Answer::Worked(Worked(Box::new(Listed(listed)))))
+        Ok(Answer::Listed(listed))
     }
 }
 
-fn body(path: &Path) -> Result<Vec<u8>, Failure> {
+fn body(path: &Path) -> runtime::Result<Vec<u8>> {
     if path.is_file() {
-        fs::read(path).map_err(|error| runtime::Error::Io { path: path.to_owned(), error }.into())
+        fs::read(path).map_err(|error| runtime::Error::Io { path: path.to_owned(), error })
     } else {
-        Err(Failure::refusal(format!("No file at {}.", path.display())))
+        Err(runtime::Error::NoFile(path.to_owned()))
     }
 }
 
 fn read(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
-    move |_| Ok(Answer::Worked(Worked(Box::new(Read(body(&path))))))
+    move |_| Ok(Answer::Read(body(&path)))
 }
 
 fn import_transcript(path: PathBuf) -> impl FnOnce(&Runtime) -> runtime::Result<Answer> + Send + 'static {
     move |runtime| {
         let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-        let imported = body(&path).and_then(|body| runtime.import_transcript(&name, &body).map_err(Failure::from));
-        Ok(Answer::Worked(Worked(Box::new(Transcribed(imported)))))
+        let imported = body(&path).and_then(|body| runtime.import_transcript(&name, &body));
+        Ok(Answer::Transcribed(imported))
     }
 }
 
@@ -182,7 +171,7 @@ fn export(
                 Err(error) => return Err(error),
             }
         };
-        Ok(Answer::Worked(Worked(Box::new(saved))))
+        Ok(Answer::Saved(saved))
     }
 }
 
@@ -237,7 +226,7 @@ impl Files {
         self.loading == Some(request)
     }
 
-    pub fn listed(&mut self, Listed(listed): Listed) {
+    pub fn listed(&mut self, listed: Result<Box<FileExplorer>, (PathBuf, io::Error)>) {
         let wanted = self.wanted.take();
         match listed {
             Ok(mut explorer) => {
@@ -248,7 +237,7 @@ impl Files {
                     explorer.set_selected_idx(at);
                 }
                 self.state.hidden = explorer.show_hidden();
-                self.explorer = Some(explorer);
+                self.explorer = Some(*explorer);
                 self.offset = 0;
             }
             Err((dir, error)) => self.note = Some(format!("Cannot open {}: {error}.", dir.display())),

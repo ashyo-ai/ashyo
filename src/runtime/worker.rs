@@ -1,11 +1,12 @@
-use std::any::Any;
-use std::fmt;
+use std::io;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
 use log::{error, info};
+use ratatui_explorer::FileExplorer;
 
 use crate::auth::Method;
 use crate::config::ProviderKey;
@@ -15,7 +16,7 @@ use crate::transport;
 use crate::view::BranchView;
 
 use super::tasks::panic_message;
-use super::{Connection, Error, Result, Runtime, StreamEvent};
+use super::{Connection, Error, Imported, Result, Runtime, StreamEvent};
 
 #[derive(Debug)]
 pub enum Answer {
@@ -26,15 +27,35 @@ pub enum Answer {
     LoggedIn,
     LoggedOut,
     Branched(Box<BranchView>),
-    Worked(Worked),
+    Listed(Result<Box<FileExplorer>, (PathBuf, io::Error)>),
+    Saved(Saved),
+    Transcribed(Result<Imported>),
+    Read(Result<Vec<u8>>),
+    Searched(Option<Vec<TreeRow>>),
 }
 
-pub struct Worked(pub Box<dyn Any + Send>);
+#[derive(Debug)]
+pub enum Saved {
+    Written(PathBuf),
+    Exists(PathBuf),
+    Failed(PathBuf, String),
+}
 
-impl fmt::Debug for Worked {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Worked")
-    }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreeRow {
+    pub node: usize,
+    pub via: Option<usize>,
+    pub branch: bool,
+    pub rails: Vec<bool>,
+    pub on_path: bool,
+    pub fold: Fold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fold {
+    None,
+    Closed,
+    Open,
 }
 
 pub struct Notify {

@@ -46,7 +46,7 @@ pub use provider::{Connection, endpoint_label};
 pub use streaming::{Generation, StreamEvent};
 pub use transcript::Imported;
 pub use transport::{Claim, Gate, Response};
-pub use worker::{Answer, Notify, Worked};
+pub use worker::{Answer, Fold, Notify, Saved, TreeRow};
 
 pub(crate) use provider::{counted, learned, stored_count};
 

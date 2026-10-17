@@ -659,7 +659,7 @@ fn a_search_shows_its_text_at_once_and_its_rows_when_its_worker_answers() {
     let (id, _) = forked_chat(&mut app);
     command(&mut app, "/tree");
     let dropped = DROPPED_SEARCHES.with(Cell::get);
-    let stray = |request| StreamEvent::Answered { request, answer: Answer::Worked(Worked(Box::new(()))) };
+    let stray = |request| StreamEvent::Answered { request, answer: Answer::Searched(None) };
     for error in [Error::ChatNotLoaded, Error::ApiKeyRequired] {
         events.send(StreamEvent::RefreshFailed { chat_id: id.clone(), error }).unwrap();
         events.send(stray(0)).unwrap();

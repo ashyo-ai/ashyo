@@ -107,6 +107,11 @@ fn a_picked_card_closes_the_dialog_into_the_library_and_a_refused_one_keeps_it_o
     let refusal = "The character card has no name.";
     assert_eq!(listing(&mut app)[4], "❯ bad.json", "the dialog stays open");
     assert_eq!((note_row(&mut app), errors_naming(refusal)), (refusal.to_owned(), 0), "the refusal, not logged");
+    fs::remove_file(cards.join("bad.json")).unwrap();
+    press(&mut app, &[KeyCode::Enter]);
+    settle(&mut app);
+    let gone = format!("No file at {}.", cards.join("bad.json").display());
+    assert_eq!((files(&mut app).note.clone(), errors_naming(&gone)), (Some(gone), 0), "a file gone since its listing");
     let saved = app.runtime.file_dialog();
     assert_eq!(saved.directory.as_ref(), Some(&cards), "a refused pick moves the start");
     press(&mut app, &[KeyCode::Up, KeyCode::Enter]);
