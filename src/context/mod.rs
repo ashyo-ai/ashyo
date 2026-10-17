@@ -4,7 +4,6 @@ mod candidate;
 mod estimate;
 mod estimator;
 mod eviction;
-mod gc;
 mod inspection;
 mod kind;
 mod lore;
@@ -30,9 +29,8 @@ pub use estimator::{
     build_prompt_overview, measure_context_row_item_weight,
 };
 pub use eviction::{EvictedEntry, EvictionPolicy, EvictionRun, EvictionStrategy, RejectionKind};
-pub(crate) use gc::sweep_chat_context;
 pub use inspection::{Item, Itemization, ItemizationStatus, ItemizedPrompt, read_message_itemization};
 pub use kind::{Category, Eviction, Group, GroupChild, Numbers, Origin, Presentation, collect_context_item_groups};
-pub(crate) use record::{decode_context_record, write_context_record};
+pub(crate) use record::decode_context_record;
 pub use snapshot::{Plan, RequestType, Snapshot};
 pub use store::{hash_context_content, stamped_content_tokens};

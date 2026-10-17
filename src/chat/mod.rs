@@ -16,6 +16,7 @@ mod error;
 mod load;
 mod place;
 mod read;
+mod records;
 mod settings;
 mod timestamp;
 mod turn;
@@ -33,9 +34,7 @@ use uuid::Uuid;
 
 pub use content::Text;
 pub use database::{Database, hash, sweep};
-pub(crate) use database::{
-    Done, Reader, Texts, commit, file_name, hash_bytes, hex, listing, remove_files, rewrite_state, vacuum,
-};
+pub(crate) use database::{Reader, commit, file_name, hex, listing, remove_files, rewrite_state, vacuum};
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
 pub(crate) use load::Finished;
@@ -45,6 +44,7 @@ pub(crate) use load::{LOADS, READ_TURNS, READS};
 pub use place::Joins;
 pub(crate) use read::parse_settings;
 pub use read::parse_state;
+pub(crate) use records::{ItemRow, RECORD_VERSION, RecordRows};
 pub use settings::{Setting, SettingsPatch};
 pub use timestamp::Timestamp;
 pub(crate) use turn::{participant, token_count};

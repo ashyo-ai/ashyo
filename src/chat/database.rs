@@ -16,13 +16,13 @@ use xxhash_rust::xxh3::xxh3_128;
 use zstd::bulk::{Compressor, Decompressor};
 
 use super::place::{Branch, Joins, Links, Remembered};
+use super::records::{self, write_record};
 use super::unsaved::Commit;
 use super::walk::{self, Joined, Linked, Reached, Shape, Walker};
 use super::{
     Bundle, Error, Hash, HumanMessage, Message, Meta, ModelMessage, Result, Role, SWIPE_LIMIT, State, Stretch, Text,
     Timestamp, Timing, Turn, parse_state, state_to_string, token_count,
 };
-use crate::context::{sweep_chat_context, write_context_record};
 
 const SCHEMA: &str = "
 CREATE TABLE chat (
@@ -703,7 +703,7 @@ fn write_commit(tx: &Transaction, commit: &Commit) -> Done<bool> {
     }
     let mut orphaning = false;
     for &(message, made_for, turn, ref snapshot) in &commit.records {
-        let record = write_context_record(tx, &mut texts, made_for, turn, snapshot)?;
+        let record = write_record(tx, &mut texts, snapshot.record_rows(made_for, turn))?;
         let id = message.as_bytes();
         let stored: Option<Option<i64>> = records.query_row([id], |row| row.get(0)).optional()?;
         orphaning |= stored != Some(None);
@@ -796,7 +796,7 @@ pub fn sweep(path: &Path, id: &str) -> Result<()> {
     let swept = || -> Done<_> {
         let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         let tx = connection.transaction()?;
-        let swept = sweep_chat_context(&tx)?;
+        let swept = records::sweep(&tx)?;
         tx.commit()?;
         free_pages(&connection)?;
         close(connection)?;
@@ -1549,7 +1549,7 @@ mod tests {
     use super::*;
     use crate::chat::{Chat, HumanMessage, ModelMessage, SettingsPatch};
     use crate::config::{Config, ProviderKey};
-    use crate::context::{Plan, RequestType, Snapshot, Transcript, sweep_chat_context};
+    use crate::context::{Plan, RequestType, Snapshot, Transcript};
     use crate::prompt::Inputs;
 
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
@@ -1568,7 +1568,7 @@ mod tests {
         chat.land_commit(&taken);
         let mut connection = Connection::open(path).unwrap();
         let tx = connection.transaction().unwrap();
-        let swept = sweep_chat_context(&tx).unwrap().to_string();
+        let swept = records::sweep(&tx).unwrap().to_string();
         tx.commit().unwrap();
         assert_eq!((orphaning, swept.as_str()), expected, "{what}");
     }

@@ -1,13 +1,30 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use rusqlite::{Connection, OptionalExtension};
-use serde_json::Value;
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Map, Value, json};
 
-use crate::chat::{Done, hash_bytes};
+use super::database::{Done, Texts, hash_bytes};
+use super::{Hash, hash};
+
+pub(crate) const RECORD_VERSION: u64 = 0;
+
+pub(crate) struct ItemRow {
+    pub(crate) content: String,
+    pub(crate) key: Hash,
+    pub(crate) held: bool,
+    pub(crate) entry: String,
+}
+
+pub(crate) struct RecordRows {
+    pub(crate) items: Vec<ItemRow>,
+    pub(crate) inputs: String,
+    pub(crate) inputs_key: Hash,
+    pub(crate) record: Map<String, Value>,
+}
 
 #[derive(Debug, Default)]
-pub(crate) struct Swept {
+pub(super) struct Swept {
     records: usize,
     items: usize,
     texts: usize,
@@ -19,6 +36,48 @@ impl fmt::Display for Swept {
         let Swept { records, items, texts, dictionaries } = self;
         write!(f, "{records} records, {items} items, {texts} texts and {dictionaries} dictionaries")
     }
+}
+
+fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
+    let mut ranges: Vec<(u64, u64)> = Vec::new();
+    for &seq in seqs {
+        match ranges.last_mut() {
+            Some(range) if seq == range.1 + 1 => range.1 = seq,
+            _ => ranges.push((seq, seq)),
+        }
+    }
+    ranges
+}
+
+fn item_seq(connection: &Connection, entry: &str) -> Done<u64> {
+    let key = hash(entry);
+    let known = connection.query_row("SELECT max(seq) FROM item WHERE key = ?1", [&key[..]], |row| row.get(0))?;
+    let seq: i64 = match known {
+        Some(seq) => seq,
+        None => {
+            connection.execute("INSERT INTO item (key, entry) VALUES (?1, ?2)", params![&key[..], entry])?;
+            connection.last_insert_rowid()
+        }
+    };
+    Ok(u64::try_from(seq).expect("an item seq is positive"))
+}
+
+pub(super) fn write_record(connection: &Connection, texts: &mut Texts, rows: RecordRows) -> Done<i64> {
+    let RecordRows { items, inputs, inputs_key, mut record } = rows;
+    let mut seqs = Vec::with_capacity(items.len());
+    for item in items {
+        if item.held {
+            texts.put_hashed(connection, &item.content, item.key)?;
+        } else {
+            texts.put_unheld(connection, &item.content, item.key)?;
+        }
+        seqs.push(item_seq(connection, &item.entry)?);
+    }
+    texts.put_hashed(connection, &inputs, inputs_key)?;
+    record.insert("items".to_owned(), json!(collapse_context_item_ranges(&seqs)));
+    let data = serde_json::to_string(&record).expect("a record encodes as JSON");
+    connection.execute("INSERT INTO record (data) VALUES (?1)", [data])?;
+    Ok(connection.last_insert_rowid())
 }
 
 fn mark_context_record_references(record: &Value, hashes: &mut HashSet<String>, seqs: &mut HashSet<u64>) -> bool {
@@ -47,7 +106,7 @@ fn rows<T: rusqlite::types::FromSql>(connection: &Connection, sql: &str) -> Done
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-pub(crate) fn sweep_chat_context(connection: &Connection) -> Done<Swept> {
+pub(super) fn sweep(connection: &Connection) -> Done<Swept> {
     let mut swept = Swept {
         records: connection
             .execute("DELETE FROM record WHERE id NOT IN (SELECT record FROM message WHERE record IS NOT NULL)", [])?,
@@ -63,7 +122,9 @@ pub(crate) fn sweep_chat_context(connection: &Connection) -> Done<Swept> {
             }
             Some(version) => {
                 let record = record.as_ref().expect("a versioned record was read");
-                if version.as_u64() != Some(0) || !mark_context_record_references(record, &mut hashes, &mut seqs) {
+                if version.as_u64() != Some(RECORD_VERSION)
+                    || !mark_context_record_references(record, &mut hashes, &mut seqs)
+                {
                     understood = false;
                 }
             }

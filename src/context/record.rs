@@ -1,15 +1,12 @@
-use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::chat::{Chat, Database, Done, Result, Texts, Timestamp, hash, hex};
+use crate::chat::{Chat, Database, ItemRow, RECORD_VERSION, RecordRows, Result, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Role};
 
 use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot};
-
-const CONTEXT_RECORD_VERSION: u64 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,17 +47,6 @@ impl ItemEntry {
     }
 }
 
-fn collapse_context_item_ranges(seqs: &[u64]) -> Vec<(u64, u64)> {
-    let mut ranges: Vec<(u64, u64)> = Vec::new();
-    for &seq in seqs {
-        match ranges.last_mut() {
-            Some(range) if seq == range.1 + 1 => range.1 = seq,
-            _ => ranges.push((seq, seq)),
-        }
-    }
-    ranges
-}
-
 #[derive(Serialize, Deserialize)]
 struct RecordRow {
     section: ContextSection,
@@ -99,7 +85,7 @@ impl SerializationInputs {
         };
         SerializationInputs {
             kind: RecordKind::SerializationInputs,
-            version: CONTEXT_RECORD_VERSION,
+            version: RECORD_VERSION,
             protocol: inputs.protocol,
             provider_key: inputs.provider,
             model: inputs.model.clone(),
@@ -172,11 +158,11 @@ struct ContextRecord {
 }
 
 impl ContextRecord {
-    fn of(message_id: Uuid, turn_id: Uuid, snapshot: &Snapshot, inputs_hash: String, items: Vec<(u64, u64)>) -> Self {
+    fn of(message_id: Uuid, turn_id: Uuid, snapshot: &Snapshot, inputs_hash: String) -> Self {
         let inputs = &snapshot.inputs;
         ContextRecord {
             kind: RecordKind::ContextRecord,
-            version: CONTEXT_RECORD_VERSION,
+            version: RECORD_VERSION,
             snapshot_id: snapshot.id.clone(),
             message_id: message_id.to_string(),
             turn_id: turn_id.to_string(),
@@ -195,50 +181,33 @@ impl ContextRecord {
             served_model: snapshot.served_model.clone(),
             served_provider: snapshot.served_provider.clone(),
             rejected: snapshot.plan.rejected.clone(),
-            items,
+            items: Vec::new(),
         }
     }
 }
 
-fn item_seq(connection: &Connection, entry: &str) -> Done<u64> {
-    let key = hash(entry);
-    let known = connection.query_row("SELECT max(seq) FROM item WHERE key = ?1", [&key[..]], |row| row.get(0))?;
-    let seq: i64 = match known {
-        Some(seq) => seq,
-        None => {
-            connection.execute("INSERT INTO item (key, entry) VALUES (?1, ?2)", params![&key[..], entry])?;
-            connection.last_insert_rowid()
-        }
-    };
-    Ok(u64::try_from(seq).expect("an item seq is positive"))
-}
-
-pub(crate) fn write_context_record(
-    connection: &Connection,
-    texts: &mut Texts,
-    message_id: Uuid,
-    turn_id: Uuid,
-    snapshot: &Snapshot,
-) -> Done<i64> {
-    let mut seqs = Vec::new();
-    for item in snapshot.plan.selected_items() {
-        let key = hash(&item.content);
-        if item.kind == CandidateKind::ChatMessage {
-            texts.put_unheld(connection, &item.content, key)?;
-        } else {
-            texts.put_hashed(connection, &item.content, key)?;
-        }
-        let entry = ItemEntry::of(&item, hex(&key));
-        seqs.push(item_seq(connection, &serde_json::to_string(&entry).expect("an item entry encodes as JSON"))?);
+impl Snapshot {
+    pub(crate) fn record_rows(&self, message_id: Uuid, turn_id: Uuid) -> RecordRows {
+        let items = (self.plan.selected_items().into_iter())
+            .map(|item| {
+                let key = hash(&item.content);
+                let entry = ItemEntry::of(&item, hex(&key));
+                ItemRow {
+                    entry: serde_json::to_string(&entry).expect("an item entry encodes as JSON"),
+                    held: item.kind != CandidateKind::ChatMessage,
+                    key,
+                    content: item.content,
+                }
+            })
+            .collect();
+        let inputs = serde_json::to_string(&SerializationInputs::of(&self.inputs)).expect("inputs encode as JSON");
+        let inputs_key = hash(&inputs);
+        let record = match serde_json::to_value(ContextRecord::of(message_id, turn_id, self, hex(&inputs_key))) {
+            Ok(Value::Object(record)) => record,
+            _ => unreachable!("a record encodes as an object"),
+        };
+        RecordRows { items, inputs, inputs_key, record }
     }
-    let inputs = serde_json::to_string(&SerializationInputs::of(&snapshot.inputs)).expect("inputs encode as JSON");
-    let key = hash(&inputs);
-    texts.put_hashed(connection, &inputs, key)?;
-    let ranges = collapse_context_item_ranges(&seqs);
-    let record = ContextRecord::of(message_id, turn_id, snapshot, hex(&key), ranges);
-    let data = serde_json::to_string(&record).expect("a record encodes as JSON");
-    connection.execute("INSERT INTO record (data) VALUES (?1)", [data])?;
-    Ok(connection.last_insert_rowid())
 }
 
 const UNAVAILABLE_CONTENT: &str = "[content unavailable]";
@@ -293,7 +262,7 @@ pub(crate) fn decode_context_record(database: &Database, chat: &Chat, record: &V
     let Ok(record) = ContextRecord::deserialize(record) else {
         return Ok(None);
     };
-    if record.version != CONTEXT_RECORD_VERSION {
+    if record.version != RECORD_VERSION {
         return Ok(None);
     }
     let Some(blob) = database.text(&record.inputs_hash)? else {
@@ -357,11 +326,9 @@ mod tests {
         let path = dir.join("chat.db");
         chat.save(&path).unwrap();
         let database = Database::open(&path).unwrap().unwrap();
-        let connection = Connection::open(&path).unwrap();
-        let text: String = connection.query_row("SELECT data FROM record", [], |row| row.get(0)).unwrap();
+        let text = database.record(id).unwrap().unwrap().to_string();
         let record: ContextRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_string(&record).unwrap(), text);
-        assert_eq!(database.record(id).unwrap(), Some(serde_json::from_str(&text).unwrap()));
         let blob = database.text(&record.inputs_hash).unwrap().unwrap();
         let inputs: SerializationInputs = serde_json::from_str(&blob).unwrap();
         assert_eq!(serde_json::to_string(&inputs).unwrap(), blob);
