@@ -673,8 +673,10 @@ fn mark(app: &mut App, index: usize) {
 fn mark_at_top(app: &mut App, index: usize) {
     mark(app, index);
     app.lay_out_transcript();
-    let blocks = &shown_transcript(app).blocks;
-    app.place_window(blocks.start(shown_chat(app).block_at(blocks, index).unwrap()));
+    let (session, look, visible) = app.session().expect("a chat is shown");
+    let blocks = &session.transcript.blocks;
+    let start = blocks.start(session.chat.block_at(blocks, index).unwrap());
+    session.place_window(start, &look, visible);
 }
 
 fn popup(app: &App) -> Option<&Popup> {
@@ -1414,8 +1416,7 @@ fn find(app: &mut App, query: &str) {
 }
 
 fn window_blocks(app: &mut App) -> usize {
-    let mut shown: Vec<usize> =
-        app.window(usize::from(app.layout.transcript)).iter().map(|((at, _), ..)| *at).collect();
+    let mut shown: Vec<usize> = app.window().iter().map(|((at, _), ..)| *at).collect();
     shown.dedup();
     shown.len()
 }

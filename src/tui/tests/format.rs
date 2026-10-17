@@ -1137,7 +1137,8 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
     assert_eq!(shown_transcript(&app).blocks.total(), 3 * 7 + 97 * 9, "three cards drawn, the rest estimated");
     for _ in 0..20 {
         let total = shown_transcript(&app).blocks.total();
-        app.scroll_transcript(5);
+        let (session, look, visible) = app.session().expect("a chat is shown");
+        session.scroll(5, &look, visible);
         let next = draw(&mut app, 80, 24);
         assert_eq!(
             (0..15).map(|y| text_row(&next, y)).collect::<Vec<_>>(),

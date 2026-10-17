@@ -337,7 +337,6 @@ impl App {
 
     fn render_transcript(&mut self, frame: &mut Frame) {
         let (w, _) = self.size;
-        let visible = usize::from(self.layout.transcript);
         let region = Rect::new(0, 0, w, self.layout.transcript);
         let Some(view) = self.transcript_mut() else {
             let waiting = match (self.saving.first(), self.opening.last()) {
@@ -356,13 +355,13 @@ impl App {
         }
         let follow = view.follow;
         self.lay_out_transcript();
-        if follow {
-            self.follow(visible);
+        if follow && let Some((session, look, visible)) = self.session() {
+            session.follow(&look, visible);
         }
-        let mut shown = self.window(visible);
+        let mut shown = self.window();
         if self.menu.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
             self.show_marked();
-            shown = self.window(visible);
+            shown = self.window();
         }
         let focused = self.focus == Focus::Transcript;
         let left = self.transcript_left();

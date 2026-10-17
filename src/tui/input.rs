@@ -653,7 +653,12 @@ impl App {
             Focus::Transcript if self.chat().is_some_and(|chat| chat.anchor.is_some() && chat.edit.is_none()) => {
                 self.page_mark(up);
             }
-            _ => self.scroll_transcript(rows(self.layout.transcript)),
+            _ => {
+                let rows = rows(self.layout.transcript);
+                if let Some((session, look, visible)) = self.session() {
+                    session.scroll(rows, &look, visible);
+                }
+            }
         }
     }
 
@@ -865,7 +870,9 @@ impl App {
         if (layout.composer_top()..layout.dock_top()).contains(&y) {
             return self.scroll_composer(rows);
         }
-        self.scroll_transcript(rows);
+        if let Some((session, look, visible)) = self.session() {
+            session.scroll(rows, &look, visible);
+        }
     }
 
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
@@ -873,9 +880,7 @@ impl App {
         let blocks = &view.blocks;
         let (at, row) = blocks.locate((view.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
         let block = &blocks.list()[at];
-        let kept = self
-            .kept(usize::from(self.layout.transcript))
-            .and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row)));
+        let kept = self.kept().and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row)));
         let placed = match kept {
             Some((_, each, _)) => each.x,
             None => self.chat().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
@@ -931,7 +936,9 @@ impl App {
             Some(Drag::Transcript) => {
                 let bottom = self.layout.transcript;
                 let y = if y >= bottom {
-                    self.scroll_transcript(1);
+                    if let Some((session, look, visible)) = self.session() {
+                        session.scroll(1, &look, visible);
+                    }
                     bottom.saturating_sub(1)
                 } else {
                     y

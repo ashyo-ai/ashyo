@@ -441,7 +441,8 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
     let content = (1..=40).map(|n| format!("Line {n}.")).collect::<Vec<_>>().join("\n\n");
     app.handle_event(delta(&id, reply.id, &content));
     draw(&mut app, 80, 24);
-    app.scroll_transcript(-10);
+    let (session, look, visible) = app.session().expect("a chat is shown");
+    session.scroll(-10, &look, visible);
     let (top, row) = (shown_transcript(&app).top, shown_transcript(&app).anchor.as_ref().unwrap().1);
     assert_eq!(shown_transcript(&app).anchor.as_ref().unwrap().0, chat::Key::Live);
     reply.message.as_mut().unwrap().content = Arc::new(content.into());
@@ -750,7 +751,8 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     ];
     for (marked, top, delta, next) in cases {
         mark(&mut app, marked);
-        app.place_window(top);
+        let (session, look, visible) = app.session().expect("a chat is shown");
+        session.place_window(top, &look, visible);
         press(&mut app, &[if delta < 0 { KeyCode::Up } else { KeyCode::Down }]);
         assert_eq!(shown_chat(&app).marked(), Some(next), "{marked} at {top}, {delta}");
     }
@@ -1009,8 +1011,10 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     press(&mut app, &[KeyCode::Esc]);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Down]);
-    let blocks = &shown_transcript(&app).blocks;
-    app.place_window(blocks.start(shown_chat(&app).block_at(blocks, 1).unwrap()) + 1);
+    let (session, look, visible) = app.session().expect("a chat is shown");
+    let blocks = &session.transcript.blocks;
+    let start = blocks.start(session.chat.block_at(blocks, 1).unwrap());
+    session.place_window(start + 1, &look, visible);
     press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
@@ -1677,7 +1681,8 @@ fn a_selection_holds_its_text_as_heights_above_settle() {
     let y = row_of(&buffer, "Turn 99 opens");
     assert_eq!(drag_select(&mut app, (7, y), (19, y)), "Turn 99 opens");
     for _ in 0..3 {
-        app.scroll_transcript(-1);
+        let (session, look, visible) = app.session().expect("a chat is shown");
+        session.scroll(-1, &look, visible);
         let buffer = draw(&mut app, 80, 24);
         let y = row_of(&buffer, "Turn 99 opens");
         assert!(buffer[(7, y)].bg == P.selection && buffer[(20, y)].bg != P.selection, "the band on its text");
