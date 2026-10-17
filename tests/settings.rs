@@ -10,6 +10,7 @@ use ashyo::runtime::{self, Paths, Runtime, StreamEvent};
 use ashyo::settings_patch;
 use ashyo::view::{LabeledOption, LibraryItem, Number, appearance_fields};
 use serde_json::{Map, Value, json};
+use strum::IntoEnumIterator;
 
 use crate::json;
 use crate::scratch;
@@ -72,10 +73,7 @@ fn update(chat: &mut Chat, config: &mut Config, patch: SettingsPatch) -> chat::R
     chat.update_settings(config, &patch)
 }
 
-#[test]
-fn every_kind_reads_its_selection_through_its_overrides() {
-    let config = config();
-    let mut chat = Chat::new(None);
+fn select_every_kind(chat: &mut Chat) {
     let state = &mut chat.state;
     state.connection.preset = name("Local");
     state.samplers.chat_completions.preset = name("Creative");
@@ -85,6 +83,13 @@ fn every_kind_reads_its_selection_through_its_overrides() {
     state.prompt.instruct_template.preset = name("Plain");
     state.participants.persona.preset = "Ada".to_owned();
     state.participants.character.preset = "Aria".to_owned();
+}
+
+#[test]
+fn every_kind_reads_its_selection_through_its_overrides() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    select_every_kind(&mut chat);
     let cases = [
         (Kind::Connection, "port", json!(5002), json!(6000)),
         (Kind::ChatCompletions, "temperature", json!(1.5), json!(0.7)),
@@ -125,6 +130,23 @@ fn without_a_selection_a_kind_reads_its_default() {
     chat.state.prompt.context_template.preset = name("Gone");
     assert_eq!(setting(&chat, &config, Kind::SystemPrompt, "content").base, json!(""));
     assert_eq!(setting(&chat, &config, Kind::ContextTemplate, "chat_start").base, json!(""));
+}
+
+#[test]
+fn a_setting_reads_each_field_as_its_whole_preset_serializes_it() {
+    let config = config();
+    let mut chat = Chat::new(None);
+    for selected in [false, true] {
+        if selected {
+            select_every_kind(&mut chat);
+        }
+        for kind in Kind::iter() {
+            for (key, value) in config.current_fields(kind, chat.state.selection(kind)).unwrap() {
+                let base = setting(&chat, &config, kind, &key).base;
+                assert!(base == value || kind == Kind::Connection && value.is_null(), "{kind} {key}");
+            }
+        }
+    }
 }
 
 #[test]

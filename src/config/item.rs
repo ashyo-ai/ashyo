@@ -3,6 +3,7 @@ use strum::{EnumProperty, IntoEnumIterator};
 
 use super::lore::LORE_BOOK;
 use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
+use super::registry::Lookup;
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
 use crate::text::trim_whitespace;
 
@@ -139,20 +140,24 @@ pub(super) fn index_of<T: Item>(items: &[T], kind: Kind, name: &str) -> Result<u
     position(items, name).ok_or_else(|| Error::unknown_item(kind, name))
 }
 
-fn current_fields<T: Item>(
-    items: &[T],
-    kind: Kind,
-    name: Option<&str>,
-    default: Option<&str>,
-) -> Result<Map<String, Value>> {
-    let found = |name: &str| position(items, name).map(|index| fields(&items[index]));
-    if let Some(fields) = name.and_then(found) {
-        return Ok(fields);
+fn current<'a, T: Item>(items: &'a [T], kind: Kind, name: Option<&str>) -> Result<Option<&'a T>> {
+    let found = |name: &str| items.iter().find(|item| item.name() == name);
+    if let Some(item) = name.and_then(found) {
+        return Ok(Some(item));
     }
-    match default {
-        Some(default) => found(default).ok_or_else(|| Error::unknown_item(kind, default)),
-        None => Ok(default_fields::<T>()),
-    }
+    kind.default_name().map(|default| found(default).ok_or_else(|| Error::unknown_item(kind, default))).transpose()
+}
+
+fn current_fields<T: Item>(items: &[T], kind: Kind, name: Option<&str>) -> Result<Map<String, Value>> {
+    Ok(current(items, kind, name)?.map_or_else(default_fields::<T>, fields))
+}
+
+fn current_value<T: Item + Lookup>(items: &[T], kind: Kind, name: Option<&str>, key: &str) -> Result<Option<Value>> {
+    Ok(match current(items, kind, name)? {
+        Some(item) => item.lookup(key),
+        None if T::REQUIRED.contains(&key) => Some(Value::Null),
+        None => T::default().lookup(key),
+    })
 }
 
 fn decode_field<T: Node>(_: &[T], key: &str, value: &Value, path: &str) -> Result<Value> {
@@ -286,7 +291,11 @@ impl Config {
     }
 
     pub fn current_fields(&self, kind: Kind, name: Option<&str>) -> Result<Map<String, Value>> {
-        with_items!(self, kind, &items => current_fields(items, kind, name, kind.default_name()))
+        with_items!(self, kind, &items => current_fields(items, kind, name))
+    }
+
+    pub(crate) fn current_value(&self, kind: Kind, name: Option<&str>, key: &str) -> Result<Option<Value>> {
+        with_items!(self, kind, &items => current_value(items, kind, name, key))
     }
 
     pub(crate) fn decode_field(&self, kind: Kind, key: &str, value: &Value, path: &str) -> Result<Value> {

@@ -266,14 +266,15 @@ impl State {
         Ok(())
     }
 
+    fn preset_provider_value(&self, config: &Config) -> Value {
+        let value = config.current_value(Kind::Connection, self.selection(Kind::Connection), "provider");
+        value.ok().flatten().unwrap_or(Value::Null)
+    }
+
     fn provider_value(&self, config: &Config) -> Value {
         match self.connection.overrides.get("provider") {
             Some(value) => value.clone(),
-            None => config
-                .current_fields(Kind::Connection, self.selection(Kind::Connection))
-                .ok()
-                .and_then(|mut fields| fields.swap_remove("provider"))
-                .unwrap_or(Value::Null),
+            None => self.preset_provider_value(config),
         }
     }
 
@@ -288,8 +289,7 @@ impl State {
     }
 
     fn base_value(&self, config: &Config, kind: Kind, key: &str) -> Result<Value> {
-        let mut fields = config.current_fields(kind, self.selection(kind))?;
-        let value = fields.swap_remove(key).ok_or_else(|| unknown_key(kind, key))?;
+        let value = config.current_value(kind, self.selection(kind), key)?.ok_or_else(|| unknown_key(kind, key))?;
         if kind == Kind::Connection
             && value.is_null()
             && let Some(provider) = self.provider(config)
@@ -380,8 +380,7 @@ impl State {
     }
 
     fn preset_provider(&self, config: &Config) -> Option<ProviderKey> {
-        let fields = config.current_fields(Kind::Connection, self.selection(Kind::Connection)).ok()?;
-        v::decode::<Option<ProviderKey>>(fields.get("provider")?).flatten()
+        v::decode::<Option<ProviderKey>>(&self.preset_provider_value(config)).flatten()
     }
 
     fn patch_connection(&mut self, config: &Config, patch: &SettingsPatch) -> Result<()> {

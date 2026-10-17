@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde::de;
+use serde_json::Value;
 use strum::VariantArray;
 
 use super::error;
@@ -103,6 +104,10 @@ pub(crate) fn field_label(field: &error::Field) -> Option<String> {
         .filter(labeled)
         .find(|row| row.key == key)
         .map(Field::label)
+}
+
+pub(crate) trait Lookup {
+    fn lookup(&self, key: &str) -> Option<Value>;
 }
 
 pub(crate) trait Shape {
@@ -254,6 +259,17 @@ macro_rules! fields {
                     options: <$type as $crate::config::registry::Shape>::options,
                 },
             )*)*];
+        }
+
+        impl $crate::config::registry::Lookup for $name {
+            fn lookup(&self, key: &str) -> ::core::option::Option<::serde_json::Value> {
+                match key {
+                    $($(stringify!($field) => ::core::option::Option::Some(
+                        $crate::config::value::normalize($crate::config::value::encode(&self.$field)),
+                    ),)*)*
+                    _ => ::core::option::Option::None,
+                }
+            }
         }
     };
 }

@@ -8,7 +8,7 @@ use super::node::{
     DISPLAY_NAME, Node, as_array, field_path, fields, invalid, is_known, load_node, load_vec, nodes, sparse_elements,
 };
 use super::refusal::Refusal;
-use super::registry::fields;
+use super::registry::{Lookup, fields};
 use super::value as v;
 use crate::provider::ProviderKey;
 use crate::text::is_blank;
@@ -558,6 +558,18 @@ pub struct ChatCompletionsPreset {
     pub name: String,
     #[serde(flatten)]
     pub samplers: ChatCompletionsSamplers,
+}
+
+impl Lookup for TextCompletionsPreset {
+    fn lookup(&self, key: &str) -> Option<Value> {
+        if key == "name" { Some(Value::String(self.name.clone())) } else { self.samplers.lookup(key) }
+    }
+}
+
+impl Lookup for ChatCompletionsPreset {
+    fn lookup(&self, key: &str) -> Option<Value> {
+        if key == "name" { Some(Value::String(self.name.clone())) } else { self.samplers.lookup(key) }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
