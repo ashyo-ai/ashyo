@@ -14,6 +14,8 @@ pub enum Error {
     Chat(chat::Error),
     #[error("{message}")]
     InvalidValue { message: String, source: config::Error },
+    #[error("Another copy of Ashyo is already running.")]
+    AlreadyRunning,
     #[error("Chat not found.")]
     ChatNotFound,
     #[error("Chat not loaded.")]
@@ -114,6 +116,7 @@ impl Error {
             Error::Config(error) => error.is_refusal(),
             Error::Chat(error) => error.is_refusal(),
             Error::InvalidValue { .. }
+            | Error::AlreadyRunning
             | Error::ApiKeyRequired
             | Error::NotLoggedIn(_)
             | Error::NoLogin(_)

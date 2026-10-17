@@ -102,6 +102,19 @@ fn prepare_creates_the_directories_and_loads_defaults() {
 }
 
 #[test]
+fn a_second_runtime_on_the_same_folders_is_refused_until_the_first_is_dropped() {
+    let (paths, runtime) = scratch::prepared("one-copy");
+    let Err(error) = Runtime::prepare_sharing(paths.clone(), Arc::clone(scratch::vocabularies())) else {
+        panic!("a second runtime shared the folders")
+    };
+    assert!(matches!(error, Error::AlreadyRunning), "{error}");
+    assert_eq!(error.to_string(), "Another copy of Ashyo is already running.");
+    drop(runtime);
+    drop(scratch::prepare(paths.clone()));
+    scratch::prepare(Paths { config_file: paths.data_dir().join("ashyo.json"), ..paths });
+}
+
+#[test]
 fn prepare_fails_on_an_invalid_config() {
     let paths = scratch::paths("invalid-config");
     fs::create_dir_all(paths.config_file.parent().unwrap()).unwrap();

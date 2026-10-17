@@ -18,7 +18,7 @@ mod worker;
 mod writer;
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -216,17 +216,35 @@ pub struct Runtime {
     auth: Arc<auth::Store>,
     agent: ureq::Agent,
     vocabularies: Arc<Vocabularies>,
+    folder_locks: Arc<[File]>,
+}
+
+fn folder(path: &Path) -> &Path {
+    path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 
 fn create_dir(dir: &Path) -> Result<()> {
     Ok(fs::create_dir_all(dir).map_err(io_error(dir))?)
 }
 
-fn create_parent(path: &Path) -> Result<()> {
-    match path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        Some(dir) => create_dir(dir),
-        None => Ok(()),
+fn lock_folder(dir: &Path) -> Result<File> {
+    let folder = File::open(dir).map_err(io_error(dir))?;
+    match folder.try_lock() {
+        Ok(()) => Ok(folder),
+        Err(TryLockError::WouldBlock) => Err(Error::AlreadyRunning),
+        Err(TryLockError::Error(error)) => Err(io_error(dir)(error).into()),
     }
+}
+
+fn lock_folders(dirs: [&Path; 2]) -> Result<Arc<[File]>> {
+    let mut folders = Vec::new();
+    for dir in dirs {
+        let folder = fs::canonicalize(dir).map_err(io_error(dir))?;
+        if !folders.contains(&folder) {
+            folders.push(folder);
+        }
+    }
+    folders.iter().map(|dir| lock_folder(dir)).collect()
 }
 
 fn normalize_open_chat(shared: &mut Shared, id: &str) {
@@ -276,9 +294,9 @@ impl Runtime {
     }
 
     pub fn prepare_sharing(paths: Paths, vocabularies: Arc<Vocabularies>) -> Result<Runtime> {
-        create_parent(&paths.config_file)?;
-        create_parent(&paths.chats_dir)?;
+        create_dir(folder(&paths.config_file))?;
         create_dir(&paths.chats_dir)?;
+        let folder_locks = lock_folders([folder(&paths.config_file), folder(&paths.chats_dir)])?;
         let config = Config::load(&paths.config_file)?;
         let auth = Arc::new(auth::Store::new(paths.credentials_file.clone()));
         let catalog = catalog::scan(&paths.chats_dir, |_| None)?;
@@ -326,6 +344,7 @@ impl Runtime {
             auth,
             agent: crate::transport::agent(),
             vocabularies,
+            folder_locks,
         })
     }
 
@@ -992,6 +1011,7 @@ impl Runtime {
             auth: Arc::clone(&self.auth),
             agent: self.agent.clone(),
             vocabularies: Arc::clone(&self.vocabularies),
+            folder_locks: Arc::clone(&self.folder_locks),
         }
     }
 
