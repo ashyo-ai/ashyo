@@ -1,5 +1,8 @@
 use std::io::{self, Stdout, Write};
+use std::mem::ManuallyDrop;
 use std::panic::{self, PanicHookInfo};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use crossterm::event::{
     DisableBracketedPaste, EnableBracketedPaste, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
@@ -12,11 +15,12 @@ use crossterm::terminal::{
 use crossterm::{cursor, execute};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
+use signal_hook::consts::{SIGHUP, SIGTERM};
 
 pub const MOUSE_ON: &str = "\x1b[?1002h\x1b[?1006h";
 pub const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l";
 
-pub type Screen = Terminal<CrosstermBackend<Stdout>>;
+pub type Screen = ManuallyDrop<Terminal<CrosstermBackend<Stdout>>>;
 
 pub fn enter(out: &mut impl Write, enhanced: bool) -> io::Result<()> {
     execute!(out, EnterAlternateScreen, SetTitle("ashyo"), EnableBracketedPaste)?;
@@ -58,7 +62,15 @@ pub fn init() -> io::Result<(Screen, bool)> {
     if screen.is_err() {
         restore(enhanced);
     }
-    Ok((screen?, enhanced))
+    Ok((ManuallyDrop::new(screen?), enhanced))
+}
+
+pub fn catch_termination() -> Arc<AtomicBool> {
+    let termination = Arc::new(AtomicBool::new(false));
+    for signal in [SIGHUP, SIGTERM] {
+        signal_hook::flag::register(signal, Arc::clone(&termination)).expect("SIGHUP and SIGTERM take a handler");
+    }
+    termination
 }
 
 pub fn restore(enhanced: bool) {

@@ -32,6 +32,7 @@ mod transcript;
 mod tree;
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crossterm::event;
@@ -40,10 +41,11 @@ pub use app::App;
 
 const TICK: Duration = Duration::from_millis(50);
 
-pub fn run(screen: &mut terminal::Screen, app: &mut App) -> io::Result<()> {
+pub fn run(screen: &mut terminal::Screen, app: &mut App, termination: &AtomicBool) -> io::Result<()> {
     let var = |name| std::env::var(name).ok();
     let (lc_all, lc_time, lang) = (var("LC_ALL"), var("LC_TIME"), var("LANG"));
     format::set_locale(format::time_locale(lc_all.as_deref(), lc_time.as_deref(), lang.as_deref()).as_deref());
+    let mut terminated = false;
     while !app.quit {
         app.tick();
         screen.draw(|frame| app.render(frame))?;
@@ -57,6 +59,10 @@ pub fn run(screen: &mut terminal::Screen, app: &mut App) -> io::Result<()> {
             while event::poll(Duration::ZERO)? {
                 app.handle_input(event::read()?);
             }
+        }
+        if !terminated && termination.load(Ordering::SeqCst) {
+            terminated = true;
+            app.terminate();
         }
         app.drain_events();
     }

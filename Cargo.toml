@@ -15,7 +15,7 @@ path = "tests/main.rs"
 
 [dependencies]
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
-crossterm = { version = "0.29.0", default-features = false, features = ["bracketed-paste", "events"] }
+crossterm = { version = "0.29.0", default-features = false, features = ["bracketed-paste", "events", "use-dev-tty"] }
 fancy-regex = { version = "0.16.2", default-features = false, features = ["perf", "std", "unicode"] }
 fern = { version = "0.7.1", default-features = false }
 hashbrown = { version = "0.17.1", default-features = false, features = ["default-hasher"] }
@@ -34,6 +34,7 @@ ring = { version = "0.17.14", default-features = false }
 rusqlite = { version = "0.40.2", default-features = false, features = ["bundled", "cache"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["float_roundtrip", "preserve_order"] }
+signal-hook = { version = "0.3.18", default-features = false }
 strum = { version = "0.28.0", default-features = false, features = ["derive"] }
 syntect = { version = "5.3.0", default-features = false, features = ["parsing", "default-syntaxes", "default-themes", "regex-fancy"] }
 thiserror = { version = "2.0.21", default-features = false }

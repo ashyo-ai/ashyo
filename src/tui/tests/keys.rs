@@ -467,6 +467,15 @@ fn ctrl_c_twice_quits_asks_while_streaming_or_copies_text() {
 }
 
 #[test]
+fn a_termination_request_leaves_mid_stream_without_the_question() {
+    let (mut app, _events) = start("terminate");
+    chat_with_turns(&mut app, 1);
+    set_live(&mut app, Generate::Send(String::new()));
+    app.terminate();
+    assert!(app.quit_prompt.is_none() && (app.quit || !app.saving.is_empty()), "straight to leaving, no question");
+}
+
+#[test]
 fn esc_closes_one_thing_a_press_in_order() {
     let (mut app, _events) = start("esc");
     chat_with_turns(&mut app, 1);

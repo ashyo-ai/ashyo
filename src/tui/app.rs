@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1759,6 +1760,12 @@ impl App {
         }
     }
 
+    pub fn terminate(&mut self) {
+        if !self.quit && self.saving.is_empty() {
+            self.leave();
+        }
+    }
+
     pub fn shutdown(&mut self) -> Result<(), String> {
         let mut failures = std::mem::take(&mut self.left);
         failures.extend(self.close_all().err());
@@ -1791,7 +1798,7 @@ impl App {
 impl Drop for App {
     fn drop(&mut self) {
         if let Err(message) = self.shutdown() {
-            eprintln!("ashyo: {message}");
+            let _ = writeln!(io::stderr(), "ashyo: {message}");
             error!("{message}");
         }
     }

@@ -2,9 +2,11 @@ mod logging;
 mod tui;
 
 use std::fmt::Display;
+use std::io::{self, Write};
 use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::thread;
 
 use ashyo::report::Chain;
@@ -14,7 +16,7 @@ use ashyo::runtime::{Paths, Runtime};
 static PANIC_HOOK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn fail(message: impl Display, entry: impl Display) {
-    eprintln!("ashyo: {message}");
+    let _ = writeln!(io::stderr(), "ashyo: {message}");
     log::error!("{entry}");
 }
 
@@ -55,9 +57,10 @@ fn main() -> ExitCode {
         }
     };
     logging::install_panic_hook();
+    let termination = tui::terminal::catch_termination();
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         let mut app = tui::App::new(Arc::clone(&runtime), events);
-        let result = tui::run(&mut screen, &mut app);
+        let result = tui::run(&mut screen, &mut app, &termination);
         (result, app.shutdown())
     }));
     tui::terminal::restore(enhanced);
@@ -68,7 +71,9 @@ fn main() -> ExitCode {
         Err(panic) => panic::resume_unwind(panic),
     };
     let mut code = ExitCode::SUCCESS;
-    if let Err(error) = result {
+    if let Err(error) = result
+        && !termination.load(Ordering::SeqCst)
+    {
         fail(&error, Chain(&error));
         code = ExitCode::FAILURE;
     }

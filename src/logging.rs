@@ -1,7 +1,7 @@
 use std::env;
 use std::fmt;
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::panic::{self, PanicHookInfo};
 use std::path::Path;
 use std::thread::{self, ThreadId};
@@ -84,8 +84,12 @@ pub fn configure(data_dir: &Path) -> Result<(), String> {
                     .map_err(|error: io::Error| format!("{}: {error}", path.display()))?;
                 dispatch.chain(file)
             }
-            Output::Stdout => dispatch.chain(io::stdout()),
-            Output::Stderr => dispatch.chain(io::stderr()),
+            Output::Stdout => dispatch.chain(fern::Output::call(|record| {
+                let _ = writeln!(io::stdout(), "{}", record.args());
+            })),
+            Output::Stderr => dispatch.chain(fern::Output::call(|record| {
+                let _ = writeln!(io::stderr(), "{}", record.args());
+            })),
         };
     }
     dispatch.apply().map_err(|error| error.to_string())
