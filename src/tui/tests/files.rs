@@ -329,7 +329,7 @@ fn a_transcript_imports_from_any_picker_list_into_a_highlighted_new_chat() {
     settle(&mut app);
     assert_eq!(app.notice.take(), Some(Report::Notice("Imported 1 message.".to_owned())));
     assert!(picker(&mut app).search.is_empty() && picker(&mut app).chosen().unwrap().label == "one", "past a search");
-    assert!(app.chat.is_none(), "nothing opens");
+    assert!(app.chat().is_none(), "nothing opens");
     fs::write(dir.join("zed.json"), conversation(&["Late."]).to_string()).unwrap();
     run_act(&mut app, IMPORT);
     settle(&mut app);

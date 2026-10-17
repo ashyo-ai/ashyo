@@ -6,12 +6,13 @@ use ashyo::runtime::Direction;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
-use super::app::{App, Focus, MessageMenu, Selection};
+use super::app::{App, Focus, MessageMenu, Selection, Transcript};
 use super::chat::{Blocks, Chat, Content, Key, Look, Match, MessageAction, Page, Row, Rows};
 use super::editor::Editor;
 use super::format::{self, width};
 use super::popup::{self, Outcome, Popup};
 use super::scroll::follow_row;
+use super::session::Session;
 
 fn fold(text: &str) -> (String, Vec<usize>) {
     let mut folded = String::with_capacity(text.len());
@@ -162,90 +163,95 @@ impl App {
         }
     }
 
+    fn with_transcript<R>(&mut self, work: impl FnOnce(&App, &Chat, &mut Transcript) -> R) -> Option<R> {
+        let mut view = std::mem::take(self.transcript_mut()?);
+        let app: &App = self;
+        let done = app.chat().map(|chat| work(app, chat, &mut view));
+        if let Some(shown) = self.transcript_mut() {
+            *shown = view;
+        }
+        done
+    }
+
     pub fn lay_out_transcript(&mut self) {
         let visible = usize::from(self.layout.transcript);
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let hint = blocks.locate(self.transcript.top).map_or(0, |(at, _)| at);
-        let was = (self.transcript.anchor.as_ref()).and_then(|(key, row)| Some((blocks.place(key, hint)?, *row)));
-        let raised = blocks.raised();
-        let next = match &self.chat {
-            Some(chat) => chat.arrange(&mut blocks, &self.look()),
-            None => Some(Blocks::default()),
-        };
-        let raised = blocks.raised() - raised;
-        let (hint, was) = (hint + raised, was.map(|(at, row)| (at + raised, row)));
-        let view = &mut self.transcript;
-        let (at, row) = match next {
-            Some(next) => {
-                let place = anchored(&blocks, &next, view.anchor.as_ref(), hint);
-                blocks.adopt(next);
-                place
-            }
-            None => match (view.anchor.as_ref(), was, blocks.len().checked_sub(1)) {
-                (Some((key, _)), Some((was, row)), Some(last)) if blocks.place(key, hint).is_none() => {
-                    let at = was.min(last);
-                    (at, row.min(blocks.height(at).saturating_sub(1)))
+        let selection = self.with_transcript(|app, chat, view| {
+            let blocks = &mut view.blocks;
+            let hint = blocks.locate(view.top).map_or(0, |(at, _)| at);
+            let was = (view.anchor.as_ref()).and_then(|(key, row)| Some((blocks.place(key, hint)?, *row)));
+            let raised = blocks.raised();
+            let next = chat.arrange(blocks, &app.look());
+            let raised = blocks.raised() - raised;
+            let (hint, was) = (hint + raised, was.map(|(at, row)| (at + raised, row)));
+            let (at, row) = match next {
+                Some(next) => {
+                    let place = anchored(blocks, &next, view.anchor.as_ref(), hint);
+                    blocks.adopt(next);
+                    place
                 }
-                _ => anchored(&blocks, &blocks, view.anchor.as_ref(), hint),
-            },
-        };
-        let mut kept = true;
-        for end in [&mut self.selection.anchor, &mut self.selection.head].into_iter().flatten() {
-            match blocks.place(&end.key, end.at + raised) {
-                Some(at) => end.at = at,
-                None => kept = false,
+                None => match (view.anchor.as_ref(), was, blocks.len().checked_sub(1)) {
+                    (Some((key, _)), Some((was, row)), Some(last)) if blocks.place(key, hint).is_none() => {
+                        let at = was.min(last);
+                        (at, row.min(blocks.height(at).saturating_sub(1)))
+                    }
+                    _ => anchored(blocks, blocks, view.anchor.as_ref(), hint),
+                },
+            };
+            let mut selection = app.selection.clone();
+            let mut kept = true;
+            for end in [&mut selection.anchor, &mut selection.head].into_iter().flatten() {
+                match blocks.place(&end.key, end.at + raised) {
+                    Some(at) => end.at = at,
+                    None => kept = false,
+                }
             }
+            view.anchor = blocks.list().get(at).map(|block| (block.key, row));
+            view.top = match view.anchor {
+                Some(_) if !view.pinned => blocks.start(at) + row,
+                _ => blocks.total().saturating_sub(visible),
+            };
+            if kept { selection } else { Selection::default() }
+        });
+        if let Some(selection) = selection {
+            self.selection = selection;
         }
-        if !kept {
-            self.selection = Selection::default();
-        }
-        view.anchor = blocks.list().get(at).map(|block| (block.key, row));
-        view.top = match view.anchor {
-            Some(_) if !view.pinned => blocks.start(at) + row,
-            _ => blocks.total().saturating_sub(visible),
-        };
-        view.blocks = blocks;
     }
 
     pub fn follow(&mut self, visible: usize) {
-        self.transcript.follow = false;
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let mut top = None;
-        if let Some(chat) = &self.chat {
-            let look = self.look();
+        let top = self.with_transcript(|app, chat, view| {
+            view.follow = false;
+            let (blocks, look) = (&mut view.blocks, app.look());
             let edited = chat.edit.as_ref().and_then(|edit| chat.place(edit.turn)).map(|turn| (turn, true));
             let marked = chat.marked().map(|turn| (turn, false));
             for (turn, edited) in edited.into_iter().chain(marked) {
-                let Some(at) = chat.block_at(&blocks, turn) else {
+                let Some(at) = chat.block_at(blocks, turn) else {
                     continue;
                 };
-                let rows = built(chat, &mut blocks, at, &look);
+                let rows = built(chat, blocks, at, &look);
                 blocks.settle();
-                let (start, total, offset) = (blocks.start(at), blocks.total(), self.transcript.top);
+                let (start, total, offset) = (blocks.start(at), blocks.total(), view.top);
                 if !edited {
                     let end = start + rows.rows.iter().take_while(|row| row.marked).count();
-                    top = Some(if end - start > visible {
+                    return Some(if end - start > visible {
                         start
                     } else {
                         offset.min(start).max(end.saturating_sub(visible))
                     });
-                    break;
                 }
                 if let Some(cursor) = rows.cursor {
-                    top = Some(follow_row(offset, start + cursor, visible, total));
-                    break;
+                    return Some(follow_row(offset, start + cursor, visible, total));
                 }
             }
-        }
-        self.transcript.blocks = blocks;
-        if let Some(top) = top {
+            None
+        });
+        if let Some(top) = top.flatten() {
             self.place_window(top);
         }
     }
 
     fn shown(&self, visible: usize) -> Option<Shown> {
-        let chat = self.chat.as_ref().filter(|chat| chat.live.is_none())?;
-        let (view, look) = (&self.transcript, self.look());
+        let Session { chat, transcript: view } = self.shown.as_ref().filter(|session| session.chat.live.is_none())?;
+        let look = self.look();
         let edit =
             chat.edit.as_ref().map(|edit| (edit.editor.changed(), edit.editor.cursor(), edit.editor.selection()));
         Some(Shown {
@@ -275,13 +281,14 @@ impl App {
     }
 
     fn highlighted(&self, shown: Vec<(Spot, Row)>) -> Vec<Drawn> {
-        let view = &self.transcript;
+        let Some(Session { chat, transcript: view }) = &self.shown else {
+            return shown.into_iter().map(|(spot, row)| (spot, row, Vec::new())).collect();
+        };
         let current = view.matches.get(view.current);
         let mut line: Option<(Spot, String, Vec<Range<usize>>)> = None;
         let mut drawn = Vec::with_capacity(shown.len());
         for (spot, row) in shown {
-            let content = row.content.as_ref().filter(|_| !view.query.is_empty());
-            let (Some(chat), Some(content)) = (&self.chat, content) else {
+            let Some(content) = row.content.as_ref().filter(|_| !view.query.is_empty()) else {
                 drawn.push((spot, row, Vec::new()));
                 continue;
             };
@@ -309,136 +316,124 @@ impl App {
         if let Some(rows) = self.kept(visible) {
             return rows.to_vec();
         }
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let (pinned, top) = (self.transcript.pinned, self.transcript.top);
-        let mut shown = VecDeque::new();
-        let mut first = None;
-        if let Some(chat) = &self.chat
-            && blocks.len() > 0
-            && visible > 0
-        {
-            let look = self.look();
-            let count = blocks.len();
-            let (mut at, row) = if pinned { (count - 1, usize::MAX) } else { blocks.locate(top).unwrap_or((0, 0)) };
-            let mut above = built(chat, &mut blocks, at, &look).rows;
-            let mut row = row.min(above.len());
-            if !pinned {
-                row = row.min(above.len().saturating_sub(1));
-            }
-            shown.extend(above.drain(row..).enumerate().map(|(n, each)| ((at, row + n), each)));
-            let mut next = at;
-            while shown.len() < visible && next + 1 < count {
-                next += 1;
-                let rows = built(chat, &mut blocks, next, &look).rows;
-                shown.extend(rows.into_iter().enumerate().map(|(n, each)| ((next, n), each)));
-            }
-            while shown.len() < visible {
-                if let Some(each) = above.pop() {
-                    row -= 1;
-                    shown.push_front(((at, row), each));
-                } else if at > 0 {
-                    at -= 1;
-                    above = built(chat, &mut blocks, at, &look).rows;
-                    row = above.len();
-                } else {
-                    break;
+        let shown = self.with_transcript(|app, chat, view| {
+            let blocks = &mut view.blocks;
+            let mut shown = VecDeque::new();
+            let mut first = None;
+            if blocks.len() > 0 && visible > 0 {
+                let (look, pinned, count) = (app.look(), view.pinned, blocks.len());
+                let (mut at, row) =
+                    if pinned { (count - 1, usize::MAX) } else { blocks.locate(view.top).unwrap_or((0, 0)) };
+                let mut above = built(chat, blocks, at, &look).rows;
+                let mut row = row.min(above.len());
+                if !pinned {
+                    row = row.min(above.len().saturating_sub(1));
                 }
+                shown.extend(above.drain(row..).enumerate().map(|(n, each)| ((at, row + n), each)));
+                let mut next = at;
+                while shown.len() < visible && next + 1 < count {
+                    next += 1;
+                    let rows = built(chat, blocks, next, &look).rows;
+                    shown.extend(rows.into_iter().enumerate().map(|(n, each)| ((next, n), each)));
+                }
+                while shown.len() < visible {
+                    if let Some(each) = above.pop() {
+                        row -= 1;
+                        shown.push_front(((at, row), each));
+                    } else if at > 0 {
+                        at -= 1;
+                        above = built(chat, blocks, at, &look).rows;
+                        row = above.len();
+                    } else {
+                        break;
+                    }
+                }
+                first = Some((at, row));
             }
-            first = Some((at, row));
-        }
-        blocks.settle();
-        self.transcript.anchor = first.map(|(at, row)| (blocks.list()[at].key, row));
-        self.transcript.top = first.map_or(0, |(at, row)| blocks.start(at) + row);
-        self.transcript.blocks = blocks;
-        shown.truncate(visible);
-        let shown = self.highlighted(shown.into());
+            blocks.settle();
+            view.anchor = first.map(|(at, row)| (blocks.list()[at].key, row));
+            view.top = first.map_or(0, |(at, row)| blocks.start(at) + row);
+            shown.truncate(visible);
+            shown
+        });
+        let shown = self.highlighted(shown.unwrap_or_default().into());
         self.kept = self.shown(visible).map(|key| (key, shown.clone()));
         shown
     }
 
     fn find(&mut self, query: &str) {
-        self.transcript.found = self.chat.as_ref().and_then(|chat| chat.stamp(&self.ui));
-        self.transcript.matches = if query.is_empty() {
-            Vec::new()
-        } else {
+        if !query.is_empty() {
             self.lay_out_transcript();
-            (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.found(query, &self.ui))
-        };
+        }
+        self.with_transcript(|app, chat, view| {
+            view.found = chat.stamp(&app.ui);
+            view.matches = if query.is_empty() { Vec::new() } else { chat.found(query, &app.ui) };
+        });
     }
 
     fn place_match(&mut self) {
-        let Some((turn, _, line)) = self.transcript.matches.get(self.transcript.current) else {
-            return;
-        };
-        let line = *line;
-        let place = |chat: &Chat| chat.block_at(&self.transcript.blocks, chat.place(*turn)?);
-        let Some(at) = self.chat.as_ref().and_then(place) else {
-            return;
-        };
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let mut row = None;
-        if let Some(chat) = &self.chat {
-            let rows = built(chat, &mut blocks, at, &self.look());
-            blocks.settle();
-            let first = rows.rows.iter().position(|row| row.content.as_ref().is_some_and(|said| said.line == line));
-            row = first.map(|row| blocks.start(at) + row);
-        }
-        self.transcript.blocks = blocks;
-        if let Some(row) = row {
+        let row = self.with_transcript(|app, chat, view| {
+            let (turn, _, line) = *view.matches.get(view.current)?;
+            let at = chat.block_at(&view.blocks, chat.place(turn)?)?;
+            let rows = built(chat, &mut view.blocks, at, &app.look());
+            view.blocks.settle();
+            let first = rows.rows.iter().position(|row| row.content.as_ref().is_some_and(|said| said.line == line))?;
+            Some(view.blocks.start(at) + first)
+        });
+        if let Some(row) = row.flatten() {
             self.place_window(row);
         }
     }
 
     pub fn scroll_transcript(&mut self, rows: isize) {
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let mut top = None;
-        if let (Some(chat), Some((mut at, row))) = (&self.chat, blocks.locate(self.transcript.top)) {
-            let look = self.look();
+        let top = self.with_transcript(|app, chat, view| {
+            let blocks = &mut view.blocks;
+            let (mut at, row) = blocks.locate(view.top)?;
+            let look = app.look();
             let height = |blocks: &mut Blocks, at: usize| built(chat, blocks, at, &look).rows.len() as isize;
             let mut row = row as isize + rows;
             while row < 0 && at > 0 {
                 at -= 1;
-                row += height(&mut blocks, at);
+                row += height(blocks, at);
             }
-            while at + 1 < blocks.len() && row >= height(&mut blocks, at) {
+            while at + 1 < blocks.len() && row >= height(blocks, at) {
                 row -= blocks.height(at) as isize;
                 at += 1;
             }
             blocks.settle();
-            top = Some(blocks.start(at) + row.max(0) as usize);
-        }
-        self.transcript.blocks = blocks;
-        if let Some(top) = top {
+            Some(blocks.start(at) + row.max(0) as usize)
+        });
+        if let Some(top) = top.flatten() {
             self.place_window(top);
         }
     }
 
     pub fn place_window(&mut self, offset: usize) {
         let visible = usize::from(self.layout.transcript);
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        if let (Some(chat), Some((mut at, row))) = (&self.chat, blocks.locate(offset)) {
-            let look = self.look();
-            let mut covered = built(chat, &mut blocks, at, &look).rows.len().saturating_sub(row);
-            while covered < visible && at + 1 < blocks.len() {
-                at += 1;
-                covered += built(chat, &mut blocks, at, &look).rows.len();
+        self.with_transcript(|app, chat, view| {
+            let blocks = &mut view.blocks;
+            if let Some((mut at, row)) = blocks.locate(offset) {
+                let look = app.look();
+                let mut covered = built(chat, blocks, at, &look).rows.len().saturating_sub(row);
+                while covered < visible && at + 1 < blocks.len() {
+                    at += 1;
+                    covered += built(chat, blocks, at, &look).rows.len();
+                }
+                blocks.settle();
             }
-            blocks.settle();
-        }
-        let last = blocks.total().saturating_sub(visible);
-        let view = &mut self.transcript;
-        view.top = offset.min(last);
-        view.pinned = view.top >= last;
-        view.anchor = blocks.locate(view.top).map(|(at, row)| (blocks.list()[at].key, row));
-        view.blocks = blocks;
+            let last = blocks.total().saturating_sub(visible);
+            view.top = offset.min(last);
+            view.pinned = view.top >= last;
+            view.anchor = blocks.locate(view.top).map(|(at, row)| (blocks.list()[at].key, row));
+        });
     }
 
     fn step_from(&self, delta: isize) -> usize {
-        let Some(chat) = &self.chat else {
+        let Some(Session { chat, transcript: view }) = &self.shown else {
             return 0;
         };
-        let (top, visible) = (self.transcript.top, usize::from(self.layout.transcript));
-        let blocks = &self.transcript.blocks;
+        let (top, visible) = (view.top, usize::from(self.layout.transcript));
+        let blocks = &view.blocks;
         let shown = |at: usize| {
             let start = blocks.start(at);
             start < top + visible && start + blocks.height(at) - 1 > top
@@ -452,13 +447,13 @@ impl App {
     }
 
     fn last_turn(&self) -> Option<usize> {
-        self.chat.as_ref()?.turns().len().checked_sub(1)
+        self.chat()?.turns().len().checked_sub(1)
     }
 
     fn jump_message(&mut self, delta: isize) {
         self.lay_out_transcript();
         let from = self.step_from(delta);
-        let (Some(last), Some(chat)) = (self.last_turn(), &mut self.chat) else {
+        let (Some(last), Some(chat)) = (self.last_turn(), self.chat_mut()) else {
             return;
         };
         let next = from.saturating_add_signed(delta).min(last);
@@ -468,17 +463,15 @@ impl App {
 
     fn bring_into_view(&mut self, turn: usize) {
         let visible = usize::from(self.layout.transcript);
-        let mut blocks = std::mem::take(&mut self.transcript.blocks);
-        let mut span = None;
-        if let Some((chat, at)) = self.chat.as_ref().and_then(|chat| Some((chat, chat.block_at(&blocks, turn)?))) {
-            let rows = built(chat, &mut blocks, at, &self.look());
-            blocks.settle();
-            let start = blocks.start(at);
-            span = Some((start, start + rows.rows.iter().take_while(|row| row.marked).count()));
-        }
-        self.transcript.blocks = blocks;
-        let top = self.transcript.top;
-        if let Some((start, _)) = span.filter(|&(start, end)| start < top || end > top + visible) {
+        let span = self.with_transcript(|app, chat, view| {
+            let at = chat.block_at(&view.blocks, turn)?;
+            let rows = built(chat, &mut view.blocks, at, &app.look());
+            view.blocks.settle();
+            let start = view.blocks.start(at);
+            let end = start + rows.rows.iter().take_while(|row| row.marked).count();
+            Some((start, end)).filter(|&(start, end)| start < view.top || end > view.top + visible)
+        });
+        if let Some((start, _)) = span.flatten() {
             self.place_window(start.saturating_sub(visible / 4));
         }
     }
@@ -486,7 +479,7 @@ impl App {
     fn select(&mut self, delta: isize) {
         self.lay_out_transcript();
         let from = self.step_from(delta);
-        let (Some(last), Some(chat)) = (self.last_turn(), &mut self.chat) else {
+        let (Some(last), Some(chat)) = (self.last_turn(), self.chat_mut()) else {
             return;
         };
         let (anchor, from) = match (chat.anchor, chat.marked()) {
@@ -500,10 +493,10 @@ impl App {
     pub fn page_mark(&mut self, up: bool) {
         self.lay_out_transcript();
         let visible = usize::from(self.layout.transcript);
-        let blocks = &self.transcript.blocks;
-        let (Some(last), Some(chat)) = (self.last_turn(), self.chat.as_ref()) else {
+        let (Some(last), Some(Session { chat, transcript })) = (self.last_turn(), &self.shown) else {
             return;
         };
+        let blocks = &transcript.blocks;
         let Some((mark, start)) =
             chat.marked().and_then(|mark| Some((mark, blocks.start(chat.block_at(blocks, mark)?))))
         else {
@@ -523,13 +516,16 @@ impl App {
     }
 
     pub fn mark_at(&mut self, y: u16) {
-        let blocks = &self.transcript.blocks;
-        let row = self.transcript.top + usize::from(y);
+        let Some(Session { chat, transcript }) = &mut self.shown else {
+            return;
+        };
+        let blocks = &transcript.blocks;
+        let row = transcript.top + usize::from(y);
         let Some((at, _)) = blocks.locate(row).filter(|_| row < blocks.total()) else {
             return;
         };
         let block = &blocks.list()[at];
-        let (Key::Turn(_), Some(chat)) = (&block.key, &mut self.chat) else {
+        let Key::Turn(_) = &block.key else {
             return;
         };
         if chat.edit.is_some() {
@@ -540,14 +536,14 @@ impl App {
     }
 
     fn reveal(&mut self, mark: usize) {
-        if let Some(chat) = &mut self.chat {
+        if let Some(chat) = self.chat_mut() {
             chat.mark = Some(mark);
         }
         self.follow(usize::from(self.layout.transcript));
     }
 
     pub fn jump_end(&mut self, first: bool) {
-        let Some(chat) = &mut self.chat else {
+        let Some(chat) = self.chat_mut() else {
             return;
         };
         match (chat.anchor, &chat.edit) {
@@ -564,13 +560,13 @@ impl App {
         if top {
             self.lay_out_transcript();
             self.place_window(0);
-        } else {
-            self.transcript.pinned = true;
+        } else if let Some(view) = self.transcript_mut() {
+            view.pinned = true;
         }
     }
 
     pub fn transcript_key(&mut self, key: KeyEvent) {
-        let Some(chat) = &mut self.chat else {
+        let Some(chat) = self.chat_mut() else {
             return;
         };
         if !plain(&key) {
@@ -622,31 +618,31 @@ impl App {
     fn commit_search(&mut self) {
         let query = (self.search.take()).map(|editor| editor.text().to_owned()).unwrap_or_default();
         self.find(&query);
-        self.transcript.query = query;
-        self.transcript.current = 0;
+        if let Some(view) = self.transcript_mut() {
+            (view.query, view.current) = (query, 0);
+        }
         self.place_match();
     }
 
     fn jump_match(&mut self, delta: isize) {
-        if self.transcript.query.is_empty() {
+        let Some(view) = self.transcript().filter(|view| !view.query.is_empty()) else {
             return;
-        }
-        let stamp = self.chat.as_ref().and_then(|chat| chat.stamp(&self.ui));
-        if stamp.is_none() || stamp != self.transcript.found {
-            let query = self.transcript.query.clone();
+        };
+        let stamp = self.chat().and_then(|chat| chat.stamp(&self.ui));
+        if stamp.is_none() || stamp != view.found {
+            let query = view.query.clone();
             self.find(&query);
         }
-        let count = self.transcript.matches.len();
-        if count == 0 {
+        let Some(view) = self.transcript_mut().filter(|view| !view.matches.is_empty()) else {
             return;
-        }
-        let current = self.transcript.current as isize + delta;
-        self.transcript.current = current.rem_euclid(count as isize) as usize;
+        };
+        let current = view.current as isize + delta;
+        view.current = current.rem_euclid(view.matches.len() as isize) as usize;
         self.place_match();
     }
 
     pub fn docked_actions(&self, turns: &[Uuid]) -> Vec<MessageAction> {
-        (self.chat.as_ref()).map_or_else(Vec::new, |chat| chat.actions(turns))
+        self.chat().map_or_else(Vec::new, |chat| chat.actions(turns))
     }
 
     fn action_labels(&self, turns: &[Uuid]) -> Vec<String> {
@@ -669,17 +665,20 @@ impl App {
     }
 
     pub fn show_marked(&mut self) {
-        let Some(turn) = self.chat.as_ref().and_then(|chat| chat.marked()) else {
+        let Some(Session { chat, transcript }) = &self.shown else {
             return;
         };
-        let blocks = &self.transcript.blocks;
-        if let Some(at) = self.chat.as_ref().and_then(|chat| chat.block_at(blocks, turn)) {
+        let Some(turn) = chat.marked() else {
+            return;
+        };
+        let blocks = &transcript.blocks;
+        if let Some(at) = chat.block_at(blocks, turn) {
             self.place_window(blocks.start(at));
         }
     }
 
     fn selected(&self) -> Vec<Uuid> {
-        self.chat.as_ref().map_or_else(Vec::new, Chat::selected)
+        self.chat().map_or_else(Vec::new, Chat::selected)
     }
 
     fn open_actions(&mut self) {
@@ -695,7 +694,7 @@ impl App {
     }
 
     fn confirm_deletion(&mut self, turns: Vec<Uuid>, action: MessageAction, back: Option<usize>) {
-        if let Some(deletion) = self.chat.as_ref().and_then(|chat| chat.deletion(&turns, action)) {
+        if let Some(deletion) = self.chat().and_then(|chat| chat.deletion(&turns, action)) {
             let title = match turns.len() {
                 1 => "Delete?".to_owned(),
                 count => format!("Delete {}?", format::count(count, "message")),
@@ -737,24 +736,24 @@ impl App {
         if matches!(action, MessageAction::Delete | MessageAction::DeleteSwipe) {
             return self.confirm_deletion(turns, action, Some(index));
         }
-        let Some(chat) = &mut self.chat else {
+        let Some(Session { chat, transcript }) = &mut self.shown else {
             return;
         };
         let command = chat.act(&turns, action);
         self.menu = None;
         if matches!(action, MessageAction::Edit | MessageAction::EditReasoning) {
+            transcript.follow = true;
             self.set_focus(Focus::Transcript);
-            self.transcript.follow = true;
         }
         self.run(command);
     }
 
     pub fn edit_key(&mut self, key: &KeyEvent) -> bool {
         let width = self.transcript_width();
-        let column = self.chat.as_ref().map(|chat| chat.column(&self.ui));
-        let (Some(chat), Some(column)) = (&mut self.chat, column) else {
+        let Some(Session { chat, transcript }) = &mut self.shown else {
             return false;
         };
+        let column = chat.column(&self.ui);
         let Some(edit) = &mut chat.edit else {
             return false;
         };
@@ -762,7 +761,7 @@ impl App {
         edit.editor.set_width(width.saturating_sub(indent).max(1));
         match chat.edit_key(*key) {
             Some(command) => {
-                self.transcript.follow = true;
+                transcript.follow = true;
                 self.run(command);
                 true
             }

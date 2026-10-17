@@ -28,6 +28,7 @@ use super::files::{self, ChatExport, Files, Pick};
 use super::inspector::{Inspector, Itemization};
 use super::picker::{Entry, Picker};
 use super::popup::Popup;
+use super::session::Session;
 use super::settings::{Login, login_under_way};
 use super::surface::{Answered, Surface};
 use super::transcript::Kept;
@@ -194,12 +195,6 @@ pub struct Transcript {
     pub current: usize,
 }
 
-impl Transcript {
-    fn bottom() -> Transcript {
-        Transcript { pinned: true, ..Transcript::default() }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct MessageMenu {
     pub turns: Vec<Uuid>,
@@ -250,8 +245,8 @@ pub struct App {
     events: Receiver<StreamEvent>,
     deferred: VecDeque<StreamEvent>,
     pub ui: Ui,
-    pub chat: Option<Chat>,
-    pub parked: Vec<(Chat, Transcript)>,
+    pub shown: Option<Session>,
+    pub parked: Vec<Session>,
     streams: HashMap<String, JoinHandle<()>>,
     laying: Vec<(String, JoinHandle<Laid>)>,
     estimating: Option<(Sender<Batch>, Receiver<Batch>)>,
@@ -265,7 +260,6 @@ pub struct App {
     pub recall: Option<(usize, String)>,
     history_failed: Option<String>,
     refresh_failed: Option<String>,
-    pub transcript: Transcript,
     pub kept: Option<Kept>,
     pub selection: Selection,
     pub drag: Option<Drag>,
@@ -282,7 +276,7 @@ pub struct App {
     flushed: bool,
     pub saving: Vec<(String, String)>,
     pub opening: Vec<(String, String)>,
-    pub temporary: Option<(Chat, Transcript)>,
+    pub temporary: Option<Session>,
     left: Vec<String>,
     pub clock: Box<dyn Fn() -> Instant>,
     started: (jiff::Timestamp, Instant),
@@ -309,7 +303,7 @@ pub fn tree_view(runtime: &Runtime, id: &str) -> runtime::Result<TreeView> {
     runtime.tree_view(id)
 }
 
-type Laid = runtime::Result<(Chat, Blocks)>;
+type Laid = runtime::Result<Session>;
 
 fn look_at<'a>(chat: &Chat, screen: u16, now: Instant, ui: &'a Ui) -> Look<'a> {
     let column = chat.column(ui) as u16;
@@ -374,7 +368,7 @@ impl App {
             events,
             deferred: VecDeque::new(),
             ui,
-            chat: None,
+            shown: None,
             parked: Vec::new(),
             streams: HashMap::new(),
             laying: Vec::new(),
@@ -389,7 +383,6 @@ impl App {
             recall: None,
             history_failed: None,
             refresh_failed: None,
-            transcript: Transcript::default(),
             kept: None,
             selection: Selection::default(),
             drag: None,
@@ -447,8 +440,24 @@ impl App {
         self.history_failed = None;
     }
 
+    pub fn chat(&self) -> Option<&Chat> {
+        self.shown.as_ref().map(|session| &session.chat)
+    }
+
+    pub fn chat_mut(&mut self) -> Option<&mut Chat> {
+        self.shown.as_mut().map(|session| &mut session.chat)
+    }
+
+    pub fn transcript(&self) -> Option<&Transcript> {
+        self.shown.as_ref().map(|session| &session.transcript)
+    }
+
+    pub fn transcript_mut(&mut self) -> Option<&mut Transcript> {
+        self.shown.as_mut().map(|session| &mut session.transcript)
+    }
+
     pub fn live(&self) -> Option<&Live> {
-        self.chat.as_ref()?.live.as_ref()
+        self.chat()?.live.as_ref()
     }
 
     pub fn streaming(&self) -> bool {
@@ -456,8 +465,7 @@ impl App {
     }
 
     fn open_chats(&self) -> impl Iterator<Item = &Chat> {
-        let held = self.parked.iter().chain(&self.temporary).map(|(chat, _)| chat);
-        self.chat.iter().chain(held)
+        self.shown.iter().chain(&self.parked).chain(&self.temporary).map(|session| &session.chat)
     }
 
     #[cfg(test)]
@@ -465,9 +473,13 @@ impl App {
         self.open_chats().filter(|chat| chat.id == id).count()
     }
 
+    fn open_session_mut(&mut self, id: &str) -> Option<&mut Session> {
+        let mut sessions = self.shown.iter_mut().chain(&mut self.parked).chain(&mut self.temporary);
+        sessions.find(|session| session.chat.id == id)
+    }
+
     fn open_chat_mut(&mut self, id: &str) -> Option<&mut Chat> {
-        let held = self.parked.iter_mut().chain(&mut self.temporary).map(|(chat, _)| chat);
-        self.chat.iter_mut().chain(held).find(|chat| chat.id == id)
+        self.open_session_mut(id).map(|session| &mut session.chat)
     }
 
     fn picker_entries(&self) -> (Vec<Entry>, Vec<Entry>) {
@@ -495,7 +507,7 @@ impl App {
     }
 
     pub fn open_tree(&mut self) {
-        let Some(chat) = self.chat.as_mut().filter(|chat| !chat.loading()) else {
+        let Some(Session { chat, .. }) = self.shown.as_mut().filter(|session| !session.chat.loading()) else {
             return;
         };
         let opened = self.runtime.tree_revision(&chat.id).and_then(|built| match chat.tree.take() {
@@ -516,24 +528,24 @@ impl App {
     }
 
     fn put_away(&mut self, surface: Surface) {
-        if let (Some(kept), Some(chat)) = (surface.put_away(), &mut self.chat) {
+        if let (Some(kept), Some(chat)) = (surface.put_away(), self.chat_mut()) {
             chat.tree = Some(kept);
         }
     }
 
     fn reproject(&mut self) -> Outcome {
         let focused = self.focus == Focus::Transcript;
-        let Some(chat) = &mut self.chat else {
+        let Some(Session { chat, transcript }) = &mut self.shown else {
             return Ok(());
         };
         chat.reproject(&self.runtime)?;
         chat.reset_mark(focused);
         chat.edit = None;
+        transcript.anchor = None;
+        transcript.top = 0;
+        transcript.pinned = true;
         self.menu = None;
         self.selection = Selection::default();
-        self.transcript.anchor = None;
-        self.transcript.top = 0;
-        self.transcript.pinned = true;
         Ok(())
     }
 
@@ -542,7 +554,7 @@ impl App {
     }
 
     fn chat_id(&self) -> Result<String, Failure> {
-        self.chat.as_ref().map(|chat| chat.id.clone()).ok_or_else(|| Failure::refusal(self.no_chat()))
+        self.chat().map(|chat| chat.id.clone()).ok_or_else(|| Failure::refusal(self.no_chat()))
     }
 
     pub fn no_chat(&self) -> &'static str {
@@ -551,11 +563,12 @@ impl App {
 
     pub fn refresh(&mut self) {
         let runtime = Arc::clone(&self.runtime);
-        let mut failure = self.chat.as_mut().and_then(|chat| chat.refresh(&runtime).err());
+        let mut failure = self.chat_mut().and_then(|chat| chat.refresh(&runtime).err());
         let entries =
             self.boxes.iter().any(|surface| matches!(surface, Surface::Picker(_))).then(|| self.picker_entries());
+        let chat = self.shown.as_ref().map(|session| &session.chat);
         for surface in &mut self.boxes {
-            if let Err(e) = surface.refresh(&runtime, self.chat.as_ref(), entries.as_ref(), &self.ui) {
+            if let Err(e) = surface.refresh(&runtime, chat, entries.as_ref(), &self.ui) {
                 failure.get_or_insert(e);
             }
         }
@@ -567,8 +580,8 @@ impl App {
     }
 
     fn refresh_seen(&mut self) -> &mut Option<String> {
-        match &mut self.chat {
-            Some(chat) => &mut chat.refresh_failed,
+        match &mut self.shown {
+            Some(session) => &mut session.chat.refresh_failed,
             None => &mut self.refresh_failed,
         }
     }
@@ -578,8 +591,8 @@ impl App {
     }
 
     pub fn show(&mut self, report: Report) {
-        match &mut self.chat {
-            Some(chat) if self.boxes.is_empty() => chat.note(report),
+        match &mut self.shown {
+            Some(session) if self.boxes.is_empty() => session.chat.note(report),
             _ => self.set_notice(Some(report)),
         }
     }
@@ -668,16 +681,16 @@ impl App {
         match action {
             Action::Fail(failure) => return Err(failure),
             Action::SwitchLeaf(_) | Action::RestartChat | Action::LabelTurn(..) | Action::ClearLabel(_)
-                if self.chat.as_ref().is_some_and(|chat| chat.busy() || chat.loading()) => {}
+                if self.chat().is_some_and(|chat| chat.busy() || chat.loading()) => {}
             Action::DeleteMessage(..) | Action::DeleteTurns(_) | Action::MoveTurns(..)
-                if self.chat.as_ref().is_some_and(Chat::busy) => {}
+                if self.chat().is_some_and(Chat::busy) => {}
             Action::OpenChat(id) => {
-                if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
+                if self.chat().is_some_and(|chat| chat.id == id) {
                     self.close_picker();
-                } else if let Some(at) = self.parked.iter().position(|(chat, _)| chat.id == id) {
-                    let (chat, transcript) = self.parked.remove(at);
+                } else if let Some(at) = self.parked.iter().position(|parked| parked.chat.id == id) {
+                    let session = self.parked.remove(at);
                     self.leave_chat();
-                    self.show_chat(chat, transcript);
+                    self.show_chat(session);
                 } else {
                     self.start_opening(id);
                 }
@@ -686,7 +699,7 @@ impl App {
                 if self.creatable() {
                     self.leave_chat();
                     let chat = Chat::open(&runtime, runtime.create_chat(name))?;
-                    self.show_chat(chat, Transcript::bottom());
+                    self.show_chat(Session::new(chat, Blocks::default()));
                 }
             }
             Action::CreateTemporaryChat => {
@@ -694,13 +707,13 @@ impl App {
                     self.leave_chat();
                     self.drop_temporary();
                     let chat = Chat::open(&runtime, runtime.create_temporary_chat(None))?;
-                    self.show_chat(chat, Transcript::bottom());
+                    self.show_chat(Session::new(chat, Blocks::default()));
                 }
             }
             Action::RenameChat(name) => {
                 let id = self.chat_id()?;
                 let renamed = runtime.rename_chat(&id, &name)?;
-                if let Some(chat) = &mut self.chat {
+                if let Some(chat) = self.chat_mut() {
                     chat.view.name = Some(renamed);
                 }
             }
@@ -709,24 +722,24 @@ impl App {
                     runtime::Error::ChatSaving => Failure::refusal(super::input::SAVING),
                     error => error.into(),
                 })?;
-                self.parked.retain(|(chat, _)| chat.id != id);
+                self.parked.retain(|parked| parked.chat.id != id);
                 if self.opening.iter().any(|(opening, _)| *opening == id) {
                     self.opening.retain(|(opening, _)| *opening != id);
                     self.unopened();
                 }
-                if self.chat.as_ref().is_some_and(|chat| chat.id == id) {
-                    self.chat = None;
+                if self.chat().is_some_and(|chat| chat.id == id) {
+                    self.shown = None;
                     self.show_next();
                 }
             }
             Action::CloseChat => {
                 let id = self.chat_id()?;
-                if self.chat.as_ref().is_some_and(|chat| chat.view.temporary) {
+                if self.chat().is_some_and(|chat| chat.view.temporary) {
                     runtime.discard_temporary_chat(&id)?;
                 } else {
                     runtime.close_chat(&id)?;
                 }
-                self.chat = None;
+                self.shown = None;
                 self.show_next();
             }
             Action::AddMessage(role, content) => {
@@ -806,7 +819,7 @@ impl App {
                 return self.act(Action::OpenChat(fork));
             }
             Action::OpenSettings => {
-                let chat = self.chat.as_ref().map(|chat| chat.id.clone());
+                let chat = self.chat().map(|chat| chat.id.clone());
                 let mut settings = Surface::Board(Box::new(Board::settings(&runtime, chat)?));
                 settings.show_login(self.login());
                 self.boxes.push(settings);
@@ -1030,7 +1043,7 @@ impl App {
     fn branch(&mut self, branching: Branching) -> Outcome {
         let id = self.chat_id()?;
         let request = self.runtime.start_branch(&id, branching.clone());
-        if let Some(chat) = &mut self.chat {
+        if let Some(chat) = self.chat_mut() {
             chat.pending = Some((request, branching));
         }
         self.pending.insert(request, Awaiting::Branch(id));
@@ -1038,13 +1051,8 @@ impl App {
     }
 
     fn branched(&mut self, chat_id: &str, request: u64, answer: runtime::Result<Answer>) {
-        let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
-        let mut held = self.parked.iter_mut().chain(&mut self.temporary).map(|(chat, transcript)| (chat, transcript));
-        let found = match self.chat.as_mut().filter(|_| shown) {
-            Some(chat) => Some((chat, &mut self.transcript)),
-            None => held.find(|(chat, _)| chat.id == chat_id),
-        };
-        let Some((chat, transcript)) = found else {
+        let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
+        let Some(Session { chat, transcript }) = self.open_session_mut(chat_id) else {
             return;
         };
         let Some((_, branching)) = chat.pending.take_if(|(awaited, _)| *awaited == request) else {
@@ -1096,12 +1104,10 @@ impl App {
     }
 
     fn start_opening(&mut self, id: String) {
-        match self.chat.take() {
-            Some(chat) if chat.view.temporary => {
-                self.temporary = Some((chat, std::mem::take(&mut self.transcript)));
-            }
-            chat => {
-                self.chat = chat;
+        match self.shown.take() {
+            Some(session) if session.chat.view.temporary => self.temporary = Some(session),
+            shown => {
+                self.shown = shown;
                 self.leave_chat();
             }
         }
@@ -1120,11 +1126,11 @@ impl App {
     }
 
     fn unopened(&mut self) {
-        if self.chat.is_some() || !self.opening.is_empty() {
+        if self.chat().is_some() || !self.opening.is_empty() {
             return;
         }
         match self.temporary.take() {
-            Some((chat, transcript)) => self.present(chat, transcript),
+            Some(session) => self.present(session),
             None => self.show_next(),
         }
     }
@@ -1160,7 +1166,7 @@ impl App {
                 let chat = Chat::viewed(&runtime, id, view)?;
                 let mut blocks = chat.blocks(&look_at(&chat, screen, now, &ui));
                 blocks.settle();
-                Ok((chat, blocks))
+                Ok(Session::new(chat, blocks))
             })
             .expect("the OS starts a thread");
         self.laying.push((chat_id.to_owned(), laying));
@@ -1175,13 +1181,13 @@ impl App {
         }
     }
 
-    fn laid(&mut self, chat_id: &str, laid: Result<(Chat, Blocks), Failure>) {
+    fn laid(&mut self, chat_id: &str, laid: Result<Session, Failure>) {
         if !self.awaited(chat_id) {
             return;
         }
         let newest = self.opening.last().is_some_and(|(id, _)| id == chat_id);
         self.opening.retain(|(id, _)| id != chat_id);
-        let (mut chat, blocks) = match laid {
+        let mut session = match laid {
             Ok(laid) => laid,
             Err(failure) => {
                 self.fail(failure);
@@ -1190,12 +1196,11 @@ impl App {
                 return;
             }
         };
-        let batch = chat.sync(&self.runtime, &look_at(&chat, self.size.0, self.now(), &self.ui));
-        let transcript = Transcript { blocks, ..Transcript::bottom() };
-        if newest && self.chat.is_none() {
-            self.show_chat(chat, transcript);
+        let batch = session.chat.sync(&self.runtime, &look_at(&session.chat, self.size.0, self.now(), &self.ui));
+        if newest && self.chat().is_none() {
+            self.show_chat(session);
         } else {
-            self.parked.insert(0, (chat, transcript));
+            self.parked.insert(0, session);
         }
         self.estimate(batch);
         self.refresh();
@@ -1203,7 +1208,7 @@ impl App {
 
     fn lay_parked(&mut self, chat_id: &str) {
         let (screen, now, ui) = (self.size.0, self.now(), &self.ui);
-        let Some((chat, transcript)) = self.parked.iter_mut().find(|(chat, _)| chat.id == chat_id) else {
+        let Some(Session { chat, transcript }) = self.parked.iter_mut().find(|parked| parked.chat.id == chat_id) else {
             return;
         };
         if let Some(next) = chat.arrange(&mut transcript.blocks, &look_at(chat, screen, now, ui)) {
@@ -1246,9 +1251,9 @@ impl App {
 
     fn load_failed(&mut self, chat_id: &str, failure: Failure) {
         self.opening.retain(|(id, _)| id != chat_id);
-        self.parked.retain(|(chat, _)| chat.id != chat_id);
-        if self.chat.as_ref().is_some_and(|chat| chat.id == chat_id) {
-            self.chat = None;
+        self.parked.retain(|parked| parked.chat.id != chat_id);
+        if self.chat().is_some_and(|chat| chat.id == chat_id) {
+            self.shown = None;
             self.show_next();
         } else {
             self.unopened();
@@ -1289,69 +1294,66 @@ impl App {
     }
 
     fn drop_temporary(&mut self) {
-        if let Some((temporary, _)) = self.temporary.take()
-            && let Err(e) = self.runtime.discard_temporary_chat(&temporary.id)
+        if let Some(temporary) = self.temporary.take()
+            && let Err(e) = self.runtime.discard_temporary_chat(&temporary.chat.id)
         {
             self.fail(e.into());
         }
     }
 
-    fn show_chat(&mut self, chat: Chat, transcript: Transcript) {
+    fn show_chat(&mut self, session: Session) {
         self.drop_temporary();
-        self.present(chat, transcript);
+        self.present(session);
         self.selection = Selection::default();
         self.menu = None;
         self.close_picker();
         self.set_focus(Focus::Composer);
     }
 
-    fn present(&mut self, mut chat: Chat, transcript: Transcript) {
-        chat.reset_mark(self.focus == Focus::Transcript);
-        self.chat = Some(chat);
-        self.transcript = transcript;
+    fn present(&mut self, mut session: Session) {
+        session.chat.reset_mark(self.focus == Focus::Transcript);
+        self.shown = Some(session);
         self.refusal = None;
     }
 
     fn leave_chat(&mut self) {
-        let Some(chat) = self.chat.take() else {
+        let Some(session) = self.shown.take() else {
             return;
         };
-        if chat.view.temporary {
-            if let Err(e) = self.runtime.discard_temporary_chat(&chat.id) {
+        if session.chat.view.temporary {
+            if let Err(e) = self.runtime.discard_temporary_chat(&session.chat.id) {
                 self.fail(e.into());
             }
         } else {
-            let transcript = std::mem::take(&mut self.transcript);
-            self.parked.insert(0, (chat, transcript));
+            self.parked.insert(0, session);
         }
     }
 
     fn show_next(&mut self) {
         self.selection = Selection::default();
         self.menu = None;
-        self.transcript = Transcript::default();
         self.set_focus(Focus::Composer);
         if !self.parked.is_empty() {
-            let (chat, transcript) = self.parked.remove(0);
-            self.present(chat, transcript);
+            let session = self.parked.remove(0);
+            self.present(session);
         } else if !(self.boxes.iter()).any(|surface| matches!(surface, Surface::Picker(_))) {
             self.open_picker();
         }
     }
 
     fn put(&mut self, turn: TurnView) {
-        let Some(chat) = &mut self.chat else {
+        let Some(Session { chat, transcript }) = &mut self.shown else {
             return;
         };
         let renamed = chat.put(turn);
         if !renamed.is_empty() {
-            rename_in(&mut self.transcript, &renamed);
+            rename_in(transcript, &renamed);
             self.rename_shown(&renamed);
         }
     }
 
     fn put_edited(&mut self, turn: TurnView) {
-        if let Some(chat) = &mut self.chat {
+        if let Some(chat) = self.chat_mut() {
             chat.edit = None;
         }
         self.put(turn);
@@ -1385,7 +1387,7 @@ impl App {
         };
         let change = self.runtime.update_chat_settings(&id, &patch)?;
         self.runtime.start_connection_metadata_refresh(&id);
-        let Some(chat) = self.chat.as_mut().filter(|chat| chat.id == id) else {
+        let Some(chat) = self.chat_mut().filter(|chat| chat.id == id) else {
             return Ok(());
         };
         if let Some(removed) = change.removed {
@@ -1437,9 +1439,8 @@ impl App {
                 let display = self.ui.reasoning_display;
                 self.ui = self.runtime.config().ui;
                 if self.ui.reasoning_display != display {
-                    let parked = self.parked.iter_mut().map(|(chat, _)| chat);
-                    for chat in self.chat.iter_mut().chain(parked) {
-                        chat.open = None;
+                    for session in self.shown.iter_mut().chain(&mut self.parked) {
+                        session.chat.open = None;
                     }
                 }
                 return Ok(());
@@ -1482,7 +1483,7 @@ impl App {
             self.dock = None;
         }
         let started = self.now();
-        if let Some(chat) = &mut self.chat {
+        if let Some(chat) = self.chat_mut() {
             chat.edit = None;
             chat.live = Some(Live::new(generate, started));
         }
@@ -1612,7 +1613,7 @@ impl App {
             StreamEvent::Refused { request, error } => self.answer(request, Err(error)),
             StreamEvent::Refreshed { chat_id } => {
                 let runtime = Arc::clone(&self.runtime);
-                let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
+                let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
                 if shown {
                     self.refresh();
                 } else if let Some(chat) = self.open_chat_mut(&chat_id) {
@@ -1650,7 +1651,7 @@ impl App {
     }
 
     fn report_on(&mut self, chat_id: &str, report: Report) {
-        let shown = self.chat.as_ref().is_some_and(|chat| chat.id == chat_id);
+        let shown = self.chat().is_some_and(|chat| chat.id == chat_id);
         match self.open_chat_mut(chat_id) {
             Some(chat) if !shown => chat.note(report),
             _ => self.show(report),
@@ -1768,11 +1769,10 @@ impl App {
         let Some(turn) = turn else {
             return;
         };
-        if self.chat.as_ref().is_some_and(|chat| chat.id == chat_id) {
+        if self.chat().is_some_and(|chat| chat.id == chat_id) {
             return self.put(turn);
         }
-        let mut held = self.parked.iter_mut().chain(&mut self.temporary);
-        if let Some((chat, transcript)) = held.find(|(chat, _)| chat.id == chat_id) {
+        if let Some(Session { chat, transcript }) = self.open_session_mut(chat_id) {
             rename_in(transcript, &chat.put(turn));
         }
     }
@@ -1855,8 +1855,8 @@ impl App {
     }
 
     fn close_all(&mut self) -> Result<(), String> {
-        let held = self.parked.drain(..).chain(self.temporary.take()).map(|(chat, _)| chat);
-        let chats: Vec<Chat> = self.chat.take().into_iter().chain(held).collect();
+        let held = self.parked.drain(..).chain(self.temporary.take());
+        let chats: Vec<Chat> = self.shown.take().into_iter().chain(held).map(|session| session.chat).collect();
         for chat in &chats {
             if chat.live.is_some() {
                 let _ = self.runtime.cancel_streaming(&chat.id);

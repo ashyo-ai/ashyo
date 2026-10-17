@@ -218,7 +218,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "message 1")]));
     new_chat(&mut app);
     settle(&mut app);
-    let (parked, _) = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
+    let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
     let said: Vec<&str> =
         (parked.view.turns.iter()).filter_map(|turn| Some(&**turn.message.as_ref()?.content)).collect();
     assert_eq!((said, parked.pending.is_none()), (vec!["message 0", "message 2"], true), "a delete lands once parked");
@@ -233,7 +233,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let x = column_of(&row(&empty, y), "No messages yet.");
     command(&mut app, "/close");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.chat.is_none(), "the picker goes down at once");
+    assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once");
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(row(&buffer, y), format!("{}Opening Tea…", " ".repeat(x.into())));
     assert_eq!(fg_at(&buffer, x, y), fg_at(&empty, x, y), "muted as the empty transcript is");
@@ -247,7 +247,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     opened(&mut app);
     assert!(held.holding(), "the chat opened with its metadata unanswered");
     assert_eq!(held.arrived(), "/api/extra/true_max_context_length");
-    let size = |app: &App| app.chat.as_ref().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
+    let size = |app: &App| app.chat().and_then(|chat| chat.status.usage).and_then(|usage| usage.size);
     assert!(shown_chat(&app).id == id && size(&app).is_none());
     assert_eq!(composer(&app), "/tree", "opened, what was typed is still there");
     type_text(&mut app, "!");
@@ -295,7 +295,7 @@ fn each_request_returns_at_once_and_answers_in_its_surface() {
     let gone = saved_chat(&app, "Gone too");
     app.runtime.delete_chat(&gone).unwrap();
     app.perform(Action::OpenChat(gone.clone()));
-    assert!(app.chat.is_none(), "the temporary chat steps aside");
+    assert!(app.chat().is_none(), "the temporary chat steps aside");
     assert_shows(&mut app, &format!("Opening {gone}…"));
     opened(&mut app);
     assert_eq!(failure(&mut app).as_deref(), Some("Chat not found."));
@@ -339,7 +339,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
             arrive(&mut app, id);
         }
         assert_eq!(shown_chat(&app).id, newer, "{name}: the newest pick is shown");
-        assert_eq!(app.parked.iter().map(|(chat, _)| &chat.id).collect::<Vec<_>>(), [&older], "{name}");
+        assert_eq!(app.parked.iter().map(|session| &session.chat.id).collect::<Vec<_>>(), [&older], "{name}");
     }
 
     let (mut app, _events) = start("open-races");
@@ -358,7 +358,7 @@ fn an_open_lands_by_the_picks_whatever_its_order_or_what_came_between() {
     ctrl(&mut app, 'c');
     wait_until(&mut app, |app| app.quit);
     arrive(&mut app, &later);
-    assert!(app.chat.is_none() && app.parked.is_empty(), "after a quit nothing lands");
+    assert!(app.chat().is_none() && app.parked.is_empty(), "after a quit nothing lands");
 }
 
 #[test]
@@ -513,10 +513,10 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     type_text(&mut app, "q");
     assert!(!app.quit, "the box owns the keys");
     press(&mut app, &[KeyCode::Backspace, KeyCode::Enter]);
-    assert!(app.chat.is_none() && !app.boxes.is_empty(), "nothing with nothing");
+    assert!(app.chat().is_none() && !app.boxes.is_empty(), "nothing with nothing");
     type_text(&mut app, "  ");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.chat.is_none(), "blanks name nothing");
+    assert!(app.chat().is_none(), "blanks name nothing");
     press(&mut app, &[KeyCode::Esc]);
     type_text(&mut app, "Book  club");
     press(&mut app, &[KeyCode::Enter]);
@@ -546,7 +546,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     );
     assert_eq!(rows[..3], ["❯ Tea party", "  Garden tea", "  Picnic"]);
     press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.chat.is_none(), "the picker goes down at once, the chat still opening");
+    assert!(app.boxes.is_empty() && app.chat().is_none(), "the picker goes down at once, the chat still opening");
     opened(&mut app);
     assert!(
         shown_chat(&app).name() == "Garden tea" && app.boxes.is_empty() && app.focus == Focus::Composer,
@@ -674,9 +674,9 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     press(&mut app, &[KeyCode::Tab, KeyCode::Enter]);
     assert_eq!(shown_chat(&app).id, shown, "the shown chat deleted, the one shown before it is shown");
     assert!(matches!(app.boxes.last(), Some(Surface::Picker(_))), "the picker stays up");
-    assert!(app.parked.iter().all(|(chat, _)| chat.id != doomed));
+    assert!(app.parked.iter().all(|session| session.chat.id != doomed));
     press(&mut app, &[KeyCode::Esc]);
-    while app.chat.is_some() {
+    while app.chat().is_some() {
         command(&mut app, "/close");
     }
     assert!(matches!(app.boxes[..], [Surface::Picker(_)]) && app.focus == Focus::Composer, "the last close opens it");
@@ -701,7 +701,7 @@ fn the_picker_opens_or_creates_chats_and_runs_their_actions() {
     assert_eq!(failure(&mut app).as_deref(), Some(SAVING), "a delete is refused");
     assert_eq!(picker_rows(&mut app)[0], "Held", "and the row stays");
     press(&mut app, &[KeyCode::Enter]);
-    assert!(app.boxes.is_empty() && app.chat.is_none() && !app.opening.is_empty(), "an open still starts");
+    assert!(app.boxes.is_empty() && app.chat().is_none() && !app.opening.is_empty(), "an open still starts");
     app.runtime.flush();
     opened(&mut app);
     assert!(shown_chat(&app).id == held && transcript(&app) == ["Hello."], "and lands once the write is done");

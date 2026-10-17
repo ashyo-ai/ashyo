@@ -194,7 +194,7 @@ impl App {
     }
 
     fn column(&self) -> u16 {
-        self.chat.as_ref().map_or(0, |chat| chat.column(&self.ui)) as u16
+        self.chat().map_or(0, |chat| chat.column(&self.ui)) as u16
     }
 
     pub fn reading(&self) -> Option<Page> {
@@ -233,7 +233,7 @@ impl App {
             (None, Some(Report::Failure(message))) => (message.clone(), P.error),
             (None, Some(Report::Notice(message))) => (message.clone(), P.muted),
             (None, None) => {
-                let chat = self.chat.as_ref()?;
+                let chat = self.chat()?;
                 let count = |turns: usize| status::count(turns as i64);
                 match (chat.failure_notice(), chat.view.loading) {
                     (Some(failure), _) => (failure, P.error),
@@ -309,7 +309,7 @@ impl App {
                 line.spans.splice(0..0, [Span::styled("find", fg(P.accent)), Span::raw(" / ")]);
                 line
             }
-            None => status::line(self.chat.as_ref(), area.width.into()),
+            None => status::line(self.chat(), area.width.into()),
         };
         put(frame.buffer_mut(), 0, self.layout.status_top(), &status, area.width);
         self.render_box(frame);
@@ -339,8 +339,7 @@ impl App {
         let (w, _) = self.size;
         let visible = usize::from(self.layout.transcript);
         let region = Rect::new(0, 0, w, self.layout.transcript);
-        if self.chat.is_none() {
-            self.transcript.blocks = Default::default();
+        let Some(view) = self.transcript_mut() else {
             let waiting = match (self.saving.first(), self.opening.last()) {
                 (Some((_, name)), _) => Some(format!("Saving {name}…")),
                 (None, Some((_, name))) => Some(format!("Opening {name}…")),
@@ -351,13 +350,14 @@ impl App {
                 put(frame.buffer_mut(), self.transcript_x(), 0, &line, w.saturating_sub(self.transcript_x()));
             }
             return;
+        };
+        if view.current >= view.matches.len() {
+            view.current = 0;
         }
+        let follow = view.follow;
         self.lay_out_transcript();
-        if self.transcript.follow {
+        if follow {
             self.follow(visible);
-        }
-        if self.transcript.current >= self.transcript.matches.len() {
-            self.transcript.current = 0;
         }
         let mut shown = self.window(visible);
         if self.menu.is_some() && !shown.iter().any(|(_, row, _)| row.marked) {
@@ -369,7 +369,7 @@ impl App {
         let bar = left - TRANSCRIPT_GUTTER;
         let text = self.transcript_width() as u16;
         let bounds = self.selection_bounds().filter(|_| self.selection.on);
-        let view = &self.transcript;
+        let (top, total) = self.transcript().map_or((0, 0), |view| (view.top, view.blocks.total()));
         let buffer = frame.buffer_mut();
         for (i, (spot, row, lit)) in shown.iter().enumerate() {
             let y = i as u16;
@@ -402,7 +402,7 @@ impl App {
                 }
             }
         }
-        scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, view.top, view.blocks.total());
+        scrollbar(buffer, Rect { height: self.layout.transcript, ..region }, top, total);
         let anchor = shown.iter().position(|(_, row, _)| row.marked);
         if let (Some(menu), Some(y)) = (&mut self.menu, anchor) {
             menu.popup.draw(buffer, region, (left, y as u16));

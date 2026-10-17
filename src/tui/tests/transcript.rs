@@ -442,13 +442,13 @@ fn a_finished_reply_keeps_a_window_scrolled_into_its_card() {
     app.handle_event(delta(&id, reply.id, &content));
     draw(&mut app, 80, 24);
     app.scroll_transcript(-10);
-    let (top, row) = (app.transcript.top, app.transcript.anchor.as_ref().unwrap().1);
-    assert_eq!(app.transcript.anchor.as_ref().unwrap().0, chat::Key::Live);
+    let (top, row) = (shown_transcript(&app).top, shown_transcript(&app).anchor.as_ref().unwrap().1);
+    assert_eq!(shown_transcript(&app).anchor.as_ref().unwrap().0, chat::Key::Live);
     reply.message.as_mut().unwrap().content = Arc::new(content.into());
     app.handle_event(turn_event!(Finished, &id, reply.clone()));
     draw(&mut app, 80, 24);
-    assert_eq!(app.transcript.anchor, Some((chat::Key::Turn(reply.id), row)));
-    assert_eq!(app.transcript.top, top, "the window stays on the reply rather than going back to row 0");
+    assert_eq!(shown_transcript(&app).anchor, Some((chat::Key::Turn(reply.id), row)));
+    assert_eq!(shown_transcript(&app).top, top, "the window stays on the reply rather than going back to row 0");
 }
 
 #[test]
@@ -520,46 +520,50 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     }
     assert_eq!(text_row(&buffer, newest as u16 - 2), "", "a blank between cards");
     assert_eq!(shown_chat(&app).marked(), Some(29));
-    let blocks = &app.transcript.blocks;
+    let blocks = &shown_transcript(&app).blocks;
     let starts: Vec<usize> = (0..blocks.len()).map(|at| blocks.start(at)).collect();
     let last = blocks.total() - usize::from(app.layout.transcript);
     press(&mut app, &[KeyCode::Up]);
-    assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(28), starts[28].min(last)));
+    assert_eq!((shown_chat(&app).marked(), shown_transcript(&app).top), (Some(28), starts[28].min(last)));
     press(&mut app, &[KeyCode::Down]);
     app.handle_event(turn_event!(Append, &id, add_user_turn(&app, &id, "message 30")));
     assert_eq!(shown_chat(&app).marked(), Some(29), "a mark on the last message stays put as one is appended");
     chord(&mut app, KeyCode::Down, KeyModifiers::CONTROL);
     assert_eq!(shown_chat(&app).marked(), None, "leaving the transcript clears the mark");
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
-    assert_eq!((app.focus, app.transcript.top), (Focus::Composer, 0), "from the composer, ctrl+home scrolls");
+    assert_eq!((app.focus, shown_transcript(&app).top), (Focus::Composer, 0), "from the composer, ctrl+home scrolls");
     to_transcript(&mut app);
     assert_eq!(shown_chat(&app).marked(), Some(30), "entering the transcript marks the last message");
     press(&mut app, &[KeyCode::Down, KeyCode::Down]);
     assert_eq!(
-        (shown_chat(&app).marked(), app.transcript.top),
+        (shown_chat(&app).marked(), shown_transcript(&app).top),
         (Some(2), 0),
         "a message in the window leaves it still"
     );
     for code in [KeyCode::Char('g'), KeyCode::Char('G')] {
         press(&mut app, &[code]);
-        let place = (shown_chat(&app).marked(), app.transcript.top, app.transcript.pinned);
+        let place = (shown_chat(&app).marked(), shown_transcript(&app).top, shown_transcript(&app).pinned);
         assert_eq!(place, (Some(2), 0, false), "{code:?} is unbound");
     }
     for (code, pinned) in [(KeyCode::End, true), (KeyCode::Home, false)] {
         press(&mut app, &[code]);
         draw(&mut app, 80, 24);
         assert_eq!(
-            (app.transcript.pinned, app.transcript.top == 0, shown_chat(&app).marked()),
+            (shown_transcript(&app).pinned, shown_transcript(&app).top == 0, shown_chat(&app).marked()),
             (pinned, !pinned, Some(2)),
             "{code:?} scrolls only"
         );
     }
     let visible = usize::from(app.layout.transcript);
     press(&mut app, &[KeyCode::Down; 4]);
-    assert_eq!((shown_chat(&app).marked(), app.transcript.top), (Some(6), 0), "still while each is wholly in it");
+    assert_eq!(
+        (shown_chat(&app).marked(), shown_transcript(&app).top),
+        (Some(6), 0),
+        "still while each is wholly in it"
+    );
     press(&mut app, &[KeyCode::Down]);
     assert_eq!(
-        (shown_chat(&app).marked(), app.transcript.top),
+        (shown_chat(&app).marked(), shown_transcript(&app).top),
         (Some(7), starts[7] - visible / 4),
         "one past the bottom lands a quarter down the window, the end of the one before above it"
     );
@@ -568,12 +572,12 @@ fn the_mark_jumps_between_messages_and_the_window_follows() {
     press(&mut app, &[KeyCode::Up]);
     let marked = shown_chat(&app).marked().unwrap();
     assert_eq!(
-        (marked > 20, app.transcript.top),
+        (marked > 20, shown_transcript(&app).top),
         (true, starts[marked] - visible / 4),
         "off screen, the jump counts from the window's top: {marked}"
     );
     chord(&mut app, KeyCode::End, KeyModifiers::CONTROL);
-    assert_eq!((shown_chat(&app).marked(), app.transcript.pinned), (Some(30), true));
+    assert_eq!((shown_chat(&app).marked(), shown_transcript(&app).pinned), (Some(30), true));
 }
 
 #[test]
@@ -602,9 +606,9 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
-    let place = |app: &App| (shown_chat(app).selection(), app.transcript.top);
+    let place = |app: &App| (shown_chat(app).selection(), shown_transcript(app).top);
     let first_row = |app: &App, turn: usize| {
-        app.transcript.blocks.start(shown_chat(app).block_at(&app.transcript.blocks, turn).unwrap())
+        shown_transcript(app).blocks.start(shown_chat(app).block_at(&shown_transcript(app).blocks, turn).unwrap())
     };
     chord(&mut app, KeyCode::Up, KeyModifiers::SHIFT);
     let buffer = draw(&mut app, 80, 24);
@@ -614,7 +618,7 @@ fn shift_selects_a_range_that_every_movement_key_extends() {
         [false, false, true, true, true, true],
         "anchored at the mark, the mark one up, each message in the range drawn as the marked one"
     );
-    let top = app.transcript.top;
+    let top = shown_transcript(&app).top;
     press(&mut app, &[KeyCode::Up; 3]);
     assert_eq!(place(&app), (Some((25, 29)), top), "plain up extends it, the window still while the mark is in it");
     press(&mut app, &[KeyCode::Up; 5]);
@@ -725,7 +729,7 @@ fn off_screen_the_mark_jumps_from_the_turn_at_the_windows_top() {
     set_live(&mut app, Generate::Send(String::new()));
     to_transcript(&mut app);
     draw(&mut app, 80, 24);
-    let blocks = &app.transcript.blocks;
+    let blocks = &shown_transcript(&app).blocks;
     let turn = |k| blocks.start(shown_chat(&app).block_at(blocks, k).unwrap());
     let block = |key| blocks.start(blocks.position(&key).unwrap());
     let live = block(Key::Live);
@@ -764,16 +768,17 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert_eq!((row(&buffer, 23), fg_at(&buffer, 0, 23)), ("find / MESSAGE 1".to_owned(), P.accent));
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.search.is_none());
-    let (blocks, turns) = (&app.transcript.blocks, shown_chat(&app).turns());
+    let (blocks, turns) = (&shown_transcript(&app).blocks, shown_chat(&app).turns());
     let block = |message: &Uuid| {
         let turn = turns.iter().find(|turn| turn.message.as_ref().unwrap().id == *message).unwrap();
         blocks.start(blocks.position(&super::chat::Key::Turn(turn.id)).unwrap())
     };
-    let found: Vec<usize> = app.transcript.matches.iter().map(|(_, message, line)| block(message) + 1 + line).collect();
+    let found: Vec<usize> =
+        shown_transcript(&app).matches.iter().map(|(_, message, line)| block(message) + 1 + line).collect();
     assert_eq!(found.len(), 11, "message 1 and message 10 to 19, whatever the case");
-    assert_eq!(app.transcript.top, found[0]);
+    assert_eq!(shown_transcript(&app).top, found[0]);
     let buffer = draw(&mut app, 80, 24);
-    let y = (found[0] - app.transcript.top) as u16;
+    let y = (found[0] - shown_transcript(&app).top) as u16;
     assert_eq!(text_row(&buffer, y), "      message 1", "at the card column of #30");
     assert_eq!(
         (buffer[(6, y)].bg, buffer[(6, y)].fg),
@@ -783,12 +788,12 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
     assert!(buffer[(6, y)].modifier.contains(Modifier::BOLD));
     assert_eq!((buffer[(5, y)].bg, buffer[(15, y)].bg), (P.base, P.base), "only the run that matches");
     for (current, look) in [(1, (P.search, P.search_text)), (99, (P.accent, P.on_accent))] {
-        app.transcript.current = current;
+        app.transcript_mut().expect("a chat is shown").current = current;
         let buffer = draw(&mut app, 80, 24);
         assert_eq!((buffer[(6, y)].bg, buffer[(6, y)].fg), look, "the kept window follows match {current}, clamped");
     }
-    if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - app.transcript.top < 20) {
-        let y = (next - app.transcript.top) as u16;
+    if let Some(&next) = found.iter().find(|&&at| at > found[0] && at - shown_transcript(&app).top < 20) {
+        let y = (next - shown_transcript(&app).top) as u16;
         let search = Color::Rgb(0x44, 0x7b, 0xa7);
         assert_eq!(
             (buffer[(6, y)].bg, buffer[(6, y)].fg),
@@ -797,20 +802,20 @@ fn slash_searches_the_transcript_and_n_steps_through_its_matches() {
         );
     }
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!((app.transcript.current, app.transcript.top), (1, found[1]));
+    assert_eq!((shown_transcript(&app).current, shown_transcript(&app).top), (1, found[1]));
     press(&mut app, &[KeyCode::Char('N'), KeyCode::Char('N')]);
-    assert_eq!(app.transcript.current, 10, "wrapping");
-    assert_eq!(app.transcript.top, found[10].min(app.transcript.blocks.total() - 20));
+    assert_eq!(shown_transcript(&app).current, 10, "wrapping");
+    assert_eq!(shown_transcript(&app).top, found[10].min(shown_transcript(&app).blocks.total() - 20));
     press(&mut app, &[KeyCode::Char('/')]);
     type_text(&mut app, "zebra");
     press(&mut app, &[KeyCode::Esc]);
     assert!(
-        app.search.is_none() && app.transcript.query == "MESSAGE 1",
+        app.search.is_none() && shown_transcript(&app).query == "MESSAGE 1",
         "esc closes the prompt, the search it had stands"
     );
     press(&mut app, &[KeyCode::Char('/'), KeyCode::Enter]);
     let buffer = draw(&mut app, 80, 24);
-    assert!(app.transcript.matches.is_empty(), "a search for nothing");
+    assert!(shown_transcript(&app).matches.is_empty(), "a search for nothing");
     assert!(
         (0..20).all(|y| (0..80).all(|x| ![P.accent, P.search].contains(&buffer[(x, y)].bg))),
         "clears the highlights"
@@ -846,11 +851,11 @@ fn the_marked_messages_actions_open_in_a_menu_and_run() {
         assert_eq!(highlighted(&app).as_deref(), Some(label), "{why}");
     }
     draw(&mut app, 80, 30);
-    let (top, composer_y) = (app.transcript.top, app.layout.composer_top() + 1);
+    let (top, composer_y) = (shown_transcript(&app).top, app.layout.composer_top() + 1);
     app.handle_input(Event::Paste("pasted".to_owned()));
     click(&mut app, 10, composer_y);
     assert_eq!(
-        (composer(&app), app.transcript.top, app.focus),
+        (composer(&app), shown_transcript(&app).top, app.focus),
         ("", top, Focus::Transcript),
         "paste and click do nothing"
     );
@@ -1004,7 +1009,7 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
     press(&mut app, &[KeyCode::Esc]);
     chord(&mut app, KeyCode::Home, KeyModifiers::CONTROL);
     press(&mut app, &[KeyCode::Down]);
-    let blocks = &app.transcript.blocks;
+    let blocks = &shown_transcript(&app).blocks;
     app.place_window(blocks.start(shown_chat(&app).block_at(blocks, 1).unwrap()) + 1);
     press(&mut app, &[KeyCode::Tab]);
     let buffer = draw(&mut app, 80, 24);
@@ -1013,9 +1018,9 @@ fn the_message_menu_opens_at_the_header_inside_the_transcript() {
         ("┃     message 1".to_owned(), "╭".to_owned()),
         "on the first visible row with the header scrolled off"
     );
-    let top = app.transcript.top;
+    let top = shown_transcript(&app).top;
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
-    assert_eq!(app.transcript.top, top, "the wheel does nothing");
+    assert_eq!(shown_transcript(&app).top, top, "the wheel does nothing");
     press(&mut app, &[KeyCode::Esc]);
     mouse(&mut app, MouseEventKind::ScrollDown, 10, 10);
     press(&mut app, &[KeyCode::Tab]);
@@ -1179,7 +1184,8 @@ fn the_activity_row_focuses_the_transcript_and_selects_nothing() {
     drag(&mut app, (4, 0), (10, layout.transcript + 1));
     let (_, head) = app.selection_bounds().unwrap();
     assert!(
-        app.transcript.blocks.start(head.0) + head.1 < app.transcript.top + usize::from(layout.transcript),
+        shown_transcript(&app).blocks.start(head.0) + head.1
+            < shown_transcript(&app).top + usize::from(layout.transcript),
         "the drag stays on the transcript's drawn rows"
     );
 }
@@ -1232,7 +1238,7 @@ fn a_settings_failure_in_a_parked_chat_is_noted_in_its_own_transcript() {
     chmod_auth("parked-refresh-failure", 0o644);
     app.handle_event(StreamEvent::Refreshed { chat_id: parked.clone() });
     assert!(shown_chat(&app).notes.is_empty() && app.notice.is_none(), "not in the shown chat");
-    let (chat, _) = app.parked.iter().find(|(chat, _)| chat.id == parked).unwrap();
+    let Session { chat, .. } = app.parked.iter().find(|session| session.chat.id == parked).unwrap();
     let [note] = &chat.notes[..] else { panic!("one note: {:?}", chat.notes.len()) };
     assert!(matches!(&note.report, Report::Failure(text) if text.contains("permissions 0644")), "{:?}", note.report);
 }
@@ -1281,7 +1287,7 @@ fn a_settings_failure_is_noted_once_in_each_chat_until_its_message_changes_or_a_
     draw(&mut app, 80, 24);
     app.refresh();
     assert_eq!(notice(&app).as_deref(), Some("0606"), "so the next refresh shows it");
-    let (parked, _) = app.parked.iter().find(|(chat, _)| chat.id == second).unwrap();
+    let Session { chat: parked, .. } = app.parked.iter().find(|session| session.chat.id == second).unwrap();
     assert_eq!(modes(parked), ["0644"]);
 
     let (mut app, _events) = start("refresh-failure-unshown");
@@ -1715,7 +1721,7 @@ fn a_search_matches_message_content_never_its_card_or_reasoning() {
     };
     let found = |app: &mut App, query: &str| {
         find(app, query);
-        app.transcript.matches.len()
+        shown_transcript(app).matches.len()
     };
     for query in card.into_iter().chain(["Thinking", "error:"]) {
         assert!(drawn(&app).contains(query) && found(&mut app, query) == 0, "{query:?} is drawn, not content");
@@ -1756,7 +1762,11 @@ fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_wi
     let rendered = blocks_rendered(|| find(&mut app, "hides a needle"));
     let maybe = 4 + (0..200).filter(|&n| marked(n)).count();
     let shown = window_blocks(&mut app);
-    assert_eq!((rendered, app.transcript.matches.len()), (maybe + shown, 4), "the needles, marked-up hay and window");
+    assert_eq!(
+        (rendered, shown_transcript(&app).matches.len()),
+        (maybe + shown, 4),
+        "the needles, marked-up hay and window"
+    );
     let top = |app: &mut App, wraps: usize| {
         let buffer = draw(app, 80, 24);
         let wrapped = super::chat::WRAPPED_BODIES.with(Cell::get) - wraps;
@@ -1784,7 +1794,10 @@ fn a_search_renders_only_what_may_match_keeps_no_rendering_and_wraps_only_the_wi
     assert_eq!(top(&mut app, 0).0, "Turn 150", "wrapping");
     assert_eq!(super::chat::SEARCHED_TURNS.with(Cell::get), searched, "n and N search an unchanged chat no more");
     find(&mut app, "");
-    assert!(app.transcript.matches.is_empty() && app.transcript.query.is_empty(), "an empty search clears");
+    assert!(
+        shown_transcript(&app).matches.is_empty() && shown_transcript(&app).query.is_empty(),
+        "an empty search clears"
+    );
 }
 
 #[test]
@@ -1924,7 +1937,7 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
         turn.unwrap().message.unwrap().id
     };
     let deleted = message(&app, "needle 2");
-    app.transcript.current = 4;
+    app.transcript_mut().expect("a chat is shown").current = 4;
     app.perform(Action::DeleteTurns(vec![turn_id(&app, "needle 2")]));
     settle(&mut app);
     let buffer = draw(&mut app, 80, 24);
@@ -1933,17 +1946,18 @@ fn n_steps_through_current_matches_after_an_edit_or_delete() {
     assert_eq!(buffer[(x, y)].bg, P.accent, "the current match stays current on its copy");
     let (edited_turn, edited) = (turn_id(&app, "needle 3"), message(&app, "needle 3"));
     press(&mut app, &[KeyCode::Char('n')]);
-    let found = |app: &App, id: Uuid| app.transcript.matches.iter().filter(|(_, message, _)| *message == id).count();
-    assert_eq!((app.transcript.matches.len(), found(&app, deleted)), (4, 0), "the deleted message's are gone");
+    let found =
+        |app: &App, id: Uuid| shown_transcript(app).matches.iter().filter(|(_, message, _)| *message == id).count();
+    assert_eq!((shown_transcript(&app).matches.len(), found(&app, deleted)), (4, 0), "the deleted message's are gone");
     app.perform(Action::EditMessage(edited_turn, edited, "One needle.\n\nNo match.\n\nTwo needles.".to_owned()));
     let copy = shown_chat(&app).turns()[2].message.clone().unwrap().id;
     assert_ne!(copy, edited, "the shared message edited on a copy of its own");
     press(&mut app, &[KeyCode::Char('N')]);
-    assert_eq!(app.transcript.matches.len(), 5);
-    assert_eq!(app.transcript.matches.iter().filter(|(_, message, _)| *message == copy).count(), 2, "re-found");
+    assert_eq!(shown_transcript(&app).matches.len(), 5);
+    assert_eq!(shown_transcript(&app).matches.iter().filter(|(_, message, _)| *message == copy).count(), 2, "re-found");
     for _ in 0..5 {
         press(&mut app, &[KeyCode::Char('n')]);
-        let (_, message, line) = app.transcript.matches[app.transcript.current];
+        let (_, message, line) = shown_transcript(&app).matches[shown_transcript(&app).current];
         let buffer = draw(&mut app, 80, 24);
         let said = &shown_chat(&app).turns().iter().find_map(|turn| turn.message.clone().filter(|m| m.id == message));
         let first = said.as_ref().unwrap().content.split("\n\n").nth(line / 2).unwrap().to_owned();
@@ -1968,13 +1982,13 @@ fn a_swipe_on_a_turn_read_through_a_link_leaves_its_matches_on_the_alternate_it_
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "needle");
-    assert_eq!(app.transcript.matches.len(), 1);
+    assert_eq!(shown_transcript(&app).matches.len(), 1);
     app.perform(Action::CycleTurn(reply, ashyo::runtime::Direction::Left));
     settle(&mut app);
     let shown = shown_chat(&app).turns()[0].message.clone().unwrap();
     assert_eq!(*shown.content, "other words");
     assert!(
-        app.transcript.matches.iter().all(|(_, message, _)| *message != shown.id),
+        shown_transcript(&app).matches.iter().all(|(_, message, _)| *message != shown.id),
         "no match on the shown alternate"
     );
 }
@@ -1996,7 +2010,7 @@ fn a_copy_that_lands_while_its_chat_is_parked_renames_the_parked_transcript() {
     let copy = app.runtime.edit_message(&id, said_turn, said, "needle there").unwrap();
     assert!(copy.was.is_some());
     app.handle_event(StreamEvent::Finished { chat_id: id.clone(), turn: copy.clone() });
-    let (_, transcript) = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
+    let Session { transcript, .. } = app.parked.iter().find(|session| session.chat.id == id).unwrap();
     assert!(!transcript.matches.is_empty() && transcript.matches.iter().all(|(turn, _, _)| *turn == copy.id));
 }
 
@@ -2049,12 +2063,12 @@ fn n_finds_matches_an_edit_added_after_an_empty_search() {
     draw(&mut app, 80, 24);
     to_transcript(&mut app);
     find(&mut app, "needle");
-    assert!(app.transcript.matches.is_empty());
+    assert!(shown_transcript(&app).matches.is_empty());
     let turn = shown_chat(&app).turns()[3].clone();
     let message = turn.message.unwrap();
     app.perform(Action::EditMessage(turn.id, message.id, "A needle.".to_owned()));
     press(&mut app, &[KeyCode::Char('n')]);
-    assert_eq!(app.transcript.matches, [(turn.id, message.id, 0)], "the edit's match is found");
+    assert_eq!(shown_transcript(&app).matches, [(turn.id, message.id, 0)], "the edit's match is found");
     assert_eq!(text_row(&draw(&mut app, 80, 24), 0), "      A needle.", "and stepped to");
 }
 
@@ -2216,8 +2230,8 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
         let mut view = app.runtime.chat_view(&id).unwrap();
         view.turns.drain(..view.turns.len() - 3);
         (view.above, view.loading) = (above, Some(Loading::Path(3, 12)));
-        app.chat = Some(chat::Chat::viewed(&app.runtime, id.clone(), view).unwrap());
-        app.transcript = Default::default();
+        let chat = chat::Chat::viewed(&app.runtime, id.clone(), view).unwrap();
+        app.shown = Some(Session { chat, transcript: Transcript::default() });
     };
     let top = |app: &mut App| row(&draw(app, 80, 24), 0).trim_start().to_owned();
     partial(&mut app, 9);
@@ -2228,7 +2242,7 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     let before = counts();
     app.handle_event(StreamEvent::Loaded { chat_id: id.clone() });
     let parked = |app: &App| {
-        let (chat, transcript) = app.parked.iter().find(|(chat, _)| chat.id == id)?;
+        let Session { chat, transcript } = app.parked.iter().find(|session| session.chat.id == id)?;
         Some((chat.turns().len(), transcript.blocks.len()))
     };
     wait_until(&mut app, |app| parked(app) == Some((12, 12)));
@@ -2244,7 +2258,11 @@ fn turns_arriving_above_keep_the_view_and_number_from_the_stored_count() {
     assert_eq!(counts().1, merged.1, "a full layout reads the profiles the worker cached");
     let fresh = chat::Chat::open(&app.runtime, id.clone()).unwrap().blocks(&look);
     let heights = |blocks: &chat::Blocks| (0..9).map(|at| blocks.height(at)).collect::<Vec<_>>();
-    assert_eq!(heights(&app.transcript.blocks), heights(&fresh), "with the heights a layout from scratch gives");
+    assert_eq!(
+        heights(&shown_transcript(&app).blocks),
+        heights(&fresh),
+        "with the heights a layout from scratch gives"
+    );
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
     assert!(top(&mut app).starts_with("#1 "), "the first message above it");

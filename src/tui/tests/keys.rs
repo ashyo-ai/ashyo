@@ -217,25 +217,25 @@ fn the_wheel_scrolls_what_is_under_the_pointer() {
     press(&mut app, &[KeyCode::Esc]);
     chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
-    let bottom = app.transcript.top;
-    assert!(app.transcript.pinned && bottom > 0);
+    let bottom = shown_transcript(&app).top;
+    assert!(shown_transcript(&app).pinned && bottom > 0);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
-    assert_eq!((app.transcript.top, app.transcript.pinned), (bottom - 3, false));
+    assert_eq!((shown_transcript(&app).top, shown_transcript(&app).pinned), (bottom - 3, false));
     draw(&mut app, 80, 24);
-    assert_eq!(app.transcript.top, bottom - 3, "the window holds its place");
+    assert_eq!(shown_transcript(&app).top, bottom - 3, "the window holds its place");
     mouse(&mut app, MouseEventKind::ScrollDown, 5, 23);
-    assert_eq!(app.transcript.top, bottom, "the status row scrolls the transcript");
+    assert_eq!(shown_transcript(&app).top, bottom, "the status row scrolls the transcript");
     for n in 0..9 {
         type_text(&mut app, &format!("line {n}"));
         chord(&mut app, KeyCode::Enter, KeyModifiers::SHIFT);
     }
     draw(&mut app, 80, 24);
-    let (top, bottom) = (app.layout.composer_top(), app.transcript.top);
+    let (top, bottom) = (app.layout.composer_top(), shown_transcript(&app).top);
     assert_eq!(app.composer_offset, 5);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, top + 2);
     let buffer = draw(&mut app, 80, 24);
     assert_eq!(
-        (app.composer_offset, app.transcript.top),
+        (app.composer_offset, shown_transcript(&app).top),
         (2, bottom),
         "the composer's window moves, the transcript stays"
     );
@@ -558,7 +558,7 @@ fn shutdown_closes_the_open_chat_or_reports_the_failure() {
     fs::remove_dir_all(&chats).unwrap();
     fs::write(&chats, "").unwrap();
     let message = app.shutdown().unwrap_err();
-    assert!(message.starts_with("Could not save User / Assistant: ") && app.chat.is_none(), "{message}");
+    assert!(message.starts_with("Could not save User / Assistant: ") && app.chat().is_none(), "{message}");
     assert!(app.runtime.saving().contains(&id), "still unwritten");
     assert_eq!(app.shutdown(), Ok(()));
 }
@@ -667,7 +667,7 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     command(&mut app, "/rename    ");
     assert!(refused(&mut app).is_some(), "a name is required");
     let second = new_chat(&mut app);
-    assert!(second != first && app.parked[0].0.id == first, "the first left as it is");
+    assert!(second != first && app.parked[0].chat.id == first, "the first left as it is");
     app.runtime.with_chat(&second, |chat| chat.streaming = true).unwrap();
     command(&mut app, "/close");
     assert!(refused(&mut app).is_some(), "streaming");
@@ -693,12 +693,12 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     command(&mut app, "/chat temp");
     let id = new_chat(&mut app);
     assert_eq!(app.parked.len(), 1, "switching away discards it");
-    assert_eq!(app.parked[0].0.id, first);
+    assert_eq!(app.parked[0].chat.id, first);
 
     let long = chat_with_turns(&mut app, 30);
     draw(&mut app, 80, 24);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, 5);
-    let offset = app.transcript.top;
+    let offset = shown_transcript(&app).top;
     command(&mut app, "/inspector");
     set_live(&mut app, Generate::Send(String::new()));
     open_chat(&mut app, &id);
@@ -708,8 +708,8 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     let reply = add_model_turn(&app, &long, "", "");
     app.handle_event(turn_event!(Start, &long, reply.clone()));
     app.handle_event(delta(&long, reply.id, "Once upon"));
-    let parked = app.parked.iter().find(|(chat, _)| chat.id == long).unwrap();
-    assert_eq!(parked.0.live.as_ref().unwrap().content, "Once upon", "it goes on");
+    let parked = app.parked.iter().find(|session| session.chat.id == long).unwrap();
+    assert_eq!(parked.chat.live.as_ref().unwrap().content, "Once upon", "it goes on");
     ctrl(&mut app, 'c');
     ctrl(&mut app, 'c');
     assert!(!app.quit && app.quit_prompt.is_some(), "a generation in any chat asks");
@@ -718,11 +718,11 @@ fn the_chat_commands_manage_the_open_and_temporary_chats() {
     open_chat(&mut app, &long);
     let chat = shown_chat(&app);
     assert!(chat.id == long && chat.inspector, "its state kept");
-    assert!(app.transcript.top == offset && !app.transcript.pinned, "its window kept");
+    assert!(shown_transcript(&app).top == offset && !shown_transcript(&app).pinned, "its window kept");
     assert_shows(&mut app, "  Once upon");
-    let parked = app.parked.iter().find(|(chat, _)| chat.id == id).unwrap();
+    let parked = app.parked.iter().find(|session| session.chat.id == id).unwrap();
     assert_eq!(
-        parked.0.notes.last().map(|note| &note.report),
+        parked.chat.notes.last().map(|note| &note.report),
         Some(&Report::Failure("API key is required.".to_owned())),
         "a failure in a parked chat is its transcript's row"
     );
@@ -741,7 +741,7 @@ fn a_chat_that_cannot_be_created_leaves_the_shown_chat_and_nothing_behind() {
     chmod_auth("create-failure", 0o644);
     for text in ["/new", "/chat temp"] {
         command(&mut app, text);
-        assert_eq!(app.chat.as_ref().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
+        assert_eq!(app.chat().map(|chat| &chat.id), Some(&shown), "{text} leaves the shown chat");
         let notice = app.notice.take();
         assert!(matches!(&notice, Some(Report::Failure(text)) if text.contains("permissions 0644")), "{notice:?}");
         assert!(shown_chat(&app).notes.is_empty() && app.parked.is_empty() && app.temporary.is_none());

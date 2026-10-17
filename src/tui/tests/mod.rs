@@ -32,7 +32,8 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use super::app::{
-    Action, App, Awaiting, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, VIEWED_TREES,
+    Action, App, Awaiting, Failure, Focus, Generate, ListModels, Listing, Live, REFRESHED_CHATS, Report, Transcript,
+    VIEWED_TREES,
 };
 use super::board::{
     ACCOUNT_DELETION, ADD_ACCOUNT, Board, CANCEL_LOGIN, Content, DELETE_ENTRY, LINED_ROWS, LOG_IN_BROWSER,
@@ -55,6 +56,7 @@ use super::markdown::{Flags, Rendering};
 use super::picker::{EXPORT, IMPORT, Mode, Row};
 use super::popup::Popup;
 use super::scroll::MARKER_WIDTH;
+use super::session::Session;
 use super::settings::{CATEGORIES, Category, Login, NO_ACCOUNT, Settings};
 use super::surface::Surface;
 use super::terminal;
@@ -135,11 +137,15 @@ fn opened(app: &mut App) {
 }
 
 fn shown_chat(app: &App) -> &super::chat::Chat {
-    app.chat.as_ref().expect("a chat is shown")
+    app.chat().expect("a chat is shown")
 }
 
 fn shown_chat_mut(app: &mut App) -> &mut super::chat::Chat {
-    app.chat.as_mut().expect("a chat is shown")
+    app.chat_mut().expect("a chat is shown")
+}
+
+fn shown_transcript(app: &App) -> &Transcript {
+    app.transcript().expect("a chat is shown")
 }
 
 fn set_live(app: &mut App, generate: Generate) {
@@ -337,7 +343,7 @@ fn take_report(app: &mut App) -> Option<Report> {
     if let Some(report) = app.notice.take() {
         return Some(report);
     }
-    app.chat.as_mut().and_then(|chat| chat.notes.pop()).map(|note| note.report)
+    app.chat_mut().and_then(|chat| chat.notes.pop()).map(|note| note.report)
 }
 
 fn failure(app: &mut App) -> Option<String> {
@@ -667,7 +673,7 @@ fn mark(app: &mut App, index: usize) {
 fn mark_at_top(app: &mut App, index: usize) {
     mark(app, index);
     app.lay_out_transcript();
-    let blocks = &app.transcript.blocks;
+    let blocks = &shown_transcript(app).blocks;
     app.place_window(blocks.start(shown_chat(app).block_at(blocks, index).unwrap()));
 }
 

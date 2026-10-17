@@ -18,6 +18,7 @@ mod picker;
 mod popup;
 mod scroll;
 mod search;
+mod session;
 mod settings;
 mod status;
 mod surface;

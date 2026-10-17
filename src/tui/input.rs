@@ -22,6 +22,7 @@ use super::field::Target;
 use super::format::{self, clusters};
 use super::markdown::Fenced;
 use super::scroll::{WHEEL_STEP, moved};
+use super::session::Session;
 use super::surface::Surface;
 
 const PAIR_WINDOW: Duration = Duration::from_millis(500);
@@ -177,8 +178,9 @@ impl App {
             return self.open_history_dock();
         }
         if control(&key, 'o') {
-            if let Some(chat) = &mut self.chat {
-                chat.toggle_reasoning(self.ui.reasoning_display);
+            let display = self.ui.reasoning_display;
+            if let Some(chat) = self.chat_mut() {
+                chat.toggle_reasoning(display);
             }
             return;
         }
@@ -257,10 +259,10 @@ impl App {
     }
 
     fn transcript_text(&self) -> String {
-        let (Some(chat), Some((start, end))) = (&self.chat, self.selection_bounds()) else {
+        let (Some(Session { chat, transcript }), Some((start, end))) = (&self.shown, self.selection_bounds()) else {
             return String::new();
         };
-        let blocks = &self.transcript.blocks;
+        let blocks = &transcript.blocks;
         let look = self.look();
         let built: Vec<Rows> = (start.0..=end.0).map(|at| chat.block_rows(&blocks.list()[at], &look)).collect();
         let mut slices: Vec<(usize, usize, usize, usize)> = Vec::new();
@@ -430,8 +432,8 @@ impl App {
 
     fn derive_dock(&mut self) {
         let open = self.dock.is_some();
-        let temporary = self.chat.as_ref().is_some_and(|chat| chat.view.temporary);
-        let inspector = self.chat.as_ref().is_some_and(|chat| chat.inspector);
+        let temporary = self.chat().is_some_and(|chat| chat.view.temporary);
+        let inspector = self.chat().is_some_and(|chat| chat.inspector);
         let source = self.dock.take().map(|dock| dock.source);
         let text = self.composer.text();
         self.dock = match source {
@@ -466,7 +468,7 @@ impl App {
     }
 
     fn open_model_picker(&mut self) {
-        let Some(chat) = &self.chat else {
+        let Some(chat) = self.chat() else {
             return self.fail(Failure::refusal(self.no_chat()));
         };
         if self.dock_room() == 0 {
@@ -601,7 +603,7 @@ impl App {
     pub fn set_focus(&mut self, focus: Focus) {
         if focus != self.focus
             && ![focus, self.focus].contains(&Focus::Prompt)
-            && let Some(chat) = &mut self.chat
+            && let Some(chat) = self.chat_mut()
         {
             chat.reset_mark(focus == Focus::Transcript);
         }
@@ -613,7 +615,7 @@ impl App {
     }
 
     fn escape(&mut self) {
-        if let Some(chat) = self.chat.as_mut().filter(|chat| chat.anchor.is_some()) {
+        if let Some(chat) = self.chat_mut().filter(|chat| chat.anchor.is_some()) {
             chat.anchor = None;
             return;
         }
@@ -648,9 +650,7 @@ impl App {
             Focus::Composer if self.composer_overflows() => {
                 self.scroll_composer(rows(self.layout.body));
             }
-            Focus::Transcript
-                if self.chat.as_ref().is_some_and(|chat| chat.anchor.is_some() && chat.edit.is_none()) =>
-            {
+            Focus::Transcript if self.chat().is_some_and(|chat| chat.anchor.is_some() && chat.edit.is_none()) => {
                 self.page_mark(up);
             }
             _ => self.scroll_transcript(rows(self.layout.transcript)),
@@ -688,7 +688,7 @@ impl App {
         if arrow && self.history_key(key.code == KeyCode::Up) {
             return;
         }
-        if let Some(command) = (self.chat.as_ref()).and_then(|chat| chat.composer_key(key, self.composer.text())) {
+        if let Some(command) = self.chat().and_then(|chat| chat.composer_key(key, self.composer.text())) {
             return self.run(command);
         }
         let word_back = key.code == KeyCode::Backspace
@@ -717,13 +717,13 @@ impl App {
         self.dock = None;
         self.refusal = None;
         let text = self.composer.text().trim().to_owned();
-        if self.chat.is_none() && !self.opening.is_empty() && needs_chat(&text) {
+        if self.chat().is_none() && !self.opening.is_empty() && needs_chat(&text) {
             return self.refuse_command(Failure::refusal(OPENING));
         }
         if self.held(&text) {
             return;
         }
-        if text.starts_with('/') || !self.chat.as_ref().is_some_and(Chat::busy) {
+        if text.starts_with('/') || !self.chat().is_some_and(Chat::busy) {
             self.record_input(&text);
         }
         if text.starts_with('/') {
@@ -731,7 +731,7 @@ impl App {
             let name = text.split_whitespace().next().unwrap_or_default();
             let argument = text[name.len()..].trim();
             let usage = |usage: &str| Failure::refusal(format!("usage: {usage}"));
-            let (open, temporary) = match &self.chat {
+            let (open, temporary) = match self.chat() {
                 Some(chat) => (true, chat.view.temporary),
                 None => (false, false),
             };
@@ -760,7 +760,7 @@ impl App {
                 }
                 DELETE | DISABLE | ENABLE => self.by_number(name, argument),
                 INSPECTOR if argument.is_empty() => {
-                    if let Some(chat) = &mut self.chat {
+                    if let Some(chat) = self.chat_mut() {
                         chat.inspector = !chat.inspector;
                     }
                 }
@@ -772,7 +772,7 @@ impl App {
                 SYS => self.command(Action::AddMessage(Role::System, argument.to_owned())),
                 SYSGEN => {
                     let sysgen = Generate::Sysgen(argument.to_owned());
-                    if let Some(Command::Do(action)) = self.chat.as_ref().map(|chat| chat.generate(sysgen)) {
+                    if let Some(Command::Do(action)) = self.chat().map(|chat| chat.generate(sysgen)) {
                         self.command(action);
                     }
                 }
@@ -780,7 +780,7 @@ impl App {
             };
         }
         let enter = KeyEvent::from(KeyCode::Enter);
-        match (self.chat.as_ref()).and_then(|chat| chat.composer_key(enter, self.composer.text())) {
+        match self.chat().and_then(|chat| chat.composer_key(enter, self.composer.text())) {
             Some(command) => self.run(command),
             None if !text.is_empty() => {
                 self.composer.take();
@@ -791,7 +791,7 @@ impl App {
     }
 
     fn held(&self, text: &str) -> bool {
-        let Some(chat) = &self.chat else {
+        let Some(chat) = self.chat() else {
             return false;
         };
         match text.split_whitespace().next().unwrap_or_default() {
@@ -802,7 +802,7 @@ impl App {
     }
 
     fn by_number(&mut self, name: &str, argument: &str) {
-        let Some(chat) = &self.chat else {
+        let Some(chat) = self.chat() else {
             return;
         };
         let messages: Vec<Uuid> =
@@ -869,15 +869,16 @@ impl App {
     }
 
     fn transcript_cell(&self, x: u16, y: u16) -> Option<End> {
-        let blocks = &self.transcript.blocks;
-        let (at, row) = blocks.locate((self.transcript.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
+        let view = self.transcript()?;
+        let blocks = &view.blocks;
+        let (at, row) = blocks.locate((view.top + usize::from(y)).min(blocks.total().saturating_sub(1)))?;
         let block = &blocks.list()[at];
         let kept = self
             .kept(usize::from(self.layout.transcript))
             .and_then(|rows| rows.iter().find(|(spot, ..)| *spot == (at, row)));
         let placed = match kept {
             Some((_, each, _)) => each.x,
-            None => self.chat.as_ref().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
+            None => self.chat().and_then(|chat| chat.block_rows(block, &self.look()).rows.get(row)?.x),
         };
         let start = placed.map_or(self.transcript_left(), |x| x as u16);
         Some(End { key: block.key, at, row, column: usize::from(x.saturating_sub(start)) })
@@ -901,7 +902,7 @@ impl App {
         self.drag = None;
         let layout = self.layout;
         if y < layout.prompt_top() {
-            let cell = (self.chat.is_some() && y < layout.transcript).then(|| self.transcript_cell(x, y));
+            let cell = (self.chat().is_some() && y < layout.transcript).then(|| self.transcript_cell(x, y));
             self.set_focus(Focus::Transcript);
             if let Some(cell) = cell {
                 self.mark_at(y);

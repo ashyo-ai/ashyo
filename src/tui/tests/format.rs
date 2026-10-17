@@ -799,7 +799,7 @@ fn a_change_lays_out_only_what_it_changed_and_leaves_what_a_whole_layout_would()
             (0..blocks.len()).map(|at| (blocks.list()[at].clone(), blocks.height(at))).collect()
         };
         let whole = shown_chat(app).blocks(&app.look());
-        assert_eq!(shown(&app.transcript.blocks), shown(&whole), "{why}: as a whole layout leaves it");
+        assert_eq!(shown(&shown_transcript(app).blocks), shown(&whole), "{why}: as a whole layout leaves it");
         laid
     };
     let third = turn_id(&app, "Turn 3 ");
@@ -837,7 +837,7 @@ fn a_scheme_change_restyles_the_window_and_keeps_every_height() {
     let (mut app, _events) = start("virtual-scheme");
     long_chat(&mut app, 200);
     costs(&mut app, 80, 24);
-    let shown = |app: &mut App| (rows(&draw(app, 80, 24)), app.transcript.blocks.total());
+    let shown = |app: &mut App| (rows(&draw(app, 80, 24)), shown_transcript(app).blocks.total());
     let before = shown(&mut app);
     app.ui.color_scheme = ColorScheme::RoseGraphite;
     assert_eq!(costs(&mut app, 80, 24), (9, 3), "the window's bodies alone");
@@ -848,7 +848,7 @@ fn a_scheme_change_restyles_the_window_and_keeps_every_height() {
     assert!(board(&mut app).previewed_scheme().is_some_and(|scheme| scheme != ColorScheme::RoseGraphite));
     let total = before.1;
     assert_eq!(costs(&mut app, 80, 24), (9, 3), "the preview renders the window's bodies alone");
-    assert_eq!(app.transcript.blocks.total(), total);
+    assert_eq!(shown_transcript(&app).blocks.total(), total);
 }
 
 #[test]
@@ -999,9 +999,9 @@ fn a_frame_lays_out_the_transcript_only_when_it_changes() {
             app.handle_event(turn_event!(Append, &id, sent.clone()));
         });
         step(&mut app, "its live card", &|app| app.handle_event(turn_event!(Start, &id, reply.clone())));
-        let total = app.transcript.blocks.total();
+        let total = shown_transcript(&app).blocks.total();
         step(&mut app, "a chunk grows the live card", &|app| app.handle_event(delta(&id, reply.id, "Once\n\nupon.")));
-        assert!(app.transcript.blocks.total() > total, "the live card is measured again, off the window");
+        assert!(shown_transcript(&app).blocks.total() > total, "the live card is measured again, off the window");
         step(&mut app, "the reply appended", &|app| app.handle_event(turn_event!(Finished, &id, reply.clone())));
         step(&mut app, "idle after", &|_| {});
         spent
@@ -1124,7 +1124,7 @@ fn the_anchor_rides_moves_and_deletes_and_the_pin_holds() {
     events.send(turn_event!(Append, &id, added)).unwrap();
     app.drain_events();
     let buffer = draw(&mut app, 80, 24);
-    assert!(app.transcript.pinned && row(&buffer, 17).contains("Newest 14."), "pinned as the tail grows");
+    assert!(shown_transcript(&app).pinned && row(&buffer, 17).contains("Newest 14."), "pinned as the tail grows");
 }
 
 #[test]
@@ -1134,19 +1134,19 @@ fn the_scrollbar_settles_as_estimates_become_rows_shown() {
     to_transcript(&mut app);
     press(&mut app, &[KeyCode::Home]);
     let mut buffer = draw(&mut app, 80, 24);
-    assert_eq!(app.transcript.blocks.total(), 3 * 7 + 97 * 9, "three cards drawn, the rest estimated");
+    assert_eq!(shown_transcript(&app).blocks.total(), 3 * 7 + 97 * 9, "three cards drawn, the rest estimated");
     for _ in 0..20 {
-        let total = app.transcript.blocks.total();
+        let total = shown_transcript(&app).blocks.total();
         app.scroll_transcript(5);
         let next = draw(&mut app, 80, 24);
         assert_eq!(
             (0..15).map(|y| text_row(&next, y)).collect::<Vec<_>>(),
             (5..20).map(|y| text_row(&buffer, y)).collect::<Vec<_>>()
         );
-        assert!(app.transcript.blocks.total() <= total);
+        assert!(shown_transcript(&app).blocks.total() <= total);
         buffer = next;
     }
-    assert_eq!(app.transcript.blocks.total(), 18 * 7 + 82 * 9, "settled where the window went");
+    assert_eq!(shown_transcript(&app).blocks.total(), 18 * 7 + 82 * 9, "settled where the window went");
 }
 
 #[test]
@@ -1181,7 +1181,7 @@ fn a_resize_flag_or_fold_wraps_only_the_window() {
     open_chat(&mut app, &id);
     let total = |app: &mut App, width: u16| {
         draw(app, width, 24);
-        app.transcript.blocks.total()
+        shown_transcript(app).blocks.total()
     };
     let wide = total(&mut app, 80);
     let narrow = total(&mut app, 40);

@@ -270,7 +270,7 @@ fn a_switch_from_the_tree_makes_the_turn_the_leaf() {
     press(&mut app, &[KeyCode::Esc, KeyCode::Up, KeyCode::Up, KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "a switch closes the box");
     assert_eq!(transcript(&app), ["first question", "first answer"], "the path ends at the reply");
-    let place = (shown_chat(&app).marked(), app.transcript.pinned);
+    let place = (shown_chat(&app).marked(), shown_transcript(&app).pinned);
     assert_eq!(place, (Some(1), true), "with the transcript focused, the mark on the newest");
     on_koboldcpp(&mut app, serve(500, String::new()));
     command(&mut app, "third question");
@@ -471,7 +471,7 @@ fn a_tree_fork_opens_the_path_through_the_turn() {
         "the copy, down through the highlighted turn"
     );
     assert_eq!(app.parked.len(), 1, "the original left open");
-    assert_eq!(app.parked[0].0.id, id);
+    assert_eq!(app.parked[0].chat.id, id);
 }
 
 #[test]
@@ -740,13 +740,18 @@ fn the_tree_opens_and_closes_by_command_esc_and_enter_on_the_leaf() {
     mark(&mut app, 0);
     draw(&mut app, 80, 12);
     mouse(&mut app, MouseEventKind::ScrollUp, 5, 2);
-    let top = app.transcript.top;
-    assert!(!app.transcript.pinned && top > 0);
+    let top = shown_transcript(&app).top;
+    assert!(!shown_transcript(&app).pinned && top > 0);
     command(&mut app, "/tree");
     press(&mut app, &[KeyCode::Enter]);
     assert!(app.boxes.is_empty(), "enter on the leaf closes");
     assert_eq!(
-        (shown_chat(&app).live.is_some(), shown_chat(&app).mark, app.transcript.top, app.transcript.pinned),
+        (
+            shown_chat(&app).live.is_some(),
+            shown_chat(&app).mark,
+            shown_transcript(&app).top,
+            shown_transcript(&app).pinned
+        ),
         (true, Some(0), top, false),
         "and nothing else: no switch, the reply still live, the mark and the window where they were"
     );
