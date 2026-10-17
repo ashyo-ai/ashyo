@@ -1,6 +1,6 @@
 use std::fs;
 
-use ashyo::chat::{self, Chat, Setting, SettingsPatch, parse_state, state_to_string};
+use ashyo::chat::{self, Chat, Setting, SettingsPatch, Store, parse_state, state_to_string};
 use ashyo::config::{
     self, Config, ContextRow, ContextSection, EndpointIntent, Kind, Protocol, StopSequence, builtin, sampler_active,
 };
@@ -846,23 +846,23 @@ fn loading_derives_the_protocol_and_drops_a_provider_naming_none() {
     value["connection_presets"][0]["protocol"] = json!("chat_completions");
     let config = Config::from_value(&value).unwrap();
 
-    let dir = scratch::dir("derive");
+    let store = Store::new(scratch::dir("derive").join("chat.db"));
     let mut chat = Chat::new(None);
     chat.state.connection.preset = name("Local");
-    fs::create_dir_all(&dir).unwrap();
-    Chat::from_bundle(chat.to_bundle()).save(&dir.join("chat.db")).unwrap();
-    let mut loaded = Chat::load(&dir.join("chat.db"), &config).unwrap();
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    Chat::from_bundle(chat.to_bundle()).save(&store).unwrap();
+    let mut loaded = Chat::load(&store, &config).unwrap();
     let expected = map(json!({"protocol": "text_completions"}));
     assert_eq!(loaded.state.connection.overrides, expected);
-    loaded.save(&dir.join("chat.db")).unwrap();
-    let state = chat::Bundle::open(&dir.join("chat.db")).unwrap().state;
+    loaded.save(&store).unwrap();
+    let state = store.open().unwrap().state;
     assert_eq!(state.connection.overrides, expected);
 
-    let dir = scratch::dir("bogus");
+    let store = Store::new(scratch::dir("bogus").join("chat.db"));
     chat.state.connection.overrides = map(json!({"provider": "nobody", "port": 7000}));
-    fs::create_dir_all(&dir).unwrap();
-    Chat::from_bundle(chat.to_bundle()).save(&dir.join("chat.db")).unwrap();
-    let loaded = Chat::load(&dir.join("chat.db"), &config).unwrap();
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    Chat::from_bundle(chat.to_bundle()).save(&store).unwrap();
+    let loaded = Chat::load(&store, &config).unwrap();
     assert_eq!(loaded.state.connection.preset, None);
     assert!(loaded.state.connection.overrides.is_empty());
 }
@@ -956,7 +956,7 @@ fn saved_config(paths: &Paths) -> Config {
 }
 
 fn file_state(runtime: &Runtime, id: &str) -> chat::State {
-    chat::Bundle::open(&scratch::listed(runtime, id).unwrap().path).unwrap().state
+    Store::new(scratch::listed(runtime, id).unwrap().path).open().unwrap().state
 }
 
 fn saved_state(runtime: &Runtime, id: &str) -> chat::State {
@@ -1157,7 +1157,7 @@ fn a_character_selection_saves_its_greetings_to_the_transcript() {
     let id = runtime.create_chat(None);
     runtime.update_chat_settings(&id, &select_nyx()).unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    let bundle = chat::Bundle::open(&scratch::listed(&runtime, &id).unwrap().path).unwrap();
+    let bundle = Store::new(scratch::listed(&runtime, &id).unwrap().path).open().unwrap();
     assert_eq!(bundle.turns.len(), 1, "the greetings' turn");
     assert_eq!(bundle.turns, *open(&runtime, &id).turns);
     assert_eq!(contents(&bundle.turns[0]), ["Hi, User.", "Back?"]);
@@ -1595,7 +1595,7 @@ impl Sites {
         let participants = &expected.participants;
         for id in [&self.saved, &self.closed] {
             let listed = scratch::listed(&self.runtime, id).unwrap();
-            for meta in [chat::Bundle::open(&listed.path).unwrap().meta, listed.meta] {
+            for meta in [Store::new(&listed.path).open().unwrap().meta, listed.meta] {
                 let summary = (meta.persona, meta.character);
                 assert_eq!(summary, (participants.persona.preset.clone(), participants.character.preset.clone()));
             }
@@ -1670,7 +1670,7 @@ fn a_delete_resolves_every_reference_as_a_load_does() {
     for (kind, name) in PRESETS {
         let sites = sites(&format!("propagate-delete-{kind:?}"));
         let runtime = &sites.runtime;
-        let lazy = chat::Bundle::open(&scratch::listed(runtime, &sites.closed).unwrap().path).unwrap();
+        let lazy = Store::new(scratch::listed(runtime, &sites.closed).unwrap().path).open().unwrap();
         let mut expected = runtime.config().defaults;
         runtime.delete_preset(kind, name).unwrap();
         for config in [runtime.config(), saved_config(&sites.paths)] {
@@ -1680,7 +1680,7 @@ fn a_delete_resolves_every_reference_as_a_load_does() {
         if kind != Kind::Connection {
             clear_overrides(&mut expected, kind);
         }
-        let loaded = sites.paths.chats_dir.with_file_name("lazy.db");
+        let loaded = Store::new(sites.paths.chats_dir.with_file_name("lazy.db"));
         Chat::from_bundle(lazy).save(&loaded).unwrap();
         let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
         assert_eq!(normalized, expected, "{kind:?} as a load normalizes it");

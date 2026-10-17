@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use log::{error, info};
 
-use crate::chat::{self, Chat, Commit, State};
+use crate::chat::{Chat, Commit, State, Store};
 use crate::report::Chain;
 
 use super::{Error, Runtime, StreamEvent, catalog};
@@ -68,11 +68,12 @@ impl Runtime {
                 .map(|chat| (chat.id.clone(), self.chat_path(shared, chat)))
                 .collect();
             paths.sort_unstable();
-            let commits: Vec<(PathBuf, Commit)> = (paths.into_iter())
+            let commits: Vec<(Store, Commit)> = (paths.into_iter())
                 .filter_map(|(id, path)| {
                     let chat = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id))?;
-                    let commit = chat.take_commit(&path);
-                    Some((path, commit))
+                    let store = Store::new(path);
+                    let commit = chat.take_commit(&store);
+                    Some((store, commit))
                 })
                 .collect();
             shared.writing.extend(commits.iter().map(|(_, commit)| commit.meta.id.clone()));
@@ -82,11 +83,11 @@ impl Runtime {
         let mut failures = Vec::new();
         let mut cleanups = cleanups;
         let mut commits = commits.into_iter();
-        while let Some((path, commit)) = commits.next() {
+        while let Some((store, commit)) = commits.next() {
             if self.lock().streams() {
                 let mut guard = self.lock();
                 let shared = &mut *guard;
-                for (_, commit) in std::iter::once((path, commit)).chain(commits.by_ref()) {
+                for (_, commit) in std::iter::once((store, commit)).chain(commits.by_ref()) {
                     let id = commit.meta.id.clone();
                     shared.writing.retain(|writing| *writing != id);
                     if let Some(chat) = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
@@ -96,7 +97,7 @@ impl Runtime {
                 shared.cleanups.extend(cleanups);
                 return failures;
             }
-            failures.extend(self.write_commit(path, commit, &mut cleanups));
+            failures.extend(self.write_commit(&store, commit, &mut cleanups));
         }
         for rewrite in rewrites {
             if self.lock().streams() {
@@ -109,10 +110,10 @@ impl Runtime {
         failures
     }
 
-    fn write_commit(&self, path: PathBuf, commit: Commit, cleanups: &mut Vec<String>) -> Option<String> {
+    fn write_commit(&self, store: &Store, commit: Commit, cleanups: &mut Vec<String>) -> Option<String> {
         let id = commit.meta.id.clone();
-        let written = chat::commit(&path, &commit);
-        let stamp = catalog::stamp(&path);
+        let written = store.commit(&commit);
+        let stamp = catalog::stamp(store.path());
         let mut guard = self.lock();
         let shared = &mut *guard;
         shared.writing.retain(|writing| *writing != id);
@@ -127,7 +128,7 @@ impl Runtime {
                 if let Some(chat) = shared.registered_chats.get_mut(&id).or(shared.closed.get_mut(&id)) {
                     chat.land_commit(&commit);
                 }
-                shared.catalog.insert(id.clone(), catalog::entry_at(commit.meta, path, stamp));
+                shared.catalog.insert(id.clone(), catalog::entry_at(commit.meta, store.path().to_owned(), stamp));
                 if shared.closed.get(&id).is_some_and(|chat| !chat.unwritten()) {
                     shared.closed.remove(&id);
                     cleanups.push(id.clone());
@@ -155,7 +156,7 @@ impl Runtime {
     }
 
     fn write_rewrite(&self, rewrite: &Rewrite) -> Option<String> {
-        let path = {
+        let store = {
             let mut shared = self.lock();
             let listed = shared.catalog.get(&rewrite.id).map(|entry| entry.path.clone());
             let Some(path) = listed.filter(|path| path.exists()) else {
@@ -167,17 +168,17 @@ impl Runtime {
                 return None;
             }
             shared.writing.push(rewrite.id.clone());
-            path
+            Store::new(path)
         };
-        let rewritten = chat::rewrite_state(&path, |state| (rewrite.apply)(state));
-        let stamp = rewritten.as_ref().is_ok_and(Option::is_some).then(|| catalog::stamp(&path));
+        let rewritten = store.rewrite_state(|state| (rewrite.apply)(state));
+        let stamp = rewritten.as_ref().is_ok_and(Option::is_some).then(|| catalog::stamp(store.path()));
         let mut shared = self.lock();
         shared.writing.retain(|writing| *writing != rewrite.id);
         match rewritten {
             Ok(listed) => {
                 shared.rewrites.retain(|pending| !pending.same(rewrite));
                 if let (Some(meta), Some(stamp)) = (listed, stamp) {
-                    shared.catalog.insert(meta.id.clone(), catalog::entry_at(meta, path, stamp));
+                    shared.catalog.insert(meta.id.clone(), catalog::entry_at(meta, store.path().to_owned(), stamp));
                 }
                 shared.publish(StreamEvent::Saved { chat_id: rewrite.id.clone() });
                 None
@@ -225,9 +226,9 @@ impl Runtime {
                 shared.sweeping.push(id.clone());
                 (shared.catalog.get(id).map(|entry| entry.path.clone()), shared.orphaned.remove(id))
             };
-            let swept = match path.filter(|path| path.is_file()) {
-                Some(path) if scan => chat::sweep(&path, id),
-                Some(path) => chat::vacuum(&path),
+            let swept = match path.filter(|path| path.is_file()).map(Store::new) {
+                Some(store) if scan => store.sweep(id),
+                Some(store) => store.vacuum(),
                 None => Ok(()),
             };
             let failed = swept.is_err();

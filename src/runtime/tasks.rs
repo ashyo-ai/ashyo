@@ -59,7 +59,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
-    use crate::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, TreeViewKind, Turn};
+    use crate::chat::{self, Bundle, Chat, HumanMessage, Message, ModelMessage, Store, TreeViewKind, Turn};
     use crate::config::{Config, Kind};
     use crate::runtime::writer::WRITE_INTERVAL;
     use crate::runtime::{Branching, Direction, StreamEvent, test_runtime};
@@ -155,7 +155,7 @@ mod tests {
     }
 
     fn saved(runtime: &Runtime, chat_id: &str) -> Bundle {
-        Bundle::open(&runtime.catalog_entry(chat_id).unwrap().path).unwrap()
+        Store::new(runtime.catalog_entry(chat_id).unwrap().path).open().unwrap()
     }
 
     #[test]

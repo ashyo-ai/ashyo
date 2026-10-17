@@ -1,11 +1,10 @@
 use std::collections::{HashMap, HashSet};
 use std::mem;
-use std::path::Path;
 use std::sync::Arc;
 
 use uuid::Uuid;
 
-use super::{Chat, Meta, Result, State, Timestamp, Turn};
+use super::{Chat, Meta, Result, State, Store, Timestamp, Turn};
 use crate::context::Snapshot;
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -192,9 +191,9 @@ impl Chat {
         self.prompt_snapshots.insert(message_id, Arc::new(snapshot));
     }
 
-    pub fn save(&mut self, path: &Path) -> Result<()> {
-        let commit = self.take_commit(path);
-        match super::database::commit(path, &commit) {
+    pub fn save(&mut self, store: &Store) -> Result<()> {
+        let commit = self.take_commit(store);
+        match store.commit(&commit) {
             Ok(_) => {
                 self.land_commit(&commit);
                 Ok(())
@@ -206,8 +205,8 @@ impl Chat {
         }
     }
 
-    pub(crate) fn take_commit(&mut self, path: &Path) -> Commit {
-        let whole = !path.exists();
+    pub(crate) fn take_commit(&mut self, store: &Store) -> Commit {
+        let whole = !store.path().exists();
         let saved_before = self.time_saved;
         self.time_saved = Some(Timestamp::now());
         let meta = self.meta();
@@ -254,7 +253,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::chat::{Bundle, HumanMessage, Message};
+    use crate::chat::{HumanMessage, Message};
     use crate::config::Config;
 
     #[test]
@@ -262,7 +261,7 @@ mod tests {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat/touched");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("chat.db");
+        let store = Store::new(dir.join("chat.db"));
         let mut chat = Chat::new(None);
         let said = |chat: &mut Chat| {
             chat.register_turn(Turn::new(Message::Human(HumanMessage::new(
@@ -273,20 +272,20 @@ mod tests {
             chat.turns.last().unwrap().id
         };
         let ids: Vec<Uuid> = (0..4).map(|_| said(&mut chat)).collect();
-        chat.save(&path).unwrap();
+        chat.save(&store).unwrap();
         chat.toggle_turn(ids[3]).unwrap();
         chat.toggle_turn(ids[1]).unwrap();
         let new = said(&mut chat);
         chat.toggle_turn(new).unwrap();
-        let taken = chat.take_commit(&path);
+        let taken = chat.take_commit(&store);
         let written: Vec<Uuid> = taken.turns.iter().map(|turn| turn.id).collect();
         assert_eq!(written, [ids[1], ids[3], new], "each touched turn once, in the chat's order");
         let list = Arc::as_ptr(&chat.turns);
         chat.toggle_turn(ids[0]).unwrap();
         assert_eq!(Arc::as_ptr(&chat.turns), list, "a change while the write is under way copies no turn list");
-        super::super::database::commit(&path, &taken).unwrap();
+        store.commit(&taken).unwrap();
         chat.land_commit(&taken);
-        chat.save(&path).unwrap();
-        assert_eq!(Bundle::open(&path).unwrap(), chat.to_bundle(), "the file reopens as the chat stands");
+        chat.save(&store).unwrap();
+        assert_eq!(store.open().unwrap(), chat.to_bundle(), "the file reopens as the chat stands");
     }
 }

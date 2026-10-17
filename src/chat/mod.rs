@@ -33,8 +33,8 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 pub use content::Text;
-pub use database::{Database, hash, sweep};
-pub(crate) use database::{Reader, commit, file_name, hex, listing, remove_files, rewrite_state, vacuum};
+pub(crate) use database::{Reader, file_name, hex};
+pub use database::{Records, Store, hash};
 pub use domain::{Branched, Chat, LABEL_LIMIT, collapse_extra_whitespace};
 pub use error::{Error, Result};
 pub(crate) use load::Finished;

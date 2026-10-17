@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::chat::{Chat, Database, ItemRow, RECORD_VERSION, RecordRows, Result, Timestamp, hash, hex};
+use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
 use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Role};
 
@@ -216,8 +216,8 @@ const DELETED_CONTENT: &str = "[content unavailable: message deleted]";
 
 const SUPERSEDED_CONTENT: &str = "[content unavailable: superseded by a later edit]";
 
-fn resolve_context_item_content(database: &Database, chat: &Chat, entry: &ItemEntry) -> Result<String> {
-    if let Some(content) = database.text(&entry.content_hash)? {
+fn resolve_context_item_content(records: &Records, chat: &Chat, entry: &ItemEntry) -> Result<String> {
+    if let Some(content) = records.text(&entry.content_hash)? {
         return Ok(content);
     }
     if entry.kind != CandidateKind::ChatMessage {
@@ -232,8 +232,8 @@ fn resolve_context_item_content(database: &Database, chat: &Chat, entry: &ItemEn
     .to_owned())
 }
 
-fn decode_context_item(database: &Database, chat: &Chat, entry: ItemEntry) -> Result<Candidate> {
-    let content = resolve_context_item_content(database, chat, &entry)?;
+fn decode_context_item(records: &Records, chat: &Chat, entry: ItemEntry) -> Result<Candidate> {
+    let content = resolve_context_item_content(records, chat, &entry)?;
     let collector = entry.provenance.collector;
     Ok(Candidate {
         source_id: entry.source_id,
@@ -246,33 +246,33 @@ fn decode_context_item(database: &Database, chat: &Chat, entry: ItemEntry) -> Re
     })
 }
 
-fn resolve_context_record_items(database: &Database, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
+fn resolve_context_record_items(records: &Records, chat: &Chat, ranges: &[(u64, u64)]) -> Result<Vec<Candidate>> {
     let mut items = Vec::new();
     for &(from, to) in ranges {
-        for (_, entry) in database.items(from, to)? {
+        for (_, entry) in records.items(from, to)? {
             if let Ok(entry) = ItemEntry::deserialize(&entry) {
-                items.push(decode_context_item(database, chat, entry)?);
+                items.push(decode_context_item(records, chat, entry)?);
             }
         }
     }
     Ok(items)
 }
 
-pub(crate) fn decode_context_record(database: &Database, chat: &Chat, record: &Value) -> Result<Option<Snapshot>> {
+pub(crate) fn decode_context_record(records: &Records, chat: &Chat, record: &Value) -> Result<Option<Snapshot>> {
     let Ok(record) = ContextRecord::deserialize(record) else {
         return Ok(None);
     };
     if record.version != RECORD_VERSION {
         return Ok(None);
     }
-    let Some(blob) = database.text(&record.inputs_hash)? else {
+    let Some(blob) = records.text(&record.inputs_hash)? else {
         return Ok(None);
     };
     let inputs = serde_json::from_str::<SerializationInputs>(&blob).ok().and_then(SerializationInputs::into_inputs);
     let Some(inputs) = inputs else {
         return Ok(None);
     };
-    let items = resolve_context_record_items(database, chat, &record.items)?;
+    let items = resolve_context_record_items(records, chat, &record.items)?;
     Ok(Some(Snapshot {
         id: record.snapshot_id,
         plan: Plan { rejected: record.rejected, ..Plan::new(items) },
@@ -297,7 +297,7 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Turn};
+    use crate::chat::{HumanMessage, Message, ModelMessage, SettingsPatch, Store, Turn};
     use crate::config::Config;
     use crate::context::{EvictionPolicy, EvictionStrategy, Method, Transcript};
 
@@ -323,16 +323,16 @@ mod tests {
         let id = message.id;
         chat.register_turn(Turn::new(Message::Model(Box::new(message))));
         chat.keep_snapshot(id, snapshot);
-        let path = dir.join("chat.db");
-        chat.save(&path).unwrap();
-        let database = Database::open(&path).unwrap().unwrap();
-        let text = database.record(id).unwrap().unwrap().to_string();
+        let store = Store::new(dir.join("chat.db"));
+        chat.save(&store).unwrap();
+        let records = store.records().unwrap().unwrap();
+        let text = records.record(id).unwrap().unwrap().to_string();
         let record: ContextRecord = serde_json::from_str(&text).unwrap();
         assert_eq!(serde_json::to_string(&record).unwrap(), text);
-        let blob = database.text(&record.inputs_hash).unwrap().unwrap();
+        let blob = records.text(&record.inputs_hash).unwrap().unwrap();
         let inputs: SerializationInputs = serde_json::from_str(&blob).unwrap();
         assert_eq!(serde_json::to_string(&inputs).unwrap(), blob);
-        let entries = database.items(0, u64::MAX >> 1).unwrap();
+        let entries = records.items(0, u64::MAX >> 1).unwrap();
         assert!(!entries.is_empty());
         for (_, entry) in entries {
             let decoded = ItemEntry::deserialize(&entry).unwrap();

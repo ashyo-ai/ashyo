@@ -7,7 +7,9 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ashyo::chat::{self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Spot, Turn};
+use ashyo::chat::{
+    self, Bundle, Chat, HumanMessage, Message, Meta, ModelMessage, Participants, Role, Spot, Store, Turn,
+};
 use ashyo::config::{ColorScheme, Config, Kind};
 use ashyo::context::{ItemizationStatus, RequestType};
 use ashyo::provider::{koboldcpp, openrouter};
@@ -120,7 +122,7 @@ fn the_catalog_holds_every_readable_chat_and_skips_the_rest() {
     fs::write(paths.chats_dir.join("broken.db"), "not a database, though long enough to have a header").unwrap();
     let mut coffee = Chat::new(Some("Coffee".to_owned()));
     let coffee_path = paths.chats_dir.join("coffee.db");
-    coffee.save(&coffee_path).unwrap();
+    coffee.save(&Store::new(&coffee_path)).unwrap();
     let damaged = uuid("damaged").to_string();
     write(&paths, &bundle(&damaged, None));
     let damaged_path = paths.chats_dir.join(format!("{damaged}.db"));
@@ -212,7 +214,7 @@ fn the_writer_saves_only_changed_chats() {
 
     for id in [modified_id.as_str(), never_saved.as_str()] {
         let chat = runtime.open_chat(id).unwrap();
-        let saved = Bundle::open(&scratch::listed(&runtime, id).unwrap().path).unwrap();
+        let saved = Store::new(scratch::listed(&runtime, id).unwrap().path).open().unwrap();
         assert!(saved.meta.time_saved.unwrap() > chat.time_modified.unwrap());
         assert_eq!(saved, chat.to_bundle());
         assert_eq!(scratch::listed(&runtime, id).unwrap().meta, saved.meta);
@@ -239,7 +241,7 @@ fn stopping_ends_the_loop_promptly_or_before_it_runs() {
 }
 
 fn saved(runtime: &Runtime, id: &str) -> Bundle {
-    Bundle::open(&scratch::saved(runtime, id)).unwrap()
+    Store::new(scratch::saved(runtime, id)).open().unwrap()
 }
 
 #[test]
@@ -620,7 +622,7 @@ fn turn_operations_return_the_turn_unsaved_or_change_nothing() {
     let model = edited.active().unwrap().model().unwrap();
     assert_eq!(model.reasoning.as_str(), "Thought it through.");
 
-    assert_eq!(Bundle::open(&path).unwrap(), saved_before);
+    assert_eq!(Store::new(&path).open().unwrap(), saved_before);
     let chat = runtime.open_chat(&id).unwrap();
     assert!(chat.time_modified > chat.time_saved, "left for the writer");
 

@@ -297,7 +297,7 @@ fn remove_if_present(path: &Path) -> io::Result<()> {
     }
 }
 
-pub(crate) fn remove_files(path: &Path) -> io::Result<()> {
+fn remove_files(path: &Path) -> io::Result<()> {
     remove_if_present(path)?;
     sidecars(path).iter().try_for_each(|sidecar| remove_if_present(sidecar))
 }
@@ -751,40 +751,6 @@ fn participants(connection: &Connection) -> Done<[Vec<String>; 2]> {
     Ok(names)
 }
 
-pub(crate) fn commit(path: &Path, commit: &Commit) -> Result<bool> {
-    let written = match commit.whole {
-        true => create(path, |tx| write_commit(tx, commit)),
-        false => update(path, |tx| write_commit(tx, commit)),
-    };
-    written.map_err(|fault| fault.at(path))
-}
-
-pub(crate) fn listing(path: &Path) -> Result<Meta> {
-    let read = || -> Done<Meta> {
-        let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        check_version(&connection, path)?;
-        let (meta, _) = read_chat(&connection)?;
-        close(connection)?;
-        Ok(meta)
-    };
-    read().map_err(|fault| fault.at(path))
-}
-
-pub(crate) fn rewrite_state(path: &Path, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
-    let rewritten = update(path, |tx| {
-        check_version(tx, path)?;
-        let (mut meta, mut state) = read_chat(tx)?;
-        if !change(&mut state) {
-            return Ok(None);
-        }
-        meta.persona.clone_from(&state.participants.persona.preset);
-        meta.character.clone_from(&state.participants.character.preset);
-        update_chat(tx, &meta, &state)?;
-        Ok(Some(meta))
-    });
-    rewritten.map_err(|fault| fault.at(path))
-}
-
 fn free_pages(connection: &Connection) -> Done<()> {
     let mut vacuum = connection.prepare("PRAGMA incremental_vacuum")?;
     let mut freed = vacuum.query([])?;
@@ -792,28 +758,146 @@ fn free_pages(connection: &Connection) -> Done<()> {
     Ok(())
 }
 
-pub fn sweep(path: &Path, id: &str) -> Result<()> {
-    let swept = || -> Done<_> {
-        let mut connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        let tx = connection.transaction()?;
-        let swept = records::sweep(&tx)?;
-        tx.commit()?;
-        free_pages(&connection)?;
-        close(connection)?;
-        Ok(swept)
-    };
-    let swept = swept().map_err(|fault| fault.at(path))?;
-    info!("Swept the context store of chat {id}: removed {swept}");
-    Ok(())
+#[derive(Clone)]
+pub struct Store {
+    path: PathBuf,
 }
 
-pub(crate) fn vacuum(path: &Path) -> Result<()> {
-    let vacuumed = || -> Done<()> {
-        let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        free_pages(&connection)?;
-        close(connection)
-    };
-    vacuumed().map_err(|fault| fault.at(path))
+impl Store {
+    pub fn new(path: impl Into<PathBuf>) -> Store {
+        Store { path: path.into() }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn done<T>(&self, done: Done<T>) -> Result<T> {
+        done.map_err(|fault| fault.at(&self.path))
+    }
+
+    pub(crate) fn commit(&self, commit: &Commit) -> Result<bool> {
+        self.done(match commit.whole {
+            true => create(&self.path, |tx| write_commit(tx, commit)),
+            false => update(&self.path, |tx| write_commit(tx, commit)),
+        })
+    }
+
+    pub(crate) fn listing(&self) -> Result<Meta> {
+        self.done((|| {
+            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            check_version(&connection, &self.path)?;
+            let (meta, _) = read_chat(&connection)?;
+            close(connection)?;
+            Ok(meta)
+        })())
+    }
+
+    pub(crate) fn rewrite_state(&self, change: impl FnOnce(&mut State) -> bool) -> Result<Option<Meta>> {
+        self.done(update(&self.path, |tx| {
+            check_version(tx, &self.path)?;
+            let (mut meta, mut state) = read_chat(tx)?;
+            if !change(&mut state) {
+                return Ok(None);
+            }
+            meta.persona.clone_from(&state.participants.persona.preset);
+            meta.character.clone_from(&state.participants.character.preset);
+            update_chat(tx, &meta, &state)?;
+            Ok(Some(meta))
+        }))
+    }
+
+    pub fn sweep(&self, id: &str) -> Result<()> {
+        let swept = self.done((|| {
+            let mut connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            let tx = connection.transaction()?;
+            let swept = records::sweep(&tx)?;
+            tx.commit()?;
+            free_pages(&connection)?;
+            close(connection)?;
+            Ok(swept)
+        })())?;
+        info!("Swept the context store of chat {id}: removed {swept}");
+        Ok(())
+    }
+
+    pub(crate) fn vacuum(&self) -> Result<()> {
+        self.done((|| {
+            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            free_pages(&connection)?;
+            close(connection)
+        })())
+    }
+
+    pub(crate) fn remove_files(&self) -> io::Result<()> {
+        remove_files(&self.path)
+    }
+
+    pub fn open(&self) -> Result<Bundle> {
+        if !self.path.is_file() {
+            return Err(Error::NotAChat { dir: self.path.clone() });
+        }
+        self.done((|| {
+            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            check_version(&connection, &self.path)?;
+            let bundle = read_bundle(&connection)?;
+            close(connection)?;
+            Ok(bundle)
+        })())
+    }
+
+    pub fn save(&self, bundle: &Bundle) -> Result<()> {
+        self.done(create(&self.path, |tx| {
+            insert_chat(tx, &bundle.meta, &bundle.state)?;
+            let mut texts = Texts::load(tx)?;
+            let mut rows = Rows::prepare(tx)?;
+            for (seq, turn) in (0..).zip(&bundle.turns) {
+                rows.insert_turn(turn, seq)?;
+                rows.write_messages(tx, &mut texts, turn, false)?;
+            }
+            drop(rows);
+            texts.finish(tx)
+        }))
+    }
+
+    pub(crate) fn reader(&self, rows: usize) -> Result<(Bundle, Reader)> {
+        if !self.path.is_file() {
+            return Err(Error::NotAChat { dir: self.path.clone() });
+        }
+        self.done((|| {
+            let connection = connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            connection.pragma_update(None, "cache_size", READER_CACHE)?;
+            connection.execute_batch("BEGIN")?;
+            check_version(&connection, &self.path)?;
+            let (meta, state) = read_chat(&connection)?;
+            let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
+            let mut reader = Reader {
+                store: self.clone(),
+                connection,
+                messages: Messages::default(),
+                leaf: state.leaf,
+                walker: Walker::chain(state.leaf),
+                linked: false,
+                positions: 0,
+                joins: None,
+                seen: HashSet::new(),
+                after: -1,
+                walked: Vec::new(),
+                branches: Vec::new(),
+                total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
+            };
+            let turns = reader.path_turns(rows)?;
+            Ok((Bundle { meta, state, turns }, reader))
+        })())
+    }
+
+    pub fn records(&self) -> Result<Option<Records>> {
+        if !self.path.is_file() {
+            return Ok(None);
+        }
+        let connection = self.done(connect(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE))?;
+        Ok(Some(Records { store: self.clone(), connection, decoder: RefCell::default() }))
+    }
 }
 
 const TURN_COLUMNS: &str =
@@ -1100,37 +1184,6 @@ fn read_bundle(connection: &Connection) -> Done<Bundle> {
     Ok(Bundle { meta, state, turns: turns.into_iter().map(Arc::new).collect() })
 }
 
-impl Bundle {
-    pub fn open(path: &Path) -> Result<Bundle> {
-        if !path.is_file() {
-            return Err(Error::NotAChat { dir: path.to_owned() });
-        }
-        let read = || -> Done<Bundle> {
-            let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            check_version(&connection, path)?;
-            let bundle = read_bundle(&connection)?;
-            close(connection)?;
-            Ok(bundle)
-        };
-        read().map_err(|fault| fault.at(path))
-    }
-
-    pub fn save(&self, path: &Path) -> Result<()> {
-        let created = create(path, |tx| {
-            insert_chat(tx, &self.meta, &self.state)?;
-            let mut texts = Texts::load(tx)?;
-            let mut rows = Rows::prepare(tx)?;
-            for (seq, turn) in (0..).zip(&self.turns) {
-                rows.insert_turn(turn, seq)?;
-                rows.write_messages(tx, &mut texts, turn, false)?;
-            }
-            drop(rows);
-            texts.finish(tx)
-        });
-        created.map_err(|fault| fault.at(path))
-    }
-}
-
 pub(crate) struct Batch {
     pub(crate) turns: Vec<Arc<Turn>>,
     pub(crate) joins: Option<Joins>,
@@ -1166,7 +1219,7 @@ const CHUNK: usize = 8192;
 const READER_CACHE: i64 = -65536;
 
 pub(crate) struct Reader {
-    path: PathBuf,
+    store: Store,
     connection: Connection,
     messages: Messages,
     leaf: Option<Uuid>,
@@ -1249,38 +1302,6 @@ impl Fetching<'_> {
 }
 
 impl Reader {
-    pub(crate) fn open(path: &Path, rows: usize) -> Result<(Bundle, Reader)> {
-        if !path.is_file() {
-            return Err(Error::NotAChat { dir: path.to_owned() });
-        }
-        let open = || -> Done<(Bundle, Reader)> {
-            let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-            connection.pragma_update(None, "cache_size", READER_CACHE)?;
-            connection.execute_batch("BEGIN")?;
-            check_version(&connection, path)?;
-            let (meta, state) = read_chat(&connection)?;
-            let total: i64 = connection.query_row("SELECT count(*) FROM turn", [], |row| row.get(0))?;
-            let mut reader = Reader {
-                path: path.to_owned(),
-                connection,
-                messages: Messages::default(),
-                leaf: state.leaf,
-                walker: Walker::chain(state.leaf),
-                linked: false,
-                positions: 0,
-                joins: None,
-                seen: HashSet::new(),
-                after: -1,
-                walked: Vec::new(),
-                branches: Vec::new(),
-                total: usize::try_from(total).map_err(|_| corrupt("a count"))?,
-            };
-            let turns = reader.path_turns(rows)?;
-            Ok((Bundle { meta, state, turns }, reader))
-        };
-        open().map_err(|fault| fault.at(path))
-    }
-
     pub(crate) fn read(&self) -> usize {
         self.walked.len() + self.branches.len()
     }
@@ -1301,20 +1322,20 @@ impl Reader {
         if self.path_read() {
             return Ok(None);
         }
-        let turns = self.path_turns(count).map_err(|fault| fault.at(&self.path))?;
-        Ok(Some(Batch { turns, joins: self.joins.take() }))
+        let turns = self.path_turns(count);
+        Ok(Some(Batch { turns: self.store.done(turns)?, joins: self.joins.take() }))
     }
 
     pub(crate) fn branches(&mut self, count: usize) -> Result<bool> {
         if self.read() >= self.total {
             return Ok(false);
         }
-        let read = self.branch_turns(count).map_err(|fault| fault.at(&self.path))?;
-        Ok(read > 0 && self.read() < self.total)
+        let read = self.branch_turns(count);
+        Ok(self.store.done(read)? > 0 && self.read() < self.total)
     }
 
     pub(crate) fn finish(self) -> Result<Read> {
-        let Reader { path, connection, messages, walked, branches, .. } = self;
+        let Reader { store, connection, messages, walked, branches, .. } = self;
         let finish = || -> Done<Read> {
             let count: i64 = connection.query_row("SELECT count(*) FROM message", [], |row| row.get(0))?;
             if usize::try_from(count).ok() != Some(messages.read) {
@@ -1337,7 +1358,7 @@ impl Reader {
             check_tree(&read.links())?;
             Ok(read)
         };
-        finish().map_err(|fault| fault.at(&path))
+        store.done(finish())
     }
 
     fn with_messages(&mut self, found: Vec<(i64, Turn)>) -> Done<Vec<(i64, Turn)>> {
@@ -1451,25 +1472,13 @@ impl Reader {
     }
 }
 
-pub struct Database {
-    path: PathBuf,
+pub struct Records {
+    store: Store,
     connection: Connection,
     decoder: RefCell<Decoder>,
 }
 
-impl Database {
-    pub fn open(path: &Path) -> Result<Option<Database>> {
-        if !path.is_file() {
-            return Ok(None);
-        }
-        let connection = connect(path, OpenFlags::SQLITE_OPEN_READ_WRITE).map_err(|fault| fault.at(path))?;
-        Ok(Some(Database { path: path.to_owned(), connection, decoder: RefCell::default() }))
-    }
-
-    fn done<T>(&self, done: Done<T>) -> Result<T> {
-        done.map_err(|fault| fault.at(&self.path))
-    }
-
+impl Records {
     pub fn text(&self, hash: &str) -> Result<Option<String>> {
         if hash == EMPTY_HASH {
             return Ok(Some(String::new()));
@@ -1477,7 +1486,7 @@ impl Database {
         let Some(key) = hash_bytes(hash) else {
             return Ok(None);
         };
-        self.done((|| {
+        self.store.done((|| {
             let sql = "SELECT size, dictionary, data FROM text WHERE hash = ?1";
             let row = self.connection.query_row(sql, [&key[..]], |row| {
                 Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?, row.get::<_, Vec<u8>>(2)?))
@@ -1490,7 +1499,7 @@ impl Database {
     }
 
     pub fn items(&self, from: u64, to: u64) -> Result<Vec<(u64, Value)>> {
-        self.done((|| {
+        self.store.done((|| {
             let sql = "SELECT seq, entry FROM item WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq";
             let mut statement = self.connection.prepare(sql)?;
             let rows = statement.query_map([int(from)?, int(to)?], |row| Ok((row.get::<_, i64>(0)?, row.get(1)?)))?;
@@ -1508,12 +1517,12 @@ impl Database {
     pub fn record(&self, message_id: Uuid) -> Result<Option<Value>> {
         let sql = "SELECT r.data FROM message m JOIN record r ON r.id = m.record WHERE m.id = ?1";
         let data = self.connection.query_row(sql, [message_id.as_bytes()], |row| row.get::<_, String>(0)).optional();
-        let data = self.done(data.map_err(Fault::from))?;
+        let data = self.store.done(data.map_err(Fault::from))?;
         Ok(data.and_then(|data| serde_json::from_str(&data).ok()))
     }
 
     pub fn records(&self) -> Result<Vec<(i64, Value)>> {
-        self.done((|| {
+        self.store.done((|| {
             let mut statement = self.connection.prepare("SELECT id, data FROM record ORDER BY id")?;
             let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
             let mut records = Vec::new();
@@ -1528,7 +1537,7 @@ impl Database {
     }
 
     pub fn referenced(&self, id: i64, record: &Value) -> Result<bool> {
-        self.done((|| {
+        self.store.done((|| {
             let made_for = record.get("message_id").and_then(Value::as_str).and_then(|message| uuid(message).ok());
             if let Some(message) = made_for {
                 let sql = "SELECT 1 FROM message WHERE id = ?1 AND record = ?2";
@@ -1555,18 +1564,18 @@ mod tests {
     const NOTHING: &str = "0 records, 0 items, 0 texts and 0 dictionaries";
     const ONE_TEXT: &str = "0 records, 0 items, 1 texts and 0 dictionaries";
 
-    fn file(name: &str) -> PathBuf {
+    fn file(name: &str) -> Store {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/orphaning").join(name);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
-        dir.join("chat.db")
+        Store::new(dir.join("chat.db"))
     }
 
-    fn saved(chat: &mut Chat, path: &Path, what: &str, expected: (bool, &str)) {
-        let taken = chat.take_commit(path);
-        let orphaning = commit(path, &taken).unwrap();
+    fn saved(chat: &mut Chat, store: &Store, what: &str, expected: (bool, &str)) {
+        let taken = chat.take_commit(store);
+        let orphaning = store.commit(&taken).unwrap();
         chat.land_commit(&taken);
-        let mut connection = Connection::open(path).unwrap();
+        let mut connection = Connection::open(store.path()).unwrap();
         let tx = connection.transaction().unwrap();
         let swept = records::sweep(&tx).unwrap().to_string();
         tx.commit().unwrap();
@@ -1607,37 +1616,40 @@ mod tests {
         let mut chat = Chat::new(None);
         let provider = SettingsPatch { connection_provider: Some(ProviderKey::all().next()), ..Default::default() };
         chat.update_settings(&mut config, &provider).unwrap();
-        let path = file("changes");
+        let store = file("changes");
         let hello = say(&mut chat, &config, "Hello.");
         let answer = reply(&mut chat, &config, "Hi.");
-        saved(&mut chat, &path, "a new chat with a recorded reply", (false, NOTHING));
+        saved(&mut chat, &store, "a new chat with a recorded reply", (false, NOTHING));
         let more = say(&mut chat, &config, "More.");
-        saved(&mut chat, &path, "an appended turn", (false, NOTHING));
+        saved(&mut chat, &store, "an appended turn", (false, NOTHING));
         assert!(chat.stamp_message(hello, 2, hash("Hello.")));
-        saved(&mut chat, &path, "a token stamp", (false, NOTHING));
+        saved(&mut chat, &store, "a token stamp", (false, NOTHING));
         let turn = |chat: &Chat, message: Uuid| chat.message_turn(message).unwrap().id;
         let (answered, added) = (turn(&chat, answer), turn(&chat, more));
         chat.edit_reasoning(answered, answer, "Hmm.".to_owned()).unwrap();
-        saved(&mut chat, &path, "reasoning where there was none", (false, NOTHING));
+        saved(&mut chat, &store, "reasoning where there was none", (false, NOTHING));
         chat.edit_reasoning(answered, answer, "Aha.".to_owned()).unwrap();
-        saved(&mut chat, &path, "reasoning replaced", (true, ONE_TEXT));
+        saved(&mut chat, &store, "reasoning replaced", (true, ONE_TEXT));
         chat.edit_message(&config, added, more, "Less.").unwrap();
-        saved(&mut chat, &path, "a saved message edited", (true, ONE_TEXT));
+        saved(&mut chat, &store, "a saved message edited", (true, ONE_TEXT));
         let other = Message::Human(HumanMessage::new(&chat, &config, "Other.".to_owned()));
         *chat.find_message_mut(added, more).unwrap().1 = other;
-        saved(&mut chat, &path, "a saved message replaced", (true, ONE_TEXT));
+        saved(&mut chat, &store, "a saved message replaced", (true, ONE_TEXT));
         chat.keep_snapshot(answer, prompt(&chat, &config));
-        saved(&mut chat, &path, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
+        saved(&mut chat, &store, "a reply recorded again", (true, "1 records, 0 items, 0 texts and 0 dictionaries"));
         let draft = say(&mut chat, &config, "Draft.");
         reply(&mut chat, &config, "Noted.");
         let drafted = turn(&chat, draft);
         chat.edit_message(&config, drafted, draft, "Final.").unwrap();
-        saved(&mut chat, &path, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
+        saved(&mut chat, &store, "a prompt naming a message as it was before its first save", (true, ONE_TEXT));
 
         let mut long = Chat::new(None);
-        let path = file("dictionary");
+        let store = file("dictionary");
         let dictionaries = || -> i64 {
-            Connection::open(&path).unwrap().query_row("SELECT count(*) FROM dictionary", [], |row| row.get(0)).unwrap()
+            Connection::open(store.path())
+                .unwrap()
+                .query_row("SELECT count(*) FROM dictionary", [], |row| row.get(0))
+                .unwrap()
         };
         for (seeds, trained, expected) in [(0..240, 1, (false, NOTHING)), (240..480, 2, (true, NOTHING))] {
             for seed in seeds {
@@ -1645,7 +1657,7 @@ mod tests {
                     (0..1200_u64).map(|n| (seed * 7919 + n * 104_729 % 1_000_003).to_string()).collect();
                 say(&mut long, &config, &words.join(" "));
             }
-            saved(&mut long, &path, &format!("a save that trains dictionary {trained}"), expected);
+            saved(&mut long, &store, &format!("a save that trains dictionary {trained}"), expected);
             assert_eq!(dictionaries(), trained);
         }
     }

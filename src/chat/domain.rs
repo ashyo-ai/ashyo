@@ -1173,8 +1173,8 @@ impl Chat {
 mod tests {
     use super::super::place::PLACEMENTS;
     use super::*;
-    use crate::chat::HumanMessage;
     use crate::chat::hash;
+    use crate::chat::{HumanMessage, Store};
 
     fn said(chat: &Chat, parent: Option<Uuid>) -> Turn {
         let turn = Turn::new(Message::Human(HumanMessage::new(chat, &Config::default(), "Hi.".to_owned())));
@@ -1311,12 +1311,12 @@ mod tests {
     #[test]
     fn a_path_first_load_joins_links_climbing_through_the_same_turns_as_memory_does() {
         let mut chat = sharing_one_tail();
-        let path = saved(&mut chat, "shared-climbs");
+        let store = saved(&mut chat, "shared-climbs");
         let ends: Vec<Uuid> = chat.turns.iter().map(|turn| turn.id).collect();
         for end in ends {
             chat.switch_leaf(Some(end)).unwrap();
-            chat.save(&path).unwrap();
-            let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+            chat.save(&store).unwrap();
+            let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
             if let Some(mut reader) = reader {
                 while let Some(batch) = reader.next(2).unwrap() {
                     read.merge(batch);
@@ -1344,13 +1344,13 @@ mod tests {
         assert_eq!((meta.personas, meta.characters), (fork.clone().meta().personas, fork.clone().meta().characters));
     }
 
-    fn saved(chat: &mut Chat, name: &str) -> std::path::PathBuf {
+    fn saved(chat: &mut Chat, name: &str) -> Store {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/tmp/chat").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("chat.db");
-        chat.save(&path).unwrap();
-        path
+        let store = Store::new(dir.join("chat.db"));
+        chat.save(&store).unwrap();
+        store
     }
 
     #[test]
@@ -1371,9 +1371,9 @@ mod tests {
         chat.switch_leaf(Some(ids[7])).unwrap();
         chat.delete_turns(&[ids[4]]).unwrap();
         assert_eq!(chat.joins.0.len(), 1, "the first delete's link borrows what the second left owned");
-        let path = saved(&mut chat, "parts");
-        let whole = Chat::from_bundle(crate::chat::Bundle::open(&path).unwrap());
-        let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+        let store = saved(&mut chat, "parts");
+        let whole = Chat::from_bundle(store.open().unwrap());
+        let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
         let positions = |chat: &Chat| chat.path().iter().map(|turn| chat.turn_position(turn.id).unwrap()).collect();
         assert_eq!(
@@ -1397,8 +1397,8 @@ mod tests {
         let tallied = crate::chat::READ_TURNS.with(std::cell::Cell::get);
         let personas = read.meta().personas;
         assert_eq!(crate::chat::READ_TURNS.with(std::cell::Cell::get), tallied, "landed with its tally");
-        read.save(&path).unwrap();
-        let reopened = Chat::load(&path, &Config::default()).unwrap();
+        read.save(&store).unwrap();
+        let reopened = Chat::load(&store, &Config::default()).unwrap();
         assert_eq!((&reopened.turns, reopened.meta().personas), (&read.turns, personas), "as a reopen reads it");
     }
 
@@ -1416,12 +1416,12 @@ mod tests {
         chat.switch_leaf(Some(ids[5])).unwrap();
         chat.toggle_turn(ids[4]).unwrap();
         chat.toggle_turn(ids[2]).unwrap();
-        let path = saved(&mut chat, "shielded-twice");
-        let reopened = Chat::load(&path, &Config::default()).unwrap();
+        let store = saved(&mut chat, "shielded-twice");
+        let reopened = Chat::load(&store, &Config::default()).unwrap();
         assert_eq!(reopened.chain(Some(leaf)).len(), before, "the file reopens with the branch whole");
     }
 
-    type Borrowed = (Chat, crate::chat::Reader, Uuid, (Uuid, Uuid), std::path::PathBuf);
+    type Borrowed = (Chat, crate::chat::Reader, Uuid, (Uuid, Uuid), Store);
 
     fn borrowed_through_unloaded_turns(name: &str) -> Borrowed {
         let mut chat = Chat::new(None);
@@ -1434,25 +1434,25 @@ mod tests {
         chat.delete_turns(&[ids[1]]).unwrap();
         let link = chat.leaf().unwrap();
         chat.switch_leaf(Some(ids[5])).unwrap();
-        let path = saved(&mut chat, name);
-        let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+        let store = saved(&mut chat, name);
+        let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
         while let Some(batch) = reader.next(2).unwrap() {
             read.merge(batch);
         }
         let message = read.find_turn(ids[2]).unwrap().alternates[0].id();
-        (read, reader, link, (ids[2], message), path)
+        (read, reader, link, (ids[2], message), store)
     }
 
     #[test]
     fn a_change_is_refused_while_the_path_or_the_turns_a_repoint_needs_are_still_loading() {
-        let (mut read, _reader, _, (turn, message), path) = borrowed_through_unloaded_turns("repoint-refused");
+        let (mut read, _reader, _, (turn, message), store) = borrowed_through_unloaded_turns("repoint-refused");
         let (rows, revision) = (read.turns.len(), read.revision());
         let edited = read.edit_message(&Config::default(), turn, message, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "{edited:?}");
         assert!(matches!(read.check_owning(turn), Err(Error::StillLoading)), "a continue refused up front too");
         assert_eq!((read.turns.len(), read.revision()), (rows, revision), "refused before anything changed");
-        let (mut early, _reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+        let (mut early, _reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
         let leaf = early.path().last().map(|turn| (turn.id, turn.alternates[0].id())).unwrap();
         let edited = early.edit_message(&Config::default(), leaf.0, leaf.1, "Edited.");
         assert!(matches!(edited, Err(Error::StillLoading)), "before the path and its links are in: {edited:?}");
@@ -1460,15 +1460,15 @@ mod tests {
 
     #[test]
     fn a_change_that_repoints_a_link_once_its_turns_load_keeps_the_file_readable() {
-        let (mut read, mut reader, link, (turn, message), path) = borrowed_through_unloaded_turns("repoint-loaded");
+        let (mut read, mut reader, link, (turn, message), store) = borrowed_through_unloaded_turns("repoint-loaded");
         while reader.branches(1).unwrap() {}
         read.finish_load(reader).unwrap();
         read.edit_message(&Config::default(), turn, message, "Edited.").unwrap();
         let first = read.find_turn(link).unwrap().shares.unwrap().first;
         let replaced = read.find_turn(first).unwrap().copy_of;
         assert_eq!(replaced, read.message_turn(message).ok().map(|turn| turn.id), "starts at the copy");
-        read.save(&path).unwrap();
-        let reopened = Chat::load(&path, &Config::default()).unwrap();
+        read.save(&store).unwrap();
+        let reopened = Chat::load(&store, &Config::default()).unwrap();
         let said = |chat: &Chat| -> Vec<String> {
             (chat.chain(Some(link)).into_iter())
                 .map(|index| chat.turns[index].alternates[0].content().to_owned())
@@ -1496,8 +1496,8 @@ mod tests {
             chat.switch_leaf(hung.then_some(greeting)).unwrap();
             chat.register_turn(said(&chat, None));
             chat.switch_leaf(Some(greeting)).unwrap();
-            let path = saved(&mut chat, &format!("greeting-{ending}-{hung}"));
-            let (mut read, reader) = Chat::open(&path, &config, 1, |_| false).unwrap();
+            let store = saved(&mut chat, &format!("greeting-{ending}-{hung}"));
+            let (mut read, reader) = Chat::open(&store, &config, 1, |_| false).unwrap();
             let mut reader = reader.expect("a branch to read");
             for name in ["Hoot", "Nyx"] {
                 read.update_settings(&mut config, &crate::settings_patch!(character: Some(name.to_owned()))).unwrap();
@@ -1519,16 +1519,12 @@ mod tests {
                 }
             }
             let kept = hung || ending == "failed";
-            let taken = read.take_commit(&path);
-            assert_eq!(
-                crate::chat::commit(&path, &taken).unwrap(),
-                !kept,
-                "{what}: a scan called for when the greeting's rows go"
-            );
+            let taken = read.take_commit(&store);
+            assert_eq!(store.commit(&taken).unwrap(), !kept, "{what}: a scan called for when the greeting's rows go");
             read.land_commit(&taken);
-            let reopened = Chat::load(&path, &config).unwrap();
+            let reopened = Chat::load(&store, &config).unwrap();
             assert_eq!(reopened.find_turn(greeting).is_ok(), kept, "{what}: as a reopen reads it");
-            let (stored, meta) = (crate::chat::listing(&path).unwrap(), reopened.meta());
+            let (stored, meta) = (store.listing().unwrap(), reopened.meta());
             assert_eq!((stored.personas, stored.characters), (meta.personas, meta.characters), "{what}: its names");
             if ending == "landed" {
                 assert_eq!(reopened.turns, read.turns, "{what}: the landed turns as a reopen reads them");
@@ -1549,9 +1545,9 @@ mod tests {
         }
         let fork = chat.turns[1].id;
         chat.register_reply(timed(&chat, Some(fork), 10.0));
-        let path = saved(&mut chat, "duration");
-        rusqlite::Connection::open(&path).unwrap().execute("UPDATE chat SET duration = 14", []).unwrap();
-        let (mut read, reader) = Chat::open(&path, &Config::default(), 2, |_| false).unwrap();
+        let store = saved(&mut chat, "duration");
+        rusqlite::Connection::open(store.path()).unwrap().execute("UPDATE chat SET duration = 14", []).unwrap();
+        let (mut read, reader) = Chat::open(&store, &Config::default(), 2, |_| false).unwrap();
         let mut reader = reader.expect("more to read");
         assert_eq!(read.meta().duration, 14, "the stored total stands for what is unread");
         while let Some(batch) = reader.next(2).unwrap() {
@@ -1563,8 +1559,8 @@ mod tests {
         while reader.branches(2).unwrap() {}
         read.finish_load(reader).unwrap();
         assert!(read.unsaved(), "a stored Duration that is off is saved at the next tick");
-        read.save(&path).unwrap();
-        assert!(!Chat::load(&path, &Config::default()).unwrap().unsaved(), "one that is right is not");
+        read.save(&store).unwrap();
+        assert!(!Chat::load(&store, &Config::default()).unwrap().unsaved(), "one that is right is not");
     }
 
     #[test]

@@ -1,6 +1,5 @@
 use std::cell::{Ref, RefCell};
 use std::mem;
-use std::path::Path;
 use std::sync::Arc;
 
 use hashbrown::HashSet;
@@ -10,7 +9,7 @@ use super::database::{Batch, Read, Reader};
 use super::domain::{Revision, collapse_extra_whitespace};
 use super::place::{Links, id_hash};
 use super::settings::SLOTS;
-use super::{Bundle, Chat, Message, Meta, Result, Role, State, Turn, Unsaved};
+use super::{Bundle, Chat, Message, Meta, Result, Role, State, Store, Turn, Unsaved};
 use crate::config::{Config, Kind, builtin};
 
 impl State {
@@ -308,8 +307,8 @@ impl Chat {
         Bundle { meta: self.meta(), state: self.state.clone(), turns: self.turns.to_vec() }
     }
 
-    pub fn load(path: &Path, config: &Config) -> Result<Chat> {
-        let (mut chat, reader) = Chat::open(path, config, usize::MAX, |_| false)?;
+    pub fn load(store: &Store, config: &Config) -> Result<Chat> {
+        let (mut chat, reader) = Chat::open(store, config, usize::MAX, |_| false)?;
         if let Some(mut reader) = reader {
             while let Some(batch) = reader.next(usize::MAX)? {
                 chat.merge(batch);
@@ -321,14 +320,14 @@ impl Chat {
     }
 
     pub(crate) fn open(
-        path: &Path,
+        store: &Store,
         config: &Config,
         rows: usize,
         amend: impl FnOnce(&mut State) -> bool,
     ) -> Result<(Chat, Option<Reader>)> {
         #[cfg(test)]
         READS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let (bundle, mut reader) = Reader::open(path, rows)?;
+        let (bundle, mut reader) = store.reader(rows)?;
         let read: f64 = bundle.turns.iter().map(|turn| duration(turn)).sum();
         let positions = reader.positions();
         let unloaded = Unloaded {

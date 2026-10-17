@@ -3,8 +3,8 @@ use std::sync::Arc;
 
 use ashyo::chat::{
     Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, TemplateSelection, Timestamp, Timing, TreeViewKind,
-    Turn, parse_state, state_to_string,
+    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing,
+    TreeViewKind, Turn, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -219,11 +219,11 @@ fn unique_ids(bundle: &Bundle) -> Bundle {
 
 fn round_trip(name: &str, bundle: &Bundle) {
     let bundle = unique_ids(bundle);
-    let path = scratch::dir(name).join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir(name).join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let mut chat = Chat::from_bundle(bundle.clone());
-    chat.save(&path).unwrap();
-    let saved = Bundle::open(&path).unwrap();
+    chat.save(&store).unwrap();
+    let saved = store.open().unwrap();
     assert_eq!(saved.turns, bundle.turns);
     let fitted = saved.turns.iter().all(|turn| turn.alternates.capacity() == turn.alternates.len());
     assert!(fitted, "each turn's messages are held in a list sized to them");
@@ -232,8 +232,8 @@ fn round_trip(name: &str, bundle: &Bundle) {
 
 #[test]
 fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() {
-    let path = scratch::dir("long-path").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir("long-path").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let id = |n: usize| parsed(&format!("a38c453f-749b-4fdd-9b10-{n:012}"));
     let said = |n: usize, parent: usize, text: String| {
         let mut said = human(if n.is_multiple_of(2) { Role::User } else { Role::Assistant }, "Ada", &text);
@@ -245,8 +245,8 @@ fn a_path_longer_than_one_message_query_loads_every_message_onto_its_own_turn() 
     let mut turns: Vec<Turn> = (0..8200).map(|n| said(n, n, format!("Line {}.", n % 8000))).collect();
     turns.insert(8000, said(9000, 7999, "Aside.".to_owned()));
     let bundle = Bundle { state: State { leaf: Some(id(8199)), ..state() }, turns: shared(turns), ..full_bundle() };
-    bundle.save(&path).unwrap();
-    let loaded = Chat::load(&path, &ashyo::config::Config::default()).unwrap();
+    store.save(&bundle).unwrap();
+    let loaded = Chat::load(&store, &ashyo::config::Config::default()).unwrap();
     assert_eq!(
         *loaded.turns, bundle.turns,
         "a full chunk of path turns, the rest, a branch, texts shared within and across chunks"
@@ -266,12 +266,12 @@ fn a_summed_duration_round_trips_to_the_same_bits() {
 
 #[test]
 fn a_token_count_past_the_largest_a_message_holds_reads_as_the_largest() {
-    let path = scratch::dir("huge-token-counts").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    unique_ids(&full_bundle()).save(&path).unwrap();
+    let store = Store::new(scratch::dir("huge-token-counts").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
+    store.save(&unique_ids(&full_bundle())).unwrap();
     let huge = "UPDATE message SET content_tokens = ?1, completion_tokens = ?1, reasoning_tokens = ?1 WHERE generated";
-    rusqlite::Connection::open(&path).unwrap().execute(huge, [1_i64 << 40]).unwrap();
-    let saved = Bundle::open(&path).unwrap();
+    rusqlite::Connection::open(store.path()).unwrap().execute(huge, [1_i64 << 40]).unwrap();
+    let saved = store.open().unwrap();
     let Message::Model(model) = &saved.turns[2].alternates[0] else {
         panic!("a generated message");
     };
@@ -396,12 +396,12 @@ fn the_leaf_must_name_a_turn_of_the_chat() {
     let error = parse_state(&state.to_string()).unwrap_err();
     assert_eq!(error.path(), Some("state.leaf"));
 
-    let path = scratch::dir("stray-leaf").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir("stray-leaf").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let mut bundle = unique_ids(&tree_bundle());
     bundle.state.leaf = Some(parsed("a38c453f-749b-4fdd-9b10-1fc566c03e12"));
-    bundle.save(&path).unwrap();
-    let error = Bundle::open(&path).unwrap_err().to_string();
+    store.save(&bundle).unwrap();
+    let error = store.open().unwrap_err().to_string();
     assert!(error.contains("the leaf is not valid"), "{error}");
 }
 
@@ -528,16 +528,16 @@ fn passage(seed: usize) -> String {
     text
 }
 
-fn query<T: rusqlite::types::FromSql>(path: &std::path::Path, sql: &str) -> Vec<T> {
-    let connection = rusqlite::Connection::open(path).unwrap();
+fn query<T: rusqlite::types::FromSql>(store: &Store, sql: &str) -> Vec<T> {
+    let connection = rusqlite::Connection::open(store.path()).unwrap();
     let mut statement = connection.prepare(sql).unwrap();
     statement.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect()
 }
 
 #[test]
 fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_each_time_it_doubles() {
-    let path = scratch::dir("dictionaries").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir("dictionaries").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let mut chat = Chat::new(None);
     let add = |chat: &mut Chat, seeds: std::ops::Range<usize>| {
         for seed in seeds {
@@ -546,44 +546,44 @@ fn text_is_compressed_against_a_dictionary_trained_at_two_mebibytes_and_again_ea
         }
     };
     add(&mut chat, 0..300);
-    chat.save(&path).unwrap();
-    let first: Vec<i64> = query(&path, "SELECT size FROM dictionary");
+    chat.save(&store).unwrap();
+    let first: Vec<i64> = query(&store, "SELECT size FROM dictionary");
     assert_eq!(first.len(), 1);
     assert!(first[0] >= 2 * 1024 * 1024, "{first:?}");
-    let plain: Vec<i64> = query(&path, "SELECT sum(size) FROM text WHERE dictionary IS NULL");
+    let plain: Vec<i64> = query(&store, "SELECT sum(size) FROM text WHERE dictionary IS NULL");
     assert_eq!(plain, first, "the rows before it stay without one");
-    assert_eq!(query::<i64>(&path, "SELECT count(*) FROM text WHERE dictionary = 1"), [44]);
+    assert_eq!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary = 1"), [44]);
 
     add(&mut chat, 300..560);
-    chat.save(&path).unwrap();
-    let sizes: Vec<i64> = query(&path, "SELECT size FROM dictionary ORDER BY id");
+    chat.save(&store).unwrap();
+    let sizes: Vec<i64> = query(&store, "SELECT size FROM dictionary ORDER BY id");
     assert_eq!(sizes.len(), 2);
     assert!(sizes[1] >= 2 * sizes[0], "{sizes:?}");
-    let [stored, size] = [query::<i64>(&path, "SELECT sum(length(data)) FROM text")[0], 560 * 8192];
+    let [stored, size] = [query::<i64>(&store, "SELECT sum(length(data)) FROM text")[0], 560 * 8192];
     assert!(stored * 2 < size, "{stored} of {size} bytes");
-    let saved = Bundle::open(&path).unwrap();
+    let saved = store.open().unwrap();
     assert_eq!(saved.turns, *chat.turns, "every row reads back through its own dictionary");
 
     let compressed: Vec<Vec<u8>> =
-        query(&path, "SELECT m.id FROM message m JOIN text t ON t.id = m.content WHERE t.dictionary IS NOT NULL");
+        query(&store, "SELECT m.id FROM message m JOIN text t ON t.id = m.content WHERE t.dictionary IS NOT NULL");
     for id in compressed {
         let id = Uuid::from_slice(&id).unwrap();
         let turn = chat.message_turn(id).unwrap().id;
         chat.change_message(turn, id, |message| message.edit(String::new())).unwrap();
     }
-    chat.save(&path).unwrap();
-    let before = fs::metadata(&path).unwrap().len();
-    ashyo::chat::sweep(&path, &chat.id).unwrap();
-    assert_eq!(query::<i64>(&path, "SELECT id FROM dictionary"), [2], "the newest stays though no row uses it");
-    assert_eq!(query::<i64>(&path, "SELECT count(*) FROM text WHERE dictionary IS NOT NULL"), [0]);
-    assert_eq!(query::<i64>(&path, "PRAGMA freelist_count"), [0]);
-    assert!(fs::metadata(&path).unwrap().len() < before, "the freed space is given back");
+    chat.save(&store).unwrap();
+    let before = fs::metadata(store.path()).unwrap().len();
+    store.sweep(&chat.id).unwrap();
+    assert_eq!(query::<i64>(&store, "SELECT id FROM dictionary"), [2], "the newest stays though no row uses it");
+    assert_eq!(query::<i64>(&store, "SELECT count(*) FROM text WHERE dictionary IS NOT NULL"), [0]);
+    assert_eq!(query::<i64>(&store, "PRAGMA freelist_count"), [0]);
+    assert!(fs::metadata(store.path()).unwrap().len() < before, "the freed space is given back");
 }
 
 #[test]
 fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_content_or_reasoning() {
-    let path = scratch::dir("shared-names").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir("shared-names").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let mut chat = Chat::new(None);
     for (content, reasoning) in [("Why.", "Hmm."), ("Hmm.", "Why."), ("A.", ""), ("B.", "")] {
         let mut message = ModelMessage::new(&chat, &ashyo::config::Config::default());
@@ -592,8 +592,8 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
         (message.provider, message.model) = (Some("KoboldCpp".into()), Some("m".into()));
         chat.register_turn(Turn::new(Message::Model(Box::new(message))));
     }
-    chat.save(&path).unwrap();
-    let loaded = Chat::load(&path, &ashyo::config::Config::default()).unwrap();
+    chat.save(&store).unwrap();
+    let loaded = Chat::load(&store, &ashyo::config::Config::default()).unwrap();
     let models: Vec<&ModelMessage> = (loaded.turns.iter())
         .map(|turn| match turn.active() {
             Some(Message::Model(message)) => &**message,
@@ -615,20 +615,20 @@ fn a_load_shares_each_name_and_each_text_among_the_messages_that_repeat_it_as_co
 
 #[test]
 fn a_turn_holding_more_messages_than_a_turn_can_is_refused() {
-    let path = scratch::dir("too-many-swipes").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir("too-many-swipes").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let said = |_| Message::Human(HumanMessage::with_participant(Role::User, "Ada".to_owned(), "Hi.".to_owned()));
     let turn = turn(true, Some(0), (0..=SWIPE_LIMIT).map(said).collect());
     let bundle = Bundle { state: State { leaf: Some(turn.id), ..state() }, turns: shared(vec![turn]), ..full_bundle() };
-    bundle.save(&path).unwrap();
-    let error = Bundle::open(&path).unwrap_err().to_string();
+    store.save(&bundle).unwrap();
+    let error = store.open().unwrap_err().to_string();
     assert!(error.contains("a turn's message count is not valid"), "{error}");
 }
 
 #[test]
 fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
-    let path = scratch::dir("database-loop").join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = Store::new(scratch::dir("database-loop").join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let mut chat = Chat::new(None);
     for text in ["Hello.", "Again.", "Bye."] {
         let message = HumanMessage::new(&chat, &ashyo::config::Config::default(), text.to_owned());
@@ -636,12 +636,12 @@ fn a_database_whose_turns_loop_or_whose_link_misses_its_stretch_is_refused() {
     }
     let first = chat.turns[0].id;
     chat.delete_turns(&[first]).unwrap();
-    chat.save(&path).unwrap();
+    chat.save(&store).unwrap();
     let corrupted = |sql: &str| {
-        let backup = path.with_extension("backup");
-        fs::copy(&path, &backup).unwrap();
+        let backup = store.path().with_extension("backup");
+        fs::copy(store.path(), &backup).unwrap();
         rusqlite::Connection::open(&backup).unwrap().execute(sql, []).unwrap();
-        Bundle::open(&backup).unwrap_err().to_string()
+        Store::new(&backup).open().unwrap_err().to_string()
     };
     let error = corrupted("UPDATE turn SET parent = id");
     assert!(error.contains("a turn's parent is not valid"), "{error}");

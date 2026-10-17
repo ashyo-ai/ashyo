@@ -1,9 +1,7 @@
-use std::path::Path;
-
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::chat::{self, Chat, Database, HumanMessage, Message, Timestamp, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, Store, Timestamp, Turn};
 use crate::config::Config;
 use crate::context::{
     self, Estimate, Estimator, Itemization, ItemizedPrompt, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -100,8 +98,8 @@ impl Runtime {
             (chat, path)
         };
         let estimator = Estimator { provider: &Recorded(self), vocabularies: &self.vocabularies };
-        let database = path.map(|path| Database::open(&path)).transpose()?.flatten();
-        Ok(context::read_message_itemization(database.as_ref(), &chat, message_id, &estimator)?)
+        let records = path.map(|path| Store::new(path).records()).transpose()?.flatten();
+        Ok(context::read_message_itemization(records.as_ref(), &chat, message_id, &estimator)?)
     }
 
     pub fn context_usage(&self, chat_id: &str) -> Result<ContextUsage> {
@@ -116,19 +114,19 @@ impl Runtime {
         build_prompt_overview(snapshot, &estimator.build_prompt_estimate(snapshot)).total
     }
 
-    pub(super) fn recorded_prompt_total(&self, chat: &Chat, path: &Path) -> Result<Option<i64>> {
-        let Some(database) = Database::open(path)? else {
+    pub(super) fn recorded_prompt_total(&self, chat: &Chat, store: &Store) -> Result<Option<i64>> {
+        let Some(stored) = store.records()? else {
             return Ok(None);
         };
-        let mut records: Vec<(Option<Timestamp>, i64, Value)> = (database.records()?.into_iter())
+        let mut records: Vec<(Option<Timestamp>, i64, Value)> = (stored.records()?.into_iter())
             .map(|(id, record)| {
                 (record.get("time_created").and_then(Value::as_str).and_then(Timestamp::parse), id, record)
             })
             .collect();
         records.sort_by_key(|(time, ..)| std::cmp::Reverse(*time));
         for (_, id, record) in records {
-            if database.referenced(id, &record)?
-                && let Some(snapshot) = decode_context_record(&database, chat, &record)?
+            if stored.referenced(id, &record)?
+                && let Some(snapshot) = decode_context_record(&stored, chat, &record)?
             {
                 return Ok(Some(self.prompt_total(&snapshot)));
             }

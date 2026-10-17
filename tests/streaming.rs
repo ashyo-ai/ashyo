@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use ashyo::chat::{self, Bundle, Chat, Database, Message, ModelMessage, Role, Spot, Turn};
+use ashyo::chat::{self, Chat, Message, ModelMessage, Records, Role, Spot, Store, Turn};
 use ashyo::config::{Config, Kind};
 use ashyo::context::{Itemization, ItemizationStatus, RequestType};
 use ashyo::provider::{codex, koboldcpp, openrouter};
@@ -35,9 +35,9 @@ use staging::{
 use transcript::{populate_long_transcript, populate_standard_transcript};
 use uuid::Uuid;
 
-fn database(runtime: &Runtime, chat_id: &str) -> Option<Database> {
+fn records(runtime: &Runtime, chat_id: &str) -> Option<Records> {
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    Database::open(&scratch::listed(runtime, chat_id)?.path).unwrap()
+    Store::new(scratch::listed(runtime, chat_id)?.path).records().unwrap()
 }
 
 fn connection(runtime: &Runtime, chat_id: &str) -> rusqlite::Connection {
@@ -46,7 +46,7 @@ fn connection(runtime: &Runtime, chat_id: &str) -> rusqlite::Connection {
 }
 
 fn read_record(runtime: &Runtime, chat_id: &str, message_id: Uuid) -> Option<Value> {
-    database(runtime, chat_id)?.record(message_id).unwrap()
+    records(runtime, chat_id)?.record(message_id).unwrap()
 }
 
 fn itemize(runtime: &Runtime, chat_id: &str, message_id: Uuid) -> Itemization {
@@ -602,7 +602,7 @@ fn a_failed_write_keeps_the_reply_and_retries() {
     assert!(chat(&runtime, &id).unsaved(), "kept to retry");
     scratch::writable(&path, true);
     assert!(read_record(&runtime, &id, message.id).is_some(), "written on the next try");
-    assert_eq!(Bundle::open(&path).unwrap(), chat(&runtime, &id).to_bundle());
+    assert_eq!(Store::new(&path).open().unwrap(), chat(&runtime, &id).to_bundle());
 }
 
 #[test]
@@ -857,7 +857,7 @@ fn path(runtime: &Runtime, id: &str) -> Vec<Turn> {
 }
 
 fn saved_marks(runtime: &Runtime, id: &str) -> Vec<(Uuid, bool)> {
-    let bundle = Bundle::open(&scratch::saved(runtime, id)).unwrap();
+    let bundle = Store::new(scratch::saved(runtime, id)).open().unwrap();
     let messages = bundle.turns.iter().flat_map(|turn| &turn.alternates);
     messages.map(|message| (message.id(), message.moved())).collect()
 }
@@ -1684,7 +1684,7 @@ fn stream_to_the_end(continued: bool, end: End, during: Option<During>) {
     }
     worker.join().unwrap();
     assert_eq!(runtime.flush(), Vec::<String>::new());
-    assert_eq!(Bundle::open(&path).unwrap(), chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
+    assert_eq!(Store::new(&path).open().unwrap(), chat(&runtime, &id).to_bundle(), "{name}: the end as it stands");
 }
 
 #[test]

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ashyo::chat::{
     Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
-    Samplers, Selection, State, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
+    Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
 };
 use ashyo::runtime::Paths;
 use serde_json::Map;
@@ -133,5 +133,5 @@ pub fn participants_state(persona: &str, character: &str) -> State {
 
 pub fn write(paths: &Paths, bundle: &Bundle) {
     fs::create_dir_all(&paths.chats_dir).unwrap();
-    bundle.save(&paths.chats_dir.join(format!("{}.db", bundle.meta.id))).unwrap();
+    Store::new(paths.chats_dir.join(format!("{}.db", bundle.meta.id))).save(bundle).unwrap();
 }

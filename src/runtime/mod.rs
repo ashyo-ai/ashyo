@@ -30,7 +30,7 @@ use log::{error, info};
 use serde_json::{Map, Value};
 
 use crate::auth;
-use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, Spot, TreeViewKind, Turn};
+use crate::chat::{self, Chat, HumanMessage, Message, Role, SettingsPatch, Spot, Store, TreeViewKind, Turn};
 use crate::config::{self, Config, Kind};
 use crate::files::{io_error, write_atomic_unique};
 use crate::prompt::apply_context_formatting;
@@ -579,18 +579,18 @@ impl Runtime {
             thread::sleep(SAVING_POLL);
         }
         let _loading = Loading { runtime: self, id: id.to_owned() };
-        let path = self.listed_path(id)?;
+        let store = Store::new(self.listed_path(id)?);
         let (config, queued) = {
             let shared = self.lock();
             (shared.config.clone(), shared.queued_rewrites(id))
         };
         let amend =
             |state: &mut chat::State| queued.iter().fold(false, |changed, rewrite| (rewrite.apply)(state) | changed);
-        let (mut chat, reader) = match Chat::open(&path, &config, rows, amend) {
+        let (mut chat, reader) = match Chat::open(&store, &config, rows, amend) {
             Err(chat::Error::NotAChat { .. }) => return Err(Error::ChatNotFound),
             result => result?,
         };
-        chat.prompt_total = self.recorded_prompt_total(&chat, &path)?;
+        chat.prompt_total = self.recorded_prompt_total(&chat, &store)?;
         let view = viewed.then(|| ChatView::new(&chat, &config, false));
         let opening;
         {
@@ -601,7 +601,7 @@ impl Runtime {
                 self.normalize_if_open(id);
                 return reopened(self);
             }
-            if !path.exists() {
+            if !store.path().exists() {
                 return Err(Error::ChatNotFound);
             }
             let rewrites = shared.queued_rewrites(id);
@@ -708,7 +708,7 @@ impl Runtime {
         shared.orphaned.remove(id);
         shared.failing.remove(id);
         shared.rewrites.retain(|rewrite| rewrite.id != id);
-        chat::remove_files(&path).map_err(io_error(&path))?;
+        Store::new(&path).remove_files().map_err(io_error(&path))?;
         info!("Deleted chat {id}");
         Ok(())
     }

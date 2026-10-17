@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, json};
 
 use super::{Catalog, CatalogEntry, Error, Runtime, StreamEvent, catalog, test_runtime};
-use crate::chat::{self, Bundle, Chat};
+use crate::chat::{self, Chat, Store};
 use crate::config::Kind;
 use crate::provider::openrouter;
 use crate::settings_patch;
@@ -128,7 +128,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     runtime.flush();
     runtime.close_chat(&id).unwrap();
     let path = runtime.catalog_entry(&id).unwrap().path;
-    let whole = Bundle::open(&path).unwrap();
+    let whole = Store::new(&path).open().unwrap();
     let count = whole.turns.len();
     runtime.start_open_chat(&id, 2);
     let StreamEvent::Opened { view, .. } = awaited(&events, |event| matches!(event, StreamEvent::Opened { .. })) else {
@@ -175,7 +175,7 @@ fn a_chat_shows_its_last_turns_and_loads_the_rest_after_or_closes_committing_wha
     assert!(matches!(runtime.with_chat(&id, |_| ()), Err(Error::ChatNotLoaded)), "the chat closes");
     assert_eq!(runtime.saving(), std::slice::from_ref(&id), "with the persona rewrite it took on opening");
     assert!(runtime.flush().is_empty());
-    assert_ne!(chat::listing(&path).unwrap().persona, "Ghost", "committed");
+    assert_ne!(Store::new(&path).listing().unwrap().persona, "Ghost", "committed");
     let connection = rusqlite::Connection::open(&path).unwrap();
     connection.execute("UPDATE turn SET active = 0 WHERE seq = 0", []).unwrap();
     drop(connection);
@@ -269,7 +269,7 @@ fn a_delete_refuses_while_the_chat_saves() {
     runtime.rename_chat(&id, "Tea").unwrap();
     runtime.flush();
     let path = runtime.catalog_entry(&id).unwrap().path;
-    let bundle = Bundle::open(&path).unwrap();
+    let bundle = Store::new(&path).open().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
     runtime.lock().generation_stops.insert(id.clone(), Arc::clone(&stop));
     runtime.with_chat(&id, |chat| chat.streaming = true).unwrap();
@@ -284,7 +284,7 @@ fn a_delete_refuses_while_the_chat_saves() {
         assert!(matches!(runtime.delete_chat(&id), Err(Error::ChatSaving)), "closed {closed}");
         assert!(runtime.with_chat(&id, |_| ()).is_ok(), "closed {closed}: still registered");
         assert!(runtime.catalog_entry(&id).is_some(), "closed {closed}: still cataloged");
-        assert_eq!(Bundle::open(&path).unwrap(), bundle, "closed {closed}: the file is untouched");
+        assert_eq!(Store::new(&path).open().unwrap(), bundle, "closed {closed}: the file is untouched");
         assert!(!stop.load(Ordering::SeqCst), "closed {closed}: the reply streams on");
         let mut shared = runtime.lock();
         shared.closed.clear();

@@ -869,7 +869,9 @@ fn opening_the_picker_rescans_the_chats_folder() {
     let renamed = rusqlite::Connection::open(&kept).unwrap();
     renamed.execute("UPDATE chat SET name = 'Renamed'", []).unwrap();
     drop(renamed);
-    ashyo::chat::Chat::new(Some("Arrived".to_owned())).save(&kept.with_file_name("arrived.db")).unwrap();
+    ashyo::chat::Chat::new(Some("Arrived".to_owned()))
+        .save(&ashyo::chat::Store::new(kept.with_file_name("arrived.db")))
+        .unwrap();
     command(&mut app, "/chat");
     let shows = |app: &App, label: &str| match app.boxes.last() {
         Some(Surface::Picker(picker)) => {

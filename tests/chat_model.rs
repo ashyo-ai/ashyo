@@ -1,11 +1,10 @@
 use std::fs;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ashyo::chat::{
-    Branched, Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, TreeViewKind, Turn,
-    Unsaved,
+    Branched, Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, Role, Spot, State, Store, TreeViewKind,
+    Turn, Unsaved,
 };
 use ashyo::config::Config;
 use serde_json::json;
@@ -841,12 +840,12 @@ fn full_bundle(turns: Vec<Turn>) -> Bundle {
     bundle
 }
 
-fn saved(name: &str, bundle: &Bundle) -> PathBuf {
-    let path = scratch::dir(name).join("chat.db");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
+fn saved(name: &str, bundle: &Bundle) -> Store {
+    let store = Store::new(scratch::dir(name).join("chat.db"));
+    fs::create_dir_all(store.path().parent().unwrap()).unwrap();
     let bundle = Bundle { meta: Meta { id: bundle::uuid("c").to_string(), ..bundle.meta.clone() }, ..bundle.clone() };
-    Chat::from_bundle(bundle).save(&path).unwrap();
-    path
+    Chat::from_bundle(bundle).save(&store).unwrap();
+    store
 }
 
 fn loaded_turns() -> Vec<Turn> {
@@ -903,10 +902,10 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         _ => {}
     };
     for (kind, remove) in cases {
-        let path = saved(&format!("only-{kind}"), &full_bundle(loaded_turns()));
+        let store = saved(&format!("only-{kind}"), &full_bundle(loaded_turns()));
         let mut config = full_config();
         remove(&mut config);
-        let mut chat = Chat::load(&path, &config).unwrap();
+        let mut chat = Chat::load(&store, &config).unwrap();
         let mut expected = full.clone();
         match kind {
             "all" => cases[..8].iter().for_each(|(kind, _)| reset(&mut expected, kind)),
@@ -916,8 +915,8 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
         assert_eq!(chat.state.connection.overrides, map(json!({"port": 5002})), "{kind}: overrides stay");
         assert_eq!(*chat.turns, bundle.turns, "{kind}");
         assert_eq!(chat.unsaved(), kind != "none", "{kind}: a normalized state is left to write");
-        chat.save(&path).unwrap();
-        let written = Bundle::open(&path).unwrap();
+        chat.save(&store).unwrap();
+        let written = store.open().unwrap();
         assert_eq!((written.state, written.turns), (expected, bundle.turns.clone()), "{kind}");
     }
 }
@@ -925,5 +924,5 @@ fn loading_resets_only_the_selections_whose_items_are_absent() {
 #[test]
 fn loading_a_directory_without_a_chat_fails() {
     let dir = scratch::dir("missing");
-    assert!(matches!(Chat::load(&dir, &Config::default()), Err(Error::NotAChat { .. })));
+    assert!(matches!(Chat::load(&Store::new(dir), &Config::default()), Err(Error::NotAChat { .. })));
 }

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 
-use ashyo::chat::{self, Bundle, Chat, Database, Message, ModelMessage, SettingsPatch, state_to_string};
+use ashyo::chat::{self, Chat, Message, ModelMessage, SettingsPatch, Store, state_to_string};
 use ashyo::config::{Config, ConnectionPreset, ContextSection, EndpointIntent, Kind, Protocol, ProviderCategory};
 use ashyo::context::{
     Estimate, ItemizationStatus, ItemizedPrompt, Method, Overhead, ProviderCounts, RequestType, Snapshot,
@@ -508,15 +508,15 @@ fn the_record_keeps_the_routing_it_was_generated_under() {
     let snapshot = freeze(&runtime, &id);
     let message = add_model_turn(&runtime, &id, "Mount Everest.");
     runtime.with_chat(&id, |chat| chat.keep_snapshot(message, snapshot)).unwrap();
-    let database = Database::open(&scratch::saved(&runtime, &id)).unwrap().unwrap();
+    let records = Store::new(scratch::saved(&runtime, &id)).records().unwrap().unwrap();
     set_connection(
         &runtime,
         &id,
         json!({"model_providers": ["novita", "deepinfra"], "allow_fallback_providers": true}),
     );
-    let record = database.record(message).unwrap().unwrap();
+    let record = records.record(message).unwrap().unwrap();
     let hash = record["inputs_hash"].as_str().unwrap();
-    let inputs = decode(&database.text(hash).unwrap().unwrap());
+    let inputs = decode(&records.text(hash).unwrap().unwrap());
     assert_eq!(inputs["routing"], json!({"only": ["chutes"], "allow_fallbacks": false, "quantizations": ["fp8"]}));
     let itemization = runtime.read_message_itemization(&id, message).unwrap();
     assert_eq!(itemization.status, ItemizationStatus::Recorded);
@@ -1188,7 +1188,7 @@ fn a_chat_closed_while_its_metadata_is_fetched_learns_nothing() {
     chat_id.set(id.clone()).unwrap();
     runtime.refresh_chat_connection_metadata(&id).unwrap();
     assert!(runtime.with_chat(&id, |_| ()).is_err());
-    let saved = Bundle::open(&scratch::saved(&runtime, &id)).unwrap();
+    let saved = Store::new(scratch::saved(&runtime, &id)).open().unwrap();
     assert!(!state_to_string(&saved.state).contains("context_size"));
 }
 

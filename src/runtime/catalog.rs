@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use log::{error, warn};
 
-use crate::chat::{self, Meta};
+use crate::chat::{Meta, Store};
 use crate::files::io_error;
 use crate::report::Chain;
 
@@ -43,7 +43,7 @@ pub(super) fn entry(meta: Meta, path: PathBuf, listed: Option<&CatalogEntry>) ->
 }
 
 fn database_entry(path: &Path, name: &str) -> Option<CatalogEntry> {
-    match chat::listing(path) {
+    match Store::new(path).listing() {
         Ok(meta) => Some(entry_at(meta, path.to_owned(), stamp(path))),
         Err(failure) => {
             warn!("Skipped chat {name}: {}", Chain(&failure));

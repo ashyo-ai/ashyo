@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 use strum::{EnumMessage, IntoStaticStr};
 use uuid::Uuid;
 
-use crate::chat::{Chat, Database, Message, Result, Turn};
+use crate::chat::{Chat, Message, Records, Result, Turn};
 use crate::config::Protocol;
 use crate::prompt::Candidate;
 
@@ -97,7 +97,7 @@ pub struct Itemization {
 }
 
 pub fn read_message_itemization(
-    database: Option<&Database>,
+    records: Option<&Records>,
     chat: &Chat,
     message_id: Uuid,
     estimator: &Estimator<'_>,
@@ -124,9 +124,9 @@ pub fn read_message_itemization(
     if let Some(snapshot) = held.filter(|_| chat.unsaved.holds_record(message_id)) {
         return Ok(itemization(ItemizationStatus::InMemory, Some(snapshot), held_for));
     }
-    if let Some(database) = database
-        && let Some(record) = database.record(message_id)?
-        && let Some(snapshot) = decode_context_record(database, chat, &record)?
+    if let Some(records) = records
+        && let Some(record) = records.record(message_id)?
+        && let Some(snapshot) = decode_context_record(records, chat, &record)?
     {
         let made_for = record.get("message_id").and_then(Value::as_str).and_then(|id| Uuid::try_parse(id).ok());
         let made_for = made_for.unwrap_or(message_id);
@@ -146,7 +146,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::chat::{self, HumanMessage, ModelMessage, SettingsPatch};
+    use crate::chat::{HumanMessage, ModelMessage, SettingsPatch, Store};
     use crate::config::{Config, Kind, Protocol, ProviderKey};
     use crate::context::{ParityDeltas, ProviderCounts, RequestType, Transcript};
     use crate::prompt::Inputs;
@@ -217,7 +217,7 @@ mod tests {
         snapshot
     }
 
-    fn replied(name: &str, prompts: &[&str]) -> (PathBuf, Config, Chat, Uuid) {
+    fn replied(name: &str, prompts: &[&str]) -> (Store, Config, Chat, Uuid) {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("tmp").join(name);
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -234,7 +234,7 @@ mod tests {
         let reply = message.id;
         chat.register_turn(Turn::new(Message::Model(Box::new(message))));
         chat.keep_snapshot(reply, prompt);
-        (dir.join("chat.db"), config, chat, reply)
+        (Store::new(dir.join("chat.db")), config, chat, reply)
     }
 
     fn moved(chat: &mut Chat, from: usize, to: usize) -> Uuid {
@@ -245,63 +245,63 @@ mod tests {
 
     #[test]
     fn a_reply_shows_its_held_prompt_until_its_record_is_written() {
-        let (path, config, mut chat, id) = replied("record-landing", &["Hello there."]);
+        let (store, config, mut chat, id) = replied("record-landing", &["Hello there."]);
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
-        chat.save(&path).unwrap();
+        chat.save(&store).unwrap();
         let continued = snapshot(&chat, &config, RequestType::CompletionContinue);
         chat.keep_snapshot(id, continued);
         let itemize = |chat: &Chat| {
-            let database = Database::open(&path).unwrap();
-            let itemization = read_message_itemization(database.as_ref(), chat, id, &estimator).unwrap();
+            let records = store.records().unwrap();
+            let itemization = read_message_itemization(records.as_ref(), chat, id, &estimator).unwrap();
             (itemization.status, itemization.prompt.unwrap().snapshot.request_type)
         };
         let held = (ItemizationStatus::InMemory, RequestType::CompletionContinue);
         assert_eq!(itemize(&chat), held, "the file holds the earlier prompt's record");
-        let commit = chat.take_commit(&path);
+        let commit = chat.take_commit(&store);
         assert_eq!(itemize(&chat), held, "while its write is under way");
-        chat::commit(&path, &commit).unwrap();
+        store.commit(&commit).unwrap();
         chat.land_commit(&commit);
         assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, RequestType::CompletionContinue));
     }
 
     #[test]
     fn a_reply_moved_while_its_failed_write_was_under_way_keeps_its_record_under_its_copy() {
-        let (path, _, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
-        let commit = chat.take_commit(&path);
+        let (store, _, mut chat, reply) = replied("record-moved-landing", &["Hello there."]);
+        let commit = chat.take_commit(&store);
         let reply_turn = chat.message_turn(reply).unwrap().id;
         chat.move_turns(&[reply_turn], 0).unwrap();
         let copy = chat.path()[0].alternates[0].id();
         chat.restore_commit(commit);
-        chat.save(&path).unwrap();
-        assert!(Database::open(&path).unwrap().unwrap().record(copy).unwrap().is_some());
+        chat.save(&store).unwrap();
+        assert!(store.records().unwrap().unwrap().record(copy).unwrap().is_some());
     }
 
     #[test]
     fn a_copy_of_a_copy_made_while_the_first_copys_write_failed_keeps_the_record() {
-        let (path, _, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
-        chat.save(&path).unwrap();
+        let (store, _, mut chat, _) = replied("record-copy-chain", &["Hello there.", "Go on."]);
+        chat.save(&store).unwrap();
         moved(&mut chat, 2, 1);
-        let commit = chat.take_commit(&path);
+        let commit = chat.take_commit(&store);
         let second = moved(&mut chat, 1, 0);
         chat.restore_commit(commit);
-        chat.save(&path).unwrap();
-        assert!(Database::open(&path).unwrap().unwrap().record(second).unwrap().is_some());
+        chat.save(&store).unwrap();
+        assert!(store.records().unwrap().unwrap().record(second).unwrap().is_some());
     }
 
     #[test]
     fn a_reply_copied_again_while_its_first_copy_s_write_is_under_way_numbers_along_the_path_it_was_made_for() {
-        let (path, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
+        let (store, _, mut chat, _) = replied("record-copied-twice", &["One.", "Two.", "Three."]);
         let vocabularies = Vocabularies::new(PathBuf::new());
         let estimator = Estimator { provider: &NoCounts, vocabularies: &vocabularies };
         moved(&mut chat, 3, 1);
-        let commit = chat.take_commit(&path);
-        chat::commit(&path, &commit).unwrap();
+        let commit = chat.take_commit(&store);
+        store.commit(&commit).unwrap();
         let second = moved(&mut chat, 1, 0);
         chat.land_commit(&commit);
         let itemize = |chat: &Chat| {
-            let database = Database::open(&path).unwrap();
-            let itemization = read_message_itemization(database.as_ref(), chat, second, &estimator).unwrap();
+            let records = store.records().unwrap();
+            let itemization = read_message_itemization(records.as_ref(), chat, second, &estimator).unwrap();
             let items = itemization.prompt.unwrap().items.into_iter();
             (itemization.status, items.map(|item| item.presentation.header).collect::<Vec<_>>())
         };
@@ -310,7 +310,7 @@ mod tests {
                 .map(str::to_owned)
                 .to_vec();
         assert_eq!(itemize(&chat), (ItemizationStatus::InMemory, numbered.clone()));
-        chat.save(&path).unwrap();
+        chat.save(&store).unwrap();
         assert_eq!(itemize(&chat), (ItemizationStatus::Recorded, numbered));
     }
 }

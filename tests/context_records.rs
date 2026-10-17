@@ -1,8 +1,7 @@
 use std::fs;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ashyo::chat::{Chat, Database, Message, Turn};
+use ashyo::chat::{Chat, Message, Records, Store, Turn};
 use ashyo::config::Protocol;
 use ashyo::config::{Config, Kind};
 use ashyo::context::{
@@ -27,10 +26,10 @@ use estimate::{NoCounts, estimator, vocabulary_knowing_no_slugs};
 use json::map;
 use transcript::{add_user_turn, model_message, populate_long_transcript};
 
-fn scratch(name: &str) -> PathBuf {
+fn scratch(name: &str) -> Store {
     let dir = scratch::dir(name);
     fs::create_dir_all(&dir).unwrap();
-    dir.join("chat.db")
+    Store::new(dir.join("chat.db"))
 }
 
 fn config() -> Config {
@@ -56,15 +55,15 @@ fn freeze(chat: &Chat, config: &Config, request_type: RequestType, skipped_turn:
     planned(chat, config, (request_type, skipped_turn), &NoCounts, None)
 }
 
-fn database(store: &Path) -> Database {
-    Database::open(store).unwrap().unwrap()
+fn records(store: &Store) -> Records {
+    store.records().unwrap().unwrap()
 }
 
-fn connection(store: &Path) -> rusqlite::Connection {
-    rusqlite::Connection::open(store).unwrap()
+fn connection(store: &Store) -> rusqlite::Connection {
+    rusqlite::Connection::open(store.path()).unwrap()
 }
 
-fn record_reply(store: &Path, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> Uuid {
+fn record_reply(store: &Store, chat: &mut Chat, content: &str, snapshot: &Snapshot) -> Uuid {
     let message = model_message(chat, content);
     let id = message.id;
     chat.register_turn(Turn::new(Message::Model(Box::new(message))));
@@ -73,12 +72,12 @@ fn record_reply(store: &Path, chat: &mut Chat, content: &str, snapshot: &Snapsho
     id
 }
 
-fn generate(store: &Path, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
+fn generate(store: &Store, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
     let snapshot = freeze(chat, config, RequestType::Completion, None);
     record_reply(store, chat, content, &snapshot)
 }
 
-fn generate_swipe(store: &Path, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
+fn generate_swipe(store: &Store, config: &Config, chat: &mut Chat, content: &str) -> Uuid {
     let turn_id = chat.tail_turn().unwrap().id;
     let snapshot = freeze(chat, config, RequestType::CompletionSwipe, Some(turn_id));
     let message = model_message(chat, content);
@@ -89,7 +88,7 @@ fn generate_swipe(store: &Path, config: &Config, chat: &mut Chat, content: &str)
     id
 }
 
-fn remove_messages(store: &Path, config: &Config, chat: &mut Chat, ids: &[Uuid]) {
+fn remove_messages(store: &Store, config: &Config, chat: &mut Chat, ids: &[Uuid]) {
     chat.save(store).unwrap();
     let connection = connection(store);
     let bytes = |id: Uuid| id.as_bytes().to_vec();
@@ -103,12 +102,12 @@ fn remove_messages(store: &Path, config: &Config, chat: &mut Chat, ids: &[Uuid])
     *chat = Chat::load(store, config).unwrap();
 }
 
-fn sweep(store: &Path, chat: &mut Chat) {
+fn sweep(store: &Store, chat: &mut Chat) {
     chat.save(store).unwrap();
-    ashyo::chat::sweep(store, &chat.id).unwrap();
+    store.sweep(&chat.id).unwrap();
 }
 
-fn orphan_text(store: &Path, chat: &mut Chat, text: &str) -> String {
+fn orphan_text(store: &Store, chat: &mut Chat, text: &str) -> String {
     let id = add_user_turn(chat, text);
     chat.save(store).unwrap();
     let turn = chat.message_turn(id).unwrap().id;
@@ -117,26 +116,26 @@ fn orphan_text(store: &Path, chat: &mut Chat, text: &str) -> String {
     hash_context_content(text)
 }
 
-fn read_record(store: &Path, message_id: Uuid) -> Value {
-    database(store).record(message_id).unwrap().unwrap()
+fn read_record(store: &Store, message_id: Uuid) -> Value {
+    records(store).record(message_id).unwrap().unwrap()
 }
 
-fn record_data(store: &Path, message_id: Uuid) -> String {
+fn record_data(store: &Store, message_id: Uuid) -> String {
     let sql = "SELECT data FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
     connection(store).query_row(sql, [message_id.as_bytes()], |row| row.get(0)).unwrap()
 }
 
-fn write_record(store: &Path, message_id: Uuid, data: &str) {
+fn write_record(store: &Store, message_id: Uuid, data: &str) {
     let sql = "UPDATE record SET data = ?2 WHERE id = (SELECT record FROM message WHERE id = ?1)";
     assert_eq!(connection(store).execute(sql, params![message_id.as_bytes(), data]).unwrap(), 1);
 }
 
-fn delete_record(store: &Path, message_id: Uuid) {
+fn delete_record(store: &Store, message_id: Uuid) {
     let sql = "DELETE FROM record WHERE id = (SELECT record FROM message WHERE id = ?1)";
     assert_eq!(connection(store).execute(sql, [message_id.as_bytes()]).unwrap(), 1);
 }
 
-fn rewrite_record(store: &Path, message_id: Uuid, rewrite: impl Fn(&mut Map<String, Value>)) {
+fn rewrite_record(store: &Store, message_id: Uuid, rewrite: impl Fn(&mut Map<String, Value>)) {
     let mut record = read_record(store, message_id);
     rewrite(record.as_object_mut().unwrap());
     write_record(store, message_id, &record.to_string());
@@ -151,29 +150,29 @@ fn record_ranges(record: &Value) -> Vec<(u64, u64)> {
         .collect()
 }
 
-fn all_items(store: &Path) -> Vec<(u64, Value)> {
-    database(store).items(1, i64::MAX as u64).unwrap()
+fn all_items(store: &Store) -> Vec<(u64, Value)> {
+    records(store).items(1, i64::MAX as u64).unwrap()
 }
 
-fn log_seqs(store: &Path) -> Vec<u64> {
+fn log_seqs(store: &Store) -> Vec<u64> {
     all_items(store).into_iter().map(|(seq, _)| seq).collect()
 }
 
-fn count_log_entries(store: &Path) -> usize {
+fn count_log_entries(store: &Store) -> usize {
     all_items(store).len()
 }
 
-fn record_items(store: &Path, record: &Value) -> Vec<Value> {
-    let database = database(store);
-    let items = record_ranges(record).into_iter().flat_map(|(from, to)| database.items(from, to).unwrap());
+fn record_items(store: &Store, record: &Value) -> Vec<Value> {
+    let records = records(store);
+    let items = record_ranges(record).into_iter().flat_map(|(from, to)| records.items(from, to).unwrap());
     items.map(|(_, entry)| entry).collect()
 }
 
-fn record_item_field(store: &Path, record: &Value, key: &str) -> Vec<Value> {
+fn record_item_field(store: &Store, record: &Value, key: &str) -> Vec<Value> {
     record_items(store, record).iter().map(|item| item[key].clone()).collect()
 }
 
-fn rewrite_item_log(store: &Path, rewrite: impl Fn(&mut Map<String, Value>)) {
+fn rewrite_item_log(store: &Store, rewrite: impl Fn(&mut Map<String, Value>)) {
     let connection = connection(store);
     for (seq, mut entry) in all_items(store) {
         rewrite(entry.as_object_mut().unwrap());
@@ -182,16 +181,16 @@ fn rewrite_item_log(store: &Path, rewrite: impl Fn(&mut Map<String, Value>)) {
     }
 }
 
-fn count_rows(store: &Path, table: &str) -> usize {
+fn count_rows(store: &Store, table: &str) -> usize {
     let sql = format!("SELECT count(*) FROM {table}");
     connection(store).query_row(&sql, [], |row| row.get::<_, i64>(0)).unwrap() as usize
 }
 
-fn count_texts(store: &Path) -> usize {
+fn count_texts(store: &Store) -> usize {
     count_rows(store, "text")
 }
 
-fn record_ids(store: &Path) -> Vec<Uuid> {
+fn record_ids(store: &Store) -> Vec<Uuid> {
     let connection = connection(store);
     let mut statement = connection.prepare("SELECT id FROM message WHERE record IN (SELECT id FROM record)").unwrap();
     let ids = statement.query_map([], |row| row.get::<_, Vec<u8>>(0)).unwrap();
@@ -205,15 +204,15 @@ fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
     ids
 }
 
-fn text(store: &Path, hash: &str) -> Option<String> {
-    database(store).text(hash).unwrap()
+fn text(store: &Store, hash: &str) -> Option<String> {
+    records(store).text(hash).unwrap()
 }
 
-fn find_content_blob(store: &Path, content: &str) -> Option<String> {
+fn find_content_blob(store: &Store, content: &str) -> Option<String> {
     text(store, &hash_context_content(content))
 }
 
-fn delete_text(store: &Path, hash: &str) {
+fn delete_text(store: &Store, hash: &str) {
     let sql = "DELETE FROM text WHERE hash = unhex(?1)";
     assert_eq!(connection(store).execute(sql, [hash]).unwrap(), 1);
 }
@@ -310,7 +309,7 @@ fn record_writes_the_snapshot_and_its_frozen_inputs() {
     assert_eq!(inputs["instruct_values"]["user_prefix"], instruct.user_prefix.as_str());
 }
 
-fn generate_with_evictions(store: &Path) -> (Chat, Uuid, Snapshot) {
+fn generate_with_evictions(store: &Store) -> (Chat, Uuid, Snapshot) {
     let mut config = config();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("Be brief."));
     for index in 0..6 {
@@ -664,7 +663,7 @@ fn freeze_priced(chat: &Chat, config: &Config, provider: &dyn ProviderCounts, bu
 }
 
 fn generate_priced(
-    store: &Path,
+    store: &Store,
     config: &Config,
     chat: &mut Chat,
     content: &str,
@@ -695,12 +694,12 @@ fn artifact(prompt: &ItemizedPrompt) -> Value {
     }
 }
 
-fn itemize(store: &Path, chat: &Chat, message_id: Uuid) -> Itemization {
-    let database = Database::open(store).unwrap();
-    read_message_itemization(database.as_ref(), chat, message_id, &estimator(&NoCounts)).unwrap()
+fn itemize(store: &Store, chat: &Chat, message_id: Uuid) -> Itemization {
+    let records = store.records().unwrap();
+    read_message_itemization(records.as_ref(), chat, message_id, &estimator(&NoCounts)).unwrap()
 }
 
-fn itemized(store: &Path, chat: &Chat, message_id: Uuid) -> ItemizedPrompt {
+fn itemized(store: &Store, chat: &Chat, message_id: Uuid) -> ItemizedPrompt {
     itemize(store, chat, message_id).prompt.unwrap()
 }
 
@@ -708,7 +707,7 @@ fn contents(prompt: &ItemizedPrompt) -> Vec<String> {
     prompt.items.iter().map(|item| item.candidate.content.clone()).collect()
 }
 
-fn itemized_contents(store: &Path, chat: &Chat, message_id: Uuid) -> Vec<String> {
+fn itemized_contents(store: &Store, chat: &Chat, message_id: Uuid) -> Vec<String> {
     contents(&itemized(store, chat, message_id))
 }
 
@@ -1295,7 +1294,7 @@ fn a_swept_unreadable_record_leaves_its_message_pointing_nowhere() {
     add_user_turn(&mut chat, "Three.");
     let second = generate(&store, &config, &mut chat, "Four.");
     assert_eq!(read_record(&store, second)["message_id"], second.to_string());
-    assert_eq!(database(&store).record(first).unwrap(), None, "not the next record to take the swept one's place");
+    assert_eq!(records(&store).record(first).unwrap(), None, "not the next record to take the swept one's place");
 }
 
 #[test]
