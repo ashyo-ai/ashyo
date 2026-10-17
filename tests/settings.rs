@@ -38,7 +38,8 @@ fn config_value() -> Value {
         "context_templates": [{"name": "Story", "chat_start": "---"}],
         "instruct_templates": [{"name": "Plain", "user_prefix": "U: "}],
         "personas": [{"name": "Ada", "description": "Me."}],
-        "characters": [{"name": "Aria", "description": "Her."}]
+        "characters": [{"name": "Aria", "description": "Her."}],
+        "lore_books": [{"name": "World"}, {"name": "Kingdoms"}]
     })
 }
 
@@ -1504,10 +1505,12 @@ fn a_new_chat_shows_the_default_settings_view() {
         sampler_preset: Some(name("Precise")),
         sampler_overrides: map(json!({"top_k": 10})),
         persona: Some("Ada".to_owned()),
+        lore_books: Some(vec!["World".to_owned()]),
     );
     runtime.update_defaults(&patch).unwrap();
     let view = runtime.default_settings().unwrap();
     assert_ne!(view, runtime.chat_settings(&id).unwrap());
+    assert_eq!(view.lore_books.value, json!(["World"]), "a new chat copies the defaults' books");
     assert_eq!(view.connection_preset.as_deref(), Some("Local"));
     assert_eq!(view.connection_protocol, Some(Protocol::TextCompletions));
     assert_eq!(view.sampler_preset.as_deref(), Some("Precise"));
@@ -1553,7 +1556,8 @@ fn sites(test: &str) -> Sites {
         "participants": {
             "persona": {"preset": "Ada", "overrides": {"description": "Tired."}},
             "character": {"preset": "Aria", "overrides": {"scenario": "Tea."}}
-        }
+        },
+        "lore": {"books": ["World", "Kingdoms"]}
     });
     let (paths, runtime) = seeded(test, &value);
     let closed = runtime.create_chat(None);
@@ -1684,6 +1688,38 @@ fn a_delete_resolves_every_reference_as_a_load_does() {
     let sites = sites("propagate-delete-default");
     let error = sites.runtime.delete_preset(Kind::Persona, builtin::DEFAULT_PERSONA).unwrap_err();
     assert!(matches!(error, runtime::Error::Config(config::Error::DeleteDefault { .. })));
+}
+
+#[test]
+fn a_book_rename_and_delete_reach_every_chat_list_naming_it() {
+    let sites = sites("propagate-lore-book");
+    let runtime = &sites.runtime;
+    let mut expected = runtime.config().defaults;
+    assert_eq!(expected.lore.books, ["World", "Kingdoms"]);
+    runtime.rename_preset(Kind::LoreBook, "World", "Realm").unwrap();
+    expected.lore.books = vec!["Realm".to_owned(), "Kingdoms".to_owned()];
+    sites.assert_every_site(Kind::LoreBook, &expected);
+    let lazy = Store::new(scratch::listed(runtime, &sites.closed).unwrap().path).open().unwrap();
+    runtime.delete_preset(Kind::LoreBook, "Kingdoms").unwrap();
+    expected.lore.books = vec!["Realm".to_owned()];
+    sites.assert_every_site(Kind::LoreBook, &expected);
+    let loaded = Store::new(sites.paths.chats_dir.with_file_name("lazy.db"));
+    Chat::from_bundle(lazy).save(&loaded).unwrap();
+    let normalized = Chat::load(&loaded, &runtime.config()).unwrap().state;
+    assert_eq!(normalized.lore.books, ["Realm"], "a load drops a book no longer in the library");
+}
+
+#[test]
+fn a_chat_s_lore_books_name_books_of_the_library() {
+    let mut config = config();
+    let mut chat = Chat::new(None);
+    let books =
+        |names: &[&str]| settings_patch!(lore_books: Some(names.iter().map(|name| (*name).to_owned()).collect()));
+    chat.update_settings(&mut config, &books(&["Kingdoms", "World"])).unwrap();
+    assert_eq!(chat.state.lore.books, ["Kingdoms", "World"]);
+    let error = chat.update_settings(&mut config, &books(&["Elsewhere"])).unwrap_err();
+    assert_eq!(error.to_string(), "No lore book is named \"Elsewhere\".");
+    assert_eq!(chat.state.lore.books, ["Kingdoms", "World"], "a refused list changes nothing");
 }
 
 #[test]

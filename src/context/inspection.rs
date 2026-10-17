@@ -7,8 +7,8 @@ use crate::config::Protocol;
 use crate::prompt::Candidate;
 
 use super::{
-    Estimator, Numbers, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget, build_prompt_overview,
-    decode_context_record,
+    Estimator, Numbers, Origin, Overview, Presentation, PromptBudget, Snapshot, build_prompt_budget,
+    build_prompt_overview, decode_context_record,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, IntoStaticStr, EnumMessage)]
@@ -53,6 +53,15 @@ fn build_prompt_artifact(snapshot: &Snapshot) -> String {
 pub struct Item {
     pub candidate: Candidate,
     pub presentation: Presentation,
+}
+
+impl Item {
+    pub fn origin(&self) -> String {
+        match (self.presentation.origin, &self.candidate.source_id) {
+            (Origin::LoreBook, Some(book)) => format!("{} “{book}”", Origin::LoreBook.label()),
+            (origin, _) => origin.label().to_owned(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

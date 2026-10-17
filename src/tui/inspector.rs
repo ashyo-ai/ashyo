@@ -448,7 +448,7 @@ impl Itemization {
                 lines.push(Line::styled(
                     format!(
                         "  {} · {} · {}",
-                        presentation.origin.label(),
+                        item.origin(),
                         presentation.eviction.label(),
                         item.candidate.provenance.trigger.label(),
                     ),

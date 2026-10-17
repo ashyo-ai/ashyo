@@ -5,7 +5,7 @@ use uuid::Uuid;
 
 use super::lore::{activate_lore, collect_lore_candidates};
 use crate::chat::{self, Chat, Message, Result, Turn};
-use crate::config::{Config, ContextSection, ContextTemplate, Kind};
+use crate::config::{Config, ContextSection, ContextTemplate, Kind, LoreBook};
 use crate::prompt::{Candidate, CandidateKind, Inputs, Macros, Role, apply_context_formatting, trim_whitespace};
 
 const SYSTEM_PROMPT_PRIORITY: i32 = 1000;
@@ -180,6 +180,23 @@ fn collect_example_message_candidates(
     }
 }
 
+fn lore_sources<'a>(chat: &'a Chat, config: &'a Config) -> Result<Vec<Vec<&'a LoreBook>>> {
+    let lists = [&chat.persona(config)?.lore_books, &chat.character(config)?.lore_books, &chat.state.lore.books];
+    let mut seen: Vec<&str> = Vec::new();
+    let mut sources = Vec::new();
+    for names in lists {
+        let mut books = Vec::new();
+        for name in names.iter().map(String::as_str) {
+            if !seen.contains(&name) {
+                seen.push(name);
+                books.extend(config.lore_book(name));
+            }
+        }
+        sources.push(books);
+    }
+    Ok(sources)
+}
+
 fn collect_context_row_candidates(
     candidates: &mut Vec<Candidate>,
     (chat, config): (&Chat, &Config),
@@ -188,8 +205,7 @@ fn collect_context_row_candidates(
     macros: &Macros,
 ) -> Result<()> {
     let template = chat.context_template(config)?;
-    let book = chat.character(config)?.lore_book.as_deref().and_then(|name| config.lore_book(name));
-    let lore = book.map(|book| activate_lore(book, transcript, macros));
+    let lore = activate_lore(&lore_sources(chat, config)?, transcript, macros);
     let mut seen = Vec::new();
     for row in inputs.rows.iter().filter(|row| row.is_on()) {
         if seen.contains(&row.section) {
@@ -231,9 +247,7 @@ fn collect_context_row_candidates(
                 collect(CandidateKind::Scenario, Collector::Scenario, Kind::Character, "scenario")?
             }
             ContextSection::LoreEarly | ContextSection::LoreLate => {
-                if let Some(lore) = &lore {
-                    collect_lore_candidates(candidates, (template, macros), lore, row.section);
-                }
+                collect_lore_candidates(candidates, (template, macros), &lore, row.section);
             }
             ContextSection::SystemPrompt => {}
         }

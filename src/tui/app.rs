@@ -883,7 +883,7 @@ impl App {
                 });
                 self.pending.insert(request, Awaiting::Box);
                 if let Some(surface) = self.boxes.last_mut() {
-                    surface.list_loading(Choosing::Providers, request);
+                    surface.list_loading(Choosing::Additions, request);
                 }
             }
             Action::PickAccount(provider, field) => {
@@ -1374,6 +1374,7 @@ impl App {
                 settings_patch!(persona_overrides: one(key, value))
             }
             Target::Participant(_, key) => settings_patch!(character_overrides: one(key, value)),
+            Target::LoreBooks => settings_patch!(lore_books: Some(decode(value)?)),
             Target::Shown(kind) => {
                 if let Some(surface) = self.boxes.last_mut() {
                     surface.show(kind, decode(value)?);
@@ -1743,7 +1744,7 @@ fn select_patch(kind: Kind, name: Option<String>, discard: bool) -> Result<Setti
         Kind::Character => {
             settings_patch!(character: Some(name.ok_or(Failure::refusal("A character is always selected."))?))
         }
-        Kind::LoreBook => return Err(Failure::refusal("A chat uses its character's lore book.")),
+        Kind::LoreBook => return Err(Failure::refusal("A chat's lore books are listed in its Lore settings.")),
     })
 }
 

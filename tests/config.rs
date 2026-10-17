@@ -331,6 +331,7 @@ fn a_user_item_is_its_required_keys_plus_changed_fields() {
         name: "Ada".to_owned(),
         display_name: "Ada".to_owned(),
         description: String::new(),
+        lore_books: Vec::new(),
     });
     let saved = config.to_value();
     assert_eq!(saved["personas"], json!([{"name": "Ada", "description": ""}]));
@@ -700,45 +701,72 @@ fn parse_errors_and_non_object_roots_are_reported() {
 #[test]
 fn a_lore_book_writes_its_name_and_the_entry_fields_it_changed() {
     let book = json!({"name": "World", "entries": [{"keys": ["mill"], "content": "It burned."}, {}]});
-    let nyx = json!({"name": "Nyx", "description": "A courier.", "lore_book": "World"});
-    let value = json!({"version": 0, "characters": [nyx], "lore_books": [book]});
+    let nyx = json!({"name": "Nyx", "description": "A courier.", "lore_books": ["World", "Kingdoms"]});
+    let ada = json!({"name": "Ada", "description": "A cartographer.", "lore_books": ["Kingdoms"]});
+    let books = json!([{"name": "Kingdoms"}, book]);
+    let defaults = json!({"lore": {"books": ["World"]}});
+    let value =
+        json!({"version": 0, "personas": [ada], "characters": [nyx], "lore_books": books, "defaults": defaults});
     assert_eq!(round_trip(value.clone()), value);
     let config = load(value).unwrap();
     let world = config.lore_book("World").unwrap();
     assert_eq!((world.scan_depth, world.entries[1].insertion_order, world.entries[1].enabled), (2, 100, true));
-    let (error, path) = error_path(json!({"characters": [nyx], "lore_books": [{"name": "Other"}]}));
-    assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
-    assert_eq!(path, "config.characters[0].lore_book", "a character naming a missing book is refused");
+    assert_eq!(config.defaults.lore.books, ["World"]);
+    let only = json!([{"name": "Kingdoms"}]);
+    for (value, at) in [
+        (json!({"characters": [nyx], "lore_books": only}), "config.characters[0].lore_books[0]"),
+        (
+            json!({"personas": [{"name": "Ada", "description": "", "lore_books": ["Other"]}]}),
+            "config.personas[0].lore_books[0]",
+        ),
+        (
+            json!({"lore_books": only, "defaults": {"lore": {"books": ["Kingdoms", "World"]}}}),
+            "config.defaults.lore.books[1]",
+        ),
+    ] {
+        let (error, path) = error_path(value);
+        assert!(matches!(error, Error::InvalidValue { reason: Refusal::WrongType, .. }));
+        assert_eq!(path, at, "a list naming a missing book is refused");
+    }
 }
 
 #[test]
-fn a_book_s_characters_follow_its_rename_and_lose_it_at_its_deletion() {
+fn a_book_s_lists_follow_its_rename_and_lose_it_at_its_deletion() {
     let mut config = Config::default();
-    config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    let error = config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "Other"}))).unwrap_err();
-    assert_eq!(error.to_string(), "No lore book is named \"Other\".");
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    for name in ["World", "Kingdoms"] {
+        config.create_item(Kind::LoreBook, None, name, &Map::new()).unwrap();
+    }
+    for kind in [Kind::Character, Kind::Persona] {
+        let name = kind.default_name().unwrap();
+        let error = config.update_item(kind, name, &map(json!({"lore_books": ["World", "Other"]}))).unwrap_err();
+        assert_eq!(error.to_string(), "No lore book is named \"Other\".");
+    }
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["Kingdoms", "World"]}))).unwrap();
+    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["World"]}))).unwrap();
     config.create_item(Kind::Character, Some("Assistant"), "Nyx", &Map::new()).unwrap();
-    let books = |config: &Config| -> Vec<Option<String>> {
-        config.characters.iter().map(|character| character.lore_book.clone()).collect()
+    let books = |config: &Config| -> Vec<Vec<String>> {
+        let personas = config.personas.iter().map(|persona| persona.lore_books.clone());
+        personas.chain(config.characters.iter().map(|character| character.lore_books.clone())).collect()
     };
     config.rename_item(Kind::LoreBook, "World", "Realm").unwrap();
-    assert_eq!(books(&config), [Some("Realm".to_owned()), Some("Realm".to_owned())], "several share a book");
+    assert_eq!(books(&config), [vec!["Realm"], vec!["Kingdoms", "Realm"], vec!["Kingdoms", "Realm"]], "in place");
     config.delete_item(Kind::LoreBook, "Realm").unwrap();
-    assert_eq!(books(&config), [None, None]);
+    assert_eq!(books(&config), [vec![], vec!["Kingdoms"], vec!["Kingdoms"]]);
 }
 
 #[test]
-fn a_chat_cannot_override_its_character_s_book() {
+fn a_chat_cannot_override_its_character_s_or_persona_s_books() {
     let mut config = Config::default();
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
     let mut chat = Chat::new(None);
-    let error = chat.set_setting(&config, Kind::Character, "lore_book", &json!("World")).unwrap_err();
-    assert_eq!(error.to_string(), "Cannot override config key \"lore_book\".");
-    let defaults = json!({"participants": {"character": {"overrides": {"lore_book": "World"}}}});
-    let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
-    let (_, path) = error_path(value);
-    assert_eq!(path, "config.defaults.participants.character.overrides.lore_book");
+    for (kind, slot) in [(Kind::Character, "character"), (Kind::Persona, "persona")] {
+        let error = chat.set_setting(&config, kind, "lore_books", &json!(["World"])).unwrap_err();
+        assert_eq!(error.to_string(), "Cannot override config key \"lore_books\".");
+        let defaults = json!({"participants": {slot: {"overrides": {"lore_books": ["World"]}}}});
+        let value = json!({"lore_books": [{"name": "World"}], "defaults": defaults});
+        let (_, path) = error_path(value);
+        assert_eq!(path, format!("config.defaults.participants.{slot}.overrides.lore_books"));
+    }
 }
 
 #[test]

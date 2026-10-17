@@ -90,6 +90,8 @@ impl CandidateKind {
 pub struct Lore {
     pub entry: usize,
     pub label: String,
+    #[serde(skip)]
+    pub merge_position: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]

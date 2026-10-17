@@ -8,9 +8,8 @@ use super::node::{
 };
 use super::refusal::Refusal;
 use super::schema::*;
-use super::{Config, Error, LORE_BOOK, Result, VERSION, builtin, defaults};
+use super::{Config, Error, LORE_BOOKS, Result, VERSION, builtin, defaults};
 use crate::files::read_optional;
-use crate::text::is_blank;
 
 const TOP_LEVEL_KEYS: &[&str] = &[
     "version",
@@ -92,13 +91,15 @@ fn shipped<T: Shipped>(root: &Map<String, Value>) -> Result<Vec<T>> {
     items(root.get(T::KEY), &path, T::builtins(), no_check)
 }
 
-fn characters(root: &Map<String, Value>, books: &[LoreBook]) -> Result<Vec<Character>> {
-    let path = field_path("config", Character::KEY);
-    items(root.get(Character::KEY), &path, Character::builtins(), |object, path| match object.get(LORE_BOOK) {
-        Some(Value::String(name)) if !is_blank(name) && !books.iter().any(|book| book.name == *name) => {
-            Err(invalid(field_path(path, LORE_BOOK), Refusal::WrongType))
+fn with_lore_books<T: Shipped>(root: &Map<String, Value>, books: &[LoreBook]) -> Result<Vec<T>> {
+    let path = field_path("config", T::KEY);
+    items(root.get(T::KEY), &path, T::builtins(), |object, path| {
+        let mut names = object.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten();
+        let missing = |name: &Value| name.as_str().is_some_and(|name| !books.iter().any(|book| book.name == name));
+        match names.position(missing) {
+            Some(index) => Err(invalid(format!("{}[{index}]", field_path(path, LORE_BOOKS)), Refusal::WrongType)),
+            None => Ok(()),
         }
-        _ => Ok(()),
     })
 }
 
@@ -157,8 +158,8 @@ impl Config {
             context_templates: shipped(root)?,
             instruct_templates: shipped(root)?,
             system_prompts: shipped(root)?,
-            personas: shipped(root)?,
-            characters: characters(root, &lore_books)?,
+            personas: with_lore_books(root, &lore_books)?,
+            characters: with_lore_books(root, &lore_books)?,
             lore_books,
             defaults: Default::default(),
         };

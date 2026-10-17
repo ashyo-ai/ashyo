@@ -9,12 +9,14 @@ use crate::config::node::{fields, load_vec};
 use crate::config::registry::Field;
 use crate::config::value as v;
 use crate::config::{
-    Config, ContextRow, ContextSection, Greeting, Kind, LORE_BOOK, LoreEntry, Number, Protocol, Provider, ProviderKey,
+    Config, ContextRow, ContextSection, Greeting, Kind, LoreEntry, Number, Protocol, Provider, ProviderKey,
 };
 
 pub const NEW_EXAMPLE: &str = "New example";
 
 pub const NEW_ENTRY: &str = "New entry";
+
+pub const ADD_LORE_BOOK: &str = "Add lore book";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LibraryKind {
@@ -103,10 +105,38 @@ pub(super) fn item_value(config: &Config, fields: &Map<String, Value>, field: &L
         (Control::CheckboxList, "entries") => lore_entries(&value),
         (Control::CheckboxList, _) => greeting_entries(&value),
         (Control::TextList, _) => example_entries(&value),
+        (Control::LoreBooks, _) => {
+            let books: Vec<String> = serde_json::from_value(value).unwrap_or_else(|error| {
+                warn!("Showing no lore books: they do not load: {error}");
+                Vec::new()
+            });
+            return lore_books_value(config, &books);
+        }
         _ => (value, Vec::new()),
     };
-    let choices = (field.key == LORE_BOOK).then(|| config.item_names(Kind::LoreBook));
-    ItemValue { display: display(&value, field.control, &field.options, &[]), value, entries, choices }
+    ItemValue { display: display(&value, field.control, &field.options, &[]), value, entries, choices: None }
+}
+
+fn moves(index: usize, last: usize) -> impl Iterator<Item = EntryAction> {
+    [(index > 0, EntryAction::MoveUp), (index < last, EntryAction::MoveDown)]
+        .into_iter()
+        .filter_map(|(offered, act)| offered.then_some(act))
+}
+
+pub(super) fn lore_books_value(config: &Config, books: &[String]) -> ItemValue {
+    let last = books.len().saturating_sub(1);
+    let title = |index: usize| format!("Lore book {}", index + 1);
+    let mut entries: Vec<ListEntry> = (books.iter().enumerate())
+        .map(|(index, book)| {
+            let mut actions: Vec<EntryAction> = moves(index, last).collect();
+            actions.push(EntryAction::Remove);
+            ListEntry::new(Some(index), book.clone(), title(index), actions)
+        })
+        .collect();
+    entries.push(ListEntry::new(None, ADD_LORE_BOOK.to_owned(), title(books.len()), Vec::new()));
+    let value = json!(books);
+    let display = display(&value, Control::LoreBooks, &[], &[]);
+    ItemValue { value, display, entries, choices: Some(config.item_names(Kind::LoreBook)) }
 }
 
 pub fn lore_entry_fields(entry: &Value) -> Vec<LibraryField<ItemValue>> {
@@ -129,9 +159,7 @@ fn context_row_entries(value: &Value) -> (Value, Vec<ListEntry>) {
         .map(|(index, row)| {
             let label = row.section.label();
             let text = if row.prefix.is_empty() { label.to_owned() } else { format!("{label} · {}", row.prefix) };
-            let moves = [(index > 0, EntryAction::MoveUp), (index < last, EntryAction::MoveDown)];
-            let mut actions: Vec<EntryAction> =
-                moves.into_iter().filter(|(offered, _)| *offered).map(|(_, act)| act).collect();
+            let mut actions: Vec<EntryAction> = moves(index, last).collect();
             actions.push(EntryAction::EditPrefix);
             let entry = ListEntry::new(Some(index), text, format!("{label} prefix"), actions).checked(row.is_on());
             ListEntry { locked: row.section.locked(), ..entry }
@@ -152,9 +180,8 @@ fn lore_entries(value: &Value) -> (Value, Vec<ListEntry>) {
     let title = |index: usize| format!("Entry {}", index + 1);
     let mut rows: Vec<ListEntry> = (entries.iter().enumerate())
         .map(|(index, entry)| {
-            let moves = [(index > 0, EntryAction::MoveUp), (index < last, EntryAction::MoveDown)];
             let mut actions = vec![EntryAction::Edit];
-            actions.extend(moves.into_iter().filter(|(offered, _)| *offered).map(|(_, act)| act));
+            actions.extend(moves(index, last));
             actions.push(EntryAction::Delete);
             ListEntry::new(Some(index), entry.label(), title(index), actions).checked(entry.enabled)
         })

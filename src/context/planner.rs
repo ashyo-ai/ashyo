@@ -66,8 +66,8 @@ fn collect_droppable_context_items(snapshot: &Snapshot) -> Vec<usize> {
 }
 
 fn drop_order(item: &Candidate) -> (bool, i32, Reverse<usize>) {
-    let entry = item.lore.as_ref().map_or(0, |lore| lore.entry);
-    (item.kind.is_lore(), item.priority, Reverse(entry))
+    let merged = item.lore.as_ref().map_or(0, |lore| lore.merge_position);
+    (item.kind.is_lore(), item.priority, Reverse(merged))
 }
 
 fn estimate_of(snapshot: &Snapshot, position: usize) -> i64 {

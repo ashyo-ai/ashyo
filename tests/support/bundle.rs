@@ -4,8 +4,8 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, HumanMessage, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role, SamplerSelection,
-    Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
+    Bundle, HumanMessage, LoreSettings, Message, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
+    SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing, TreeViewKind, Turn,
 };
 use ashyo::runtime::Paths;
 use serde_json::Map;
@@ -131,6 +131,7 @@ pub fn participants_state(persona: &str, character: &str) -> State {
             instruct_template: TemplateSelection { preset: None },
         },
         participants: Participants { persona: participant(persona), character: participant(character) },
+        lore: LoreSettings::default(),
         leaf: None,
         tree_view: TreeViewKind::All,
     }

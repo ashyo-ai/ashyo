@@ -14,10 +14,16 @@ use crate::config::{Config, Kind, builtin};
 
 impl State {
     pub(crate) fn normalize(&mut self, config: &Config) -> bool {
-        SLOTS.into_iter().fold(false, |changed, (kind, _)| self.delete_selection(kind, config) | changed)
+        let kinds = SLOTS.into_iter().map(|(kind, _)| kind).chain([Kind::LoreBook]);
+        kinds.fold(false, |changed, kind| self.delete_selection(kind, config) | changed)
     }
 
     pub(crate) fn delete_selection(&mut self, kind: Kind, config: &Config) -> bool {
+        if kind == Kind::LoreBook {
+            let count = self.lore.books.len();
+            self.lore.books.retain(|name| config.lore_book(name).is_some());
+            return self.lore.books.len() != count;
+        }
         let before = self.clone();
         if self.selection(kind).is_some_and(|name| !config.item_exists(kind, name)) {
             self.select(kind, kind.default_name().map(str::to_owned));

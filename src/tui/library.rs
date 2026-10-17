@@ -237,10 +237,7 @@ fn number_field(field: Field, min: Option<Number>) -> (Field, Option<String>) {
 fn field_rows(target: Target, field: &LibraryField<ItemValue>) -> Vec<Row> {
     let options = match &field.value.choices {
         None => field::choices(&field.options),
-        Some(choices) => {
-            let names = choices.iter().map(|name| (Value::String(name.clone()), name.clone()));
-            [(Value::Null, "None".to_owned())].into_iter().chain(names).collect()
-        }
+        Some(choices) => choices.iter().map(|name| (Value::String(name.clone()), name.clone())).collect(),
     };
     let edit = Field::new(target, field.control, field.value.value.clone()).options(options);
     let (edit, note) = if field.control == Control::Number { number_field(edit, field.min) } else { (edit, None) };

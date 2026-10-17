@@ -6,7 +6,7 @@ use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
     Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction,
-    EvictionPolicy, EvictionRun, EvictionStrategy, Method, Numbers, Origin, Overhead, Overview, OverviewKey,
+    EvictionPolicy, EvictionRun, EvictionStrategy, Item, Method, Numbers, Origin, Overhead, Overview, OverviewKey,
     ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit,
     build_prompt_budget, build_prompt_overview, collect_context_item_groups, effective_context_size,
     ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget,
@@ -124,17 +124,22 @@ fn an_example_message_header_shows_its_participant() {
 
 #[test]
 fn a_lore_item_header_shows_its_entry_label() {
-    let lore = |label: &str| Lore { entry: 0, label: label.to_owned() };
+    let lore = |label: &str| Lore { entry: 0, label: label.to_owned(), merge_position: 0 };
     let named = Candidate { lore: Some(lore("Dragons")), ..item(CandidateKind::LoreLate) };
     let unlabelled = Candidate { lore: Some(lore("")), ..item(CandidateKind::LoreEarly) };
     assert_eq!(named.header(Numbers::Live(None, None)), "Lore (late) · Dragons");
     assert_eq!(unlabelled.header(Numbers::Live(None, None)), "Lore (early)");
     assert_eq!(Origin::LoreBook.label(), "Lore book");
+    let item =
+        |candidate: Candidate| Item { presentation: candidate.presentation(Numbers::Live(None, None)), candidate };
+    let booked = Candidate { source_id: Some("World".to_owned()), ..named };
+    assert_eq!(item(booked).origin(), "Lore book “World”", "the detail line names the book");
+    assert_eq!(item(self::item(CandidateKind::SystemPrompt)).origin(), "Context Template");
 }
 
 #[test]
 fn an_inserted_item_header_names_its_placement() {
-    let lore = Some(Lore { entry: 0, label: "Dragons".to_owned() });
+    let lore = Some(Lore { entry: 0, label: "Dragons".to_owned(), merge_position: 0 });
     let deep = Candidate { placement: Placement::Depth(4), lore, ..item(CandidateKind::LoreLate) };
     let last = Candidate { placement: Placement::AfterHistory, role: Role::User, ..item(CandidateKind::LoreLate) };
     assert_eq!(deep.header(Numbers::Live(None, None)), "Lore (late) · Depth 4 · System · Dragons");
@@ -1454,7 +1459,7 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
     matched["keys"] = json!(["quiet village"]);
     let entries = json!([entry("Highest", json!(5)), matched, entry("Tied too", json!(0)), entry("Lowest", json!(-1))]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 4);
     set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
@@ -1485,6 +1490,45 @@ fn lore_outlives_the_chat_history_and_drops_lowest_priority_first() {
 }
 
 #[test]
+fn lore_ties_drop_in_reverse_merge_order() {
+    let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
+    let entry = |comment: &str, order: i64| {
+        let content = format!("{comment} remembers the old mill and the long road beyond the village.");
+        json!({"comment": comment, "constant": true, "insertion_order": order, "content": content})
+    };
+    for (book, entries) in [
+        ("Persona's", json!([entry("Persona", 100)])),
+        ("First", json!([entry("Low", 100)])),
+        ("Second", json!([entry("High", 200)])),
+        ("Chat's", json!([entry("Chat", 300), entry("Last", 50)])),
+    ] {
+        config.create_item(Kind::LoreBook, None, book, &map(json!({"entries": entries}))).unwrap();
+    }
+    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
+    let character = json!({"lore_books": ["First", "Second"]});
+    config.update_item(Kind::Character, "Assistant", &map(character)).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
+    let books = Some(vec!["Chat's".to_owned()]);
+    chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
+    populate_long_transcript(&mut chat, 4);
+    set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
+    let total = estimate_total(&chat, &config);
+    let order = ["Last", "Chat", "Low", "High", "Persona"].map(|label| format!("Lore (early) · {label}"));
+    let mut most_dropped = 0;
+    for size in (1024..=total + 1024).rev() {
+        set_context_size(&mut chat, &config, size);
+        let snapshot = plan(&chat, &config, &NoCounts);
+        let Some(run) = snapshot.plan.rejected.iter().find(|run| run.kind == RejectionKind::EvictedLore) else {
+            continue;
+        };
+        let headers: Vec<&str> = run.entries.iter().map(|entry| entry.header.as_str()).collect();
+        assert_eq!(headers, order[..headers.len()], "a prefix of the reverse merge order at {size}");
+        most_dropped = most_dropped.max(headers.len());
+    }
+    assert_eq!(most_dropped, 5, "the persona's books come first, then the character's, then the chat's");
+}
+
+#[test]
 fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() {
     let mut config = config(json!([{"section": "system_prompt"}, {"section": "lore_early"}]));
     let huge = "The old mill turns its wheel through every season of the long valley year. ".repeat(40);
@@ -1493,7 +1537,7 @@ fn an_entry_too_large_for_the_budget_drops_and_leaves_its_room_to_the_history() 
         {"comment": "Small", "constant": true, "priority": 1, "content": "The mill burned."}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 4);
     set_max_tokens(&mut chat, &config, Kind::TextCompletions, 1024);
@@ -1518,7 +1562,7 @@ fn a_long_chat_completions_history_leaves_room_for_lore_that_fits() {
         |comment: &str| json!({"comment": comment, "constant": true, "content": format!("{comment} keeps the mill.")});
     let entries = json!([entry("One"), entry("Two"), entry("Three"), entry("Four")]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let mut chat = openrouter_chat(&mut config, "test/model-1", Some(SYSTEM_PROMPT));
     populate_long_transcript(&mut chat, 300);
     set_max_tokens(&mut chat, &config, Kind::ChatCompletions, 1024);

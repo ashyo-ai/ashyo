@@ -12,6 +12,7 @@ use crate::estimate;
 use crate::json;
 use crate::transcript;
 
+use ashyo::settings_patch;
 use chats::{chat, stage_context};
 use estimate::{NoCounts, estimator, full_snapshot};
 use json::map;
@@ -28,7 +29,7 @@ fn book_config(scan_depth: i64, entries: Value) -> Config {
     let mut config = chats::config(rows);
     let book = json!({"scan_depth": scan_depth, "entries": entries});
     config.create_item(Kind::LoreBook, None, "World", &map(book)).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     config
 }
 
@@ -155,4 +156,33 @@ fn chat_completions_sends_each_entry_as_a_system_message() {
     stage_context(&mut config, json!({"squash_system_messages": false}));
     let apart = [system("Lore: First."), system("Second, about Assistant."), system("Third."), user];
     assert_eq!(messages(&config, &chat), apart);
+}
+
+#[test]
+fn the_persona_s_the_character_s_and_the_chat_s_books_merge_with_each_book_once() {
+    let mut config = chats::config(json!([{"section": "lore_early", "prefix": "Lore: "}]));
+    let constant = |order: i64, content: &str| json!({"constant": true, "insertion_order": order, "content": content});
+    for (book, entries) in [
+        ("Persona's", json!([constant(100, "Persona.")])),
+        ("World", json!([constant(50, "Earliest."), constant(100, "World.")])),
+        ("Chat's", json!([constant(100, "Chat.")])),
+    ] {
+        config.create_item(Kind::LoreBook, None, book, &map(json!({"entries": entries}))).unwrap();
+    }
+    config.update_item(Kind::Persona, "User", &map(json!({"lore_books": ["Persona's"]}))).unwrap();
+    let character = json!({"lore_books": ["World", "Persona's", "World"]});
+    config.update_item(Kind::Character, "Assistant", &map(character)).unwrap();
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    let books = Some(vec!["Chat's".to_owned(), "World".to_owned()]);
+    chat.update_settings(&mut config, &settings_patch!(lore_books: books)).unwrap();
+    add_user_turn(&mut chat, "Hello.");
+    let snapshot = full_snapshot(&chat, &config, RequestType::Completion, None);
+    let items = snapshot.plan.candidates.iter().filter(|item| item.kind.is_lore());
+    let placed: Vec<(&str, &str)> =
+        items.map(|item| (item.content.as_str(), item.source_id.as_deref().unwrap_or_default())).collect();
+    assert_eq!(
+        placed,
+        [("Earliest.", "World"), ("Persona.", "Persona's"), ("World.", "World"), ("Chat.", "Chat's")],
+        "lowest insertion order first, ties in merge order, each book once"
+    );
 }

@@ -64,6 +64,7 @@ pub struct ChatSettings {
     pub sampler_preset: Option<String>,
     pub sampler_presets: Vec<String>,
     pub samplers: SamplerFields<SamplerChatValue>,
+    pub lore_books: ItemValue,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -182,6 +183,7 @@ impl ChatSettings {
             sampler_preset,
             sampler_presets,
             samplers,
+            lore_books: library::lore_books_value(config, &state.lore.books),
         })
     }
 }

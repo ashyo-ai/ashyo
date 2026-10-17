@@ -243,7 +243,7 @@ fn a_card_s_book_becomes_a_lore_book_its_character_points_at() {
          "position": "before_char"}
     ]}}});
     let (config, name) = import(body.to_string().as_bytes());
-    assert_eq!(character(&config, &name).lore_book.as_deref(), Some("Border lore"));
+    assert_eq!(character(&config, &name).lore_books, ["Border lore"]);
     let book = config.lore_book("Border lore").unwrap();
     assert_eq!(book.scan_depth, 4);
     let passes = LoreEntry {
@@ -283,14 +283,14 @@ fn a_card_s_book_is_named_after_its_character_unless_it_has_a_name_and_takes_a_f
     let entries = json!([{"keys": ["inn"], "content": "One room."}]);
     let mut config = Config::default();
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let empty = card(json!({"name": "Lore", "entries": [], "scan_depth": 4}));
     assert_eq!(config.import_character_card(empty.as_bytes()).unwrap(), "Nyx");
     assert_eq!(config.item_names(Kind::LoreBook), ["World"], "a book with no entries creates no item");
-    assert_eq!(character(&config, "Nyx").lore_book, None, "nor takes the default character's book");
+    assert!(character(&config, "Nyx").lore_books.is_empty(), "nor takes the default character's books");
     for (book, name) in [(json!({"name": " ", "entries": entries}), "Nyx"), (json!({"entries": entries}), "Nyx (2)")] {
         let imported = config.import_character_card(card(book).as_bytes()).unwrap();
-        assert_eq!(character(&config, &imported).lore_book.as_deref(), Some(name));
+        assert_eq!(character(&config, &imported).lore_books, [name]);
     }
     assert_eq!(config.item_names(Kind::LoreBook), ["Nyx", "Nyx (2)", "World"]);
 }

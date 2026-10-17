@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cmp::Reverse;
 
 use fancy_regex::{Regex, RegexBuilder};
 
@@ -7,9 +8,21 @@ use crate::prompt::{Candidate, CandidateKind, Lore, Macros, Role, apply_context_
 
 use super::{Collector, Provenance, Transcript, Trigger};
 
-pub(super) struct Activated<'a> {
+struct Fired<'a> {
     book: &'a LoreBook,
-    entries: Vec<(usize, Trigger)>,
+    index: usize,
+    trigger: Trigger,
+}
+
+impl Fired<'_> {
+    fn entry(&self) -> &LoreEntry {
+        &self.book.entries[self.index]
+    }
+}
+
+pub(super) struct Activated<'a> {
+    merged: Vec<Fired<'a>>,
+    placed: Vec<usize>,
 }
 
 fn has_unescaped_slash(pattern: &str) -> bool {
@@ -106,17 +119,34 @@ fn trigger(entry: &LoreEntry, haystack: Option<&Scan>, macros: &Macros) -> Optio
     Some(Trigger::MatchedWith { key, secondary })
 }
 
-pub(super) fn activate_lore<'a>(book: &'a LoreBook, transcript: &Transcript, macros: &Macros) -> Activated<'a> {
-    let depth = usize::try_from(book.scan_depth).unwrap_or(0);
-    let scan = (depth > 0 && !transcript.is_empty()).then(|| {
+fn scan(transcript: &Transcript, depth: i64) -> Option<Scan> {
+    let depth = usize::try_from(depth).unwrap_or(0);
+    (depth > 0 && !transcript.is_empty()).then(|| {
         let text = scan_text(transcript, depth);
         Scan { folded: text.to_lowercase(), text }
-    });
-    let mut entries: Vec<(usize, Trigger)> = (book.entries.iter().enumerate())
-        .filter_map(|(index, entry)| Some((index, trigger(entry, scan.as_ref(), macros)?)))
-        .collect();
-    entries.sort_by_key(|(index, _)| book.entries[*index].insertion_order);
-    Activated { book, entries }
+    })
+}
+
+pub(super) fn activate_lore<'a>(
+    sources: &[Vec<&'a LoreBook>],
+    transcript: &Transcript,
+    macros: &Macros,
+) -> Activated<'a> {
+    let mut merged = Vec::new();
+    for books in sources {
+        let start = merged.len();
+        for &book in books {
+            let scan = scan(transcript, book.scan_depth);
+            let fired = (book.entries.iter().enumerate()).filter_map(|(index, entry)| {
+                Some(Fired { book, index, trigger: trigger(entry, scan.as_ref(), macros)? })
+            });
+            merged.extend(fired);
+        }
+        merged[start..].sort_by_key(|fired: &Fired| Reverse(fired.entry().insertion_order));
+    }
+    let mut placed: Vec<usize> = (0..merged.len()).collect();
+    placed.sort_by_key(|&at| merged[at].entry().insertion_order);
+    Activated { merged, placed }
 }
 
 pub(super) fn collect_lore_candidates(
@@ -129,8 +159,9 @@ pub(super) fn collect_lore_candidates(
         ContextSection::LoreEarly => (CandidateKind::LoreEarly, LorePosition::BeforeChar),
         _ => (CandidateKind::LoreLate, LorePosition::AfterChar),
     };
-    for (index, trigger) in &activated.entries {
-        let entry = &activated.book.entries[*index];
+    for &at in &activated.placed {
+        let fired = &activated.merged[at];
+        let entry = fired.entry();
         if entry.position != position {
             continue;
         }
@@ -140,9 +171,9 @@ pub(super) fn collect_lore_candidates(
         }
         let priority = entry.priority.unwrap_or(0).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
         candidates.push(Candidate {
-            source_id: Some(activated.book.name.clone()),
-            lore: Some(Lore { entry: *index, label: entry.label() }),
-            provenance: Provenance { collector: Collector::LoreBook, trigger: trigger.clone() },
+            source_id: Some(fired.book.name.clone()),
+            lore: Some(Lore { entry: fired.index, label: entry.label(), merge_position: at }),
+            provenance: Provenance { collector: Collector::LoreBook, trigger: fired.trigger.clone() },
             ..Candidate::new(kind, Role::System, content, priority, Collector::LoreBook)
         });
     }

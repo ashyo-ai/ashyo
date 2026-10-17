@@ -88,6 +88,7 @@ pub struct State {
     pub samplers: Samplers,
     pub prompt: Prompt,
     pub participants: Participants,
+    pub lore: LoreSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub leaf: Option<Uuid>,
     #[serde(skip_serializing_if = "TreeViewKind::is_all")]
@@ -148,6 +149,11 @@ pub struct Participants {
 pub struct ParticipantSelection {
     pub preset: String,
     pub overrides: Overrides,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct LoreSettings {
+    pub books: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

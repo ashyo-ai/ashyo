@@ -2,9 +2,9 @@ use std::fs;
 use std::sync::Arc;
 
 use ashyo::chat::{
-    Bundle, Chat, Error, HumanMessage, Message, Meta, ModelMessage, ParticipantSelection, Participants, Prompt, Role,
-    SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp, Timing,
-    TreeViewKind, Turn, parse_state, state_to_string,
+    Bundle, Chat, Error, HumanMessage, LoreSettings, Message, Meta, ModelMessage, ParticipantSelection, Participants,
+    Prompt, Role, SWIPE_LIMIT, SamplerSelection, Samplers, Selection, State, Store, TemplateSelection, Timestamp,
+    Timing, TreeViewKind, Turn, parse_state, state_to_string,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -62,6 +62,7 @@ fn state() -> State {
                 overrides: map(json!({"description": "Kind."})),
             },
         },
+        lore: LoreSettings { books: vec!["World".to_owned(), "Kingdoms".to_owned()] },
         leaf: None,
         tree_view: TreeViewKind::All,
     }
@@ -335,6 +336,12 @@ const STATE_TEXT: &str = r#"{
         "description": "Kind."
       }
     }
+  },
+  "lore": {
+    "books": [
+      "World",
+      "Kingdoms"
+    ]
   }
 }"#;
 
@@ -496,6 +503,11 @@ fn a_bad_key_or_value_is_rejected_with_its_path() {
         ),
         (&|v| v["participants"]["persona"]["preset"] = Value::Null, InvalidValue, "state.participants.persona.preset"),
         (&|v| v["connection"]["overrides"] = json!([]), InvalidValue, "state.connection.overrides"),
+        (&|v| remove(v, "lore"), MissingKey, "state.lore"),
+        (&|v| remove(&mut v["lore"], "books"), MissingKey, "state.lore.books"),
+        (&|v| v["lore"]["extra"] = json!(1), UnknownKey, "state.lore.extra"),
+        (&|v| v["lore"]["books"] = json!("World"), InvalidValue, "state.lore.books"),
+        (&|v| v["lore"]["books"] = json!(["World", 1]), InvalidValue, "state.lore.books"),
         (&|v| v["tree_view"] = json!("labels-only"), InvalidValue, "state.tree_view"),
         (&|v| v["tree_view"] = json!(null), InvalidValue, "state.tree_view"),
     ];

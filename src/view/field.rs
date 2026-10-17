@@ -19,6 +19,7 @@ pub enum EntryAction {
     #[strum(serialize = "Edit text")]
     EditText,
     Delete,
+    Remove,
 }
 
 impl EntryAction {
@@ -137,6 +138,11 @@ pub fn display(value: &Value, control: Control, options: &[LabeledOption], order
             0 => "None".to_owned(),
             1 => "1 entry".to_owned(),
             count => format!("{count} entries"),
+        },
+        (Control::LoreBooks, _) => match value.as_array().map_or(0, Vec::len) {
+            0 => "None".to_owned(),
+            1 => "1 book".to_owned(),
+            count => format!("{count} books"),
         },
         (Control::CheckboxList, Value::Array(entries)) => {
             let enabled = entries.iter().filter(|entry| entry["enabled"] == Value::Bool(true)).count();

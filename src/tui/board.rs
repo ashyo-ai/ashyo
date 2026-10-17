@@ -276,7 +276,7 @@ impl Answer {
 pub enum Choosing {
     Options,
     Models,
-    Providers,
+    Additions,
     Accounts,
     Login,
 }
@@ -376,22 +376,29 @@ impl List {
         List::new(field, Choosing::Models, choices, cursor)
     }
 
-    fn providers(field: Field, providers: Vec<ModelProvider>) -> List {
+    fn adding(field: Field, options: impl IntoIterator<Item = (Value, String)>) -> List {
         let listed: Vec<Value> = field.value.as_array().cloned().unwrap_or_default();
-        let choices = (providers.into_iter())
-            .filter(|provider| !listed.contains(&Value::from(provider.id.as_str())))
-            .map(|provider| {
+        let choices = (options.into_iter())
+            .filter(|(value, _)| !listed.contains(value))
+            .map(|(value, label)| {
                 let mut list = listed.clone();
-                list.push(Value::from(provider.id.as_str()));
-                let label = if provider.id == provider.name {
-                    provider.name
-                } else {
-                    format!("{} · {}", provider.name, provider.id)
-                };
+                list.push(value);
                 Choice { value: Value::Array(list), label, description: String::new(), tail: String::new() }
             })
             .collect();
-        List::new(field, Choosing::Providers, choices, 0)
+        List::new(field, Choosing::Additions, choices, 0)
+    }
+
+    fn providers(field: Field, providers: Vec<ModelProvider>) -> List {
+        let options = providers.into_iter().map(|provider| {
+            let label = if provider.id == provider.name {
+                provider.name
+            } else {
+                format!("{} · {}", provider.name, provider.id)
+            };
+            (Value::from(provider.id), label)
+        });
+        List::adding(field, options)
     }
 
     pub fn shown(&self) -> Vec<&Choice> {
@@ -415,9 +422,9 @@ impl List {
         let shown = self.shown();
         if shown.is_empty() {
             let why = match (self.choosing, self.loading) {
-                (Choosing::Providers, Some(_)) => LOADING,
+                (Choosing::Additions, Some(_)) => LOADING,
                 (_, Some(_)) => LOADING_MODELS,
-                (Choosing::Providers, None) => NOTHING_TO_ADD,
+                (Choosing::Additions, None) => NOTHING_TO_ADD,
                 (Choosing::Login, None) => NOTHING_TO_START,
                 _ => NO_MODELS,
             };
@@ -504,7 +511,7 @@ fn name_spans(row: &Row, name: String) -> Vec<Span<'static>> {
 }
 
 fn lists(control: Control) -> bool {
-    matches!(control, Control::CheckboxList | Control::TextList)
+    matches!(control, Control::CheckboxList | Control::TextList | Control::LoreBooks)
 }
 
 fn put(item: &mut Value, key: &str, text: String) {
@@ -971,6 +978,14 @@ impl Board {
         let Some((entry, field)) = self.entry() else {
             return Command::None;
         };
+        if field.control == Control::LoreBooks {
+            self.mode = match entry.index {
+                Some(_) => self.menu(0),
+                None => Mode::List(List::adding(field.clone(), field.options.clone())),
+            };
+            self.follow = true;
+            return Command::None;
+        }
         if entry.index.is_none() {
             let mut list = field.value.as_array().cloned().unwrap_or_default();
             let blank = match (&field.target, field.control) {
@@ -1032,6 +1047,12 @@ impl Board {
                 }
             }
             EntryAction::Delete => self.ask_delete(back),
+            EntryAction::Remove => {
+                let removed = self.set_entry(|list, index| {
+                    list.remove(index);
+                });
+                return removed.map_or(Command::None, Command::Do);
+            }
         }
         Command::None
     }
@@ -1352,7 +1373,7 @@ impl Board {
                 _ if list.previews() => "↑↓: preview, enter: choose, esc: cancel",
                 Choosing::Models if !list.search.is_empty() => "enter: set, esc: clear",
                 Choosing::Models => "enter: set, esc: back",
-                Choosing::Providers => "enter: add, esc: back",
+                Choosing::Additions => "enter: add, esc: back",
                 Choosing::Options | Choosing::Accounts | Choosing::Login => "enter: choose, esc: back",
             },
             Mode::Edit(_) => "enter: save, esc: cancel",

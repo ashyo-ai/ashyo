@@ -42,6 +42,7 @@ pub struct SettingsPatch {
     pub character_resets: Vec<String>,
     pub persona_overrides: Overrides,
     pub character_overrides: Overrides,
+    pub lore_books: Option<Vec<String>>,
 }
 
 #[macro_export]
@@ -192,6 +193,10 @@ impl State {
     }
 
     pub(crate) fn validate(&mut self, config: &Config, root: &str) -> config::Result<()> {
+        if let Some(index) = self.lore.books.iter().position(|name| config.lore_book(name).is_none()) {
+            let path = format!("{root}.lore.books[{index}]");
+            return Err(config::Error::InvalidValue { path, reason: Refusal::WrongType, field: None });
+        }
         for (kind, path) in SLOTS {
             let path = format!("{root}.{path}");
             if let Some(name) = self.selection(kind)
@@ -217,6 +222,11 @@ impl State {
     }
 
     pub(crate) fn rename_selection(&mut self, kind: Kind, name: &str, new_name: &str) -> bool {
+        if kind == Kind::LoreBook {
+            let renamed = name != new_name && self.lore.books.iter().any(|book| book == name);
+            config::repoint(&mut self.lore.books, name, Some(new_name));
+            return renamed;
+        }
         let renamed = name != new_name && self.selection(kind) == Some(name);
         if renamed {
             self.select(kind, Some(new_name.to_owned()));
@@ -549,7 +559,14 @@ impl State {
         if let Some(name) = &patch.character {
             self.select_participant(config, Kind::Character, name)?;
         }
-        self.update_participant_values(config, patch)
+        self.update_participant_values(config, patch)?;
+        if let Some(books) = &patch.lore_books {
+            for name in books {
+                config.check_item(Kind::LoreBook, Some(name))?;
+            }
+            self.lore.books.clone_from(books);
+        }
+        Ok(())
     }
 
     fn check_preset_savable(&self, config: &Config, kind: Kind) -> Result<()> {

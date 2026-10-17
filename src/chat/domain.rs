@@ -9,8 +9,8 @@ use super::load::{Tally, Unloaded};
 use super::place::{Branch, Grown, Joins, Key, Links, Placed, Placement, Remembered};
 use super::walk::{self, Join, Walker};
 use super::{
-    Error, Hash, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection,
-    Spot, State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
+    Error, Hash, LoreSettings, Message, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
+    Selection, Spot, State, Stretch, TemplateSelection, Timestamp, TreeViewKind, Turn, Unsaved,
 };
 use crate::config::{Config, Protocol, builtin};
 use crate::context::Snapshot;
@@ -123,6 +123,7 @@ impl Default for State {
                 persona: participant_selection(builtin::DEFAULT_PERSONA),
                 character: participant_selection(builtin::DEFAULT_CHARACTER),
             },
+            lore: LoreSettings::default(),
             leaf: None,
             tree_view: TreeViewKind::All,
         }

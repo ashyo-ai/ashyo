@@ -18,6 +18,7 @@ pub enum Target {
     Participant(Kind, &'static str),
     Item(Kind, String, String),
     LoreEntry(String, usize, &'static str),
+    LoreBooks,
     Shown(Kind),
     Ui(&'static str),
     Credential(ProviderKey, String),

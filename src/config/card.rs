@@ -2,7 +2,7 @@ use serde_json::{Map, Value, json};
 
 use super::item::free_name;
 use super::node::DISPLAY_NAME;
-use super::{Config, Error, Kind, LORE_BOOK, Result};
+use super::{Config, Error, Kind, LORE_BOOKS, Result};
 use crate::text::trim_whitespace;
 
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
@@ -232,14 +232,14 @@ impl Config {
     pub fn import_character_card(&mut self, body: &[u8]) -> Result<String> {
         let (name, mut values, book) = read_card(body)?;
         values.insert(DISPLAY_NAME.to_owned(), Value::String(name.clone()));
-        let book = match book {
+        let books = match book {
             Some((book, book_values)) => {
                 let free = free_name(&self.lore_books, &book);
-                Value::String(self.create_item(Kind::LoreBook, None, &free, &book_values)?)
+                vec![Value::String(self.create_item(Kind::LoreBook, None, &free, &book_values)?)]
             }
-            None => Value::Null,
+            None => Vec::new(),
         };
-        values.insert(LORE_BOOK.to_owned(), book);
+        values.insert(LORE_BOOKS.to_owned(), Value::Array(books));
         let free = free_name(&self.characters, &name);
         self.create_item(Kind::Character, None, &free, &values)
     }

@@ -138,17 +138,20 @@ fn an_absent_field_takes_its_type_s_default_and_a_display_name_the_file_s_own_na
 }
 
 #[test]
-fn a_character_s_book_travels_by_name_and_a_name_no_book_has_is_cleared() {
+fn a_book_list_travels_by_name_and_drops_a_name_no_book_has() {
     let mut config = Config::default();
     config.create_item(Kind::LoreBook, None, "World", &Map::new()).unwrap();
-    let file = |book: &str| json!({"kind": "character", "name": "Nyx", "description": "", "lore_book": book});
-    let book = |config: &Config, name: &str| {
-        config.characters.iter().find(|character| character.name == name).unwrap().lore_book.clone()
-    };
-    import(&mut config, file("World")).unwrap();
-    assert_eq!(book(&config, "Nyx"), Some("World".to_owned()));
-    import(&mut config, file("Elsewhere")).unwrap();
-    assert_eq!(book(&config, "Nyx (2)"), None, "the character arrives without a book");
+    for (kind, file_kind) in [(Kind::Character, "character"), (Kind::Persona, "persona")] {
+        let file = |books: Value| json!({"kind": file_kind, "name": "Nyx", "description": "", "lore_books": books});
+        let books = |config: &Config, name: &str| -> Vec<String> {
+            let fields = config.current_fields(kind, Some(name)).unwrap();
+            serde_json::from_value(fields["lore_books"].clone()).unwrap()
+        };
+        let (_, name) = import(&mut config, file(json!(["World"]))).unwrap();
+        assert_eq!(books(&config, &name), ["World"]);
+        let (_, name) = import(&mut config, file(json!(["Elsewhere", "World"]))).unwrap();
+        assert_eq!(books(&config, &name), ["World"], "the {kind:?} arrives without the book it names alone");
+    }
 }
 
 #[test]

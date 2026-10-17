@@ -4,10 +4,10 @@ use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::runtime::{Branching, Error, Runtime};
 use ashyo::settings_patch;
 use ashyo::view::{
-    ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue, LabeledOption,
-    LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY, NEW_EXAMPLE,
-    NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields, display,
-    library_kinds, lore_entry_fields,
+    ADD_LORE_BOOK, ConnectionField, ConnectionPresetOption, Control, CredentialRow, EntryAction, Group, ItemValue,
+    LabeledOption, LibraryConnection, LibraryField, LibraryFields, LibraryItem, LibrarySamplers, ListEntry, NEW_ENTRY,
+    NEW_EXAMPLE, NamedOption, Number, ParticipantOption, SamplerField, SystemPromptOption, TurnView, appearance_fields,
+    display, library_kinds, lore_entry_fields,
 };
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -40,7 +40,8 @@ fn config_value() -> Value {
         "instruct_templates": [{"name": "Plain", "user_prefix": "U: ", "include_names": "always"}],
         "personas": [{"name": "Ada", "description": "Me."}],
         "characters": [{"name": "Aria", "description": "Her.",
-                        "greetings": ["Hi.", {"text": "Hello.", "enabled": false}]}]
+                        "greetings": ["Hi.", {"text": "Hello.", "enabled": false}]}],
+        "lore_books": [{"name": "World"}, {"name": "Kingdoms"}]
     })
 }
 
@@ -239,7 +240,7 @@ fn every_control_displays_a_value_as_its_one_text() {
 
 #[test]
 fn each_list_entry_hands_its_text_flag_title_and_actions() {
-    use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp};
+    use EntryAction::{Delete, EditPrefix, EditText, MoveDown, MoveUp, Remove};
     let entry =
         |index, enabled: Option<bool>, (text, title): (&str, &str), locked, actions: &[EntryAction]| ListEntry {
             index,
@@ -296,6 +297,22 @@ fn each_list_entry_hands_its_text_flag_title_and_actions() {
         ],
         "no checkbox, as examples have no flag"
     );
+
+    let books = json!({"lore_books": ["World", "Kingdoms"]});
+    runtime.save_library_object(Kind::Character, Some("Aria"), "Aria", books.as_object().unwrap()).unwrap();
+    let item = fields_item(&runtime, Kind::Character, Some("Aria"));
+    let books = find(&item.fields, "lore_books");
+    assert_eq!((books.label.as_str(), books.control), ("Lore books", Control::LoreBooks));
+    assert_eq!((books.value.value.clone(), books.value.display.as_str()), (json!(["World", "Kingdoms"]), "2 books"));
+    assert_eq!(books.value.choices.as_deref(), Some(&["Kingdoms".to_owned(), "World".to_owned()][..]), "every book");
+    assert_eq!(
+        books.value.entries,
+        [
+            entry(Some(0), None, ("World", "Lore book 1"), false, &[MoveDown, Remove]),
+            entry(Some(1), None, ("Kingdoms", "Lore book 2"), false, &[MoveUp, Remove]),
+            entry(None, None, (ADD_LORE_BOOK, "Lore book 3"), false, &[]),
+        ]
+    );
 }
 
 #[test]
@@ -303,8 +320,8 @@ fn a_lore_book_lists_its_entries_and_an_entry_its_fields_by_their_card_names() {
     use EntryAction::{Delete, Edit, MoveDown, MoveUp};
     let (_, runtime) = seeded("lore-book", &config_value());
     let entries = json!([{"comment": "The mill", "keys": ["mill"]}, {"keys": ["road", "/x,y/"], "enabled": false}]);
-    runtime.save_library_object(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    let book = fields_item(&runtime, Kind::LoreBook, Some("World"));
+    runtime.save_library_object(Kind::LoreBook, None, "Mill", &map(json!({"entries": entries}))).unwrap();
+    let book = fields_item(&runtime, Kind::LoreBook, Some("Mill"));
     assert_eq!(keys(&book.fields), ["scan_depth", "entries"]);
     let depth = find(&book.fields, "scan_depth");
     assert_eq!(

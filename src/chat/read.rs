@@ -3,13 +3,15 @@ use uuid::Uuid;
 
 use super::settings::SLOTS;
 use super::{
-    Error, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers, Selection, State,
-    TemplateSelection, TreeViewKind,
+    Error, LoreSettings, Overrides, ParticipantSelection, Participants, Prompt, Result, SamplerSelection, Samplers,
+    Selection, State, TemplateSelection, TreeViewKind,
 };
 use crate::config::Refusal;
 
 const SELECTION_KEYS: &[&str] = &["preset", "overrides"];
 const TEMPLATE_SELECTION_KEYS: &[&str] = &["preset"];
+const LORE: &str = "lore";
+const LORE_KEYS: &[&str] = &["books"];
 
 fn slot_keys(group: Option<&str>) -> Vec<&'static str> {
     let below = |path: &'static str| match group {
@@ -116,6 +118,15 @@ fn participant_selection(object: &Object<'_>, key: &str) -> Result<ParticipantSe
     })
 }
 
+fn names(value: &Value) -> Option<Vec<String>> {
+    value.as_array()?.iter().map(string).collect()
+}
+
+fn lore(object: &Object<'_>) -> Result<LoreSettings> {
+    let object = object.object(LORE, LORE_KEYS)?;
+    Ok(LoreSettings { books: object.decode("books", names)? })
+}
+
 fn tree_view(value: &Value) -> Option<TreeViewKind> {
     match value.as_str()? {
         "all" => Some(TreeViewKind::All),
@@ -125,7 +136,7 @@ fn tree_view(value: &Value) -> Option<TreeViewKind> {
 }
 
 fn state(value: &Value) -> Result<State> {
-    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(None), &["leaf", "tree_view"]])?;
+    let object = Object::new(value, "state".to_owned(), &[&["kind"], &slot_keys(None), &[LORE, "leaf", "tree_view"]])?;
     object.kind("state")?;
     let leaf = object.optional("leaf", leaf)?;
     let tree_view = object.optional("tree_view", tree_view)?.unwrap_or_default();
@@ -150,11 +161,12 @@ fn settings(object: &Object<'_>) -> Result<State> {
         persona: participant_selection(&participants, "persona")?,
         character: participant_selection(&participants, "character")?,
     };
-    Ok(State { connection, samplers, prompt, participants, leaf: None, tree_view: TreeViewKind::All })
+    let lore = lore(object)?;
+    Ok(State { connection, samplers, prompt, participants, lore, leaf: None, tree_view: TreeViewKind::All })
 }
 
 pub(crate) fn parse_settings(value: &Value, path: &str) -> Result<State> {
-    settings(&Object::new(value, path.to_owned(), &[&slot_keys(None)])?)
+    settings(&Object::new(value, path.to_owned(), &[&slot_keys(None), &[LORE]])?)
 }
 
 pub fn parse_state(text: &str) -> Result<State> {

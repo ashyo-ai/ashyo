@@ -748,6 +748,7 @@ fields! {
         "Persona" {
             display_name: String => Text "Name",
             description: String => TextArea,
+            lore_books: Vec<String> => LoreBooks "Lore books",
         }
     }
 }
@@ -795,8 +796,7 @@ fields! {
             #[serde(deserialize_with = "v::swipe_list")]
             greetings: Vec<Greeting> => CheckboxList,
             example_messages: Vec<String> => TextList,
-            #[serde(deserialize_with = "v::optional_string")]
-            lore_book: Option<String> => Enum,
+            lore_books: Vec<String> => LoreBooks "Lore books",
         }
     }
 }

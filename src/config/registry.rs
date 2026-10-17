@@ -23,6 +23,7 @@ pub enum Control {
     Json,
     Keys,
     Login,
+    LoreBooks,
     ModelPicker,
     ModelProviderPicker,
     MultiSelect,

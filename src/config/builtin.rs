@@ -251,7 +251,12 @@ pub fn system_prompts() -> Vec<SystemPrompt> {
 }
 
 pub fn personas() -> Vec<Persona> {
-    vec![Persona { name: s(DEFAULT_PERSONA), display_name: s(DEFAULT_PERSONA), description: s("A curious human.") }]
+    vec![Persona {
+        name: s(DEFAULT_PERSONA),
+        display_name: s(DEFAULT_PERSONA),
+        description: s("A curious human."),
+        lore_books: Vec::new(),
+    }]
 }
 
 pub fn characters() -> Vec<Character> {
@@ -263,6 +268,6 @@ pub fn characters() -> Vec<Character> {
         scenario: String::new(),
         example_messages: Vec::new(),
         greetings: Vec::new(),
-        lore_book: None,
+        lore_books: Vec::new(),
     }]
 }

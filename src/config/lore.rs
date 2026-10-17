@@ -3,9 +3,9 @@ use serde_json::{Map, Value};
 use super::item::{decode_values, index_of};
 use super::node::{self, fields};
 use super::{Config, Error, Kind, LoreBook, LoreEntry, Result};
-use crate::text::{WHITESPACE, is_blank, trim_whitespace};
+use crate::text::{WHITESPACE, trim_whitespace};
 
-pub const LORE_BOOK: &str = "lore_book";
+pub const LORE_BOOKS: &str = "lore_books";
 
 pub(crate) const REGEX_FLAGS: &str = "gimsuy";
 
@@ -58,6 +58,17 @@ pub fn split_keys(text: &str) -> Vec<String> {
     }
 }
 
+pub(crate) fn holds_lore_books(kind: Kind) -> bool {
+    matches!(kind, Kind::Persona | Kind::Character)
+}
+
+pub(crate) fn repoint(books: &mut Vec<String>, name: &str, to: Option<&str>) {
+    match to {
+        Some(to) => (books.iter_mut().filter(|book| *book == name)).for_each(|book| to.clone_into(book)),
+        None => books.retain(|book| book != name),
+    }
+}
+
 pub fn join_keys<'a>(keys: impl IntoIterator<Item = &'a str>) -> String {
     keys.into_iter().collect::<Vec<_>>().join(", ")
 }
@@ -68,19 +79,22 @@ impl Config {
     }
 
     pub(super) fn repoint_lore_book(&mut self, name: &str, to: Option<&str>) {
-        for character in self.characters.iter_mut().filter(|character| character.lore_book.as_deref() == Some(name)) {
-            character.lore_book = to.map(str::to_owned);
+        let lists = (self.personas.iter_mut().map(|persona| &mut persona.lore_books))
+            .chain(self.characters.iter_mut().map(|character| &mut character.lore_books));
+        for books in lists {
+            repoint(books, name, to);
         }
     }
 
-    pub(super) fn check_lore_book(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {
-        match values.get(LORE_BOOK) {
-            Some(Value::String(name))
-                if kind == Kind::Character && !is_blank(name) && self.lore_book(name).is_none() =>
-            {
-                Err(Error::unknown_item(Kind::LoreBook, name))
-            }
-            _ => Ok(()),
+    pub(super) fn check_lore_books(&self, kind: Kind, values: &Map<String, Value>) -> Result<()> {
+        if !holds_lore_books(kind) {
+            return Ok(());
+        }
+        let mut names =
+            values.get(LORE_BOOKS).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        match names.find(|name| self.lore_book(name).is_none()) {
+            Some(name) => Err(Error::unknown_item(Kind::LoreBook, name)),
+            None => Ok(()),
         }
     }
 

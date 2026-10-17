@@ -766,6 +766,22 @@ fn with_no_chat_open_the_settings_edit_the_chat_defaults() {
 }
 
 #[test]
+fn the_lore_tab_after_participants_edits_the_lore_book_list() {
+    let (mut app, _events) = start("settings-lore");
+    for name in ["World", "Kingdoms"] {
+        app.runtime.save_library_object(Kind::LoreBook, None, name, &Map::new()).unwrap();
+    }
+    open_settings(&mut app, Category::Lore);
+    assert_eq!(CATEGORIES[CATEGORIES.len() - 2..], [Category::Participants, Category::Lore], "after Participants");
+    assert_eq!(board(&mut app).rows.iter().filter(|row| row.entry.is_none()).count(), 1, "the list alone");
+    assert_eq!(settings(&mut app).changes_in(Category::Lore), None, "no preset, so no unsaved changes");
+    select_row(&mut app, "Lore books", 0);
+    press(&mut app, &[KeyCode::Down, KeyCode::Enter]);
+    choose(&mut app, "World");
+    assert_eq!(app.runtime.config().defaults.lore.books, ["World"], "with no chat open, the defaults' list");
+}
+
+#[test]
 fn the_appearance_rows_edit_the_preferences_in_place() {
     let (mut app, _events) = start("settings-appearance");
     reply_chat(&mut app, "Hello.");

@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 use strum::{EnumProperty, IntoEnumIterator};
 
-use super::lore::LORE_BOOK;
+use super::lore::{LORE_BOOKS, holds_lore_books};
 use super::node::{self, DISPLAY_NAME, Item, Node, default_fields, fields, sort_by_name};
 use super::registry::Lookup;
 use super::{Config, Error, Field, Protocol, ProviderKey, Result, builtin};
@@ -179,7 +179,7 @@ fn check_field<T: Node>(_: &[T], key: &str, path: &str) -> Result<()> {
 }
 
 fn check_overridable(kind: Kind, key: &str) -> Result<()> {
-    if kind == Kind::Character && key == LORE_BOOK {
+    if holds_lore_books(kind) && key == LORE_BOOKS {
         return Err(Error::NotOverridable { key: key.to_owned() });
     }
     Ok(())
@@ -315,7 +315,7 @@ impl Config {
         name: &str,
         values: &Map<String, Value>,
     ) -> Result<String> {
-        self.check_lore_book(kind, values)?;
+        self.check_lore_books(kind, values)?;
         let mut fields = self.current_fields(kind, source)?;
         if source.is_none() || fields.get(DISPLAY_NAME) == fields.get("name") {
             fields.shift_remove(DISPLAY_NAME);
@@ -358,7 +358,7 @@ impl Config {
     }
 
     pub fn update_item(&mut self, kind: Kind, name: &str, values: &Map<String, Value>) -> Result<()> {
-        self.check_lore_book(kind, values)?;
+        self.check_lore_books(kind, values)?;
         let provider = self.preset_provider(kind, Some(name));
         with_items!(self, kind, &mut items => update(items, kind, name, values, kind.path()))?;
         self.drop_foreign_account(kind, name, provider, values);

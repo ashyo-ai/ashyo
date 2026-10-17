@@ -3,8 +3,9 @@ use serde_json::{Map, Value};
 use super::card::is_png;
 use super::item::{free_name, index_of, with_items};
 use super::load::check_preset_keys;
+use super::lore::holds_lore_books;
 use super::node::{DISPLAY_NAME, Item, field_path, fields, is_known, load_fields, sort_by_name};
-use super::{Config, ConnectionPreset, Error, Field, Kind, LORE_BOOK, Provider, Result, VERSION};
+use super::{Config, ConnectionPreset, Error, Field, Kind, LORE_BOOKS, Provider, Result, VERSION};
 use crate::json::plain;
 use crate::text::{is_blank, trim_whitespace};
 
@@ -82,11 +83,10 @@ impl Config {
         if kind == Kind::Connection {
             check_preset_keys(&object, ROOT, travels)?;
         }
-        if kind == Kind::Character
-            && let Some(Value::String(book)) = object.get(LORE_BOOK)
-            && self.lore_book(book).is_none()
+        if holds_lore_books(kind)
+            && let Some(Value::Array(books)) = object.get_mut(LORE_BOOKS)
         {
-            object.insert(LORE_BOOK.to_owned(), Value::Null);
+            books.retain(|book| book.as_str().is_none_or(|name| self.lore_book(name).is_some()));
         }
         with_items!(self, kind, &mut items => import(items, object))
     }

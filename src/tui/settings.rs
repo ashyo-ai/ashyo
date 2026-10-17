@@ -58,10 +58,17 @@ pub enum Category {
     Samplers,
     Prompt,
     Participants,
+    Lore,
 }
 
-pub const CATEGORIES: [Category; 5] =
-    [Category::Appearance, Category::Connection, Category::Samplers, Category::Prompt, Category::Participants];
+pub const CATEGORIES: [Category; 6] = [
+    Category::Appearance,
+    Category::Connection,
+    Category::Samplers,
+    Category::Prompt,
+    Category::Participants,
+    Category::Lore,
+];
 
 impl Category {
     pub fn name(self) -> &'static str {
@@ -171,6 +178,7 @@ impl Content for Settings {
             Category::Samplers => self.sampler_sections(),
             Category::Prompt => self.prompt_sections(),
             Category::Participants => self.participant_sections(),
+            Category::Lore => vec![Section::top(self.lore_rows())],
         }
     }
 
@@ -324,7 +332,7 @@ impl Settings {
     pub fn changes_in(&self, category: Category) -> Option<usize> {
         let s = &self.settings;
         Some(match category {
-            Category::Appearance => return None,
+            Category::Appearance | Category::Lore => return None,
             Category::Connection => self.changes(Kind::Connection),
             Category::Samplers => (s.connection_protocol).map_or(0, |protocol| self.changes(Kind::samplers(protocol))),
             Category::Prompt => self.changes(Kind::SystemPrompt),
@@ -634,6 +642,13 @@ impl Settings {
             sections.push(Section::new("Instruct template", rows));
         }
         sections
+    }
+
+    fn lore_rows(&self) -> Vec<Row> {
+        let books = &self.settings.lore_books;
+        let options = books.choices.iter().flatten().map(|name| (Value::String(name.clone()), name.clone())).collect();
+        let edit = Field::new(Target::LoreBooks, Control::LoreBooks, books.value.clone()).options(options);
+        Row::field("Lore books", books.display.clone(), edit).with_entries(&books.entries)
     }
 
     fn participant_sections(&self) -> Vec<Section> {

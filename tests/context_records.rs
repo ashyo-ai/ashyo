@@ -1221,7 +1221,7 @@ fn lore_items_and_their_evictions_round_trip_through_the_record() {
         {"comment": "Road", "constant": true, "position": "after_char", "content": road}
     ]);
     config.create_item(Kind::LoreBook, None, "World", &map(json!({"entries": entries}))).unwrap();
-    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_book": "World"}))).unwrap();
+    config.update_item(Kind::Character, "Assistant", &map(json!({"lore_books": ["World"]}))).unwrap();
     let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
     add_user_turn(&mut chat, "Tell me about the mill.");
     let total = estimate_total(&freeze_priced(&chat, &config, &NoCounts, None));
