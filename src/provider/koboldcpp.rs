@@ -234,7 +234,7 @@ impl Adapter for Koboldcpp {
         if item.kind == CandidateKind::ChatMessage {
             let content = connection.resolve_content_tokens(item)?;
             Some(content + self.count_envelope(connection, inputs, item)?)
-        } else if item.kind.is_context_row() {
+        } else if item.is_context_row() {
             count_fragment_tokens(connection, &inputs.render_context_row_item(items, index)?)
         } else {
             count_fragment_tokens(connection, &instruct.render_message(inputs, item))

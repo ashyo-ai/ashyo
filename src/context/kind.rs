@@ -60,6 +60,7 @@ pub enum Numbers<'a> {
 #[derive(Clone, Copy)]
 enum Fact {
     Label,
+    Placement,
     Ordinal,
     Participant,
     Entry,
@@ -70,13 +71,14 @@ impl Fact {
         match self {
             Fact::Label => "",
             Fact::Ordinal => " ",
-            Fact::Participant | Fact::Entry => " · ",
+            Fact::Placement | Fact::Participant | Fact::Entry => " · ",
         }
     }
 
     fn resolve(self, item: &Candidate, numbers: Numbers) -> Option<String> {
         match self {
             Fact::Label => Some(item.kind.label().to_owned()),
+            Fact::Placement => item.placement.label(item.role),
             Fact::Ordinal => {
                 let parent = Uuid::try_parse(item.parent_id.as_deref()?).ok()?;
                 let number = match numbers {
@@ -113,14 +115,19 @@ struct CategoryEntry {
     kinds: &'static [KindEntry],
 }
 
-const LABEL_HEADER: &[Fact] = &[Fact::Label];
+const LABEL_HEADER: &[Fact] = &[Fact::Label, Fact::Placement];
 
 const fn kind(kind: CandidateKind) -> KindEntry {
     KindEntry { kind, evictable: false, header: LABEL_HEADER, origin: None }
 }
 
 const fn lore(kind: CandidateKind) -> KindEntry {
-    KindEntry { kind, evictable: true, header: &[Fact::Label, Fact::Entry], origin: Some(Origin::LoreBook) }
+    KindEntry {
+        kind,
+        evictable: true,
+        header: &[Fact::Label, Fact::Placement, Fact::Entry],
+        origin: Some(Origin::LoreBook),
+    }
 }
 
 const CATEGORIES: &[CategoryEntry] = &[
@@ -144,7 +151,7 @@ const CATEGORIES: &[CategoryEntry] = &[
             KindEntry {
                 kind: CandidateKind::CharacterExampleMessages,
                 evictable: true,
-                header: &[Fact::Label, Fact::Participant],
+                header: &[Fact::Label, Fact::Placement, Fact::Participant],
                 origin: None,
             },
             kind(CandidateKind::Scenario),

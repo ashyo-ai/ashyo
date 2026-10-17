@@ -5,14 +5,15 @@ use std::sync::Arc;
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, Protocol, ProviderKey};
 use ashyo::context::{
-    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Eviction, EvictionPolicy,
-    EvictionRun, EvictionStrategy, Method, Numbers, Origin, Overhead, Overview, OverviewKey, ParityDeltas, ParityKey,
-    Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit, build_prompt_budget,
-    build_prompt_overview, collect_context_item_groups, effective_context_size, ensure_chat_context_size,
-    estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget, measure_context_row_item_weight,
-    measure_token_weight, sum_tokenized_context_items, update_chat_connection_context_size,
+    Budget, COLD_START_ESTIMATOR_MARGIN, Calibration, Category, Collector, Estimate, Estimator, Eviction,
+    EvictionPolicy, EvictionRun, EvictionStrategy, Method, Numbers, Origin, Overhead, Overview, OverviewKey,
+    ParityDeltas, ParityKey, Provenance, ProviderCounts, Ratio, RejectionKind, RequestType, Snapshot, Trigger, Unit,
+    build_prompt_budget, build_prompt_overview, collect_context_item_groups, effective_context_size,
+    ensure_chat_context_size, estimate_token_weight, fetch_chat_connection_context_size, freeze_context_budget,
+    measure_context_row_item_weight, measure_token_weight, sum_tokenized_context_items,
+    update_chat_connection_context_size,
 };
-use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Role};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Lore, Placement, Role};
 use ashyo::provider::koboldcpp;
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::settings_patch;
@@ -27,7 +28,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, config, openrouter_chat, stage_context, stage_instruct};
-use estimate::{NoCounts, candidates, estimate_every_item, estimator, full_snapshot};
+use estimate::{NoCounts, candidates, estimate_every_item, estimator, full_snapshot, placed};
 use json::map;
 use scratch::vocabularies;
 use staging::{LLAMA, fixture};
@@ -129,6 +130,15 @@ fn a_lore_item_header_shows_its_entry_label() {
     assert_eq!(named.header(Numbers::Live(None, None)), "Lore (late) · Dragons");
     assert_eq!(unlabelled.header(Numbers::Live(None, None)), "Lore (early)");
     assert_eq!(Origin::LoreBook.label(), "Lore book");
+}
+
+#[test]
+fn an_inserted_item_header_names_its_placement() {
+    let lore = Some(Lore { entry: 0, label: "Dragons".to_owned() });
+    let deep = Candidate { placement: Placement::Depth(4), lore, ..item(CandidateKind::LoreLate) };
+    let last = Candidate { placement: Placement::AfterHistory, role: Role::User, ..item(CandidateKind::LoreLate) };
+    assert_eq!(deep.header(Numbers::Live(None, None)), "Lore (late) · Depth 4 · System · Dragons");
+    assert_eq!(last.header(Numbers::Live(None, None)), "Lore (late) · After history");
 }
 
 #[test]
@@ -412,9 +422,9 @@ fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight 
     let inputs = &snapshot.inputs;
     let instruct = inputs.instruct.as_ref().unwrap();
     let selected = snapshot.plan.selected_items();
-    let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
+    let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
     let row_weight = (0..selected.len())
-        .filter(|&index| selected[index].kind.is_context_row())
+        .filter(|&index| selected[index].is_context_row())
         .map(|index| measure_context_row_item_weight(inputs, &selected, index))
         .sum();
     let item_weight = items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
@@ -428,15 +438,20 @@ fn measure_prompt_partition(snapshot: &Snapshot) -> ashyo::context::TokenWeight 
         + measure_token_weight(&prefix)
 }
 
+fn measure_drift(estimator: &Estimator, snapshot: &Snapshot) -> (i64, i64) {
+    let rendered =
+        snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), snapshot.request_type).unwrap();
+    let estimate = estimator.build_prompt_estimate(snapshot);
+    let drift = (estimate.total - estimate_token_weight(measure_token_weight(&rendered)).value.unwrap()).abs();
+    let nodes = (snapshot.plan.selected.len() + estimate.overhead.len()) as i64;
+    (drift, nodes)
+}
+
 fn reconcile(chat: &Chat, config: &Config, request_type: RequestType) -> (Snapshot, i64, i64) {
     let estimator = estimator(&NoCounts);
     let mut snapshot = snapshot(chat, config, request_type);
     estimate_every_item(&estimator, &mut snapshot);
-    let rendered =
-        snapshot.inputs.render_text_completions_prompt(&snapshot.plan.selected_items(), request_type).unwrap();
-    let estimate = estimator.build_prompt_estimate(&snapshot);
-    let drift = (estimate.total - estimate_token_weight(measure_token_weight(&rendered)).value.unwrap()).abs();
-    let nodes = (snapshot.plan.selected.len() + estimate.overhead.len()) as i64;
+    let (drift, nodes) = measure_drift(&estimator, &snapshot);
     (snapshot, drift, nodes)
 }
 
@@ -508,6 +523,22 @@ fn the_estimate_partitions_the_prompt_under_each_template_option() {
         populate(&mut chat, &config);
         check_partition(&chat, &config, label);
     }
+}
+
+#[test]
+fn an_inserted_item_is_priced_as_a_message_of_its_role() {
+    let mut config = baseline_config();
+    let chat = standard_chat(&mut config);
+    let mut snapshot = snapshot(&chat, &config, RequestType::Completion);
+    let inserted = |content| placed(Role::System, Placement::Depth(1), content);
+    snapshot.plan.candidates.splice(1..1, [inserted("{{char}} hears rain."), inserted("Night comes.")]);
+    snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
+    let estimator = estimator(&NoCounts);
+    estimate_every_item(&estimator, &mut snapshot);
+    let message = estimate_token_weight(measure_token_weight("System:\nAssistant hears rain.\n\n"));
+    assert_eq!(snapshot.plan.candidates[1].estimate, message);
+    let (drift, nodes) = measure_drift(&estimator, &snapshot);
+    assert!(drift <= nodes, "drift {drift} over {nodes} entries");
 }
 
 fn standard_chat(config: &mut Config) -> Chat {
@@ -1185,7 +1216,7 @@ fn estimate_total(chat: &Chat, config: &Config) -> i64 {
 
 fn row_item_estimates_current(snapshot: &Snapshot) -> bool {
     let selected = snapshot.plan.selected_items();
-    (0..selected.len()).filter(|&index| selected[index].kind.is_context_row()).all(|index| {
+    (0..selected.len()).filter(|&index| selected[index].is_context_row()).all(|index| {
         let weight = measure_context_row_item_weight(&snapshot.inputs, &selected, index);
         selected[index].estimate.value == estimate_token_weight(weight).value
     })

@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::chat::{Chat, ItemRow, RECORD_VERSION, RecordRows, Records, Result, Timestamp, hash, hex};
 use crate::config::{ContextRow, ContextSection, PromptPostProcessing, Protocol, ProviderKey};
-use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Role};
+use crate::prompt::{Candidate, CandidateKind, Inputs, InstructValues, Lore, Placement, Role};
 
 use super::{Budget, Estimate, EvictionRun, Plan, Provenance, RequestType, Snapshot};
 
@@ -19,6 +19,8 @@ enum RecordKind {
 struct ItemEntry {
     kind: CandidateKind,
     role: Role,
+    #[serde(default, skip_serializing_if = "Placement::is_top")]
+    placement: Placement,
     source_id: Option<String>,
     parent_id: Option<String>,
     participant: Option<String>,
@@ -35,6 +37,7 @@ impl ItemEntry {
         ItemEntry {
             kind: item.kind,
             role: item.role,
+            placement: item.placement,
             source_id: item.source_id.clone(),
             parent_id: item.parent_id.clone(),
             participant: item.participant.clone(),
@@ -236,6 +239,7 @@ fn decode_context_item(records: &Records, chat: &Chat, entry: ItemEntry) -> Resu
     let content = resolve_context_item_content(records, chat, &entry)?;
     let collector = entry.provenance.collector;
     Ok(Candidate {
+        placement: entry.placement,
         source_id: entry.source_id,
         participant: entry.participant,
         parent_id: entry.parent_id,

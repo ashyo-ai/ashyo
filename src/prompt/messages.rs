@@ -1,5 +1,6 @@
 use log::trace;
 
+use super::placement::arrange_items;
 use super::text::RowUnit;
 use super::{Candidate, CandidateKind, Inputs, Role};
 use crate::config::PromptPostProcessing;
@@ -73,8 +74,8 @@ fn enforce_leading_user_message(mut messages: Vec<ChatMessage>) -> Vec<ChatMessa
 fn chat_completions_content(inputs: &Inputs, units: &[RowUnit], items: &[Candidate], index: usize) -> String {
     let item = &items[index];
     match units.iter().find(|unit| unit.index == index) {
-        Some(unit) if item.kind.is_context_row() => inputs.render_row_unit(items, unit),
-        _ => item.content.clone(),
+        Some(unit) if item.is_context_row() => inputs.render_row_unit(items, unit),
+        _ => inputs.message_content(item).into_owned(),
     }
 }
 
@@ -85,13 +86,13 @@ impl Inputs {
         }
         let name = self.speaker_name(item.role, item.participant.as_deref());
         let label = format!("{name}: ");
-        (!name.is_empty() && !item.content.starts_with(&label)).then_some(label)
+        (!name.is_empty() && !self.message_content(item).starts_with(&label)).then_some(label)
     }
 
     pub fn render_chat_completions_item(&self, items: &[Candidate], index: usize) -> String {
         let item = &items[index];
-        if !item.kind.is_context_row() {
-            return item.content.clone();
+        if !item.is_context_row() {
+            return self.message_content(item).into_owned();
         }
         chat_completions_content(self, &self.row_units(items), items, index)
     }
@@ -118,7 +119,8 @@ impl Inputs {
 
     pub fn build_chat_completions_messages(&self, selected: &[Candidate]) -> Vec<ChatMessage> {
         let units = self.row_units(selected);
-        let messages = selected.iter().enumerate().map(|(index, item)| {
+        let messages = arrange_items(selected, false).into_iter().map(|index| {
+            let item = &selected[index];
             let mut content = self.render_speaker_label(item).unwrap_or_default();
             content.push_str(&chat_completions_content(self, &units, selected, index));
             (self.squashes(item.role, item.kind), message(item.role, content))

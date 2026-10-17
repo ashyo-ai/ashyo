@@ -103,7 +103,7 @@ impl Estimator<'_> {
         }
         let selected = snapshot.plan.selected_items();
         for (position, &index) in snapshot.plan.selected.iter().enumerate() {
-            if selected[position].kind.is_context_row() {
+            if selected[position].is_context_row() {
                 snapshot.plan.candidates[index].estimate = self.estimate_item(&snapshot.inputs, &selected, position);
             }
         }

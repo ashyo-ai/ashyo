@@ -2,8 +2,8 @@
 
 use ashyo::chat::Chat;
 use ashyo::config::Config;
-use ashyo::context::{Estimator, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
-use ashyo::prompt::{Candidate, Inputs};
+use ashyo::context::{Collector, Estimator, Plan, ProviderCounts, RequestType, Snapshot, Transcript};
+use ashyo::prompt::{Candidate, CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::openrouter::{self, ModelSlugs};
 use ashyo::tokenizer::find_canonical_vocabulary;
 use uuid::Uuid;
@@ -42,6 +42,11 @@ pub fn full_snapshot(chat: &Chat, config: &Config, request_type: RequestType, sk
 
 pub fn candidates(chat: &Chat, config: &Config) -> Vec<Candidate> {
     full_snapshot(chat, config, RequestType::Completion, None).plan.candidates
+}
+
+pub fn placed(role: Role, placement: Placement, content: &str) -> Candidate {
+    let item = Candidate::new(CandidateKind::LoreLate, role, content.to_owned(), 0, Collector::LoreBook);
+    Candidate { placement, ..item }
 }
 
 pub fn estimate_every_item(estimator: &Estimator, snapshot: &mut Snapshot) {

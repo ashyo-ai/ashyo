@@ -1,6 +1,9 @@
+use std::borrow::Cow;
+
 use log::trace;
 
 use super::format::expand_participant_names;
+use super::placement::arrange_items;
 use super::{Candidate, CandidateKind, Inputs, InstructValues, Role};
 use crate::chat::SYSTEM_NAME;
 use crate::config::{ContextSection, IncludeNames};
@@ -49,9 +52,17 @@ impl Inputs {
         expand_participant_names(text, &self.persona, &self.character)
     }
 
+    pub(super) fn message_content<'a>(&self, item: &'a Candidate) -> Cow<'a, str> {
+        if item.kind.is_context_row() {
+            Cow::Owned(self.expand_row_text(&item.content))
+        } else {
+            Cow::Borrowed(&item.content)
+        }
+    }
+
     pub(super) fn row_units(&self, items: &[Candidate]) -> Vec<RowUnit<'_>> {
         let found: Vec<(usize, CandidateKind)> = (items.iter().enumerate())
-            .filter(|(_, item)| item.kind.is_context_row())
+            .filter(|(_, item)| item.is_context_row())
             .map(|(at, item)| (at, item.kind))
             .collect();
         let mut units = Vec::new();
@@ -222,11 +233,19 @@ impl InstructValues {
     }
 
     fn write_messages(&self, out: &mut String, inputs: &Inputs, items: &[&Candidate], open_tail: bool) {
-        let mut chat_message_seen = false;
+        let order = arrange_items(items, open_tail);
+        let turns: Vec<&[usize]> = order
+            .chunk_by(|&a, &b| {
+                let (a, b) = (items[a], items[b]);
+                !a.placement.is_top() && a.placement == b.placement && a.role == b.role
+            })
+            .collect();
+        let mut history_seen = false;
         let mut previous_example_parent: Option<&str> = None;
-        for (index, item) in items.iter().enumerate() {
-            if item.kind == CandidateKind::SysgenPrompt && !chat_message_seen {
-                chat_message_seen = true;
+        for (index, turn) in turns.iter().enumerate() {
+            let item = items[turn[0]];
+            if item.kind == CandidateKind::SysgenPrompt && !history_seen {
+                history_seen = true;
                 self.write_filler_message(out, inputs);
             }
             if item.kind == CandidateKind::CharacterExampleMessages {
@@ -236,8 +255,8 @@ impl InstructValues {
                 }
                 previous_example_parent = item.parent_id.as_deref();
             }
-            if item.kind == CandidateKind::ChatMessage && !chat_message_seen {
-                chat_message_seen = true;
+            if (item.kind == CandidateKind::ChatMessage || !item.placement.is_top()) && !history_seen {
+                history_seen = true;
                 if !inputs.chat_start.is_empty() {
                     out.push_str(&inputs.chat_start);
                     out.push('\n');
@@ -246,10 +265,16 @@ impl InstructValues {
                     self.write_filler_message(out, inputs);
                 }
             }
-            let open = open_tail && index + 1 == items.len();
-            self.write_message(out, inputs, Speech::from(*item), open);
+            let open = open_tail && index + 1 == turns.len();
+            let content = match turn {
+                [_] => inputs.message_content(item),
+                _ => {
+                    Cow::Owned(turn.iter().map(|&at| inputs.message_content(items[at])).collect::<Vec<_>>().join("\n"))
+                }
+            };
+            self.write_message(out, inputs, Speech { content: &content, ..Speech::from(item) }, open);
         }
-        if !chat_message_seen {
+        if !history_seen {
             self.write_filler_message(out, inputs);
         }
     }
@@ -293,7 +318,8 @@ impl InstructValues {
 
     pub fn render_message(&self, inputs: &Inputs, item: &Candidate) -> String {
         let mut out = String::new();
-        self.write_message(&mut out, inputs, item.into(), false);
+        let content = inputs.message_content(item);
+        self.write_message(&mut out, inputs, Speech { content: &content, ..item.into() }, false);
         out
     }
 
@@ -319,7 +345,7 @@ impl InstructValues {
 impl Inputs {
     pub fn render_text_completions_prompt(&self, selected: &[Candidate], request_type: RequestType) -> Option<String> {
         let instruct = self.instruct.as_ref()?;
-        let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
+        let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
         let mut out = instruct.render_story_string(self, selected);
         let speaker = request_type.speaker();
         instruct.write_messages(&mut out, self, &items, speaker.is_none());

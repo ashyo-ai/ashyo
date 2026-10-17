@@ -99,7 +99,7 @@ pub fn measure_context_row_item_weight(inputs: &Inputs, items: &[Candidate], ind
 fn render_item(inputs: &Inputs, items: &[Candidate], index: usize) -> Option<String> {
     let item = &items[index];
     match &inputs.instruct {
-        Some(_) if item.kind.is_context_row() => inputs.render_context_row_item(items, index),
+        Some(_) if item.is_context_row() => inputs.render_context_row_item(items, index),
         Some(instruct) => Some(instruct.render_message(inputs, item)),
         None => Some(inputs.render_chat_completions_item(items, index)),
     }
@@ -170,13 +170,13 @@ impl Estimator<'_> {
             return vec![(Overhead::MessageEnvelope, Estimate::estimated(tokens, Method::FixedOverhead))];
         };
         let speaker = snapshot.request_type.speaker();
-        let items: Vec<&Candidate> = selected.iter().filter(|item| !item.kind.is_context_row()).collect();
+        let items: Vec<&Candidate> = selected.iter().filter(|item| !item.is_context_row()).collect();
         let story_string = instruct.render_story_string(inputs, &selected);
         let messages = instruct.render_messages(inputs, &items, speaker.is_none());
         let item_weight: TokenWeight =
             items.iter().map(|item| measure_token_weight(&instruct.render_message(inputs, item))).sum();
         let row_weight: TokenWeight = (0..selected.len())
-            .filter(|&index| selected[index].kind.is_context_row())
+            .filter(|&index| selected[index].is_context_row())
             .map(|index| measure_context_row_item_weight(inputs, &selected, index))
             .sum();
         let mut overhead = vec![

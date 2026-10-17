@@ -3,7 +3,9 @@ use std::time::{Duration, Instant};
 use ashyo::chat::{self, Chat};
 use ashyo::config::{Config, Kind, PromptPostProcessing, Protocol};
 use ashyo::context::{Collector, RequestType};
-use ashyo::prompt::{Candidate, CandidateKind, ChatMessage, Inputs, InstructValues, Role, apply_context_formatting};
+use ashyo::prompt::{
+    Candidate, CandidateKind, ChatMessage, Inputs, InstructValues, Placement, Role, apply_context_formatting,
+};
 use ashyo::provider::{koboldcpp, openrouter};
 use ashyo::settings_patch;
 use serde_json::{Map, Value, json};
@@ -15,7 +17,7 @@ use crate::staging;
 use crate::transcript;
 
 use chats::{chat, stage_context};
-use estimate::candidates;
+use estimate::{candidates, placed};
 use json::map;
 use staging::golden;
 use transcript::{
@@ -215,6 +217,76 @@ fn the_history_is_built_from_the_path_after_a_switch() {
 
     chat.switch_leaf(Some(tail)).unwrap();
     assert_eq!(render(&chat, &config, false), story, "the old branch is kept");
+}
+
+fn render_placed(chat: &Chat, config: &Config, placed: &[Candidate], request_type: RequestType) -> String {
+    let prompt =
+        Candidate::new(CandidateKind::SysgenPrompt, Role::System, "Set the scene.".into(), 0, Collector::Sysgen);
+    let prompt = (request_type == RequestType::Sysgen).then_some(prompt);
+    let items = [placed, &candidates(chat, config), prompt.as_slice()].concat();
+    Inputs::freeze(chat, config).unwrap().render_text_completions_prompt(&items, request_type).unwrap()
+}
+
+#[test]
+fn inserted_items_land_by_depth_from_the_newest_message_and_join_by_role() {
+    let mut config = config();
+    stage_context(&mut config, json!({"chat_start": "---"}));
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    set_instruct_value(&chat, &mut config, "include_names", json!("always"));
+    add_user_turn(&mut chat, "Hello.");
+    add_model_turn(&mut chat, "Welcome.");
+    add_user_turn(&mut chat, "Tell me more.");
+    let items = [
+        placed(Role::System, Placement::Depth(0), "Rain falls."),
+        placed(Role::Assistant, Placement::Depth(0), "{{char}} is wary of {{user}}."),
+        placed(Role::User, Placement::Depth(0), "Ask about the moon."),
+        placed(Role::System, Placement::Depth(0), "Night comes."),
+        placed(Role::System, Placement::AfterHistory, "Reply briefly."),
+        placed(Role::System, Placement::Depth(2), "The inn is warm."),
+        placed(Role::System, Placement::Depth(3), "Earlier."),
+        placed(Role::System, Placement::Depth(7), "Long ago."),
+    ];
+    let expected = "---\nSystem:\nLong ago.\n\nSystem:\nEarlier.\n\nUser:\nUser: Hello.\n\n\
+                    System:\nThe inn is warm.\n\nAssistant:\nAssistant: Welcome.\n\nUser:\nUser: Tell me more.\n\n\
+                    Assistant:\nAssistant: Assistant is wary of User.\n\nUser:\nUser: Ask about the moon.\n\n\
+                    System:\nRain falls.\nNight comes.\n\nSystem:\nReply briefly.\n\nAssistant:\nAssistant: ";
+    assert_eq!(render_placed(&chat, &config, &items, RequestType::Completion), expected);
+}
+
+#[test]
+fn the_continued_message_and_the_sysgen_prompt_stay_below_inserted_items() {
+    let mut config = config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, None);
+    add_user_turn(&mut chat, "Hello.");
+    let items = [
+        placed(Role::System, Placement::AfterHistory, "Last."),
+        placed(Role::System, Placement::Depth(0), "Newest."),
+        placed(Role::System, Placement::Depth(1), "Above one."),
+    ];
+    let rendered = render_placed(&chat, &config, &items, RequestType::Sysgen);
+    let expected = "System:\nAbove one.\n\nUser:\nHello.\n\nSystem:\nNewest.\n\nSystem:\nLast.\n\n\
+                    System:\nSet the scene.\n\nAssistant:\n";
+    assert_eq!(rendered, expected);
+    add_model_turn(&mut chat, "The road runs on");
+    let rendered = render_placed(&chat, &config, &items, RequestType::CompletionContinue);
+    let expected = "User:\nHello.\n\nSystem:\nAbove one.\n\nSystem:\nNewest.\n\nSystem:\nLast.\n\n\
+                    Assistant:\nThe road runs on";
+    assert_eq!(rendered, expected);
+}
+
+#[test]
+fn without_history_inserted_items_form_it_deepest_first() {
+    let mut config = config();
+    stage_context(&mut config, json!({"chat_start": "---"}));
+    let chat = chat(&mut config, koboldcpp::KEY, None);
+    set_instruct_value(&chat, &mut config, "user_filler_message", json!("Begin."));
+    let items = [
+        placed(Role::System, Placement::AfterHistory, "Last."),
+        placed(Role::User, Placement::Depth(0), "Near."),
+        placed(Role::System, Placement::Depth(4), "Deep."),
+    ];
+    let expected = "---\nUser:\nBegin.\n\nSystem:\nDeep.\n\nUser:\nNear.\n\nSystem:\nLast.\n\nAssistant:\n";
+    assert_eq!(render_placed(&chat, &config, &items, RequestType::Completion), expected);
 }
 
 fn rows_chat(config: &mut Config, rows: Value) -> Chat {
@@ -610,6 +682,38 @@ fn single_user_collapses_everything_into_one_user_message_labelled_by_speaker() 
     .join("\n\n");
     assert_eq!(inputs.build_chat_completions_messages(&items), [ChatMessage { role: Role::User, content }]);
     assert!(inputs.build_chat_completions_messages(&[]).is_empty());
+}
+
+#[test]
+fn each_inserted_item_is_its_own_message_where_it_lands() {
+    let mut config = config();
+    let mut chat = messages_chat(&mut config, json!([{"section": "system_prompt"}]));
+    stage_context(&mut config, json!({"squash_system_messages": false}));
+    add_user_turn(&mut chat, "Hello.");
+    add_model_turn(&mut chat, "Welcome.");
+    let inserted = [
+        placed(Role::System, Placement::AfterHistory, "Reply briefly."),
+        placed(Role::System, Placement::Depth(1), "Rain falls."),
+        placed(Role::User, Placement::Depth(1), "{{user}} asks {{char}} about the moon."),
+        placed(Role::System, Placement::Depth(1), "Night comes."),
+    ];
+    let items = [&inserted[..], &candidates(&chat, &config)].concat();
+    let messages = Inputs::freeze(&chat, &config).unwrap().build_chat_completions_messages(&items);
+    let contents: Vec<(Role, &str)> = messages.iter().map(|message| (message.role, message.content.as_str())).collect();
+    let expected = [
+        (Role::System, "Be brief."),
+        (Role::User, "Hello."),
+        (Role::User, "User asks Assistant about the moon."),
+        (Role::System, "Rain falls."),
+        (Role::System, "Night comes."),
+        (Role::Assistant, "Welcome."),
+        (Role::System, "Reply briefly."),
+    ];
+    assert_eq!(contents, expected);
+    stage_context(&mut config, json!({"prompt_post_processing": "single_user"}));
+    let waved = [placed(Role::User, Placement::Depth(0), "{{user}}: I wave.")];
+    let messages = Inputs::freeze(&chat, &config).unwrap().build_chat_completions_messages(&waved);
+    assert_eq!(messages[0].content, "User: I wave.", "the expanded text already carries its speaker label");
 }
 
 #[test]

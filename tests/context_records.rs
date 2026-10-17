@@ -9,7 +9,7 @@ use ashyo::context::{
     ItemizedPrompt, Method, OverviewKey, Provenance, ProviderCounts, RejectionKind, RequestType, Snapshot, Transcript,
     Trigger, Unit, hash_context_content, read_message_itemization,
 };
-use ashyo::prompt::{CandidateKind, Inputs};
+use ashyo::prompt::{CandidateKind, Inputs, Placement, Role};
 use ashyo::provider::koboldcpp;
 use rusqlite::params;
 use serde_json::{Map, Value, json};
@@ -24,7 +24,7 @@ use crate::transcript;
 
 use bundle::sorted;
 use chats::{chat, openrouter_chat, stage_instruct};
-use estimate::{NoCounts, estimator, vocabulary_knowing_no_slugs};
+use estimate::{NoCounts, estimator, placed, vocabulary_knowing_no_slugs};
 use json::map;
 use transcript::{add_user_turn, model_message, populate_long_transcript};
 
@@ -787,6 +787,21 @@ fn itemization_keeps_its_numbers_when_a_change_puts_a_copy_in_a_recorded_turn_s_
             "edited on its branch {edited_on_its_branch}"
         );
     }
+}
+
+#[test]
+fn a_reopened_itemization_renders_an_inserted_item_where_it_was_sent() {
+    let store = scratch("itemization-inserted-item");
+    let mut config = config();
+    let mut chat = chat(&mut config, koboldcpp::KEY, Some("You are a concise storyteller."));
+    add_user_turn(&mut chat, "Hello there.");
+    let mut snapshot = freeze(&chat, &config, RequestType::Completion, None);
+    snapshot.plan.candidates.insert(1, placed(Role::System, Placement::Depth(1), "Rain falls."));
+    snapshot.plan.selected = (0..snapshot.plan.candidates.len()).collect();
+    let reply = record_reply(&store, &mut chat, "Well met.", &snapshot);
+    let reopened = Chat::load(&store, &config).unwrap();
+    let prompt = itemized(&store, &reopened, reply);
+    assert_eq!(artifact(&prompt), request_prompt(&snapshot));
 }
 
 #[test]

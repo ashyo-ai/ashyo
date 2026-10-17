@@ -1,12 +1,14 @@
 mod format;
 mod inputs;
 mod messages;
+mod placement;
 mod text;
 
 pub(crate) use crate::text::trim_whitespace;
 pub use format::{apply_context_formatting, expand_participant_names};
 pub use inputs::{Inputs, InstructValues};
 pub use messages::ChatMessage;
+pub use placement::Placement;
 
 use serde::{Deserialize, Serialize};
 use strum::{EnumProperty, IntoStaticStr};
@@ -14,12 +16,18 @@ use strum::{EnumProperty, IntoStaticStr};
 use crate::chat;
 use crate::context::{Collector, Estimate, Provenance};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, IntoStaticStr)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     System,
     User,
     Assistant,
+}
+
+impl Role {
+    pub fn label(self) -> &'static str {
+        self.into()
+    }
 }
 
 impl From<chat::Role> for Role {
@@ -60,7 +68,7 @@ pub enum CandidateKind {
 }
 
 impl CandidateKind {
-    pub fn is_context_row(self) -> bool {
+    fn is_context_row(self) -> bool {
         matches!(
             self,
             CandidateKind::SystemPrompt
@@ -89,6 +97,7 @@ pub struct Candidate {
     pub kind: CandidateKind,
     pub source_id: Option<String>,
     pub role: Role,
+    pub placement: Placement,
     pub participant: Option<String>,
     pub parent_id: Option<String>,
     pub content: String,
@@ -105,6 +114,7 @@ impl Candidate {
             kind,
             source_id: None,
             role,
+            placement: Placement::Top,
             participant: None,
             parent_id: None,
             content,
@@ -114,5 +124,9 @@ impl Candidate {
             estimate: Estimate::default(),
             provenance: Provenance::new(collector),
         }
+    }
+
+    pub fn is_context_row(&self) -> bool {
+        self.kind.is_context_row() && self.placement.is_top()
     }
 }
